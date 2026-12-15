@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
-import { onScreenTarget } from "../act/ladders";
+import { boxesHold, onScreenTarget } from "../act/ladders";
 import { REFOCUS_LIMIT, runScreenStep, screenStep, TARGET_DRIFT, type HeadedTool, type ScreenAction } from "./step";
 
 // A desktop the step drives: the windows and which is in front, the pointer, and the target window's page.
@@ -32,13 +32,17 @@ type World = {
   description: string | null;
   /** A copy of the page handed before the real one (Windows' Aside): offset to the screen's corner, or inside the window. */
   copy: "outside" | "inside" | null;
+  /** Hide wrote into the window in a turn still under way: the act host's write lock. */
+  written: boolean;
+  /** The Search button is scrolled out of view: the sliver Chrome leaves of it on the window's edge, marked `offscreen` or not. */
+  sliver: { height: number; states?: string[] } | null;
 };
 
 const TARGET: AdWindow = { id: "w-kakao", title: "Friends", app_name: "KakaoTalk", pid: 11, bounds: { x: 100, y: 100, width: 400, height: 640 }, is_focused: false };
 const OTHER: AdWindow = { id: "w-hide", title: "Hide", app_name: "Hide", pid: 12, bounds: { x: 600, y: 0, width: 800, height: 900 }, is_focused: true };
 
 function world(overrides: Partial<World> = {}): World {
-  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], stealAfterReads: null, stuck: false, stopOn: null, cutOn: null, gone: false, twin: false, pointerStuck: false, address: null, draft: "", description: null, copy: null, ...overrides };
+  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], stealAfterReads: null, stuck: false, stopOn: null, cutOn: null, gone: false, twin: false, pointerStuck: false, address: null, draft: "", description: null, copy: null, written: false, sliver: null, ...overrides };
 }
 
 /** The target window's tree where the window stands now: the Search button and a list move with it. */
@@ -54,7 +58,7 @@ function tree(w: World): AdNode {
   const nodes: AdNode[] = [
     ...copy,
     ...(w.address ? [{ role: "webarea", value: w.address }] : []),
-    { role: "button", name: "Search", ...(w.description ? { description: w.description } : {}), ref_id: "@s1:e2", bounds: { x: 455 + dx, y: 115 + dy, width: 30, height: 30 } },
+    { role: "button", name: "Search", ...(w.description ? { description: w.description } : {}), ref_id: "@s1:e2", bounds: { x: 455 + dx, y: 115 + dy, width: 30, height: w.sliver?.height ?? 30 }, states: w.sliver?.states ?? [] },
     { role: "textfield", name: "Message", ref_id: "@s1:e5", ...(w.draft === "unread" ? {} : { value: w.draft ?? "" }), bounds: { x: 120 + dx, y: 700 + dy, width: 300, height: 24 } },
     ...(w.twin ? [{ role: "button", name: "Search", ref_id: "@s1:e3", bounds: { x: 420 + dx, y: 115 + dy, width: 30, height: 30 } }] : []),
     { role: "list", name: "Chats", ref_id: "@s1:e4", bounds: { x: 120 + dx, y: 200 + dy, width: 360, height: 400 } },
@@ -103,7 +107,7 @@ const click: ScreenAction = { kind: "click", app: "KakaoTalk", windowId: TARGET.
 const scroll: ScreenAction = { kind: "scroll", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", ref: "@r1:4", label: "Chats", point: { x: 300, y: 400, unit: "point" }, direction: "down", amount: 3 };
 
 async function run(action: ScreenAction, w: World, stop = { stopped: false, restoring: false }) {
-  return runScreenStep(action, tool(w, stop), { cursor: () => w.cursor, stop });
+  return runScreenStep(action, tool(w, stop), { cursor: () => w.cursor, stop, holds: (window, snapshot) => (w.written && window.id === TARGET.id && window.pid === TARGET.pid ? "written" : boxesHold(snapshot)) });
 }
 
 describe("a screen step the operator allowed", () => {
@@ -194,6 +198,29 @@ describe("what a screen step never does", () => {
     }
     // A scroll sends nothing: it goes on whatever the box holds.
     expect((await run(scroll, world({ draft: "a draft" }))).outcome).toBe("unconfirmed");
+  });
+
+  // The write lock (act review): a page may still show the box Hide wrote into empty, so the boxes alone cannot tell.
+  it("clicks nothing in a window Hide wrote into this turn, whatever its boxes read now", async () => {
+    const w = world({ written: true, draft: "" });
+    expect(await run(click, w)).toMatchObject({ outcome: "failed", code: "draft_pending", restored: true });
+    expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
+    expect((await run(scroll, world({ written: true }))).outcome).toBe("unconfirmed");
+  });
+
+  // Measured in Chrome: what is scrolled out of view reads 0 or 1 high on the window's edge, where something else stands.
+  it("never presses the sliver Chrome leaves of a control scrolled out of view", async () => {
+    for (const sliver of [{ height: 1 }, { height: 0, states: ["offscreen"] }, { height: 30, states: ["offscreen"] }]) {
+      const w = world({ sliver });
+      expect(await run({ ...click, point: { x: 470, y: 116, unit: "point" } }, w), JSON.stringify(sliver)).toMatchObject({ outcome: "failed", code: "target_moved" });
+      expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
+    }
+    // Nor does one make the control that shows ambiguous.
+    const beside = world({ copy: "inside" });
+    const frame = TARGET.bounds!;
+    const shown = tree(beside);
+    shown.children![0]!.bounds!.height = 1;
+    expect(onScreenTarget(shown, frame, "Search")).toMatchObject({ ref_id: "@s1:e2" });
   });
 
   it("clicks no control whose description says it sends, whatever its name", async () => {

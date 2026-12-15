@@ -61,6 +61,7 @@ import {
   isEditable,
   isFocused,
   isWritable,
+  listAround,
   findMatchingNode,
   findScrollContainer,
   findScrollbar,
@@ -75,9 +76,10 @@ import {
   readBox,
   readFieldText,
   resolveTargetWindow,
-  scrollAncestor,
+  shownWhole,
   type PickedTarget,
   type PinnedList,
+  type WindowHolds,
 } from "./ladders";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 
@@ -211,12 +213,14 @@ const sendByUser = (why: string): ActResult =>
 
 const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window, or another element took its place", "Run `hide app read` and act on a fresh ref");
 
-const draftPending = (held: "text" | "unknown"): ActResult =>
-  refused(
+const draftPending = (held: Exclude<WindowHolds, "empty">): ActResult => {
+  if (held === "written") return writeLocked();
+  return refused(
     "draft_pending",
     held === "text" ? "A box in this window holds a draft, and a press or a key here could send it" : "Whether a box in this window holds a draft could not be read, and a press or a key here could send one",
     "Tell the operator the text is in the box and ask them to send it themselves, or to empty the box before anything is pressed here",
   );
+};
 
 /**
  * The write lock (the operator's design, mission-156 round 2): once Hide
@@ -381,11 +385,17 @@ export class ActHost {
     return count;
   }
 
-  /** Whether a conversation's write locked `window` for its turn under way. */
-  private locked(window: PickWindow): boolean {
+  /**
+   * What a press or a key in `window` could send, in the read right before
+   * it: the one judge of the host's own presses and of a screen step's click
+   * (`../physical/step.ts`), so neither goes into a window Hide wrote into
+   * in a turn still under way (the write lock, whichever conversation wrote)
+   * nor beside a draft its boxes hold or may hold (`boxesHold`).
+   */
+  windowHolds(window: { id: string; pid: number }, snapshot: AdSnapshot): WindowHolds {
     const key = windowKey(window);
-    for (const held of this.locks.values()) if (held.windows.has(key)) return true;
-    return false;
+    for (const held of this.locks.values()) if (held.windows.has(key)) return "written";
+    return boxesHold(snapshot);
   }
 
   /**
@@ -728,12 +738,13 @@ export class ActHost {
   private locate(after: ReadSession, node: AdNode): { ref?: string; point: PhysicalPoint } | { refusal: ActResult } {
     const matched = findSameNode(after.snapshot.tree, node, after.window.bounds);
     if (!matched?.bounds) return { refusal: this.outOfView(after, node) ? outOfFrame() : gone() };
-    if (!isNodeVisible(matched, after.window.bounds)) return { refusal: outOfFrame() };
+    if (!shownWhole(matched, after.window.bounds)) return { refusal: outOfFrame() };
     return { ...(matched.ref_id ? { ref: matched.ref_id } : {}), point: centerOf(matched.bounds, this.unit()) };
   }
 
-  /** The middle of the part of `list` that shows in the window now (the window's own middle with no list), or null when none of it does. */
+  /** The middle of the part of `list` that shows in the window now (the window's own middle with no list), or null when none of it does or where it stands is not known. */
   private middleOf(at: ReadSession, list: AdNode | null): PhysicalPoint | null {
+    if (list && !list.bounds) return null;
     const shown = list?.bounds ? intersect(list.bounds, at.window.bounds) : at.window.bounds;
     return shown ? centerOf(shown, this.unit()) : null;
   }
@@ -871,16 +882,15 @@ export class ActHost {
     if (isSendControl(found.node.name, found.node.description)) {
       return sendByUser("This control sends");
     }
-    if (this.locked(found.session.window)) return writeLocked();
     // The window as it is now, right before the press: a draft any box holds, or one that cannot be told, stops it (review S4).
     const session = await this.readWindow(found.window, request.conversationId);
+    const pending = this.windowHolds(session.window, session.snapshot);
+    if (pending !== "empty") return draftPending(pending);
     // Only what stands in the window's frame is pressed, in the background too: a copy of a page beside the window is never the target, and a row out of view is scrolled to first.
     const node = findSameNode(session.snapshot.tree, found.node, session.window.bounds);
     if (!node?.ref_id) return this.outOfView(session, found.node) ? outOfFrame() : gone();
     // What is pressed is the node read now: its own words are checked again.
     if (isSendControl(node.name, node.description)) return sendByUser("This control sends");
-    const pending = boxesHold(session.snapshot);
-    if (pending !== "empty") return draftPending(pending);
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
       (ms) => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms),
@@ -920,13 +930,18 @@ export class ActHost {
     let current: ReadSession;
     let direction: ActDirection;
     let target: AdNode | undefined;
-    // The list being scrolled, fixed before the first step and found again in each read: what "moved" and "in view" are judged inside.
-    let pin: PinnedList | null;
-    // Every read is followed, so a twin that showed once is remembered; `here` is whether the latest one holds the list.
-    let here = true;
+    // What is scrolled, then the list the element sits in when that is another: fixed before the first step, what "moved" and "in view" are judged inside.
+    let pins: PinnedList[] = [];
+    // Every read is followed: once one of them is gone from a read, or cannot be told from another, the act ends, whatever stands there later.
+    let lost = false;
     const follow = (after: ReadSession): void => {
-      if (pin) ({ pin, here } = followList(after.snapshot.tree, pin));
+      pins = pins.map((pin) => {
+        const found = followList(after.snapshot.tree, pin);
+        lost ||= !found.here;
+        return found.pin;
+      });
     };
+    const scrolledNode = (): AdNode | undefined => pins[0]?.node;
 
     if (action.ref) {
       const found = await this.requireLatestRef(action.ref, request);
@@ -934,31 +949,32 @@ export class ActHost {
       current = { ...found.session, window: found.window };
       target = found.node;
       // The list fixed before the first step: the one the element sits in. With none, scroll-to-visible is the only step, never another list.
-      const around = scrollAncestor(current.snapshot.tree, target);
-      pin = around ? pinList(current.snapshot.tree, around) : null;
       const first = current;
+      const around = listAround(current.snapshot.tree, target);
+      pins = around ? [...new Set([around.moved, around.list])].map((node) => pinList(first.snapshot.tree, node)) : [];
       // Rung 1: scroll-to-visible (AXScrollToVisible / UIA ScrollItemPattern), judged by the element being in view.
       const scrolled = await this.attempt((ms) => this.deps.reader!.actScrollTo(action.ref!, first.homeDir, ms), first.window, id, (after) => {
         follow(after);
-        return this.inView(after, target!, pin, here);
+        return lost ? null : this.inView(after, target!, scrolledNode());
       });
       attempts.push(attemptOf("scroll_to", scrolled, "the element is still out of view"));
       if (scrolled.observed) {
-        const moved = detectScrollChange(first.snapshot.tree, scrolled.after.snapshot.tree, pin?.node) !== null;
-        return this.ok("scroll_to", moved || this.inView(first, target, around ? pinList(first.snapshot.tree, around) : null, true) === null, scrolled.observed, attempts, scrolled.after);
+        const moved = detectScrollChange(around?.moved ?? first.snapshot.tree, scrolledNode() ?? scrolled.after.snapshot.tree) !== null;
+        return this.ok("scroll_to", moved || this.inView(first, target, around?.moved) === null, scrolled.observed, attempts, scrolled.after);
       }
       current = scrolled.after;
       const matchedTarget = findMatchingNode(current.snapshot.tree, target);
-      if (!pin) return noListAround();
+      const list = scrolledNode();
+      if (!list) return noListAround();
       // That list, found again for sure; one that left the window is never replaced by another, its twin or the window's middle (review S9).
-      if (!here) return listGone();
-      direction = directionToward(matchedTarget?.bounds, pin.node.bounds ?? current.window.bounds);
+      if (lost) return listGone();
+      direction = directionToward(matchedTarget?.bounds, list.bounds ?? current.window.bounds);
     } else {
       const base = await this.baseline(request);
       if ("refusal" in base) return base.refusal;
       current = base.session;
       const container = findScrollContainer(current.snapshot.tree);
-      pin = container ? pinList(current.snapshot.tree, container) : null;
+      pins = container ? [pinList(current.snapshot.tree, container)] : [];
       direction = action.direction!;
     }
 
@@ -999,22 +1015,23 @@ export class ActHost {
       let moves = 0;
       let last: Attempted | null = null;
       for (let repeat = 0; repeat < (target ? MAX_SCROLL_REPEATS : 1) && this.timeFor(); repeat += 1) {
-        const box = pin?.node;
+        const box = scrolledNode();
         const run = rung.run(current, box ?? null);
         if (!run) break;
         const before = current;
         const attempted = await this.attempt(run, before.window, id, (after) => {
           follow(after);
-          return target ? this.inView(after, target, pin, here) : detectScrollChange(before.snapshot.tree, after.snapshot.tree, box);
+          if (lost) return null;
+          return target ? this.inView(after, target, scrolledNode()) : detectScrollChange(box ?? before.snapshot.tree, scrolledNode() ?? after.snapshot.tree);
         });
         last = attempted;
         current = attempted.after;
-        if (!here) return listGone();
+        if (lost) return listGone();
         if (attempted.observed) {
           attempts.push({ ...attemptOf(rung.step, attempted, ""), ...(moves > 0 ? { detail: `in view after ${moves + 1} moves` } : {}) });
           return this.ok(rung.step, true, attempted.observed, attempts, current);
         }
-        if (!target || attempted.error || detectScrollChange(before.snapshot.tree, current.snapshot.tree, box) === null) break;
+        if (!target || attempted.error || detectScrollChange(box ?? before.snapshot.tree, scrolledNode() ?? current.snapshot.tree) === null) break;
         moves += 1;
       }
       if (last) {
@@ -1026,7 +1043,7 @@ export class ActHost {
       }
     }
 
-    const container = pin?.node ?? null;
+    const container = scrolledNode() ?? null;
     // A screen step scrolls the whole window only when no list stood there from the start (`whole` below): one that went meanwhile ended the act above (review S9).
     const point = this.middleOf(current, container);
     if (!point) return listGone();
@@ -1049,11 +1066,11 @@ export class ActHost {
     );
   }
 
-  /** Whether `target` is in view in `after`: inside the window and inside its list, `pin` as that read holds it (`here`). */
-  private inView(after: ReadSession, target: AdNode, pin: PinnedList | null, here: boolean): string | null {
+  /** Whether `target` is in view in `after`: inside the window and inside what is scrolled for it, `list` as that read holds it. */
+  private inView(after: ReadSession, target: AdNode, list: AdNode | undefined): string | null {
     const matched = findMatchingNode(after.snapshot.tree, target);
     if (!matched || !isNodeVisible(matched, after.window.bounds)) return null;
-    if (pin && (!here || !pin.node.bounds || !isNodeVisible(matched, pin.node.bounds))) return null;
+    if (list && (!list.bounds || !isNodeVisible(matched, list.bounds))) return null;
     return "element is in view";
   }
 
@@ -1185,12 +1202,11 @@ export class ActHost {
     if (node && isActivatingKey(key) && isSendControl(node.name, node.description)) {
       return sendByUser("That key presses the control that sends, which has the focus");
     }
-    // A window Hide wrote into this turn takes no key, wherever the focus is or whether it was read.
-    if (this.locked(session.window)) return writeLocked();
+    // A window Hide wrote into this turn, or one whose boxes hold a draft, takes no key, wherever the focus is or whether it was read.
+    const pending = this.windowHolds(session.window, session.snapshot);
+    if (pending !== "empty") return draftPending(pending);
     // With no focus read, the key's receiver is unknown: it is never pressed blind (principle 4).
     if (!node) return refused("not_focused", "No element with the focus could be read, so where the key would go is unknown", "Click the element the key is for first, or leave the key to the operator");
-    const pending = boxesHold(session.snapshot);
-    if (pending !== "empty") return draftPending(pending);
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
       (ms) => this.deps.reader!.actPress(key, session.homeDir, { windowId: session.window.id }, ms),

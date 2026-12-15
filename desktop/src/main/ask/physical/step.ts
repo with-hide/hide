@@ -18,7 +18,7 @@
 import type { AdRect, AdSnapshot, AdWindow } from "../agentDesktop";
 import { addressOf } from "../bundle";
 import { isSendControl, type PhysicalAction, type PhysicalPoint } from "../act/contract";
-import { boxesHold, onScreenTarget } from "../act/ladders";
+import { onScreenTarget, type WindowHolds } from "../act/ladders";
 
 /** What a screen step drives: agent-desktop's headed commands, in its own unit (points on macOS, pixels on Windows). */
 export type HeadedTool = {
@@ -69,6 +69,8 @@ export type StopSignal = { readonly stopped: boolean; restoring: boolean };
 export type StepOptions = {
   cursor: () => PhysicalPoint;
   stop: StopSignal;
+  /** What a click in `window` could send, by the act host's own judge (`ActHost.windowHolds`): Hide's write this turn, or a draft. */
+  holds: (window: AdWindow, snapshot: AdSnapshot) => WindowHolds;
   /** Moves the mini off `point` before the pointer acts there (review S8). */
   avoid?: (point: PhysicalPoint) => Promise<void>;
 };
@@ -110,6 +112,8 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
   const whole = action.kind === "scroll" && action.whole === true;
   let point = action.point;
   let bounds: AdRect | undefined;
+  /** The target window as the last list of windows had it. */
+  let window: AdWindow | undefined;
 
   const check = () => {
     if (stop.stopped) throw new Halt("stopped");
@@ -122,6 +126,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
       if (!target) throw new Halt("window_gone");
       if (action.windowTitle && target.title !== action.windowTitle) throw new Halt("target_changed", "title");
       bounds = target.bounds ?? bounds;
+      window = target;
       if (target.is_focused) return;
       if (tries >= REFOCUS_LIMIT) throw new Halt("not_front");
       if (tries > 0) refocused += 1;
@@ -148,11 +153,11 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
       if (!inside(found.node.bounds!, found.point) || !inside(bounds, found.point)) throw new Halt("target_moved");
       point = found.point;
       // A click goes by the act's own rules, on the window as it is right before it (review S1, round 4): never a
-      // control that sends, by its words or its description, and never while a box of the window holds a draft, one
-      // written while the operator was asked among them, or while that cannot be told (`boxesHold`).
+      // control that sends, by its words or its description, and never in a window Hide wrote into in a turn still under
+      // way or while a box of it holds a draft, or that cannot be told (`holds`).
       if (action.kind === "click") {
         if (isSendControl(found.node.name, found.node.description)) throw new Halt("send_by_user");
-        if (boxesHold(snapshot) !== "empty") throw new Halt("draft_pending");
+        if (!window || options.holds(window, snapshot) !== "empty") throw new Halt("draft_pending");
       }
     }
     await options.avoid?.(point);
