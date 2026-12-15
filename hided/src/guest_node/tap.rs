@@ -101,6 +101,7 @@ type FolderOf = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 #[derive(Default)]
 pub(super) struct TapHub {
+    /// The node's watch reads a new pane's folder off the output thread.
     pub(super) life: Arc<super::Life>,
     state: Mutex<TapState>,
     ready: Condvar,
@@ -124,6 +125,17 @@ impl TapHub {
 
     fn node(&self) -> Option<Arc<NodeTerminals>> {
         self.node.get().and_then(Weak::upgrade)
+    }
+
+    /// The terminal service can draw a new pane before the periodic scan.
+    /// Ask for its folder now so a fast start can report it to its host.
+    fn appeared(&self, state: &mut TapState, pane: &str, rows: u16, cols: u16) {
+        state.fact(ToHost::Pane(PaneSize {
+            pane: pane.to_owned(),
+            rows,
+            cols,
+        }));
+        self.life.look();
     }
 
     /// Tells the connected host the node refused keys it typed into `pane`;
@@ -477,11 +489,7 @@ impl OutputSink for TapHub {
                 Some(size) => *size,
                 None => {
                     state.panes.insert(pane.to_owned(), (0, 0));
-                    state.fact(ToHost::Pane(PaneSize {
-                        pane: pane.to_owned(),
-                        rows: 0,
-                        cols: 0,
-                    }));
+                    self.appeared(&mut state, pane, 0, 0);
                     (0, 0)
                 }
             };
@@ -592,11 +600,7 @@ impl OutputSink for TapHub {
             let mut state = lock(&self.state);
             let known = state.panes.insert(pane.to_owned(), (rows, cols));
             if known.is_none() {
-                state.fact(ToHost::Pane(PaneSize {
-                    pane: pane.to_owned(),
-                    rows,
-                    cols,
-                }));
+                self.appeared(&mut state, pane, rows, cols);
             }
         }
         self.ready.notify_all();
