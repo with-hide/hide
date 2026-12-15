@@ -1626,6 +1626,37 @@ fn a_bot_s_folder_is_never_a_project() {
             .map(|error| error.kind.as_str()),
         Some("workspace.create_bot_folder")
     );
+
+    // Even an innocent spelling is refused if the node follows a link to Desk.
+    use crate::node_access::{LinkAnswer, LinkError, NodeLink};
+    use std::time::Duration;
+    struct Alias(String);
+    impl NodeLink for Alias {
+        fn call(
+            &self,
+            call: hide_node_link::protocol::Call,
+            _: Duration,
+        ) -> Result<LinkAnswer, LinkError> {
+            assert!(matches!(
+                call,
+                hide_node_link::protocol::Call::Registrable { .. }
+            ));
+            Ok(LinkAnswer::Parsed(json!({"root": self.0, "is_git": false})))
+        }
+    }
+    runtime.own_node = Arc::new(Alias(path));
+    let core = Arc::new(Mutex::new(runtime));
+    assert_eq!(
+        crate::runtime::spawn_folder::prepare(
+            &core,
+            crate::node::TEST_NODE,
+            &wire(&root.path().join("notes")),
+            true,
+            Duration::from_secs(1)
+        )
+        .err(),
+        Some("spawn_desk_folder".into())
+    );
 }
 
 /// B52, D-48: making a bot and starting a thread are counted once each,

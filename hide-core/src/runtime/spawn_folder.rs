@@ -44,7 +44,7 @@ pub(crate) fn prepare(
             return Ok(None);
         }
         if !open {
-            return Ok(None);
+            return Err(CheckoutKind::unheld(folder));
         }
         core.check_spawn_root(device, folder)?;
         let node = core.node_link(device).map_err(|_| "machine_unavailable")?;
@@ -114,12 +114,18 @@ fn judge(node: &dyn NodeLink, folder: &str, within: Duration) -> Result<String, 
     )
     .map_err(|error| match error {
         LinkError::Refused(refused) => match refused.code {
-            ErrorCode::NeedsConfirmation if refused.home => "spawn_home_confirmation",
-            ErrorCode::NeedsConfirmation => "spawn_outside_home",
-            ErrorCode::NotFound | ErrorCode::NotADirectory => "spawn_folder_missing",
-            _ => "spawn_folder_unreadable",
+            ErrorCode::NeedsConfirmation if refused.home => "spawn_home_confirmation".to_owned(),
+            ErrorCode::NeedsConfirmation => "spawn_outside_home".to_owned(),
+            ErrorCode::NotFound | ErrorCode::NotADirectory => "spawn_folder_missing".to_owned(),
+            ErrorCode::OutsideRoot | ErrorCode::ProjectHoldsHome | ErrorCode::InvalidPath => {
+                crate::coordination::refusal(
+                    crate::coordination::FOLDER_GONE,
+                    refused.code.as_str(),
+                )
+            }
+            _ => crate::coordination::FOLDER_GONE.to_owned(),
         },
-        _ => "machine_unavailable",
+        _ => "machine_unavailable".to_owned(),
     })?;
     if answer.is_git {
         CheckoutKind::admit_spawn(Some(CheckoutKind::Git), folder)?;
@@ -128,7 +134,7 @@ fn judge(node: &dyn NodeLink, folder: &str, within: Duration) -> Result<String, 
 }
 
 impl Runtime {
-    fn check_spawn_root(&self, device: &str, folder: &str) -> Result<(), String> {
+    pub(super) fn check_spawn_root(&self, device: &str, folder: &str) -> Result<(), String> {
         if !crate::project_open::valid_path(folder) {
             return Err("spawn_folder_unreadable".into());
         }

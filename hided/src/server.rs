@@ -1991,6 +1991,13 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
         return (reason, next_action.to_owned());
     }
     match hide_core::coordination::split_refusal(&reason) {
+        (
+            code @ "spawn_folder_unreadable",
+            Some(reason @ ("outside_root" | "project_holds_home" | "invalid_path")),
+        ) => (
+            code.to_owned(),
+            hide_core::project_open::next_action(reason).to_owned(),
+        ),
         (code @ ("spawn_outside_home" | "spawn_home_confirmation"), Some(target)) => {
             let why = if code == "spawn_outside_home" {
                 "This path is outside that computer's home folder"
@@ -7836,6 +7843,16 @@ mod tests {
     /// with that list; one without a list keeps the static advice.
     #[test]
     fn a_device_refusal_names_what_the_caller_can_do() {
+        for (why, action) in [
+            ("outside_root", "links"),
+            ("project_holds_home", "Git"),
+            ("invalid_path", "permissions"),
+        ] {
+            let (code, next) =
+                refusal_answer(format!("spawn_folder_unreadable\u{1f}{why}"), "unreadable");
+            assert_eq!(code, "spawn_folder_unreadable");
+            assert!(next.contains(action), "{next}");
+        }
         for (host, action) in [("paired", "Hide screen"), ("ssh", "select that SSH device")] {
             let reason = format!("spawn_outside_home\u{1f}{host}");
             let (code, next) = refusal_answer(reason, delivery_next_action("spawn_outside_home"));

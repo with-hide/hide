@@ -59,6 +59,12 @@ impl NodeLink for Node {
                         hide_node_link::HostError::needs_confirmation(None, "outside home"),
                     ));
                 }
+                "/home/me/link" => {
+                    return Err(LinkError::Refused(hide_node_link::HostError::new(
+                        hide_node_link::ErrorCode::OutsideRoot,
+                        "link out of home",
+                    )));
+                }
                 "/home/me/repo/src" => json!({"root": "/home/me/repo", "is_git": true}),
                 _ => json!({"root": path, "is_git": false}),
             },
@@ -1626,6 +1632,19 @@ fn an_automation_still_needs_its_project_before_the_folder_is_read() {
         spawner.folder_command("automation", false, None, Some(path), false, Some(task)),
         Err(CheckoutKind::unheld(path))
     );
+    // The project can also disappear after the automation was queued.
+    spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .snapshot
+        .navigator
+        .workspaces
+        .clear();
+    assert_eq!(
+        spawner.spawn_for_automation("queued"),
+        Err(CheckoutKind::unheld(LOCAL_CHECKOUT))
+    );
     assert!(spawner.ledger().spawns.is_empty());
 }
 
@@ -1643,6 +1662,13 @@ fn a_refused_folder_or_failed_start_adds_no_project() {
     let start = |path: &str| spawner.spawn_in_folder("notes", false, None, Some(path));
     assert_eq!(start("/somewhere/else"), Err("spawn_folder_missing".into()));
     assert_eq!(start("/home/me"), Err("spawn_home_confirmation".into()));
+    assert_eq!(
+        start("/home/me/link"),
+        Err(crate::coordination::refusal(
+            "spawn_folder_unreadable",
+            "outside_root"
+        ))
+    );
     assert_eq!(start("/home/me/repo/src"), Err(is_git("/home/me/repo/src")));
     assert!(spawner.ledger().spawns.is_empty());
     owner(&spawner, crate::node::TEST_NODE, "/home/me/notes");

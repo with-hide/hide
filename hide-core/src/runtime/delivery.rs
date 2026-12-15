@@ -1911,10 +1911,9 @@ impl Runtime {
         // first worker. The executor checks the seat's folder off-lock.
         let kind = if bot_folder.is_some() {
             Some(CheckoutKind::Folder)
-        } else if device == self.node.as_str() && self.desk_folder_holds(&folder) {
-            // A worker's engine row never lends its folder to another thread.
-            return Err("spawn_desk_folder".into());
         } else {
+            // A worker's engine row never lends its folder to another thread.
+            self.check_spawn_root(device, &folder)?;
             self.checkout_kind(device, &folder)
         };
         // A device's projects are listed with its first session; until then

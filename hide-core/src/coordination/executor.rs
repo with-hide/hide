@@ -1810,7 +1810,6 @@ fn spawn(
     // No project is added until the child is bound. An interrupted start
     // keeps its canonical place, a completed retry needs no read at all.
     let opening = if branch.is_none()
-        && task.is_none()
         && bot_folder.is_none()
         && !earlier.as_ref().is_some_and(|record| record.completed)
     {
