@@ -1759,10 +1759,8 @@ impl Runtime {
             DeskAgentState::NodeMissing => Some(DeskThreadBlocked::NodeMissing),
             DeskAgentState::InstallFailed => Some(DeskThreadBlocked::InstallFailed),
             DeskAgentState::Ready
-                if self
-                    .desk
-                    .sign_in_refused
-                    .contains(&(agent, line.profile.clone())) =>
+                if line.stopped == Some(crate::desk::thread_store::ThreadStopped::SignIn)
+                    || self.desk_login_blocked(agent, line.profile.as_deref()) =>
             {
                 Some(DeskThreadBlocked::SignedOut)
             }

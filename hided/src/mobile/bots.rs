@@ -466,12 +466,17 @@ mod tests {
         for extra in [
             json!({}),
             json!({"source":"conversation","continue_with":"pi"}),
+            json!({"thread":9,"continue_with":"pi","intent":"resume"}),
             json!({"start":"new"}),
             json!({"start":{"conversation":9,"item":4}}),
         ] {
             let mut send = extra.clone();
             send["bot"] = json!("hide");
-            send["text"] = json!("words");
+            send["text"] = if extra.get("thread").is_some() {
+                json!("")
+            } else {
+                json!("words")
+            };
             let CoreCall::Call(call) =
                 core_call(&call(json!({"send":send})).unwrap(), &bots(&["hide"])).unwrap()
             else {

@@ -3104,7 +3104,7 @@ pub struct DeskThreadSend {
     pub source: Option<DeskThreadSource>,
     #[serde(default)]
     pub start: Option<DeskThreadStart>,
-    /// The operator's choice for a blocked conversation.
+    /// The operator's choice for a blocked conversation or thread reply.
     #[serde(default)]
     pub continue_with: Option<AdapterId>,
     /// What its agent alone reads after the words, about where it was asked
