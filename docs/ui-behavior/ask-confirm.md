@@ -41,7 +41,8 @@ Rule: the step is the thread's own question, so the small ask window, the conver
 - Under that stand the words that go with it exactly as they are in the boxes, each box by its name when there are several, spaces and line breaks kept; a long text scrolls in its own box, which says there is more below. For a delete it is what the row, the dialog or the part around the button says, and for a payment the part around it that says how much.
 - What could not be read is said on the card, never left out unsaid: words not read whole, words past 16,000 characters on the whole card, a password box, a message with no words, a payment with no amount, a delete with nothing that says of what (`무엇인지 읽지 못했어요. 화면에서 확인해 주세요.`).
 - A phone and an outside connection are never sent the path in a project's token (`@project(...)`), so where the words hold one the card says on every screen that a phone shows them without it.
-- Two buttons: the act's own word (보내기, 제출, 삭제, 결제, 누르기), with the key when it is made by one (`Return 키로 보내기`, Enter on Windows), and 직접 할게요. The question, both buttons and the note about hidden paths use the same interface language, the one Hide used when it wrote the question.
+- Two buttons: the act's own word (보내기, 제출, 삭제, 결제, 누르기), with the key when it is made by one (`Return 키로 보내기`, Enter on Windows), and 직접 할게요.
+  The question, both buttons and the note about hidden paths use the same interface language, the one Hide used when it wrote the question.
   Neither is the default.
 
 Only the first button, pressed on the card by the operator, allows it.

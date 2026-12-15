@@ -550,8 +550,8 @@ export class ActHost {
   }
 
   /**
-   * What a press on `target` of `window`, or a key with a modifier (`target`
-   * null), could send in the read right before it (`reachOf`): a box Hide
+   * What a press on `target` of `window` could send in the read right
+   * before it (`reachOf`): a box Hide
    * wrote into in a turn still under way (the write lock, whichever
    * conversation wrote) and a draft a box holds or may hold. A box a read
    * says nothing of is asked itself, by `ask`.

@@ -6,14 +6,14 @@
 // for one whose page is not built yet, waits for it until its deadline and
 // then fails, so a page that is small, such as a sign-in form, could never be
 // read. There every read asks for the tree as it is
-// (`--force-electron-a11y`, which changes nothing in the app), and only a
-// small one is looked at again: a window of another kind is told at once by
-// the reader itself, a page still being built by the reader's own short wait,
+// (`--force-electron-a11y`, which changes nothing in the app), and a small
+// tree or an empty focused page is looked at again. The reader itself
+// identifies a native window at once, a page still being built by its short wait,
 // and a small page by reading the same twice with a size of its own. A
 // window whose page was read once is built, and is not waited for again.
 
 import { ASK_LIMITS } from "../../../../web/src/hostAsk";
-import { PAGE_ROLES } from "./act/find";
+import { isFocused, PAGE_ROLES } from "./act/find";
 import { AgentDesktopError, type AdNode, type AdSnapshot } from "./agentDesktop";
 
 const AS_IT_IS = "--force-electron-a11y";
@@ -46,6 +46,17 @@ const pages = (read: AdSnapshot): AdNode[] => few(read.tree).filter((node) => PA
 /** Whether a page of it is built: one that is not has no size yet (measured on Windows 11, from a window's first moment on). */
 const shows = (read: AdSnapshot): boolean => read.complete && pages(read).some((page) => page.bounds !== undefined && page.bounds.width > 1 && page.bounds.height > 1);
 
+/** A browser frame can be large on its own. Only its focused page counts here: hidden tabs can stay empty. */
+function waitingForPage(node: AdNode): boolean {
+  if (PAGE_ROLES.has(node.role) && isFocused(node) && node.bounds?.width === 0 && node.bounds.height === 0 && !node.children?.length) return true;
+  return node.children?.some(waitingForPage) ?? false;
+}
+
+/** A complete frame is not a complete page. Only small trees need additional evidence from the reader. */
+function ready(read: AdSnapshot, acceptSmall: () => boolean): boolean {
+  return !waitingForPage(read.tree) && (!small(read) || acceptSmall());
+}
+
 /** Whether two reads say the same, but for their refs, which are new in every read. */
 const same = (a: AdSnapshot, b: AdSnapshot): boolean => {
   const words = (read: AdSnapshot) => JSON.stringify(read.tree, (key, value: unknown) => (key === "ref_id" ? undefined : value));
@@ -70,7 +81,7 @@ export class BuiltPages {
   }
 }
 
-/** `windowId`'s tree by `read`, within `ms` as a whole. A large one costs one read, as before, and so does a small page already read once (`built`). */
+/** `windowId`'s tree by `read`, within `ms` as a whole. A large one with its page ready costs one read, as before, and so does a small page already read once (`built`). */
 export async function readWindowTree(windowId: string, read: ReadTree, ms: number, built: BuiltPages, platform: NodeJS.Platform = process.platform, now: () => number = Date.now): Promise<AdSnapshot> {
   if (platform !== "win32") return read([], ms);
   const tree = await readUntilBuilt(read, ms, built.has(windowId), now);
@@ -83,21 +94,21 @@ async function readUntilBuilt(read: ReadTree, ms: number, known: boolean, now: (
   const left = (): number => start + ms - now();
   let last = await read([AS_IT_IS], ms);
   // One its time cut is the caller's to take as it is, as before.
-  if (!last.complete || !small(last) || (known && shows(last))) return last;
+  if (!last.complete || ready(last, () => known && shows(last))) return last;
   for (;;) {
     const room = Math.max(left(), MIN_READ_MS);
     let failed: unknown = new AgentDesktopError("read", "ACTION_FAILED");
     try {
       const told = await read([], Math.min(SETTLE_MS, room));
       // Only the reader can tell a native window from a browser frame still waiting for its page.
-      if (told.complete || !small(told)) return told;
+      if (ready(told, () => told.complete)) return told;
     } catch (error) {
       if (!STILL_SMALL.has(String((error as { code?: unknown } | null)?.code))) throw error;
       failed = error;
     }
     if (left() < MIN_READ_MS) throw failed;
     const next = await read([AS_IT_IS], left());
-    if (!small(next) || (shows(next) && same(last, next))) return next;
+    if (ready(next, () => shows(next) && same(last, next))) return next;
     // Cut short now, or out of time: nothing says this is a page and not one being built.
     if (!next.complete || left() < MIN_READ_MS) throw failed;
     last = next;

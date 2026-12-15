@@ -32,6 +32,19 @@ describe("reading a window's tree on Windows", () => {
     expect((await reading([cut], [])).calls).toEqual(["as is 4000"]);
   });
 
+  it("waits for the focused page when the browser frame alone is large", async () => {
+    const frame = page(60);
+    const placeholder: AdNode = { role: "document", bounds: at(0, 0) };
+    frame.tree.children!.push(placeholder);
+    // An inactive hidden document in the same frame costs no second read.
+    expect((await reading([frame], [])).calls).toHaveLength(1);
+    placeholder.states = ["focused"];
+    const loaded = page(64);
+    expect((await reading([frame], [loaded])).nodes).toBe(64);
+    expect((await reading([frame, loaded], [frame])).nodes).toBe(64);
+    expect((await reading([frame], Array.from({ length: 15 }, () => frame))).nodes).toBe("ACTION_FAILED");
+  });
+
   it("takes a small page once it reads the same twice, in a second and not at the deadline", async () => {
     for (const words of [0, 1, 5, 30]) {
       const small = await reading([page(words), page(words)], ["ACTION_FAILED"]);
