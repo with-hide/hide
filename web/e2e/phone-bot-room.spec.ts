@@ -134,6 +134,9 @@ test("a bot's box takes a photo and a file as the reply bar does, and a sent pic
   // A picture the desktop sent is read by its stored name and drawn in the thread and in the session alike.
   const back = () => page.getByRole("button", { name: "Back", exact: true }).tap();
   await back();
+  // Up from the newest post by the reader's own scroll; any other move is taken back to the end.
+  await page.locator('[data-phone-bot-room="hide"] > div.overflow-auto').hover();
+  await page.mouse.wheel(0, -4000);
   await page.locator('[data-phone-bot-room="hide"] [data-desk-line="41"] [data-desk-line-open]').tap();
   await expect(page.locator('[data-phone-bot-thread="41"] [data-desk-attachment-open="release-diff.png"] img')).toBeVisible();
   await back();
@@ -321,6 +324,8 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
   await expect(message(29).locator('[data-desk-line="50"]')).toBeVisible();
 
   // Read further up, a thread opened from there comes back to that place.
+  await scroller.hover();
+  await page.mouse.wheel(0, -40);
   await message(8).evaluate((row) => row.scrollIntoView({ block: "start" }));
   await message(9).locator('[data-desk-line="41"] [data-desk-line-open]').scrollIntoViewIfNeeded();
   const read = await scroller.evaluate((box) => box.scrollTop);
