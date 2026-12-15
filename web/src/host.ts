@@ -191,9 +191,9 @@ export type ExternalWake = { awake: true } | { failure: ExternalWakeFailure };
 /**
  * Ask with a hotkey's one switch, which the desktop app keeps (`ask-hotkey.json` in its profile, `desktop/src/main/ask/hotkey.ts`):
  * whether the chord is this app's now, the chord as this system writes it, and whether the last turn on failed because
- * another app holds it, and whether the choice could not be kept, so the next start has the one before it.
+ * another app holds it.
  */
-export type AskHotkeyStatus = { on: boolean; chord: string; taken: boolean; unsaved: boolean };
+export type AskHotkeyStatus = { on: boolean; chord: string; taken: boolean };
 
 export type AskHotkeyBridge = {
   /** Delivers the status at once and on every change; never, where this app has no Ask with a hotkey (Linux). Returns the unsubscribe. */

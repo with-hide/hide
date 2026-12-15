@@ -43,7 +43,6 @@ type Log = { event(name: string, fields: LogFields): void };
 
 export class AskHotkey {
   private registered = false;
-  private kept = true;
 
   constructor(
     private readonly shortcuts: Shortcuts,
@@ -55,11 +54,6 @@ export class AskHotkey {
 
   get on(): boolean {
     return this.registered;
-  }
-
-  /** Whether the last choice is in the file; one that is not (a full disk) holds for this run only. */
-  get saved(): boolean {
-    return this.kept;
   }
 
   /** At launch: registers the chord when the stored choice is on; `taken` when another app holds it. */
@@ -96,9 +90,7 @@ export class AskHotkey {
   private store(on: boolean): void {
     try {
       writeJsonFile(this.file, { on });
-      this.kept = true;
     } catch (error) {
-      this.kept = false;
       this.log.event("ask.hotkey_store_failed", { detail: String(error) });
     }
   }
@@ -131,7 +123,7 @@ export class AskSwitch {
   }
 
   status(): AskHotkeyStatus {
-    return { on: this.hotkey.on, chord: this.chord, taken: this.taken, unsaved: !this.hotkey.saved };
+    return { on: this.hotkey.on, chord: this.chord, taken: this.taken };
   }
 
   /** At launch: the stored choice. Off, nothing follows at all. */

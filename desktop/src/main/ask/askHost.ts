@@ -125,7 +125,7 @@ type Session = {
   above: boolean;
   /** The pick was voided (`voidPick`): the target is the window only for the outline, and no pick stands until the operator points again. */
   voided: boolean;
-  /** Bumped by each click or drag of the operator's, never by a frame arriving: a read finishes only for the pick it began for. */
+  /** Bumped by each click and by a drag's start, never by a frame arriving: what waited on the pick before it ends there. */
   pick: number;
   /** Bumped by each read that begins: only the newest one's answer is the pick's. */
   turn: number;
@@ -272,7 +272,7 @@ export class AskHost {
       const id = (value: unknown) => (typeof value === "string" ? value : null);
       if (kind === "click") this.clicked(at, id(x2), id(y2));
       else if (kind === "outline") this.outlined(id(x2), id(y2));
-      else if (kind === "drag") this.dragging(true);
+      else if (kind === "drag") this.dragging();
       else if (kind === "region" && [x2, y2].every((n) => typeof n === "number" && Number.isFinite(n))) this.dragged(at, { x: x2 as number, y: y2 as number });
     });
   }
@@ -407,6 +407,7 @@ export class AskHost {
     session.clickedAt = null;
     const under = clickedAt && windowAt(windows, this.native(session, clickedAt));
     if (under) {
+      this.nextPick(session);
       session.unseen = clickedAt;
       this.retarget(session, { kind: "window", window: under }, clickedAt!);
     } else if (target?.kind === "region") this.own(session, target, windows);
@@ -577,6 +578,7 @@ export class AskHost {
     const hit = elementId !== null ? session.elements.get(window.id)?.find((element) => element.id === elementId) : undefined;
     if (elementId !== null && !hit) return this.voidPick(session, window, "", at);
     const target: Target = hit ? { kind: "element", window, element: hit } : { kind: "window", window };
+    this.nextPick(session);
     this.retarget(session, target, at);
   }
 
@@ -586,8 +588,7 @@ export class AskHost {
    * sent for it, neither the earlier pick nor the window in its place; the overlay keeps only the window's edge.
    */
   private voidPick(session: Session, window: PickWindow, role: string, at: Point | null): void {
-    session.pick += 1;
-    session.turn += 1;
+    this.nextPick(session);
     session.voided = true;
     session.target = { kind: "window", window };
     this.deps.log.event("ask.pick_stale", {});
@@ -596,18 +597,32 @@ export class AskHost {
     this.sendPick(session, window, { state: "failed", target: { kind: "element", app: window.app_name, title: window.title, element: { role, name: "", snippet: "" } }, failure: "gone" });
   }
 
-  /** A drag began or ended: while it runs the card folds, its box keeping the keyboard and the words. */
-  private dragging(on: boolean): void {
+  /** A click, or a drag's start: the operator left the pick before it, and what waited on that one ends. */
+  private nextPick(session: Session): void {
+    session.pick += 1;
+    session.turn += 1;
+    session.clickedAt = null;
+    session.unseen = null;
+    session.voided = false;
+  }
+
+  /**
+   * A drag began: it is a pick of its own from here, as a click is, with nothing to show until it is let go. The pick
+   * before it ends now, and what waited on that one with it; the card folds, its box keeping the keyboard and the words.
+   */
+  private dragging(): void {
     const session = this.session!;
-    if (session.dragging === on) return;
-    session.dragging = on;
-    if (on) this.pointer?.pass();
-    if (session.place && this.last) this.send({ ...this.last, folded: on });
+    if (session.dragging) return;
+    session.dragging = true;
+    this.nextPick(session);
+    session.target = null;
+    this.pointer?.pass();
+    this.sendChoosing(session);
   }
 
   private dragged(from: Point, to: Point): void {
     const session = this.session!;
-    session.clickedAt = null;
+    if (!session.dragging) this.nextPick(session);
     const start = this.native(session, from);
     const region = dragRegion(start, this.native(session, to));
     session.dragging = false;
@@ -617,8 +632,6 @@ export class AskHost {
   /** The operator picked: the small window unfolds where they let go, or moves there with its words, and the pick is read. */
   private retarget(session: Session, target: Target, at: Point): void {
     session.target = target;
-    session.voided = false;
-    session.pick += 1;
     this.deps.log.event("ask.target", { kind: target.kind, after_ms: Date.now() - session.capturedAt });
     this.unfold(session, { pointer: at, beside: target.kind === "window" ? null : session.coords.toDip(targetRect(target)) });
     this.drawOverlays(session);

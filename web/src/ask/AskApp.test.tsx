@@ -487,25 +487,28 @@ it("drops a waiting send when the same window is read again before its read ends
   expect(box().value).toBe("뭐야");
 });
 
-// Review of #4017: dragging another region left the pick before it, and its send went as its read ended, before the drag was let go.
-it("sends nothing for the pick left by a drag, waiting or on its way, and keeps the words for the next", async () => {
+// Review of #4017: a drag's start is a pick of its own, so the send that waited on the one before ends there, and one
+// already on its way does not end the new pick.
+it("sends nothing for the pick a drag left, and keeps the words and the new pick", async () => {
   await render();
-  const reading = { ...ready("p1"), state: "reading" as const, bundle: null };
-  await act(async () => push(reading));
+  const dragged = (pick: number): AskUpdate => ({ ...ready("p1", "Slack", pick), state: "choosing", target: null, bundle: null, folded: true });
+  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
   await type("뭐야");
   await press("Enter");
-  await act(async () => push({ ...reading, folded: true }));
-  await act(async () => push({ ...ready("p1"), folded: true }));
-  expect(calls.sends).toEqual([]);
+  await act(async () => push(dragged(1)));
   await act(async () => push(ready("p1", "Slack", 1)));
   expect([calls.sends, box().value]).toEqual([[], "뭐야"]);
-  // A send already on its way ends no pick that is being dragged.
   const deskThreadCall = await import("../deskThreadCall");
   let answer!: (value: unknown) => void;
-  vi.spyOn(deskThreadCall, "callDeskThreads").mockImplementationOnce(() => new Promise((resolve) => (answer = resolve)) as never);
-  await press("Enter");
-  await act(async () => push({ ...ready("p1", "Slack", 1), folded: true }));
-  await act(async () => answer({ ok: true, value: { thread: 4, item: 9 } }));
+  const calling = vi.spyOn(deskThreadCall, "callDeskThreads").mockImplementation(() => new Promise((resolve) => (answer = resolve)) as never);
+  for (const without of [false, true]) {
+    if (without) await act(async () => document.querySelector<HTMLElement>("[data-ask-target-remove]")!.click());
+    await press("Enter");
+    await act(async () => push(dragged(without ? 5 : 3)));
+    await act(async () => answer({ ok: true, value: { thread: 4, item: 9 } }));
+    await act(async () => push(ready("p1", "Slack", without ? 5 : 3)));
+  }
+  calling.mockRestore();
   expect(bridge.endPicking).not.toHaveBeenCalled();
 });
 

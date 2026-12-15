@@ -340,7 +340,7 @@ describe("a press", () => {
       const pick = updates().at(-1)!.pick;
       frames.resolve(new Map([["w-1", { x: 109, y: 100, width: 582, height: 391 }]]));
       await flush();
-      expect([how, updates().at(-1)!.target!.app, updates().at(-1)!.pick === pick]).toEqual([how, "Behind", how === "region"]);
+      expect([how, updates().at(-1)!.target!.app, updates().at(-1)!.pick === pick]).toEqual([how, "Behind", true]);
       reads.get("w-1")!.resolve(tree("front"));
       reads.get("w-3")!.resolve(tree("behind"));
       await flush();
@@ -403,12 +403,19 @@ describe("a press", () => {
   });
 
   it("folds the card while a drag runs, lets the mouse through it, and unfolds it where the drag was let go", async () => {
-    const { host, updates, click, ask, drag } = setup();
+    const { host, updates, click, ask, drag, reads, frames } = setup();
     await host.press();
     click(300, 300, "w-1");
     const at = ask().bounds;
     world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: world.windows.filter((window) => window.options.focusable === false && !window.destroyed).at(-1)!.webContents }, "drag", 1000, 400);
     expect([updates().at(-1)!.folded, ask().ignoring]).toEqual([true, [true, { forward: true }]]);
+    // The drag is the pick from its start: the window's read that ends meanwhile is of a pick left behind.
+    expect(updates().at(-1)).toMatchObject({ pick: 2, state: "choosing", target: null });
+    reads.get("w-1")!.resolve(tree("hello"));
+    frames.resolve(new Map());
+    await flush();
+    await flush();
+    expect(updates().at(-1)).toMatchObject({ pick: 2, state: "choosing" });
     drag(900, 300, 1000, 400);
     expect(updates().at(-1)).toMatchObject({ folded: false, target: { kind: "region" } });
     expect(ask().bounds).not.toEqual(at);
