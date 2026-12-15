@@ -232,6 +232,8 @@ export type PhysicalAction =
       point?: PhysicalPoint;
       /** The key; left out when it was for a password box. */
       key?: string;
+      /** The key went and nothing it reaches changed: it may have run, so the operator looks first. */
+      mayHaveRun?: true;
     }
   | {
       kind: "scroll";
