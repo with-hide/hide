@@ -1,4 +1,4 @@
-import { PanelRightIcon, SettingsIcon, XIcon } from "lucide-react";
+import { PanelRightIcon, SettingsIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { DividerGrip } from "../../LaneDivider";
 import { holdShellDrag } from "../../shellDrag";
@@ -21,7 +21,7 @@ const EDGE_STEP = 32;
 
 /**
  * The room's head (PRD hide-bot-threads B4; Hide Bot 2 B7, B11; drawing ⑪ ①; operator decision 2026-12-10, thread #85):
- * the bot's face and name, the project the room is filtered to as a chip whose `✕` shows every thread again, and at the
+ * the bot's face and name, and at the
  * right the bot's threads in 내 차례, 읽을 것 and 작업 중 as one pill (`NowButton`), whose press stands `개요 › 지금` at
  * the right, then `⚙`, the bot's settings, which stands in this head whatever the right shows, 개요 folded or a thread
  * open, pressed while the settings stand at the right, and pressed again closes them (operator 2026-12-13). The agent a
@@ -29,13 +29,11 @@ const EDGE_STEP = 32;
  * folded and nothing is open at the right. Leaving is the bot's tile in the sidebar and the recent-tab chord (operator
  * decision 2026-11-27).
  */
-export function DeskChatHead({ bot = null, now = [], picked = null, settings = null, onNow, onGlance = null }: {
+export function DeskChatHead({ bot = null, now = [], settings = null, onNow, onGlance = null }: {
   /** The bot whose room this is; null on a core before many bots, whose one room is Hide Bot's. */
   bot?: DeskBot | null;
   /** The groups that hold a thread of the bot, as the core counted them (`nowParts`). */
   now?: readonly NowPart[];
-  /** The room's project filter (B11): the name it shows, and the press that lifts it; null while every thread shows. */
-  picked?: { label: string; gone: boolean; onClear: () => void } | null;
   /** `⚙`: whether the bot's settings stand at the right, and the press that stands or closes them; null on a core before many bots, which keeps no bot settings. */
   settings?: { open: boolean; onToggle: () => void } | null;
   onNow?: () => void;
@@ -48,14 +46,6 @@ export function DeskChatHead({ bot = null, now = [], picked = null, settings = n
       <span className="flex min-w-0 flex-1 items-center gap-sm" data-desk-head-bot={bot?.id}>
         {bot ? <BotFace bot={bot} size="row" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />}
         <span className="min-w-0 max-w-(--size-desk-head-name) shrink-0 truncate text-title font-semibold text-foreground">{bot?.name ?? t("desk.name")}</span>
-        {picked ? (
-          <span className="flex h-(--size-control-compact) min-w-0 items-center gap-xxs rounded-full bg-secondary pl-sm text-caption text-foreground" data-desk-head-filter="true">
-            <span className={cn("min-w-0 truncate", picked.gone && "opacity-(--opacity-dimmed)")}>{picked.label}</span>
-            <Hint label={t("deskBots.filter.clear")}>
-              <Button variant="ghost" size="icon-xs" className="shrink-0 rounded-full text-muted-foreground" aria-label={t("deskBots.filter.clear")} data-desk-head-filter-clear="true" onClick={picked.onClear}><XIcon /></Button>
-            </Hint>
-          </span>
-        ) : null}
       </span>
       <NowButton parts={now} onOpen={onNow} />
       {settings ? (
@@ -203,7 +193,7 @@ function useRoomWidth() {
  * thread's) shrinks to it and the left takes the rest (operator decision
  * 2026-12-09, thread #66, frame 2 좁은 창).
  */
-export function DeskRoom({ chat, side = null, glance = false, panel = null, strip = null, expanded = false, widths, onDim, onWidth }: {
+export function DeskRoom({ chat, side = null, glance = false, panel = null, strip = null, expanded = false, widths, onDim, onWidth, onNarrow }: {
   chat: ReactNode;
   /** What stands at the right: a thread, the bot settings or an automation, or 한눈에 (`glance`), at `session_width`. */
   side?: ReactNode;
@@ -217,11 +207,17 @@ export function DeskRoom({ chat, side = null, glance = false, panel = null, stri
   widths: { view_width: number | null; session_width: number | null };
   onDim: () => void;
   onWidth: (panel: "view_width" | "session_width", width: number) => void;
+  /** Told when the room becomes too narrow for a right side beside the chat, or wide enough again (drawing 13), whatever stands there now. */
+  onNarrow?: (narrow: boolean) => void;
 }) {
   const { t } = useInterfaceTranslation();
   const [room, available, reach] = useRoomWidth();
   const [guide, setGuide] = useState<number | null>(null);
   const placed = roomWidths(available, reach, widths, side !== null, panel !== null, strip !== null ? DESK_WIDTHS.strip : null);
+  const narrow = available > 0 && roomWidths(available, reach, widths, true).sessionFloats;
+  useLayoutEffect(() => {
+    if (available > 0) onNarrow?.(narrow);
+  }, [narrow, available > 0]);
   // The desk moves without changing size when the session beside it opens,
   // closes or changes width, which no resize of a page's slot reports: each
   // render of the room places the desk's pages again, at most once a frame,

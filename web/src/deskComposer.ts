@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, safeName, type AttachmentInput } from "./attachments";
 import { markedMention, type AcpContentBlock, type DeskMention } from "./desk";
 import type { DeskCommand, DeskMentions } from "./snapshot";
-import { DESK_BOXES_KEPT, type DeskDraft } from "./ui";
+import { boxStart, isStartBox, type DeskDraft } from "./deskBoxes";
 
 export type MentionSession = DeskMentions["sessions"][number];
 export type MentionProject = DeskMentions["projects"][number];
@@ -258,12 +258,13 @@ type TrayBytes = Map<string, { bytes: Uint8Array; type: string }>;
 type KeptTray = { files: TrayFile[]; bytes: TrayBytes; device: string | null };
 
 /**
- * The trays of the boxes that outlive their panel, by key: each bot's new-post box (`deskPostTray`), each of Hide Bot's thread
- * boxes (PRD hide-bot-threads D-15, B16) and each session's box beside Desk (`sessionTrayKey`). A file attached in
- * one stays there while the operator looks at another tab, thread or session, or goes to a terminal, and comes back.
- * At most `TRAYS_KEPT`, the one left longest ago let go first with its files' thumbnails.
+ * The trays of the boxes that outlive their panel, by key: each Hide Bot box (`deskBoxes.ts`) and each session's box
+ * beside Desk (`sessionTrayKey`). A file attached in one stays there while the operator looks at another tab, thread or
+ * session, or goes to a terminal, and comes back. They hold at most `TRAY_BYTES_KEPT` of files together, the one left
+ * longest ago let go first with its files' thumbnails; a box on screen and a new thread whose dashed line stands under
+ * its message are never let go.
  */
-const TRAYS_KEPT = DESK_BOXES_KEPT;
+const TRAY_BYTES_KEPT = 8 * MAX_BATCH_BYTES;
 const keptTrays = new Map<string, KeptTray>();
 /** Mounted boxes, told when any kept tray changes (their own edit, a send's answer, a pane that left). */
 const keptWatchers = new Set<() => void>();
@@ -273,11 +274,6 @@ const subscribeKept = (watch: () => void) => {
 };
 const keptChanged = () => keptWatchers.forEach((watch) => watch());
 const NO_FILES: TrayFile[] = [];
-
-/** A bot room's new-post box's tray, one per bot (PRD Hide Bot 2 D-06), so a file attached in one room is never another's. */
-export function deskPostTray(bot: string): string {
-  return `desk:${bot}`;
-}
 
 /**
  * The tray key of a session's box beside Desk: its pane, which is unique across devices as the pane's words are
@@ -298,12 +294,17 @@ function releaseFile(bytes: TrayBytes | undefined, file: TrayFile) {
   if (file.preview) URL.revokeObjectURL(file.preview);
 }
 
+/** What a tray's files weigh, those past a cap apart, which are never read in. */
+const trayBytes = (tray: KeptTray) => tray.files.reduce((total, file) => total + (file.state === "reading" || file.state === "ready" ? file.size : 0), 0);
+
 function keepTray(key: string, tray: KeptTray) {
   keptTrays.delete(key);
   keptTrays.set(key, tray);
+  let held = [...keptTrays.values()].reduce((total, one) => total + trayBytes(one), 0);
   for (const [oldest, gone] of keptTrays) {
-    if (keptTrays.size <= TRAYS_KEPT) break;
-    if (shown.has(oldest)) continue;
+    if (held <= TRAY_BYTES_KEPT) break;
+    if (shown.has(oldest) || isStartBox(oldest)) continue;
+    held -= trayBytes(gone);
     keptTrays.delete(oldest);
     gone.files.forEach((file) => releaseFile(gone.bytes, file));
   }
@@ -318,6 +319,31 @@ export function dropTrayFiles(key: string, ids: readonly string[]): void {
   const files = tray.files.filter((file) => !ids.includes(file.id));
   if (files.length > 0) keptTrays.set(key, { ...tray, files });
   else keptTrays.delete(key);
+  keptChanged();
+}
+
+/**
+ * The messages of conversation `conversation` whose new thread's box holds files, as one string of their items, so a
+ * file picked or taken out redraws a conversation only when a dashed line comes or goes.
+ */
+export function useTrayStarts(conversation: number | null): string {
+  return useSyncExternalStore(subscribeKept, () => [...keptTrays.keys()].flatMap((key) => {
+    const start = boxStart(key);
+    return start !== null && start.conversation === conversation ? [start.item] : [];
+  }).sort((a, b) => a - b).join(" "));
+}
+
+/** The names of the files box `key` holds, for its folded line and a new thread's dashed one. */
+export function useTrayNames(key: string): string {
+  return useSyncExternalStore(subscribeKept, () => (keptTrays.get(key)?.files ?? NO_FILES).map((file) => file.name).join("\n"));
+}
+
+/** The files of box `from` become box `to`'s: a new thread's, once its first send made the thread, whatever was picked since. */
+export function moveTray(from: string, to: string): void {
+  const tray = keptTrays.get(from);
+  if (!tray) return;
+  keptTrays.delete(from);
+  keptTrays.set(to, tray);
   keptChanged();
 }
 

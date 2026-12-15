@@ -46,18 +46,22 @@ export type RowPulls = {
 const RAIL = "ml-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--size-icon-lg)/2-var(--size-hairline)/2)] border-l border-border";
 const RAIL_WORDS = { faced: "pl-[calc(var(--spacing-xs)*2+var(--size-icon-lg)/2-var(--size-hairline)/2)]", bare: "pl-[calc(var(--spacing-xs)+var(--size-icon-lg)/2-var(--size-hairline)/2)]" } as const;
 
+/** Under a thread's line (`ThreadLine`): where its title starts, after the status mark and the line's gap, with no hairline of its own. */
+const LINE_WORDS = "pl-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--spacing-xxs))]";
+
 /** One line under the bar: a step under its words, a little shorter than a sidebar line. */
 const LINE = "pointer-events-none relative flex h-[calc(var(--size-sidebar-line-detail)+var(--spacing-xxs))] min-w-0 items-center gap-xs text-micro text-muted-foreground";
 
 /**
  * The lines of a thread's row: its first mission's, then its sessions', each only while it has one; `asking` is the
- * row's missions that ask the operator now (`asking_missions`), and `faced` says the bar's face wears its agent's logo.
+ * row's missions that ask the operator now (`asking_missions`), and `faced` says the bar's face wears its agent's logo;
+ * null stands them under a thread's line in the conversation, which has no face.
  */
-export function ThreadChildWork({ work, asking, faced, onThread, actions }: { work: DeskThreadChildWork; asking: readonly string[]; faced: boolean; onThread: () => void; actions: ChildWorkActions }) {
+export function ThreadChildWork({ work, asking, faced, onThread, actions }: { work: DeskThreadChildWork; asking: readonly string[]; faced: boolean | null; onThread: () => void; actions: ChildWorkActions }) {
   const [mission] = work.missions ?? [];
   const sessions = work.sessions ?? [];
   return (
-    <div className={cn("mt-xxs flex min-w-0 flex-col", RAIL, faced ? RAIL_WORDS.faced : RAIL_WORDS.bare)} data-desk-thread-children="true">
+    <div className={cn("flex min-w-0 flex-col", faced === null ? LINE_WORDS : ["mt-xxs", RAIL, faced ? RAIL_WORDS.faced : RAIL_WORDS.bare])} data-desk-thread-children="true">
       {mission ? <StoredMissionLine id={mission} asks={asking.includes(mission)} onThread={onThread} actions={actions} /> : null}
       {sessions.length > 0 ? <SessionsLine sessions={sessions} onSession={actions.onSession} /> : null}
     </div>

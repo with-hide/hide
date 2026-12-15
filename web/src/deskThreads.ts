@@ -71,11 +71,11 @@ export function listRows(older: readonly DeskThreadRow[], section: Pick<DeskThre
   return [...kept, ...section.rows];
 }
 
-/** A thread's row wherever this window holds it: the section's newest, its live rows, its bots' source conversations, or a page it loaded. */
-export function threadRow(number: number, section: Pick<DeskThreadsSection, "rows" | "live_rows" | "sources"> | null, older: readonly DeskThreadRow[] = []): DeskThreadRow | null {
+/** A thread's row wherever this window holds it: the section's newest, its live rows, its bots' lasting and source conversations, or a page it loaded. */
+export function threadRow(number: number, section: Pick<DeskThreadsSection, "rows" | "live_rows" | "sources" | "bots"> | null, older: readonly DeskThreadRow[] = []): DeskThreadRow | null {
   if (!section) return older.find((row) => row.number === number) ?? null;
   const has = (row: DeskThreadRow) => row.number === number;
-  return section.rows.find(has) ?? section.live_rows.find(has) ?? section.sources?.find(has) ?? older.find(has) ?? null;
+  return section.rows.find(has) ?? section.live_rows.find(has) ?? section.sources?.find(has) ?? section.bots?.find((one) => one.conversation?.number === number)?.conversation ?? older.find(has) ?? null;
 }
 
 /** Bot `bot`'s source conversation from `source` (mission-156): the one thread its small window's questions join; null before the first. */

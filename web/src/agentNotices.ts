@@ -53,7 +53,7 @@ export function openOwnLine(actions: Pick<Actions, "showScreen" | "setSidebarPro
   else if (line.kind === "automation") actions.showScreen(null, () => actions.openAutomation(line.id, null));
   else {
     const thread = deskThread(line.id);
-    if (thread !== null) actions.showScreen(null, () => actions.openDeskThread(thread, undefined, { reply: true }));
+    if (thread !== null) actions.showScreen(null, () => actions.openDeskThread(thread));
   }
 }
 
