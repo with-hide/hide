@@ -536,6 +536,15 @@ fn relay_call(command: &DeskThreadCommand) -> Result<BotCall, Refusal> {
     }
 }
 
+/// Words from another computer as this terminal prints them: text, never
+/// the escape sequences they may hold.
+fn printable(words: &str) -> String {
+    words
+        .chars()
+        .filter(|letter| !letter.is_control() || matches!(letter, '\n' | '\t'))
+        .collect()
+}
+
 fn talk_relay(
     env: &Env,
     key: &KeyFile,
@@ -562,15 +571,7 @@ fn talk_relay(
             crate::thread_cli::Spelling::Bot,
             hide_core::links::now_ms(),
         );
-        // Words from another computer reach this terminal as text, never as
-        // the escape sequences they may hold.
-        print!(
-            "{}",
-            drawn
-                .chars()
-                .filter(|letter| !letter.is_control() || matches!(letter, '\n' | '\t'))
-                .collect::<String>()
-        );
+        print!("{}", printable(&drawn));
     }
     Ok(())
 }
@@ -1565,6 +1566,14 @@ mod tests {
                 .err()
                 .map(|refusal| refusal.code),
             Some("access_key_exists".to_owned())
+        );
+    }
+
+    #[test]
+    fn words_from_another_computer_print_without_their_escape_sequences() {
+        assert_eq!(
+            printable("첫 줄\n\u{1b}]0;title\u{7}\tred \u{1b}[31m끝\u{9b}2J\r\n"),
+            "첫 줄\n]0;title\tred [31m끝2J\n"
         );
     }
 

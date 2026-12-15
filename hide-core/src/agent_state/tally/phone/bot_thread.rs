@@ -1029,7 +1029,7 @@ pub(super) fn pathless(text: &str) -> String {
     while let Some(at) = rest.find(PROJECT_TOKEN) {
         let inside = &rest[at + PROJECT_TOKEN.len()..];
         out.push_str(&rest[..at]);
-        match inside.find([')', '\n']) {
+        match token_end(inside) {
             Some(end) if inside[end..].starts_with(')') => {
                 let name = project_name(&inside[..end]);
                 out.push_str(&format!("{PROJECT_TOKEN}{name} {name})"));
@@ -1043,6 +1043,21 @@ pub(super) fn pathless(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// Where a token's inside ends: at the bracket that closes it, the pairs a
+/// folder's own name holds read past, or at its line's end when none does.
+fn token_end(inside: &str) -> Option<usize> {
+    let mut open = 0usize;
+    inside.char_indices().find_map(|(at, letter)| {
+        match letter {
+            '(' => open += 1,
+            ')' if open > 0 => open -= 1,
+            ')' | '\n' => return Some(at),
+            _ => {}
+        }
+        None
+    })
 }
 
 /// The name in a project token, whose path may hold spaces: the words after
@@ -1089,6 +1104,11 @@ mod tests {
             // A label of its own, and a path with no name beside it.
             ("@project(/srv/me/app The app)", "@project(The app The app)"),
             ("@project(/srv/me/app)", "@project(app app)"),
+            // A folder whose own name holds brackets.
+            (
+                "@project(/srv/me/clients (old)/acme acme) done",
+                "@project(acme acme) done",
+            ),
             // A title's cut left the token open.
             ("fix @project(/srv/me/ap", "fix @project…"),
             ("@session(p1 build) stays", "@session(p1 build) stays"),
