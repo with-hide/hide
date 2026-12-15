@@ -67,6 +67,7 @@ test("a child session opens beside its parent, takes the typing there, and goes 
     await card.locator("[data-session-card-own-tab]").click();
     await expect(card).toHaveCount(0);
     await expect(page.locator(`[data-pane-view="${child}"]`)).toHaveAttribute("data-focused", "true");
+    await screenshot(page, "session-own-tab");
     await page.locator(`nav[data-sidebar] [data-agent-open="${parent}"]`).first().click();
     await expect(terminal).toBeVisible();
 
