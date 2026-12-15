@@ -534,14 +534,22 @@ impl Runtime {
         Some(room)
     }
 
-    /// Tabs left on the old shared desk join the first conversation shown
-    /// with room for them. Move the displays themselves, including bindings
-    /// to unsaved documents. Only their ids belong to the old layout.
+    /// While a room still uses the shared desk, its tabs belong there.
+    /// Once no room can show it, move the displays themselves, including
+    /// bindings to unsaved documents. Only their ids belong to the layout.
     fn take_shared_tabs(&mut self, room: u64) -> bool {
-        let stored = &mut self.desk.stored;
-        if stored.views.display_count() == 0 {
+        if self.desk.stored.views.display_count() == 0 {
             return false;
         }
+        if self.desk.bots.list.live().any(|bot| {
+            super::conversation::number(Some(&bot.id))
+                .ok()
+                .and_then(|number| self.desk.threads.line(number))
+                .is_none()
+        }) {
+            return false;
+        }
+        let stored = &mut self.desk.stored;
         let desks = &mut stored.thread_views;
         let views = if let Some(at) = desks.iter().position(|desk| desk.thread == room) {
             let free = MAX_VIEW_DISPLAYS.saturating_sub(desks[at].views.display_count());
@@ -1614,6 +1622,43 @@ mod tests {
                 .iter()
                 .any(|tab| tab.id == "draft" && tab.dirty)
         );
+        assert_eq!(runtime.desk.stored.views.display_count(), 0);
+    }
+
+    #[test]
+    fn a_room_without_a_conversation_keeps_its_tabs_when_another_bot_is_shown() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send": {"source": "conversation", "text": "hello"}}),
+        )
+        .unwrap();
+        call(
+            &mut runtime,
+            json!({"bot_create": {"name": "Other", "agent": "claude"}}),
+        )
+        .unwrap();
+        front(&mut runtime, json!({"bot": "b1", "thread": null}));
+        let shared = runtime.room_desk_for_test();
+        let area = shared.active_area().id.clone();
+        let file = shared.new_display("/p/other.md", super::DisplayKind::File, None, false);
+        shared.append(&area, file).unwrap();
+
+        front(&mut runtime, json!({"bot": "hide", "thread": null}));
+        assert_eq!(runtime.desk.stored.views.display_count(), 1);
+        front(&mut runtime, json!({"bot": "b1", "thread": null}));
+        assert_eq!(runtime.desk.front, DeskSlot::Room);
+        let made = call(
+            &mut runtime,
+            json!({"send": {"bot": "b1", "source": "conversation", "text": "hi"}}),
+        )
+        .unwrap();
+        front(&mut runtime, json!({"bot": "b1", "thread": null}));
+        let slot = DeskSlot::Thread(made["thread"].as_u64().unwrap());
+        assert_eq!(runtime.desk.front, slot);
+        let views = runtime.desk_layout(slot).unwrap();
+        assert_eq!(views.displays().next().unwrap().path, "/p/other.md");
         assert_eq!(runtime.desk.stored.views.display_count(), 0);
     }
 
