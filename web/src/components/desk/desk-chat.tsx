@@ -275,7 +275,7 @@ export function SentFileList({ files: sent, device, reads, small, size, more, me
 const WINDOW_BUBBLE = "max-w-[calc(var(--size-control)*10)] rounded-dialog rounded-br-xs bg-secondary px-[calc(var(--spacing-md)-var(--size-hairline))] py-[calc(var(--spacing-sm)-var(--size-hairline))] text-body leading-[calc(19/13)]";
 
 /**
- * What was picked, as the press took its picture (operator 2026-12-15, after Codex's box), at one size in the small ask
+ * What was picked, as the press took its picture (operator 2026-12-15), at one size in the small ask
  * window's box and over its bubble: its own shape up to a height, past which its foot is cut, and its foot fades out.
  */
 export function PickedPicture({ src }: { src: string }) {

@@ -13,6 +13,7 @@
 
 import { Maximize2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
+import { useAppearance } from "../appearance";
 import { HideBotFace } from "../components/bot-mark";
 import { useDeskThreadPage } from "../components/desk/desk-thread-panel";
 import { Button } from "../components/ui/button";
@@ -102,6 +103,7 @@ function useScreenCard(thread: number, id: string): AskCard | null {
 export function MiniApp({ bridge }: { bridge: HideMiniBridge | null }) {
   const view = useMiniView(bridge);
   useAskConnection();
+  useAppearance();
   // The host runs a step only once the page drew its `using` view, 멈추기 within reach (review S8).
   const shownId = view && view.kind !== "idle" ? view.id : null;
   const shownKind = view && view.kind !== "idle" ? view.kind : null;

@@ -112,6 +112,8 @@ type Pressed = { text: string; pick: string | null; open: boolean };
  */
 type Shown = { thread: number; since: number | null };
 
+const NO_NAMES: ReadonlyMap<number, string> = new Map();
+
 export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; platform: string }) {
   const { t } = useInterfaceTranslation();
   const dispatch = useAskConnection();
@@ -133,7 +135,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // The keys under the box, for the first few presses only (mission-156 round 2).
   const [keys, setKeys] = useState(true);
   // What each message sent with a pick and no picture was about, by its item, which its bubble then says alone.
-  const [named, setNamed] = useState<ReadonlyMap<number, string>>(new Map());
+  const [named, setNamed] = useState<ReadonlyMap<number, string>>(NO_NAMES);
   // One key per thing sent, kept until the core took it, so a send asked again after a lost answer makes nothing twice
   // (review S10).
   const key = useRef(resendKey());
@@ -148,6 +150,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
       setNotice(null);
       // A press starts with its pick and an empty talk (Doop 리디자인 ② 1); the conversation goes on from its first send or the chip's ×.
       setShown(null);
+      setNamed(NO_NAMES);
       setKeys(keyHintsFor(typeof localStorage === "undefined" ? null : localStorage));
       // The box has the keyboard at once on each press (E1).
       requestAnimationFrame(() => textRef.current?.focus());
@@ -202,10 +205,12 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (!answer.ok) return current ? setNotice(deskSendRefusal(answer.code, row?.agent ?? null, t)) : undefined;
     key.current.taken();
     const { thread, item } = answer.value as { thread: number; item?: number | null };
-    // The conversation drawn here starts at this window's first message in it, again when a new conversation took the
-    // place of the one shown (it was deleted).
-    if (name !== null && !bundle!.image && item != null) setNamed((all) => new Map(all).set(item, name));
-    setShown((shownNow) => (shownNow?.thread === thread ? shownNow : { thread, since: item ?? 0 }));
+    // The conversation drawn here starts at this press's first message in it, again when a new conversation took the
+    // place of the one shown (it was deleted); a press that came meanwhile keeps its empty talk.
+    if (now.current.press === from.press) {
+      if (name !== null && !bundle!.image && item != null) setNamed((all) => new Map(all).set(item, name));
+      setShown((shownNow) => (shownNow?.thread === thread ? shownNow : { thread, since: item ?? 0 }));
+    }
     // The window hid or a new press came while it was on its way: the press in front keeps its words, pick and window.
     if (!current) return;
     // Words typed while it was on its way stay.
@@ -414,7 +419,7 @@ function PickTrouble({ reason, next, onSettings }: { reason: string; next?: "set
 }
 
 /**
- * The picked window, region or element in the box (E1, I4; operator 2026-12-15, after Codex's box): the picture the press
+ * The picked window, region or element in the box (E1, I4; operator 2026-12-15): the picture the press
  * took of it, with `읽는 중` beside it while its text is read, and under it the app's icon, when the system gave one, its
  * name (`<앱> · 창`, `<앱> · 고른 영역`, `<앱> · <요소>`) and what was read; × sends without it. With no picture the name stands alone.
  */

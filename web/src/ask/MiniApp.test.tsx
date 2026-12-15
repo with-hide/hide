@@ -39,6 +39,7 @@ function threadPage(answer: unknown = null, rev = 1) {
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: false, media: query, addEventListener: () => undefined, removeEventListener: () => undefined }));
   calls.sends = [];
   calls.opens = [];
   calls.page = null;
@@ -155,4 +156,12 @@ it("reads only a view of the contract's shape", () => {
   expect(readMiniView({ kind: "done", id: "s", threadId: null, line: "", outcome: "won", action: "click", label: "" })).toBeNull();
   // The real keyboard is not used in this round: no view says it typed.
   expect(readMiniView({ kind: "done", id: "s", threadId: null, line: "", outcome: "unconfirmed", action: "type", label: "" })).toBeNull();
+});
+
+// Mission-156 round 2, node ask-window-look: the mini draws Hide's own theme, as the small ask window does.
+it("draws in the theme Hide keeps", async () => {
+  await render(asking);
+  await act(async () => useShellStore.setState({ rest: { ui_state: { theme: "light" } } as never }));
+  expect(document.documentElement.classList.contains("light")).toBe(true);
+  expect(document.documentElement.classList.contains("dark")).toBe(false);
 });

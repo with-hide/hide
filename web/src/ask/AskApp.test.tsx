@@ -582,3 +582,17 @@ it("names a pick that had no picture, in the box and over the message it went wi
   await settle();
   expect(document.querySelector('[data-desk-message="me"] [data-ask-picked]')!.textContent).toBe("Slack · window");
 });
+
+it("keeps the next press's talk empty when an earlier press's send is answered late", async () => {
+  conversationOf(OLD);
+  let release: () => void = () => undefined;
+  calls.answers.push(() => new Promise((resolve) => (release = () => resolve({ ok: true, value: { thread: 4, item: 2 } }))));
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("지난 질문");
+  await press("Enter");
+  await act(async () => push(ready("p2")));
+  await act(async () => release());
+  await settle();
+  expect(document.querySelector("[data-ask-conversation]")).toBeNull();
+});
