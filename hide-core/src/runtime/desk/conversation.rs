@@ -1,8 +1,13 @@
 //! A room is a source thread. Its stable number also keeps old hosts
 //! allocating their own post numbers when they reopen the same store.
-use crate::desk::AdapterId;
+use crate::desk::{
+    AdapterId, Initial,
+    thread_store::{ThreadBody, ThreadLine},
+};
 use crate::model::{
-    DeskAgentState, DeskItem, DeskThreadBlocked, DeskThreadSend, DeskThreadSent, DeskThreadSource,
+    DeskAgentState, DeskItem, DeskStartingMessage, DeskThreadAskedIn, DeskThreadBlocked,
+    DeskThreadCall, DeskThreadOpenedBy, DeskThreadOpener, DeskThreadOrigin, DeskThreadRow,
+    DeskThreadSend, DeskThreadSent, DeskThreadSource, DeskThreadStart,
 };
 use crate::runtime::Runtime;
 
@@ -107,18 +112,7 @@ impl Runtime {
         }
         Ok(None)
     }
-}
 
-use crate::desk::{
-    Initial,
-    thread_store::{ThreadBody, ThreadLine},
-};
-use crate::model::{
-    DeskStartingMessage, DeskThreadAskedIn, DeskThreadCall, DeskThreadOpenedBy, DeskThreadOpener,
-    DeskThreadOrigin, DeskThreadRow, DeskThreadStart,
-};
-
-impl Runtime {
     /// Capture the tail while the owner holds it. Even a draft started far
     /// back reads the location map and the older parts off the runtime lock.
     pub(crate) fn desk_initial(
@@ -251,9 +245,7 @@ impl Runtime {
         }
         (rows, false)
     }
-}
 
-impl Runtime {
     /// The origin is the only address. Keep it independent of any copy
     /// of the first request an older host may have rewritten.
     pub(super) fn desk_starting_message(
