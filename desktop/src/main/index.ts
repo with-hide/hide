@@ -21,7 +21,7 @@ import { HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } 
 import { coordsFor } from "./ask/coords";
 import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
-import { watchLastWindow } from "./resident";
+import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
 import type { AskHotkeyItem } from "./menu";
@@ -64,17 +64,19 @@ if (!app.requestSingleInstanceLock()) {
     host.reopen("second-instance");
   });
   app.on("activate", () => host.reopen("activate"));
-  // B7, D4: closing the last window leaves the app running on every system,
-  // so Ask with a hotkey answers with no window open; Windows and Linux reopen
-  // and quit from the tray. A ready update is installed by quitting then
-  // (macOS and Windows), and the core and its agents keep running.
+  // B7, D4: closing the last window leaves the app running on macOS, and on
+  // Windows and Linux while Ask with a hotkey is on, so its chord answers with
+  // no window open; there the tray reopens and quits, and with the hotkey off
+  // the app quits as it did before. A ready update is installed by quitting
+  // then (macOS and Windows), and the core and its agents keep running.
   // Ask with a hotkey's own windows waiting hidden do not count, so they never keep a ready update from installing (`resident.ts`).
   let ask: AskHost | null = null;
   let act: ActHost | null = null;
   let mini: MiniWindow | null = null;
   let headed: HeadedAgentDesktop | null = null;
   let screenControl: Takeover | null = null;
-  const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false), () => host.installOnWindowClose(), () => app.quit());
+  let hotkey: AskHotkey | null = null;
+  const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false), () => staysWithoutWindow(process.platform, hotkey?.on ?? false), () => host.installOnWindowClose(), () => app.quit());
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
   const readerFile = askSupported(process.platform)
@@ -82,8 +84,16 @@ if (!app.requestSingleInstanceLock()) {
     : null;
   if (askSupported(process.platform) && !readerFile) log.event("ask.reader_missing", { packaged: app.isPackaged });
   const chord = askChord(process.platform);
-  let hotkey: AskHotkey | null = null;
   let tray: HostTray | null = null;
+  // The tray is there while the app stays with no window (`staysWithoutWindow`): on Windows and Linux while the hotkey is on.
+  const syncTray = () => {
+    const wanted = hasTray(process.platform) && staysWithoutWindow(process.platform, hotkey?.on ?? false);
+    if (wanted && !tray) tray = new HostTray(trayIconFile(__dirname), () => host.reopen("tray"));
+    else if (!wanted && tray) {
+      tray.destroy();
+      tray = null;
+    }
+  };
   const askItem = (): AskHotkeyItem | undefined => (hotkey ? { on: hotkey.on, chord, toggle: (on) => setHotkey(on) } : undefined);
   const setHotkey = (on: boolean) => {
     const outcome = hotkey?.set(on);
@@ -91,7 +101,10 @@ if (!app.requestSingleInstanceLock()) {
     // The overlay is kept ready only while the chord can open it.
     if (outcome === "on") ask?.warm();
     else ask?.cool();
+    syncTray();
     showMenu(current, true);
+    // Off with no window open, nothing keeps the app on Windows and Linux.
+    lastWindowCheck();
   };
   app.on("before-quit", () => {
     hotkey?.stop();
@@ -230,7 +243,7 @@ if (!app.requestSingleInstanceLock()) {
         if (started === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
         if (started === "on") ask.warm();
       }
-      if (hasTray(process.platform)) tray = new HostTray(trayIconFile(__dirname), () => host.reopen("tray"));
+      syncTray();
       showMenu(current, true);
       host.start();
     },

@@ -113,7 +113,7 @@ The new app starts its own daemon at its next launch and brings that Herdr's sav
 
 ### What differs from the macOS app
 
-- Closing the last window keeps the app running on every system, so Ask with a hotkey still answers; reopen it from the Dock on macOS or the tray icon on Windows and Linux, and quit it from the app menu or the tray.
+- Closing the last window keeps the app running on macOS, and on Windows and Linux only while Ask with a hotkey is on, so its chord still answers; reopen it from the Dock on macOS or the tray icon on Windows and Linux, and quit it from the app menu or the tray. With the hotkey off, Windows and Linux show no tray icon and closing the last window quits the app.
   Either way `hided` keeps running after the app is gone, as [First launch](first-launch.md#first-launch) describes.
 - The app's profile is `%APPDATA%\hide-desktop` on Windows and `~/.config/hide-desktop` on Linux, instead of `~/Library/Application Support/hide-desktop`.
 - First launch installs the `hide` command and, once the first-run wizard's agent choice is answered, each chosen agent's hook or extension and skill, as on macOS ([What the first launch installs](first-launch.md#what-the-first-launch-installs)).

@@ -11,19 +11,20 @@ Ask with a hotkey lets the operator press a chord anywhere, pick what is on the 
 The chord is ⌘⇧Space on macOS and Ctrl+Shift+Space on Windows.
 It is off until the operator turns it on with the checkable `⌘⇧Space 단축키로 묻기` item under Settings in the app menu (Windows: the same item in the tray's menu too); the choice is kept in `ask-hotkey.json` in the profile and taken again at the next launch.
 When another app already holds the chord, the item stays unchecked, the stored choice is off, and a system notification says so (`ask.hotkey_taken` in the host log); nothing else changes.
-The app stays running when its last window closes on every system, so the chord answers with no window open: on macOS the Dock icon opens a window again, and on Windows and Linux a tray icon does, with `Hide 열기` and the switch together, then a line and Quit with `Ctrl+Shift+Q` beside it, the app menu's chord (Doop ⑦).
-Quitting from the menu or the tray still quits, and a ready update is installed when the last window closes on macOS and Windows, as quitting would; the pick's own windows waiting hidden (the overlay, the small window between picks) do not count as open (`desktop/src/main/resident.ts`). A Linux package installs only through Restart, which asks for a password.
+The app stays running when its last window closes on macOS, as a Mac app does, and on Windows and Linux only while the switch is on, so the chord answers with no window open (operator decision, 2026-12-15): on macOS the Dock icon opens a window again, and on Windows and Linux a tray icon does, with `Hide 열기` and the switch together, then a line and Quit with `Ctrl+Shift+Q` beside it, the app menu's chord (Doop ⑦).
+With the switch off, Windows and Linux show no tray icon and closing the last window quits the app, as before the switch existed; turning the switch off with no window open quits it at once, and turning it on brings the tray icon (`staysWithoutWindow`, `desktop/src/main/resident.ts`).
+Quitting from the menu or the tray still quits, and a ready update is installed when the last window closes on macOS and Windows, as quitting would; the pick's own windows waiting (the overlay, the small window between picks) do not count as open. A Linux package installs only through Restart, which asks for a password.
 Linux has no chord this round: no menu item, no reader in its package ([INSTALL.md](../INSTALL.md#what-each-system-supports)).
 
 ## The press and the pick
 
 Desktop owner: `desktop/src/main/ask/askHost.ts` (`AskHost`), `desktop/src/main/ask/pick.ts`, `desktop/src/main/ask/pickPage.ts`, `desktop/src/main/ask/capture.ts`, `desktop/src/main/ask/stack.ts`, `desktop/src/main/ask/coords.ts`, `desktop/static/pick.*`.
 
-A press puts Hide's face beside the pointer at once, with `무엇을 볼까요?` beside it, and leaves the screen as it is: nothing dims and nothing is picked yet.
+A press puts Hide's face beside the pointer at once, with `무엇을 볼까요?` beside it, and leaves the screen as it is: nothing dims and nothing is picked yet (measured 2026-12-15 with a still pointer: on screen within 0.1 s in 30 of 30 presses on macOS and on Windows).
 The small window takes the keyboard at the same moment, folded: it draws nothing and lets every mouse event through to the overlay under it, so the first drag and the first key after the face shows are Hide's, never the app's under it.
 What the press takes of the screen comes in behind the face: one picture of every display, the window list, and every window's own picture in one capture.
 The order is each system's own (measured 2026-12-15).
-On macOS the displays' picture starts first and the face shows 20 ms after it, since macOS 15.4 and later put a window that asked to be left out of captures into them all the same, and a face shown at once was in 6 of 6 pictures; on Windows a capture holds the app for about 0.1 s, so the face shows first and the picture after it, the overlay left out of captures (`setContentProtection`), which Windows keeps.
+On macOS the overlay takes the mouse first, drawing nothing, then the displays' picture starts and the face shows 20 ms after it, since macOS 15.4 and later put a window that asked to be left out of captures into them all the same, and a face shown at once was in 6 of 6 pictures; on Windows a capture holds the app for about 0.1 s, so the face shows first and the picture after it, the overlay left out of captures (`setContentProtection`), which Windows keeps.
 The small window is left out of every capture of its press until the pictures are in.
 On macOS the window list is CoreGraphics' own on-screen list, front to back, read by the system's `osascript` in about 0.03 s (agent-desktop's `list-windows` took 0.5 s and is not in stacking order); on Windows it is agent-desktop's, which is.
 Once the list is in, the overlay draws a thin outline round the window under the pointer, and once that window's text is read, round the element under it; a window is read when the overlay first outlines it, so an app slow to its first read is woken then (on macOS an Electron or Chromium app builds its tree on that read, through `AXManualAccessibility` / `AXEnhancedUserInterface`, about 2 s; on Windows UI Automation has no such switch and the first read is simply slower), and a window the pointer never visits is never read.
@@ -34,9 +35,11 @@ An edge that would fall outside its display, such as a full-screen app's or a ma
 Hide's own windows (the main window, the overlay, the small window) are never picked, and a pick offers the 16 frontmost windows at most (the rest are counted in the log); pictures are kept only for those.
 A capture that has not answered in four seconds holds no press, and while one hangs no other of its kind starts, so a stalled capture never stacks up or gives a later press its picture.
 The overlay's windows and the small window are made when the switch is turned on, and the small window's page loaded from the core as soon as one answers, so a press only shows them: made at each press they took about 2 s on Windows, and a drag in that time reached the app under them.
-Between presses macOS keeps the overlay hidden, and Windows keeps it shown outside every display and moves it onto its display at the press, since showing a hidden window there takes 0.17 s.
-Leaving a display's overlay (for another display, or the small window over it) drops that overlay's outline. When a pick ends (Escape, send, close), the shown overlay windows are destroyed rather than hidden and reused (on Windows a non-focusable transparent overlay stops receiving left-button `mousedown` after hide/show), and fresh ones are made right after for the next press while the switch stays on.
-They are made again when a display is added, removed or changed, and destroyed without re-creating when the switch is turned off or the app quits.
+Every pick uses the same overlay windows: one made again after each pick drew its first face 0.1 to 0.3 s later.
+When a pick ends (Escape, send, close) the overlay lets the mouse through at once, its page draws nothing and says so, and then it is put away: macOS hides it, and Windows leaves it on its display, unseen (`setOpacity(0)`) and letting every mouse event through, since a non-focusable transparent overlay there that was hidden and shown again, or moved back from outside the displays, no longer got the left button's press (measured 2026-12-15), and showing a hidden one takes 0.17 s.
+So while the switch is on, Windows keeps an unseen window over each display; a game in exclusive full screen is not promised the hotkey ([INSTALL.md](../INSTALL.md#what-each-system-supports)).
+Leaving a display's overlay (for another display, or the small window over it) drops that overlay's outline.
+The overlay windows are made again when a display is added, removed or changed, and destroyed when the switch is turned off or the app quits.
 
 | Operator does | What happens |
 | --- | --- |
