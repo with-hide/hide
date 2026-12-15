@@ -27,6 +27,8 @@ pub(super) type Terminate = Box<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Default)]
 struct TapState {
+    /// A holder scan has supplied the list, possibly an empty one.
+    listed: bool,
     /// The panes whose output passed here, each with the grid it is drawn
     /// at; `(0, 0)` until the service says.
     panes: BTreeMap<String, (u16, u16)>,
@@ -179,6 +181,7 @@ impl TapHub {
                     cols: 0,
                 }));
             }
+            state.listed = true;
             started
         };
         self.tell_folders(live);
@@ -234,6 +237,14 @@ impl TapHub {
     /// Takes each host connection in turn until the listener closes.
     pub(super) fn accept(self: &Arc<Self>, taps: &LocalListener) {
         while let Ok(stream) = taps.accept() {
+            // Welcome replaces the host's saved list. Until the first
+            // successful scan an empty map says nothing about survivors.
+            // Wait here so a slow scan holds at most one connection.
+            drop(
+                self.ready
+                    .wait_while(lock(&self.state), |state| !state.listed)
+                    .unwrap_or_else(std::sync::PoisonError::into_inner),
+            );
             let hub = Arc::clone(self);
             std::thread::spawn(move || hub.attach(stream));
         }
@@ -634,6 +645,7 @@ mod tests {
         let endpoint = root.path().join("tap.sock");
         let listener = LocalListener::bind(&endpoint).unwrap();
         let hub = Arc::new(TapHub::default());
+        hub.live(&[]);
         {
             let hub = Arc::clone(&hub);
             std::thread::spawn(move || hub.accept(&listener));
@@ -705,6 +717,7 @@ mod tests {
         let endpoint = root.path().join("tap.sock");
         let listener = LocalListener::bind(&endpoint).unwrap();
         let hub = Arc::new(TapHub::default());
+        hub.live(&[]);
         let _ = hub.folder_of.set(Box::new(|pane| {
             (pane == "w1:p1").then(|| "/work/shop-api".to_owned())
         }));
@@ -739,6 +752,7 @@ mod tests {
         let endpoint = root.path().join("tap.sock");
         let listener = LocalListener::bind(&endpoint).unwrap();
         let hub = Arc::new(TapHub::default());
+        hub.live(&[]);
         {
             let hub = Arc::clone(&hub);
             std::thread::spawn(move || hub.accept(&listener));

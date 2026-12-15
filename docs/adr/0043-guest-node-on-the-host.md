@@ -29,6 +29,7 @@ A size the host's screen writes on the tap resizes the pane, as the guest's core
 It lists each by the id its core names it by (`Holders::live_pane_ids`), never by the name its record's file has, so the host, the node's sessions and the guest's core name one pane one way.
 With no link, from its start to its first one too, nothing the node reports waits for a core that is not there, and its diagnostics go to the host's log.
 After its own restart the daemon lists each guest's panes again from the file and starts the node of a guest that still has panes from the build it last ran (`h/node.json`), with the guest away.
+The node sends its first pane list only after it has read the holders' records, since that list replaces the saved one and an empty list lets the host retire a temporary project.
 A screen of this machine draws a guest's pane and types into it by its `guest:` address, and `hide pane send` types text and Enter into it through the tap once the node is there to take them, the two as one submission as above, or text or Enter alone as keys; this machine keeps no text of a guest's pane, so a read is refused as `guest_pane_read`, a named key as `guest_pane_keys` and a paste as `paste_unsupported`.
 
 ### A guest's build on the host
