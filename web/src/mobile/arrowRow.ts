@@ -1,4 +1,4 @@
-// Whether the arrow keys over the phone's terminal are unfolded (with-hide/hide#3978): one choice for every terminal this phone
+// Whether the arrow keys over the phone's terminal are unfolded (with-hide/hide issue 3978): one choice for every terminal this phone
 // opens, of every computer, kept in this browser and started unfolded. Nothing of it is sent to a computer.
 
 import { create } from "zustand";

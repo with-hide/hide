@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The keys over the terminal's reply (with-hide/hide#3978): the two rows of a computer whose hello says `terminal_keys`, the five
+// The keys over the terminal's reply (with-hide/hide issue 3978): the two rows of a computer whose hello says `terminal_keys`, the five
 // keys of one before it, and keys tapped faster than the computer answers.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -53,6 +53,17 @@ async function onTerminal(terminalKeys: boolean) {
     await serve({ type: "hello", mac_name: "Mac", phone_id: "p", name: null, vapid_public_key: "k", notifications: "off", ...(says ? { terminal_keys: true } : {}) });
     await serve({ type: "agents", groups: [{ group: "seen", count: 2, rows: [{ kind: "agent", ...agent("w1:p1") }, { kind: "agent", ...agent("w1:p2") }] }], devices: [], interface_language: "en", color_theme: null });
   };
+  /** The connection drops, and the page's own retry greets the computer again, which says `terminal_keys` or does not. */
+  const reconnect = async (says: boolean) => {
+    vi.useFakeTimers();
+    const lost = socket();
+    await act(async () => { lost.readyState = 3; lost.onclose?.(); });
+    // The retry opens one socket; the clock stops there, before the page would give that one up too.
+    await act(async () => { await vi.advanceTimersToNextTimerAsync(); });
+    expect(socket()).not.toBe(lost);
+    vi.useRealTimers();
+    await greet(says);
+  };
   const open = async (pane: string) => {
     await act(async () => connection.openDetail({ device_id: "local", pane_id: pane }, "terminal"));
     await serve({ type: "conversation", device_id: "local", pane_id: pane, state: "none", mode: "reset", messages: [], before: null });
@@ -69,7 +80,7 @@ async function onTerminal(terminalKeys: boolean) {
   /** The computer's answer to the last key it was sent. */
   const answer = (ok = true, reason: string | null = null) => serve({ type: "input_result", request_id: String(socket().sent.findLast((message) => message.type === "input")!.request_id), ok, reason });
   const names = () => [...container.querySelectorAll<HTMLButtonElement>("[data-phone-key], [data-phone-arrows]")].filter((one) => !one.closest("[hidden]")).map((one) => one.getAttribute("aria-label"));
-  return { container, connection, socket, serve, greet, open, key, tap, pressed, answer, names, arrows: () => container.querySelector<HTMLButtonElement>("[data-phone-arrows]")! };
+  return { container, connection, open, reconnect, key, tap, pressed, answer, names, arrows: () => container.querySelector<HTMLButtonElement>("[data-phone-arrows]")! };
 }
 
 beforeEach(() => {
@@ -120,18 +131,9 @@ it("sends each new key by the name the computer takes", async () => {
 });
 
 it("keeps the five keys for a computer that does not say it takes more, judged again on each connection", async () => {
-  const { container, names, socket, greet } = await onTerminal(false);
+  const { container, names, reconnect } = await onTerminal(false);
   expect(names()).toEqual(FIVE);
   expect(container.querySelector("[data-phone-arrow-row]")).toBeNull();
-  const reconnect = async (says: boolean) => {
-    vi.useFakeTimers();
-    const before = FakeSocket.instances.length;
-    await act(async () => { socket().readyState = 3; socket().onclose?.(); });
-    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-    expect(FakeSocket.instances.length).toBeGreaterThan(before);
-    vi.useRealTimers();
-    await greet(says);
-  };
   await reconnect(true);
   expect(names()).toEqual([...ARROWS, ...ROW]);
   await reconnect(false);
@@ -164,7 +166,7 @@ it("takes eight keys behind the one on its way, draws the keys off past them, an
 });
 
 it("forgets the keys that wait when one is refused, the detail closes, another pane opens or the connection drops", async () => {
-  const { container, connection, tap, answer, open, pressed, socket, greet } = await onTerminal(true);
+  const { container, connection, tap, answer, open, pressed, reconnect } = await onTerminal(true);
   await tap("down", "enter");
   await answer(false, "in_flight");
   expect(container.querySelector("[data-phone-input-error]")).not.toBeNull();
@@ -183,11 +185,7 @@ it("forgets the keys that wait when one is refused, the detail closes, another p
   expect(pressed().slice(2)).toEqual(["w1:p2 left"]);
 
   await tap("right", "enter");
-  vi.useFakeTimers();
-  await act(async () => { socket().readyState = 3; socket().onclose?.(); });
-  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
-  vi.useRealTimers();
-  await greet(true);
+  await reconnect(true);
   expect(pressed().slice(3)).toEqual(["w1:p2 right"]);
   await tap("tab");
   expect(pressed().slice(4)).toEqual(["w1:p2 tab"]);

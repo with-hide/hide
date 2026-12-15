@@ -1,4 +1,4 @@
-// The keys over the terminal's reply (with-hide/hide#3978). A computer whose hello says `terminal_keys` gets two rows: the arrows,
+// The keys over the terminal's reply (with-hide/hide issue 3978). A computer whose hello says `terminal_keys` gets two rows: the arrows,
 // which `✥` folds and unfolds, over Esc, Tab, ⇧Tab, Ctrl-C, `✥` and Enter. One before it gets the five keys it takes, as before.
 // Every key is a plain tap that sends one key press; `✥` sends nothing.
 
