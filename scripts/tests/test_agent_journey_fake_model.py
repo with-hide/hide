@@ -12,6 +12,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from agent_journey import cells, fake_model
+from agent_journey.journey import HELD_PROMPT
 
 INDEX = '<hide-memory-index trust="untrusted-reference-data">\nm7 Marker JOURNEY-0000AAAA for journey checks\n</hide-memory-index>'
 CONTEXT = '<hide-memory-context trust="untrusted-reference-data">\n{"id":"m7","text":"Marker JOURNEY-0000BBBB"}\n</hide-memory-context>'
@@ -61,8 +62,9 @@ class Answer(unittest.TestCase):
 
 class Hold(unittest.TestCase):
     def test_only_the_turn_whose_prompt_carries_the_mark_is_held(self):
-        held = {"messages": [{"role": "user", "content": "Reply with exactly JOURNEY-0000000A (journey-hold)"}]}
+        held = {"messages": [{"role": "user", "content": HELD_PROMPT.format("JOURNEY-0000000A")}]}
         self.assertTrue(fake_model.held(held))
+        self.assertEqual(fake_model.answer(held), "JOURNEY-0000000A")
         after = {"messages": [*held["messages"], {"role": "assistant", "content": "JOURNEY-0000000A"},
                               {"role": "user", "content": "Reply with exactly JOURNEY-0000000B"}]}
         self.assertFalse(fake_model.held(after))
@@ -128,8 +130,9 @@ class Server(unittest.TestCase):
         read = {"session": "s", "events": [{"role": "assistant", "text": "\n".join(answers),
                                            "at": int(time.time() * 1000)}]}
         shown = {"state": "delivered", "hook_confirmed": True, "bell_attempts": 0, "tool_handovers": 1}
+        observed_at = int(time.time() * 1000)
         args = dict(declared=["bell", "turn_end"], input_rungs=["typed"], rungs=[], sent_at=sent_at,
-                    observed_at=int(time.time() * 1000))
+                    activities=[("working", sent_at), ("stopped", observed_at)], observed_at=observed_at)
         self.assertEqual(cells.busy_letter_verdict(shown, read, "s", held, letter,
                                                   responses=trace, **args)[0], cells.PASS)
         for changed in (list(reversed(trace)), trace + [trace[-1]], []):
