@@ -3177,7 +3177,7 @@ describe("a step the operator confirmed", () => {
   describe("when the app asks something of its own first", () => {
     const at = (y: number, x = 20, width = 500): AdRect => ({ x, y, width, height: 30 });
     type Asking = { says?: string[]; buttons?: string[]; change?: (dialog: AdNode, reads: number) => void };
-    const deleting = ({ says = ["정말 삭제할까요?"], buttons = ["확인", "취소"], change }: Asking = {}) => {
+    const deleting = ({ says = ["정말 사진 2를 삭제할까요?"], buttons = ["확인", "취소"], change }: Asking = {}) => {
       let shown = 0;
       const harness: Harness = makeHarness({
         focus: "none",
@@ -3203,15 +3203,15 @@ describe("a step the operator confirmed", () => {
     };
 
     it("answers it once as part of the same step, and tells the step by the item that is gone", async () => {
-      for (const says of [["정말 삭제할까요?"], ["‘사진 2’를 삭제할까요?", "되돌릴 수 없어요."]]) {
+      for (const says of [["정말 사진 2를 삭제할까요?"], ["‘사진 2’를 삭제할까요?", "되돌릴 수 없어요."], ["Are you sure you want to delete “사진 2”?", "This can’t be undone."]]) {
         const { harness, outcome } = await run({ says });
         expect(outcome, says[0]).toMatchObject({ outcome: "done", did: expect.stringContaining("no longer in its list") });
         expect(harness.world.clickCalls).toEqual(["@x:del1", "@x:yes0"]);
       }
     });
 
-    it("goes on only with a question of the very amount that was allowed", async () => {
-      for (const [says, outcome, presses] of [["10,000원을 결제할까요?", "unconfirmed", 2], ["결제할까요?", "unconfirmed", 2], ["20,000원을 결제할까요?", "unconfirmed", 1], ["110,000원을 결제할까요?", "unconfirmed", 1], ["10,000달러를 결제할까요?", "unconfirmed", 1]] as const) {
+    it("never goes on with a payment: the amount may be another, so its yes is a step of its own", async () => {
+      for (const says of ["10,000원을 결제할까요?", "결제할까요?", "20,000원을 결제할까요?", "총 20,000원입니다. 계속할까요?"]) {
         const harness: Harness = makeHarness({
           focus: "none",
           change: (snapshot) => {
@@ -3220,8 +3220,10 @@ describe("a step the operator confirmed", () => {
             snapshot.tree.children.push({ role: "sheet", bounds: { x: 200, y: 200, width: 300, height: 200 }, children: [{ role: "statictext", value: says, bounds: at(210, 210, 200) }, ...["확인", "취소"].map((name, n) => ({ ref_id: `@x:yes${n}`, role: "button", name, available_actions: ["Click"], bounds: at(330, 210 + n * 100, 80) }))] });
           },
         });
-        expect(await confirmed(harness, await asks(harness, () => ({ kind: "click", ref: "@x:pay" }))), says).toMatchObject({ outcome });
-        expect(harness.world.clickCalls.length, says).toBe(presses);
+        expect(await confirmed(harness, await asks(harness, () => ({ kind: "click", ref: "@x:pay" }))), says).toMatchObject({ outcome: "unconfirmed", code: "opened" });
+        expect(harness.world.clickCalls, says).toEqual(["@x:pay"]);
+        ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+        expect(await harness.act({ ...conversation, action: { kind: "click", ref: "@x:yes0" } }), says).toMatchObject({ status: "needs_confirm", confirm: { kind: "pay" } });
       }
     });
 
@@ -3251,6 +3253,8 @@ describe("a step the operator confirmed", () => {
 
     it("answers none that names another item, has no one yes, asks about something else, or is not the same by the time of the press", async () => {
       const others: Record<string, Asking> = {
+        "nothing of what": { says: ["정말 삭제할까요?"] },
+        "the one and another": { says: ["사진 2와 사진 3을 삭제할까요?"] },
         "another item of the list": { says: ["사진 3을 삭제할까요?"] },
         "a name that stands nowhere else": { says: ["‘가족 앨범’을 삭제할까요?"] },
         "two that say yes": { buttons: ["확인", "계속"] },
@@ -3261,8 +3265,8 @@ describe("a step the operator confirmed", () => {
         "an item that was not in the list": { says: ["사진 4를 삭제할까요?"] },
         "an item whose name holds the one's": { says: ["사진 22를 삭제할까요?"] },
         "a person in plain words": { says: ["이하나 대화를 삭제할까요?"] },
-        "other words as soon as it stands": { change: (dialog, reads) => void (reads > 1 && (dialog.children![0]!.value = "이 항목을 삭제할까요?")) },
-        "other words by then": { change: (dialog, reads) => void (reads > 2 && (dialog.children![0]!.value = "삭제할까요?")) },
+        "other words as soon as it stands": { change: (dialog, reads) => void (reads > 1 && (dialog.children![0]!.value = "사진 2 파일을 삭제할까요?")) },
+        "other words by then": { change: (dialog, reads) => void (reads > 2 && (dialog.children![0]!.value = "사진 2를 삭제할까요?")) },
       };
       for (const [what, asking] of Object.entries(others)) {
         const { harness, outcome } = await run(asking);

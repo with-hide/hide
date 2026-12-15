@@ -53,8 +53,8 @@ describe("which steps are hard to undo", () => {
   it("tells an act from a place that is called after one, by the same rule for a button as for a link", async () => {
     for (const role of ["button", "link", "menuitem", "group"]) {
       const on = (name: string) => kindOf(page(node(role, name, [], { available_actions: ["Click"] })), name);
-      for (const name of ["게시판 목록", "결제 내역", "결제 수단", "삭제된 항목", "대화를 삭제하는 방법", "Post history", "Post list", "New post", "Purchase history", "게시 목록"]) expect(await on(name), `${role} ${name}`).toBeNull();
-      for (const [name, kind] of [["결제 10,000원", "pay"], ["10,000원 결제하기", "pay"], ["Pay $10", "pay"], ["Confirm and pay", "pay"], ["전송 ⌘↩", "send"], ["Delete", "delete"], ["Post now", "submit"], ["Post comment", "submit"], ["Send to 김하나", "send"], ["Delete 사진 2", "delete"], ["김하나에게 send", "send"], ["선택한 파일 삭제", "delete"]] as const) expect(await on(name), `${role} ${name}`).toBe(kind);
+      for (const name of ["게시판 목록", "결제 내역", "결제 수단", "삭제된 항목", "대화를 삭제하는 방법", "Payment history", "New post", "게시 목록"]) expect(await on(name), `${role} ${name}`).toBeNull();
+      for (const [name, kind] of [["결제 10,000원", "pay"], ["10,000원 결제하기", "pay"], ["Pay $10", "pay"], ["Confirm and pay", "pay"], ["전송 ⌘↩", "send"], ["Delete", "delete"], ["Post now", "submit"], ["Post comment", "submit"], ["Send to 김하나", "send"], ["Delete 사진 2", "delete"], ["Delete history", "delete"], ["댓글 게시", "submit"], ["김하나에게 보내기", "send"], ["김하나에게 send", "send"], ["선택한 파일 삭제", "delete"]] as const) expect(await on(name), `${role} ${name}`).toBe(kind);
     }
   });
 
@@ -117,6 +117,8 @@ describe("which steps are hard to undo", () => {
     const dialog = (words: string) => page({ role: "dialog", bounds: WINDOW.bounds, children: [text(words), button("확인"), button("취소")] });
     expect(await kindOf(dialog("정말 삭제할까요?"), "확인")).toBe("delete");
     expect(await kindOf(dialog("정말 삭제할까요?"), "취소")).toBeNull();
+    // One that says how much is a payment, though nothing in it names the act.
+    expect(await kindOf(dialog("총 12,000원입니다. 계속할까요?"), "확인")).toBe("pay");
     expect(await kindOf(dialog("새 버전이 있어요"), "확인")).toBeNull();
     // An app's own question may be a window of its own; a window that holds a list or a page is none.
     const own = (...more: AdNode[]): AdNode => ({ role: "window", bounds: WINDOW.bounds, children: [text("파일을 삭제할까요?"), ...more, button("예"), button("아니요")] });
@@ -232,6 +234,9 @@ describe("who and how much a card is about", () => {
     expect(await cardFor(page(button("59,000원 결제")), "59,000원 결제")).toMatchObject({ label: "59,000원 결제", whole: true });
     expect(await cardFor(page(text("결제 수단"), button("결제하기")), "결제하기")).toMatchObject({ whole: false, missing: true });
     expect(await cardFor(page(button("삭제")), "삭제")).toMatchObject({ whole: false, missing: true });
+    // An app's own question that does not say of what is told as such.
+    const asks = (words: string) => page({ role: "dialog", bounds: WINDOW.bounds, children: [text(words), button("확인"), button("취소")] });
+    expect([(await cardFor(asks("정말 삭제할까요?"), "확인")).missing, (await cardFor(asks("사진 2를 삭제할까요?"), "확인")).missing]).toEqual([true, false]);
     // An amount the card has no room for is not on it.
     for (const [long, missing] of [[35, false], [70, true]] as const) {
       const card = await cardFor(page(button(`Pay for ${"a".repeat(long)} $10`)), `Pay for ${"a".repeat(long)} $10`);

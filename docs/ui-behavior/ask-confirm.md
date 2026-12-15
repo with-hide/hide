@@ -14,9 +14,9 @@ Rule: one place decides it for every click and key, from what the press would do
 | Pressed | Asked about |
 | --- | --- |
 | Anything called by an act of sending, submitting (등록 too), deleting or paying, in Korean, English, Japanese or Chinese, by its name or its description, or anything drawn in one (`메시지 삭제`, `결제 10,000원`, `Pay $10`) | Yes, whatever is written |
-| Anything that only mentions one and leads somewhere (`결제 내역`, `게시판 목록`, `삭제된 항목`, `Post history`) | No; one rule for a button, a link, a row and whatever else a reader calls it (`namedAct`) |
+| Anything that only mentions one and leads somewhere (`결제 내역`, `게시판 목록`, `삭제된 항목`, `Payment history`) | No; told by where the act stands, last in Korean, Japanese and Chinese and first or last in English (so `Post list` is asked about), by one rule for a button, a link, a row and whatever else a reader calls it (`namedAct`) |
 | A control with no name (an arrow sign or a shortcut such as `Ctrl+Enter` is none), or one whose name could mean anything (`확인`, `완료`, `OK`, `답장`; `tellsItself`), that reaches words still to be sent | Yes; with nothing written beside it, no |
-| The yes of a dialog whose own words speak of such an act, or of a window that is only such a question | Yes |
+| The yes of a dialog whose own words speak of such an act or say an amount of money, or of a window that is only such a question | Yes |
 | Return in a box, whatever the modifiers | Yes, as what the send, submit or pay button beside the box does; the key itself is pressed, never a button in its place, and since a key did not reach a window behind others on macOS or Windows (it then ends `unconfirmed` with nothing sent), every agent is told to press the button |
 | Space or Return on a control | As a press on that control |
 | Delete or Backspace on an item, with no box in the focus | Yes |
@@ -69,8 +69,8 @@ From then on nothing makes it again: not a second answer from another screen, no
 Only a way the app refused, which did nothing, lets the next one go (the click posted to a window of a measured kind on Windows), after the same check in its own turn.
 A step told to stop stays stopped, whatever the switch says after.
 A control only the real mouse or keyboard reaches is the person's: `마지막은 직접 눌러 주세요`.
-When the app asks something of its own right then, in the same window (`정말 삭제할까요?`), Hide answers it as part of the same step and asks nobody again: by the one yes of that very dialog, once, while the room, the dialog and its words are still those it first showed, and only when it asks about the same act and only asks again (`onlyReasks`).
-Its words may be what such a question is made of, and the item and the amount that were confirmed, the amount the button says or else the only one on the card; any other word or number, such as another item, `모든 사진` or another amount, or no one yes, leaves it to the person, and a press there later is a step of its own.
+When the app asks something of its own right then, in the same window, Hide answers it as part of the same step only when it names the very thing the card was about (`정말 ‘사진 2’를 삭제할까요?`) and otherwise only asks again (`yesOf`): by its one yes, once, while the room, the dialog and its words are still those it first showed, in the turn of the press.
+A question that names nothing, another thing or more than the one, one with no one yes, and every question after a payment, whose amount may be another, is left unanswered, and its yes is a step of its own with a new card; a card for a question that does not say of what says that it could not be read.
 
 ## What counts as done
 

@@ -22,7 +22,7 @@ import type { PickWindow } from "../pick";
 import { hasWords, isEditable, isSecure, isSetting, normalizeFieldValue, pageAddress, readBox, searches } from "./box";
 import { isActivatingKey, isSendKey, normalizeKeyCombo, type ElementIdentity } from "./contract";
 import { alike, entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo, ROWS_ROLES } from "./find";
-import { amountFor, namedIn, onlyReasks, saysAmount, saysYes, type FinalKind } from "./finalWords";
+import { namedIn, namesOne, onlyReasks, saysAmount, saysYes, type FinalKind } from "./finalWords";
 import { actOf, besideOf, called, namedFinal, opens, takesPress, tellsItself } from "./press";
 import { apart, plainKey, sharedParts, type Reached, type ReachedBox } from "./reach";
 import { digest, shownIn } from "./scene";
@@ -62,8 +62,11 @@ const wordsOf = (node: AdNode, but?: AdNode): string[] =>
     .filter((child) => child !== but && !isEditable(child))
     .flatMap((child) => (repeatsInnerText(child, child.name ?? "") ? wordsOf(child, but) : [ownText(child, nodeRole(child)), ...wordsOf(child, but)]));
 
-/** What `dialog` asks about, when that is hard to undo. */
-const asksAbout = (dialog: AdNode): FinalKind | null => [dialog.name, dialog.description, ...wordsOf(dialog)].map(namedIn).find((kind) => kind !== null) ?? null;
+/** What `dialog` asks about, when that is hard to undo; one that says how much asks about a payment. */
+function asksAbout(dialog: AdNode): FinalKind | null {
+  const words = [dialog.name ?? "", dialog.description ?? "", ...wordsOf(dialog)];
+  return words.map(namedIn).find((kind) => kind !== null) ?? (saysAmount(words.join(" ")) ? "pay" : null);
+}
 
 /** Whether a whole window is a question of its own, as an app's native one is: words and buttons, and no page, list or box. */
 const isQuestion = (window: AdNode): boolean => nodesWhere(window, (node) => PAGE_ROLES.has(node.role) || ROWS_ROLES.has(node.role) || isEditable(node)).length === 0;
@@ -77,18 +80,22 @@ const askedAbout = (line: readonly AdNode[]): FinalKind | null => {
 /**
  * The yes of `dialog`, which an app put up right as it was told to do the
  * step of `card`: its one control that says yes or is called by that act, in
- * a dialog that only asks again about the same act (`onlyReasks`). Null when
- * any of that is not told, such as one that names another thing, more than
- * the one, or another amount than the card did.
+ * a dialog that names the very thing the card was about and only asks again
+ * about the same act (`onlyReasks`). Null when any of that is not told, such
+ * as one that names nothing, another thing or more than the one, and for
+ * every payment, since the amount may be another: that yes is a step of its
+ * own, with a card of its own.
  */
 export function yesOf(dialog: AdNode, card: FinalCard): AdNode | null {
+  if (card.kind === "pay") return null;
   const about = asksAbout(dialog);
   const controls = nodesWhere(dialog, (node) => takesPress(node) && Boolean(node.ref_id) && !hiddenByState(node.states));
   const yes = controls.filter((node) => !(node.states ?? []).includes("disabled") && (saysYes(node.name) || actOf(node) === card.kind));
   if (yes.length !== 1 || !(about === card.kind || (about === null && actOf(yes[0]!) === card.kind))) return null;
   const words = (node: AdNode): string[] => (controls.includes(node) || hiddenByState(node.states) ? [] : [node.name ?? "", node.description ?? "", ownText(node, nodeRole(node)), ...(node.children ?? []).flatMap(words)]);
   // The yes itself may name the thing too ("2장 삭제").
-  return onlyReasks([...words(dialog), yes[0]!.name ?? ""].join(" "), card.told) ? yes[0]! : null;
+  const said = [...words(dialog), yes[0]!.name ?? ""].join(" ");
+  return namesOne(said, card.names) && onlyReasks(said, card.names) ? yes[0]! : null;
 }
 
 /** What `dialog` says and offers, wherever it stands: told before its answer to be still the one that came up. */
@@ -197,8 +204,8 @@ export type FinalCard = {
   near: string;
   /** The entry of a list that a delete takes away, as its words alone. */
   item: string | null;
-  /** The names and the one amount the card showed, which an app's own question may say again. */
-  told: string[];
+  /** What the thing the step is about is called, which an app's own question must say: the item, or whom and what is sent. */
+  names: string[];
   facts: FinalFacts;
 };
 
@@ -302,7 +309,7 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
   const about = final.kind === "send" || final.kind === "submit" ? "" : worded(part ? wordsOf(part, final.control) : item ? wordsOf(item) : []).join(" ").replace(/\s+/g, " ").trim();
   // What a person must see before they say yes, and this read does not give.
   const label = final.label.slice(0, LABEL_MAX);
-  const missing = final.kind === "send" || final.kind === "submit" ? texts.length === 0 : final.kind === "pay" ? !saysAmount(about.slice(0, ABOUT_MAX)) && !saysAmount(label) : final.kind === "delete" && about === "";
+  const missing = final.kind === "send" || final.kind === "submit" ? texts.length === 0 : final.kind === "pay" ? !saysAmount(about.slice(0, ABOUT_MAX)) && !saysAmount(label) : final.kind === "delete" && (about === "" || (asking !== undefined && held === asking && onlyReasks(about, [])));
   const title = window.title.replace(/\s+/g, " ");
   const near = byWords ? [...new Set(standing(tree))].filter((one) => !title.includes(one) && !about.includes(one)).join(" · ") : "";
   const page = line.find((node) => PAGE_ROLES.has(node.role)) ?? tree;
@@ -317,7 +324,7 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
     about: clipped(about, ABOUT_MAX),
     near: clipped(near, NEAR_MAX),
     item: final.kind === "delete" && item && !(asking && held === asking) ? squash(entryWords(item)) : null,
-    told: [...(item ?? part ? worded(wordsOf((item ?? part)!, final.control)) : []).filter((one) => !saysAmount(one)), ...texts.map((one) => one.text ?? ""), ...amountFor(label, about.slice(0, ABOUT_MAX))].map((one) => one.replace(/\s+/g, " ").trim()).filter(Boolean),
+    names: (final.kind === "delete" ? [item ? entryName(item) : (worded(part && !asking ? wordsOf(part, final.control) : [])[0] ?? "")] : [window.title, ...standing(tree), ...texts.map((one) => one.text ?? "")]).map((one) => one.replace(/\s+/g, " ").trim()).filter(Boolean),
     facts: {
       window: digest([window.id, window.pid]),
       room: digest([window.title, pageAddress(tree), standing(tree), chosen.map(entryName)]),

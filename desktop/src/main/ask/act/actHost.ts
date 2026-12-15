@@ -1103,7 +1103,7 @@ export class ActHost {
    * else leaves it to the person, and a press there later is asked anew.
    */
   private async answerDialog(asked: ActConfirm, boxes: readonly AdNode[], before: ReadSession, came: AdNode, conversationId: string): Promise<FinalOutcome> {
-    const left: FinalOutcome = { outcome: "unconfirmed", code: "opened", did: "the app asks something of its own before it does it, and Hide left that unanswered: read the window, tell the operator what it asks, and press nothing there unless they ask for it" };
+    const left: FinalOutcome = { outcome: "unconfirmed", code: "opened", did: "the app asks something of its own before it does it, and Hide left that unanswered: read the window and, if it asks about what the operator allowed, press its yes with `--final`, which shows them a card of its own" };
     await this.sleep(DIALOG_SETTLE_MS);
     const window = await this.openNow(before.window);
     if (!window) return left;
