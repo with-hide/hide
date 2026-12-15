@@ -12,7 +12,7 @@ import { namedText } from "../../deskQuote";
 import { lineAt, lineRetries, lineWords, shownLines, type LineTone } from "../../talkLines";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
-import type { DeskJob, DeskThreadRow, SessionPull } from "../../snapshot";
+import type { DeskJob, DeskLiveTurn, DeskThreadAsk, DeskThreadRow, SessionPull } from "../../snapshot";
 import { sameData, useSteady } from "../../steady";
 import { useShellStore } from "../../store";
 import { useUiStore } from "../../ui";
@@ -87,6 +87,9 @@ function LineHead({ mark, title, tone, beside = null, end }: { mark: ReactNode; 
   );
 }
 
+/** What the window knows of a line's thread beside its row: its agent's turn now, and its 내 차례 line, read or not. */
+type LineFacts = { live: DeskLiveTurn | null; ask: DeskThreadAsk | null; resting: DeskThreadAsk | null };
+
 /**
  * One thread's line. While its agent works its second line is the conversation's own working line, Hide AI's words once
  * they came, with the time counting there; its missions and sessions at work hang under it, left out while the one thing
@@ -101,17 +104,28 @@ const ThreadLine = memo(function ThreadLine({ row, last, selected, arrived, jobs
   const live = useShellStore((s) => s.deskLive?.threads?.[String(number)] ?? null);
   const ask = useShellStore((s) => s.deskThreads?.asks.find((one) => one.thread === number) ?? null);
   const resting = useShellStore((s) => s.deskThreads?.resting?.find((one) => one.thread === number) ?? null);
-  const open = useSteady(actions.onOpen)!;
+  return (
+    <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(action) => actions.onMenu(row, action)} data-desk-thread-menu={String(number)}>
+      <ThreadLineView row={row} last={last} selected={selected} slides={slides} jobs={jobs} failure={failure} facts={{ live, ask, resting }} actions={actions} />
+    </EntryContextMenu>
+  );
+}, sameData);
+
+/** The line as drawn, from what it is given alone: a picture of one (the What's new window) gives it an example's. */
+export function ThreadLineView({ row, last, selected = false, slides = false, jobs, failure = null, facts, actions }: { row: DeskThreadRow; last: boolean; selected?: boolean; slides?: boolean; jobs: Readonly<Record<string, DeskJob>>; failure?: string | null; facts: LineFacts; actions: Pick<ThreadLineActions, "onOpen" | "onCancel" | "onRetry" | "child" | "pulls"> }) {
+  const { t } = useInterfaceTranslation();
+  const number = row.number;
+  const { ask } = facts;
   const child = useSteady(actions.child)!;
-  const words = lineWords(row, { ask, resting, live, agent: agentProductName(row.agent) ?? "", jobs }, t);
+  const words = lineWords(row, { ...facts, agent: agentProductName(row.agent) ?? "", jobs }, t);
   const at = lineAt(row, words, ask);
   const pulls = actions.pulls.of(row) ?? NO_PULLS;
   const work = row.child_work && !(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session")) ? row.child_work : null;
   const lines = useMemo(() => (work ? child(number) : null), [child, work !== null, number]);
   const strong = words.tone === "ask" || words.tone === "read";
   const back = !strong && words.tone !== "stop" && words.turn === null && row.state === "done" && !row.child_work;
-  const line = (
-    <LineFrame last={last} selected={selected} arrived={slides} label={`#${number} ${row.title}`} onOpen={() => open(number)} data-desk-line={number} data-desk-line-state={row.state} data-desk-line-tone={words.tone}>
+  return (
+    <LineFrame last={last} selected={selected} arrived={slides} label={`#${number} ${row.title}`} onOpen={() => actions.onOpen(number)} data-desk-line={number} data-desk-line-state={row.state} data-desk-line-tone={words.tone}>
       <LineHead
         mark={<ThreadMark row={row} data-desk-line-mark={row.mark ?? "none"} />}
         title={row.title}
@@ -136,15 +150,10 @@ const ThreadLine = memo(function ThreadLine({ row, last, selected, arrived, jobs
       ) : words.text && !(work && words.tone === "quiet") ? (
         <span className={cn("min-w-0 truncate text-caption leading-normal", UNDER, TONE[words.tone])} data-desk-line-words={words.tone}>{words.text}</span>
       ) : null}
-      {work && lines ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} faced={null} onThread={() => open(number)} actions={lines} /> : null}
+      {work && lines ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} faced={null} onThread={() => actions.onOpen(number)} actions={lines} /> : null}
     </LineFrame>
   );
-  return (
-    <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(action) => actions.onMenu(row, action)} data-desk-thread-menu={String(number)}>
-      {line}
-    </EntryContextMenu>
-  );
-}, sameData);
+}
 
 function LineAction({ name, label, onClick }: { name: string; label: string; onClick: () => void }) {
   return <Button variant="text-link" size="inline" className="pointer-events-auto relative text-caption text-subtle-foreground" onClick={onClick} data-desk-line-action={name}>{label}</Button>;
