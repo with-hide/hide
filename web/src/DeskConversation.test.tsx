@@ -388,7 +388,8 @@ describe("a bot's lasting conversation", () => {
     rows = [row(7, "구독자 변화", { agent: "codex", state: "stopped", blocked: "signed_out" })];
     await open();
     await press("[data-desk-line='7'] [data-desk-line-open]");
-    expect(find(`${SIDE} [data-desk-composer-notice]`)?.textContent).toBe("Codex 로그인이 풀려 이 스레드는 보낼 수 없어요");
+    expect(find(`${SIDE} [data-desk-composer-notice]`)?.textContent).toBe("Codex 로그인이 풀렸어요 · 써 둔 말은 풀리면 가요");
+    expect(input(SIDE).getAttribute("aria-placeholder"), "the box says the same before a press").toBe("써 두면 풀린 뒤에 가요");
     expect(find(`${SIDE} [data-desk-talk-sign-in-command='codex'] code`)?.textContent, "no project to start it in: its command to copy").toBe("codex login");
     expect(find(`${SIDE} [data-desk-composer-send]`)?.dataset.deskComposerSend).toBe("waits");
     expect(find(`${SIDE} [data-desk-composer-send]`)?.getAttribute("aria-label")).toBe("보내 두기 · 풀리면 가요");

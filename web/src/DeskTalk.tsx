@@ -410,7 +410,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const answering = live !== null;
   // A conversation the core cannot read until it is restored says so where a send would, and keeps the words (core, desk_conversation_unreadable).
   const unreadable = page === null && read.code === "desk_conversation_unreadable";
-  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : blocked ? t(`${centre ? "desk.talk" : "desk.panel"}.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(started) ?? "" }) : send.notice;
+  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : blocked ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(started) ?? "" }) : send.notice;
   // What it asks, read or not, stands over its box until answered or folded (final.html 4), as a session's does,
   // the one value its dot reads (with-hide/hide issue 3838); while a session's stands there, the box says the bot passes the
   // answer on (`desk.panel.replyAsk`).
@@ -472,7 +472,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     ? { item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: replies ? (row?.replies ?? 0) : 0, author: page.head.author ?? row?.opener }
     : null;
   const paired = look === "open" || look === "folded";
-  const placeholder = question?.ask.kind === "session" ? t("desk.panel.replyAsk")
+  const placeholder = blocked ? t("desk.talk.blockedWrite") : question?.ask.kind === "session" ? t("desk.panel.replyAsk")
     : !paired || blocked ? words.to
       : answering || turnLine ? t("desk.talk.whileWorking")
         : t(target.kind === "thread" ? "desk.talk.goOn" : "desk.talk.easy");
