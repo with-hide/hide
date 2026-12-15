@@ -674,7 +674,19 @@ const showsAddress = (shown: string | undefined, own: string | undefined): boole
  */
 type BrowserFrame = { address: AdNode; toolbar: AdNode; above: (node: AdNode) => boolean };
 
-/** The pages a window shows, each whole: not a frame inside another, nor one that is hidden (another tab's), has no area or lies beside the window. */
+/** Whether a page's document holds nothing: no words, no address and no element to act on, at any depth, in a read that cut none of it. */
+const isShell = (page: AdNode): boolean => readWhole(page) && nodesWhere(page, (node) => Boolean(node.ref_id) || [node.name, node.value, node.description].some((text) => hasWords(text ?? ""))).length === 0;
+
+/** Whether two documents were given the same bounds, so they are drawn in one place. */
+const sameBounds = (a: AdNode, b: AdNode): boolean => rectDistance(a.bounds, b.bounds) === 0;
+
+/**
+ * The pages a window shows, each whole: not a frame inside another, nor one
+ * that is hidden (another tab's), has no area or lies beside the window.
+ * Documents of the same bounds are one page: Windows' Aside hands an empty
+ * one (`isShell`) where the page itself stands, and the one that holds
+ * something is the page. Two that both hold something stay two.
+ */
 function shownPages(tree: AdNode): AdNode[] {
   const walk = (node: AdNode): AdNode[] => {
     if (hiddenByState(node.states)) return [];
@@ -682,7 +694,8 @@ function shownPages(tree: AdNode): AdNode[] {
     const { bounds } = node;
     return !bounds || (bounds.width > 1 && bounds.height > 1 && (!tree.bounds || intersect(bounds, tree.bounds))) ? [node] : [];
   };
-  return walk(tree);
+  const shown = walk(tree);
+  return shown.filter((page) => !isShell(page) || !shown.some((other) => sameBounds(page, other) && !isShell(other)));
 }
 
 /** The address a browser's own bar shows in this read (`browserFrame`), or null. */

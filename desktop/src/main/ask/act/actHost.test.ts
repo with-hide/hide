@@ -734,6 +734,36 @@ describe("ActHost", () => {
     expect(ok(await local.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(served.read, "Emoji") } }))).toMatchObject({ status: "ok" });
   });
 
+  // As Windows' Aside reads (measured): an empty document where the page stands, ahead of it, others of no size, and an address bar of no size.
+  it("takes an empty document handed where the page stands for no second page: a press goes through, a draft in the page or a write stops it", async () => {
+    const none = { x: 0, y: 0, width: 0, height: 0 };
+    const aside = (inShell: AdNode[] = []) => (snapshot: AdSnapshot) => {
+      const [bar, page] = snapshot.tree.children!;
+      bar!.children![0]!.bounds = none;
+      Object.assign(page!, { role: "document", value: "http://127.0.0.1:8765/index.html" });
+      const empty = (bounds: AdRect, inside: AdNode[]): AdNode => ({ role: "document", available_actions: ["ScrollTo"], bounds, children: [{ role: "group", available_actions: ["ScrollTo"], bounds, children: inside }] });
+      snapshot.tree.children!.splice(1, 0, empty(page!.bounds!, inShell));
+      snapshot.tree.children!.push(...Array.from({ length: 4 }, () => empty(none, [])));
+    };
+    const pressing = async (world: Partial<FakeWorld>, first?: (harness: Harness) => Promise<void>) => {
+      const harness = makeHarness({ browser: true, ...world }, "win32");
+      await first?.(harness);
+      const read = ok(await harness.act({ conversationId: "thread:11", action: { kind: "read" } }));
+      const result = await harness.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(read.read, "Emoji") } });
+      return [result.status === "refused" ? result.code : result.status, harness.world.clickCalls.length];
+    };
+    expect(await pressing({ change: aside() })).toEqual(["ok", 1]);
+    expect(await pressing({ change: aside(), fieldValue: "페이지 칸의 초안" })).toEqual(["draft_pending", 0]);
+    // A box in the document that comes first makes it a page of its own: which one the bar is of is not known.
+    expect(await pressing({ change: aside([{ ref_id: "@x:box", role: "textfield", name: "Note", value: "", available_actions: ["SetValue"], bounds: { x: 20, y: 500, width: 100, height: 20 } }]) })).toEqual(["draft_pending", 0]);
+    const wrote = async (harness: Harness) => {
+      const read = ok(await harness.act({ conversationId: "thread:11", action: { kind: "read" } }));
+      ok(await harness.act({ conversationId: "thread:11", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "시험" } }));
+      harness.world.fieldValue = "";
+    };
+    expect(await pressing({ change: aside() }, wrote)).toEqual(["draft_pending", 0]);
+  });
+
   it("presses nothing whose words changed since the agent's read: the node read now is the one checked", async () => {
     const { act, world } = makeHarness({ sendName: "↑" });
     const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
@@ -1856,6 +1886,8 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
         "a page beside the window": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 900, y: 30, width: 770, height: 570 } }), true],
         "an inner frame": [(snapshot) => void snapshot.tree.children![0]!.children!.push({ role: "document", value: link, bounds: { x: 400, y: 100, width: 100, height: 100 } }), true],
         "a second page shown": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 780, y: 30, width: 20, height: 570 } }), false],
+        "a second page in the same place": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 0, y: 30, width: 770, height: 570 } }), false],
+        "an empty page in another place": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", bounds: { x: 780, y: 30, width: 20, height: 570 } }), false],
       };
       for (const [what, [add, bar]] of Object.entries(others)) {
         for (const [shown, clicks] of [[link, false], [own, bar]] as const) {
