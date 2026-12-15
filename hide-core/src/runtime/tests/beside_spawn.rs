@@ -1892,6 +1892,41 @@ fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
 }
 
 #[test]
+fn a_paired_start_can_report_its_pane_before_the_node_reports_its_folder() {
+    const PATH: &str = "C:/Users/me/notes";
+    let root = tempfile::tempdir().unwrap();
+    let (host, ..) = crate::runtime::delivery::tests::fixture(root.path());
+    host.lock().unwrap().snapshot.git_worktrees_loading = false;
+    host.lock().unwrap().own_node = Arc::new(Node::default());
+    let spawner = caller_here_with_device();
+    pair_device(&spawner, &host, true);
+    let key = CALLER_KEY.repeat(32);
+    let tell = |folder: Option<&str>| {
+        let event = json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "guest_panes",
+            "payload": {"resumed": true, "guests": [{
+                "device_id": "laptop", "key": key,
+                "panes": [{"id":"guest:laptop:pane:w2:p1","pane":"w2:p1",
+                           "since_unix_ms":1,"folder":folder}]
+            }]}
+        });
+        host.lock()
+            .unwrap()
+            .dispatch_json(&serde_json::to_vec(&event).unwrap());
+    };
+    tell(None);
+    let report = json!({"path": PATH, "open": true, "started": "w2:p1"});
+    let pending = Runtime::core_project(&host, &key, &report).unwrap();
+    std::thread::scope(|scope| {
+        let reply = scope.spawn(move || pending.run());
+        tell(Some(PATH));
+        assert_eq!(reply.join().unwrap().unwrap()["root"], PATH);
+    });
+    assert_temporary(&host, crate::node::TEST_NODE, PATH);
+}
+
+#[test]
 fn a_paired_folder_is_kept_only_by_the_host_and_only_after_a_start() {
     const PATH: &str = "C:/Users/me/notes";
     let root = tempfile::tempdir().unwrap();
