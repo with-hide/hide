@@ -234,9 +234,9 @@ export function useBoxFiles(box: string): { files: readonly ComposerFile[]; noti
   return { files, notice: usePhone((s) => s.fileNotices[box] ?? null) };
 }
 
-/** The files a message from `box` names, in its order, by what was picked and by the stage each is uploaded under, once the computer has every one; null while any still uploads or failed. */
-export function replyFiles(box: string): { ids: string[]; stages: string[] } | null {
-  const list = filesIn(box);
+/** The files a message from `box` names, in its order, by what was picked and by the stage each is uploaded under, once the computer has every one; null while any still uploads or failed. `only` keeps to the files of an earlier press. */
+export function replyFiles(box: string, only: readonly string[] | null = null): { ids: string[]; stages: string[] } | null {
+  const list = filesIn(box).filter((file) => only === null || only.includes(file.id));
   if (list.some((file) => file.state !== "ready")) return null;
   const named = list.map((file) => stages.get(file.id));
   return named.every((stage): stage is string => typeof stage === "string") ? { ids: list.map((file) => file.id), stages: named } : null;

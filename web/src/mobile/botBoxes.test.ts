@@ -79,6 +79,21 @@ it("sends the edited words under a new key once the computer says the first pres
   expect(usePhone.getState()).toMatchObject({ threadOpen: 15, botDrafts: {} });
 });
 
+it("sends only what the press held once the first is known not to have come, and keeps what was picked while it asked", () => {
+  setBotDraft(start, { text: "Draft the notes" });
+  press(START);
+  refuseWaitingBotCalls();
+  setBotDraft(start, { text: "Draft the notes, short" });
+  pick(start, "pressed.txt");
+  press(START);
+  pick(start, "next.txt");
+  setBotDraft(start, { text: "And the title" });
+  answer({ ok: false, code: "message_size" });
+  expect(last()).toMatchObject({ text: "Draft the notes, short", stages: [uploads[0]!.stage] });
+  answer({ ok: true, value: { thread: 42 } });
+  expect([filesOf("thread:42"), draftOf("thread:42")?.text]).toEqual([["next.txt"], "And the title"]);
+});
+
 it("takes what was written and picked while a new thread was sent to its reply box", () => {
   setBotDraft(start, { text: "Draft the notes" });
   pick(start, "brief.md");
