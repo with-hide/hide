@@ -18,6 +18,9 @@ type FakeWorld = {
   /** The refs every value write and every scroll went to. */
   writes: string[];
   clears: string[];
+  /** What a box the read says nothing of answers when it is asked itself: its words, nothing (null), or it fails. */
+  ownValue: "words" | "nothing" | "fails";
+  asked: string[];
   scrolls: string[];
   /** Where each background wheel went. */
   wheelPoints: { x: number; y: number }[];
@@ -178,6 +181,8 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     childBudgets: [],
     writes: [],
     clears: [],
+    ownValue: "nothing",
+    asked: [],
     scrolls: [],
     wheelPoints: [],
     failFocus: false,
@@ -376,6 +381,11 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       if (world.typeMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
       world.fieldValue += world.typeMode === "partial" ? text.slice(0, 1) : text;
       return {};
+    },
+    actValue: async (ref) => {
+      world.asked.push(ref);
+      if (world.ownValue === "fails") throw new AgentDesktopError("read", "APP_UNRESPONSIVE");
+      return world.ownValue === "words" ? world.fieldValue : null;
     },
     actPress: async (key, _home, options, ms) => {
       await acting(ms ?? 0);
@@ -1643,6 +1653,27 @@ describe("ActHost after a write and around drafts", () => {
       await readNow(harness);
       expect(await harness.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "protected_field" });
       expect([harness.world.writes.length, harness.world.msaaBounds]).toEqual([1, []]);
+    });
+
+    // Windows gives an app's own empty box no value at all, and a search box holds its own button (measured on WinForms, WPF and macOS Calendar).
+    const silent = (box: AdNode): void => void delete box.value;
+    const search = (box: AdNode): void => void Object.assign(box, { value: undefined, children: [{ role: "button", name: "Message", available_actions: ["Click"] }] });
+    it("asks a box the read says nothing of, and writes into it only when it answers that it is empty", async () => {
+      for (const shape of [silent, search]) {
+        for (const action of [(ref: string) => ({ kind: "fill", ref, text: "x" }), (ref: string) => ({ kind: "type", ref, text: "x" }), () => ({ kind: "type", text: "x" })]) {
+          const say = async (world: Partial<FakeWorld>) => {
+            const harness: Harness = makeHarness({ ...world, change: (snapshot) => void (harness.world.fieldValue === (world.fieldValue ?? "") && shape(composer(snapshot))) }, "win32");
+            await readNow(harness);
+            const result = await harness.act({ ...conversation, action: action("@s1:e2") });
+            return [result.status === "refused" ? result.code : result.status, harness.world.fieldValue, harness.world.writes.length + harness.world.typeRefs.length, harness.world.asked.length];
+          };
+          expect(await say({ ownValue: "words" })).toEqual(["ok", "x", 1, 1]);
+          // It says nothing of itself, fails, or holds words the read did not give.
+          expect(await say({ ownValue: "nothing" })).toEqual(["read_failed", "", 0, 1]);
+          expect(await say({ ownValue: "fails" })).toEqual(["read_failed", "", 0, 1]);
+          expect(await say({ ownValue: "words", fieldValue: "초안" })).toEqual(["read_failed", "초안", 0, 1]);
+        }
+      }
     });
 
     it("writes once into an empty box and keeps what it was given as it was", async () => {

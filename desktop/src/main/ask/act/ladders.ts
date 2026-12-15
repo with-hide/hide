@@ -267,13 +267,11 @@ export const isWhole = (read: { complete: boolean; tree: AdNode }): boolean => r
  * the words cannot be rebuilt as the box holds them (a link's name, a run
  * said twice, a part the read left out, a value and insides that disagree,
  * spaces included): nothing is written over the whole box then. A page hands each box's words as its value or what is inside,
- * so a page's box (`inPage`) with neither is an empty one, as is an app's
- * own search box that holds only its button (`isEmptySearch`).
+ * so a page's box (`inPage`) with neither is an empty one.
  */
 export function readBox(node: AdNode | undefined, inPage = false): BoxRead {
   if (!node) return { text: "", read: false, exact: false };
   const { value } = node;
-  if (!inPage && isEmptySearch(node)) return { text: "", read: true, exact: true };
   const inside = innerText(node);
   // Where the words are: the value when it has any, else what is inside, spaces that stand alone included, else nothing.
   const fromValue = value !== undefined && hasWords(value);
@@ -287,6 +285,17 @@ export function readBox(node: AdNode | undefined, inPage = false): BoxRead {
   const exact = read && !isSecure(node) && readWhole(node) && agreed;
   return { text, read, exact };
 }
+
+/**
+ * Whether the read of a window says nothing of what `node` holds, and shows
+ * nothing in it but a button's own name (a search box's magnifier): a box
+ * an app's own window draws reads so when it is empty, and when its value
+ * was not given, so the box itself is asked (`ActHost.heldIn`).
+ */
+export const saysNothing = (node: AdNode): boolean => {
+  const shows = (part: AdNode): boolean => part.role !== "button" && (isFilled(ownText(part, nodeRole(part))) || (part.children ?? []).some(shows));
+  return node.value === undefined && !isSecure(node) && readWhole(node) && !(node.children ?? []).some(shows);
+};
 
 /**
  * Whether a box says the same in two reads in both ways a box says its
@@ -839,7 +848,7 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
   const walk = (node: AdNode, place: Place, at: Standing) => {
     if (held === "text") return;
     if (isCut(node)) held = "unknown";
-    if (isEditable(node) && node !== frame?.address && !isRowName(node, at)) {
+    if (isEditable(node) && node !== frame?.address && !isRowName(node, at) && !(place !== "page" && isEmptySearch(node))) {
       const box = readBox(node, place === "page");
       const wordless = node.value === undefined && !node.children?.length && !isSecure(node);
       const sizeless = node.bounds !== undefined && node.bounds.width <= 0 && node.bounds.height <= 0;

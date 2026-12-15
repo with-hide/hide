@@ -275,6 +275,13 @@ export class AgentDesktop {
     return this.runAct(["press", ...target, "--", key], t, homeDir);
   }
 
+  /** What one box on a ref from `homeDir`'s latest snapshot says it holds now; null when it says nothing. A snapshot leaves an empty value out, and this tells it from one never given. */
+  async actValue(ref: string, homeDir: string, ms = ACTION_DEADLINE_MS): Promise<string | null> {
+    const data = await this.runAction(["get", "--property", "value"], [ref], homeDir, ms);
+    const value = (data as { value?: unknown } | null)?.value;
+    return typeof value === "string" ? value : null;
+  }
+
   /** One act verb with its options, then `--` and its words, bounded by `ms` (at most `ACTION_DEADLINE_MS`). */
   private runAction(verb: readonly string[], words: readonly string[], homeDir: string, ms: number): Promise<unknown> {
     const t = within(ms, ACTION_DEADLINE_MS);

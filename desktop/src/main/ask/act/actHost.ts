@@ -81,6 +81,7 @@ import {
   readFieldText,
   resolveTargetWindow,
   sameBox,
+  saysNothing,
   scrollsOnly,
   shownWhole,
   type PickedTarget,
@@ -108,6 +109,7 @@ export type ActReader = Pick<
   | "actScrollTo"
   | "actType"
   | "actPress"
+  | "actValue"
 >;
 
 export type ActHostDeps = {
@@ -668,11 +670,11 @@ export class ActHost {
    * else is refused before anything is written.
    */
   private async freshBox(found: { session: ReadSession; node: AdNode; window: PickWindow }, request: ActRequest): Promise<{ session: ReadSession; node: AdNode; held: BoxRead } | { refusal: ActResult }> {
-    const named = this.boxNow(found.session, found.node);
+    const named = this.boxAt(found.session, found.node);
     if ("refusal" in named) return named;
     if (named.node !== found.node) return { refusal: notOneBox() };
     const session = await this.readWindow(found.window, request.conversationId);
-    const now = this.boxNow(session, found.node);
+    const now = await this.boxNow(session, found.node);
     return "refusal" in now ? now : { session, node: now.node, held: now.held };
   }
 
@@ -687,13 +689,13 @@ export class ActHost {
   /**
    * The one rule of what may be written into, asked of the latest read
    * before every write, the first included, and every point handed for one:
-   * the box (`boxAt`), and every word it holds read exactly (`wordsOf`).
+   * the box (`boxAt`), and every word it holds read exactly (`heldIn`).
    * Once a step ran, a box that no longer reads so may hold what it wrote.
    */
-  private boxNow(after: ReadSession, node: AdNode): { node: AdNode; held: BoxRead } | { refusal: ActResult } {
+  private async boxNow(after: ReadSession, node: AdNode): Promise<{ node: AdNode; held: BoxRead } | { refusal: ActResult }> {
     const box = this.boxAt(after, node);
     if ("refusal" in box) return box;
-    const held = this.wordsOf(after, box.node);
+    const held = await this.heldIn(after, box.node);
     return held.exact ? { node: box.node, held } : { refusal: this.acted ? this.unreadAfter() : unreadBox() };
   }
 
@@ -931,7 +933,7 @@ export class ActHost {
     let after = first.after;
 
     // Every later write goes to the same box, told apart for sure and still taking text in the read right before it.
-    let box = this.boxNow(after, node);
+    let box = await this.boxNow(after, node);
     if ("refusal" in box) return box.refusal;
     // A `clear` that left text: an explicit empty set-value on the fresh ref.
     if (text === "" && this.timeFor()) {
@@ -941,7 +943,7 @@ export class ActHost {
       attempts.push(attemptOf("set_value_empty", second, "reported success but the field still holds text"));
       if (second.observed) return this.ok("set_value_empty", changed, second.observed, attempts, second.after);
       after = second.after;
-      box = this.boxNow(after, node);
+      box = await this.boxNow(after, node);
       if ("refusal" in box) return box.refusal;
     }
 
@@ -951,7 +953,7 @@ export class ActHost {
       attempts.push(attemptOf("msaa_value", msaa, "value unchanged after MSAA write"));
       if (msaa.observed) return this.ok("msaa_value", changed, msaa.observed, attempts, msaa.after);
       after = msaa.after;
-      box = this.boxNow(after, node);
+      box = await this.boxNow(after, node);
       if ("refusal" in box) return box.refusal;
     }
 
@@ -1194,7 +1196,7 @@ export class ActHost {
       if (!composer?.ref_id) {
         return refused("element_not_found", "No focused or writable input field found in the window", "Run `hide app read` and pass `--ref <@ref>`");
       }
-      const box = this.boxNow(session, composer);
+      const box = await this.boxNow(session, composer);
       if ("refusal" in box) return box.refusal;
       ({ node, held } = box);
     }
@@ -1243,7 +1245,7 @@ export class ActHost {
     ];
     for (const write of writes) {
       // Each goes only while the box is the same, takes text, and still holds every word the write is built on, in the read right before it (review S7).
-      const box = this.untouched(after, node, held, attempts, text);
+      const box = await this.untouched(after, node, held, attempts, text);
       if ("stop" in box) return box.stop;
       if (!write.fits()) continue;
       const ran = await this.attempt(write.run(box.node), window, id, judge, write.waits);
@@ -1252,7 +1254,7 @@ export class ActHost {
       if (tried.observed) return this.ok(write.step, true, tried.observed, attempts, tried.after);
       after = tried.after;
     }
-    const left = this.untouched(after, node, held, attempts, text);
+    const left = await this.untouched(after, node, held, attempts, text);
     return "stop" in left ? left.stop : this.physicalType(attempts, after, node, text);
   }
 
@@ -1265,8 +1267,8 @@ export class ActHost {
    * edit one of the two does not show yet), are never written over, and the
    * keyboard would add to them instead.
    */
-  private untouched(after: ReadSession, node: AdNode, held: BoxRead, attempts: ActStepAttempt[], text: string): { node: AdNode } | { stop: ActResult } {
-    const box = this.boxNow(after, node);
+  private async untouched(after: ReadSession, node: AdNode, held: BoxRead, attempts: ActStepAttempt[], text: string): Promise<{ node: AdNode } | { stop: ActResult }> {
+    const box = await this.boxNow(after, node);
     if ("refusal" in box) return { stop: box.refusal };
     const now = box.held;
     const blank = normalizeFieldValue(now.text) === "" && normalizeFieldValue(held.text) === "";
@@ -1280,6 +1282,24 @@ export class ActHost {
   private wordsOf(at: ReadSession, box: AdNode): BoxRead {
     const words = readBox(box, inPage(at.snapshot.tree, box));
     return { ...words, exact: words.exact && at.snapshot.complete };
+  }
+
+  /**
+   * What a box holds, with the box itself asked when the window's read says
+   * nothing of it (`saysNothing`): an empty one answers an empty text, one
+   * that gives no value or fails stays unread, and one that answers words
+   * the read did not have has changed since.
+   */
+  private async heldIn(at: ReadSession, box: AdNode): Promise<BoxRead> {
+    const words = this.wordsOf(at, box);
+    if (words.exact || !at.snapshot.complete || !saysNothing(box)) return words;
+    try {
+      const value = await this.deps.reader!.actValue(box.ref_id!, at.homeDir, this.stepMs());
+      return value !== null && normalizeFieldValue(value) === "" ? { text: "", read: true, exact: true } : words;
+    } catch (error) {
+      if (isPermission(error)) throw error;
+      return words;
+    }
   }
 
   private physicalType(attempts: ActStepAttempt[], after: ReadSession, node: AdNode, text: string): ActResult {
