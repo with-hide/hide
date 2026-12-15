@@ -72,8 +72,9 @@ type FakeWorld = {
   fieldNewlineWordsInName: boolean;
   /** The composer's value is empty and its text is runs split at each space, as some editors draw words. */
   fieldRuns: boolean;
-  /** As a browser draws it: the page in a web area, beside the browser's own address bar holding the page's address. */
+  /** As a browser draws it: the page in a web area, under the browser's own toolbar with its address bar (`address`) and a menu. */
   browser: boolean;
+  address: string;
   /** The page shows a box's value written from outside only once the box has its focus, as Chromium does; the read shows this meanwhile. */
   pageLags: boolean;
   lagShown?: string;
@@ -141,6 +142,7 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     impostor: false,
     listSwapAfterAct: false,
     browser: false,
+    address: "127.0.0.1:8765/index.html",
     pageLags: false,
     focusCalls: [],
     pageScrolls: false,
@@ -243,7 +245,17 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       bounds: { x: 780, y: 40, width: 20, height: 400 },
       children: [{ role: "statictext", value: `Tab - Memory usage - ${100 + world.snapshotSeq} MB`, bounds: { x: 780, y: 40 + world.snapshotSeq, width: 20, height: 20 } }],
     });
-    if (world.browser) children.unshift({ ref_id: `@${s}:addr`, role: "textfield", name: "Address and search bar", value: "127.0.0.1:8765/index.html", available_actions: ["SetValue"], bounds: { x: 0, y: 0, width: 800, height: 30 } });
+    if (world.browser) {
+      // Its own toolbar above the page, the address bar and a menu that hands no words in it, as Chrome reads (measured in round 4).
+      children.unshift({
+        role: "toolbar",
+        bounds: { x: 0, y: 0, width: 800, height: 30 },
+        children: [
+          { ref_id: `@${s}:addr`, role: "textfield", name: "Address and search bar", value: world.address, available_actions: ["SetValue", "TypeText"], bounds: { x: 0, y: 0, width: 700, height: 30 } },
+          { ref_id: `@${s}:menu`, role: "combobox", name: "Chrome", available_actions: ["Click", "SetValue", "Select", "SetFocus", "TypeText", "Expand", "Collapse"], bounds: { x: 760, y: 0, width: 30, height: 30 } },
+        ],
+      });
+    }
   }
   return { app, snapshot_id: s, complete: true, tree: { ref_id: `@${s}:root`, role: "window", name: app, bounds: { x: 0, y: 0, width: 800, height: 600 }, children } };
 }
@@ -713,6 +725,13 @@ describe("ActHost", () => {
     const again = ok(await drafted.act({ conversationId: "thread:11", action: { kind: "read" } }));
     expect(await drafted.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(again.read, "Emoji") } })).toMatchObject({ status: "refused", code: "draft_pending" });
     expect(drafted.world.clickCalls).toEqual([]);
+    // Words someone is typing into the address bar are no address: they are kept as a draft is, and so is a blank one read as no browser's.
+    const typing = makeHarness({ browser: true, address: "hide 단축키" });
+    const bar = ok(await typing.act({ conversationId: "thread:11", action: { kind: "read" } }));
+    expect(await typing.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(bar.read, "Emoji") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    const local = makeHarness({ browser: true, address: "localhost:5173/app" });
+    const served = ok(await local.act({ conversationId: "thread:11", action: { kind: "read" } }));
+    expect(ok(await local.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(served.read, "Emoji") } }))).toMatchObject({ status: "ok" });
   });
 
   it("presses nothing whose words changed since the agent's read: the node read now is the one checked", async () => {
@@ -961,7 +980,7 @@ describe("ActHost after a write and around drafts", () => {
   }
 
   it("reads a box's runs as written, spaces and all, and knows which words it cannot rebuild", () => {
-    expect(readBox({ role: "edit", value: " \n ", children: ["a", " ", "  ", "b"].map((value) => ({ role: "text", value })) })).toEqual({ text: "a   b", read: true, exact: true });
+    expect(readBox({ role: "edit", value: "\n", children: ["a", " ", "  ", "b"].map((value) => ({ role: "text", value })) })).toEqual({ text: "a   b", read: true, exact: true });
     expect(readBox({ role: "edit", value: "\n", children: [{ role: "text", children: [{ role: "statictext", value: "x" }] }] })).toEqual({ text: "x", read: true, exact: true });
     expect(readBox({ role: "edit", value: "\n", children: [{ role: "link", name: "x" }] })).toEqual({ text: "x", read: true, exact: false });
   });
@@ -1463,6 +1482,10 @@ describe("ActHost after a write and around drafts", () => {
       // A text area's value with its line breaks, its insides one run a line.
       [{ role: "textarea", value: "one\ntwo", children: [run("one"), run("two")] }, { text: "one\ntwo", read: true, exact: true }],
       [{ role: "edit", value: "\n", children: [run("\n")] }, { text: "\n", read: true, exact: true }],
+      // A value of spaces is what someone typed, not an editor's empty mark: the insides say something else.
+      [{ role: "edit", value: "  ", children: [run("ab")] }, { text: "ab", read: true, exact: false }],
+      [{ role: "edit", value: "   ", children: [run(" ")] }, { text: " ", read: true, exact: false }],
+      [{ role: "edit", value: "  ", children: [run("  ")] }, { text: "  ", read: true, exact: true }],
     ] as [AdNode, ReturnType<typeof readBox>][]) {
       expect(readBox(box), JSON.stringify(box)).toEqual(read);
     }
@@ -1493,6 +1516,22 @@ describe("ActHost after a write and around drafts", () => {
     await typeInto(harness);
     expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], "a  b"]);
   });
+
+  // The recheck of 2026-12-15: the operator's edit showed in the value first, its runs still the old words.
+  for (const [before, after] of [[" ", "   "], ["ab", "  "], ["ab", ""], ["ab", "a  b"], ["ab", "ab\n"]] as const) {
+    it(`writes over no box whose value went from ${JSON.stringify(before)} to ${JSON.stringify(after)} while its insides still show the first`, async () => {
+      const harness = makeHarness({
+        typeMode: "unsupported",
+        fieldValue: before,
+        change: (snapshot) => {
+          if (harness.world.typeRefs.length > 0 && harness.world.writes.length === 0) harness.world.fieldValue = after;
+          Object.assign(composer(snapshot), { value: harness.world.fieldValue, children: [{ role: "statictext", value: before }] });
+        },
+      });
+      await typeInto(harness);
+      expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], after]);
+    });
+  }
 
   it("writes over no box whose first read was short, though the later ones are whole and say the same", async () => {
     for (const short of [(snapshot: AdSnapshot) => void (snapshot.complete = false), (snapshot: AdSnapshot) => void (composer(snapshot).subtree_truncated = true)]) {
@@ -1597,9 +1636,9 @@ describe("ActHost after a write and around drafts", () => {
   it("keeps a read within its cap when the window's own address alone would pass it, and says it was cut", async () => {
     const harness = makeHarness({
       browser: true,
+      address: `https://a.test/${"x".repeat(262_144)}`,
       change: (snapshot) => {
         snapshot.app = "a".repeat(300_000);
-        snapshot.tree.children![1]!.value = `https://a.test/${"x".repeat(262_144)}`;
       },
     });
     const view = await readNow(harness);
@@ -1620,11 +1659,12 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
   const composerRow = (snapshot: AdSnapshot) => snapshot.tree.children!.find((node) => node.name === "Composer")!;
 
   /** Asks for `action`, lets the operator allow it, and runs it on the window as `change` left it meanwhile: the request, where the mouse acted and how it ended. */
-  async function allowed(harness: Harness, action: Record<string, unknown>, change: (snapshot: AdSnapshot) => void = () => undefined, window: Partial<AdWindow> = {}) {
+  async function allowed(harness: Harness, action: Record<string, unknown>, change: (snapshot: AdSnapshot) => void = () => undefined, window: Partial<AdWindow> = {}, meanwhile: () => Promise<unknown> = async () => undefined) {
     ok(await harness.act({ ...conversation, action: { kind: "read" } }));
     const asked = await harness.act({ ...conversation, action });
     if (asked.status !== "needs_physical") throw new Error(`no screen request: ${JSON.stringify(asked).slice(0, 200)}`);
     const step = screenStep(asked.physical)!;
+    await meanwhile();
     const mouse: number[][] = [];
     const tool: HeadedTool = {
       windows: async () => [{ ...WINDOW_SLACK, ...window, is_focused: true }],
@@ -1648,11 +1688,11 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
 
   it("clicks the control it asked about once, where it stands now", async () => {
     expect(await allowed(clickable(), click)).toMatchObject({ mouse: [[660, 520]], outcome: { outcome: "unconfirmed" } });
-    // The window moved a little with everything in it.
+    // The window moved a little with everything in it: another screen than the one that was allowed.
     const moved = await allowed(clickable(), click, (snapshot) => {
       for (const node of composerRow(snapshot).children!) node.bounds = { ...node.bounds!, x: node.bounds!.x + 20 };
     }, { bounds: { x: 20, y: 0, width: 800, height: 600 } });
-    expect(moved.mouse).toEqual([[680, 520]]);
+    expect(moved).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: "target_moved", check: "frame" } });
   });
 
   const others: Record<string, [(snapshot: AdSnapshot) => void, Partial<AdWindow>?]> = {
@@ -1667,11 +1707,277 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
         Object.assign(button, { bounds: { ...button.bounds!, y: 599, height: 1 }, states: ["offscreen"] });
       },
     ],
+    // The recheck of 2026-12-15: every one below was clicked through.
+    "it is hidden": [(snapshot) => Object.assign(composerRow(snapshot).children![1]!, { states: ["hidden"] })],
+    "it is invisible": [(snapshot) => Object.assign(composerRow(snapshot).children![1]!, { states: ["invisible"] })],
+    "it is hidden and the send button stands in its place": [
+      (snapshot) => {
+        const [, button, send] = composerRow(snapshot).children!;
+        button!.states = ["hidden"];
+        send!.bounds = { ...button!.bounds! };
+      },
+    ],
+    "a send button in a new dialog covers it": [
+      (snapshot) => {
+        const { bounds } = composerRow(snapshot).children![1]!;
+        snapshot.tree.children!.push({ role: "dialog", bounds: { x: 600, y: 400, width: 200, height: 200 }, children: [{ ref_id: "@s9:e9", role: "button", name: "Send", available_actions: ["Click"], bounds: { ...bounds! } }] });
+      },
+    ],
+    "the words of the row it is for are another's": [(snapshot) => Object.assign(snapshot.tree.children![0]!.children![0]!, { value: "another message" })],
+    "what is selected in another list is another": [(snapshot) => Object.assign(snapshot.tree.children![0]!.children![0]!, { states: ["selected"] })],
     "it is gone and one of its kind stands elsewhere": [(snapshot) => Object.assign(composerRow(snapshot).children![1]!, { bounds: { x: 600, y: 520, width: 40, height: 40 } })],
   };
   for (const [what, [change, window]] of Object.entries(others)) {
     it(`clicks nothing when ${what} by the time it is allowed`, async () => {
       expect(await allowed(clickable(), click, change, window)).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: "target_moved" } });
+    });
+  }
+
+  it("clicks on when only what does not show changed: a copy beside the window, a hidden part, the browser's own bars", async () => {
+    const beside = await allowed(clickable(), click, (snapshot) => {
+      const button = composerRow(snapshot).children![1]!;
+      snapshot.tree.children!.push({ ...button, ref_id: "@s9:e8", bounds: { ...button.bounds!, x: 840 } }, { ...button, ref_id: "@s9:e7", states: ["hidden"], bounds: { ...button.bounds!, x: 310 } }, { role: "dialog", name: "Closed", states: ["hidden"], bounds: { x: 600, y: 400, width: 200, height: 200 } });
+    });
+    expect(beside.mouse).toEqual([[660, 520]]);
+    // The tab strip's figures change with every read.
+    const browser = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click);
+    expect(browser.mouse).toEqual([[660, 520]]);
+  });
+
+  it("clicks nothing on another of its name it would reach step by step, half a box at a time", async () => {
+    const harness = makeHarness({
+      clickMode: "unsupported",
+      change: (snapshot) => {
+        composerRow(snapshot).bounds!.height = 80;
+        if (harness.world.clickCalls.length > 0) composerRow(snapshot).children![1]!.bounds!.y = 520;
+      },
+    });
+    const { step, mouse } = await allowed(harness, click, (snapshot) => {
+      const button = composerRow(snapshot).children![1]!;
+      snapshot.tree.children!.push({ ...button, ref_id: "@s9:e8", bounds: { ...button.bounds!, y: 540 } });
+      Object.assign(button, { bounds: { ...button.bounds!, y: 599, height: 1 }, states: ["offscreen"] });
+    });
+    expect([step.point.y, mouse]).toEqual([540, []]);
+  });
+
+  // Review S1 of round 1: what shows is the same, but a hidden part that went made the button's place the next one's, so
+  // a dialog over the point that was allowed was looked for over the other's.
+  it("clicks nothing when a hidden part beside it went and something stands over the point that was allowed", async () => {
+    for (const went of [false, true]) {
+      const row = (snapshot: AdSnapshot) => snapshot.tree.children!.find((node) => node.role === "webarea")!.children!.find((node) => node.name === "Composer")!;
+      const harness = makeHarness({ browser: true, clickMode: "unsupported", sendName: "Settings", change: (snapshot) => void row(snapshot).children!.splice(1, 0, { role: "group", states: ["hidden"] }) });
+      const { mouse, outcome } = await allowed(harness, click, (snapshot) => {
+        if (went) row(snapshot).children!.splice(1, 1);
+        const bounds = { x: 640, y: 500, width: 40, height: 40 };
+        snapshot.tree.children!.push({ role: "dialog", bounds, children: [{ role: "button", name: "Send", available_actions: ["Click"], bounds }] });
+      });
+      expect([mouse, outcome.code]).toEqual([[], "target_moved"]);
+    }
+    const alike = makeHarness({ browser: true, clickMode: "unsupported", sendName: "Settings" });
+    expect((await allowed(alike, click, (snapshot) => void snapshot.tree.children!.find((node) => node.role === "webarea")!.children![2]!.children!.unshift({ role: "group", states: ["hidden"] }))).mouse).toEqual([]);
+  });
+
+  // Review S3 of round 1: in a browser's window only what is known to be no draft is left out.
+  const boxes: [string, Partial<AdNode>][] = [
+    ["gives no value", {}],
+    ["is a password's", { states: ["focused", "secure"] }],
+    ["is a password's of no size", { states: ["secure"], bounds: { x: 0, y: 0, width: 0, height: 0 } }],
+    ["takes typed text and opens no menu", { role: "combobox" }],
+    ["opens a menu but stands in none of its bars", { role: "combobox", available_actions: ["Click", "SetValue", "TypeText", "Expand", "Collapse"] }],
+    ["has no size but is no tab's", { bounds: { x: 0, y: 0, width: 0, height: 0 } }],
+  ];
+  for (const [what, box] of boxes) {
+    it(`clicks nothing beside a box of a browser's window, outside its page, that ${what}`, async () => {
+      const native: AdNode = { role: "textfield", name: "Native input", available_actions: ["Click", "TypeText"], bounds: { x: 5, y: 550, width: 600, height: 40 }, ...box };
+      const { mouse, outcome } = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push(native));
+      expect([mouse, outcome.code]).toEqual([[], "draft_pending"]);
+    });
+  }
+
+  // Review S3 of round 3: a link is what a person writes too, and alone in a box above a page it reads as a page's address.
+  describe("beside a link written in a box above the page", () => {
+    const strip = { x: 0, y: 0, width: 300, height: 25 };
+    /** An app that shows a page under parts of its own, as `around` draws them about its link box; the page tells its address or does not. */
+    const preview = (around: (box: AdNode) => AdNode, own?: string, before = "") => {
+      const shown = { value: before, focused: false };
+      const harness = makeHarness({
+        noisyStrip: true,
+        clickMode: "unsupported",
+        change: (snapshot) => {
+          const [page] = snapshot.tree.children!;
+          if (own) page!.value = own;
+          const box: AdNode = { role: "textfield", name: "Link", states: shown.focused ? ["focused"] : [], value: shown.value, available_actions: ["TypeText", "SetValue"], bounds: strip };
+          snapshot.tree.children!.push(around(box));
+        },
+      });
+      const ask = (after: string, focused = false) => allowed(harness, click, undefined, {}, async () => Object.assign(shown, { value: after, focused }));
+      return { harness, ask };
+    };
+    const part = (role: string, child: AdNode): AdNode => ({ role, bounds: strip, children: [child] });
+    const own = "https://page.test/a";
+    const link = "https://draft.test/item";
+
+    for (const region of ["form", "dialog"]) {
+      const orders: Record<string, (box: AdNode) => AdNode> = {
+        [`a toolbar in a ${region}`]: (box) => part(region, part("toolbar", box)),
+        [`a ${region} in a toolbar`]: (box) => part("toolbar", part(region, box)),
+      };
+      for (const [where, around] of Object.entries(orders)) {
+        // With the page's own address the same as the link, only where the box stands tells it from an address bar.
+        for (const address of [own, undefined, link]) {
+          it(`clicks nothing once one is written in ${where}, its page ${address === link ? "at that link" : address ? "elsewhere" : "telling no address"}`, async () => {
+            for (const focused of [false, true]) {
+              const { mouse, outcome } = await preview(around, address).ask(link, focused);
+              expect([mouse, outcome.outcome]).toEqual([[], "failed"]);
+            }
+            // One that stood there already is a draft when the click is asked for.
+            const { harness } = preview(around, address, link);
+            ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+            expect(await harness.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "draft_pending" });
+          });
+        }
+      }
+    }
+
+    const toolbar = (box: AdNode) => part("toolbar", box);
+    it("takes no box for the address bar that holds another address than its page tells", async () => {
+      expect(await preview(toolbar, own).ask(link)).toMatchObject({ mouse: [], outcome: { code: "draft_pending" } });
+      const { harness } = preview(toolbar, own, link);
+      ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+      expect(await harness.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "draft_pending" });
+    });
+
+    // The check before the last push: a hidden page or a frame inside the shown one told the link's address.
+    it("holds a bar's address to the one page shown, not to a hidden page's, an inner frame's or one beside the window's, and knows no bar with two", async () => {
+      const others: Record<string, [(snapshot: AdSnapshot) => void, boolean]> = {
+        "a hidden page": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, states: ["hidden"], bounds: { x: 0, y: 30, width: 770, height: 570 } }), true],
+        "a page in a hidden tab": [(snapshot) => void snapshot.tree.children!.push({ role: "group", states: ["offscreen"], children: [{ role: "webarea", value: link, bounds: { x: 0, y: 30, width: 770, height: 570 } }] }), true],
+        "the sliver of a page": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 0, y: 30, width: 1, height: 570 } }), true],
+        "a page beside the window": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 900, y: 30, width: 770, height: 570 } }), true],
+        "an inner frame": [(snapshot) => void snapshot.tree.children![0]!.children!.push({ role: "document", value: link, bounds: { x: 400, y: 100, width: 100, height: 100 } }), true],
+        "a second page shown": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 780, y: 30, width: 20, height: 570 } }), false],
+      };
+      for (const [what, [add, bar]] of Object.entries(others)) {
+        for (const [shown, clicks] of [[link, false], [own, bar]] as const) {
+          const { harness } = preview(toolbar, own, shown);
+          const drawn = harness.world.change!;
+          harness.world.change = (snapshot) => {
+            drawn(snapshot);
+            add(snapshot);
+          };
+          ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+          expect((await harness.act({ ...conversation, action: click })).status, `${what}, ${shown}`).toBe(clicks ? "needs_physical" : "refused");
+        }
+      }
+    });
+
+    it("does nothing once what reads as the address bar came up or says another address than when it asked", async () => {
+      expect((await preview(toolbar).ask(link)).mouse).toEqual([]);
+      expect((await preview(toolbar, undefined, "https://page.test/b").ask(link)).mouse).toEqual([]);
+      // The page tells its address, so that of the window is the same: the bar alone came up.
+      expect(await preview(toolbar, own).ask(own)).toMatchObject({ mouse: [], outcome: { code: "target_moved", check: "bar" } });
+    });
+
+    it("clicks on under a browser's own address bar, as each browser shortens it, and beside an empty box", async () => {
+      for (const [address, bar] of [[undefined, "127.0.0.1:8765/index.html"], ["https://www.page.test/%ED%95%9C/", "page.test/한"], ["https://page.test/", "page.test"], ["https://page.test/a?b=1#c", "https://page.test/a?b=1#c"], ["https://page.test/a/b", "page.test"]] as const) {
+        expect((await preview(toolbar, address, bar).ask(bar)).mouse, `${address} ${bar}`).toEqual([[660, 520]]);
+      }
+      for (const around of [toolbar, (box: AdNode) => part("form", part("toolbar", box))]) expect((await preview(around, own).ask("")).mouse).toEqual([[660, 520]]);
+    });
+  });
+
+  it("clicks on beside a tab's name box of no size, as Windows' Aside lists one for each tab", async () => {
+    const tab: AdNode = { role: "textfield", name: "Tab name", available_actions: ["SetValue", "TypeText"], bounds: { x: 0, y: 0, width: 0, height: 0 } };
+    const harness = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ role: "tab", name: "Page", children: [{ ...tab }] }] }) });
+    expect((await allowed(harness, click)).mouse).toEqual([[660, 520]]);
+    // Chrome's tab search stands beside its row of tabs, in no toolbar: the part that holds both is as tall as the tabs.
+    const tabRow = (beside: AdNode[], tabs = 30): AdNode => ({ role: "group", bounds: { x: 0, y: 0, width: 800, height: 30 }, children: [{ role: "group", bounds: { x: 0, y: 0, width: 300, height: tabs }, children: [{ role: "tablist", bounds: { x: 0, y: 0, width: 300, height: tabs } }] }, ...beside] });
+    const search: AdNode = { role: "combobox", name: "Tab search", available_actions: ["Click", "SetValue", "Select", "SetFocus", "TypeText", "Expand", "Collapse"], bounds: { x: 0, y: 0, width: 28, height: 28 } };
+    const strip = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push(tabRow([search])) });
+    expect((await allowed(strip, click)).mouse).toEqual([[660, 520]]);
+    // A password box is never known to be none, wherever it stands.
+    const secure = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ role: "tab", children: [{ ...tab, states: ["secure"] }] }] }));
+    expect([secure.mouse, secure.outcome.code]).toEqual([[], "draft_pending"]);
+    // Nor is one in a bar that has a size, or opens no menu.
+    for (const box of [{ ...tab, bounds: { x: 0, y: 0, width: 90, height: 20 } }, { ...search, available_actions: ["Click", "SetValue", "TypeText"] }]) {
+      const unread = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children![0]!.children!.push(box));
+      expect([unread.mouse, unread.outcome.code]).toEqual([[], "draft_pending"]);
+    }
+    // Review S3 of round 2: what is beside the tabs is no bar of the browser's for that, with the keyboard in it or not.
+    const focused = (box: AdNode): AdNode => ({ ...box, states: ["focused"] });
+    const places: ((box: AdNode) => AdNode)[] = [
+      // A side panel with tabs of its own over a form, a part taller than its tabs, a row of tabs under the page, a form in the row.
+      (box) => ({ role: "group", bounds: { x: 0, y: 30, width: 300, height: 570 }, children: [{ role: "tablist", bounds: { x: 0, y: 30, width: 300, height: 40 } }, { role: "form", bounds: { x: 0, y: 120, width: 300, height: 470 }, children: [box] }] }),
+      (box) => tabRow([box], 29),
+      (box) => ({ ...tabRow([box]), bounds: { x: 0, y: 20, width: 800, height: 30 } }),
+      (box) => tabRow([{ role: "form", children: [box] }]),
+      (box) => tabRow([{ role: "dialog", children: [{ role: "toolbar", children: [box] }] }]),
+      (box) => ({ role: "toolbar", bounds: { x: 0, y: 0, width: 300, height: 30 }, children: [box] }),
+      (box) => ({ role: "tab", children: [{ role: "form", children: [box] }] }),
+      (box) => ({ role: "dialog", children: [{ role: "tab", children: [box] }] }),
+    ];
+    for (const [index, place] of places.entries()) {
+      for (const box of [search, tab]) {
+        for (const state of [box, focused(box)]) {
+          const beside = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push(place(state)));
+          expect([beside.mouse, beside.outcome.code], `${index} ${state.name} ${state.states}`).toEqual([[], "draft_pending"]);
+        }
+      }
+    }
+    // The keyboard in one that is known otherwise, or a size a tab's name has, says it may be typed into.
+    for (const known of [tabRow([focused(search)]), { role: "tab", children: [focused(tab)] }, { role: "tab", children: [{ ...tab, bounds: { x: 0, y: 0, width: 90, height: 20 } }] }]) {
+      const typed = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push(known));
+      expect([typed.mouse, typed.outcome.code]).toEqual([[], "draft_pending"]);
+    }
+  });
+
+  const drafts: Record<string, (snapshot: AdSnapshot) => void> = {
+    "spaces alone in the box": (snapshot) => void (composerRow(snapshot).children![0]!.value = "   "),
+    "words in the app's own box beside the page it shows": (snapshot) => {
+      composerRow(snapshot).children![0]!.value = "q";
+      snapshot.tree.children!.push({ role: "webarea", bounds: { x: 0, y: 0, width: 800, height: 450 }, children: [] });
+    },
+    "an address alone in the app's own box under the page it shows": (snapshot) => {
+      Object.assign(composerRow(snapshot), { role: "toolbar" }).children![0]!.value = "https://example.test/a";
+      snapshot.tree.children!.push({ role: "webarea", bounds: { x: 0, y: 0, width: 800, height: 450 }, children: [] });
+    },
+    "an address alone in the app's own box above the page it shows": (snapshot) => {
+      Object.assign(composerRow(snapshot).children![0]!, { value: "https://example.test/a", bounds: { x: 20, y: 0, width: 600, height: 30 } });
+      snapshot.tree.children!.push({ role: "webarea", bounds: { x: 0, y: 30, width: 800, height: 450 }, children: [] });
+    },
+    "the window around a page cut short": (snapshot) => {
+      snapshot.tree.subtree_truncated = true;
+      snapshot.tree.children!.push({ role: "webarea", bounds: { x: 0, y: 0, width: 800, height: 450 }, children: [] });
+    },
+    "a box beside the page that cannot be read": (snapshot) => {
+      delete composerRow(snapshot).children![0]!.value;
+      snapshot.tree.children!.push({ role: "webarea", bounds: { x: 0, y: 0, width: 800, height: 450 }, children: [] });
+    },
+  };
+  for (const [what, change] of Object.entries(drafts)) {
+    it(`clicks nothing beside ${what}`, async () => {
+      expect(await allowed(clickable(), click, change)).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: "draft_pending" } });
+    });
+  }
+
+  // Told when it asks, so the operator is not asked for a step Hide would then not do.
+  const unaskable: Record<string, [(snapshot: AdSnapshot) => void, string]> = {
+    "a dialog stands over it": [(snapshot) => void snapshot.tree.children!.push({ role: "dialog", bounds: { x: 600, y: 400, width: 200, height: 200 } }), "element_not_found"],
+    "another of its name shows too": [(snapshot) => void snapshot.tree.children!.push({ ...composerRow(snapshot).children![1]!, ref_id: "@s9:e8", bounds: { x: 310, y: 500, width: 40, height: 40 } }), "element_not_found"],
+    "a send button is drawn inside it, where the click would go": [(snapshot) => void (composerRow(snapshot).children![1]!.children = [{ role: "button", name: "Send", bounds: { x: 650, y: 510, width: 20, height: 20 } }]), "send_by_user"],
+    // Reviews S4 and S5 of round 1.
+    "what holds it shows one unit of it": [(snapshot) => void (composerRow(snapshot).bounds!.width = 621), "element_not_found"],
+    "the place of the pane that scrolls it is not known": [(snapshot) => void (composerRow(snapshot).children![1] = { role: "scrollarea", children: [{ role: "group", bounds: { x: 640, y: 500, width: 40, height: 40 }, children: [composerRow(snapshot).children![1]!] }] }), "element_not_found"],
+    "what holds it is hidden": [(snapshot) => void (composerRow(snapshot).states = ["hidden"]), "element_not_found"],
+    "a send button in it stands at a place not known": [(snapshot) => void (composerRow(snapshot).children![1]!.children = [{ role: "button", name: "Send" }]), "send_by_user"],
+    "another control stands at a part of it, where the click would go": [(snapshot) => void snapshot.tree.children!.push({ role: "group", name: "Veil", available_actions: ["Click"], bounds: { x: 655, y: 515, width: 10, height: 10 } }), "element_not_found"],
+    "its middle is on no display": [(snapshot) => void ((snapshot.tree.bounds = { x: 0, y: 0, width: 1800, height: 600 }), snapshot.tree.children = [{ ...composerRow(snapshot), bounds: { x: 1020, y: 500, width: 760, height: 40 }, children: composerRow(snapshot).children!.map((node) => ({ ...node, bounds: { ...node.bounds!, x: node.bounds!.x + 1000 } })) }]), "element_not_found"],
+  };
+  for (const [what, [change, code]] of Object.entries(unaskable)) {
+    it(`asks for no click when ${what}`, async () => {
+      const harness = makeHarness({ clickMode: "unsupported", change, windows: [{ ...WINDOW_SLACK, bounds: { x: 0, y: 0, width: 1800, height: 600 } }, WINDOW_CALENDAR] });
+      ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+      expect(await harness.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code });
     });
   }
 
@@ -1695,11 +2001,117 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     "another list took the list's place in its pane": (snapshot: AdSnapshot) => void (paneOf(snapshot).children![0]!.name = "Channels"),
     "the list left its pane": (snapshot: AdSnapshot) => void snapshot.tree.children!.push(paneOf(snapshot).children!.pop()!),
     "the pane came to scroll another list too": (snapshot: AdSnapshot) => void paneOf(snapshot).children!.push({ role: "table", name: "Second", bounds: { x: 300, y: 40, width: 200, height: 400 } }),
+    "the list is hidden": (snapshot: AdSnapshot) => void (paneOf(snapshot).children![0]!.states = ["hidden"]),
+    "the pane has a part the read left out": (snapshot: AdSnapshot) => void (paneOf(snapshot).children_count = 2),
+    "the read stopped short": (snapshot: AdSnapshot) => void (snapshot.complete = false),
+    "a row of the list changed": (snapshot: AdSnapshot) => void (paneOf(snapshot).children![0]!.children![0]!.value = "another"),
     "where the list stands is not known": (snapshot: AdSnapshot) => void delete paneOf(snapshot).children![0]!.bounds,
   };
   for (const [what, change] of Object.entries(otherLists)) {
     it(`turns no wheel when ${what} by the time it is allowed`, async () => {
       expect(await allowed(scrollable(), scroll, change)).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: "target_moved" } });
+    });
+  }
+
+  // Review S5 of round 1: a press on what a send control holds reaches it, in the background too, and with Space.
+  it("presses nothing drawn in a control that sends, whatever its role and whether its place is known", async () => {
+    for (const around of [{ role: "button" }, { role: "link" }, { role: "group" }]) {
+      for (const bounds of [undefined, { x: 640, y: 500, width: 40, height: 40 }]) {
+        const harness = makeHarness({
+          change: (snapshot) => {
+            const row = composerRow(snapshot);
+            const button = row.children![1]!;
+            button.states = ["focused"];
+            row.children![0]!.states = [];
+            row.children![1] = { ...around, name: "Send", available_actions: ["Click"], children: [button], ...(bounds ? { bounds } : {}) };
+          },
+        });
+        ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+        for (const action of [click, { kind: "press", key: "space" }]) expect(await harness.act({ ...conversation, action })).toMatchObject({ status: "refused", code: "send_by_user" });
+        expect([harness.world.clickCalls, harness.world.pressCalls]).toEqual([[], []]);
+      }
+    }
+  });
+
+  it("presses a button of a message whose own words speak of sending: a list's entry is named by what is in it", async () => {
+    const entry = (over: Partial<AdNode> = {}) =>
+      makeHarness({
+        change: (snapshot) => {
+          const row = composerRow(snapshot);
+          const button = row.children![1]!;
+          row.children![1] = { role: "listitem", name: "답장 보내 주세요", bounds: { ...row.bounds! }, children: [{ role: "statictext", value: "답장 보내 주세요" }, button], ...over };
+        },
+      });
+    const harness = entry();
+    ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+    expect(await harness.act({ ...conversation, action: click })).toMatchObject({ status: "ok" });
+    // One that can be clicked itself, or says by its description that it sends, may send.
+    for (const over of [{ available_actions: ["Click"] }, { description: "Send" }]) {
+      const said = entry(over);
+      ok(await said.act({ ...conversation, action: { kind: "read" } }));
+      expect(await said.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "send_by_user" });
+    }
+  });
+
+  it("points at the middle of what its scrolling pane shows of a control, and at none of which it shows one unit", async () => {
+    const clipped = (width: number) => (snapshot: AdSnapshot) => {
+      const row = composerRow(snapshot);
+      Object.assign(row, { role: "scrollarea", bounds: { x: 20, y: 500, width, height: 40 } });
+    };
+    const half = await allowed(makeHarness({ clickMode: "unsupported", change: clipped(640) }), click);
+    expect(half.mouse).toEqual([[650, 520]]);
+    const sliver = makeHarness({ clickMode: "unsupported", change: clipped(621) });
+    ok(await sliver.act({ ...conversation, action: { kind: "read" } }));
+    expect(await sliver.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "element_not_found" });
+  });
+
+  // Review S4 of round 2: what holds the list inside its pane may show less of it than both do.
+  it("turns the wheel only where the list shows in everything between it and its pane, posted in the background too", async () => {
+    const held = (holder: Partial<AdNode>, deeper = false) => (snapshot: AdSnapshot) => {
+      inPane(snapshot);
+      const pane = paneOf(snapshot);
+      const inner = deeper ? [{ role: "group", bounds: { x: 20, y: 40, width: 220, height: 420 }, children: pane.children! }] : pane.children!;
+      pane.children = [{ role: "group", name: "Holder", children: inner, ...holder }];
+    };
+    const bounds = (width: number) => ({ bounds: { x: 20, y: 40, width, height: 420 } });
+    for (const deeper of [false, true]) {
+      for (const [holder, point] of [[bounds(220), [130, 250]], [bounds(40), [40, 250]], [bounds(1), null], [{}, null], [{ ...bounds(220), states: ["hidden"] }, null]] as [Partial<AdNode>, number[] | null][]) {
+        const harness = makeHarness({ scrollToMode: "unsupported", scrollContainerMode: "unsupported", scrollbarMode: "unsupported", wheelMode: "silent_noop", change: held(holder, deeper) }, "win32");
+        if (point) expect((await allowed(harness, scroll)).mouse).toEqual([point]);
+        else {
+          ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+          expect(await harness.act({ ...conversation, action: scroll })).toMatchObject({ status: "refused", code: "element_not_found" });
+        }
+        expect(harness.world.wheelPoints.map(({ x, y }) => [x, y])).toEqual(point ? [point] : []);
+      }
+    }
+  });
+
+  it("scrolls on whatever a box of the window holds, and after a write there: a wheel sends nothing", async () => {
+    const harness = scrollable();
+    const { mouse } = await allowed(harness, scroll, (snapshot) => void (composerRow(snapshot).children![0]!.value = "x"), {}, () => harness.act({ conversationId: "thread:2", turn: 1, action: { kind: "type", text: "x" } }));
+    expect(mouse).toEqual([[130, 250]]);
+  });
+
+  // Rounded to the middle, one unit showing puts the mouse on its far edge, in what stands beside it.
+  for (const platform of ["darwin", "win32"] as const) {
+    it(`turns no wheel, real or posted, at a list that shows one unit in its pane or its window (${platform})`, async () => {
+      const narrow = (snapshot: AdSnapshot) => {
+        inPane(snapshot);
+        Object.assign(paneOf(snapshot).children![0]!, { bounds: { x: 719, y: 40, width: 220, height: 420 } });
+      };
+      const low = (snapshot: AdSnapshot) => {
+        const [messages] = snapshot.tree.children as [AdNode];
+        messages.bounds = { x: 20, y: 599, width: 700, height: 420 };
+        messages.children = messages.children!.filter((node) => node.role !== "scrollbar");
+        snapshot.tree.children!.splice(1, 1);
+      };
+      for (const change of [narrow, low]) {
+        const harness = makeHarness({ scrollToMode: "unsupported", scrollContainerMode: "unsupported", scrollbarMode: "unsupported", wheelMode: "silent_noop", change }, platform);
+        ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+        expect(await harness.act({ ...conversation, action: scroll })).toMatchObject({ status: "refused", code: "element_not_found" });
+        expect(harness.world.wheelPoints).toEqual([]);
+      }
     });
   }
 });

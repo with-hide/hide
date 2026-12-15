@@ -25,8 +25,8 @@ const KEPT_STATES = new Set(["disabled", "focused", "checked", "selected", "expa
 const STRUCTURE = new Set(["list", "table", "grid", "outline", "toolbar", "tablist", "dialog", "alert", "heading", "row", "listitem", "article", "webarea"]);
 /** Lists whose rows an app may load as they scroll; inside web content nothing says how many there are. */
 const ROW_LISTS = new Set(["list", "table", "grid", "outline", "feed"]);
-/** An address as an address field shows one: a scheme, or a host with a dot, then anything. */
-const URL_SHAPE = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/i;
+/** An address as an address field shows one: a scheme, or a host with a dot or `localhost`, then anything. */
+const URL_SHAPE = /^([a-z][a-z0-9+.-]*:\/\/\S+|([\w-]+(\.[\w-]+)+|localhost)(:\d+)?([/?#]\S*)?)$/i;
 /** An address longer than this is cut (a page may carry its whole state in one). */
 const URL_CHARS = 2_048;
 /** A web list shorter than this fits on the screen and is not worth a note; a longer one may have loaded only part of its rows. */
@@ -63,11 +63,14 @@ const clean = (text: string | undefined): string => (text ?? "").replace(/[\u200
 const rect = (b: AdRect): AskRect => [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)];
 
 
+/** Whether `value` is an address and nothing else. */
+export const isAddress = (value: string | undefined): boolean => URL_SHAPE.test(clean(value));
+
 /** The address a window shows: a web area's own, else an address field's inside a toolbar. */
 export function addressOf(tree: AdNode): string | null {
   const walk = (node: AdNode, inToolbar: boolean): string | null => {
     const value = clean(node.value);
-    if (value && URL_SHAPE.test(value) && (node.role === "webarea" || (inToolbar && VALUED.has(node.role)))) return value;
+    if (isAddress(value) && (node.role === "webarea" || (inToolbar && VALUED.has(node.role)))) return value;
     for (const child of node.children ?? []) {
       const found = walk(child, inToolbar || node.role === "toolbar");
       if (found) return found;

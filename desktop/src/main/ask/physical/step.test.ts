@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
-import { boxesHold, findTarget, identify } from "../act/ladders";
-import { REFOCUS_LIMIT, runScreenStep, screenStep, TARGET_DRIFT, type HeadedTool, type ScreenAction } from "./step";
+import { boxesHold, nodesWhere } from "../act/ladders";
+import { placeIn, sceneOf, type Scene } from "../act/scene";
+import { frontToBack, parseStanding } from "../stack";
+import { REFOCUS_LIMIT, runScreenStep, screenStep, type HeadedTool, type ScreenAction } from "./step";
 
 // A desktop the step drives: the windows and which is in front, the pointer, and the target window's page.
 type World = {
@@ -36,13 +38,19 @@ type World = {
   written: boolean;
   /** The Search button is scrolled out of view: the sliver Chrome leaves of it on the window's edge, marked `offscreen` or not. */
   sliver: { height: number; states?: string[] } | null;
+  /** Where the fake `avoid` leaves the front: the mini that moved gave it to this window. */
+  miniGivesFrontTo: string | null;
+  /** Reshapes the target window's tree on each read. */
+  change: ((tree: AdNode) => void) | null;
+  /** What happens right after a read of the target window, before the windows are looked at again. */
+  afterRead: ((w: World) => void) | null;
 };
 
 const TARGET: AdWindow = { id: "w-kakao", title: "Friends", app_name: "KakaoTalk", pid: 11, bounds: { x: 100, y: 100, width: 400, height: 640 }, is_focused: false };
 const OTHER: AdWindow = { id: "w-hide", title: "Hide", app_name: "Hide", pid: 12, bounds: { x: 600, y: 0, width: 800, height: 900 }, is_focused: true };
 
 function world(overrides: Partial<World> = {}): World {
-  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], stealAfterReads: null, stuck: false, stopOn: null, cutOn: null, gone: false, twin: false, pointerStuck: false, address: null, draft: "", description: null, copy: null, written: false, sliver: null, ...overrides };
+  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], stealAfterReads: null, stuck: false, stopOn: null, cutOn: null, gone: false, twin: false, pointerStuck: false, address: null, draft: "", description: null, copy: null, written: false, sliver: null, miniGivesFrontTo: null, change: null, afterRead: null, ...overrides };
 }
 
 /** The target window's tree where the window stands now: the Search button and a list move with it. */
@@ -63,7 +71,9 @@ function tree(w: World): AdNode {
     ...(w.twin ? [{ role: "button", name: "Search", ref_id: "@s1:e3", bounds: { x: 420 + dx, y: 115 + dy, width: 30, height: 30 } }] : []),
     { role: "list", name: "Chats", ref_id: "@s1:e4", bounds: { x: 120 + dx, y: 200 + dy, width: 360, height: 400 } },
   ];
-  return { role: "window", children: w.gone ? [] : nodes };
+  const root: AdNode = { role: "window", children: w.gone ? [] : nodes };
+  w.change?.(root);
+  return root;
 }
 
 function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedTool {
@@ -83,7 +93,9 @@ function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedT
       return w.windows.map((window) => ({ ...window, is_focused: window.id === w.front }));
     },
     async snapshot(): Promise<AdSnapshot> {
-      return { app: "KakaoTalk", snapshot_id: "s1", complete: true, tree: tree(w) };
+      const snapshot = { app: "KakaoTalk", snapshot_id: "s1", complete: true, tree: tree(w) };
+      w.afterRead?.(w);
+      return snapshot;
     },
     async focusWindow(id) {
       step(`focus ${id}`);
@@ -103,12 +115,33 @@ function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedT
   };
 }
 
-const click: Extract<ScreenAction, { kind: "click" }> = { kind: "click", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", target: { pid: 11, frame: TARGET.bounds!, parts: [{ role: "button", name: "Search", bounds: { x: 455, y: 115, width: 30, height: 30 } }] }, ref: "@r1:2", label: "Search", point: { x: 470, y: 130, unit: "point" } };
-const scroll: Extract<ScreenAction, { kind: "scroll" }> = { kind: "scroll", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", target: { pid: 11, frame: TARGET.bounds!, parts: [{ role: "list", name: "Chats", bounds: { x: 120, y: 200, width: 360, height: 400 } }] }, ref: "@r1:4", label: "Chats", point: { x: 300, y: 400, unit: "point" }, direction: "down", amount: 3 };
+/** The step the act host would ask about for the one `name` of `role` in `w`, by the same fingerprint. */
+function scene(w: World, kind: "click" | "scroll", part: { role: string; name: string } | null): Scene {
+  const root = tree(w);
+  const window = w.windows.find((one) => one.id === TARGET.id)!;
+  const places = part ? [placeIn(root, nodesWhere(root, (node) => node.role === part.role && node.name === part.name)[0]!)!] : [];
+  const asked = sceneOf({ window, snapshot: { app: "KakaoTalk", snapshot_id: "s0", complete: true, tree: root } }, kind, places, "point");
+  if (typeof asked === "string") throw new Error(`no step to ask about: ${asked}`);
+  return asked;
+}
+const on = { app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends" };
+const clickIn = (w: World): Extract<ScreenAction, { kind: "click" }> => ({ ...on, kind: "click", ...scene(w, "click", { role: "button", name: "Search" }), ref: "@r1:2", label: "Search" });
+const scrollIn = (w: World): Extract<ScreenAction, { kind: "scroll" }> => ({ ...on, kind: "scroll", ...scene(w, "scroll", { role: "list", name: "Chats" }), ref: "@r1:4", label: "Chats", direction: "down", amount: 3 });
+const click = clickIn(world());
+const scroll = scrollIn(world());
 
 async function run(action: ScreenAction, w: World, stop = { stopped: false, restoring: false }) {
-  return runScreenStep(action, tool(w, stop), { cursor: () => w.cursor, stop, holds: (window, snapshot) => (w.written && window.id === TARGET.id && window.pid === TARGET.pid ? "written" : boxesHold(snapshot)) });
+  return runScreenStep(action, tool(w, stop), {
+    cursor: () => w.cursor,
+    stop,
+    holds: (window, snapshot) => (w.written && window.id === TARGET.id && window.pid === TARGET.pid ? "written" : boxesHold(snapshot)),
+    avoid: async () => {
+      if (w.miniGivesFrontTo) w.front = w.miniGivesFrontTo;
+    },
+  });
 }
+/** What the mouse did. */
+const acts = (w: World) => w.log.filter((line) => /^(click|wheel) /.test(line));
 
 describe("a screen step the operator allowed", () => {
   it("finds the target again, clicks it once, leaves its effect to a read, and puts the front window and the pointer back", async () => {
@@ -120,13 +153,16 @@ describe("a screen step the operator allowed", () => {
     expect(w.front).toBe(OTHER.id);
   });
 
-  it("follows the target a little way when its window moved since the step was asked, and acts on nothing past its drift", async () => {
-    const near = world({ windows: [{ ...TARGET, bounds: { ...TARGET.bounds!, x: 120, y: 90 } }, OTHER] });
-    await run(click, near);
-    expect(near.log).toContain("click 490,120");
-    const far = world({ windows: [{ ...TARGET, bounds: { ...TARGET.bounds!, x: 100 + TARGET_DRIFT + 30, y: 100 } }, OTHER] });
-    expect(await run(click, far)).toMatchObject({ outcome: "failed", code: "target_moved" });
-    expect(far.log.filter((line) => line.startsWith("click"))).toEqual([]);
+  // The operator allowed one action on one screen: a window that moved, by however little, is another one.
+  it("does nothing once its window moved or changed its size, and says to ask again", async () => {
+    for (const bounds of [{ ...TARGET.bounds!, x: 120, y: 90 }, { ...TARGET.bounds!, x: 101 }, { ...TARGET.bounds!, height: 641 }]) {
+      const w = world({ windows: [{ ...TARGET, bounds }, OTHER] });
+      const outcome = await run(click, w);
+      expect(outcome).toMatchObject({ outcome: "failed", code: "target_moved", check: "frame", restored: true });
+      expect(outcome.did).toContain("run it with a fresh ref");
+      expect(outcome.did).toContain("twice in a row, do not ask again");
+      expect(acts(w)).toEqual([]);
+    }
   });
 
   it("scrolls a list with the wheel at its center, without a click", async () => {
@@ -136,19 +172,22 @@ describe("a screen step the operator allowed", () => {
     expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
   });
 
-  // Review S9: a whole-window scroll has no element to find; it needs its window, where it stands now, on its page.
-  it("scrolls a whole window at its center where it stands now, only on the page it was asked on", async () => {
-    const whole: ScreenAction = { ...scroll, target: { ...scroll.target, parts: [] }, ref: undefined, label: "down scroll", point: { x: 300, y: 420, unit: "point" }, amount: 2, whole: true };
-    const moved = world({ gone: true, windows: [{ ...TARGET, bounds: { ...TARGET.bounds!, x: 150 } }, OTHER] });
-    expect((await run(whole, moved)).outcome).toBe("unconfirmed");
-    expect(moved.log).toContain("wheel 350,420 0 -2");
+  // Review S9: a whole-window scroll has no element to find; it needs its whole window as it was asked about, on its page.
+  it("scrolls a whole window at its center, only on the screen and the page it was asked on", async () => {
+    const whole = (w: World): ScreenAction => ({ ...on, ...scene(w, "scroll", null), kind: "scroll", label: "down scroll", direction: "down", amount: 2, whole: true });
+    const bare = world({ gone: true });
+    expect((await run(whole(bare), bare)).outcome).toBe("unconfirmed");
+    expect(acts(bare)).toEqual(["wheel 300,420 0 -2"]);
+    const filled = world();
+    expect(await run(whole(world({ gone: true })), filled)).toMatchObject({ outcome: "failed", code: "target_moved", check: "around" });
+    expect(acts(filled)).toEqual([]);
     const page = world({ address: "https://example.test/b" });
-    expect(await run({ ...whole, address: "https://example.test/a" }, page)).toMatchObject({ outcome: "failed", code: "target_changed", check: "address" });
-    expect(page.log.filter((line) => line.startsWith("wheel"))).toEqual([]);
+    expect(await run({ ...whole(world({ address: "https://example.test/a" })), address: "https://example.test/a" }, page)).toMatchObject({ outcome: "failed", code: "target_changed", check: "address" });
+    expect(acts(page)).toEqual([]);
     // A list's scroll that is no longer there is not taken for the whole window's.
     const list = world({ gone: true });
     expect(await run(scroll, list)).toMatchObject({ code: "target_moved" });
-    expect(list.log.filter((line) => line.startsWith("wheel"))).toEqual([]);
+    expect(acts(list)).toEqual([]);
   });
 
   it("brings the target back when the operator's own click took the front before it acted", async () => {
@@ -156,6 +195,34 @@ describe("a screen step the operator allowed", () => {
     const outcome = await run(click, w);
     expect(outcome.outcome).toBe("unconfirmed");
     expect(w.log.filter((line) => line.startsWith("click"))).toHaveLength(1);
+  });
+
+  // The recheck of 2026-12-15: the mini moved aside, another window came forward, and the click landed there.
+  it("puts the target in front after the mini moved, never acting on the window the mini gave the front to", async () => {
+    const w = world({ front: TARGET.id, miniGivesFrontTo: OTHER.id });
+    expect((await run(click, w)).outcome).toBe("unconfirmed");
+    expect(w.log.slice(0, 2)).toEqual([`focus ${TARGET.id}`, "click 470,130"]);
+  });
+
+  it("reads the window again when the front was taken during the read, and sees what changed meanwhile", async () => {
+    let taken = 0;
+    const steal = (w: World) => {
+      taken += 1;
+      if (taken === 1) w.front = OTHER.id;
+    };
+    const back = world({ front: TARGET.id, afterRead: steal });
+    expect(await run(click, back)).toMatchObject({ outcome: "unconfirmed", refocused: 1 });
+    expect([taken, acts(back)]).toEqual([2, ["click 470,130"]]);
+    taken = 0;
+    const changed = world({
+      front: TARGET.id,
+      afterRead: (w) => {
+        steal(w);
+        w.draft = "a draft";
+      },
+    });
+    expect(await run(click, changed)).toMatchObject({ code: "draft_pending" });
+    expect(acts(changed)).toEqual([]);
   });
 });
 
@@ -180,6 +247,9 @@ describe("what a screen step never does", () => {
       [{ gone: true }, click, "target_moved"],
       [{ twin: true }, click, "target_ambiguous"],
       [{ windows: [{ ...TARGET, title: "Another chat" }, OTHER] }, click, "target_changed"],
+      // One that had no title, or no address, when it was asked about.
+      [{}, { ...click, windowTitle: "" }, "target_changed"],
+      [{ address: "https://example.test/b" }, click, "target_changed"],
       [{ address: "https://example.test/b" }, { ...click, address: "https://example.test/a" }, "target_changed"],
     ] as const) {
       const w = world(overrides as Partial<World>);
@@ -212,35 +282,34 @@ describe("what a screen step never does", () => {
   it("never presses the sliver Chrome leaves of a control scrolled out of view", async () => {
     for (const sliver of [{ height: 1 }, { height: 0, states: ["offscreen"] }, { height: 30, states: ["offscreen"] }]) {
       const w = world({ sliver });
-      expect(await run({ ...click, point: { x: 470, y: 116, unit: "point" } }, w), JSON.stringify(sliver)).toMatchObject({ outcome: "failed", code: "target_moved" });
+      expect(await run(click, w), JSON.stringify(sliver)).toMatchObject({ outcome: "failed", code: "target_moved" });
       expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
     }
     // Nor does one make the control that shows ambiguous.
-    const beside = world({ copy: "inside" });
-    const shown = tree(beside);
-    shown.children![0]!.bounds!.height = 1;
-    expect(findTarget(shown, TARGET, click.target)).toMatchObject({ nodes: [{ ref_id: "@s1:e2" }] });
+    const beside = world({ copy: "inside", change: (root) => void (root.children![0]!.bounds!.height = 1) });
+    const real = { ...on, kind: "click" as const, label: "Search", ...sceneOf({ window: TARGET, snapshot: { app: "KakaoTalk", snapshot_id: "s0", complete: true, tree: tree(beside) } }, "click", [[1]], "point") as Scene };
+    expect((await run(real, beside)).outcome).toBe("unconfirmed");
+    expect(acts(beside)).toEqual(["click 470,130"]);
   });
 
   it("clicks no control whose description says it sends, whatever its name", async () => {
     const w = world({ description: "Send" });
-    const sends = { ...click, target: { ...click.target, parts: [{ ...click.target.parts[0]!, description: "Send" }] } };
-    expect(await run(sends, w)).toMatchObject({ outcome: "failed", code: "send_by_user" });
+    expect(await run(click, w)).toMatchObject({ outcome: "failed", code: "send_by_user" });
     expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
   });
 
   // Verify round 3 (W-V1): Windows' Aside hands the page twice; a copy outside the window's frame is never pressed, and
   // two of the name inside it press nothing.
   it("never presses a copy of the page: one outside the window's frame is no target, two inside it are ambiguous", async () => {
-    const fake = world({ copy: "outside" });
-    expect(await run({ ...click, point: { x: 370, y: 30, unit: "point" }, target: { ...click.target, parts: [{ ...click.target.parts[0]!, bounds: { x: 355, y: 15, width: 30, height: 30 } }] } }, fake)).toMatchObject({ outcome: "failed", code: "target_moved" });
-    expect(fake.log.filter((line) => line.startsWith("click"))).toEqual([]);
+    const snapshot = { app: "KakaoTalk", snapshot_id: "s0", complete: true, tree: tree(world({ copy: "outside" })) };
+    expect(sceneOf({ window: TARGET, snapshot }, "click", [[0]], "point")).toBe("moved");
     const both = world({ copy: "inside" });
     expect(await run(click, both)).toMatchObject({ outcome: "failed", code: "target_ambiguous" });
     expect(both.log.filter((line) => line.startsWith("click"))).toEqual([]);
     // The real one alone in the frame is pressed where it stands.
     const real = world({ copy: "outside" });
-    expect(await run(click, real)).toMatchObject({ outcome: "unconfirmed" });
+    const asked = { ...on, kind: "click" as const, label: "Search", ...(sceneOf({ window: TARGET, snapshot }, "click", [[1]], "point") as Scene) };
+    expect(await run(asked, real)).toMatchObject({ outcome: "unconfirmed" });
     expect(real.log).toContain("click 470,130");
   });
 
@@ -282,22 +351,95 @@ describe("what a screen step never does", () => {
   });
 });
 
-it("finds what was asked about in the window as it is now, by who it was and where, and takes nothing of its name instead", () => {
-  const found = (overrides: Partial<World>, target = click.target, window: { pid: number; bounds?: typeof TARGET.bounds } = TARGET) => {
-    const answer = findTarget(tree(world(overrides)), window, target);
-    return typeof answer === "string" ? answer : answer.nodes.map((node) => node.ref_id);
+// What the operator allowed is one action on one screen: whatever is another by the time they answer, however small, ends
+// the step with the mouse unused, and the log says which part it was.
+describe("a screen that is not the one the operator was asked about", () => {
+  const search = (root: AdNode) => root.children!.find((node) => node.name === "Search")!;
+  const changes: Record<string, [(root: AdNode) => void, string]> = {
+    "a label changed": [(root) => void (search(root).name = "Find"), "parts"],
+    "a description changed": [(root) => void (search(root).description = "Delete"), "parts"],
+    "its state changed": [(root) => void (search(root).states = ["disabled"]), "parts"],
+    "it moved by one point": [(root) => void (search(root).bounds!.x += 1), "parts"],
+    "a neighbour moved": [(root) => void (root.children!.find((node) => node.name === "Chats")!.bounds!.y += 1), "around"],
+    "a neighbour appeared": [(root) => void root.children!.push({ role: "statictext", value: "New", bounds: { x: 120, y: 110, width: 40, height: 20 } }), "around"],
+    "a neighbour went": [(root) => void root.children!.pop(), "around"],
+    "a dialog stands over it": [(root) => void root.children!.push({ role: "dialog", name: "Sure?", bounds: { x: 400, y: 100, width: 100, height: 100 } }), "covered"],
+    "a dialog at a place unknown came up": [(root) => void root.children!.push({ role: "sheet", name: "Sure?" }), "covered"],
+    "another control stands on it": [(root) => void root.children!.push({ role: "link", name: "Open", bounds: { x: 460, y: 120, width: 20, height: 20 } }), "covered"],
+    "it went out of sight": [(root) => void (search(root).states = ["hidden"]), "shown"],
+    "it is not shown": [(root) => void (search(root).states = ["invisible"]), "shown"],
   };
-  expect(found({})).toEqual(["@s1:e2"]);
-  expect(found({ copy: "outside" })).toEqual(["@s1:e2"]);
-  expect(found({ copy: "inside" })).toBe("ambiguous");
-  expect(found({ gone: true })).toBe("moved");
-  expect(found({ description: "Delete" })).toBe("moved");
-  expect(found({}, click.target, { ...TARGET, pid: 99 })).toBe("moved");
-  expect(found({}, click.target, { pid: 11 })).toBe("moved");
-  // A part of no known place cannot be told again.
-  expect(found({}, { ...click.target, parts: [{ role: "button", name: "Search" }] })).toBe("moved");
-  // A list longer than its window shows only in part; its copy beside the window is another.
-  const long: AdNode = { role: "list", name: "Long", bounds: { x: 120, y: 50, width: 300, height: 2000 } };
-  const page: AdNode = { role: "window", children: [long] };
-  expect(findTarget(page, { pid: 11, bounds: TARGET.bounds! }, identify({ pid: 11, bounds: TARGET.bounds! }, [long]))).toMatchObject({ shown: { x: 120, y: 100, width: 300, height: 640 } });
+  for (const [what, [change, check]] of Object.entries(changes)) {
+    it(`clicks nothing when ${what}`, async () => {
+      const w = world({ change });
+      expect(await run(click, w)).toMatchObject({ outcome: "failed", code: "target_moved", check, restored: true });
+      expect(acts(w)).toEqual([]);
+    });
+  }
+
+  it("turns no wheel when a row of the list, what holds it, or what stands at the point is another", async () => {
+    const list = (root: AdNode) => root.children!.find((node) => node.name === "Chats")!;
+    for (const [change, check] of [
+      [(root: AdNode) => void (list(root).children = [{ role: "listitem", name: "New", bounds: { x: 120, y: 200, width: 360, height: 40 } }]), "around"],
+      [(root: AdNode) => void (root.name = "Archive"), "line"],
+      [(root: AdNode) => void root.children!.push({ role: "group", name: "Banner", bounds: { x: 120, y: 380, width: 360, height: 40 } }), "beside"],
+    ] as const) {
+      const w = world({ change });
+      expect(await run(scroll, w)).toMatchObject({ outcome: "failed", code: "target_moved", check });
+      expect(acts(w)).toEqual([]);
+    }
+    // What changed elsewhere in the window is nothing to a wheel.
+    expect((await run(scroll, world({ description: "Delete" }))).outcome).toBe("unconfirmed");
+  });
+
+  it("clicks nothing while another window stands over the point, and goes on when one stands elsewhere or behind", async () => {
+    const over: AdWindow = { id: "w-over", title: "Palette", app_name: "Other", pid: 13, bounds: { x: 460, y: 120, width: 50, height: 50 }, is_focused: false };
+    for (const bounds of [over.bounds, undefined]) {
+      const covered = world({ windows: [{ ...over, bounds }, TARGET, OTHER] });
+      const outcome = await run(click, covered);
+      expect(outcome).toMatchObject({ outcome: "failed", code: "not_front", check: "covered", restored: true });
+      expect(outcome.did).toContain("stands over the place");
+      expect(acts(covered)).toEqual([]);
+    }
+    for (const windows of [[{ ...over, bounds: { x: 110, y: 600, width: 50, height: 50 } }, TARGET, OTHER], [{ ...over, minimized: true }, TARGET, OTHER], [TARGET, over, OTHER]]) {
+      expect((await run(click, world({ windows }))).outcome).toBe("unconfirmed");
+    }
+  });
+
+  // Review S2 of round 1: macOS tells where a window stands, whose it is and whether it is on the screen apart from
+  // agent-desktop's own list, which says the same as ever here.
+  describe("by the screen's own order on macOS", () => {
+    const display = { x: 0, y: 0, width: 1728, height: 1117 };
+    const row = (number: number, layer: number, pid: number, { x, y, width, height }: { x: number; y: number; width: number; height: number }) => [number, layer, pid, 1, x, y, width, height];
+    const listed: AdWindow = { ...TARGET, id: "w-100", is_focused: true };
+    const target = row(100, 0, listed.pid, listed.bounds!);
+    const over = { x: 460, y: 120, width: 50, height: 50 };
+    const cases: Record<string, [number[][], AdWindow[], boolean]> = {
+      "it alone": [[target], [listed], true],
+      "a window behind it": [[target, row(9, 0, 13, over)], [listed], true],
+      "a menu over it": [[row(9, 101, 13, over), target], [listed], false],
+      "a window no list names over it": [[row(9, 0, 13, over), target], [listed], false],
+      "one its list says is minimized over it": [[row(9, 0, 13, over), target], [listed, { ...OTHER, id: "w-9", is_focused: false, minimized: true, visible: false }], false],
+      "one listed elsewhere over it": [[row(9, 3, 13, over), target], [listed, { ...OTHER, id: "w-9", is_focused: false }], false],
+      "it on another space": [[row(9, 0, 13, { x: 900, y: 0, width: 50, height: 50 })], [listed], false],
+      "its number another app's": [[row(100, 0, 99, listed.bounds!)], [listed], false],
+      "it moved meanwhile": [[row(100, 0, listed.pid, { ...listed.bounds!, x: 900 })], [listed], false],
+    };
+    for (const [what, [rows, windows, clicks]] of Object.entries(cases)) {
+      it(`${clicks ? "clicks" : "clicks nothing"} with ${what}`, async () => {
+        const w = world({ front: "w-100" });
+        const stop = { stopped: false, restoring: false };
+        let looks = 0;
+        // Only the last look before the click differs: the first notes the front, the second starts the read.
+        const look = () => frontToBack(windows, parseStanding(JSON.stringify((looks += 1) >= 3 ? rows : [target]))!, [display]);
+        await runScreenStep({ ...click, windowId: "w-100" }, { ...tool(w, stop), windows: async () => look() }, { cursor: () => w.cursor, stop, holds: () => "empty" });
+        expect(acts(w)).toEqual(clicks ? ["click 470,130"] : []);
+      });
+    }
+  });
+
+  it("goes on when only the keyboard focus changed, which bringing the window forward moves", async () => {
+    const w = world({ change: (root) => void (search(root).states = ["focused"]) });
+    expect((await run(click, w)).outcome).toBe("unconfirmed");
+  });
 });

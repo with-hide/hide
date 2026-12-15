@@ -158,20 +158,21 @@ if (!app.requestSingleInstanceLock()) {
           cleanupFailed: (fields) => log.event("ask.reader_cleanup_failed", fields),
         });
         const stack = process.platform === "darwin" ? new MacStack() : null;
+        const displays = () => {
+          const coords = coordsFor(process.platform, screen);
+          return screen.getAllDisplays().map((display) => coords.toNative(display.bounds));
+        };
         act = new ActHost({
           platform: process.platform,
           ownPid: process.pid,
           reader,
           stack,
           winFallback: process.platform === "win32" ? new WinMsaaFallback(() => readerEnvironment(env.inherited), (fields) => log.event("ask.act_fallback_failed", fields)) : null,
-          displays: () => {
-            const coords = coordsFor(process.platform, screen);
-            return screen.getAllDisplays().map((display) => coords.toNative(display.bounds));
-          },
+          displays,
           log,
         });
         // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
-        const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`);
+        const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`, process.platform === "darwin" ? new MacStack() : null, displays);
         headed = tool;
         const actHost = act;
         let takeover: Takeover | null = null;

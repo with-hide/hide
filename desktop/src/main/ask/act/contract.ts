@@ -145,15 +145,33 @@ export type PhysicalPoint = {
 export type ElementIdentity = Pick<AdNode, "role" | "name" | "description" | "bounds">;
 
 /**
- * Who a screen step was asked about, whole, as the read behind the request
- * had it: the window's app process and its frame, then the element to
+ * The screen a screen step was asked about, as the read behind the request
+ * had it (`sceneOf`): the window's app process and its frame; the element to
  * click, or what the wheel scrolls (the pane, then the list in it when that
- * is another; none for a whole window). Right before the mouse acts, all of
- * it must be there again (`findTarget`), and no other of the same name
- * stands in for it. It stays inside the desktop app: an agent's answer does
- * not carry it (`Takeover.handle`).
+ * is another; none for a whole window) and its place in the window's tree;
+ * and digests of everything around it, so nothing a window held is kept.
+ * Taken again right before the mouse acts, it must be the same in every
+ * part, else nothing is done. It stays inside the desktop app: an agent's
+ * answer does not carry it (`Takeover.handle`).
  */
-export type PhysicalTarget = { pid: number; frame: AdRect; parts: ElementIdentity[] };
+export type PhysicalTarget = {
+  pid: number;
+  frame: AdRect;
+  /** Each part by itself: who it is, what it takes and its states, but for the keyboard focus. */
+  parts: (ElementIdentity & Pick<AdNode, "value" | "states" | "available_actions">)[];
+  /** Each part's place in the tree: the index of each child on the way down to it. */
+  at: number[][];
+  /** All that shows of the page, or the window, a click's element is on, or of what the wheel scrolls. */
+  around: string;
+  /** What that sits in, up to the window, each by itself. */
+  line: string;
+  /** For a click, what reads as the browser's address bar, which is no draft (`browserFrame`): one that comes up or changes while the operator is asked may be a link they wrote. */
+  bar: string;
+  /** What else in the window stands at the point. */
+  beside: string;
+  /** Whether the read was whole. */
+  complete: boolean;
+};
 
 /** Exact physical action `takeover` asks permission for and runs via `--headed`. */
 export type PhysicalAction =
