@@ -1426,7 +1426,9 @@ impl Format {
                 link: links::antigravity_line,
                 turns: Turns {
                     parser: Some(antigravity::turn),
-                    wake: None,
+                    wake: agent
+                        .reports_wake_devices()
+                        .then_some(turns::wake::antigravity as turns::wake::Parser),
                     tools: None,
                     human_starts_turn: true,
                     replies: false,

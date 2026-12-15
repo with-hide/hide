@@ -166,7 +166,13 @@ keys = ["esc"]
 # agy hands the agent a message when a background task ends (`Task id "…"
 # finished with result:` or `… was canceled …`), and the step that moved
 # the command there names its task and command.
+# Its records also prove which tasks still run (with-hide/hide#3989): the
+# step it leaves `RUNNING` starts one, the message the task sends ends it (a
+# timer's is its prompt), and the conversation's first step and agy's notice
+# that a restart stopped every task begin a process
+# (`hide-session/src/turns/wake.rs`, `antigravity`).
 [session]
+wake_devices = true
 background_ends = true
 
 # The agent's own sign-in, run in a terminal (Desk's sign-in card, a settings
