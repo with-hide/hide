@@ -74,9 +74,14 @@ function boxEmpty(box: DeskBox): boolean {
   return box.draft.text === "" && box.draft.mentions.length === 0 && box.quote === null && box.kept.length === 0 && box.pending === null && box.refusal === null && box.next === null;
 }
 
-/** `boxes` with `change` made to the box `key`, an emptied box let go at once. */
+/**
+ * `boxes` with `change` made to the box `key`, an emptied box let go at once. A refusal is about the words it kept, so it
+ * goes with them once the operator clears them.
+ */
 export function changeBox(boxes: Readonly<Record<string, DeskBox>>, key: string, change: Partial<DeskBox>): Readonly<Record<string, DeskBox>> {
-  const next = { ...(boxes[key] ?? EMPTY_BOX), ...change };
+  const before = boxes[key] ?? EMPTY_BOX;
+  const cleared = change.draft?.text.trim() === "" && before.draft.text.trim() !== "";
+  const next = { ...before, ...(cleared ? { refusal: null } : {}), ...change };
   if (boxEmpty(next)) {
     if (!(key in boxes)) return boxes;
     return Object.fromEntries(Object.entries(boxes).filter(([one]) => one !== key));

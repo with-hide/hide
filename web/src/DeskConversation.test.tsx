@@ -489,6 +489,20 @@ describe("a bot's lasting conversation", () => {
       expect(sends().slice(1)).toEqual(Array(6).fill(receipt()));
     });
 
+    // #4011 review round 5, n4.
+    it("keeps the agent picked for the next message when the emptied start is left", async () => {
+      rows = [row(7, "첫 장면 정하기")];
+      await open();
+      await start();
+      await type(at, "제목 세 개만");
+      await act(async () => useUiStore.getState().setDeskBox(startBox(START), { next: "codex" }));
+      await type(at, "");
+      await act(async () => useUiStore.getState().setDeskRoom((room) => openThread(room, 7, BOT)));
+      await settle();
+      expect(box(startBox(START))).toMatchObject({ draft: { text: "", mentions: [] }, pending: null, next: "codex" });
+      expect(find("[data-desk-line-draft]"), "a pick alone draws no line").toBeNull();
+    });
+
     it("does nothing with a late miss after the operator clears the start during its lookup", async () => {
       await lostStart();
       await type(at, "두 번째 지시");
@@ -820,6 +834,21 @@ describe("a bot's lasting conversation", () => {
     await visit(7);
     expect(input(SIDE).textContent).toBe("새 답글");
     expect(find(SIDE + " [data-desk-composer-notice]")?.textContent).toBe("대기 줄이 찼어요");
+  });
+
+  // #4011 review round 5, n1 and n2: a press that never left said an attachment was refused, and a refusal stayed under a
+  // box whose words the operator had cleared.
+  it("says the connection is gone when a press never left, and lets the refusal go with the words it kept", async () => {
+    await open();
+    await type(CENTRE, "썸네일 문구 세 개만");
+    calls.answer = (call) => ("send" in (call as DeskThreadCall) ? { ok: false, code: "not_connected" } : { ok: true, value: page(TALK) });
+    await enter(CENTRE);
+    const notice = () => find(CENTRE + " [data-desk-composer-notice]")?.textContent ?? null;
+    expect([input(CENTRE).textContent, notice()]).toEqual(["썸네일 문구 세 개만", "Hide 연결이 끊겼어요 · 다시 연결되면 보내 주세요"]);
+    await type(CENTRE, "썸네일 문구 네 개만");
+    expect(notice(), "the words it is about are still there").toBe("Hide 연결이 끊겼어요 · 다시 연결되면 보내 주세요");
+    await type(CENTRE, "");
+    expect([notice(), box(botBox(BOT))]).toEqual([null, undefined]);
   });
 
   it("remembers the agent picked while an earlier message awaits its answer", async () => {
