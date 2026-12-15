@@ -17,7 +17,7 @@ Rule: one place decides it for every click and key, from what the press would do
 | Anything that only mentions one and leads somewhere (`결제 내역`, `게시판 목록`, `삭제된 항목`, `Post history`) | No; one rule for a button, a link, a row and whatever else a reader calls it (`namedAct`) |
 | A control with no name (an arrow sign is none), or one whose name could mean anything (`확인`, `완료`, `OK`, `답장`; `tellsItself`), that reaches words still to be sent | Yes; with nothing written beside it, no |
 | The yes of a dialog whose own words speak of such an act, or of a window that is only such a question | Yes |
-| Return in a box, whatever the modifiers | Yes, as what the send, submit or pay button beside the box does; the key itself is pressed, never a button in its place |
+| Return in a box, whatever the modifiers | Yes, as what the send, submit or pay button beside the box does; the key itself is pressed, never a button in its place, and since a key may not reach a window behind others on macOS (it then ends `unconfirmed` with nothing sent), every agent is told to press the button |
 | Space or Return on a control | As a press on that control |
 | Delete or Backspace on an item, with no box in the focus | Yes |
 | A shortcut with Ctrl, Alt or the Command key that is no editing, saving or finding one | Only while the window holds words still to be sent |

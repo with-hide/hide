@@ -803,7 +803,7 @@ mod tests {
     fn the_hotkey_prompt_says_how_a_hard_to_undo_step_goes() {
         let prompt = crate::runtime::desk::with_context("보내줘", "field @s1:e2");
         for phrase in [
-            "simply press it",
+            "simply press its button",
             "needs_confirm",
             "`--final`",
             "only when its `screen step` line says `done`",
