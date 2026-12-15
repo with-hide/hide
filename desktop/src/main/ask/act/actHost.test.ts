@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
 import { ActHost, actHostCall, type ActReader } from "./actHost";
@@ -709,6 +710,15 @@ describe("ActHost", () => {
     expect(script.indexOf("if (-not $taken)")).toBeLessThan(script.indexOf("PostMessage($here, 0x0201"));
     expect(() => clickCommand("4; rm", { x: 0, y: 0 })).toThrow();
   });
+
+  it.runIf(process.platform === "win32")("posts to a real standard button, and to a window of another kind nothing", () => {
+    const run = (kind: string) => {
+      const make = `Add-Type -Namespace T -Name W -MemberDefinition '[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern System.IntPtr CreateWindowEx(int x, string c, string t, uint s, int a, int b, int w, int h, System.IntPtr p, System.IntPtr m, System.IntPtr i, System.IntPtr l);'; $h = [T.W]::CreateWindowEx(0, '${kind}', 't', 2147483648, 10, 10, 80, 40, 0, 0, 0, 0).ToInt64()`;
+      const script = `${make}; ${clickCommand("42", { x: 50, y: 30 }).replace(/ 42 50 30$/, " $h 50 30")}`;
+      return execFileSync("powershell.exe", powershellArgs(script), { encoding: "utf8", windowsHide: true }).trim();
+    };
+    expect([run("Button"), run("Static")]).toEqual(["sent", "kind"]);
+  }, 30_000);
 
   it("does not count a change elsewhere in the window as a press: a browser's tab strip or a new chat message", async () => {
     for (const noise of [{ noisyStrip: true }, { incoming: true }]) {

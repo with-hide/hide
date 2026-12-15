@@ -145,16 +145,17 @@ const WHEEL_SCRIPT = [
  * coordinates, never to its parent too; the pointer and the front window
  * are not touched. Any other kind (WPF and UWP among them) gets nothing.
  */
+// PowerShell finds an alias before a function of the same name (`cls` clears the screen), so no function here takes one's name.
 const CLICK_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   "Add-Type -Namespace HideAct -Name Click -MemberDefinition '[StructLayout(LayoutKind.Sequential)] public struct POINT { public int X; public int Y; } [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); [DllImport(\"user32.dll\")] public static extern bool ScreenToClient(System.IntPtr h, ref POINT p); [DllImport(\"user32.dll\")] public static extern System.IntPtr ChildWindowFromPointEx(System.IntPtr h, POINT p, uint f); [DllImport(\"user32.dll\", CharSet=CharSet.Unicode)] public static extern int GetClassName(System.IntPtr h, System.Text.StringBuilder s, int n); [DllImport(\"user32.dll\")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l); [DllImport(\"user32.dll\")] public static extern bool IsWindow(System.IntPtr h);'",
   "[HideAct.Click]::SetProcessDPIAware() | Out-Null",
   "$top = [System.IntPtr][long]$args[0]",
   "if (-not [HideAct.Click]::IsWindow($top)) { Write-Output 'nowhere'; exit }",
-  "function cls($h) { $s = New-Object System.Text.StringBuilder 128; [HideAct.Click]::GetClassName($h, $s, 128) | Out-Null; $s.ToString() }",
+  "function kindOf($h) { $s = New-Object System.Text.StringBuilder 128; [HideAct.Click]::GetClassName($h, $s, 128) | Out-Null; $s.ToString() }",
   "$here = $top",
   "for ($i = 0; $i -lt 16; $i++) { $p = New-Object HideAct.Click+POINT; $p.X = [int]$args[1]; $p.Y = [int]$args[2]; [HideAct.Click]::ScreenToClient($here, [ref]$p) | Out-Null; $next = [HideAct.Click]::ChildWindowFromPointEx($here, $p, 7); if ($next -eq [System.IntPtr]::Zero -or $next -eq $here) { break }; $here = $next }",
-  "$topKind = cls $top; $kind = cls $here",
+  "$topKind = kindOf $top; $kind = kindOf $here",
   "$taken = ($kind -eq 'Button') -or ($kind -eq 'Chrome_RenderWidgetHostHWND') -or (($here -eq $top) -and ($topKind -like 'Chrome_WidgetWin_*'))",
   "if (-not $taken) { Write-Output 'kind'; exit }",
   "$p = New-Object HideAct.Click+POINT; $p.X = [int]$args[1]; $p.Y = [int]$args[2]; [HideAct.Click]::ScreenToClient($here, [ref]$p) | Out-Null",
