@@ -458,14 +458,36 @@ The answers:
 
 | Answer | Shape | Meaning |
 | --- | --- | --- |
-| `answer` | `{"type":"answer","value":{...}}` | Command succeeded; `value` is a JSON object in the same shape the local `hide bot` command returns, with Mac filesystem paths scrubbed from `read` replies. |
+| `answer` | `{"type":"answer","value":{...}}` | Command succeeded; `value` is a JSON object. `list <bot>` and `read` answer the rows and the page a phone is sent (`PhoneThreadList`, `PhoneThreadPage`), the rest what the local `hide bot` command returns. |
 | `error` | `{"type":"error","code":"<snake_case>","message":"<text>"}` | Authenticated command failed (`access_bot_off`, `access_bot_talk_only`, `access_in_flight`, `thread_not_found`, etc.). `code` is 1–64 lowercase ASCII/digit/underscore characters; `message` is 1–1,024 bytes without control characters. |
 | `refused` | `{"type":"refused","reason":"unauthorized"\|"busy"\|"invalid_request"}` | Refused before running a command. A wrong, used or expired `code` and an unknown, revoked, deleted-bot or legacy non-bot `key` all answer `unauthorized` identically, without revealing which failed. |
 
-An authenticated bot connection may hold at most two concurrent relay sessions (`bot::MAX_SESSIONS_PER_CONNECTION`), and all bot connections together at most two concurrent authenticated relay sessions (`bot::MAX_RELAY_SESSIONS`), leaving seats in the four-peer room for phones; crossing either cap answers `refused {reason: "busy"}`.
-Each Noise session permits at most one authentication attempt (`bot::MAX_AUTH_ATTEMPTS_PER_SESSION`) and closes immediately on failure; failed join attempts across the relay door are capped at 30 per 60-second window (`bot::MAX_FAILED_JOINS_PER_MINUTE`), refusing further joins with `unauthorized` until the window resets.
+What of a thread leaves the Mac has one owner, `hide-core/src/agent_state/tally/phone/bot_thread.rs`, for the phone and an outside tool alike: the words of the posts and replies and the names of sent files go, and the paths of files, projects and checkouts, tool calls, letter bodies and session records stay.
+Words go as they were written, so a path the operator or the bot typed into one goes with it.
+A page is cut to one frame: the oldest items are left out first and `more` says so, so a long thread is read further with `--before` and a wait never loses what it waited for.
+
+One connection runs one relay command at a time and all connections together two (`MAX_CONNECTION_SESSIONS` and `MAX_SESSIONS` in `hided/src/mobile/bot_relay.rs`); past either the answer is `refused {reason: "busy"}`.
+The first is below the second so no one key takes every bot seat, and the second leaves two of the room's four seats to phones.
+A command counts until its work on the Mac ends, whether or not its peer is still there.
+A code is judged by the core whatever was refused before it: a 128-bit code that lives ten minutes needs no guess limit, and one would let anyone holding an old invite lock out a live code.
+Refused codes and keys get a diagnostic line each up to 30 a minute and are only counted after that.
 Revoking a connection (`끊기`), deleting its bot or running `leave` immediately closes its open relay sessions.
-When the Mac is not registered in the room, the relay answers `refused {reason: "device_offline"}` before Noise begins, and the outside `hide` command fails immediately with `hide_offline`.
+
+A bot connection keeps the relay link up and Hide running, as a paired phone does ([ADR 0023](adr/0023-bots.md)).
+The outside command says what to do about a failure with its code:
+
+| Code | When |
+| --- | --- |
+| `hide_offline` | The Mac is not registered in the room (`refused {reason: "device_offline"}` from the relay), or it left while the command ran. |
+| `relay_unreachable` | The relay could not be reached, or the socket closed before the request went; nothing ran on the Mac. |
+| `relay_answer_lost` | The request went and its answer did not arrive; the same command, with the same `--intent`, is safe to run again. |
+| `relay_busy` | Either cap above, a full room, or the relay's own limits. |
+| `bot_invite_stale` | The Mac does not answer to the Noise key the invite named, so the connection needs a new code. |
+| `relay_version_mismatch` | The two ends do not read each other's messages. |
+
+Two limits are the relay's, which this connection does not change.
+Anyone who ever saw an invite knows the room, and can keep its four seats taken in ten-second turns before any key is checked, which keeps phones and tools out while it lasts; the room has no rotation.
+And a key is not bound to the road it joined by: one joined on the Mac itself also works through the relay for whoever holds both it and an invite.
 
 `hide-relay-protocol/tests/fixtures/bot-relay.json` pins the copyable invite and every client and server message byte for byte, checked by `hide-relay-protocol/tests/it/bot.rs` on native Rust and WASM.
 
