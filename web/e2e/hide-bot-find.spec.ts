@@ -90,14 +90,14 @@ test("⌘F in a bot thread finds a reply the window has not read and brings it i
     for (let index = 199; index < REPLIES; index += 100) {
       await scroll.evaluate((box) => { box.scrollTop = box.scrollHeight; });
       await expect(replies.last()).toContainText(`다른 답 ${index}`);
-      expect(await replies.count()).toBeLessThanOrEqual(500);
+      expect(await replies.count()).toBeLessThanOrEqual(200);
     }
     await expect(side.getByText("예전 답")).toHaveCount(0);
-    for (let index = 600; index >= 0; index -= 100) {
+    for (let index = REPLIES - 300; index >= 0; index -= 100) {
       await scroll.hover();
       await page.mouse.wheel(0, -1_000_000);
       await expect(replies.first()).toContainText(index ? `다른 답 ${index}` : "PORT 8080");
-      expect(await replies.count()).toBeLessThanOrEqual(500);
+      expect(await replies.count()).toBeLessThanOrEqual(200);
     }
     await expect(side.locator("[data-desk-thread-earlier]")).toHaveCount(0);
     await page.mouse.wheel(0, -1_000_000);

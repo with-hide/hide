@@ -4,7 +4,9 @@ import { useLayoutEffect, useRef, type RefObject } from "react";
 import { placeAt, scrollPlace } from "./conversationScroll";
 
 const weights = new WeakMap<object, number>();
-const KEEP_ITEMS = 500;
+// Keep two full pages. Both edges retain a page to anchor the reader
+// while the other is replaced, even on a slower renderer.
+const KEEP_ITEMS = 200;
 const KEEP_BYTES = 4 * 1024 * 1024;
 
 export function keepThreadWindow<T extends object>(items: T[], forward: boolean): T[] {

@@ -1429,14 +1429,16 @@ it("pages past five hundred phone items, shows a history gap and returns from th
       await answer({ ok: true, value: { ...page(), items: batch(first), more: true } });
     }
     const held = () => threads.pageItems(store.usePhone.getState().botPage!);
-    expect(held().map((item) => item.id)).toEqual(Array.from({ length: 500 }, (_, index) => index + 101));
-    await act(async () => { threads.readLater(12, 600); });
-    expect(calls().at(-1)!.call).toEqual({ read: { thread: 12, after: 600 } });
-    await answer({ ok: true, value: { ...page(), items: batch(601) } });
-    expect(held().map((item) => item.id)).toEqual(Array.from({ length: 500 }, (_, index) => index + 201));
+    expect(held().map((item) => item.id)).toEqual(Array.from({ length: 200 }, (_, index) => index + 101));
+    for (const after of [300, 400, 500, 600]) {
+      await act(async () => { threads.readLater(12, after); });
+      expect(calls().at(-1)!.call).toEqual({ read: { thread: 12, after } });
+      await answer({ ok: true, value: { ...page(), items: batch(after + 1), newer: after < 600 } });
+      expect(held().map((item) => item.id)).toEqual(Array.from({ length: 200 }, (_, index) => index + after - 99));
+    }
     await act(async () => { threads.readThread(12); });
     await answer({ ok: true, value: { ...page(), items: batch(602), more: true } });
-    expect(held().map((item) => item.id)).toEqual(Array.from({ length: 500 }, (_, index) => index + 202));
+    expect(held().map((item) => item.id)).toEqual(Array.from({ length: 200 }, (_, index) => index + 502));
     await click("[data-phone-bot-earlier]");
     await answer({ ok: true, value: { ...page(), items: [{ kind: "notice", id: 800, notice: "history_gap", agent: null }], more: true } });
     expect(q('[data-desk-notice="history_gap"]')?.textContent).toContain("conversation");
