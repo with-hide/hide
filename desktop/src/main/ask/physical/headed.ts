@@ -6,9 +6,9 @@
 
 import fs from "node:fs";
 import { AgentDesktopError, parseSnapshot, parseWindows, readEnvelope, type AdRect, type AdSnapshot, type AdWindow } from "../agentDesktop";
-import { ASK_LIMITS } from "../../../../../web/src/hostAsk";
 import { Cancelled, SerialChild } from "../serial";
 import { frontToBack, type MacStack } from "../stack";
+import { readWindowTree, treeArgs } from "../windowTree";
 import type { PhysicalPoint } from "../act/contract";
 import type { HeadedTool } from "./step";
 
@@ -17,8 +17,6 @@ const COMMAND_DEADLINE_MS = 4_000;
 const CHILD_SLACK_MS = 2_000;
 /** A window's tree can be large (`agentDesktop.ts`); past this it is refused, never cut. */
 const OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
-/** As deep as the act host read the window when it asked: the two reads are held against each other. */
-const SNAPSHOT_DEPTH = ASK_LIMITS.depth;
 
 const xy = (point: PhysicalPoint) => `--xy=${Math.round(point.x)},${Math.round(point.y)}`;
 
@@ -53,8 +51,9 @@ export class HeadedAgentDesktop implements HeadedTool {
     return frontToBack(windows, standing, this.displays());
   }
 
+  /** As the act host read the window when it asked: the two reads are held against each other. */
   snapshot(windowId: string): Promise<AdSnapshot> {
-    return this.run(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(SNAPSHOT_DEPTH)]).then(parseSnapshot);
+    return readWindowTree(async (more, ms) => parseSnapshot(await this.run([...treeArgs(windowId), ...more], ms)), COMMAND_DEADLINE_MS);
   }
 
   async focusWindow(windowId: string): Promise<void> {

@@ -15,9 +15,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { ASK_LIMITS } from "../../../../web/src/hostAsk";
 import type { ChildResult } from "../spawn";
 import { Cancelled, NotStarted, SerialChild } from "./serial";
+import { readWindowTree, treeArgs } from "./windowTree";
 
 /** agent-desktop's rectangle, in points on macOS and physical pixels on Windows. */
 export type AdRect = { x: number; y: number; width: number; height: number };
@@ -192,9 +192,12 @@ export class AgentDesktop {
     return parseWindows(await this.run(["list-windows", "--timeout-ms", String(LIST_DEADLINE_MS)], LIST_DEADLINE_MS));
   }
 
-  /** One window's tree with bounds, as deep as the bundle reads (`ASK_LIMITS.depth`). */
+  /** One window's tree with bounds, as deep as the bundle reads (`treeArgs`). */
   async snapshot(windowId: string): Promise<AdSnapshot> {
-    return parseSnapshot(await this.run(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth), "--timeout-ms", String(SNAPSHOT_DEADLINE_MS)], SNAPSHOT_DEADLINE_MS));
+    return readWindowTree(async (more, ms) => {
+      const t = within(ms, SNAPSHOT_DEADLINE_MS);
+      return parseSnapshot(await this.run([...treeArgs(windowId), ...more, "--timeout-ms", String(t)], t));
+    }, SNAPSHOT_DEADLINE_MS);
   }
 
   /** State folder path for one act read session (`<home>-act-<seq>`), owned and cleaned on release or quit. */
@@ -222,10 +225,10 @@ export class AgentDesktop {
 
   /** Window snapshot for an act call, storing its refs in `homeDir` for follow-up actions. */
   async actSnapshot(windowId: string, homeDir: string, ms = SNAPSHOT_DEADLINE_MS): Promise<AdSnapshot> {
-    const t = within(ms, SNAPSHOT_DEADLINE_MS);
-    return parseSnapshot(
-      await this.runAct(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth), "--timeout-ms", String(t)], t, homeDir),
-    );
+    return readWindowTree(async (more, left) => {
+      const t = within(left, SNAPSHOT_DEADLINE_MS);
+      return parseSnapshot(await this.runAct([...treeArgs(windowId), ...more, "--timeout-ms", String(t)], t, homeDir));
+    }, within(ms, SNAPSHOT_DEADLINE_MS));
   }
 
   /** Headless accessibility set-value on a ref from `homeDir`'s latest snapshot. */
