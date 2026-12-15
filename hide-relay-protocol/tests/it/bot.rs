@@ -135,11 +135,15 @@ fn the_fixture_matches_the_invite_and_every_bot_wire_message_byte_for_byte() {
         (
             "answer_connected",
             BotServerMessage::Answer {
+                // Keys in sorted order: this crate has no workspace-hack, so
+                // serde_json's `preserve_order` is on when it builds beside
+                // hided and off when it builds alone, and the bytes must not
+                // depend on which.
                 value: json!({
-                    "state": "connected",
                     "id": "00000000000000c1",
+                    "mode": {"bot": "hide", "kind": "bot"},
                     "name": "Muse",
-                    "mode": {"kind": "bot", "bot": "hide"}
+                    "state": "connected"
                 }),
             },
         ),
