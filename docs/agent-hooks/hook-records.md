@@ -110,6 +110,6 @@ A status report from a hook that named its pane is also logged when it does not 
 Only the status report is logged, so a hook event adds at most one such line; the hook's own record of the failure stays as above.
 `Diagnosis` reads it back as `last_report_failure`, `doctor` prints it as a `Last report failed:` line, and the Settings group shows it as an error note above the restart advice, because with a refused report on record a restart is not the fix.
 The Settings screen learns of it through the existing kit worker, with the next diagnosis due one second after the previous read finishes while a window observes Settings (`settings_observed`, the same flag the Hide AI tab sets).
-The same worker reads once at startup and after a successful install; ordinary refreshes stop when Settings is unobserved.
+The same worker reads once at startup, after a successful install and, with Settings unobserved, a minute after the previous read, since letters need the agents' versions without a window ([bell-and-composer.md](../delivery/bell-and-composer.md#catching-an-agents-screen-change)).
 Diagnosis and installation are serialized, so a pre-install answer cannot overtake a later install, and neither read makes the session coordinator wait.
 Shutdown stops admission, closes the fixed node to end its current call and joins the worker; a retiring answer is not published.

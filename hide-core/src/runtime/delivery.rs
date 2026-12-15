@@ -306,6 +306,21 @@ impl Observation {
     }
 }
 
+/// Logs each agent on `node` whose hook is in place and whose version its
+/// `--version` did not say: until a later read knows it, no composer of that
+/// agent is checked or read there (`Runtime::composer_version`), so letters
+/// held on a possible draft stay held.
+pub(super) fn log_unread_versions(node: &str, diagnosis: &hide_agent_hooks::Diagnosis) {
+    for row in &diagnosis.runtimes {
+        if matches!(row.status, hide_agent_hooks::HookStatus::Installed { .. })
+            && row.memory_compatibility.installed_version().is_none()
+        {
+            crate::diagnostic!(serde_json::json!({"component":"agent_hooks",
+                "kind":"version.unread","node":node,"agent":row.runtime.id()}));
+        }
+    }
+}
+
 /// Runtime-owned facts read under the runtime lock before `hide agent adopt`
 /// commits in the delivery store (`coordination::executor::adopt`).
 pub(crate) struct AdoptFacts {
@@ -1626,7 +1641,6 @@ impl Runtime {
     /// with no hook runtime, a device not read yet, or a read that found no
     /// version has none known.
     fn composer_version(&self, actor: &Actor) -> Option<String> {
-        use hide_agent_hooks::MemoryCompatibility;
         let diagnosis = if self.node == actor.device_id.as_str() {
             self.hook_diagnosis.as_ref()
         } else {
@@ -1637,13 +1651,10 @@ impl Runtime {
             .runtimes
             .iter()
             .find(|row| row.runtime.id() == id)?;
-        match &row.memory_compatibility {
-            MemoryCompatibility::Supported { version } => Some(version.clone()),
-            MemoryCompatibility::UpdateRequired {
-                installed_version, ..
-            } => installed_version.clone(),
-        }
-        .filter(|version| crate::composer_checks::valid_version(version))
+        row.memory_compatibility
+            .installed_version()
+            .filter(|version| crate::composer_checks::valid_version(version))
+            .map(str::to_owned)
     }
 
     /// A registered device's hook diagnosis, read on its own machine by the
@@ -1660,6 +1671,7 @@ impl Runtime {
         {
             return false;
         }
+        log_unread_versions(device_id, &diagnosis);
         self.device_hook_diagnoses
             .insert(device_id.to_owned(), diagnosis);
         true

@@ -3146,8 +3146,9 @@ impl Runtime {
 
     /// Whether the Settings agents tab is on screen. The Background AI group
     /// reports its own appearance through `ai_settings.observing`, and the
-    /// hook diagnosis shares that tab, so the one flag answers for both
-    /// readers that only work while the operator is looking.
+    /// hook diagnosis shares that tab, so the one flag answers for the
+    /// provider probe, which only works while the operator is looking, and
+    /// for the diagnosis, which is read more often then (`crate::kit`).
     pub(crate) fn settings_observed(&self) -> bool {
         self.ai_observing
     }
@@ -3475,6 +3476,7 @@ impl Runtime {
                 "cause": error,
             }));
         }
+        super::delivery::log_unread_versions(self.node.as_str(), &diagnosis);
         self.hook_diagnosis = Some(diagnosis);
         self.sync_pane_lineage();
         self.enable_memory_after_hook_update();

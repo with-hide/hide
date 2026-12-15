@@ -1,8 +1,10 @@
 //! The install kit's workers (PRD device-parity B1, B8, B10, B13).
 //!
 //! One thread, owned by the core, runs the kit of this machine's own node:
-//! the launch pass, the operator's Reinstall, and periodic kit and hook reads
-//! while Settings is on screen. It takes its job under the runtime lock and
+//! the launch pass, the operator's Reinstall, periodic kit reads while
+//! Settings is on screen, and the hook diagnosis, which carries the versions
+//! of the agents this machine's panes run, once a minute and more often while
+//! Settings is on screen. It takes its job under the runtime lock and
 //! makes the node call with the lock released. The node does every file
 //! write, the engine call and child process (`hide_host::kit`). It does not live
 //! on the session-sync coordinator, because that thread exists only while
@@ -43,7 +45,18 @@ const LOCAL_CLI_DIR: &str = "~/.local/bin";
 
 /// The hook diagnosis is two small file reads.
 const HOOK_DIAGNOSIS_TIMEOUT: Duration = Duration::from_secs(10);
-const HOOK_DIAGNOSIS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
+
+/// How long a hook diagnosis stays fresh, this machine's and a device's
+/// alike, with or without a window. What it carries that matters to the
+/// doorbell is the installed agents' versions, and letters are delivered
+/// without a window: a version the node could not read in time, as on a busy
+/// machine at launch, would otherwise stay unknown, and letters held on a
+/// possible draft with it. The node answers each version from its own cache
+/// of the program's file and asks an unread one again after a minute, so a
+/// read a minute asks a machine little.
+const DIAGNOSIS_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
+/// The same while a window shows Settings, whose rows say the hooks' state.
+const SETTINGS_DIAGNOSIS_REFRESH_INTERVAL: Duration = Duration::from_secs(1);
 
 pub(crate) struct KitPump {
     stop: mpsc::Sender<()>,
@@ -58,6 +71,18 @@ impl KitPump {
         link: Arc<dyn NodeLink>,
         node: crate::node::NodeId,
     ) -> std::io::Result<Self> {
+        Self::spawn_refreshing(runtime, notifier, link, node, DIAGNOSIS_REFRESH_INTERVAL)
+    }
+
+    /// [`Self::spawn`] with the hook diagnosis read again once it is
+    /// `refresh` old, which a test shortens.
+    pub(crate) fn spawn_refreshing(
+        runtime: Weak<Mutex<Runtime>>,
+        notifier: ChangeNotifier,
+        link: Arc<dyn NodeLink>,
+        node: crate::node::NodeId,
+        refresh: Duration,
+    ) -> std::io::Result<Self> {
         let (stop, receiver) = mpsc::channel();
         let stopping = Arc::new(AtomicBool::new(false));
         let cancelled = Arc::clone(&stopping);
@@ -67,7 +92,7 @@ impl KitPump {
                 // This worker is the sole local diagnosis owner. A read and
                 // an install cannot overtake each other, and a due refresh
                 // is one deadline, never a queue of elapsed ticks.
-                let mut next_diagnosis = None;
+                let mut last_diagnosis: Option<Instant> = None;
                 while matches!(
                     receiver.recv_timeout(PUMP_TICK),
                     Err(mpsc::RecvTimeoutError::Timeout)
@@ -95,10 +120,13 @@ impl KitPump {
                         let export = (job.is_none() && store.is_none())
                             .then(|| locked.take_store_export())
                             .flatten();
-                        let due = next_diagnosis.is_none()
-                            || (locked.ui_attached()
-                                && locked.settings_observed()
-                                && next_diagnosis.is_some_and(|next| now >= next));
+                        let fresh = if locked.ui_attached() && locked.settings_observed() {
+                            SETTINGS_DIAGNOSIS_REFRESH_INTERVAL.min(refresh)
+                        } else {
+                            refresh
+                        };
+                        let due = last_diagnosis
+                            .is_none_or(|last| now.saturating_duration_since(last) >= fresh);
                         (job, store, export, due)
                     }) else {
                         break;
@@ -139,7 +167,7 @@ impl KitPump {
                     let diagnosis = (diagnosis_due || applied)
                         .then(|| hook_diagnosis(link.as_ref(), node.as_str()));
                     if diagnosis_due || applied {
-                        next_diagnosis = Some(Instant::now() + HOOK_DIAGNOSIS_REFRESH_INTERVAL);
+                        last_diagnosis = Some(Instant::now());
                     }
                     let Some(core) = runtime.upgrade() else {
                         break;
@@ -222,12 +250,6 @@ pub(crate) fn hook_diagnosis(
     .ok()
 }
 
-/// How long a device's answer stays fresh. What it carries that matters to
-/// the doorbell is the installed agents' versions, which change only when the
-/// operator updates one, and the node answers each from its own cache of the
-/// program's file, so a minute asks the device little.
-const DEVICE_DIAGNOSIS_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
-
 /// Reads a registered device's hook diagnosis on a worker thread of its own,
 /// so the agent versions its panes run reach the core: the doorbell reads a
 /// pane's composer only for a version it knows, and a pane on a device has
@@ -244,7 +266,7 @@ impl DeviceDiagnosisReader {
     pub(crate) fn new(runtime: Weak<Mutex<Runtime>>, device_id: String) -> Self {
         Self {
             inner: crate::reader::BackgroundRead::new(
-                DEVICE_DIAGNOSIS_REFRESH_INTERVAL,
+                DIAGNOSIS_REFRESH_INTERVAL,
                 Duration::ZERO,
                 move |_: &()| read_device_diagnosis(&runtime, &device_id),
             ),
