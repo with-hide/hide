@@ -13,27 +13,27 @@ export function AppNotes() {
   const { t } = useInterfaceTranslation();
   const [apps, setApps] = useState<readonly AppNotesRow[]>([]);
   const bridge = hostBridge()?.appNotes;
-  useEffect(() => {
-    let shown = true;
-    void bridge?.list().then((kept) => { if (shown) setApps(kept); });
-    return () => { shown = false; };
-  }, [bridge]);
+  // Which delete did not go through: an app's key, or `true` for all of them.
+  const [failed, setFailed] = useState<string | true | null>(null);
+  useEffect(() => bridge?.onList((kept) => { setApps(kept); setFailed(null); }), [bridge]);
   if (!bridge || apps.length === 0) return null;
-  // The app answers with what is left, so the list never says something is gone that is not.
-  const forget = (key?: string) => void bridge.forget(key).then(setApps);
+  // The app tells the page what is left, so the list never says something is gone that is not.
+  const forget = (key?: string) => void bridge.forget(key).then((done) => setFailed(done ? null : (key ?? true)));
+  const notDeleted = <Note tone="warn" data-app-notes-failed="true">{t("settings.labs.appNotesFailed")}</Note>;
   return (
     <Disclosure title={t("settings.labs.appNotes", { count: apps.length })} data-app-notes="true">
       {apps.map((app) => (
         <Row
           key={app.key}
           label={app.name}
-          detail={<>{app.lines.map((line) => <Note key={line}>{line}</Note>)}{app.tries > 0 ? <Note>{t("settings.labs.appNotesTries", { count: app.tries })}</Note> : null}</>}
+          detail={<>{app.lines.map((line) => <Note key={line}>{line}</Note>)}{app.tries > 0 ? <Note>{t("settings.labs.appNotesTries", { count: app.tries })}</Note> : null}{failed === app.key ? notDeleted : null}</>}
           data-app-notes-app={app.key}
         >
           <Forget label={t("settings.labs.appNotesForget")} name={t("settings.labs.appNotesForgetOne", { app: app.name })} onForget={() => forget(app.key)} />
         </Row>
       ))}
-      <div className="flex justify-end px-md py-sm">
+      <div className="flex items-center justify-end gap-md px-md py-sm">
+        {failed === true ? notDeleted : null}
         <Forget label={t("settings.labs.appNotesForgetAll")} name={t("settings.labs.appNotesForgetAll")} onForget={() => forget()} data-app-notes-all="true" />
       </div>
     </Disclosure>

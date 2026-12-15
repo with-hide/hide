@@ -25,8 +25,9 @@ Settings › 실험실 (`Labs`, the App group's last page) holds features a pers
 It has one feature now: `단축키로 묻기` with its chord as a keycap (⌘⇧Space, Ctrl+Shift+Space on Windows), one line of what it does, and its switch, off at first ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
 The switch is the desktop app's own (`ask-hotkey.json`), read and turned over the bridge (`hideHost.askHotkey`), so it moves when the app says so, also when the app menu or the tray turned it off.
 When another app holds the chord the switch stays off and the row says so in the warning colour (`다른 앱이 ⌘⇧Space 단축키를 쓰고 있어서 켤 수 없어요.`), until it can be turned on; macOS refuses no chord, so the line is seen on Windows.
-While the switch is on and Hide has learned something about an app, one folded line stands under it, `앱별로 알게 된 것 N개`, N being the apps; it opens the plain list of them, the one used last first: the app's name, the lines agents left, how many tries its counts are of, and `지우기`, with `모두 지우기` at the foot ([What Hide learns about each app](ask-window.md#what-hide-learns-about-each-app)).
+While the switch is on and Hide has learned something about an app, one folded line stands under it, `앱별로 알게 된 것 N개`, N being the apps; it opens the plain list of them, the one learned about last first: the app's name, the lines agents left, how many tries did not go through in the background (`뒤에서 안 된 시도 N번`), and `지우기`, with `모두 지우기` at the foot ([What Hide learns about each app](ask-window.md#what-hide-learns-about-each-app)).
 What is deleted does not come back, so each delete is pressed twice in place: the first press turns it into `정말 지우기`, and looking elsewhere turns it back.
+The list follows what Hide learns while the page is open, and a delete that did not go through says so in the warning colour where it was pressed (`지우지 못했어요. 다시 해 보세요.`).
 With nothing learned, or the switch off, there is no such line.
 The page is there only in the macOS and Windows desktop app's own window; a browser tab, the phone, Linux and another computer's screen have no Labs page at all, rather than an empty one (`settingsGroups`).
 

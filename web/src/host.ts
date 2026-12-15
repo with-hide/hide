@@ -201,14 +201,14 @@ export type AskHotkeyBridge = {
   set(on: boolean): void;
 };
 
-/** One app's notes (`desktop/src/main/ask/notes/`): its name, how many tries its counts are of, and the lines agents left, the newest first. */
+/** One app's notes (`desktop/src/main/ask/notes/`): its name, how many tries did not go through in the background, and the lines agents left, the newest first. */
 export type AppNotesRow = { key: string; name: string; tries: number; lines: string[] };
 
 export type AppNotesBridge = {
-  /** Every app with notes, the one used last first; none while Ask with a hotkey is off. */
-  list(): Promise<AppNotesRow[]>;
-  /** Forgets one app by its key, or all of them with none, and answers what is left. */
-  forget(key?: string): Promise<AppNotesRow[]>;
+  /** Delivers every app with notes, the one learned about last first, at once and on every change; none while Ask with a hotkey is off. Returns the unsubscribe. */
+  onList(listener: (apps: AppNotesRow[]) => void): () => void;
+  /** Forgets one app by its key, or all of them with none; false when it could not be deleted. */
+  forget(key?: string): Promise<boolean>;
 };
 
 export type HostBridge = {

@@ -471,6 +471,11 @@ function isAskBundle(value: unknown): value is AskBundle {
   return isCompleteness(completeness);
 }
 
+/** The most a message's context may take, in UTF-8 bytes: the core refuses the whole question past it (`DESK_CONTEXT_BYTES`). */
+export const ASK_CONTEXT_BYTES = 128 * 1024;
+
+const utf8Size = (text: string): number => new TextEncoder().encode(text).length;
+
 /**
  * The bundle as lines an agent reads: the window, then each piece indented by
  * depth with its role, ref, value and states, marked when it was off screen or
@@ -515,6 +520,8 @@ export function askBundleText(bundle: AskBundle): string {
   if (bundle.completeness.text === "unavailable") notes.push(bundle.window.id === "" ? "only its picture is attached" : "the window's text could not be read; only its picture is attached");
   if (bundle.image && !bundle.image.complete) notes.push("the picture shows only part of what was picked");
   else if (!bundle.completeness.complete) notes.push("the read stopped before the end of the window");
-  const known = bundle.known?.length ? ["", ...bundle.known] : [];
-  return [...head, ...lines, ...notes.map((note) => `(${note})`), ...known].join("\n");
+  const shown = [...head, ...lines, ...notes.map((note) => `(${note})`)].join("\n");
+  // What is known is extra: it goes whole, or not at all where the window's own text leaves it no room.
+  const known = bundle.known?.length ? `\n\n${bundle.known.join("\n")}` : "";
+  return utf8Size(shown + known) <= ASK_CONTEXT_BYTES ? shown + known : shown;
 }

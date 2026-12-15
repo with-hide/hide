@@ -39,7 +39,6 @@ import {
   type ActRefusalCode,
   type ActRequest,
   type ActResult,
-  type ActStep,
   type ActStepAttempt,
   type ActStepOutcome,
   type ActTargetSelector,
@@ -91,7 +90,7 @@ export type ActHostDeps = {
   log: Log;
   /** Where Hide presses in the background, drawn for a moment over a target in sight (`arrow.ts`); none in tests. */
   marker?: PressMarker | null;
-  /** What is learned of each app from its acts' results, and the lines agents leave (`../notes/`); none in tests. */
+  /** What is learned of each app: the acts that did not go through, and the lines agents leave (`../notes/`); none in tests. */
   notes?: Pick<AppNotes, "ended" | "keep"> | null;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
@@ -225,7 +224,7 @@ function physicalReasonFrom(attempts: readonly ActStepAttempt[]): ActPhysicalRea
 }
 
 /** What an attempt is recorded as: verified, the child's error, or a success the read did not show. */
-function attemptOf(step: ActStep, attempted: Attempted, unchanged: string): ActStepAttempt {
+function attemptOf(step: string, attempted: Attempted, unchanged: string): ActStepAttempt {
   if (attempted.observed) return { step, outcome: "verified", ...(attempted.error ? { detail: `applied despite ${attempted.error.detail}` } : {}) };
   if (attempted.error) return { step, outcome: attempted.error.outcome, detail: attempted.error.detail };
   return { step, outcome: "unchanged", detail: unchanged };
@@ -341,8 +340,8 @@ export class ActHost {
   private acted = false;
   /** How long the running act's latest whole read took: what the next one needs (`timeFor`). */
   private readMs = 0;
-  /** The running act's window once it read one, and the element it is for: what its result is counted under (`learn`). */
-  private about: { window: PickWindow | null; node: AdNode | null } = { window: null, node: null };
+  /** The element the running act is for, whose kind its result is counted under (`AppNotes.ended`). */
+  private about: AdNode | null = null;
   private latestRead: ReadSession | null = null;
   /** The act under way: what each read it takes is bound to (its conversation's turn and window). */
   private request: ActRequest | null = null;
@@ -423,7 +422,8 @@ export class ActHost {
       this.waiting -= 1;
       const result = await this.run(request, deadline);
       this.logOutcome(request, result, this.now() - accepted);
-      this.learn(request, result);
+      // One that did not go through read its window first, so the latest read is of that window.
+      if (this.latestRead) this.deps.notes?.ended({ app: this.latestRead.window.app_name, action: request.action.kind, role: this.about?.role ?? null, result });
       return result;
     });
     this.queue = turn.catch(() => undefined);
@@ -441,7 +441,7 @@ export class ActHost {
     this.deadline = deadline;
     this.acted = false;
     this.readMs = 0;
-    this.about = { window: null, node: null };
+    this.about = null;
     this.observeTurn(request);
     if (!this.timeFor()) {
       return refused("timed_out", "App action waited too long behind earlier ones and did nothing", "Run the command again");
@@ -606,12 +606,6 @@ export class ActHost {
     this.deps.log.event("ask.act", base);
   }
 
-  /** Hands the act's result to what is kept of its app; no act waits for it. */
-  private learn(request: ActRequest, result: ActResult): void {
-    const { window, node } = this.about;
-    if (window) void this.deps.notes?.ended({ window, action: request.action.kind, role: node?.role ?? null, result, readMs: this.readMs });
-  }
-
   /** The act's time left, none once Ask with a hotkey is turned off: the act then ends as one out of time does. */
   private left(): number {
     return this.deps.on() ? this.deadline - this.now() : 0;
@@ -691,7 +685,6 @@ export class ActHost {
    */
   private async readWindow(window: PickWindow, conversationId: string): Promise<ReadSession> {
     const { readId, homeDir } = this.nextReadFolder();
-    this.about.window = window;
     try {
       const started = this.now();
       const snapshot = await this.deps.reader!.actSnapshot(window.id, homeDir, this.stepMs());
@@ -755,7 +748,7 @@ export class ActHost {
         return {
           refusal: refused(
             "window_not_found",
-            selector?.windowId ? "That window is no longer open" : "The window this conversation was asked over is no longer open",
+            selector?.windowId ? (selector.app === undefined ? "That window is no longer open" : "No open window of that app has that id") : "The window this conversation was asked over is no longer open",
             "Ask over the window again with the hotkey, or pass `--app <name>`",
           ),
         };
@@ -800,7 +793,7 @@ export class ActHost {
     if (!window) {
       return { refusal: refused("window_not_found", "The window that read was of is closed, or its number now belongs to another app", "Run `hide app read` for the window now") };
     }
-    this.about.node = node;
+    this.about = node;
     return { session: current, node, window };
   }
 
@@ -1095,10 +1088,11 @@ export class ActHost {
   private async runNote(text: string, request: ActRequest): Promise<ActResult> {
     const resolved = await this.resolveWindow(request.target);
     if ("refusal" in resolved) return resolved.refusal;
-    const app = (await this.deps.notes?.keep(resolved.window, text)) ?? null;
-    return app === null
-      ? refused("read_failed", "The system did not say which app the window is of, so the line was not kept", "Go on without it; the line can be left again later")
-      : { status: "noted", changed: false, app };
+    if (!this.deps.on()) return featureOff();
+    const app = resolved.window.app_name;
+    return this.deps.notes?.keep(app, text)
+      ? { status: "noted", changed: false, app }
+      : refused("host_unavailable", "The line was not kept: Hide could not write its notes file on this computer", "Go on without it; nothing in the window was touched");
   }
 
   // --- read -------------------------------------------------------------------
@@ -1345,7 +1339,7 @@ export class ActHost {
     }
 
     // Each rung moves the container; scrolling to an element repeats a rung while the list moves and the element is still out of view.
-    const rungs: { step: ActStep; run: (at: ReadSession, box: AdNode | null) => ((ms: number) => Promise<unknown>) | null }[] = [
+    const rungs: { step: string; run: (at: ReadSession, box: AdNode | null) => ((ms: number) => Promise<unknown>) | null }[] = [
       {
         step: "scroll_container",
         run: (at, box) => (box?.ref_id ? (ms) => this.deps.reader!.actScroll(box.ref_id!, direction, amount, at.homeDir, ms) : null),
@@ -1478,7 +1472,7 @@ export class ActHost {
       const box = await this.boxNow(session, composer.box);
       if ("refusal" in box) return box.refusal;
       ({ node, held } = box);
-      this.about.node = node;
+      this.about = node;
     }
     const targetRef = node.ref_id!;
     if (held.secret) {
@@ -1513,7 +1507,7 @@ export class ActHost {
       if (owned) this.keepMine(request, next, node, now);
       return "field value updated";
     };
-    const writes: { step: ActStep; fits: () => boolean; run: (box: { node: AdNode; held: BoxRead }) => (ms: number) => Promise<unknown>; waits?: typeof waitsIfRan }[] = [
+    const writes: { step: string; fits: () => boolean; run: (box: { node: AdNode; held: BoxRead }) => (ms: number) => Promise<unknown>; waits?: typeof waitsIfRan }[] = [
       {
         step: "set_value",
         fits: () => this.timeFor(),
@@ -1684,7 +1678,7 @@ export class ActHost {
    * one whose run is not known ends it `unconfirmed`, never tried twice. With
    * no way left, the operator types it.
    */
-  private async secretWrite(session: ReadSession, node: AdNode, request: ActRequest, ways: { step: ActStep; fits: () => boolean; run: (at: ReadSession, box: { node: AdNode; held: BoxRead }) => (ms: number) => Promise<unknown> }[], kind: "fill" | "type"): Promise<ActResult> {
+  private async secretWrite(session: ReadSession, node: AdNode, request: ActRequest, ways: { step: string; fits: () => boolean; run: (at: ReadSession, box: { node: AdNode; held: BoxRead }) => (ms: number) => Promise<unknown> }[], kind: "fill" | "type"): Promise<ActResult> {
     const attempts: ActStepAttempt[] = [];
     let at = session;
     for (const way of ways) {
@@ -1722,7 +1716,7 @@ export class ActHost {
     if ("refusal" in base) return base.refusal;
     const session: ReadSession = base.session;
     const node: AdNode | undefined = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
-    this.about.node = node ?? null;
+    this.about = node ?? null;
     if (named && !node && !isWhole(session.snapshot)) return this.readInPart();
     if (named && (!node || findSameNode(session.snapshot.tree, named.node) !== node)) {
       return refused("not_focused", "The key would go to the element that has the focus, not to the one named", "Click the element first, or press the key with no ref");

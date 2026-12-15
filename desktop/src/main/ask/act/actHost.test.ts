@@ -310,6 +310,8 @@ type Harness = {
   /** What the acts told the per-app notes, and the lines agents left (`../notes/`). */
   learned: EndedAct[];
   noted: [app: string, line: string][];
+  /** Whether the notes' file can be written. */
+  noting: { saved: boolean };
   /** Hands a request in as `hided` would, for a conversation asked over Slack's window unless it says otherwise (`picked: null`: none). */
   act: (raw: Record<string, unknown>) => Promise<ActResult>;
 };
@@ -522,6 +524,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       : null;
   const learned: EndedAct[] = [];
   const noted: [string, string][] = [];
+  const noting = { saved: true };
   const host = new ActHost({
     on: () => world.on,
     platform,
@@ -535,12 +538,12 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     now: () => clock.now,
     marker,
     notes: {
-      ended: async (one) => void learned.push(one),
-      keep: async (window, line) => (noted.push([window.app_name, line]), window.app_name),
+      ended: (one) => void learned.push(one),
+      keep: (app, line) => (noted.push([app, line]), noting.saved),
     },
   });
   const act = (raw: Record<string, unknown>) => host.handle({ picked: SLACK_PICKED, ...raw });
-  return { host, world, events, learned, noted, act };
+  return { host, world, events, learned, noted, noting, act };
 }
 
 const ok = (result: ActResult): Extract<ActResult, { status: "ok" }> => {
@@ -3025,34 +3028,23 @@ it("tells words put in at one place from any other change", () => {
 describe("what an act tells of its app", () => {
   const conversation = { conversationId: "thread:1", turn: 1 };
 
-  it("says the app, the kind of control, each way tried and the read's time, for a press, a write and a press that needs the mouse", async () => {
-    const harness = makeHarness({ readCost: 700 });
-    const read = async () => ok(await harness.act({ ...conversation, action: { kind: "read" } })).read;
-    const button = (await read()).elements.find((element) => element.role === "button" && element.name !== "Send")!;
-    ok(await harness.act({ ...conversation, action: { kind: "click", ref: button.ref } }));
-    ok(await harness.act({ ...conversation, action: { kind: "type", text: "hello" } }));
-    expect(harness.learned.map((one) => [one.window.app_name, one.window.pid, one.action, one.readMs])).toEqual([
-      ["Slack", 500, "read", 700],
-      ["Slack", 500, "click", 700],
-      ["Slack", 500, "type", 700],
+  it("says the app, the kind of control and that the mouse was needed, for an element named or one Hide found", async () => {
+    const harness = makeHarness({ clickMode: "unsupported", typeMode: "unsupported", setValueMode: "unsupported" });
+    const view = ok(await harness.act({ ...conversation, action: { kind: "read" } })).read;
+    const button = view.elements.find((element) => element.role === "button" && element.name !== "Send")!;
+    expect((await harness.act({ ...conversation, action: { kind: "click", ref: button.ref } })).status).toBe("needs_physical");
+    expect((await harness.act({ ...conversation, action: { kind: "type", text: "hello" } })).status).toBe("needs_physical");
+    expect(harness.learned.map((one) => [one.app, tryOf(one)])).toEqual([
+      ["Slack", null],
+      ["Slack", { action: "click", kind: "button", byHand: true }],
+      ["Slack", { action: "type", kind: "field", byHand: true }],
     ]);
-    expect(harness.learned.map(tryOf)).toEqual([
-      null,
-      { action: "click", kind: "button", ways: [["ax_press", true]], byHand: false },
-      { action: "type", kind: "field", ways: [["type_text", true]], byHand: false },
-    ]);
-
-    const refusing = makeHarness({ clickMode: "unsupported" });
-    const view = ok(await refusing.act({ ...conversation, action: { kind: "read" } })).read;
-    expect((await refusing.act({ ...conversation, action: { kind: "click", ref: view.elements.find((element) => element.name === button.name)!.ref } })).status).toBe("needs_physical");
-    expect(tryOf(refusing.learned.at(-1)!)).toEqual({ action: "click", kind: "button", ways: [["ax_press", false]], byHand: true });
   });
 
-  it("says nothing of an act that reached no window, nor an earlier act's window", async () => {
-    const harness = makeHarness();
-    ok(await harness.act({ ...conversation, action: { kind: "read" } }));
-    expect(await harness.act({ ...conversation, target: { app: "Nowhere" }, action: { kind: "read" } })).toMatchObject({ status: "refused" });
-    expect(harness.learned).toHaveLength(1);
+  it("counts nothing for a key that went into a password box, though it is never read back", async () => {
+    const harness = makeHarness({ focus: "field", pressMode: "silent_noop", change: (snapshot) => void Object.assign(snapshot.tree.children!.find((node) => node.name === "Composer")!.children![0]!, { value: "", states: ["focused", "secure"] }) });
+    ok(await harness.act({ ...conversation, action: { kind: "press", key: "ctrl+v" } }));
+    expect(tryOf(harness.learned.at(-1)!)).toBeNull();
   });
 
   it("keeps a line for the app of the conversation's window, or of the one named, and reads no window for it", async () => {
@@ -3061,14 +3053,26 @@ describe("what an act tells of its app", () => {
     expect(await harness.act({ ...conversation, target: { app: "calendar" }, action: { kind: "note", text: "press tab after the title" } })).toMatchObject({ app: "Calendar" });
     expect(await harness.act({ ...conversation, picked: null, action: { kind: "note", text: "a line" } })).toMatchObject({ status: "refused", code: "no_target" });
     expect(harness.noted).toEqual([["Slack", "the + button opens a box"], ["Calendar", "press tab after the title"]]);
-    expect([harness.world.snapshotSeq, harness.learned]).toEqual([makeHarness().world.snapshotSeq, []]);
+    expect(harness.host.getLatestReadId()).toBeNull();
     // What the line says is not in the log.
     expect(JSON.stringify(harness.events)).not.toContain("button opens");
   });
 
-  it("keeps no line while Ask with a hotkey is off", async () => {
-    const harness = makeHarness({ on: false });
-    expect(await harness.act({ ...conversation, action: { kind: "note", text: "a line" } })).toMatchObject({ status: "refused", code: "host_unavailable" });
-    expect(harness.noted).toEqual([]);
+  it("takes no window of another app than the one named with it, for a line or a read", async () => {
+    const harness = makeHarness();
+    for (const action of [{ kind: "note", text: "a line" }, { kind: "read" }]) {
+      expect(await harness.act({ ...conversation, target: { app: "Slack", windowId: "w-200" }, action })).toMatchObject({ status: "refused", code: "window_not_found" });
+      expect((await harness.act({ ...conversation, target: { app: " calendar", windowId: "w-200" }, action })).status).not.toBe("refused");
+    }
+    expect(harness.noted).toEqual([["Calendar", "a line"]]);
+  });
+
+  it("tells the agent when a line could not be saved, and keeps none while Ask with a hotkey is off", async () => {
+    const harness = makeHarness();
+    harness.noting.saved = false;
+    expect(await harness.act({ ...conversation, action: { kind: "note", text: "a line" } })).toMatchObject({ status: "refused", code: "host_unavailable", message: expect.stringContaining("notes file") });
+    const off = makeHarness({ on: false });
+    expect(await off.act({ ...conversation, action: { kind: "note", text: "a line" } })).toMatchObject({ status: "refused", code: "host_unavailable" });
+    expect(off.noted).toEqual([]);
   });
 });

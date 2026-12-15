@@ -22,7 +22,7 @@ afterEach(() => {
 
 /** The page as an app with this bridge draws it; `status` null is an app without the feature, which never answers. */
 async function page(bridge: boolean, status: AskHotkeyStatus | null) {
-  if (bridge) (window as { hideHost?: unknown }).hideHost = { kind: "electron", askHotkey: { onStatus: (listener: typeof app.tell) => { app.tell = listener; if (status) listener(status); return () => undefined; }, set: app.set }, appNotes: { list: () => Promise.resolve([{ key: "app.chat", name: "Chat", tries: 3, lines: [] }]), forget: () => Promise.resolve([]) } } as unknown as HostBridge;
+  if (bridge) (window as { hideHost?: unknown }).hideHost = { kind: "electron", askHotkey: { onStatus: (listener: typeof app.tell) => { app.tell = listener; if (status) listener(status); return () => undefined; }, set: app.set }, appNotes: { onList: (listener: (apps: unknown[]) => void) => { listener([{ key: "app.chat", name: "Chat", tries: 3, lines: [] }]); return () => undefined; }, forget: () => Promise.resolve(true) } } as unknown as HostBridge;
   const { LabsTab } = await import("./LabsTab");
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);

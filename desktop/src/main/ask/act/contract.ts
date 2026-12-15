@@ -9,6 +9,7 @@
 //                      re-read observed a change, and `read` holds fresh refs
 //   - `needs_physical` background ladder could not achieve the effect; `reason`
 //                      and `physical` name the exact physical step to ask for
+//   - `noted`          a line about the window's app was kept; nothing in the window was read or done
 //   - `refused`        precondition or system error, with a stable `code`
 
 import { ASK_LIMITS, type AskList } from "../../../../../web/src/hostAsk";
@@ -292,12 +293,8 @@ export type ActReadView = {
 
 export type ActStepOutcome = "verified" | "unchanged" | "unsupported" | "denied" | "failed";
 
-/** Every way an act goes by in the background, by its code: the only words of an attempt that are ever counted per app (`../notes/`). */
-export const ACT_STEPS = ["read", "set_value", "set_value_empty", "clear", "msaa_value", "ax_press", "window_event", "scroll_to", "scroll_container", "scrollbar_value", "win_wheel", "type_text", "press"] as const;
-export type ActStep = (typeof ACT_STEPS)[number];
-
 export type ActStepAttempt = {
-  step: ActStep;
+  step: string;
   outcome: ActStepOutcome;
   detail?: string;
 };
@@ -576,7 +573,7 @@ function isReadView(value: unknown): value is ActReadView {
 function isAttempt(value: unknown): value is ActStepAttempt {
   return (
     isRecord(value) &&
-    (ACT_STEPS as readonly unknown[]).includes(value.step) &&
+    typeof value.step === "string" &&
     (value.outcome === "verified" || value.outcome === "unchanged" || value.outcome === "unsupported" || value.outcome === "denied" || value.outcome === "failed") &&
     (value.detail === undefined || typeof value.detail === "string")
   );

@@ -23,11 +23,15 @@ export type TargetResolution =
   | { code: "app_not_found"; apps: string[] }
   | { code: "ambiguous_target"; candidates: TargetCandidate[] };
 
+/** Whether `win` is of the app of exactly that name (case and outer spaces ignored). */
+const namedSo = (win: PickWindow, app: string): boolean => app.trim() !== "" && win.app_name.trim().toLowerCase() === app.trim().toLowerCase();
+
 const candidate = (win: PickWindow): TargetCandidate => ({ id: win.id, app: win.app_name, title: win.title });
 
 /**
  * Resolves the window to act on from the pickable windows, front to back
- * when `ordered`. An explicit `windowId` must be open; a named `app` must be
+ * when `ordered`. An explicit `windowId` must be open, and the named app's
+ * when an `app` is given with it; a named `app` must be
  * one app's exact name (case and outer spaces ignored), and its front window
  * is taken only when the order is known or it has one window; the picked
  * window must still be open with the same app (its id and pid). Anything
@@ -40,12 +44,12 @@ export function resolveTargetWindow(
   picked: PickedTarget | null,
 ): TargetResolution {
   if (selector?.windowId) {
-    const exact = windows.find((win) => win.id === selector.windowId);
+    const exact = windows.find((win) => win.id === selector.windowId && (selector.app === undefined || namedSo(win, selector.app)));
     return exact ? { window: exact } : { code: "window_not_found" };
   }
   if (selector?.app !== undefined) {
-    const needle = selector.app.trim().toLowerCase();
-    const matches = needle ? windows.filter((win) => win.app_name.trim().toLowerCase() === needle) : [];
+    const { app } = selector;
+    const matches = windows.filter((win) => namedSo(win, app));
     if (matches.length === 0) {
       return { code: "app_not_found", apps: [...new Set(windows.map((win) => win.app_name.trim()).filter(Boolean))].slice(0, NAMED_BACK) };
     }

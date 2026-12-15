@@ -86,7 +86,7 @@ const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", comp
 const CHAT = win("w-1", "Chat", { x: 100, y: 100, width: 600, height: 400 });
 const BROWSER = win("w-2", "Browser", { x: 800, y: 100, width: 600, height: 600 }, true);
 
-function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true; appIcon?: (pid: number) => Promise<never>; known?: (window: { app_name: string }) => Promise<string[]> } = {}) {
+function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true; appIcon?: (pid: number) => Promise<never>; known?: (app: string) => string[] } = {}) {
   world.windows.length = 0;
   world.ipc.clear();
   const logged: [string, unknown][] = [];
@@ -553,7 +553,7 @@ describe("a press", () => {
   });
 
   it("sends what is known about the picked app with the pick, and nothing for an app with no lines", async () => {
-    const { host, reads, frames, updates, click } = setup({ known: (window) => Promise.resolve(window.app_name === "Chat" ? ["the + button opens a box"] : []) });
+    const { host, reads, frames, updates, click } = setup({ known: (app) => (app === "Chat" ? ["the + button opens a box"] : []) });
     await host.press();
     frames.resolve(new Map());
     click(300, 300, "w-1");

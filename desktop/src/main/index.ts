@@ -17,7 +17,6 @@ import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from 
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
 import { AppNotes, appNotesFile } from "./ask/notes/appNotes";
-import { AppSystem } from "./ask/notes/appSystem";
 import { MiniWindow } from "./ask/mini/miniWindow";
 import { HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
@@ -80,7 +79,6 @@ if (!app.requestSingleInstanceLock()) {
   let screenControl: Takeover | null = null;
   let hotkey: AskHotkey | null = null;
   let arrow: PressArrow | null = null;
-  let appSystem: AppSystem | null = null;
   // Settings › Labs' switch, and the app menu's and the tray's while it is on; null on a system without the feature. Every part of the feature asks this one whether it is on.
   let askSwitch: AskSwitch | null = null;
   const askOn = () => askSwitch?.on ?? false;
@@ -108,7 +106,6 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     hotkey?.stop();
     arrow?.stop();
-    if (appSystem) host.holdQuitFor(appSystem.stop());
     // The quit waits (bounded) for the pick's children to exit and the reader's state to go; the host's own hold carries it.
     if (act) host.holdQuitFor(act.stop());
     // A running screen step puts the window and the pointer back before its headed child ends (review O4).
@@ -178,9 +175,8 @@ if (!app.requestSingleInstanceLock()) {
           return screen.getAllDisplays().map((display) => coords.toNative(display.bounds));
         };
         arrow = new PressArrow(arrowFile(app.getPath("userData")), makeArrowWindow, (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point));
-        appSystem = new AppSystem(process.platform, () => readerEnvironment(env.inherited));
-        const notes = new AppNotes({ file: appNotesFile(app.getPath("userData")), on: askOn, system: appSystem, log });
-        host.serveAppNotes(notes);
+        const notes = new AppNotes({ file: appNotesFile(app.getPath("userData")), on: askOn, log, changed: () => learned.tell() });
+        const learned = host.serveAppNotes(notes);
         act = new ActHost({
           on: askOn,
           platform: process.platform,

@@ -777,12 +777,10 @@ export class AskHost {
     if (!session.windows || (target.window === NO_WINDOW && !session.seen)) return;
     void this.askIcon(session, target.window);
     const bare = target.window === NO_WINDOW;
-    const [read, frames, , known] = await Promise.all([
+    const [read, frames] = await Promise.all([
       bare ? Promise.resolve<WindowRead>({ snapshot: null, failure: null, readAt: session.capturedAt }) : this.readWindow(session, target.window),
       session.frames ?? Promise.resolve(null),
       target.kind === "region" ? session.shots.promise : session.pictures.promise,
-      // A pick over no window is of no app.
-      bare ? undefined : this.deps.notes?.known(target.window),
     ]);
     if (!current()) return;
     // The same pick, with what arrived meanwhile: Windows' frames move the window's bounds and an element's visible part.
@@ -822,7 +820,9 @@ export class AskHost {
       this.sendPick(session, window, { state: "failed", target: chip, failure: "read" });
       return;
     }
-    if (known && known.length > 0) bundle.known = known;
+    // A pick over no window is of no app.
+    const known = bare ? [] : (this.deps.notes?.known(target.window.app_name) ?? []);
+    if (known.length > 0) bundle.known = known;
     this.deps.log.event("ask.read", { kind: target.kind, pieces: bundle.pieces.length, elements: bundle.elements.length, picture: image?.source ?? "none", text: bundle.completeness.text, frame: bundle.window.frame, read_after_ms: read.readAt - session.capturedAt });
     this.sendPick(session, window, { state: "ready", target: chip, bundle });
   }

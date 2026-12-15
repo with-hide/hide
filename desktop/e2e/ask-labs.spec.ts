@@ -50,7 +50,7 @@ test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs,
 
     // What an earlier run learned about an app: not shown while the switch is off, and the person's to forget while it is on.
     const kept = path.join(await app.evaluate(({ app: host }) => host.getPath("userData")), "ask-app-notes.json");
-    const learned = { key: "app.chat", name: "Chat", version: null, tries: [], reads: [], lines: [{ text: "the + button opens a box", version: null }] };
+    const learned = { name: "Chat", tries: [], lines: ["the + button opens a box"] };
     fs.writeFileSync(kept, JSON.stringify({ v: 1, apps: [learned] }));
     const notes = page.locator("[data-app-notes]");
     await expect(notes).toHaveCount(0);
