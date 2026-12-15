@@ -15,10 +15,10 @@
 // It never claims an effect it could not see, and a click or a wheel goes
 // once.
 
-import type { AdNode, AdRect, AdSnapshot, AdWindow } from "../agentDesktop";
+import type { AdRect, AdSnapshot, AdWindow } from "../agentDesktop";
 import { addressOf } from "../bundle";
 import { isSendControl, type PhysicalAction, type PhysicalPoint } from "../act/contract";
-import { boxesHold, elementLabel } from "../act/ladders";
+import { boxesHold, onScreenTarget } from "../act/ladders";
 
 /** What a screen step drives: agent-desktop's headed commands, in its own unit (points on macOS, pixels on Windows). */
 export type HeadedTool = {
@@ -97,27 +97,6 @@ const inside = (rect: AdRect, point: { x: number; y: number }) => point.x >= rec
 const centerOf = (rect: AdRect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 const near = (rect: AdRect, point: { x: number; y: number }) => inside(rect, point) || Math.hypot(centerOf(rect).x - point.x, centerOf(rect).y - point.y) <= TARGET_DRIFT;
 
-/**
- * The step's target read again (review O2, S2): the one element named `label` at or near `point`, within
- * `TARGET_DRIFT`, with its center to act at. Null when the window no longer shows it there; `ambiguous` when two such
- * elements stand there, which the step cannot tell apart.
- */
-export function findTarget(tree: AdNode, label: string, point: PhysicalPoint): PhysicalPoint | "ambiguous" | null {
-  const found = targetOf(tree, label, point);
-  return found === null || found === "ambiguous" ? found : found.point;
-}
-
-function targetOf(tree: AdNode, label: string, point: PhysicalPoint): { point: PhysicalPoint; node: AdNode } | "ambiguous" | null {
-  const found: { point: PhysicalPoint; node: AdNode }[] = [];
-  const visit = (node: AdNode) => {
-    if (node.bounds && elementLabel(node, "") === label && near(node.bounds, point)) found.push({ point: { ...point, ...centerOf(node.bounds) }, node });
-    for (const child of node.children ?? []) visit(child);
-  };
-  visit(tree);
-  if (found.length > 1) return "ambiguous";
-  return found[0] ?? null;
-}
-
 /** Runs `action` with the real mouse and puts the front window and the pointer back. */
 export async function runScreenStep(action: ScreenAction, tool: HeadedTool, options: StepOptions): Promise<StepOutcome> {
   const { stop } = options;
@@ -159,9 +138,14 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
       if (!bounds) throw new Halt("window_gone");
       point = { ...point, ...centerOf(bounds) };
     } else {
-      const found = targetOf(tree, action.label, point);
-      if (found === "ambiguous") throw new Halt("target_ambiguous");
-      if (!found) throw new Halt("target_moved");
+      // The one node of its name inside the window's own frame, near where it was asked; the point goes to its center,
+      // which must lie in it and in the window (verify round 3: a copy of the page beside the real one is never pressed).
+      if (!bounds) throw new Halt("window_gone");
+      const target = onScreenTarget(tree, bounds, action.label);
+      if (target === "ambiguous") throw new Halt("target_ambiguous");
+      if (!target?.bounds || !near(target.bounds, point)) throw new Halt("target_moved");
+      const found = { point: { ...point, ...centerOf(target.bounds) }, node: target };
+      if (!inside(found.node.bounds!, found.point) || !inside(bounds, found.point)) throw new Halt("target_moved");
       point = found.point;
       // A click goes by the act's own rules, on the window as it is right before it (review S1, round 4): never a
       // control that sends, by its words or its description, and never while a box of the window holds a draft, one

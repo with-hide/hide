@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
-import { findTarget, REFOCUS_LIMIT, runScreenStep, screenStep, TARGET_DRIFT, type HeadedTool, type ScreenAction } from "./step";
+import { onScreenTarget } from "../act/ladders";
+import { REFOCUS_LIMIT, runScreenStep, screenStep, TARGET_DRIFT, type HeadedTool, type ScreenAction } from "./step";
 
 // A desktop the step drives: the windows and which is in front, the pointer, and the target window's page.
 type World = {
@@ -29,24 +30,33 @@ type World = {
   draft: string | null | "unread";
   /** The Search button's description, which may say it sends. */
   description: string | null;
+  /** A copy of the page handed before the real one (Windows' Aside): offset to the screen's corner, or inside the window. */
+  copy: "outside" | "inside" | null;
 };
 
 const TARGET: AdWindow = { id: "w-kakao", title: "Friends", app_name: "KakaoTalk", pid: 11, bounds: { x: 100, y: 100, width: 400, height: 640 }, is_focused: false };
 const OTHER: AdWindow = { id: "w-hide", title: "Hide", app_name: "Hide", pid: 12, bounds: { x: 600, y: 0, width: 800, height: 900 }, is_focused: true };
 
 function world(overrides: Partial<World> = {}): World {
-  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], stealAfterReads: null, stuck: false, stopOn: null, cutOn: null, gone: false, twin: false, pointerStuck: false, address: null, draft: "", description: null, ...overrides };
+  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], stealAfterReads: null, stuck: false, stopOn: null, cutOn: null, gone: false, twin: false, pointerStuck: false, address: null, draft: "", description: null, copy: null, ...overrides };
 }
 
 /** The target window's tree where the window stands now: the Search button and a list move with it. */
 function tree(w: World): AdNode {
   const at = w.windows.find((window) => window.id === TARGET.id)?.bounds ?? TARGET.bounds!;
   const dx = at.x - TARGET.bounds!.x, dy = at.y - TARGET.bounds!.y;
+  const copy: AdNode[] =
+    w.copy === "outside"
+      ? [{ role: "button", name: "Search", ref_id: "@s1:c2", bounds: { x: 355, y: 15, width: 30, height: 30 } }]
+      : w.copy === "inside"
+        ? [{ role: "button", name: "Search", ref_id: "@s1:c2", bounds: { x: 155 + dx, y: 415 + dy, width: 30, height: 30 } }]
+        : [];
   const nodes: AdNode[] = [
+    ...copy,
     ...(w.address ? [{ role: "webarea", value: w.address }] : []),
     { role: "button", name: "Search", ...(w.description ? { description: w.description } : {}), ref_id: "@s1:e2", bounds: { x: 455 + dx, y: 115 + dy, width: 30, height: 30 } },
     { role: "textfield", name: "Message", ref_id: "@s1:e5", ...(w.draft === "unread" ? {} : { value: w.draft ?? "" }), bounds: { x: 120 + dx, y: 700 + dy, width: 300, height: 24 } },
-    ...(w.twin ? [{ role: "button", name: "Search", ref_id: "@s1:e3", bounds: { x: 488 + dx, y: 115 + dy, width: 30, height: 30 } }] : []),
+    ...(w.twin ? [{ role: "button", name: "Search", ref_id: "@s1:e3", bounds: { x: 420 + dx, y: 115 + dy, width: 30, height: 30 } }] : []),
     { role: "list", name: "Chats", ref_id: "@s1:e4", bounds: { x: 120 + dx, y: 200 + dy, width: 360, height: 400 } },
   ];
   return { role: "window", children: w.gone ? [] : nodes };
@@ -192,6 +202,21 @@ describe("what a screen step never does", () => {
     expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
   });
 
+  // Verify round 3 (W-V1): Windows' Aside hands the page twice; a copy outside the window's frame is never pressed, and
+  // two of the name inside it press nothing.
+  it("never presses a copy of the page: one outside the window's frame is no target, two inside it are ambiguous", async () => {
+    const fake = world({ copy: "outside" });
+    expect(await run({ ...click, point: { x: 370, y: 30, unit: "point" } }, fake)).toMatchObject({ outcome: "failed", code: "target_moved" });
+    expect(fake.log.filter((line) => line.startsWith("click"))).toEqual([]);
+    const both = world({ copy: "inside" });
+    expect(await run(click, both)).toMatchObject({ outcome: "failed", code: "target_ambiguous" });
+    expect(both.log.filter((line) => line.startsWith("click"))).toEqual([]);
+    // The real one alone in the frame is pressed where it stands.
+    const real = world({ copy: "outside" });
+    expect(await run(click, real)).toMatchObject({ outcome: "unconfirmed" });
+    expect(real.log).toContain("click 470,130");
+  });
+
   it("fails without input when the target never comes forward, and restores", async () => {
     const w = world({ stuck: true });
     const outcome = await run(click, w);
@@ -230,8 +255,10 @@ describe("what a screen step never does", () => {
   });
 });
 
-it("finds the target's center where it stands now, alone within its drift", () => {
-  expect(findTarget(tree(world()), "Search", { x: 480, y: 140, unit: "point" })).toEqual({ x: 470, y: 130, unit: "point" });
-  expect(findTarget(tree(world()), "Search", { x: 470 + TARGET_DRIFT + 20, y: 130, unit: "point" })).toBeNull();
-  expect(findTarget(tree(world({ twin: true })), "Search", { x: 480, y: 130, unit: "point" })).toBe("ambiguous");
+it("finds the one node of its name inside the window's frame, two anywhere there being ambiguous", () => {
+  const frame = TARGET.bounds!;
+  expect(onScreenTarget(tree(world()), frame, "Search")).toMatchObject({ ref_id: "@s1:e2" });
+  expect(onScreenTarget(tree(world({ copy: "outside" })), frame, "Search")).toMatchObject({ ref_id: "@s1:e2" });
+  expect(onScreenTarget(tree(world({ copy: "inside" })), frame, "Search")).toBe("ambiguous");
+  expect(onScreenTarget(tree(world({ gone: true })), frame, "Search")).toBeNull();
 });
