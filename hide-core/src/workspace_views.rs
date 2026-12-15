@@ -1660,7 +1660,8 @@ mod tests {
     /// the operator opened beside it goes to the desk in front.
     #[test]
     fn a_session_tab_is_never_written_and_leaves_with_its_desk() {
-        let path = scratch("session-tab").join("workspace-views.json");
+        let folder = scratch("session-tab");
+        let path = folder.path().join("workspace-views.json");
         let mut views = WorkspaceViews::default();
         let entry = views.entry("local", "/repo");
         for card in [
