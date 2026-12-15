@@ -54,7 +54,7 @@ import { plainKey, reachOf, type AskBox, type Reach } from "./reach";
 import { directionToward, findScrollbar, findScrollContainer, listAround, nextScrollbarValue, scrollsOnly } from "./scroll";
 import { resolveTargetWindow, type PickedTarget } from "./target";
 import { buildReadView, elementLabel, fitReadView } from "./view";
-import { placeIn, pointFor, pointIn, sceneOf, type Scene } from "./scene";
+import { landsOn, placeIn, pointFor, pointIn, sceneOf, type Scene } from "./scene";
 import { inSight, type PressMarker } from "./arrow";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 
@@ -1198,8 +1198,9 @@ export class ActHost {
     const before = { tree: session.snapshot.tree, view: session.view };
     const mark = await this.markAt(session, node);
     // A press Windows would make with the real mouse is not made: the next way goes, as after one the app refused.
+    const made = this.deps.platform !== "win32" || !pressedByMouse(node);
     const pressed: Attempted =
-      this.deps.platform === "win32" && pressedByMouse(node)
+      !made
         ? { observed: null, after: session, error: { outcome: "unsupported", detail: "real_mouse" } }
         : await this.attempt(
             (ms) => this.marked(mark, () => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms)),
@@ -1211,7 +1212,7 @@ export class ActHost {
     if (pressed.observed) return this.ok("ax_press", true, pressed.observed, attempts, pressed.after);
     // A box that has the focus now was the click's whole effect when it already had it before.
     const now = findSameNode(pressed.after.snapshot.tree, node);
-    if (now && isEditable(now) && isFocused(now)) {
+    if (made && now && isEditable(now) && isFocused(now)) {
       attempts[0] = { step: "ax_press", outcome: "verified", detail: "the field has the focus" };
       return this.ok("ax_press", false, "the field has the focus", attempts, pressed.after);
     }
@@ -1224,8 +1225,8 @@ export class ActHost {
     if ("refusal" in at) return at.refusal;
     const asked = this.askAbout(latest, "click", [at.node]);
     if ("refusal" in asked) return asked.refusal;
-    // What the next press would reach is judged by the read it goes by, as the first one was.
-    const reached = await this.reachIn(latest, at.node);
+    // What the next press would reach is judged by the read it goes by, as the first one was, and by what stands where it lands.
+    const reached = await this.reachIn(latest, landsOn(at.node, asked.point));
     if (reached !== "clear") return draftPending(reached);
     if (this.deps.platform === "win32" && this.deps.winFallback && this.fallbackFits()) {
       const point = asked.point;
@@ -1748,10 +1749,13 @@ export class ActHost {
       return refused("unconfirmed", "The key went into the box, and what the box holds now is not known to have changed", "Run `hide app read` and check the box before pressing again");
     }
     const at = this.locate(pressed.after, node);
+    const went = !pressed.error || pressed.error.outcome === "failed";
     return this.needsPhysical(
-      "Background key press did not take effect; physical keyboard input is needed",
+      went
+        ? "The key went and nothing it reaches changed, so it may have run: ask the operator to look, and to press it only if it did not; never press it again yourself"
+        : "Background key press did not take effect; physical keyboard input is needed",
       attempts,
-      { kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at.at), label: this.labelOf(pressed.after, node, box?.held.secret ? "input field" : key), ...(box?.held.secret ? {} : { key }) },
+      { ...(went ? { mayHaveRun: true as const } : {}), kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at.at), label: this.labelOf(pressed.after, node, box?.held.secret ? "input field" : key), ...(box?.held.secret ? {} : { key }) },
       pressed.after,
     );
   }

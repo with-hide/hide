@@ -779,6 +779,53 @@ describe("ActHost", () => {
     }
   });
 
+  it("posts a click for a row where nothing in it takes a press of its own, else judges what it would land on", async () => {
+    const box = (width: number, x = 20) => ({ x, y: 100, width, height: 30 });
+    const press = async (inside: AdNode[], { draft = "", postMode = "took", entry = {} }: { draft?: string; postMode?: FakeWorld["postMode"]; entry?: Partial<AdNode> } = {}) => {
+      const harness: Harness = makeHarness({ focus: "none", clickMode: "silent_noop", postMode, change: (snapshot) => {
+        const done = harness.world.posted.length > 0 && postMode === "took";
+        const words: AdNode = { ref_id: "@x:words", role: "textfield", name: "찾기", value: draft, available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: 20, width: 400, height: 30 } };
+        snapshot.tree.children = [{ role: "dialog", name: done ? "열림" : "찾기", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: done ? [] : [words, { ref_id: "@x:entry", role: "option", name: "결과 줄", available_actions: ["Click"], bounds: box(400), children: inside, ...entry }] }];
+      } }, "win32");
+      ok(await harness.act({ conversationId: "thread:13", action: { kind: "read" } }));
+      const result = await harness.act({ conversationId: "thread:13", action: { kind: "click", ref: "@x:entry" } });
+      return { answer: result.status === "refused" ? result.code : result.status, at: harness.world.posted, reader: harness.world.clickCalls.length };
+    };
+    const inner = (role: string, bounds: AdRect | undefined, name = "삭제"): AdNode => ({ ref_id: "@x:in", role, name, available_actions: ["Click"], ...(bounds ? { bounds } : {}) });
+    const middle = { x: 220, y: 115 };
+    expect((await press([])).at).toMatchObject([middle]);
+    // A delete button, a link or a box in the middle: the click goes beside it, and the words in the search hold nothing back.
+    for (const role of ["button", "link", "checkbox", "textfield"]) {
+      const beside = await press([inner(role, box(100, 170))], { draft: "알림" });
+      expect(beside, role).toMatchObject({ answer: "ok", reader: 0 });
+      expect(beside.at[0]!.x < 170 || beside.at[0]!.x > 270, role).toBe(true);
+    }
+    // One that fills the row, or whose place is not known, is what would be pressed: a button may send the search's words, a link does not.
+    for (const bounds of [box(400), undefined]) {
+      expect(await press([inner("button", bounds)], { draft: "알림" })).toEqual({ answer: "draft_pending", at: [], reader: 0 });
+      expect(await press([inner("button", bounds)])).toMatchObject({ answer: "ok", at: [middle] });
+      expect(await press([inner("link", bounds)], { draft: "알림" })).toMatchObject({ answer: "ok", at: [middle] });
+    }
+    // A picture or a group says it can be clicked because its row can: another place is taken where there is one, and none needed.
+    expect((await press([inner("image", box(100, 170), "")], { draft: "알림" })).at[0]!.x).not.toBe(220);
+    expect(await press([inner("group", box(400), "")], { draft: "알림" })).toMatchObject({ answer: "ok", at: [middle] });
+    // Nothing pressed yet is never answered as done because the cell already had the focus.
+    for (const postMode of ["kind", "silent"] as const) {
+      const cell = await press([], { postMode, entry: { role: "option", states: ["focused"], available_actions: ["Click", "SetValue", "TypeText"], value: "" } });
+      expect(cell, postMode).toMatchObject({ answer: "needs_physical", reader: 0 });
+    }
+  });
+
+  it("says a key that went and changed nothing may have run, and one the app refused did not", async () => {
+    const press = async (pressMode: FakeWorld["pressMode"]) => {
+      const harness = makeHarness({ focus: "none", pressMode, change: (snapshot) => void snapshot.tree.children!.push({ ref_id: "@x:row", role: "option", name: "줄", states: ["focused"], available_actions: ["Click"], bounds: { x: 20, y: 560, width: 300, height: 30 } }) }, "win32");
+      const result = await harness.act({ conversationId: "thread:13", action: { kind: "press", key: "space" } });
+      expect(result).toMatchObject({ status: "needs_physical", physical: { kind: "press", key: "space" } });
+      return result.status === "needs_physical" && result.physical.kind === "press" ? result.physical.mayHaveRun === true : undefined;
+    };
+    expect([await press("silent_noop"), await press("unsupported")]).toEqual([true, false]);
+  });
+
   it("goes to the window's own event only after the app refused the press, then to the real mouse only when that went nowhere", async () => {
     const press = async (postMode: FakeWorld["postMode"]) => {
       const harness = makeHarness({ clickMode: "unsupported", postMode }, "win32");
@@ -1272,6 +1319,9 @@ describe("ActHost", () => {
       for (const [list, entry] of [["listbox", "option"], ["grid", "cell"]] as const) {
         const page: AdNode = { role: "document", bounds: at(0, 0, 800, 600), children: [{ ref_id: "@x:list", role: list, name: "결과", available_actions: ["Select", "SetValue", "TypeText", "ScrollTo"], bounds: at(0, 50, 600, 200), children: [{ ref_id: "@x:one", role: entry, name: "하나", available_actions: ["Click", "Select", "ScrollTo"], bounds: at(0, 50, 600, 30) }] }, { ref_id: "@x:more", role: "button", name: "더 보기", available_actions: ["Click"], bounds: at(0, 300, 100, 30) }] };
         for (const ref of ["@x:one", "@x:more"]) expect(await pressing({}, [page], ref), `${list} ${ref}`).toMatchObject({ code: "pressed" });
+        // One that gives words of its own may hold what someone wrote.
+        page.children![0]!.value = "쓰던 글";
+        for (const ref of ["@x:one", "@x:more"]) expect(await pressing({}, [{ ...page, role: "form" }], ref), `${list} ${ref} with words`).toMatchObject({ code: "draft_pending", presses: 0 });
       }
     });
 

@@ -24,7 +24,7 @@ import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
 import { pageAddress } from "../act/box";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
 import type { AskBox, Reach } from "../act/reach";
-import { changedPart, lineTo, SCENE_PARTS, sceneOf } from "../act/scene";
+import { changedPart, landsOn, lineTo, SCENE_PARTS, sceneOf } from "../act/scene";
 import { holds } from "../rect";
 
 /** What a screen step drives: agent-desktop's headed commands, in its own unit (points on macOS, pixels on Windows). */
@@ -148,7 +148,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     // draft, or a box that cannot be told (`holds`); with nothing where it was asked about, the screen is another.
     const target = lineTo(snapshot.tree, asked.at[0] ?? [])?.at(-1);
     const ask: AskBox = (box) => (box.ref_id ? tool.value(box.ref_id).catch(() => null) : Promise.resolve(null));
-    if (action.kind === "click" && target && (await options.holds(window, snapshot, target, ask)) !== "clear") throw new Halt("draft_pending");
+    if (action.kind === "click" && target && (await options.holds(window, snapshot, landsOn(target, point), ask)) !== "clear") throw new Halt("draft_pending");
     const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit);
     if (now === "sends") throw new Halt("send_by_user");
     if (now === "ambiguous") throw new Halt("target_ambiguous");

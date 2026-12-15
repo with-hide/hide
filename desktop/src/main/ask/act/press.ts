@@ -30,6 +30,17 @@ export function pressedByMouse(node: AdNode): boolean {
   return (node.role === "option" || node.role === "treeitem") && !(node.available_actions ?? []).includes("Select");
 }
 
+/** Controls a press on which is their own, wherever they are drawn: each of those roles, and one that switches or picks. */
+const CONTROL_ROLES: ReadonlySet<string> = new Set([...PRESSED_ROLES, "checkbox", "switch", "radiobutton", "combobox"]);
+
+/**
+ * Whether a press that lands on `node`, inside another element, is `node`'s
+ * own and not that element's: a control. A picture, a text, a group or a cell
+ * may say it can be clicked only because what holds it can (Chromium's
+ * "click ancestor").
+ */
+export const isOwnControl = (node: AdNode): boolean => CONTROL_ROLES.has(node.role);
+
 /** Whether a read says `node` can be clicked. */
 export const clickable = (node: AdNode): boolean => (node.available_actions ?? []).includes("Click");
 
