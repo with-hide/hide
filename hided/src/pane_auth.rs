@@ -1513,10 +1513,8 @@ fn answer_bootstrap(
             request,
             ask,
             registry,
-            core,
-            engine,
-            port,
-            relay_room.as_deref(),
+            (core, engine),
+            (port, relay_room.as_deref()),
         );
         let mut answer = answer;
         if answer["ok"] == true {

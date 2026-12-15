@@ -178,10 +178,8 @@ pub(crate) fn answer_bootstrap(
     request: &PaneRequest,
     ask: &AccessAsk,
     registry: &Registry,
-    core: &CoreHandle,
-    engine: Option<&EngineHandle>,
-    port: u16,
-    relay_room: Option<&str>,
+    (core, engine): (&CoreHandle, Option<&EngineHandle>),
+    (port, relay_room): (u16, Option<&str>),
 ) -> (Value, Option<PathBuf>) {
     // An agent in a pane is never a tool, whatever its environment says
     // (D-08, B8): a peer that descends from a pane's program, of this
