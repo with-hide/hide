@@ -4,6 +4,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import { pairOn, pairingPage } from "./pairingPage";
 import type { PhoneAgent, ServerFrame } from "./protocol";
 
@@ -34,10 +35,13 @@ class FakeSocket {
 
 const agent = (pane: string): PhoneAgent => ({ device_id: "local", pane_id: pane, root_pane_id: pane, group: "seen", mark: "going", wait: null, descendants_working: 0, agent_kind: "claude", title: `리뷰 ${pane}`, place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false });
 
+/** The list with both agents, the first at work or at rest. */
+const listing = (working = false): ServerFrame => ({ type: "agents", groups: [{ group: "seen", count: 2, rows: [{ kind: "agent", ...agent("w1:p1"), ...(working ? { status_code: "working" } : {}) }, { kind: "agent", ...agent("w1:p2") }] }], devices: [], interface_language: "en", color_theme: null });
+
 let end: (() => Promise<void>) | null = null;
 
 /** A phone connected to a computer that says `terminal_keys` or does not, on the terminal of the first of its two agents. */
-async function onTerminal(terminalKeys: boolean) {
+async function onTerminal(terminalKeys: boolean, hello: { answer?: boolean; queue?: boolean } = {}) {
   vi.resetModules();
   FakeSocket.instances = [];
   const { App } = await import("./App");
@@ -50,8 +54,8 @@ async function onTerminal(terminalKeys: boolean) {
   const serve = (frame: ServerFrame) => act(async () => socket().onmessage?.({ data: JSON.stringify(frame) }));
   const greet = async (says: boolean) => {
     await act(async () => socket().onopen?.());
-    await serve({ type: "hello", mac_name: "Mac", phone_id: "p", name: null, vapid_public_key: "k", notifications: "off", ...(says ? { terminal_keys: true } : {}) });
-    await serve({ type: "agents", groups: [{ group: "seen", count: 2, rows: [{ kind: "agent", ...agent("w1:p1") }, { kind: "agent", ...agent("w1:p2") }] }], devices: [], interface_language: "en", color_theme: null });
+    await serve({ type: "hello", mac_name: "Mac", phone_id: "p", name: null, vapid_public_key: "k", notifications: "off", ...hello, ...(says ? { terminal_keys: true } : {}) });
+    await serve(listing());
   };
   /** The connection drops, and the page's own retry greets the computer again, which says `terminal_keys` or does not. */
   const reconnect = async (says: boolean) => {
@@ -80,13 +84,16 @@ async function onTerminal(terminalKeys: boolean) {
   /** The computer's answer to the last key it was sent. */
   const answer = (ok = true, reason: string | null = null) => serve({ type: "input_result", request_id: String(socket().sent.findLast((message) => message.type === "input")!.request_id), ok, reason });
   const names = () => [...container.querySelectorAll<HTMLButtonElement>("[data-phone-key], [data-phone-arrows]")].filter((one) => !one.closest("[hidden]")).map((one) => one.getAttribute("aria-label"));
-  return { container, connection, open, reconnect, key, tap, pressed, answer, names, arrows: () => container.querySelector<HTMLButtonElement>("[data-phone-arrows]")! };
+  return { container, connection, serve, open, reconnect, key, tap, pressed, answer, names, arrows: () => container.querySelector<HTMLButtonElement>("[data-phone-arrows]")! };
 }
 
 beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("WebSocket", FakeSocket);
   pairingPage();
+  // The conversation draws the rows its viewport reaches, and a test window lays out none.
+  watchResizes();
+  layOutConversation();
 });
 
 afterEach(async () => {
@@ -95,6 +102,7 @@ afterEach(async () => {
   window.localStorage.clear();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const ROW = ["Escape", "Tab", "Shift+Tab", "Ctrl-C", "Arrow keys", "Enter"];
@@ -191,4 +199,31 @@ it("forgets the keys that wait when one is refused, the detail closes, another p
   expect(pressed().slice(3)).toEqual(["w1:p2 right"]);
   await tap("tab");
   expect(pressed().slice(4)).toEqual(["w1:p2 tab"]);
+});
+
+it("draws ■ and an ask's Answer off until the last key that waits was taken, so neither press is lost", async () => {
+  const { container, connection, tap, answer, pressed, serve } = await onTerminal(true, { answer: true, queue: true });
+  const button = (name: string) => container.querySelector<HTMLButtonElement>(`[data-phone-${name}]`)!;
+  await serve(listing(true));
+  await tap("left", "right");
+  expect(button("stop").disabled).toBe(true);
+  await answer();
+  expect(button("stop").disabled).toBe(true);
+  await answer();
+  expect(button("stop").disabled).toBe(false);
+
+  // The keys were tapped over the terminal, and the ask is answered in the conversation while they are on their way.
+  await serve({ type: "conversation", device_id: "local", pane_id: "w1:p1", state: "ok", mode: "reset", messages: [{ id: 1, who: "agent", text: "빌드할까요?", truncated: false, at_ms: 1 }], before: null });
+  await serve({ type: "ask", device_id: "local", pane_id: "w1:p1", ask: { kind: "permission", turn: "100", since_ms: 100, command: "pnpm build", command_truncated: false, answerable: true, choices: [{ id: "allow" }, { id: "deny" }] } });
+  await tap("left", "right");
+  await act(async () => connection.setTab("conversation"));
+  // A choice can be marked meanwhile.
+  await act(async () => button("ask-choice='allow'").click());
+  expect(container.querySelector("[data-phone-ask-hint]")).not.toBeNull();
+  expect(button("ask-send").disabled).toBe(true);
+  await answer();
+  expect(button("ask-send").disabled).toBe(true);
+  await answer();
+  expect(button("ask-send").disabled).toBe(false);
+  expect(pressed()).toHaveLength(4);
 });

@@ -149,7 +149,7 @@ const COMPOSER_LINES = 4;
  * `input` and `send` carry each screen's own name, limit and test marks. Its border stays as it is in focus, as the desktop's
  * conversation box keeps it (`DeskComposer`); `ring` lights it in focus as an `Input` does, for a field whose desktop form is one.
  */
-export function Composer({ value, onChange, onSubmit, placeholder, disabled, sendDisabled, lines = false, ring = false, lead, trail, input, send, onStop }: {
+export function Composer({ value, onChange, onSubmit, placeholder, disabled, sendDisabled, lines = false, ring = false, lead, trail, input, send, onStop, stopDisabled = false }: {
   value: string;
   onChange: (value: string) => void;
   onSubmit: () => void;
@@ -167,6 +167,8 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
   send?: DataProps;
   /** ■ beside send while the agent works (PRD desk-queue B33); send then puts the words in the waiting line (B32). */
   onStop?: () => void;
+  /** ■ would be dropped now: something sent before it has no answer yet. */
+  stopDisabled?: boolean;
 }) {
   const { t } = useInterfaceTranslation();
   const tall = useGrowingField(lines ? value : null);
@@ -205,7 +207,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
       <div className="ml-auto flex shrink-0 items-center gap-xs">
         {trail}
         {onStop ? (
-          <Button variant="secondary" size="icon" type="button" aria-label={t("desk.composer.stop")} disabled={disabled} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
+          <Button variant="secondary" size="icon" type="button" aria-label={t("desk.composer.stop")} disabled={disabled || stopDisabled} onClick={onStop} className="size-(--size-touch-target) shrink-0 rounded-full" data-phone-stop="true">
             <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />
           </Button>
         ) : null}

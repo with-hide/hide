@@ -525,12 +525,15 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
   const answered = usePhone((s) => (identity ? s.answers[identity] : undefined)) ?? null;
   const [marked, setMarked] = useState<{ identity: string; id: string } | null>(null);
   const waited = useElapsed(ask.since_ms);
+  // Keys tapped over the terminal may still be on their way here.
+  const held = usePhone((s) => s.pendingInput !== null);
   // The answer sent for this ask stands for the mark too, so a card drawn again (the strip unfolded, the detail opened again)
   // still shows what was sent.
   return (
     <AskCardView
       ask={ask}
       disabled={disabled}
+      held={held}
       waited={waited}
       picked={marked && marked.identity === identity ? marked.id : (answered?.choice ?? null)}
       answer={answered?.state ?? null}
@@ -621,6 +624,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
           }}
           send={{ "data-phone-send": "true" }}
           onStop={queues && working && !ask ? () => sendInterrupt() : undefined}
+          stopDisabled={pending !== null}
         />
         </div>
       </div>
