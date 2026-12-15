@@ -381,23 +381,48 @@ describe("a bot's lasting conversation", () => {
     expect(useUiStore.getState().deskRoom.thread, "the line's button opens nothing").toBeNull();
   });
 
-  // Drawing 12, Q-5: a blocked box says why and offers the fix; the conversation's own offers another agent too.
-  it("gives the cursor to the conversation while the open thread's agent is signed out, and goes on with another agent only from its own blocked box", async () => {
+  // Drawing 12, Q-5 widened (operator 2026-12-15): a blocked box is never a dead end, in the conversation and in a thread.
+  // It says why, offers the fix (signed out: the agent's sign-in, its command to copy where no project can start it), goes
+  // on with another agent that can start now, and still takes words, which wait and go once by either way.
+  it("gives a blocked thread's box the sign-in, another agent and a send that waits, and the conversation's too", async () => {
     rows = [row(7, "구독자 변화", { agent: "codex", state: "stopped", blocked: "signed_out" })];
     await open();
     await press("[data-desk-line='7'] [data-desk-line-open]");
     expect(find(`${SIDE} [data-desk-composer-notice]`)?.textContent).toBe("Codex 로그인이 풀려 이 스레드는 보낼 수 없어요");
-    expect(find(`${SIDE} [data-desk-thread-agent-settings]`)?.textContent).toBe("설정 › 에이전트");
-    expect(find(`${SIDE} [data-desk-talk-continue]`), "a thread offers no other agent").toBeNull();
-    expect(document.activeElement).toBe(input(CENTRE));
+    expect(find(`${SIDE} [data-desk-talk-sign-in-command='codex'] code`)?.textContent, "no project to start it in: its command to copy").toBe("codex login");
+    expect(find(`${SIDE} [data-desk-composer-send]`)?.dataset.deskComposerSend).toBe("waits");
+    expect(find(`${SIDE} [data-desk-composer-send]`)?.getAttribute("aria-label")).toBe("보내 두기 · 풀리면 가요");
+    expect(document.activeElement, "the other box unfolds").toBe(input(CENTRE));
 
+    // Words written there wait: a plain reply goes, and the core holds it until the way is open.
+    // It keeps its own form, never folded, so it is written in where it stands.
+    await act(async () => input(SIDE).focus());
+    await type(SIDE, "나머지 두 곳도 봐 줘");
+    await enter(SIDE);
+    expect(sends()).toEqual([{ thread: 7, text: "나머지 두 곳도 봐 줘", mentions: [] }]);
+
+    await act(async () => find(`${SIDE} [data-desk-talk-continue]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-talk-continue-with]")].map((one) => one.dataset.deskTalkContinueWith), "the agents that can start now").toEqual(["claude"]);
+    await press("[data-desk-talk-continue-with='claude']");
+    expect(sends().at(-1)).toEqual({ thread: 7, text: "", mentions: [], continue_with: "claude", intent: expect.any(String) });
+
+    rows = [];
     talkRow = { blocked: "signed_out" };
+    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, thread: null })));
     await draw();
     await act(async () => find(`${CENTRE} [data-desk-talk-continue]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     await settle();
-    expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-talk-continue-with]")].map((one) => one.dataset.deskTalkContinueWith), "the agents that can start now").toEqual(["codex"]);
     await press("[data-desk-talk-continue-with='codex']");
-    expect(sends()).toEqual([{ bot: BOT, source: "conversation", text: "", mentions: [], continue_with: "codex", intent: expect.any(String) }]);
+    expect(sends().at(-1)).toEqual({ bot: BOT, source: "conversation", text: "", mentions: [], continue_with: "codex", intent: expect.any(String) });
+  });
+
+  // Core: a conversation being restored answers desk_conversation_unreadable to a read; the box says so and keeps the words.
+  it("says the conversation cannot be read until it is restored, where its messages and its box would be", async () => {
+    calls.answer = (call) => ("read" in (call as DeskThreadCall) ? { ok: false, code: "desk_conversation_unreadable" } : { ok: false, code: "desk_conversation_unreadable" });
+    await open();
+    expect(find(`${CENTRE} [data-desk-talk-unread]`)?.textContent).toBe("이 봇의 대화를 읽을 수 없어요. 기록을 복구한 뒤 Hide를 다시 시작하세요.");
+    expect(find(`${CENTRE} [data-desk-composer-notice]`)?.textContent).toBe("이 봇의 대화를 읽을 수 없어요. 기록을 복구한 뒤 Hide를 다시 시작하세요.");
   });
 
   // R-78: a page not read yet says it is reading, and one that cannot be read says so.

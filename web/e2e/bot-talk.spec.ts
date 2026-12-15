@@ -36,6 +36,7 @@ async function startTalk(page: Page, name: string): Promise<Stack> {
     });
     await useControl(await connectControl({ ...daemon, clientKind: "web" }), (control) =>
       control.until((_, { desk }) => (desk as DeskSection | null)?.agents.some((agent) => agent.id === "claude" && agent.state === "ready"), "bot seat ready after the restart"));
+    await page.goto("about:blank");
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
     return { page, engine, daemon, agent: null };

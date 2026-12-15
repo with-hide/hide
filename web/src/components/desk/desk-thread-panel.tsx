@@ -30,7 +30,7 @@ import { Elapsed } from "../elapsed";
 import { threadTabName } from "../../threadTabs";
 
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
-export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed" };
+export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed"; /** Why it could not be read. */ code?: string };
 
 /** The pages this window draws now, the conversation's in the centre and the thread's at the right: ⌘P reads the project one named last. */
 const shown = new Map<number, readonly DeskItem[]>();
@@ -130,7 +130,7 @@ export function useDeskThreadPage(thread: number | null, rev: number | null, swe
     }
     void callDeskThreads({ read: { thread } }).then((answer) => {
       if (call !== asked.current) return;
-      if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed" }));
+      if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed", code: answer.code }));
       const first = answer.value.items[0]?.id;
       const carried = new Set(answer.value.items.map((item) => item.id));
       setHeld((now) => {

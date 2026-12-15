@@ -167,7 +167,7 @@ export function SentAttachments({ files, small = false, size, more = 0, onOpen, 
 const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
 const NO_SENT: readonly Recalled[] = [];
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, folded = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, folded = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -229,6 +229,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   onSend: () => void;
   /** ⌘↵ (Ctrl+Enter off macOS) where it sends the words somewhere else than ↵ does: straight into a new thread (contract B4). */
   onSendApart?: () => void;
+  /** The box cannot send now but takes the words: send's name says they wait and go once the way is open (contract, Q-5). */
+  waits?: string | null;
   onStop?: () => void;
   onMenuOpenChange?: (open: boolean) => void;
   children?: ReactNode;
@@ -283,17 +285,17 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   const text = cn(inline ? INLINE_TEXT_HEIGHT : to ? TO_TEXT_HEIGHT : TEXT_HEIGHT, above && "mask-t-from-75%");
   const sendButton = (
     <Hint
-      label={t("desk.composer.send")}
-      shortcut={onSendApart ? undefined : "↵"}
-      content={onSendApart ? (
+      label={waits ?? t("desk.composer.send")}
+      shortcut={onSendApart && !waits ? undefined : "↵"}
+      content={onSendApart && !waits ? (
         <span className="flex items-center gap-lg whitespace-nowrap" data-desk-composer-ways="true">
           <span className="flex gap-xs">{t("desk.talk.send")}<span className="text-muted-foreground">↵</span></span>
           <span className="flex gap-xs">{t("desk.talk.sendThread")}<span className="text-muted-foreground">{fieldLabel("Enter")}</span></span>
         </span>
       ) : undefined}
-      contentClassName={onSendApart ? "max-w-none" : undefined}
+      contentClassName={onSendApart && !waits ? "max-w-none" : undefined}
     >
-      <Button variant={inline && !blocked ? "default" : "secondary"} size="icon-sm" className="rounded-full" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send="true" onClick={onSend}><ArrowUpIcon /></Button>
+      <Button variant={inline && !blocked ? "default" : "secondary"} size="icon-sm" className="rounded-full" aria-label={waits ?? t("desk.composer.send")} disabled={blocked} data-desk-composer-send={waits ? "waits" : "true"} onClick={onSend}><ArrowUpIcon /></Button>
     </Hint>
   );
   // The plain box, in its own row or beside send in the one-line form (`inline`).

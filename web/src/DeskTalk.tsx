@@ -7,7 +7,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import type { Actions } from "./actions";
 import { threadFolders, threadFoldersKey } from "./answerPaths";
-import { agentProductName } from "./agentAdapters";
+import { agentProductName, agentSignIn } from "./agentAdapters";
+import { signInStart } from "./agentProfiles";
 import { AuthorFace, AuthorName, authorKey } from "./components/desk/post-author";
 import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
@@ -40,7 +41,10 @@ import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { outsideReaches } from "./externalTools";
 import { useInterfaceTranslation } from "./i18n/client";
 import { allAgents, agentsByPane } from "./paneAgents";
-import type { DeskAgent, DeskBot, DeskGlanceFile, DeskThreadMade, DeskThreadRow } from "./snapshot";
+import { localDeviceId, type DeskAgent, type DeskAgentId, type DeskBot, type DeskGlanceFile, type DeskThreadBlocked, type DeskThreadMade, type DeskThreadRow } from "./snapshot";
+import { startRequestId } from "./startAnswer";
+import { startTargets } from "./startTargets";
+import { FixCommand } from "./settings/FixCommand";
 import { useShellStore } from "./store";
 import { targetBox, useTalkSend, type TalkTarget } from "./talkSend";
 import { useThreadEdges } from "./threadHistory";
@@ -404,7 +408,9 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // Waiting messages stand where they will go, dimmed (frame ④); a line ■ stopped or a refusal holds keeps the line's own controls.
   const quietLine = !paused && !held;
   const answering = live !== null;
-  const lineNotice = blocked ? t(`${centre ? "desk.talk" : "desk.panel"}.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(started) ?? "" }) : send.notice;
+  // A conversation the core cannot read until it is restored says so where a send would, and keeps the words (core, desk_conversation_unreadable).
+  const unreadable = page === null && read.code === "desk_conversation_unreadable";
+  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : blocked ? t(`${centre ? "desk.talk" : "desk.panel"}.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(started) ?? "" }) : send.notice;
   // What it asks, read or not, stands over its box until answered or folded (final.html 4), as a session's does,
   // the one value its dot reads (with-hide/hide issue 3838); while a session's stands there, the box says the bot passes the
   // answer on (`desk.panel.replyAsk`).
@@ -476,7 +482,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
       {head}
       <div ref={scroller} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto" {...(centre ? { "data-desk-chat-scroll": "true" } : { "data-desk-thread-scroll": "true" })}>
         {top}
-        {page === null ? (thread === null ? empty?.(sendExample) : <p className="m-auto px-md text-caption text-muted-foreground">{t(read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>) : (
+        {page === null ? (thread === null ? empty?.(sendExample) : <p className="m-auto px-md text-caption text-muted-foreground" data-desk-talk-unread={read.code ?? read.state}>{t(unreadable ? "desk.send.desk_conversation_unreadable" : read.state === "failed" ? "desk.panel.readFailed" : "desk.panel.reading")}</p>) : (
           <>
             <DeskChat
               items={shown}
@@ -542,16 +548,18 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               context={contextShown(live?.context ?? page?.context ?? null, centre)}
               answering={answering}
               preparing={preparing && !answering}
-              held={blocked !== null || send.sending || (!row && !deskBoxSends(sends))}
+              // A blocked box still takes words, which wait and go once by whichever way the operator takes (contract, Q-5).
+              held={send.sending || (!row && !deskBoxSends(sends))}
+              waits={blocked ? t("desk.talk.sendWaits") : null}
               onSend={(draft) => send.send(draft)}
               onSendApart={centre ? (draft) => send.send(draft, { apart: true }) : undefined}
               onStop={thread === null ? undefined : () => actions.deskStop(thread)}
               escapeStops={!asks}
             >
               {blocked ? (
-                <span className="mr-auto flex min-w-0 items-center gap-md">
-                  <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-agent-settings="true" onClick={() => actions.openSettings("agents")}>{t("desk.panel.blockedAction")}</Button>
-                  {centre && CONTINUES.has(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={started} onPick={(id) => send.send(undefined, { agent: id })} /> : null}
+                <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
+                  <BlockedFix blocked={blocked} agent={started} profile={page?.profile ?? null} actions={actions} />
+                  {CONTINUES.has(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={started} onPick={(id) => send.send(undefined, { agent: id })} /> : null}
                 </span>
               ) : !row ? bar : agent && desk && thread !== null ? (
                 <DeskAgentBar fixed fixedHint={centre ? t("desk.talk.agentFixed") : undefined} agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }} choice={page?.choice} usage={usage} onAgent={(_, profile) => actions.deskThreadSelect(thread, null, null, profile)} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} />
@@ -578,11 +586,36 @@ function contextShown<U extends Parameters<typeof contextPercent>[0]>(usage: U |
   return usage && lasting && contextPercent(usage) < CONTEXT_WARN_PERCENT ? null : usage;
 }
 
-/** Why a conversation's agent cannot go on that another agent can take over from (contract, Q-5; `desk_continue_conversation`). */
+/**
+ * The fix for what holds a box up, first in its row (contract, Q-5 widened: never a dead end): signed out, `로그인` starts
+ * the agent in a tab of this machine's project with the box's profile, as Settings' sign-in does, and the agent shows its
+ * own sign-in, the waiting words going once it reports signed in; with no project to start it in, its sign-in command to
+ * copy. Any other cause is Settings › Agents.
+ */
+function BlockedFix({ blocked, agent, profile, actions }: { blocked: DeskThreadBlocked; agent: DeskAgentId | null; profile: string | null; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const settings = <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-agent-settings="true" onClick={() => actions.openSettings("agents")}>{t("desk.panel.blockedAction")}</Button>;
+  if (blocked !== "signed_out" || agent === null) return settings;
+  const rest = useShellStore.getState().rest;
+  const device = localDeviceId(rest);
+  const start = signInStart(startTargets(rest, useUiStore.getState().screen, t, true), device, agent);
+  if (start) {
+    return (
+      <Button variant="text-link" size="inline" className="text-caption" data-desk-talk-sign-in={agent}
+        onClick={() => actions.startAgent({ target: { checkoutPath: start.checkoutPath }, deviceId: device, provider: start.provider, ...(profile ? { profile } : {}), requestId: startRequestId() })}>
+        {t("desk.talk.signIn")}
+      </Button>
+    );
+  }
+  const command = agentSignIn(agent);
+  return command ? <FixCommand command={command} what={`${agent} sign-in command`} actions={actions} data-desk-talk-sign-in-command={agent} /> : settings;
+}
+
+/** Why a conversation's or a thread's agent cannot go on that another agent can take over from (contract, Q-5). */
 const CONTINUES: ReadonlySet<string> = new Set(["signed_out", "agent_off", "not_installed"]);
 
 /**
- * `다른 에이전트로 이어 가기` in a blocked conversation's box (contract, Q-5): the agents that can start now; a pick goes on with
+ * `다른 에이전트로 이어 가기` in a blocked conversation's or thread's box (contract, Q-5): the agents that can start now; a pick goes on with
  * that one, which reads the conversation so far, and sends what waited and the words in the box. Nothing is switched by
  * itself, and with no agent to pick it is not offered.
  */

@@ -32,7 +32,7 @@ export function targetBox(target: TalkTarget): string {
   }
 }
 
-/** How a send differs from ↵: `apart` goes straight into a new thread (⌘↵ in the conversation's box, B4), `agent` goes on with another agent where the conversation's own is blocked (Q-5). */
+/** How a send differs from ↵: `apart` goes straight into a new thread (⌘↵ in the conversation's box, B4), `agent` goes on with another agent where the conversation's or the thread's own is blocked (Q-5). */
 export type SendWay = { apart?: boolean; agent?: DeskAgentId };
 
 const boxNow = (key: string) => useUiStore.getState().deskBoxes[key] ?? EMPTY_BOX;
@@ -74,9 +74,9 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
     const { quote } = boxNow(key);
     const text = quote ? quotedText(quote, postHead(t, i18n.language, quote.who, quote.at_ms), out.text) : out.text;
     const call = { text, mentions: out.mentions.map(({ kind, id, name }) => ({ kind, id, name })), ...(staged ? { stages: staged.stages } : {}), ...(sentKept.length ? { kept: sentKept } : {}) };
-    const intent = target.kind === "thread" ? null : intentOf(JSON.stringify({ key, text, mentions: call.mentions, files: files.map((file) => file.id), kept: sentKept, way }));
+    const intent = target.kind === "thread" && !way.agent ? null : intentOf(JSON.stringify({ key, text, mentions: call.mentions, files: files.map((file) => file.id), kept: sentKept, way }));
     const place = target.kind === "thread"
-      ? { thread: target.thread }
+      ? { thread: target.thread, ...(way.agent ? { continue_with: way.agent, intent: intent! } : {}) }
       : target.kind === "start"
         ? { bot: target.bot, start: target.start, intent: intent! }
         : way.apart
