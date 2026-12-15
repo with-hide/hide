@@ -2261,7 +2261,12 @@ impl Runtime {
         if held.is_some() && !open {
             self.order(Order::Seat(seat, SeatOrder::End));
         }
-        let (carried, recent) = if open {
+        // A process opened before a draft knew neither its starting
+        // message nor the limit that puts on its recent previews.
+        let first_post = self.desk.threads.body(thread).is_some_and(|body| {
+            body.conversation.items.is_empty() && body.conversation.initial.is_some()
+        });
+        let (carried, recent) = if open && !first_post {
             (None, hide_desk::Recent::default())
         } else {
             (opening.carried, opening.recent)
@@ -3052,6 +3057,7 @@ impl Runtime {
             .map(|line| super::bot_week::BotThread {
                 bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
                 number: line.number,
+                conversation: line.is_conversation(),
                 title: threads::shown_title(line, self.agent_summary()),
                 last_at_ms: line.last_at_ms,
                 replies: line.replies,
@@ -4022,7 +4028,7 @@ impl Runtime {
                     "component": "desk",
                     "kind": "desk.memory_total",
                     "seat": seat,
-                    "bytes": self.desk.seats.rss_total(),
+                    "bytes": self.desk.seats.rss_total(|n| self.desk.threads.exempt(n)),
                     "seats": self.desk.seats.measured(),
                 }));
                 // Past the total, `desk_dispatch` closes the quietest seat.

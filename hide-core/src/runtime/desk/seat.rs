@@ -907,6 +907,9 @@ impl SeatWorker {
         let Some(running) = &mut self.running else {
             return;
         };
+        if let Some(carried) = send.carried {
+            running.guide.handover(carried, send.recent);
+        }
         let text = running.guide.message(send.placement, send.kind, &send.text);
         running.node = Some(Arc::clone(&send.node));
         running.since_ms = crate::links::now_ms();

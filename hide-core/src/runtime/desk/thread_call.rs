@@ -4234,7 +4234,13 @@ pub(super) mod tests {
             }
             let (b, b_seat, ..) = seats[1];
             assert_eq!(ended(&received), [b_seat], "only b's seat, the quietest");
-            assert_eq!(runtime.desk.seats.rss_total(), 6 * GIB);
+            assert_eq!(
+                runtime
+                    .desk
+                    .seats
+                    .rss_total(|n| runtime.desk.threads.exempt(n)),
+                6 * GIB
+            );
             assert_eq!(runtime.desk.seats.of(b), None);
             assert_eq!(row(&runtime, b)["state"], "done");
 

@@ -126,6 +126,17 @@ impl Guide {
         self
     }
 
+    /// A box may have opened this session before the first message
+    /// selected its history. Replace both inputs while the guide is owed.
+    pub fn handover(&mut self, words: String, recent: Recent) {
+        if !self.replaces
+            && let Some((carried, previews, _)) = &mut self.pending
+        {
+            *carried = Some(words);
+            *previews = recent;
+        }
+    }
+
     /// A session loaded again, which was told the guide when it was new.
     pub fn resumed() -> Self {
         Self::default()
@@ -426,6 +437,31 @@ mod tests {
             "and the docs"
         );
         assert!(!guide.carried_guide());
+    }
+
+    #[test]
+    fn an_early_open_takes_the_selected_message_history_only_once() {
+        let mut guide = Guide::new_session(
+            None,
+            Recent {
+                threads: vec![RecentThread {
+                    number: 2,
+                    state: "done".into(),
+                    title: "later title".into(),
+                    result: None,
+                }],
+                ..Recent::default()
+            },
+        );
+        guide.handover("early words".into(), Recent::default());
+        let sent = guide.message(Placement::Worktree, Kind::Message, "draft");
+        assert!(sent.contains("early words") && !sent.contains("later title"));
+        guide.told();
+        guide.handover("again".into(), Recent::default());
+        assert_eq!(
+            guide.message(Placement::Worktree, Kind::Message, "next"),
+            "next"
+        );
     }
 
     #[test]

@@ -278,6 +278,12 @@ impl Threads {
         self.next_number
     }
 
+    /// A conversation sleeps like every other seat. Only admission and
+    /// the memory limit exclude it from the ordinary count.
+    pub(super) fn exempt(&self, number: u64) -> bool {
+        self.line(number).is_some_and(ThreadLine::is_conversation)
+    }
+
     pub(super) fn unreadable(&self) -> bool {
         self.unreadable.is_some()
     }
@@ -2684,7 +2690,7 @@ impl Runtime {
             })
             .map(|line| {
                 (
-                    !self.desk_mission_running(line.number),
+                    !(line.is_conversation() || self.desk_mission_running(line.number)),
                     line.line_since_ms.unwrap_or(u64::MAX),
                     line.number,
                 )
@@ -2694,12 +2700,8 @@ impl Runtime {
         for (ordinary, _, number) in wanting {
             let seat = match self.desk.seats.of(number) {
                 Some(seat) => seat,
-                None if self
-                    .desk
-                    .threads
-                    .line(number)
-                    .is_some_and(ThreadLine::is_conversation) =>
-                {
+                None if !ordinary => {
+                    // A conversation or a Conductor can always open a seat.
                     let seat = self.desk.seats.empty();
                     self.desk_seat_take(seat, number);
                     seat
@@ -2707,14 +2709,12 @@ impl Runtime {
                 None => {
                     let keeps = |thread| self.desk_keeps_seat(thread);
                     let cap = self.desk.stored.settings.threads_cap;
-                    match self.desk.seats.free(cap, keeps) {
+                    match self
+                        .desk
+                        .seats
+                        .free(cap, keeps, |n| self.desk.threads.exempt(n))
+                    {
                         Some(seat) => {
-                            self.desk_seat_take(seat, number);
-                            seat
-                        }
-                        None if !ordinary => {
-                            // A Conductor takes a seat above both limits.
-                            let seat = self.desk.seats.empty();
                             self.desk_seat_take(seat, number);
                             seat
                         }
@@ -2795,7 +2795,11 @@ impl Runtime {
         loop {
             let keeps = |thread| self.desk_keeps_seat(thread);
             let cap = self.desk.stored.settings.threads_cap;
-            let Some((seat, why)) = self.desk.seats.to_close(cap, keeps) else {
+            let Some((seat, why)) = self
+                .desk
+                .seats
+                .to_close(cap, keeps, |n| self.desk.threads.exempt(n))
+            else {
                 return changed;
             };
             self.desk_seat_close(seat, why);
@@ -2840,7 +2844,7 @@ impl Runtime {
             // Sessions the thread had not told its agent of yet are not
             // told it now (review m11).
             "untold_dropped": untold,
-            "bytes": self.desk.seats.rss_total(),
+            "bytes": self.desk.seats.rss_total(|n| self.desk.threads.exempt(n)),
         }));
         if let Some(thread) = thread {
             self.desk.threads.line_changed(thread);

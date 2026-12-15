@@ -43,6 +43,7 @@ fn week(
 
 fn thread(bot: &str, number: u64, last_at_ms: u64, replies: u32, sessions: &[&str]) -> BotThread {
     BotThread {
+        conversation: false,
         bot: bot.into(),
         number,
         title: format!("thread {number}"),
@@ -286,8 +287,8 @@ fn a_week_names_sixteen_models_and_counts_the_rest() {
 
 #[test]
 fn a_rooms_cost_belongs_to_the_week_but_its_thread_does_not_count() {
-    let n = hide_kit::layout::DESK_CONVERSATION_BASE;
-    let mut room = thread("hide", n, NOW, 1, &["room"]);
+    let mut room = thread("hide", 7, NOW, 1, &["room"]);
+    room.conversation = true;
     room.title = "Hide".into();
     let weeks = SessionWeeks {
         days: days(),

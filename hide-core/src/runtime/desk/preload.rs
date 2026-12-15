@@ -175,12 +175,7 @@ impl Runtime {
             return;
         };
         if let DeskBox::Post(bot) = &of
-            && (preload.pick != pick
-                || self
-                    .desk
-                    .threads
-                    .body(thread)
-                    .is_some_and(|body| body.conversation.initial.is_some()))
+            && preload.pick != pick
         {
             // The post took another pick than its box opened with: the
             // process is not its thread's, and closes.
@@ -317,7 +312,11 @@ impl Runtime {
                 continue;
             };
             let cap = self.desk.stored.settings.threads_cap;
-            let Some(seat) = self.desk.seats.preload_room(cap, line_waits) else {
+            let Some(seat) = self
+                .desk
+                .seats
+                .preload_room(cap, line_waits, |n| self.desk.threads.exempt(n))
+            else {
                 break;
             };
             self.desk_preload_start(seat, of, wanted);
@@ -1448,9 +1447,10 @@ mod tests {
                 turn: tag,
             },
         );
-        assert!(
-            runtime.desk.seats.of(second).is_some(),
-            "a stale open cannot take the hand-over away"
+        assert_eq!(
+            runtime.desk.seats.of(second),
+            Some(seat),
+            "the post keeps its seat and its turn"
         );
         assert!(orders(&received).is_empty());
         assert_eq!(live(&runtime).get("opening"), None);
