@@ -1698,7 +1698,22 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         // A spawn with no branch works in a plain folder itself
         // (with-hide/hide#2479).
         "spawn_repo_required" => {
-            "This is a Git project, or a folder no project of that machine holds: for a Git repository pass --repo <its path> and --branch <a branch>, and the agent works in its own worktree on that branch; a plain folder, not a Git repository, is added as a project first, and then an agent starts in it without --branch"
+            "For a Git project pass --repo <its path> and --branch <a branch>. For an existing plain folder pass --repo <its path> alone"
+        }
+        "spawn_folder_missing" => {
+            "There is no folder at that path on the target computer. Check --repo or choose an existing folder, then retry"
+        }
+        "spawn_outside_home" => {
+            "This path is outside that computer's home folder. Ask a person to add it once with Add a project. For SSH select that device in this window. For a paired computer open its Hide screen and add it there. Then repeat the same spawn with the same intent"
+        }
+        "spawn_home_confirmation" => {
+            "Adding the home folder requires a person's confirmation. Ask them to add it with Add a project or choose a folder inside it"
+        }
+        "spawn_desk_folder" => {
+            "Desk manages this folder. Choose a folder outside Desk, or omit --repo for a mission in its own bot folder"
+        }
+        "project_open_busy" | "project_open_rate_limited" => {
+            hide_node_link::panes::project_open_next_action(code)
         }
         "spawn_project_loading" => {
             "Hide is still reading that project's folder; run the same command again in a few seconds"
@@ -7805,6 +7820,17 @@ mod tests {
     /// with that list; one without a list keeps the static advice.
     #[test]
     fn a_device_refusal_names_what_the_caller_can_do() {
+        for (reason, action) in [
+            ("spawn_folder_missing", "no folder"),
+            ("spawn_outside_home", "same intent"),
+            ("spawn_home_confirmation", "confirmation"),
+            ("spawn_desk_folder", "outside Desk"),
+            ("project_open_busy", "Wait"),
+            ("project_open_rate_limited", "minute"),
+            ("update_needed", "update Hide"),
+        ] {
+            assert!(delivery_next_action(reason).contains(action), "{reason}");
+        }
         let reason = "machine_unknown\u{1f}mini, studio".to_owned();
         let (code, next) = refusal_answer(reason, delivery_next_action("machine_unknown"));
         assert_eq!(code, "machine_unknown");

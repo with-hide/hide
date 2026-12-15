@@ -46,7 +46,7 @@ hide inbox
 ## Agents
 
 ```
-hide agent spawn [--parent <here|id>] [--device <device id>] [--beside] [--profile <name>] --name <name> --intent <key> --kind <kind> --repo <path> --branch <branch> [--path <path>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>]
+hide agent spawn [--parent <here|id>] [--device <device id>] [--beside] [--profile <name>] --name <name> --intent <key> --kind <kind> [--repo <path>] [--branch <branch>] [--path <path>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>]
 hide ps [--all] [--here] [--json]
 hide agent list [--all]
 hide agent show <id|here|spawn id|intent>
@@ -61,6 +61,11 @@ hide agent end <id> [--actor <id>] [--keep-pane]
 - Without `--beside`, `hide agent spawn` opens the agent in a tab of its own. `hide agent spawn --beside …` starts it in a pane beside yours, in your own checkout only; it is the operator's to watch, so it takes no `--parent`.
 - Never start an agent with `hide pane open` or by typing its program into a pane: that agent has no parent, letters or watch.
 - From the machine that runs Hide, start the agent on a connected device by adding `--device <device id>` (the `device_id` `hide checkout show` shows, and `hide agent list` shows for agents there); `--repo` and `--path` are then that device's paths. An agent on a device cannot use `--device`: it is refused with `device_not_permitted`.
+- Give `--repo <path>` alone for an existing plain folder on the target computer, or omit it for your own plain folder.
+  Hide opens an unlisted folder inside home as a temporary project and removes it from the list when no one works there.
+  It never creates the folder.
+  For a folder outside home, ask a person to add it once in Add a project, then repeat the same intent.
+  For Git, pass both `--repo` and `--branch`.
 - See current panes and agents with `hide ps`: one tree of the live panes and the agents in them; `--here` keeps this project, `--all` adds ended registrations, `--json` gives the flat list.
 - `hide agent list` shows the live agents Hide knows, with their machine and their `runtime`: `running`, or `asleep` while Hide holds one asleep (a `request` or `block` letter wakes it); `--all` adds the `ended` ones; `hide ps` says the same; `hide agent show here` is your own registration: your id, parent, origin, machine and the watch on you.
 - `hide agent show <id>` adds `state`, what the agent is doing now as the sidebar reads it: `activity` (`working`, `stopped` or `unknown`; a state Hide cannot read now is `unknown`, never ready), `waiting` (null when it waits on nothing; otherwise its `cause`, such as `question`, `approval`, `blocked`, `input_unconfirmed` or `human_turn` (with `human`: its kind, place and time), and `on`, `operator` or the agent id that should answer) and `pending_inputs` (a brief or letter Hide typed that the agent has not recorded, with its `attempts` and `phase`).

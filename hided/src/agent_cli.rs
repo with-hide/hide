@@ -40,9 +40,10 @@ Choose where the agent works with --repo and --branch:
   In a Git project the agent works in its own worktree: --repo names the repository and --branch the branch
   it has out there (a new branch makes a new worktree, at --path when given). They are required there, but a
   mission node's worker may leave out --repo: it works in the repository its node names.
-  In a project that is a plain folder, not a Git repository, the agent works in the folder itself, on no branch:
-  leave out both to start it in your own folder, or give --repo alone to name a plain-folder project
-  (of the --device device too). A Git project asked without them is refused with spawn_repo_required.
+  In a plain folder leave out both for your own folder, or give --repo alone for an existing folder on the
+  target computer (including --device). Hide opens an unlisted folder inside home as a temporary project
+  while it is in use. It never creates a missing folder. A person must add a folder outside home first.
+  For a paired computer update Hide there if asked. A Git project without a branch is spawn_repo_required.
 
 Choose responsibility when spawning:
   With --parent here (or your own id): delegate work you will supervise.
@@ -685,6 +686,7 @@ mod tests {
                 .contains("give --repo and --branch too")
         );
         assert!(SPAWN_HELP.contains("spawn_repo_required"));
+        assert!(SPAWN_HELP.contains("temporary project"));
     }
 
     #[test]
