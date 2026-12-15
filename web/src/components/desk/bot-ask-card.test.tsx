@@ -92,7 +92,8 @@ it("draws what goes with Hide's own question apart, whole and as written, and of
   const words = "첫 줄\n\n  둘째 줄 <b>";
   const step: DeskBotAsk = { ...ask, session: null, screen: "s-1-a", question: `카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?\n글을 전부 읽지 못했어요.\n\n${words}`, choices: ["보내기", "직접 할게요"] };
   const host = await render(<DeskBotAskCard item={step} onAnswer={onAnswer} />);
-  expect(host.querySelector("[data-desk-ask-question]")?.textContent).toBe("카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?\n글을 전부 읽지 못했어요.");
+  expect(host.querySelector("[data-desk-ask-question]")?.textContent).toBe("카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?");
+  expect(host.querySelector("[data-ask-note]")?.textContent).toBe("글을 전부 읽지 못했어요.");
   expect(host.querySelector("[data-ask-words]")?.textContent).toBe(words);
   expect([...host.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["보내기", "직접 할게요"]);
   press(host, "[data-desk-ask-choice='0']");

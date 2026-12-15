@@ -73,7 +73,7 @@ impl Runtime {
         choices: &[String],
         session: Option<&str>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
-        self.desk_thread_ask_with(device, caller, question, choices, session, None)
+        self.desk_thread_ask_with(device, caller, question.trim(), choices, session, None)
     }
 
     /// Hide's question for using the screen (mission-156 takeover, T1):
@@ -146,7 +146,6 @@ impl Runtime {
         if self.desk.threads.retry_full_history(thread) {
             return Err("desk_ask_unsaved".into());
         }
-        let question = question.trim();
         let session = match session {
             Some(pane) => {
                 let work = self

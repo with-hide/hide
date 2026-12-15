@@ -101,22 +101,22 @@ export type MiniConfirmCardProps = {
 /** A step that is hard to undo, asked once: what and where, everything that goes with it, and the word of what is done. Neither answer is the default. */
 export function MiniConfirmCard({ question, yes, myself, disabled = false, onAnswer, onExpand, platform, onCard }: MiniConfirmCardProps) {
   const { t } = useInterfaceTranslation();
-  const { line, words } = askedParts(question);
+  const { line, note, words } = askedParts(question);
   return (
     <WindowCard platform={platform} className="w-full min-w-0" cardClass="min-w-0 flex-col gap-sm p-md" onCard={onCard}>
       <div className="flex min-w-0 items-start gap-sm" data-mini="confirm">
         <HideBotFace className="size-(--size-control) shrink-0 rounded-md" />
-        <p className="min-w-0 flex-1 text-body font-semibold break-keep whitespace-pre-wrap text-foreground" data-mini-title>{line}</p>
+        <p className="min-w-0 flex-1 text-body font-semibold break-keep text-foreground" data-mini-title>{line}</p>
         <Hint label={t("ask.mini.expand")}>
           <Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground" aria-label={t("ask.mini.expand")} onClick={onExpand} data-mini-expand>
             <Maximize2Icon aria-hidden="true" />
           </Button>
         </Hint>
       </div>
-      {words ? <AskedWords words={words} /> : null}
+      <AskedWords note={note} words={words} />
       <div className="flex items-center justify-end gap-xs">
-        <Button variant="ghost" size="sm" disabled={disabled} onClick={() => onAnswer(false)} data-mini-myself>{myself}</Button>
         <Button variant="secondary" size="sm" disabled={disabled} onClick={() => onAnswer(true)} data-mini-allow>{yes}</Button>
+        <Button variant="ghost" size="sm" disabled={disabled} onClick={() => onAnswer(false)} data-mini-myself>{myself}</Button>
       </div>
     </WindowCard>
   );

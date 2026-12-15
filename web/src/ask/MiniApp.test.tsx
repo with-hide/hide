@@ -195,7 +195,7 @@ it("asks about a step that is hard to undo with its whole text and its own word,
 it("says what could not be read, in the card itself", async () => {
   threadPage();
   await render({ ...asking, asked: "mini", threadId: null, line, confirm: { text: "", note: "글을 전부 읽지 못했어요.", yes: "보내기" } });
-  expect(text("[data-mini-title]")).toBe(`${line}\n글을 전부 읽지 못했어요.`);
+  expect([text("[data-mini-title]"), text("[data-ask-note]")]).toEqual([line, "글을 전부 읽지 못했어요."]);
   expect(document.querySelector("[data-ask-words]")).toBeNull();
   await press("[data-mini-myself]");
   expect(bridge.settle).toHaveBeenCalledWith("s-1", false);
