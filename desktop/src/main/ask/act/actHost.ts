@@ -1510,14 +1510,15 @@ export class ActHost {
           return said;
         };
         // A key's own receiver, the very element with the focus, first: it must still have it and be no password box.
+        let receiver: Set<string> | null = null;
         if (how.receiver) {
           if (!how.receiver.ref_id) throw new Guarded("moved");
-          if (!(await statesOf(how.receiver)).has("focused")) throw new Guarded("moved");
+          receiver = await statesOf(how.receiver);
+          if (!receiver.has("focused")) throw new Guarded("moved");
         }
-        if (how.receiver !== node) {
-          const said = await statesOf(node);
-          if (said.has("readonly") || said.has("disabled")) throw new Guarded("readonly");
-        }
+        // The box itself goes through every check too, when it is the receiver as when it holds it.
+        const said = how.receiver === node && receiver ? receiver : await statesOf(node);
+        if (said.has("readonly") || said.has("disabled")) throw new Guarded("readonly");
         if (how.asks) {
           const value = await asked(node, "value");
           if (typeof value !== "string" || normalizeFieldValue(value) !== "") throw new Guarded("unread");

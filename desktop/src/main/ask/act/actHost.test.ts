@@ -2042,6 +2042,16 @@ describe("ActHost after a write and around drafts", () => {
       }
     });
 
+    it("presses no key into the box that has the focus once it reads read-only or disabled right before", async () => {
+      for (const key of ["ctrl+v", "cmd+v"]) {
+        for (const state of ["readonly", "disabled"]) {
+          const harness = makeHarness({ fieldValue: "", liveStates: ["focused", state] });
+          expect(await harness.act({ ...conversation, action: { kind: "press", key } }), `${key} ${state}`).toMatchObject({ status: "refused", code: "element_not_found" });
+          expect(harness.world.pressCalls).toEqual([]);
+        }
+      }
+    });
+
     it("names no password box in any answer, a screen step's label included", async () => {
       const harness = makeHarness({ clickMode: "unsupported", change: (snapshot) => void Object.assign(composer(snapshot), { states: ["secure", "readonly"], name: "비밀 이름", description: "비밀 설명", available_actions: ["Click"] }) });
       await readNow(harness);
