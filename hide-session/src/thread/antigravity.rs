@@ -14,6 +14,7 @@ use super::build::{
     Origin, Outcome, Part, Thread, TurnCut,
 };
 use super::{Lines, Session};
+use crate::turns::wake::agy_task_start;
 
 pub(super) const LINES: Lines = Lines {
     header: None,
@@ -77,9 +78,9 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
             // the call and its kind once its turn pairs them: `run_command`,
             // `invoke_subagent` and `schedule` all go there.
             let mut outcome = outcome(record, content);
-            if let Some((task, description)) = background_start(content) {
-                let mut start = BackgroundStart::new(task);
-                start.description = Some(description.to_owned());
+            if let Some(task) = agy_task_start(record) {
+                let mut start = BackgroundStart::new(task.id);
+                start.description = Some(task.description.to_owned());
                 start.at_ms = thread.at_ms();
                 outcome.background = Some(start);
             }
@@ -107,22 +108,6 @@ fn response_end(record: &Value, id: Option<&str>, thread: &mut Thread) {
     };
     thread.at(None);
     thread.turn_cut(cut, id.unwrap_or("step"));
-}
-
-/// A call agy moved to the background: its result step names the task and
-/// what it runs (`Tool is running as a background task with task id: <id>`,
-/// `Task Description: <what>`).
-fn background_start(content: &str) -> Option<(&str, &str)> {
-    let field = |name: &str| {
-        content
-            .lines()
-            .find_map(|line| line.strip_prefix(name))
-            .map(str::trim)
-    };
-    Some((
-        field("Tool is running as a background task with task id: ")?,
-        field("Task Description: ")?,
-    ))
 }
 
 const TASK_OPEN: &str = "content=Task id \"";

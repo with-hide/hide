@@ -1,11 +1,15 @@
-//! Background work a Claude Code session started and that will wake the agent
-//! again when it ends (PRD agent-blocked-state B18, D-26).
+//! Background work a Claude Code or agy (Antigravity CLI) session started and
+//! that will wake the agent again when it ends (PRD agent-blocked-state B18,
+//! D-26).
 //!
-//! Only a record the agent's own process wrote proves a device: the start
-//! text its tool returned, the `task-notification` that ends it, a `TaskStop`
-//! call whose result says it stopped the task, and the `SessionStart` hook
-//! record that marks a new process (a device never outlives the process that
-//! started it). Anything the records do not show is not a device.
+//! Only a record the agent's own process wrote proves a device: in Claude
+//! Code, the start text its tool returned, the `task-notification` that ends
+//! it, a `TaskStop` call whose result says it stopped the task, and the
+//! `SessionStart` hook record that marks a new process (a device never
+//! outlives the process that started it); in agy, the step it leaves running
+//! for a call it moved to the background, the message the task sends when it
+//! ends, and the notice that a restart stopped every task ([`antigravity`]).
+//! Anything the records do not show is not a device.
 //!
 //! A record too large to keep is read by structure, never by its words: which
 //! record kind it is, which tool a call names and which call a result answers
@@ -369,6 +373,151 @@ fn assistant(item: &Value, marks: &mut Vec<WakeMark>) {
     }
 }
 
+/// The line of the step agy leaves running for a call it moved to the
+/// background, and the line after it that says what the task runs.
+const AGY_STARTED: &str = "Tool is running as a background task with task id: ";
+const AGY_DESCRIPTION: &str = "Task Description: ";
+/// How the description of a `schedule` call's one-shot timer opens
+/// (`Timer: 6m, Prompt: <what it will say>`).
+const AGY_TIMER: &str = "Timer: ";
+/// How a message to the conversation opens: `[Message] timestamp=<when>
+/// sender=<task, subagent or system> priority=<…> content=<text>`.
+const AGY_MESSAGE: &str = "[Message] ";
+const AGY_SENDER: &str = " sender=";
+const AGY_CONTENT: &str = " content=";
+/// agy's own messages, which no task sends.
+const AGY_SYSTEM: &str = "system";
+/// agy's notice, on the first prompt after it restarted, that the restart
+/// ended every task the process before it ran.
+const AGY_ALL_STOPPED: &str = "[Notice] All your subagents and background tasks have been stopped";
+/// The one message a task sends that does not end it: a command still
+/// running past the time its call set.
+const AGY_STILL_RUNNING: &str = "Background command is still running after ";
+
+/// A call agy moved to the background, as the result step it leaves
+/// `RUNNING` names it: the task's id and what it runs. The one reading of an
+/// agy start, which the wait and the conversation's start mark both take; a
+/// finished step that only quotes the words (a command that printed a
+/// transcript) starts nothing.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct AgyStart<'a> {
+    pub id: &'a str,
+    pub description: &'a str,
+}
+
+pub(crate) fn agy_task_start(step: &Value) -> Option<AgyStart<'_>> {
+    if step.get("type").and_then(Value::as_str) != Some("GENERIC")
+        || step.get("status").and_then(Value::as_str) != Some("RUNNING")
+    {
+        return None;
+    }
+    let content = step.get("content").and_then(Value::as_str)?;
+    let field = |name: &str| {
+        content
+            .lines()
+            .find_map(|line| line.strip_prefix(name))
+            .map(str::trim)
+    };
+    Some(AgyStart {
+        id: field(AGY_STARTED)?,
+        description: field(AGY_DESCRIPTION)?,
+    })
+}
+
+/// The wake marks one agy step carries; empty for most steps.
+///
+/// agy writes no record when a process starts. The conversation's first step
+/// is written by the process that began it, and a later process says it
+/// began only on its first prompt, in a notice that the restart stopped every
+/// task: until that prompt, the tasks of the process before still read as
+/// running. A task ends with the message it sends the conversation (a
+/// command's result, a canceled task's, a timer's prompt). A timer with a
+/// condition ends early and silently when a message it waits for comes
+/// first, so a timer counts only until it is due.
+pub(crate) fn antigravity(step: &Value) -> Result<Option<TurnMark>, SkipReason> {
+    let mut marks = Vec::new();
+    if crate::antigravity::step_index(step) == Some(0) {
+        push(&mut marks, Some(WakeMark::Boot));
+    }
+    // A timer that cannot be timed is not proven alive.
+    if let Some(start) = agy_task_start(step)
+        && let Some(expires_at_unix_ms) = agy_expiry(step, start.description)
+    {
+        push(
+            &mut marks,
+            id_of(start.id).map(|id| WakeMark::Started {
+                id,
+                expires_at_unix_ms,
+                subagent: false,
+            }),
+        );
+    }
+    if step.get("type").and_then(Value::as_str) == Some("SYSTEM_MESSAGE")
+        && step.get("source").and_then(Value::as_str) == Some("SYSTEM")
+        && let Some((sender, content)) = step
+            .get("content")
+            .and_then(Value::as_str)
+            .and_then(agy_message)
+    {
+        match sender {
+            AGY_SYSTEM if content.starts_with(AGY_ALL_STOPPED) => {
+                push(&mut marks, Some(WakeMark::Boot));
+            }
+            AGY_SYSTEM => {}
+            _ if content.starts_with(AGY_STILL_RUNNING) => {}
+            // A subagent's message names a conversation no device carries.
+            task => push(&mut marks, id_of(task).map(|id| WakeMark::Ended { id })),
+        }
+    }
+    Ok((!marks.is_empty()).then_some(TurnMark::Wake(marks)))
+}
+
+/// When the task a start step names is due on its own: `Some(None)` for a
+/// task that is not, the timer's due time for a timer, and `None` for a timer
+/// whose time cannot be read.
+fn agy_expiry(step: &Value, description: &str) -> Option<Option<u64>> {
+    let Some(timer) = description.strip_prefix(AGY_TIMER) else {
+        return Some(None);
+    };
+    let ms = agy_duration_ms(timer.split(',').next().unwrap_or_default())?;
+    let at = crate::timestamp_ms(step.get("created_at")).ok()?;
+    Some(Some(at.saturating_add(ms)))
+}
+
+/// The sender and the text of the message a system step carries, from the
+/// line that opens with `[Message]`.
+fn agy_message(content: &str) -> Option<(&str, &str)> {
+    let (at, _) = content
+        .match_indices(AGY_MESSAGE)
+        .find(|(at, _)| *at == 0 || content[..*at].ends_with('\n'))?;
+    let message = &content[at + AGY_MESSAGE.len()..];
+    let sender = after(message.lines().next()?, AGY_SENDER)?;
+    let sender = &sender[..sender.find(' ').unwrap_or(sender.len())];
+    Some((sender, after(message, AGY_CONTENT)?))
+}
+
+/// `6m`, `10s`, `1h30m`: a timer's whole duration, or none.
+fn agy_duration_ms(text: &str) -> Option<u64> {
+    let mut rest = text.trim();
+    let mut total = 0u64;
+    while !rest.is_empty() {
+        let digits = rest.find(|c: char| !c.is_ascii_digit())?;
+        let value: u64 = rest[..digits].parse().ok()?;
+        rest = &rest[digits..];
+        let unit = rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len());
+        let scale = match &rest[..unit] {
+            "ms" => 1,
+            "s" => 1_000,
+            "m" => 60_000,
+            "h" => 3_600_000,
+            _ => return None,
+        };
+        rest = &rest[unit..];
+        total = total.checked_add(value.checked_mul(scale)?)?;
+    }
+    (total > 0).then_some(total)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -570,6 +719,109 @@ mod tests {
                 call: "toolu_1".into(),
                 outcome: StopOutcome::Failed
             }]
+        );
+    }
+
+    const AGY_TASK: &str = "2612d036-7219-453e-9e0b-bc2b7f4c97a8/task-308";
+
+    fn agy_marks(step: &Value) -> Vec<WakeMark> {
+        match antigravity(step).unwrap() {
+            Some(TurnMark::Wake(marks)) => marks,
+            None => Vec::new(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// agy 1.5.30's result step for a call it moved to the background, as
+    /// written on 2026-12-15.
+    fn agy_started(status: &str, description: &str) -> Value {
+        json!({"step_index": 308, "source": "MODEL", "type": "GENERIC", "status": status,
+            "created_at": "2026-12-15T00:51:38Z",
+            "content": format!("Created At: 2026-12-15T09:51:38+09:00\nTool is running as a background task with task id: {AGY_TASK}\nTask Description: {description}\nTask logs are available at: file:///x/task-308.log\n")})
+    }
+
+    fn agy_sent(sender: &str, content: &str) -> Value {
+        json!({"step_index": 311, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "status": "DONE",
+            "created_at": "2026-12-15T00:57:45Z",
+            "content": format!("The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-15T00:57:44Z sender={sender} priority=MESSAGE_PRIORITY_HIGH content={content}\n</SYSTEM_MESSAGE>")})
+    }
+
+    #[test]
+    fn an_agy_command_runs_from_its_running_step_until_its_message() {
+        assert_eq!(
+            agy_marks(&agy_started("RUNNING", "bash scripts/verify-web.sh site test")),
+            [started(AGY_TASK)]
+        );
+        // A finished step that quotes the words (a command that printed a
+        // transcript) starts nothing.
+        assert!(agy_marks(&agy_started("DONE", "bash x")).is_empty());
+        for content in [
+            format!("Task id \"{AGY_TASK}\" finished with result:\nDuration: 47s\nCommand exited with code 2."),
+            format!("Task id \"{AGY_TASK}\" was canceled with result:\nTool execution was canceled"),
+        ] {
+            assert_eq!(
+                agy_marks(&agy_sent(AGY_TASK, &content)),
+                [WakeMark::Ended { id: AGY_TASK.into() }]
+            );
+        }
+        // A command past its call's time goes on running.
+        assert!(
+            agy_marks(&agy_sent(
+                AGY_TASK,
+                "Background command is still running after 600s: rsync -a ./web/dist/ mini:x/"
+            ))
+            .is_empty()
+        );
+        // The same words injected by a hook are no message of a task.
+        let mut injected = agy_sent(AGY_TASK, "Task id \"x\" finished with result:");
+        injected["source"] = json!("SYSTEM_SDK");
+        assert!(agy_marks(&injected).is_empty());
+    }
+
+    #[test]
+    fn an_agy_timer_runs_until_its_prompt_or_its_due_time() {
+        let at = crate::parse_rfc3339_unix_ms("2026-12-15T00:51:38Z").unwrap();
+        assert_eq!(
+            agy_marks(&agy_started("RUNNING", "Timer: 6m, Prompt: Check if origin/m157 moved")),
+            [WakeMark::Started {
+                id: AGY_TASK.into(),
+                expires_at_unix_ms: Some(at + 6 * 60_000),
+                subagent: false,
+            }]
+        );
+        assert_eq!(agy_duration_ms("10s"), Some(10_000));
+        assert_eq!(agy_duration_ms("1h30m"), Some(90 * 60_000));
+        // A timer whose time cannot be read is not proven alive.
+        assert!(agy_marks(&agy_started("RUNNING", "Timer: soon, Prompt: x")).is_empty());
+        // A timer ends with its own prompt, sent as its message.
+        assert_eq!(
+            agy_marks(&agy_sent(AGY_TASK, "Check if origin/m157 moved")),
+            [WakeMark::Ended { id: AGY_TASK.into() }]
+        );
+    }
+
+    #[test]
+    fn an_agy_process_begins_at_the_conversation_and_at_its_restart_notice() {
+        let first = json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+            "status": "DONE", "content": "<USER_REQUEST>\nhi\n</USER_REQUEST>"});
+        assert_eq!(agy_marks(&first), [WakeMark::Boot]);
+        let mut later = first.clone();
+        later["step_index"] = json!(73);
+        assert!(agy_marks(&later).is_empty());
+        assert_eq!(
+            agy_marks(&agy_sent(
+                "system",
+                "[Notice] All your subagents and background tasks have been stopped due to server restart. If you want a subagent to continue working, it needs to be revived by sending it a new message."
+            )),
+            [WakeMark::Boot]
+        );
+        // agy's other notices begin nothing and end nothing.
+        assert!(
+            agy_marks(&agy_sent(
+                "system",
+                "Subagent 7956974a-cd2e-41c0-bd3b-4c12822badd5 has gone idle."
+            ))
+            .is_empty()
         );
     }
 
