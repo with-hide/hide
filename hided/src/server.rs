@@ -1998,6 +1998,10 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
             code.to_owned(),
             hide_core::project_open::next_action(reason).to_owned(),
         ),
+        (code @ "spawn_project_loading", Some("started")) => (
+            code.to_owned(),
+            "The agent has already started. Wait for the paired computer to report its folder, then repeat the command with the same intent.".to_owned(),
+        ),
         (code @ ("spawn_outside_home" | "spawn_home_confirmation"), Some(target)) => {
             let why = if code == "spawn_outside_home" {
                 "This path is outside that computer's home folder"
@@ -7853,6 +7857,16 @@ mod tests {
             assert_eq!(code, "spawn_folder_unreadable");
             assert!(next.contains(action), "{next}");
         }
+        let (code, next) = refusal_answer(
+            "spawn_project_loading\u{1f}started".into(),
+            delivery_next_action("spawn_project_loading"),
+        );
+        assert_eq!(code, "spawn_project_loading");
+        assert!(
+            next.contains("already started") && next.contains("same intent"),
+            "{next}"
+        );
+        assert!(!delivery_next_action("spawn_project_loading").contains("already started"));
         for (host, action) in [("paired", "Hide screen"), ("ssh", "select that SSH device")] {
             let reason = format!("spawn_outside_home\u{1f}{host}");
             let (code, next) = refusal_answer(reason, delivery_next_action("spawn_outside_home"));

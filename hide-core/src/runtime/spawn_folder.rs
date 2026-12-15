@@ -216,20 +216,34 @@ impl Runtime {
                 .map_err(|_| "invalid_response".to_owned())
         };
         if kind.is_some() || command["open"] != true {
-            return Ok(ProjectReply(Box::new(move || answer(None))));
+            return Ok(ProjectReply(Box::new(move |_| answer(None))));
         }
         let started = command["started"].as_str().map(str::to_owned);
         let node = core.own_node();
-        let slot = if let Some(pane) = &started {
-            core.guest_started(key, pane, &path)?;
-            core.project_opens.recheck.claim(Instant::now())?
-        } else {
-            core.project_opens.guest.claim(Instant::now())?
-        };
         let runtime = runtime.clone();
         let key = key.to_owned();
-        Ok(ProjectReply(Box::new(move || {
-            let _slot = slot;
+        Ok(ProjectReply(Box::new(move |within| {
+            let _slot = {
+                let mut core = runtime.lock().map_err(|_| "delivery_unavailable")?;
+                if let Some(pane) = &started {
+                    // The guest can bind a child before the node reports its
+                    // folder. Wait off the owner, before taking a read slot.
+                    let changed = core.project_opens.guest_changed.clone();
+                    (core, _) = changed
+                        .wait_timeout_while(core, within, |core| {
+                            core.guest_started(&key, pane, &path).is_err()
+                        })
+                        .map_err(|_| "delivery_unavailable")?;
+                }
+                crate::access::project_admit(core.peer_keyed(&key)?)?;
+                core.check_spawn_root(&device, &path)?;
+                if let Some(pane) = &started {
+                    core.guest_started(&key, pane, &path)?;
+                    core.project_opens.recheck.claim(Instant::now())?
+                } else {
+                    core.project_opens.guest.claim(Instant::now())?
+                }
+            };
             let root = judge(
                 node.as_ref(),
                 &path,

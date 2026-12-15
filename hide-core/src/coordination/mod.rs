@@ -66,6 +66,7 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
         Some((
             code @ ("machine_unknown"
             | "spawn_repo_required"
+            | "spawn_project_loading"
             | FOLDER_GONE
             | "spawn_outside_home"
             | "spawn_home_confirmation"

@@ -1917,6 +1917,22 @@ fn a_paired_start_can_report_its_pane_before_the_node_reports_its_folder() {
     };
     tell(None);
     let report = json!({"path": PATH, "open": true, "started": "w2:p1"});
+    assert_eq!(
+        Runtime::core_project(&host, &key, &report)
+            .unwrap()
+            .run_within(std::time::Duration::ZERO),
+        Err("spawn_project_loading".into())
+    );
+    assert!(
+        !host
+            .lock()
+            .unwrap()
+            .snapshot
+            .ui_state
+            .workspace_registrations
+            .iter()
+            .any(|row| row.path == PATH)
+    );
     let pending = Runtime::core_project(&host, &key, &report).unwrap();
     std::thread::scope(|scope| {
         let reply = scope.spawn(move || pending.run());
@@ -1967,8 +1983,9 @@ fn a_paired_folder_is_kept_only_by_the_host_and_only_after_a_start() {
     *silent.lock().unwrap() = None;
     let report = json!({"path":PATH, "open":true, "started":"w2:p1"});
     assert_eq!(
-        Runtime::core_project(&host, &CALLER_KEY.repeat(32), &report).err(),
-        Some("spawn_project_loading".into())
+        Runtime::core_project(&host, &CALLER_KEY.repeat(32), &report)
+            .and_then(|reply| reply.run_within(std::time::Duration::ZERO)),
+        Err("spawn_project_loading".into())
     );
     host.lock().unwrap().snapshot.navigator.guest_panes = serde_json::from_value(json!([{
         "device_id": "laptop", "key": CALLER_KEY.repeat(32),
@@ -1981,8 +1998,9 @@ fn a_paired_folder_is_kept_only_by_the_host_and_only_after_a_start() {
     let key = CALLER_KEY.repeat(32);
     host.lock().unwrap().snapshot.navigator.guest_panes[0].key = HOST_KEY.repeat(32);
     assert_eq!(
-        Runtime::core_project(&host, &key, &report).err(),
-        Some("spawn_project_loading".into())
+        Runtime::core_project(&host, &key, &report)
+            .and_then(|reply| reply.run_within(std::time::Duration::ZERO)),
+        Err("spawn_project_loading".into())
     );
     host.lock().unwrap().snapshot.navigator.guest_panes[0].key = key.clone();
     let pending = Runtime::core_project(&host, &key, &report).unwrap();
@@ -2017,8 +2035,15 @@ fn a_paired_folder_is_kept_only_by_the_host_and_only_after_a_start() {
     let bound = spawner.ledger().spawns[0].clone();
     assert!(!bound.completed);
     assert!(!registered(&host));
-    *silent.lock().unwrap() = None;
+    *silent.lock().unwrap() = Some("spawn_project_loading");
     spawner.device.lock().unwrap().late_session = false;
+    let refused = start().unwrap_err();
+    assert_eq!(
+        crate::coordination::split_refusal(&refused),
+        ("spawn_project_loading", Some("started"))
+    );
+    assert!(!registered(&host));
+    *silent.lock().unwrap() = None;
     let child = start().unwrap();
     assert_eq!(child["id"], bound.child.unwrap());
     assert_eq!(child["id"], start().unwrap()["id"]);

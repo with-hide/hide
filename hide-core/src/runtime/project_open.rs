@@ -37,6 +37,7 @@ pub(super) struct ProjectOpens {
     // A guest's proof can arrive after other opens. Bound rechecks too,
     // without charging a successful start twice against its six opens.
     pub(super) recheck: hide_node_link::panes::ProjectOpenLimit,
+    pub(super) guest_changed: std::sync::Arc<std::sync::Condvar>,
 }
 
 /// The longest request id an add may carry.

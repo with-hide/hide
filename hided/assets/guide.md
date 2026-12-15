@@ -66,6 +66,7 @@ hide agent end <id> [--actor <id>] [--keep-pane]
   It never creates the folder.
   For home itself or a folder outside home, ask a person to add it once in Add a project, then repeat the same intent.
   For SSH, select that device here. For a paired computer, use its own Hide screen.
+  If the agent has started but the paired computer is still waiting for its folder, repeat the command with the same intent.
   For Git, pass both `--repo` and `--branch`.
 - See current panes and agents with `hide ps`: one tree of the live panes and the agents in them; `--here` keeps this project, `--all` adds ended registrations, `--json` gives the flat list.
 - `hide agent list` shows the live agents Hide knows, with their machine and their `runtime`: `running`, or `asleep` while Hide holds one asleep (a `request` or `block` letter wakes it); `--all` adds the `ended` ones; `hide ps` says the same; `hide agent show here` is your own registration: your id, parent, origin, machine and the watch on you.

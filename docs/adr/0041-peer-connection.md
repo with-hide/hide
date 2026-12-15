@@ -226,7 +226,9 @@ A path alone returns its project kind (`folder`, `git`, `unread`, `unreadable` o
 For a supervised folder start, `open: true` also asks the host to check an unlisted path and return its canonical `root`, without registering it.
 The caller asks off the lock within 8 seconds before reserving the start, including for queued work.
 After binding the child it sends the root as the path and the pane as `started`.
+If the node has yet to report that pane's folder, the host waits up to six seconds without holding the core lock or occupying a folder check.
 The host checks the grant, the folder and that guest's pane before adding a temporary project.
+If the pane's folder is still missing, the host answers `spawn_project_loading` and the caller can repeat the same intent for the child already started.
 A missing capability or an old response with neither a project nor a root is `update_needed`.
 An unavailable connection, timeout or full queue is `device_unavailable`.
 That report still judges this core's own starts there, so an agent it has off is read there again by a pass before such a start is refused `agent_hook_off` (`Runtime::start_hook`).

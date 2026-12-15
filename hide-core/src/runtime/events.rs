@@ -2926,6 +2926,7 @@ impl Runtime {
                 let changed = self.snapshot.navigator.guest_panes != payload.guests;
                 if changed {
                     self.snapshot.navigator.guest_panes = payload.guests;
+                    self.project_opens.guest_changed.notify_all();
                 }
                 ((changed || first) && self.settle_temporary_projects()) || changed
             }

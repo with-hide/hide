@@ -386,11 +386,17 @@ pub(crate) struct ProjectAsk {
 
 /// The owner checks standing, then the daemon runs this off the owner
 /// thread, like a forwarded delivery.
-pub struct ProjectReply(pub(crate) Box<dyn FnOnce() -> Result<Value, String> + Send>);
+pub struct ProjectReply(pub(crate) Box<dyn FnOnce(Duration) -> Result<Value, String> + Send>);
 
 impl ProjectReply {
     pub fn run(self) -> Result<Value, String> {
-        (self.0)()
+        // Leave time for the folder read and reply within the guest's
+        // eight-second TARGET_CHECK_TIMEOUT.
+        self.run_within(Duration::from_secs(6))
+    }
+
+    pub(crate) fn run_within(self, within: Duration) -> Result<Value, String> {
+        (self.0)(within)
     }
 }
 
@@ -418,6 +424,9 @@ impl ProjectAsk {
                         "peer": self.key.get(..16).unwrap_or(&self.key), "cause": code,
                     }));
                     "machine_unavailable".to_owned()
+                }
+                "spawn_project_loading" if started.is_some() => {
+                    crate::coordination::refusal(&code, "started")
                 }
                 _ => crate::coordination::folder_refusal(code, "paired"),
             })?;
