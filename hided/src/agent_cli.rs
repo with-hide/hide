@@ -40,9 +40,11 @@ Choose where the agent works with --repo and --branch:
   In a Git project the agent works in its own worktree: --repo names the repository and --branch the branch
   it has out there (a new branch makes a new worktree, at --path when given). They are required there, but a
   mission node's worker may leave out --repo: it works in the repository its node names.
-  In a project that is a plain folder, not a Git repository, the agent works in the folder itself, on no branch:
-  leave out both to start it in your own folder, or give --repo alone to name a plain-folder project
-  (of the --device device too). A Git project asked without them is refused with spawn_repo_required.
+  In a plain folder leave out both for your own folder, or give --repo alone for an existing folder on the
+  target computer (including --device). Hide opens an unlisted folder inside home as a temporary project
+  while it is in use. It never creates a missing folder. A person must add a folder outside home first.
+  In Add a project select this computer or the target SSH device. For a paired computer add it there.
+  For a paired computer update Hide there if asked. A Git project without a branch is spawn_repo_required.
 
 Choose responsibility when spawning:
   With --parent here (or your own id): delegate work you will supervise.
@@ -430,19 +432,41 @@ fn with_wire_paths(mut command: Delivery) -> Result<Delivery, String> {
                 machine: None,
                 repo,
                 path,
+                branch,
                 ..
             },
     } = &mut command
     {
         for (flag, slot) in [("--repo", repo), ("--path", path)] {
             if let Some(given) = slot.as_mut() {
-                let spelled = crate::cli::absolute_caller_path(given)
-                    .map_err(|_| format!("{flag} {given} names no folder this machine can read"))?;
+                let spelled = if branch.is_none() && flag == "--repo" {
+                    folder_to_open(given)
+                } else {
+                    crate::cli::absolute_caller_path(given)
+                }
+                .map_err(|_| format!("{flag} {given} names no folder this machine can read"))?;
                 *given = spelled;
             }
         }
     }
     Ok(command)
+}
+
+fn folder_to_open(given: &str) -> Result<String, String> {
+    use hide_platform::fs::identity::below;
+    let (written, real) = crate::cli::caller_paths(given)?;
+    // Leave a link out of home for the same node judgment as on a device.
+    // Keep the canonical spelling for matching a checkout and its intent.
+    let path = if written != real
+        && let Ok(home) = hide_platform::host::home_dir()
+        && below(&written, &home).is_some()
+        && below(&real, &home).is_none()
+    {
+        written
+    } else {
+        real
+    };
+    hide_platform::path::to_wire(&path).map_err(|_| "path_unavailable".to_owned())
 }
 
 pub(crate) fn print_answer(result: Result<serde_json::Value, String>) -> Result<(), String> {
@@ -685,6 +709,7 @@ mod tests {
                 .contains("give --repo and --branch too")
         );
         assert!(SPAWN_HELP.contains("spawn_repo_required"));
+        assert!(SPAWN_HELP.contains("temporary project"));
     }
 
     #[test]

@@ -29,8 +29,8 @@ use std::time::{Duration, Instant};
 use base64::Engine as _;
 use hide_agent_hooks::hook_request::install;
 use hide_node_link::panes::{
-    MAX_CHUNK, MAX_STREAMS, NodeEvent, PROJECT_OPEN_ACCEPT, PROJECT_OPEN_ANSWER,
-    PROJECT_OPENS_PER_MINUTE, PaneIdentity, PanesStarted, ProofAnswer, StreamCaller,
+    MAX_CHUNK, MAX_STREAMS, NodeEvent, PROJECT_OPEN_ACCEPT, PROJECT_OPEN_ANSWER, PaneIdentity,
+    PanesStarted, ProjectOpenLimit, ProofAnswer, StreamCaller,
 };
 use hide_platform::fs::private;
 use hide_platform::ipc::{ListenerCloser, LocalListener, LocalStream, ShutdownHandle};
@@ -147,24 +147,7 @@ pub struct Panes {
     /// The installation this node is ([`crate::kit::Installation`]), which
     /// its answers name.
     install: crate::kit::Installation,
-    opens: Mutex<Opens>,
-}
-
-/// The plain shells' `hide <path>` on this link: one in flight, and when
-/// the last [`PROJECT_OPENS_PER_MINUTE`] started.
-#[derive(Default)]
-struct Opens {
-    in_flight: bool,
-    started: std::collections::VecDeque<Instant>,
-}
-
-/// An open in flight, until it is dropped.
-struct OpenSlot<'a>(&'a Mutex<Opens>);
-
-impl Drop for OpenSlot<'_> {
-    fn drop(&mut self) {
-        lock(self.0).in_flight = false;
-    }
+    opens: ProjectOpenLimit,
 }
 
 /// A `hide <path>` from a plain shell, as its `hide` sends it.
@@ -199,7 +182,7 @@ impl Panes {
             next: AtomicU64::new(1),
             checkout_callers: false,
             install: crate::kit::Installation::default(),
-            opens: Mutex::new(Opens::default()),
+            opens: ProjectOpenLimit::default(),
         }
     }
 
@@ -763,7 +746,7 @@ impl Panes {
         if self.started.get().is_none() || self.stopped.load(Ordering::Acquire) {
             return Err("bridge_unavailable".to_owned());
         }
-        let _slot = self.claim_open()?;
+        let _slot = self.opens.claim(Instant::now())?;
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         // Room for the acceptance and the outcome.
         let (waiting, answers) = mpsc::sync_channel(2);
@@ -786,29 +769,6 @@ impl Panes {
             ProofAnswer::Refused { reason, .. } => Err(reason),
             _ => Err("invalid_response".to_owned()),
         }
-    }
-
-    /// Takes the one open this link runs at a time, within the minute's
-    /// bound.
-    fn claim_open(&self) -> Result<OpenSlot<'_>, String> {
-        let mut opens = lock(&self.opens);
-        if opens.in_flight {
-            return Err("project_open_busy".to_owned());
-        }
-        let now = Instant::now();
-        while opens
-            .started
-            .front()
-            .is_some_and(|started| now.duration_since(*started) >= Duration::from_secs(60))
-        {
-            opens.started.pop_front();
-        }
-        if opens.started.len() >= PROJECT_OPENS_PER_MINUTE {
-            return Err("project_open_rate_limited".to_owned());
-        }
-        opens.started.push_back(now);
-        opens.in_flight = true;
-        Ok(OpenSlot(&self.opens))
     }
 
     fn serve_stream(&self, stream: LocalStream, token: Option<&str>, output: &Mutex<impl Write>) {
@@ -1332,27 +1292,6 @@ mod tests {
                 "nothing went up"
             );
         });
-    }
-
-    /// One open runs at a time, and six start in a minute at most.
-    #[test]
-    fn opens_run_one_at_a_time_and_six_a_minute() {
-        let panes = Panes::new();
-        let running = panes.claim_open().unwrap();
-        assert_eq!(panes.claim_open().err().unwrap(), "project_open_busy");
-        drop(running);
-        for _ in 1..PROJECT_OPENS_PER_MINUTE {
-            drop(panes.claim_open().unwrap());
-        }
-        assert_eq!(
-            panes.claim_open().err().unwrap(),
-            "project_open_rate_limited"
-        );
-        // A minute later the oldest has left the window.
-        if let Some(started) = lock(&panes.opens).started.front_mut() {
-            *started -= Duration::from_secs(61);
-        }
-        drop(panes.claim_open().unwrap());
     }
 
     /// A process of another account is refused by the kernel's own answer

@@ -1031,7 +1031,8 @@ impl CoreHandle {
         command: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         let asked = key.to_owned();
-        self.on_owner(move |core| core.core_project(&asked, &command))?
+        self.on_owner(move |core| core.core_project(&asked, &command))??
+            .run()
     }
 
     /// Read the operator's agent definition folder here, off the owner

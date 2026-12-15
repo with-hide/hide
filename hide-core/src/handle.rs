@@ -1660,11 +1660,11 @@ impl Core {
         &self,
         key: &str,
         command: &serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<crate::core_calls::ProjectReply, String> {
         if !check_owner_thread(self, "agent.core_project") {
             return Err("delivery_unavailable".into());
         }
-        lock_recover(&self.runtime).core_project(key, command)
+        crate::runtime::Runtime::core_project(&self.runtime, key, command)
     }
 
     /// `hide agent profile` for a caller on `device`: the change planned

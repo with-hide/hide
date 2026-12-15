@@ -7037,6 +7037,12 @@
                 "spawn_repo_required",
                 "spawn_project_loading",
                 "spawn_folder_unreadable",
+                "spawn_folder_missing",
+                "spawn_outside_home",
+                "spawn_home_confirmation",
+                "spawn_desk_folder",
+                "project_open_busy",
+                "project_open_rate_limited",
                 "update_needed",
                 "agent_not_installed",
                 "agent_hook_off",
@@ -14092,7 +14098,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:d84933873082df6bd15e7a6e0c276a02efc39636d08ea690a4f7f7afb30c1cf1",
+    "digest": "sha256:687fb4f2608545368ec98f9f7dc215e44e600d6e4a04412fc9322a59e975ca65",
     "envelopes": {
         "access": {
             "answer": "value",

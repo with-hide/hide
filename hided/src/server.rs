@@ -1716,7 +1716,22 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         // A spawn with no branch works in a plain folder itself
         // (with-hide/hide#2479).
         "spawn_repo_required" => {
-            "This is a Git project, or a folder no project of that machine holds: for a Git repository pass --repo <its path> and --branch <a branch>, and the agent works in its own worktree on that branch; a plain folder, not a Git repository, is added as a project first, and then an agent starts in it without --branch"
+            "For a Git project pass --repo <its path> and --branch <a branch>. For an existing plain folder pass --repo <its path> alone"
+        }
+        "spawn_folder_missing" => {
+            "There is no folder at that path on the target computer. Check --repo or choose an existing folder, then retry"
+        }
+        "spawn_outside_home" => {
+            "This path is outside the home folder. Ask a person to open Add a project, select this computer and add the folder once, then retry with the same intent"
+        }
+        "spawn_home_confirmation" => {
+            "Adding the home folder requires a person's confirmation. Ask them to open Add a project, select this computer and add home, then retry with the same intent"
+        }
+        "spawn_desk_folder" => {
+            "Desk manages this folder. Choose a folder outside Desk, or omit --repo for a mission in its own bot folder"
+        }
+        "project_open_busy" | "project_open_rate_limited" => {
+            hide_node_link::panes::project_open_next_action(code)
         }
         "spawn_project_loading" => {
             "Hide is still reading that project's folder; run the same command again in a few seconds"
@@ -1994,6 +2009,33 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
         return (reason, next_action.to_owned());
     }
     match hide_core::coordination::split_refusal(&reason) {
+        (
+            code @ "spawn_folder_unreadable",
+            Some(reason @ ("outside_root" | "project_holds_home" | "invalid_path")),
+        ) => (
+            code.to_owned(),
+            hide_core::project_open::next_action(reason).to_owned(),
+        ),
+        (code @ "spawn_project_loading", Some("started")) => (
+            code.to_owned(),
+            "The agent has already started. Wait for the paired computer to report its folder, then repeat the command with the same intent.".to_owned(),
+        ),
+        (code @ ("spawn_outside_home" | "spawn_home_confirmation"), Some(target)) => {
+            let why = if code == "spawn_outside_home" {
+                "This path is outside that computer's home folder"
+            } else {
+                "Adding that computer's home folder needs confirmation"
+            };
+            let how = if target == "paired" {
+                "open the paired computer's Hide screen and use Add a project there"
+            } else {
+                "open Add a project on the computer connected to the SSH device, select that SSH device and add the folder"
+            };
+            (
+                code.to_owned(),
+                format!("{why}. Ask a person to {how} once, then retry with the same intent"),
+            )
+        }
         (code @ "shell_starting", detail) => {
             let (seconds, screen) =
                 hide_core::coordination::shell_starting_detail(detail.unwrap_or_default());
@@ -7825,6 +7867,54 @@ mod tests {
     /// with that list; one without a list keeps the static advice.
     #[test]
     fn a_device_refusal_names_what_the_caller_can_do() {
+        for (why, action) in [
+            ("outside_root", "links"),
+            ("project_holds_home", "Git"),
+            ("invalid_path", "permissions"),
+        ] {
+            let (code, next) =
+                refusal_answer(format!("spawn_folder_unreadable\u{1f}{why}"), "unreadable");
+            assert_eq!(code, "spawn_folder_unreadable");
+            assert!(next.contains(action), "{next}");
+        }
+        let (code, next) = refusal_answer(
+            "spawn_project_loading\u{1f}started".into(),
+            delivery_next_action("spawn_project_loading"),
+        );
+        assert_eq!(code, "spawn_project_loading");
+        assert!(
+            next.contains("already started") && next.contains("same intent"),
+            "{next}"
+        );
+        assert!(!delivery_next_action("spawn_project_loading").contains("already started"));
+        for code in ["spawn_outside_home", "spawn_home_confirmation"] {
+            let next = delivery_next_action(code);
+            assert!(
+                next.contains("select this computer") && next.contains("same intent"),
+                "{next}"
+            );
+        }
+        for (host, action) in [("paired", "Hide screen"), ("ssh", "select that SSH device")] {
+            let reason = format!("spawn_outside_home\u{1f}{host}");
+            let (code, next) = refusal_answer(reason, delivery_next_action("spawn_outside_home"));
+            assert_eq!(code, "spawn_outside_home");
+            assert!(!next.contains("in this window"), "{next}");
+            assert!(
+                next.contains(action) && next.contains("same intent"),
+                "{next}"
+            );
+        }
+        for (reason, action) in [
+            ("spawn_folder_missing", "no folder"),
+            ("spawn_outside_home", "same intent"),
+            ("spawn_home_confirmation", "confirmation"),
+            ("spawn_desk_folder", "outside Desk"),
+            ("project_open_busy", "Wait"),
+            ("project_open_rate_limited", "minute"),
+            ("update_needed", "update Hide"),
+        ] {
+            assert!(delivery_next_action(reason).contains(action), "{reason}");
+        }
         let reason = "machine_unknown\u{1f}mini, studio".to_owned();
         let (code, next) = refusal_answer(reason, delivery_next_action("machine_unknown"));
         assert_eq!(code, "machine_unknown");

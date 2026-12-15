@@ -472,6 +472,7 @@ pub(crate) mod tests {
             ledger,
             caller,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.clone(),
                 path: Some(format!("/repo.worktrees/{branch}")),
@@ -654,6 +655,7 @@ pub(crate) mod tests {
             ledger,
             caller,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.clone(),
                 path: Some(format!("/repo.worktrees/{pane}")),

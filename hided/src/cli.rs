@@ -2062,6 +2062,13 @@ fn workspace_action_before_send_refusal<T>(request_id: &str, reason: &str) -> Re
 }
 
 pub(crate) fn absolute_caller_path(path: &str) -> Result<String, String> {
+    let (_, resolved) = caller_paths(path)?;
+    hide_platform::path::to_wire(&resolved).map_err(|_| "path_unavailable".to_owned())
+}
+
+/// Keep both spellings for an open. A link leading out of home is judged
+/// where it was written, even when its destination is another valid path.
+pub(crate) fn caller_paths(path: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     use std::path::{Component, PathBuf};
     let cwd = std::env::current_dir().map_err(|_| "cwd_unavailable".to_owned())?;
     let input = PathBuf::from(path);
@@ -2095,7 +2102,7 @@ pub(crate) fn absolute_caller_path(path: &str) -> Result<String, String> {
     for component in missing.into_iter().rev() {
         resolved.push(component);
     }
-    hide_platform::path::to_wire(&resolved).map_err(|_| "path_unavailable".to_owned())
+    Ok((normalized, resolved))
 }
 
 fn workspace_action_refusal<T>(request_id: &str, reason: &str) -> Result<T, String> {
