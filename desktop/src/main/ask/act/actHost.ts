@@ -49,7 +49,7 @@ import {
 import { fieldValueMatches, findComposer, heldOnOneLine, inSecure, insertedInto, isEditable, isWritable, mayHideBox, normalizeFieldValue, pageAddress, readBox, readFieldText, sameBox, saysNothing, type BoxRead } from "./box";
 import { detectScrollChange, detectUiChange } from "./change";
 import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFocused, isNodeVisible, isWhole, pathTo, pinList, shownWhole, type PinnedList } from "./find";
-import { pressSends } from "./press";
+import { pressedByMouse, pressSends } from "./press";
 import { plainKey, reachOf, type AskBox, type Reach } from "./reach";
 import { directionToward, findScrollbar, findScrollContainer, listAround, nextScrollbarValue, scrollsOnly } from "./scroll";
 import { resolveTargetWindow, type PickedTarget } from "./target";
@@ -1197,12 +1197,16 @@ export class ActHost {
     if (pending !== "clear") return draftPending(pending);
     const before = { tree: session.snapshot.tree, view: session.view };
     const mark = await this.markAt(session, node);
-    const pressed = await this.attempt(
-      (ms) => this.marked(mark, () => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms)),
-      session.window,
-      request.conversationId,
-      (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
-    );
+    // A press Windows would make with the real mouse is not made: the next way goes, as after one the app refused.
+    const pressed: Attempted =
+      this.deps.platform === "win32" && pressedByMouse(node)
+        ? { observed: null, after: session, error: { outcome: "unsupported", detail: "real_mouse" } }
+        : await this.attempt(
+            (ms) => this.marked(mark, () => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms)),
+            session.window,
+            request.conversationId,
+            (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
+          );
     const attempts = [attemptOf("ax_press", pressed, "reported success but nothing around the element changed")];
     if (pressed.observed) return this.ok("ax_press", true, pressed.observed, attempts, pressed.after);
     // A box that has the focus now was the click's whole effect when it already had it before.
@@ -1214,7 +1218,7 @@ export class ActHost {
     if (this.effectUnseen(pressed)) return this.readInPart();
     // Unless the app refused it, the press went, and an effect may come late: it is never made again by itself (principle 11); the operator, who sees the screen, is asked.
     if (!pressed.error || pressed.error.outcome === "failed") return this.askIfNotPressed(pressed.after, node, attempts);
-    // The app refused it, so nothing ran: the next way may go, the window's own event first where its kind is known to take one.
+    // The app refused it, or it was not made, so nothing ran: the next way may go, the window's own event first where its kind is known to take one.
     let latest = pressed.after;
     const at = this.locate(latest, node);
     if ("refusal" in at) return at.refusal;

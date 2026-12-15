@@ -14,6 +14,22 @@ export const PRESSED_ROLES: ReadonlySet<string> = new Set(["button", "menubutton
  */
 export const CHOOSING_ROLES: ReadonlySet<string> = new Set(["link", "row", "listitem", "treeitem", "option", "tab", "menuitem"]);
 
+/**
+ * Whether Windows itself makes the reader's press on `node` with the real
+ * mouse (measured on Windows 11 with agent-desktop 1.4.1). The reader presses
+ * by an element's default action, and for an entry of a list or a table
+ * Windows carries that out as a double click at its place on the screen: the
+ * pointer jumps and the page gets two clicks; with another window over it
+ * nothing is clicked and the reader still says it was. An entry of a list or
+ * a tree that offers `Select` is selected by the reader instead, with no
+ * mouse; a row and a cell of a table never are. No press of these may go
+ * through the reader there.
+ */
+export function pressedByMouse(node: AdNode): boolean {
+  if (node.role === "row" || node.role === "cell") return true;
+  return (node.role === "option" || node.role === "treeitem") && !(node.available_actions ?? []).includes("Select");
+}
+
 /** Whether a read says `node` can be clicked. */
 export const clickable = (node: AdNode): boolean => (node.available_actions ?? []).includes("Click");
 

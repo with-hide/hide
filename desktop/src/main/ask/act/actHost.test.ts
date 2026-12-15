@@ -754,6 +754,31 @@ describe("ActHost", () => {
     }
   });
 
+  // Measured on Windows 11 with agent-desktop 1.4.1: the reader's press on one of these is a real double click where it is in sight, and nothing where another window stands over it.
+  it("never has the reader press what Windows presses with the real mouse: the window's own event goes, then the mouse is asked for", async () => {
+    const press = async (entry: Partial<AdNode>, postMode: FakeWorld["postMode"], platform: "darwin" | "win32" = "win32") => {
+      const harness: Harness = makeHarness({ clickMode: "silent_noop", postMode, change: (snapshot) => {
+        const done = harness.world.posted.length + harness.world.clickCalls.length > 0 && postMode === "took";
+        snapshot.tree.children = [{ role: "group", name: done ? "열림" : "목록", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: done ? [] : [{ ref_id: "@x:entry", role: "option", name: "결과 줄", available_actions: ["Click", "ScrollTo"], bounds: { x: 20, y: 100, width: 400, height: 30 }, ...entry }] }];
+      } }, platform);
+      ok(await harness.act({ conversationId: "thread:13", action: { kind: "read" } }));
+      const result = await harness.act({ conversationId: "thread:13", action: { kind: "click", ref: "@x:entry" } });
+      return { status: result.status, mayHaveRun: result.status === "needs_physical" && result.physical.kind === "click" ? result.physical.mayHaveRun === true : undefined, reader: harness.world.clickCalls.length, posted: harness.world.posted.length };
+    };
+    const select = ["Click", "Select", "ScrollTo"];
+    for (const entry of [{ role: "option" }, { role: "treeitem" }, { role: "row" }, { role: "row", available_actions: select }, { role: "cell" }, { role: "cell", available_actions: select }]) {
+      expect(await press(entry, "took"), JSON.stringify(entry)).toEqual({ status: "ok", mayHaveRun: undefined, reader: 0, posted: 1 });
+      // No window there that takes a posted click: nothing ran, so the operator is asked for the mouse with no warning.
+      expect(await press(entry, "kind"), JSON.stringify(entry)).toEqual({ status: "needs_physical", mayHaveRun: false, reader: 0, posted: 1 });
+      // macOS makes none of these with the mouse.
+      expect(await press(entry, "took", "darwin"), JSON.stringify(entry)).toMatchObject({ status: "ok", reader: 1, posted: 0 });
+    }
+    // An entry the reader selects, and every other control, goes through the reader as before.
+    for (const entry of [{ role: "option", available_actions: select }, { role: "treeitem", available_actions: select }, { role: "menuitem" }, { role: "tab" }, { role: "link" }, { role: "button" }]) {
+      expect(await press(entry, "took"), JSON.stringify(entry)).toMatchObject({ status: "ok", reader: 1, posted: 0 });
+    }
+  });
+
   it("goes to the window's own event only after the app refused the press, then to the real mouse only when that went nowhere", async () => {
     const press = async (postMode: FakeWorld["postMode"]) => {
       const harness = makeHarness({ clickMode: "unsupported", postMode }, "win32");
@@ -1225,15 +1250,16 @@ describe("ActHost", () => {
         { ref_id: "@x:drawn", role: "group", name: "적용", available_actions: ["Click"], bounds: at(640, 510, 50, 30) },
       ] });
       const finding = async (ref: string, part = "dialog", choice = "option") => {
-        const harness: Harness = makeHarness({ focus: "none", clickMode: "silent_noop", change: (snapshot) => {
+        const presses = () => harness.world.clickCalls.length + harness.world.posted.length;
+        const harness: Harness = makeHarness({ focus: "none", clickMode: "silent_noop", postMode: "took", change: (snapshot) => {
           // The result pressed, the finder goes and what it named stands in its place.
-          snapshot.tree.children = harness.world.clickCalls.length > 0 ? [{ role: "group", name: "알림", bounds: at(0, 0, 800, 600) }] : [finder(harness.world.writes.length > 0 ? "알림" : "", part, choice)];
+          snapshot.tree.children = presses() > 0 ? [{ role: "group", name: "알림", bounds: at(0, 0, 800, 600) }] : [finder(harness.world.writes.length > 0 ? "알림" : "", part, choice)];
         } }, platform);
         ok(await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "read" } }));
         await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "fill", ref: "@x:find", text: "알림" } });
         ok(await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "read" } }));
         const result = await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "click", ref } });
-        return [result.status === "refused" ? result.code : result.status, harness.world.clickCalls.length];
+        return [result.status === "refused" ? result.code : result.status, presses()];
       };
       for (const choice of ["option", "row", "listitem", "treeitem", "link", "tab", "menuitem"]) expect(await finding("@x:hit0", "dialog", choice), choice).toEqual(["ok", 1]);
       for (const part of ["form", "search", "popover", "group"]) expect(await finding("@x:hit0", part), part).toEqual(["ok", 1]);
