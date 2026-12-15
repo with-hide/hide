@@ -27,7 +27,7 @@ async function standInHost(page: Page) {
       endPicking: () => host.calls.push("endPicking"),
       close: () => host.calls.push("close"),
       openHide: () => host.calls.push("openHide"),
-      pointer: () => undefined,
+      card: () => undefined,
       setHeight: (height: number) => host.heights.push(height),
     };
   });

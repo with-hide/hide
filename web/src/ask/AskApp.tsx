@@ -25,7 +25,7 @@ import { callDeskThreads, configureDeskThreadCalls } from "../deskThreadCall";
 import { configureFileBytes } from "../fileBytes";
 import { resendKey, STAGE_LOST } from "../resendKey";
 import { sourceRow } from "../deskThreads";
-import { ASK_WINDOW, type AskUpdate, type HideAskBridge } from "../hostAsk";
+import { ASK_WINDOW, type AskUpdate, type CardBox, type HideAskBridge } from "../hostAsk";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { deskSendRefusal } from "../deskBox";
@@ -298,7 +298,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   }, [bridge]);
 
   return (
-    <AskCard cardRef={page} platform={platform} known={known} maxHeight={update?.maxHeight} onPointer={(over) => bridge?.pointer(over)}>
+    <AskCard cardRef={page} platform={platform} known={known} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
       {row && shown?.thread === row.number ? <AskConversation key={row.number} row={row} since={shown.since} named={named} dispatch={dispatch} press={update?.session ?? null} onOpenHide={() => void openHide()} /> : null}
       <AskBox
         update={target}
@@ -326,8 +326,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
 }
 
 /** The small window's card (`WindowCard`), drawn once Hide's appearance is known. Drawn alone by the gallery. */
-export function AskCard({ platform, known = true, cardRef, maxHeight = ASK_WINDOW.maxHeight, onPointer, children }: { platform: string; known?: boolean; cardRef?: RefObject<HTMLDivElement | null>; /** The host's, for the display the card stands on. */ maxHeight?: number; onPointer?: (over: boolean) => void; children: ReactNode }) {
-  return <WindowCard platform={platform} className={cn(!known && "opacity-0")} cardRef={cardRef} cardClass="flex-col gap-sm p-sm" maxHeight={maxHeight} onPointer={onPointer}>{children}</WindowCard>;
+export function AskCard({ platform, known = true, cardRef, maxHeight = ASK_WINDOW.maxHeight, onCard, children }: { platform: string; known?: boolean; cardRef?: RefObject<HTMLDivElement | null>; /** The host's, for the display the card stands on. */ maxHeight?: number; onCard?: (box: CardBox) => void; children: ReactNode }) {
+  return <WindowCard platform={platform} className={cn(!known && "opacity-0")} cardRef={cardRef} cardClass="flex-col gap-sm p-sm" maxHeight={maxHeight} onCard={onCard}>{children}</WindowCard>;
 }
 
 /**

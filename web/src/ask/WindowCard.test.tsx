@@ -2,20 +2,21 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { CardBox } from "../hostAsk";
 import { WindowCard } from "./WindowCard";
 
 // Mission-156 round 2, review round 1, S1: the system window is larger than its card by the room the shadow takes, and
-// the host gives every click there to the window below by what this card tells it. The card here is 100 to 200 both ways.
+// the host gives every click there to the window below by where this page says the card stands.
 
 let root: ReturnType<typeof createRoot> | null = null;
 let resized: () => void = () => undefined;
-let box = { left: 100, right: 200, top: 100, bottom: 200 };
+let height = 100;
 
-beforeEach(async () => {
+beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { resized = run; } observe() {} unobserve() {} disconnect() {} });
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => box as DOMRect);
-  box = { left: 100, right: 200, top: 100, bottom: 200 };
+  height = 100;
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ left: 20, top: 12, width: 382, height }) as DOMRect);
 });
 afterEach(async () => {
   await act(async () => root?.unmount());
@@ -25,49 +26,26 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function card() {
-  const told: boolean[] = [];
+it("tells the host where its card stands as it grows, and while a press on it is held wherever it is let go", async () => {
+  const told: CardBox[] = [];
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root!.render(<WindowCard platform="darwin" cardClass="" onPointer={(over) => void told.push(over)}>x</WindowCard>));
-  return told;
-}
-const mouse = (type: string, x: number, y: number, buttons = 0) => window.dispatchEvent(new MouseEvent(type, { clientX: x, clientY: y, buttons }));
-
-it("tells when the pointer comes over the card and when it leaves it, or the window, once each", async () => {
-  const told = await card();
-  mouse("mousemove", 90, 150);
-  mouse("mousemove", 95, 150);
-  mouse("mousemove", 150, 150);
-  mouse("mousemove", 160, 150);
-  document.documentElement.dispatchEvent(new MouseEvent("mouseleave"));
-  expect(told).toEqual([false, true, false]);
-});
-
-it("changes nothing while a button is held, and decides again where it is let go", async () => {
-  const told = await card();
-  mouse("mousemove", 150, 150);
-  mouse("mousemove", 90, 150, 1);
-  expect(told).toEqual([true]);
-  mouse("mouseup", 90, 150);
-  expect(told).toEqual([true, false]);
-  // A press the system took away ends as one let go.
-  mouse("mousemove", 150, 150, 1);
-  window.dispatchEvent(new Event("pointercancel"));
-  expect(told).toEqual([true, false, true]);
-});
-
-it("decides again when the card grows under a pointer that stands still, and after the window hid", async () => {
-  const told = await card();
+  await act(async () => root!.render(<WindowCard platform="darwin" cardClass="" onCard={(box) => void told.push(box)}><button>x</button></WindowCard>));
+  const box = { x: 20, y: 12, width: 382, height: 100, held: false };
+  expect(told.splice(0)).toEqual([box]);
+  height = 300;
   resized();
-  expect(told).toEqual([]);
-  mouse("mousemove", 150, 250);
-  box = { ...box, bottom: 300 };
-  resized();
-  expect(told).toEqual([false, true]);
-  // The host starts over each time it shows the window.
-  document.dispatchEvent(new Event("visibilitychange"));
-  mouse("mousemove", 150, 150);
-  expect(told).toEqual([false, true, true]);
+  expect(told.splice(0)).toEqual([{ ...box, height: 300 }]);
+  const press = (type: string, on: EventTarget) => on.dispatchEvent(new Event(type, { bubbles: true }));
+  press("pointerup", window);
+  press("pointerdown", document.querySelector("button")!);
+  press("pointerup", window);
+  press("pointerdown", document.querySelector("button")!);
+  press("pointercancel", window);
+  press("pointerdown", document.querySelector("button")!);
+  press("visibilitychange", document);
+  // A press beside the card is not the card's.
+  press("pointerdown", document.body);
+  expect(told.map((one) => one.held)).toEqual([true, false, true, false, true, false]);
 });

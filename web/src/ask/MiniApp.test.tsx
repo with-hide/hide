@@ -51,7 +51,7 @@ beforeEach(() => {
     stop: vi.fn(),
     expand: vi.fn(),
     shown: vi.fn(),
-    pointer: vi.fn(),
+    card: vi.fn(),
   };
   useShellStore.setState({ connection: "live", rest: { ui_state: { theme: "dark" } } as never });
 });

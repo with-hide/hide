@@ -85,7 +85,7 @@ beforeEach(() => {
     close: vi.fn(),
     openHide: vi.fn(),
     openSettings: vi.fn(),
-    pointer: vi.fn(),
+    card: vi.fn(),
     setHeight: () => undefined,
   };
   useShellStore.setState({ connection: "live" });

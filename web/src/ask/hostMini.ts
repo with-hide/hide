@@ -6,6 +6,8 @@
 // compile against: the host owns the request and the run, the core owns the
 // thread's question, and the page draws both and answers through the core.
 
+import type { CardBox } from "../hostAsk";
+
 /** The search parameter that makes the shell's page the mini's (`?mini=1`). */
 export const MINI_PARAM = "mini";
 
@@ -50,8 +52,8 @@ export type HideMiniBridge = {
   stop(): void;
   /** The expand arrow: Hide's window comes forward on the conversation. */
   expand(): void;
-  /** The pointer came over the card, or left it: elsewhere in the window the mouse belongs to what lies under it. */
-  pointer(over: boolean): void;
+  /** Where the page's card stands in its window, and whether a press on it is still held; the rest of the window lets the mouse through to what lies under it. */
+  card(box: CardBox): void;
 };
 
 declare global {

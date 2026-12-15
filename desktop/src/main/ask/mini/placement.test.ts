@@ -23,13 +23,19 @@ it("counts the room for its shadow as under it, so a step's point there moves it
 });
 
 it("takes the first click when it shows under a pointer that already stands there, and lets one beside its card through", () => {
-  const calls: unknown[][] = [];
-  const bounds = miniBounds("darwin", area);
-  const pointer = new CardPointer({ getBounds: () => bounds, isDestroyed: () => false, setIgnoreMouseEvents: (...args: unknown[]) => void calls.push(args) });
-  pointer.placed({ x: bounds.x + 300, y: bounds.y + 40 });
-  expect(calls).toEqual([]);
-  pointer.placed({ x: bounds.x + 5, y: bounds.y + 40 });
-  expect(calls).toEqual([[true, { forward: true }]]);
+  const ignoring = (x: number) => {
+    const calls: unknown[][] = [];
+    const bounds = miniBounds("darwin", area);
+    const pointer = new CardPointer({ getBounds: () => bounds, isDestroyed: () => false, setIgnoreMouseEvents: (...args: unknown[]) => void calls.push(args) }, () => ({ x: bounds.x + x, y: bounds.y + 40 }));
+    // The mini's card is as wide as its words and stands at the window's right.
+    pointer.card({ x: 60, y: 12, width: 400, height: 55, held: false });
+    pointer.follow();
+    const shown = calls.slice();
+    pointer.rest();
+    return shown;
+  };
+  expect(ignoring(300)).toEqual([]);
+  expect(ignoring(40)).toEqual([[true, { forward: true }]]);
 });
 
 it("loads the shell's page with mini=1, keeping the token in the hash, for one of the four languages only", () => {

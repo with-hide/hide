@@ -226,7 +226,7 @@ export const ASK_CLOSE_CHANNEL = "hide-ask:close";
 export const ASK_HEIGHT_CHANNEL = "hide-ask:height";
 export const ASK_OPEN_HIDE_CHANNEL = "hide-ask:open-hide";
 export const ASK_OPEN_SETTINGS_CHANNEL = "hide-ask:open-settings";
-export const ASK_POINTER_CHANNEL = "hide-ask:pointer";
+export const ASK_CARD_CHANNEL = "hide-ask:card";
 
 /**
  * The screen mini (`web/src/ask/hostMini.ts`, mission-156 takeover): what it
@@ -239,7 +239,7 @@ export const MINI_VIEW_CHANNEL = "hide-mini:view";
 export const MINI_GET_CHANNEL = "hide-mini:get";
 export const MINI_SETTLE_CHANNEL = "hide-mini:settle";
 export const MINI_STOP_CHANNEL = "hide-mini:stop";
-export const MINI_POINTER_CHANNEL = "hide-mini:pointer";
+export const MINI_CARD_CHANNEL = "hide-mini:card";
 export const MINI_EXPAND_CHANNEL = "hide-mini:expand";
 export const MINI_SHOWN_CHANNEL = "hide-mini:shown";
 

@@ -309,6 +309,9 @@ export type AskUpdate = {
   failure: "permission" | "read" | "gone" | null;
 };
 
+/** Where a small window's page drew its card, in its window's own pixels, and whether a press that began on it is still held. */
+export type CardBox = { x: number; y: number; width: number; height: number; held: boolean };
+
 /** What the small window's preload exposes; nothing else of the host reaches that page. */
 export type HideAskBridge = {
   /** Registers, then asks for the current state, so a page that loads late still gets it. Returns the unsubscribe. */
@@ -324,8 +327,8 @@ export type HideAskBridge = {
   openHide(): void;
   /** macOS's Accessibility settings, for a pick that could not be read for want of it; the pick ends, since its overlay stands over every window. */
   openSettings(): void;
-  /** The pointer came over the card, or left it: elsewhere in the window the mouse belongs to what lies under it. */
-  pointer(over: boolean): void;
+  /** Where the page's card stands in its window, and whether a press on it is still held; the rest of the window lets the mouse through to what lies under it. */
+  card(box: CardBox): void;
   /** The height the page's card needs, in CSS pixels; the host keeps it within `ASK_WINDOW`'s heights and on the screen. */
   setHeight(height: number): void;
 };
@@ -351,6 +354,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 function isTargetElement(value: unknown): boolean {
   return isRecord(value) && typeof value.role === "string" && typeof value.name === "string" && typeof value.snippet === "string";
+}
+
+/** The card's place the host may trust, or null. */
+export function readCardBox(value: unknown): CardBox | null {
+  if (!isRecord(value) || typeof value.held !== "boolean") return null;
+  const { x, y, width, height, held } = value;
+  if (![x, y, width, height].every((one) => typeof one === "number" && Number.isFinite(one) && one >= 0)) return null;
+  return { x, y, width, height, held } as CardBox;
 }
 
 /**

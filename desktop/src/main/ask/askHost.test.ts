@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_POINTER_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL } from "../../channel";
+import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL } from "../../channel";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
@@ -114,8 +114,8 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
   const endPicking = () => world.ipc.get(ASK_END_PICKING_CHANNEL)!(askEvent());
   const closePick = () => world.ipc.get(ASK_CLOSE_CHANNEL)!(askEvent());
   const openSettings = () => world.ipc.get(ASK_OPEN_SETTINGS_CHANNEL)!(askEvent());
-  const pointer = (over: boolean) => world.ipc.get(ASK_POINTER_CHANNEL)!(askEvent(), over);
-  return { host, reads, order, frames, updates, hover, click, drag, endPicking, closePick, openSettings, pointer, ask, logged };
+  const card = (box: unknown) => world.ipc.get(ASK_CARD_CHANNEL)!(askEvent(), box);
+  return { host, reads, order, frames, updates, hover, click, drag, endPicking, closePick, openSettings, card, ask, logged };
 }
 
 beforeEach(() => {
@@ -384,29 +384,43 @@ describe("a press", () => {
   });
 
   // Review round 1, S1: the window is larger than its card by the shadow's room, and stands over the picked window's edge.
-  it("leaves every click beside its card to the window below, and takes those on it", async () => {
+  it("leaves every click beside its card to the window below for as long as it shows, and takes those on it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const through = [true, { forward: true }];
-    const { host, reads, click, closePick, pointer, ask } = setup();
+    const { host, reads, click, closePick, card, ask } = setup();
     await host.press();
     // Chat ends at 700 and the card starts 12 past it, so the window's first 8 px lie over Chat.
-    expect(ask().bounds.x).toBe(692);
+    expect(ask().bounds).toMatchObject({ x: 692, y: 88 });
     expect(ask().ignoring).toEqual(through);
-    pointer(true);
-    expect(ask().ignoring).toEqual([false]);
-    pointer(false);
+    const pointer = (x: number, y: number) => {
+      world.cursor = { x, y };
+      vi.advanceTimersByTime(50);
+      return ask().ignoring;
+    };
+    expect(pointer(720, 110)).toEqual([false]);
+    expect(pointer(696, 110)).toEqual(through);
+    // The page drew its card shorter than the window has room for.
+    card({ x: 20, y: 12, width: 382, height: 60, held: false });
+    expect(pointer(720, 150)).toEqual([false]);
+    expect(pointer(720, 170)).toEqual(through);
+    // A selection dragged out of the card stays its own until it is let go.
+    pointer(720, 110);
+    card({ x: 20, y: 12, width: 382, height: 60, held: true });
+    expect(pointer(696, 110)).toEqual([false]);
+    card({ x: 20, y: 12, width: 382, height: 60, held: false });
     expect(ask().ignoring).toEqual(through);
     // Another window picked brings the card under a pointer that stands still.
     reads.get("w-1")!.resolve(tree("hello"));
     await flush();
-    world.cursor = { x: 500, y: 150 };
     click(900, 200, "w-2");
-    expect(ask().bounds.x + 20).toBe(406);
-    expect(ask().ignoring).toEqual([false]);
-    pointer(false);
+    expect(pointer(ask().bounds.x + 30, ask().bounds.y + 20)).toEqual([false]);
+    pointer(0, 0);
     closePick();
-    // Hidden, nothing follows the pointer for it.
+    // Hidden, nothing reads the pointer for it.
     expect(ask().ignoring).toEqual([false]);
+    expect(vi.getTimerCount()).toBe(0);
     host.cool();
+    vi.useRealTimers();
   });
 
   it("makes the small window again at the next press when its page crashed", async () => {

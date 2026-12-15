@@ -86,8 +86,9 @@ Desktop owner: `desktop/src/main/ask/askWindow.ts`, `desktop/src/main/ask/cardPo
 
 The small window is the shell's own page on the core's address, with `ask=1`, the interface language, the host and the OS in its query and the token in its hash as the main window has it.
 Its system window is see-through and casts no shadow of the system's, whose drawing adds a black line around the window on macOS; the page draws the card, its corners, edge and shadow, and the system window is larger than the card by the room that shadow takes (`CARD_SHADOW`).
-That room belongs to what lies under it: the window takes the mouse only while the pointer is over the card, and hands every other mouse event to the window below (`CardPointer`, `setIgnoreMouseEvents`).
-The page says when the pointer comes over the card and leaves it (`pointer`, `usePointerOver` in `web/src/ask/WindowCard.tsx`), except while a button is held, which is decided again where it is let go; the host decides by where the pointer stands each time it shows or moves the window, so the first click on a card that came under a still pointer is the card's.
+That room belongs to what lies under it: the window takes the mouse only while the pointer is over the card, and hands every other mouse event to the window below (`CardPointer`, `setIgnoreMouseEvents`), whichever app has the keyboard.
+The host reads where the pointer is every 40 ms while the window shows, and once as it shows, so the first click on a card that came under a still pointer is the card's; the page says only where its card stands and whether a press on it is still held, which keeps a selection dragged out of the card the card's (`card`, `useCardBox` in `web/src/ask/WindowCard.tsx`).
+The page cannot follow the pointer itself: macOS tells the page of a window without the keyboard nothing of it but where it came into the window (measured 2026-12-15).
 A page that did not load or crashed is not kept: the pick ends and the next press makes the window again.
 The screen mini's window is the same.
 The card is 382 px wide with its edge and opens to the right of the picked target, else to its left, else just inside its right edge, top-aligned and kept on the screen, above the overlay while the pick is up; only the shadow's room may reach past the screen's work area.

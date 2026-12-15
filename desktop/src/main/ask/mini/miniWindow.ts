@@ -11,8 +11,9 @@
 
 import path from "node:path";
 import { BrowserWindow, ipcMain, screen, type IpcMainEvent, type Rectangle } from "electron";
-import { MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_POINTER_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../../../channel";
+import { MINI_CARD_CHANNEL, MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../../../channel";
 import type { MiniView } from "../../../../../web/src/ask/hostMini";
+import { readCardBox } from "../../../../../web/src/hostAsk";
 import { CardPointer } from "../cardPointer";
 import { miniOtherEdge, miniUnder, miniUrl } from "./placement";
 import { loadFailureFields, type LogFields } from "../../log";
@@ -58,8 +59,9 @@ export class MiniWindow {
     ipcMain.on(MINI_EXPAND_CHANNEL, (event) => {
       if (this.fromMini(event)) this.deps.expand();
     });
-    ipcMain.on(MINI_POINTER_CHANNEL, (event, over: unknown) => {
-      if (this.fromMini(event) && typeof over === "boolean" && this.window?.isVisible()) this.pointer?.set(over);
+    ipcMain.on(MINI_CARD_CHANNEL, (event, value: unknown) => {
+      const card = readCardBox(value);
+      if (this.fromMini(event) && card) this.pointer?.card(card);
     });
     ipcMain.on(MINI_SHOWN_CHANNEL, (event, id: unknown, kind: unknown) => {
       if (!this.fromMini(event) || typeof id !== "string" || this.view.kind === "idle" || this.view.id !== id || this.view.kind !== kind) return;
@@ -119,7 +121,7 @@ export class MiniWindow {
       if (this.window && !this.window.isDestroyed()) {
         this.window.webContents.send(MINI_VIEW_CHANNEL, view);
         this.window.hide();
-        this.pointer?.hidden();
+        this.pointer?.rest();
       }
       return;
     }
@@ -134,11 +136,11 @@ export class MiniWindow {
     const bounds = miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
     if (!this.window) {
       this.window = this.make(url, bounds);
-      this.pointer = new CardPointer(this.window);
+      this.pointer = new CardPointer(this.window, () => screen.getCursorScreenPoint());
     } else this.window.setBounds(bounds);
     this.window.webContents.send(MINI_VIEW_CHANNEL, view);
     this.window.setAlwaysOnTop(true, "screen-saver");
-    this.pointer?.placed(screen.getCursorScreenPoint());
+    this.pointer?.follow();
     this.window.showInactive();
   }
 

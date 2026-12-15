@@ -26,6 +26,7 @@ import type { DeskItem } from "../snapshot";
 import { useShellStore } from "../store";
 import { useAskConnection } from "./AskApp";
 import { WindowCard } from "./WindowCard";
+import type { CardBox } from "../hostAsk";
 import { MINI_DONE_MS, type HideMiniBridge, type MiniView } from "./hostMini";
 
 type AskCard = Extract<DeskItem, { kind: "ask" }>;
@@ -51,14 +52,14 @@ export type MiniLineProps = {
   onExpand: () => void;
   faded?: boolean;
   platform: string;
-  onPointer?: (over: boolean) => void;
+  onCard?: (box: CardBox) => void;
 };
 
 /** The mini's one line as Doop ③ draws it: Hide's face, the dot, the title over one line, the buttons, the expand arrow. */
-export function MiniLine({ tone, title, line, actions, onExpand, faded = false, platform, onPointer }: MiniLineProps) {
+export function MiniLine({ tone, title, line, actions, onExpand, faded = false, platform, onCard }: MiniLineProps) {
   const { t } = useInterfaceTranslation();
   return (
-    <WindowCard platform={platform} className={cn("max-w-full min-w-0 transition-opacity", faded && "opacity-(--opacity-dimmed)")} cardClass="min-w-0 py-sm pr-xs pl-md" onPointer={onPointer}>
+    <WindowCard platform={platform} className={cn("max-w-full min-w-0 transition-opacity", faded && "opacity-(--opacity-dimmed)")} cardClass="min-w-0 py-sm pr-xs pl-md" onCard={onCard}>
       <div className="flex min-w-0 flex-1 items-center gap-sm" data-mini={tone}>
         <HideBotFace className="size-(--size-control) rounded-md" />
         <span aria-hidden="true" className={cn("size-(--size-tab-status-dot) shrink-0 rounded-full", DOT[tone])} />
@@ -148,7 +149,7 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
   // Who takes the answer (review O3): a thread's request only its card, which the core hands back to the host (the mini,
   // Needs You and the phone all press it); a request only the mini asks, the host itself. Until `hided` said which, none.
   const asked = view.kind === "asking" ? view.asked : null;
-  const onPointer = (over: boolean) => bridge?.pointer(over);
+  const onCard = (box: CardBox) => bridge?.card(box);
   const ready = asked === "mini" || (asked === "thread" && card !== null && !card.answer);
   const answer = async (allow: boolean) => {
     if (sending || !ready) return;
@@ -162,7 +163,7 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
     return (
       <MiniLine
         platform={platform}
-        onPointer={onPointer}
+        onCard={onCard}
         tone="asking"
         title={t("ask.mini.asking")}
         line={view.line}
@@ -180,7 +181,7 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
     return (
       <MiniLine
         platform={platform}
-        onPointer={onPointer}
+        onCard={onCard}
         tone="using"
         title={t("ask.mini.using")}
         line={title ?? view.line}
@@ -189,5 +190,5 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
       />
     );
   }
-  return <MiniLine platform={platform} onPointer={onPointer} tone={view.outcome === "unconfirmed" ? "done" : view.outcome} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
+  return <MiniLine platform={platform} onCard={onCard} tone={view.outcome === "unconfirmed" ? "done" : view.outcome} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
 }

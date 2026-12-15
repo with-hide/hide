@@ -4,74 +4,52 @@
 // shadow in both themes, in the room the host keeps around it.
 
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import { CARD_SHADOW } from "../hostAsk";
+import { CARD_SHADOW, type CardBox } from "../hostAsk";
 import { cn } from "../lib/utils";
 
 /**
- * Tells the host when the pointer comes over `card` and when it leaves, so a click beside the card reaches what lies under
- * the window there. While a button is held nothing changes hands: a selection dragged out of the card stays the card's, and
- * a drag that began under the window stays that window's, until it is let go. The host decides by itself when it shows or
- * moves the window.
+ * Tells the host where the card stands, each time it changes, and while a press that began on it is held: the host lets the
+ * mouse through to what lies under the window everywhere else, and leaves a selection dragged out of the card to the card.
  */
-function usePointerOver(card: RefObject<HTMLDivElement | null>, onPointer?: (over: boolean) => void): void {
-  const tell = useRef(onPointer);
-  tell.current = onPointer;
+function useCardBox(card: RefObject<HTMLDivElement | null>, onCard?: (box: CardBox) => void): void {
+  const tell = useRef(onCard);
+  tell.current = onCard;
   useEffect(() => {
     const element = card.current;
     if (!element) return undefined;
-    // What the host was told, and where the window stood then: the host decides for itself when it moves the window.
-    let told: string | null = null;
-    let at: { x: number; y: number } | null = null;
     let held = false;
-    const look = () => {
-      if (held) return;
-      const box = element.getBoundingClientRect();
-      const over = at !== null && at.x >= box.left && at.x < box.right && at.y >= box.top && at.y < box.bottom;
-      const now = `${over}:${window.screenX}:${window.screenY}`;
-      if (now === told) return;
-      told = now;
-      tell.current?.(over);
+    const say = () => {
+      const { left, top, width, height } = element.getBoundingClientRect();
+      tell.current?.({ x: left, y: top, width, height, held });
     };
-    const moved = (event: MouseEvent) => {
-      at = { x: event.clientX, y: event.clientY };
-      held = event.buttons !== 0;
-      look();
+    const pressed = () => {
+      held = true;
+      say();
     };
-    const cancelled = () => {
+    const released = () => {
+      if (!held) return;
       held = false;
-      look();
+      say();
     };
-    const left = () => {
-      at = null;
-      look();
-    };
-    const shown = () => {
-      told = null;
-      at = null;
-      held = false;
-    };
-    // The card grows and shrinks under a pointer that stands still.
-    const resized = new ResizeObserver(() => {
-      if (at !== null) look();
-    });
-    window.addEventListener("mousemove", moved);
-    window.addEventListener("mouseup", moved);
-    window.addEventListener("pointercancel", cancelled);
-    document.documentElement.addEventListener("mouseleave", left);
-    document.addEventListener("visibilitychange", shown);
+    const resized = new ResizeObserver(say);
     resized.observe(element);
+    element.addEventListener("pointerdown", pressed);
+    window.addEventListener("pointerup", released);
+    window.addEventListener("pointercancel", released);
+    // A window that hid under a press never hears it let go.
+    document.addEventListener("visibilitychange", released);
+    say();
     return () => {
-      window.removeEventListener("mousemove", moved);
-      window.removeEventListener("mouseup", moved);
-      window.removeEventListener("pointercancel", cancelled);
-      document.documentElement.removeEventListener("mouseleave", left);
-      document.removeEventListener("visibilitychange", shown);
       resized.disconnect();
+      element.removeEventListener("pointerdown", pressed);
+      window.removeEventListener("pointerup", released);
+      window.removeEventListener("pointercancel", released);
+      document.removeEventListener("visibilitychange", released);
     };
   }, [card]);
 }
 
-export function WindowCard({ platform, className, cardRef, cardClass, maxHeight, onPointer, children }: {
+export function WindowCard({ platform, className, cardRef, cardClass, maxHeight, onCard, children }: {
   platform: string;
   /** The card with its shadow's room. */
   className?: string;
@@ -79,14 +57,14 @@ export function WindowCard({ platform, className, cardRef, cardClass, maxHeight,
   /** What stands inside the card's edge. */
   cardClass: string;
   maxHeight?: number;
-  /** The pointer came over the card, or left it (`HideAskBridge.pointer`, `HideMiniBridge.pointer`). */
-  onPointer?: (over: boolean) => void;
+  /** Where the card stands (`HideAskBridge.card`, `HideMiniBridge.card`). */
+  onCard?: (box: CardBox) => void;
   children: ReactNode;
 }) {
   const corners = platform === "win32" ? "rounded-md" : "rounded-lg";
   const { top, side, bottom } = CARD_SHADOW;
   const edge = useRef<HTMLDivElement>(null);
-  usePointerOver(edge, onPointer);
+  useCardBox(edge, onCard);
   return (
     <div className={className} style={{ paddingTop: top, paddingInline: side, paddingBottom: bottom }}>
       <div ref={cardRef} className="relative isolate flex flex-col" style={{ maxHeight }} data-window-card="true">

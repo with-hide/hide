@@ -26,8 +26,8 @@
 import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type IpcMainEvent, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_POINTER_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
-import { ASK_WINDOW, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
+import { ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_WINDOW, readCardBox, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AgentDesktop } from "./agentDesktop";
@@ -180,8 +180,9 @@ export class AskHost {
       this.endPicking("settings");
       this.openPrivacy("accessibility");
     });
-    ipcMain.on(ASK_POINTER_CHANNEL, (event, over: unknown) => {
-      if (this.fromAsk(event) && typeof over === "boolean" && this.ask?.isVisible()) this.pointer?.set(over);
+    ipcMain.on(ASK_CARD_CHANNEL, (event, value: unknown) => {
+      const card = readCardBox(value);
+      if (this.fromAsk(event) && card) this.pointer?.card(card);
     });
     ipcMain.on(ASK_HEIGHT_CHANNEL, (event, height: unknown) => {
       if (!this.fromAsk(event) || !this.ask) return;
@@ -423,10 +424,7 @@ export class AskHost {
     // The screen it opens on is the pick's own: a region or element on another display takes the small window there.
     const nativeRect = target.kind === "region" ? target.region : target.kind === "element" ? target.element.hitBounds : target.window.bounds;
     const dip = session.coords.toDip(nativeRect);
-    if (this.ask && !this.ask.isDestroyed()) {
-      this.ask.setBounds(askWindowBounds(dip, screen.getDisplayMatching(dip).workArea, this.askHeight));
-      this.pointer?.placed(screen.getCursorScreenPoint());
-    }
+    if (this.ask && !this.ask.isDestroyed()) this.ask.setBounds(askWindowBounds(dip, screen.getDisplayMatching(dip).workArea, this.askHeight));
     void this.read(session, target);
   }
 
@@ -618,7 +616,7 @@ export class AskHost {
     ask.blur();
     // Hidden, not closed: the page keeps what was typed for the next press.
     ask.hide();
-    this.pointer?.hidden();
+    this.pointer?.rest();
     this.deps.windowsChanged();
   }
 
@@ -753,6 +751,8 @@ export class AskHost {
         maximizable: false,
         fullscreenable: false,
         skipTaskbar: true,
+        // The first press on the card after another window took the keyboard is the card's, as on the mini.
+        acceptFirstMouse: true,
         // On macOS a panel takes the keyboard without making the app active, so the app the operator was in is still
         // active and gets the keyboard back when the panel hides.
         ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
@@ -795,7 +795,7 @@ export class AskHost {
       });
       this.ask = window;
       this.askUrl = url;
-      this.pointer = new CardPointer(window);
+      this.pointer = new CardPointer(window, () => screen.getCursorScreenPoint());
     } else {
       this.ask.setBounds(bounds);
     }
@@ -803,7 +803,7 @@ export class AskHost {
     this.ask.setAlwaysOnTop(true, "screen-saver");
     // Kept out of the windows' pictures still being taken (`press`), and shown to a screen share again once they are in.
     this.ask.setContentProtection(true);
-    this.pointer?.placed(screen.getCursorScreenPoint());
+    this.pointer?.follow();
     if (this.deps.showInactive) this.ask.showInactive();
     else {
       this.ask.show();
