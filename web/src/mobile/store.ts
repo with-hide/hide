@@ -382,7 +382,7 @@ type PhoneState = {
   /** The open bot's threads older than the frame's rows, read with `list`, oldest first. */
   botRoomOlder: BotRoomOlder | null;
   /** What was written in each box (`bot:<id>` a new post, `thread:<n>` a reply, `ask:<n>:<id>` a card's own answer), kept across a lost connection until the core takes it (B36). */
-  botDrafts: Record<string, string>;
+  botDrafts: Record<string, { text: string }>;
   /** The box whose words are on their way, and why the last send from a box was not taken. */
   botSending: { requestId: string; box: string } | null;
   botRefusal: { box: string; code: string } | null;
@@ -923,7 +923,7 @@ export function closeBot(): void {
 export function setBotDraft(box: string, text: string): void {
   usePhone.setState((state) => {
     const drafts = { ...state.botDrafts };
-    if (text) drafts[box] = text;
+    if (text) drafts[box] = { text };
     else delete drafts[box];
     return { botDrafts: drafts, botRefusal: state.botRefusal?.box === box ? null : state.botRefusal };
   });

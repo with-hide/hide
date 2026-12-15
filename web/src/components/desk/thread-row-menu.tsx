@@ -9,6 +9,7 @@ import type { Actions } from "../../actions";
 import { rowBot, rowBotFace } from "../../deskBots";
 import { threadRowReference } from "../../agentReference";
 import { threadQuote } from "../../deskQuote";
+import { botBox } from "../../deskBoxes";
 import { callDeskThreads } from "../../deskThreadCall";
 import { localDeviceId, type DeskThreadEnding, type DeskThreadRow } from "../../snapshot";
 import { useShellStore } from "../../store";
@@ -73,7 +74,7 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
         // The thread is gone and a session it started did not end (review round 1, R2): the question stays and says
         // so, where 세션도 끝내기 again ends what is left and 스레드만 지우기 leaves it running.
         const failed: DeleteFailure = answer.code === "desk_thread_sessions_not_ended" ? "sessions" : "thread";
-        if (failed === "sessions" && useUiStore.getState().deskRoom.thread === row.number) actions.deskCloseSession();
+        if (failed === "sessions" && useUiStore.getState().deskRoom.thread === row.number) actions.deskDropSide();
         return setDeleting((now) => (mine(now) ? { row, busy: false, failed, ask } : now));
       }
       setDeleting((now) => (mine(now) ? null : now));
@@ -113,15 +114,16 @@ export function useThreadRowMenu(actions: Actions, cancel?: (thread: number) => 
 }
 
 /**
- * `인용해 말하기` (mission-135): the thread's last reply, its first post when it has none, quoted over its bot room's
- * new-post box as `인용해 답글` quotes a post over a thread's box, replacing a quote the box held; that room comes forward.
+ * `인용해 말하기` (mission-135): the thread's last reply, its first post when it has none, quoted over its bot's
+ * conversation's box as `인용해 답글` quotes a post over a thread's box, replacing a quote the box held; that room comes forward.
  */
 async function quoteInRoom(actions: Actions, row: ThreadMenuRow): Promise<void> {
   const page = await callDeskThreads({ read: { thread: row.number } });
   if (!page.ok) return useShellStore.getState().noteDiagnostic(`desk thread quote: ${page.code}`);
   const bot = rowBot(row);
-  useUiStore.getState().setDeskPostQuote(bot, threadQuote(row.number, page.value, rowBotFace(row, useShellStore.getState().desk).name));
+  useUiStore.getState().setDeskBox(botBox(bot), { quote: threadQuote(row.number, page.value, rowBotFace(row, useShellStore.getState().desk).name) });
   actions.openDeskBot(bot);
+  actions.deskUnfold("centre");
 }
 
 /** `첫 글 복사`: the thread's first post whole, read from its page when the row holds only its first part (1 KiB). */

@@ -118,11 +118,9 @@ struct TypingBox {
     bot: Option<String>,
 }
 
-/// What a box's process opens with now: the thread it opens for (none for a
-/// new post), its bot and its pick.
+/// The thread a box opens for (none for a new post) and its current pick.
 struct Wanted {
     thread: Option<u64>,
-    bot: String,
     pick: DeskSelection,
 }
 
@@ -351,7 +349,6 @@ impl Runtime {
                 }
                 Wanted {
                     thread: Some(*thread),
-                    bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
                     pick: DeskSelection {
                         agent: line.agent,
                         model: line.model.clone(),
@@ -361,12 +358,10 @@ impl Runtime {
                 }
             }
             DeskBox::Post(bot) => {
-                let bot = self.desk.bots.live(Some(bot)).ok()?.id.clone();
-                let pick = self.desk_box_selection(&bot);
+                let bot = self.desk.bots.live(Some(bot)).ok()?;
                 Wanted {
                     thread: None,
-                    bot,
-                    pick,
+                    pick: self.desk_box_selection(&bot.id),
                 }
             }
         };
@@ -424,17 +419,13 @@ impl Runtime {
             Some(thread) => held.thread == Some(thread) && held.profile == wanted.pick.profile,
             None => preload.pick.as_ref() == Some(&wanted.pick),
         };
-        same && preload.bot == self.desk_bot_seat_of(&wanted.bot)
+        same && preload.bot == self.desk_box_bot(&preload.for_box)
     }
 
     /// Opens box `of`'s process in empty seat `seat`, as its first message's
     /// turn would open it (`desk_opening`), with no words sent.
     fn desk_preload_start(&mut self, seat: usize, of: DeskBox, wanted: Wanted) {
-        let Wanted {
-            thread,
-            bot: _,
-            pick,
-        } = wanted;
+        let Wanted { thread, pick } = wanted;
         let Some(agent) = pick.agent else {
             return;
         };
@@ -753,6 +744,45 @@ mod tests {
         done(runtime, seat);
         runtime.desk_seat_close(seat, Close::Slept);
         orders(received);
+    }
+
+    #[test]
+    fn continued_typing_keeps_one_process_for_each_kind_of_box() {
+        for kind in ["post", "thread", "conversation"] {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 8);
+            let of = if kind == "post" {
+                json!({"bot": "hide"})
+            } else {
+                let thread = if kind == "conversation" {
+                    let sent = call(
+                        &mut runtime,
+                        json!({"send": {"source": "conversation", "text": "a"}}),
+                    )
+                    .expect("conversation");
+                    sent["thread"].as_u64().unwrap()
+                } else {
+                    post(&mut runtime, "a")
+                };
+                answered_and_closed(&mut runtime, &received, thread);
+                json!({"thread": thread})
+            };
+
+            typing(&mut runtime, of.clone(), true);
+            let first = orders(&received);
+            assert_eq!(opens(&first).len(), 1, "{kind}");
+            assert!(ends(&first).is_empty(), "{kind}");
+            let (seat, open) = opens(&first)[0];
+            assert_eq!(open.bot.brief.conversation, kind == "conversation");
+            // The fit runs both while the process opens and after it reports ready.
+            runtime.desk_dispatch();
+            opened(&mut runtime, seat, open.tag, "claude-kept", 503);
+            typing(&mut runtime, of, true);
+            runtime.desk_dispatch();
+            let again = orders(&received);
+            assert!(ends(&again).is_empty(), "{kind} closed while typing");
+            assert!(opens(&again).is_empty(), "{kind} opened again");
+        }
     }
 
     /// Mission-132 c1: the first keystroke in a bot's box opens a process

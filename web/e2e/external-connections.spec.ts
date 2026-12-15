@@ -108,7 +108,7 @@ test("a bot's overview connects the bot, the program joins with the sentence's c
   }
 });
 
-test("a direct local post names the program on the room row and in the thread", async ({ page }) => {
+test("a direct local post stays out of the bot's conversation and names the program in its thread", async ({ page }) => {
   // A real post through the bundled daemon catches a writer dropped anywhere before the room renders.
   const engine = await startFixture({ agents: false });
   let daemon = await startHided(engine, "outside-author", undefined, {}, true);
@@ -119,10 +119,10 @@ test("a direct local post names the program on the room row and in the thread", 
     await page.locator('[data-sidebar-bot="hide"]').click();
     await expect(page.locator('[data-desk-chat-column] [data-desk-composer-input]')).toBeVisible();
     ok(toolRunner(daemon, home)(["bot", "send", "hide", "--from", "Muse", "--body", "Summarize the notes", "--intent", "summary", "--json"]), "send");
-    const row = page.locator("[data-desk-thread-row]").filter({ hasText: "Summarize the notes" });
-    await expect(row.locator("[data-post-author]")).toHaveText("Me · via Muse");
-    await expect(row.locator("[data-post-author-chip]")).toHaveCount(0);
-    await row.locator("[data-desk-thread-open]").click();
+    // Its answer is to read, in 개요 › 지금; the conversation holds nothing of it.
+    await page.locator("[data-desk-head-now]").click();
+    await page.locator("[data-desk-now-line]").filter({ hasText: "Summarize the notes" }).click();
+    await expect(page.locator("[data-desk-chat-column] [data-desk-line], [data-desk-chat-column] [data-scroll-anchor]")).toHaveCount(0);
     await expect(page.locator("[data-hide-bot-thread] [data-post-author]")).toHaveText("Me · via Muse");
   } finally {
     daemon.stop();

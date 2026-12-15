@@ -14,9 +14,10 @@ import { DayClock, ThreadClock } from "../desk/thread-clock";
  * `message` names the one answer the row is part of (a bot reply's turn), whose rows are one message however long it
  * took, as the rows inside it carry times out of order, and `messageAt` is that answer's own time, which answers are
  * compared by whatever their rows carry (review round 2, C2); a session's lines each carry their own time in order,
- * and neither.
+ * and neither. `apart` starts a message of its own whoever wrote the one before: something stands between them (the lines
+ * of the threads started from it).
  */
-export type MessageWriter = { key: string; at: number | null; message?: string; messageAt?: number | null };
+export type MessageWriter = { key: string; at: number | null; message?: string; messageAt?: number | null; apart?: boolean };
 
 /**
  * Whether each row joins the message before it: a row of the same answer always (`message`, review round 1 C2: a
@@ -36,7 +37,7 @@ export function messageGroups<R, W extends MessageWriter = MessageWriter>(rows: 
     const sameAnswer = writer?.message !== undefined && writer.message === before?.message;
     // An answer is compared by its own time, a card at its start or its end whatever time it came at.
     const own = writer === null ? null : writer.message !== undefined ? (writer.messageAt ?? writer.at) : writer.at;
-    const grouped = writer !== null && before !== null && before.key === writer.key && (sameAnswer || own === null || before.compared === null || groupsWith(before.compared, own));
+    const grouped = writer !== null && before !== null && !writer.apart && before.key === writer.key && (sameAnswer || own === null || before.compared === null || groupsWith(before.compared, own));
     const at = writer?.at ?? (grouped ? (before?.shown ?? null) : null);
     const head = grouped ? before!.head : index;
     const timed = grouped && !sameAnswer && writer.at !== null && (before!.shown === null || minute(writer.at) !== minute(before!.shown));

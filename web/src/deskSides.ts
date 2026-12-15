@@ -4,6 +4,7 @@
 // room's thread in front (`desk_front`), so a room comes back as it was left
 // after another bot's, another screen and a restart.
 
+import { deskThreadNow } from "./deskFront";
 import { DEFAULT_BOT, DESK_ROOM_CLOSED, openBot, openThread, type DeskRoomWindow } from "./deskRoom";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
@@ -51,14 +52,15 @@ export function installDeskRoom(send: (room: DeskRoomSide) => void): () => void 
       useUiStore.getState().setDeskRoom((room) => (room === DESK_ROOM_CLOSED && kept ? { ...room, thread: kept.thread ?? null } : room));
     }
     const { bot, thread } = useUiStore.getState().deskRoom;
-    const key = JSON.stringify([bot, thread]);
+    // A conversation's first message gives it a desk, which the core brings in front when the room is named again.
+    const key = JSON.stringify([bot, thread, deskThreadNow()]);
     if (key === sent) return;
     sent = key;
     named.set(bot, thread);
     send({ bot, thread });
   };
   const unsubscribeShell = useShellStore.subscribe((state, previous) => {
-    if (state.connection !== previous.connection || (!found && state.desk !== previous.desk)) report();
+    if (state.connection !== previous.connection || (!found && state.desk !== previous.desk) || state.deskThreads !== previous.deskThreads) report();
   });
   const unsubscribeUi = useUiStore.subscribe((state, previous) => {
     if (state.deskRoom !== previous.deskRoom) report();

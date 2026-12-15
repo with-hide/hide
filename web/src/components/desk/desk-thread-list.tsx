@@ -15,15 +15,12 @@ import { sameData, useSteady } from "../../steady";
 import { BotFace, BotFaceWithDot, type DeskBotFaceOf } from "../bot-mark";
 import { EntryContextMenu } from "../entry-menu";
 import { ThreadMark } from "./thread-mark";
-import { formatDateTime } from "../../i18n/format";
 import { useInterfaceTranslation } from "../../i18n/client";
-import { requireInterfaceLanguage } from "../../i18n/locale";
 import { THREAD_STATE, groupsWith, previewText, sameDay, threadStateWord, threadWash } from "../../deskThreads";
 import type { DeskJob, DeskThreadProject, DeskThreadRow, SessionPull } from "../../snapshot";
 import { rowProjectNames } from "../../deskBots";
 import { cn } from "../../lib/utils";
 import { PicturePreview } from "../conversation/image-preview";
-import { RuleLine } from "../conversation/rule-line";
 import { Button } from "../ui/button";
 import { RowOverlayButton, RowOverlayPress } from "../ui/row-button";
 import { AuthorFace, AuthorName, authorKey } from "./post-author";
@@ -31,6 +28,7 @@ import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 import { Hint } from "../ui/tooltip";
 import { FoundWords, SentFiles } from "./desk-chat";
 import { QuoteBlock } from "./post-menu";
+import { DayCaption } from "./day-caption";
 import { splitQuote } from "../../deskQuote";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { AgoWords, ThreadClock } from "./thread-clock";
@@ -293,17 +291,6 @@ function RowProjects({ places, onFilter }: { places: RowNames; onFilter?: (proje
   ) : <span className="flex min-w-0 items-center gap-xxs" title={all} data-desk-thread-project={first.id} data-desk-thread-project-add={places.add ? "true" : undefined}>{words}</span>;
 }
 
-/** One day's caption over its first post, the newest day `오늘` (Doop FeedDivider): words and a line, no box. */
-function DayCaption({ at }: { at: number }) {
-  const { t, i18n } = useInterfaceTranslation();
-  const today = sameDay(at, Date.now());
-  return (
-    <RuleLine align="start" className="px-xl py-sm" data-desk-thread-day="true">
-      {today ? t("desk.list.today") : formatDateTime(requireInterfaceLanguage(i18n.language), at, { month: "long", day: "numeric" })}
-    </RuleLine>
-  );
-}
-
 /**
  * The center list (B5-B8, B46): the posts oldest first under their day's caption, `이전 스레드 더 보기` at the top
  * while older threads exist, and the room's empty face (`empty`) while there is none.
@@ -416,7 +403,7 @@ export function DeskThreadList({ rows, more, loading = false, failure = null, op
         const sameWriter = before !== null && authorKey(before.opener) === authorKey(row.opener);
         return (
           <Fragment key={row.number}>
-            {day ? <DayCaption at={row.at_unix_ms} /> : null}
+            {day ? <DayCaption at={row.at_unix_ms} className="px-xl" /> : null}
             <ThreadListRow row={row} size={size} child={child} pulls={pulls} selected={open === row.number} jobs={jobs} bot={bot} working={working} grouped={!day && sameWriter && groupsWith(before!.at_unix_ms, row.at_unix_ms)} cancelFailed={failure?.kind === "cancel" && failure.thread === row.number} found={found?.thread === row.number ? found.term : null} onOpen={onOpen} onCancel={onCancel} onFilter={onFilter} onAction={onAction} />
           </Fragment>
         );

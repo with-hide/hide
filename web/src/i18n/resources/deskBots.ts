@@ -4,6 +4,8 @@ import type { Catalog, Catalogs } from "../schema";
 // menu, the bot settings window and the delete that asks once. The Korean is
 // the drawings' own words.
 export const deskBotsEnglish = {
+  "deskBots.post.start": "Open a thread",
+  "deskBots.post.startHere": "Open a thread here",
   "deskBots.section": "Bots",
   "deskBots.beta": "Beta",
   "deskBots.beta.hint": "Beta: this may change or go away",
@@ -28,7 +30,7 @@ export const deskBotsEnglish = {
   "deskBots.settings.photo": "From a picture file…",
   "deskBots.settings.fromName": "Read from the name again",
   "deskBots.settings.agent": "Agent · model",
-  "deskBots.settings.agentNote": "The default for a new post. The box can change it for that post alone.",
+  "deskBots.settings.agentNote": "The agent and its profile start with the next new thread. The model also takes effect in this bot's conversation from its next answer.",
   "deskBots.settings.project": "Start folder (optional)",
   "deskBots.settings.projectNone": "Not set",
   "deskBots.settings.projectNote": "New threads start here. It can work on other projects too.",
@@ -58,8 +60,8 @@ export const deskBotsEnglish = {
   "deskBots.refused.desk_bots_large": "The bot list is full. Try again in a moment.",
   "deskBots.refused.other": "It didn't save. Try again.",
   "deskBots.delete.title": "Delete the “{{name}}” bot?",
-  "deskBots.delete.body_one": "The conversation of {{count}} thread and this bot's memory are deleted. This can't be undone.",
-  "deskBots.delete.body_other": "The conversations of {{count}} threads and this bot's memory are deleted. This can't be undone.",
+  "deskBots.delete.body_one": "Your conversation with this bot, {{count}} thread and its memory are deleted. This can't be undone.",
+  "deskBots.delete.body_other": "Your conversation with this bot, {{count}} threads and its memory are deleted. This can't be undone.",
   "deskBots.delete.running_one": "{{count}} session it started keeps running. It becomes your session, in its own tab and lists.",
   "deskBots.delete.running_other": "{{count}} sessions it started keep running. They become your sessions, in their own tabs and lists.",
   "deskBots.delete.automations_one": "{{count}} automation that uses this bot stops.",
@@ -131,6 +133,8 @@ export const deskBotsEnglish = {
 };
 
 const ko: Catalog<typeof deskBotsEnglish> = {
+  "deskBots.post.start": "스레드 열기",
+  "deskBots.post.startHere": "여기서 스레드 열기",
   "deskBots.section": "봇",
   "deskBots.beta": "Beta",
   "deskBots.beta.hint": "베타: 바뀌거나 빠질 수 있어요",
@@ -155,7 +159,7 @@ const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.settings.photo": "사진 파일에서…",
   "deskBots.settings.fromName": "이름에서 다시 정하기",
   "deskBots.settings.agent": "에이전트 · 모델",
-  "deskBots.settings.agentNote": "새 글의 기본값이에요. 입력칸에서 그 글만 바꿀 수 있어요.",
+  "deskBots.settings.agentNote": "에이전트와 프로필은 새 스레드부터 적용돼요. 모델은 이 봇과의 대화에도 다음 답부터 적용돼요.",
   "deskBots.settings.project": "시작 폴더 (선택)",
   "deskBots.settings.projectNone": "정하지 않음",
   "deskBots.settings.projectNote": "새 스레드가 여기서 시작해요. 다른 프로젝트 일도 시킬 수 있어요",
@@ -185,8 +189,8 @@ const ko: Catalog<typeof deskBotsEnglish> = {
   "deskBots.refused.desk_bots_large": "봇 목록이 꽉 찼어요. 잠시 뒤에 다시 해 주세요.",
   "deskBots.refused.other": "저장하지 못했어요. 다시 해 주세요.",
   "deskBots.delete.title": "“{{name}}” 봇을 지울까요?",
-  "deskBots.delete.body_one": "스레드 {{count}}개의 대화와 이 봇의 기억이 지워져요. 되돌릴 수 없어요.",
-  "deskBots.delete.body_other": "스레드 {{count}}개의 대화와 이 봇의 기억이 지워져요. 되돌릴 수 없어요.",
+  "deskBots.delete.body_one": "이 봇과 나눈 대화와 스레드 {{count}}개, 이 봇의 기억이 지워져요. 되돌릴 수 없어요.",
+  "deskBots.delete.body_other": "이 봇과 나눈 대화와 스레드 {{count}}개, 이 봇의 기억이 지워져요. 되돌릴 수 없어요.",
   "deskBots.delete.running_one": "이 봇이 띄운 세션 {{count}}개는 계속 돌아요. 내 세션이 되어 제 탭과 목록에 보여요.",
   "deskBots.delete.running_other": "이 봇이 띄운 세션 {{count}}개는 계속 돌아요. 내 세션이 되어 제 탭과 목록에 보여요.",
   "deskBots.delete.automations_one": "이 봇을 쓰는 자동화 {{count}}개는 멈춰요.",
@@ -258,6 +262,8 @@ const ko: Catalog<typeof deskBotsEnglish> = {
 };
 
 const zh: Catalog<typeof deskBotsEnglish> = {
+  "deskBots.post.start": "打开线程",
+  "deskBots.post.startHere": "从这里打开线程",
   "deskBots.section": "机器人",
   "deskBots.beta": "Beta",
   "deskBots.beta.hint": "测试版：可能会变化或移除",
@@ -282,7 +288,7 @@ const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.settings.photo": "从图片文件…",
   "deskBots.settings.fromName": "按名称重新生成",
   "deskBots.settings.agent": "智能体 · 模型",
-  "deskBots.settings.agentNote": "新帖子的默认值。输入框可以只为那条帖子更改。",
+  "deskBots.settings.agentNote": "智能体和配置从下一个新线程开始生效。模型也会从下一次回答起用于与这个机器人的对话。",
   "deskBots.settings.project": "起始文件夹（可选）",
   "deskBots.settings.projectNone": "未设置",
   "deskBots.settings.projectNote": "新线程从这里开始。也可以让它做其他项目的事",
@@ -312,8 +318,8 @@ const zh: Catalog<typeof deskBotsEnglish> = {
   "deskBots.refused.desk_bots_large": "机器人列表已满，请稍后再试。",
   "deskBots.refused.other": "未能保存，请重试。",
   "deskBots.delete.title": "删除“{{name}}”机器人？",
-  "deskBots.delete.body_one": "{{count}} 个线程的对话和这个机器人的记忆将被删除，且无法撤销。",
-  "deskBots.delete.body_other": "{{count}} 个线程的对话和这个机器人的记忆将被删除，且无法撤销。",
+  "deskBots.delete.body_one": "与这个机器人的对话、{{count}} 个线程和它的记忆将被删除，且无法撤销。",
+  "deskBots.delete.body_other": "与这个机器人的对话、{{count}} 个线程和它的记忆将被删除，且无法撤销。",
   "deskBots.delete.running_one": "它启动的 {{count}} 个会话会继续运行，成为你的会话，显示在各自的标签页和列表中。",
   "deskBots.delete.running_other": "它启动的 {{count}} 个会话会继续运行，成为你的会话，显示在各自的标签页和列表中。",
   "deskBots.delete.automations_one": "使用此机器人的 {{count}} 个自动化会停止。",
@@ -385,6 +391,8 @@ const zh: Catalog<typeof deskBotsEnglish> = {
 };
 
 const ja: Catalog<typeof deskBotsEnglish> = {
+  "deskBots.post.start": "スレッドを開く",
+  "deskBots.post.startHere": "ここからスレッドを開く",
   "deskBots.section": "ボット",
   "deskBots.beta": "Beta",
   "deskBots.beta.hint": "ベータ: 変わったりなくなったりすることがあります",
@@ -409,7 +417,7 @@ const ja: Catalog<typeof deskBotsEnglish> = {
   "deskBots.settings.photo": "画像ファイルから…",
   "deskBots.settings.fromName": "名前から決め直す",
   "deskBots.settings.agent": "エージェント · モデル",
-  "deskBots.settings.agentNote": "新しい投稿の既定値です。入力欄でその投稿だけ変えられます。",
+  "deskBots.settings.agentNote": "エージェントとプロファイルは次の新しいスレッドから変わります。モデルはこのボットとの会話にも次の返事から反映されます。",
   "deskBots.settings.project": "開始フォルダー（任意）",
   "deskBots.settings.projectNone": "未設定",
   "deskBots.settings.projectNote": "新しいスレッドはここから始まります。ほかのプロジェクトの作業も頼めます",
@@ -439,8 +447,8 @@ const ja: Catalog<typeof deskBotsEnglish> = {
   "deskBots.refused.desk_bots_large": "ボットの一覧がいっぱいです。少し待ってからもう一度試してください。",
   "deskBots.refused.other": "保存できませんでした。もう一度試してください。",
   "deskBots.delete.title": "「{{name}}」ボットを削除しますか？",
-  "deskBots.delete.body_one": "スレッド {{count}} 件の会話とこのボットの記憶が削除されます。元に戻せません。",
-  "deskBots.delete.body_other": "スレッド {{count}} 件の会話とこのボットの記憶が削除されます。元に戻せません。",
+  "deskBots.delete.body_one": "このボットとの会話、スレッド {{count}} 件、このボットの記憶が削除されます。元に戻せません。",
+  "deskBots.delete.body_other": "このボットとの会話、スレッド {{count}} 件、このボットの記憶が削除されます。元に戻せません。",
   "deskBots.delete.running_one": "このボットが起動したセッション {{count}} 件は動き続けます。あなたのセッションになり、自分のタブと一覧に表示されます。",
   "deskBots.delete.running_other": "このボットが起動したセッション {{count}} 件は動き続けます。あなたのセッションになり、自分のタブと一覧に表示されます。",
   "deskBots.delete.automations_one": "このボットを使う自動化 {{count}} 件は止まります。",

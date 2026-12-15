@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { agentShowDesk, clearFromList, closeLastTab, forgetFromList, showViews, toggleLeft, closeSide, deskFindPlace, deskThread, editAutomationOver, leftSession, openAutomationSide, openBot, openNow, openSettings, openWeek, rightSide, toggleProjectFiles, DESK_ROOM_CLOSED, deskShown, endTerminal, followMoved, hideDesk, leaveRoom, namesView, openSession, openThread, outputNamed, roomWidths, showDesk, takeAnswer, takeReply, takeSeek, toggleExpanded, toggleExplorer, toggleTerminal, threadFilesPress, threadPick, type DeskRoomWindow } from "./deskRoom";
+import { deskThread } from "./deskFront";
+import { agentShowDesk, clearFromList, closeLastTab, closeSide, DESK_ROOM_CLOSED, deskFindPlace, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, openBox, openNow, openSession, openSettings, openStart, openThread, openWeek, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, unfoldBox } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -82,9 +83,9 @@ describe("Desk's room", () => {
   // Operator decision 2026-11-27: every left floats over the room, so leaving the room folds them all.
   it("folds the left, a session there with it, when the room is left, keeping the thread at the right", () => {
     const room = toggleExplorer(toggleExpanded(openSession(openThread(DESK_ROOM_CLOSED, 12), "p1", { answer: true })));
-    expect(leaveRoom(room)).toEqual({ ...DESK_ROOM_CLOSED, thread: 12 });
+    expect(leaveRoom(room)).toEqual(openThread(DESK_ROOM_CLOSED, 12));
     const bare = openThread(DESK_ROOM_CLOSED, 12);
-    expect(leaveRoom(bare)).toBe(bare);
+    expect(leaveRoom(bare)).toEqual(bare);
   });
 
   // Operator decision 2026-12-01: `터미널 ⌘J` turns the left between the session's terminal and its conversation, whose
@@ -260,22 +261,64 @@ describe("a thread at the right", () => {
     expect(rightSide(replies, true)).toBe("thread");
     const session = openSession(replies, "p4");
     expect(session.thread).toBe(12);
-    expect(openThread(session, 12)).toBe(session);
-    expect(deskThread(session)).toBe(12);
+    expect(openThread(session, 12), "pressed again, only its box takes the cursor").toEqual({ ...session, keyboard: "side" });
+    expect(deskThread(session, null)).toBe(12);
   });
 
-  // Operator 2026-12-03: a 내 차례 press asks for the reply box's keyboard, already open or not; once the box took it,
-  // or any other open, a close or leaving the room, nothing takes it again.
-  it("asks for the reply box's keyboard on a 내 차례 open until the box takes it or the room moves on", () => {
-    const asked = openThread(DESK_ROOM_CLOSED, 12, DESK_ROOM_CLOSED.bot, { reply: true });
-    expect(asked).toMatchObject({ thread: 12, reply: 12 });
-    expect(openThread(openThread(DESK_ROOM_CLOSED, 12), 12, DESK_ROOM_CLOSED.bot, { reply: true }).reply, "already open").toBe(12);
-    expect(takeReply(asked, 12).reply).toBeNull();
-    expect(takeReply(asked, 3)).toBe(asked);
-    expect(openThread(asked, 3).reply).toBeNull();
-    expect(openSession(asked, "p4").reply).toBeNull();
-    expect(closeSide(asked).reply).toBeNull();
-    expect(leaveRoom(asked).reply).toBeNull();
+  // Contract B21: a thread pressed anywhere, already open or not, gives its box the cursor, which takes it once; a close
+  // from the operator gives it to the conversation's box, and any other open lets it go.
+  it("asks for its box's keyboard when it opens until the box takes it or the room moves on", () => {
+    const asked = openThread(DESK_ROOM_CLOSED, 12);
+    expect(asked).toMatchObject({ thread: 12, box: "side", keyboard: "side" });
+    const taken = takeKeyboard(asked, "side");
+    expect(taken.keyboard).toBeNull();
+    expect(takeKeyboard(asked, "centre"), "the other box takes nothing").toBe(asked);
+    expect(openThread(taken, 12).keyboard, "already open").toBe("side");
+    expect(openThread(taken, 12, taken.bot, { reply: false }).keyboard, "an open that only shows it").toBeNull();
+    expect(openSession(asked, "p4").keyboard).toBeNull();
+    expect(closeSide(asked)).toMatchObject({ thread: null, box: "centre", keyboard: null });
+    expect(closeSide(asked, true)).toMatchObject({ thread: null, box: "centre", keyboard: "centre" });
+  });
+
+  // Contract B21, B22: each bot comes back to the box it was left in, and a fold follows the cursor, never the scroll or a
+  // selection, which change nothing here.
+  it("keeps which of the two boxes is open by bot, and opens the centre's while nothing at the right has a box", () => {
+    const none = { centre: false, side: false };
+    const both = openThread(DESK_ROOM_CLOSED, 12, "a");
+    expect(openBox(both, false, none)).toBe("side");
+    const centre = unfoldBox(both, "centre");
+    expect(centre).toMatchObject({ box: "centre", keyboard: "centre" });
+    expect(openBox(centre, false, none)).toBe("centre");
+    expect(openBox(centre, true, none), "a narrow room's right side stands over the conversation").toBe("side");
+    const other = openThread(openBot(centre, "b"), 3, "b");
+    expect(other.box).toBe("side");
+    expect(openBot(other, "a", { thread: 12 })).toMatchObject({ thread: 12, box: "centre" });
+    expect(openBot(openBot(other, "a"), "b", { thread: 3 })).toMatchObject({ thread: 3, box: "side", keyboard: "side" });
+    expect(openBox({ ...both, settings: { id: "a" } }, false, none), "the settings have no box").toBe("centre");
+    expect(openBox(both, false, { centre: false, side: true }), "a blocked box folds the other never").toBe("centre");
+    expect(unfoldBox(DESK_ROOM_CLOSED, "side")).toBe(DESK_ROOM_CLOSED);
+  });
+
+  // Contract B6 (drawing 07): `스레드 열기` stands an empty new thread; its first send puts the thread in its place.
+  it("stands a new thread from a message until its first words are taken, and only there", () => {
+    const start = { conversation: 99, item: 10 };
+    const open = openStart(openThread(DESK_ROOM_CLOSED, 12), start);
+    expect(open).toMatchObject({ thread: null, start, box: "side", keyboard: "side" });
+    expect(rightSide(open, true)).toBe("start");
+    expect(sentStart(open, start, 13)).toMatchObject({ thread: 13, start: null, keyboard: "side" });
+    const moved = openThread(open, 12);
+    expect(moved.start).toBeNull();
+    expect(sentStart(moved, start, 13), "the operator opened another thread meanwhile").toBe(moved);
+    expect(sentStart(unfoldBox(open, "centre"), start, 13), "writing in the conversation, the cursor stays there").toMatchObject({ thread: 13, box: "centre", keyboard: null });
+  });
+
+  // Contract B23 (drawing 08): the message a thread started from is gone to with the side and the cursor staying; in a
+  // narrow room the thread stands over the conversation, so it closes.
+  it("goes to the message a thread started from, the thread staying but in a narrow room", () => {
+    const start = { conversation: 99, item: 10 };
+    const open = takeKeyboard(openThread(DESK_ROOM_CLOSED, 12), "side");
+    expect(showStart(open, start, false), "the keyboard goes back to the box it was in").toEqual({ ...open, seek: { thread: 99, item: 10, exact: true }, keyboard: "side" });
+    expect(showStart(open, start, true)).toMatchObject({ thread: null, seek: { thread: 99, item: 10, exact: true } });
   });
 
   // Operator decisions 2026-12-04 and 2026-12-09: each thread has its own left, and moving back to one shows it as it was
@@ -299,7 +342,7 @@ describe("a thread at the right", () => {
     expect(openThread(closeSide(shown), 12).left, "the thread's left after 개요").not.toBeNull();
     expect(openBot(shown, "creator").left, "another bot's 개요 shows the room's own left").toBeNull();
     expect(openThread(shown, 3, "creator").left, "another bot's thread").toBeNull();
-    expect(deskThread(closeSide(shown))).toBeNull();
+    expect(deskThread(closeSide(shown), null)).toBeNull();
     // Leaving the room folds every left, so the room opens folded (operator decision 2026-11-27).
     const away = leaveRoom(openThread(shown, 3));
     expect(away.kept).toEqual([]);
@@ -447,12 +490,12 @@ describe("rightSide", () => {
 });
 
 describe("deskFindPlace", () => {
-  it("finds in the thread with the keyboard at the right, in the session with it at the left, else in the room's posts", () => {
+  it("finds in the thread with the keyboard at the right, in the session with it at the left, else in the bot's conversation", () => {
     const room = openSession(openThread(DESK_ROOM_CLOSED, 12), "p4");
-    expect(deskFindPlace(room, "side")).toEqual({ bot: { thread: 12 } });
-    expect(deskFindPlace(room, "left")).toEqual({ session: "p4" });
-    expect(deskFindPlace(room, null)).toEqual({ bot: { room: DESK_ROOM_CLOSED.bot } });
-    expect(deskFindPlace(openThread(DESK_ROOM_CLOSED, 12), "left")).toEqual({ bot: { room: DESK_ROOM_CLOSED.bot } });
+    expect(deskFindPlace(room, "side", 99)).toEqual({ bot: { thread: 12 } });
+    expect(deskFindPlace(room, "left", 99)).toEqual({ session: "p4" });
+    expect(deskFindPlace(room, null, 99)).toEqual({ bot: { thread: 99 } });
+    expect(deskFindPlace(openThread(DESK_ROOM_CLOSED, 12), "left", null), "a bot never talked to").toEqual({ bot: { room: DESK_ROOM_CLOSED.bot } });
   });
 });
 

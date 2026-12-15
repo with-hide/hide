@@ -20,7 +20,7 @@ describe("a bot's room", () => {
   it("comes forward on its tile with the right side kept for it, 개요 where none is, and a thread or a session of another bot brings that bot's room", () => {
     const open = openThread(DESK_ROOM_CLOSED, 4, "b1");
     expect(open).toMatchObject({ bot: "b1", thread: 4, left: null });
-    expect(openBot(open, "b1")).toBe(open);
+    expect(openBot({ ...open, keyboard: null }, "b1"), "the same room, its box taking the cursor").toEqual(open);
     expect(openBot(open, "hide")).toMatchObject({ bot: "hide", thread: null, left: null });
     // A side an older Hide kept with a session comes back on its thread, else on 개요: a session never stands at the
     // right (operator decision 2026-12-09, thread #66).

@@ -107,7 +107,8 @@ const nothing = () => undefined;
 export function BotBoxComposer({ box, placeholder, label, agent = null, bar = null, pickFirst = false, sends = true, context = null, tray = null }: { box: BotBox; placeholder: string; label: string; agent?: string | null; /** The tray over a thread's box (`ThreadAsks`), directly over the field and tucked behind its top edge, as over the desktop's. */ tray?: ReactNode; /** The box's agent bar (`useBotBar`), under its words as on the desktop. */ bar?: ReactNode; /** No agent chosen: the line under the box asks for one and nothing is sent until one is. */ pickFirst?: boolean; /** Whether send goes now (`useBotBar`): it waits while the chosen agent takes no message. */ sends?: boolean; context?: DeskContextUsage | null }) {
   const { t } = useInterfaceTranslation();
   const key = boxKey(box);
-  const text = usePhone((s) => s.botDrafts[key] ?? "");
+  const draft = usePhone((s) => s.botDrafts[key]);
+  const text = draft?.text ?? "";
   const sending = usePhone((s) => s.botSending?.box === key);
   const busy = usePhone((s) => s.botSending !== null);
   const refusal = usePhone((s) => (s.botRefusal?.box === key ? s.botRefusal.code : null));
@@ -132,7 +133,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
         <Composer
           value={text}
           onChange={(value) => setBotDraft(key, value)}
-          onSubmit={() => sendBot(box, text)}
+          onSubmit={() => sendBot(box, text, draft)}
           lines
           placeholder={placeholder}
           disabled={!connected}

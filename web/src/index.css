@@ -142,6 +142,21 @@
 }
 
 /*
+ * A thread the bot opened while the operator reads or writes (`ThreadLines`): its line slides in under the message it
+ * started from over --motion-list-move seconds and lights once (`FoundWash`); the words around it are laid out at once,
+ * so nothing the operator is at moves twice. A reduced-motion setting shows it as it is.
+ */
+@theme inline {
+  --animate-line-arrive: line-arrive calc(var(--motion-list-move) * 1s) ease-out 1;
+}
+@keyframes line-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(calc(-1 * var(--spacing-sm)));
+  }
+}
+
+/*
  * A status mark's one circle (`MarkCircle`, StatusMark, MissionNodeMark): a
  * change of state moves its colour and its fill over --motion-status-change
  * seconds, so a ring filling into a dot or a grey dot turning orange is seen

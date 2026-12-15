@@ -822,6 +822,29 @@ it("answers a card in the operator's own words, and says why the core refused a 
   }
 });
 
+it.each(["bot:notes", "thread:12"])("keeps a new edit even when it spells the sent words again in %s", async (key) => {
+  const { q, serve, click, answer, type, unmount } = await connect();
+  try {
+    await serve(BOTS);
+    if (key === "bot:notes") {
+      await click('[data-phone-tab="agents"]');
+      await click("[data-phone-bot=notes] button");
+    } else {
+      await click("[data-phone-bot-ask] button");
+      await answer({ ok: true, value: page() });
+    }
+    const input = `[data-phone-bot-input="${key}"]`;
+    await type(input, "again");
+    await click(`[data-phone-bot-box="${key}"] [data-phone-bot-send]`);
+    await type(input, "next");
+    await type(input, "again");
+    await answer({ ok: true, value: { thread: 12 } });
+    expect((q(input) as HTMLTextAreaElement).value).toBe("again");
+  } finally {
+    await unmount();
+  }
+});
+
 // The key a post carries (bots node's contract, B52): a resend after a dropped link goes under the same request id and intent,
 // so hided answers it with the first answer and the core makes one thread.
 it("posts to a bot from its room, keeps the words when the computer is out of reach, and sends them again under the same key", async () => {
