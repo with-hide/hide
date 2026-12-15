@@ -52,9 +52,13 @@ For an explicit folder no registered checkout holds, the target node checks the 
 The project is temporary and is added only when the child starts.
 An SSH device uses its node and the connected Hide's catalog.
 A paired computer checks and registers it in its own Hide ([ADR 0041](../adr/0041-peer-connection.md#the-two-cores-stream)).
-If that Hide cannot open the folder, update it there (`update_needed`).
+If that Hide is too old to open an unlisted folder, update it there (`update_needed`).
+If the link drops as a late child registers, repeat the same intent once connected so its host can finish listing the folder without starting another child.
 The device must permit the start before any folder read.
-Wait and retry for a project list still loading (`spawn_project_loading`) or an open in progress (`project_open_busy`), or wait a minute after six opens (`project_open_rate_limited`).
+Wait and retry for a project list still loading (`spawn_project_loading`) or an open in progress (`project_open_busy`), or wait a minute after six attempts (`project_open_rate_limited`).
+Only one folder check runs at a time in each group, including checks that fail.
+Local and SSH starts share a limit, and requests from paired computers share a separate one.
+A retry while the start line is busy spends no check.
 A missing folder is `spawn_folder_missing` and is never created.
 A listed folder gone or unreadable is `spawn_folder_unreadable`.
 A folder in a Git repository needs a branch (`spawn_repo_required`).
