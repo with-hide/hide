@@ -99,6 +99,17 @@ export function ownText(node: AdNode, role = node.role): string {
   return clean(node.name) ? (node.name ?? "") : (node.description ?? "");
 }
 
+/**
+ * The words inside `node`, as a bundle's lines under it show them: each
+ * descendant's own words (`ownText`) in reading order, joined as written.
+ * The one reading of what a box holds (`act/ladders.ts`, `readBox`), so a
+ * box whose words sit in a nested run or in a link's name is never read as
+ * an empty one.
+ */
+export function innerText(node: AdNode): string {
+  return (node.children ?? []).map((child) => ownText(child, nodeRole(child)) + innerText(child)).join("");
+}
+
 function texts(node: AdNode): string[] {
   return (node.children ?? []).flatMap((child) => [...(isTextRole(child.role) ? [clean(ownText(child))] : []), ...texts(child)]).filter(Boolean);
 }

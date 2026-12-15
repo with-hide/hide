@@ -134,6 +134,10 @@ export class Takeover {
       }
     }
     let answer: Record<string, unknown> = result;
+    if (step) {
+      // Who it was asked about stays here for the step; the agent is told what will be done, not how Hide knows it.
+      answer = { ...result, physical: { ...step, target: undefined } };
+    }
     const stands = this.standing(conversationId);
     if (stands) answer = { ...answer, screen: stands };
     if (step) {

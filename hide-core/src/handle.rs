@@ -1203,16 +1203,19 @@ impl Core {
         Ok(value)
     }
 
-    /// The thread a Desk seat caller runs in and the window its
-    /// conversation was last asked over with the hotkey (`hide app`'s
-    /// default window).
+    /// The thread a Desk seat caller runs in, the window its conversation
+    /// was last asked over with the hotkey (`hide app`'s default window)
+    /// and the turn it runs, in the order its turns started.
     pub fn desk_caller_conversation(
         &self,
         caller: &str,
-    ) -> Option<(u64, Option<crate::model::DeskPicked>)> {
+    ) -> Option<crate::model::DeskCallerConversation> {
         let runtime = lock_recover(&self.runtime);
-        let thread = runtime.desk_caller_thread(caller)?;
-        Some((thread, runtime.desk_caller_picked(caller).cloned()))
+        Some(crate::model::DeskCallerConversation {
+            thread: runtime.desk_caller_thread(caller)?,
+            picked: runtime.desk_caller_picked(caller).cloned(),
+            turn: runtime.desk_caller_turn(caller),
+        })
     }
 
     /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the

@@ -313,6 +313,9 @@ struct Turn {
     /// The operator's message the turn answers, absent when Desk started it
     /// on a session notice or to tell the agent of a plain refusal.
     message: Option<u64>,
+    /// That message's turn in the order the conversation's turns started
+    /// (`DeskQueuedMessage::turn`), which goes back with it.
+    order: Option<u64>,
     /// What reached the agent in place of that message's words, an answer
     /// to its question, which goes again with it if the agent never took
     /// it (`DeskQueuedMessage::to_agent`).
@@ -1663,6 +1666,7 @@ impl Runtime {
             // A post's key is its thread's line's (`ThreadLine::intent`).
             intent: None,
             hotkey: None,
+            turn: None,
         });
         let thread = self.desk.threads.create(line, body);
         self.desk_fetch_adapter(thread, agent);
@@ -1833,6 +1837,7 @@ impl Runtime {
             author,
             intent,
             hotkey: None,
+            turn: None,
         });
         self.desk.threads.changed(thread);
         self.desk_fetch_adapter(thread, agent);
@@ -1917,7 +1922,7 @@ impl Runtime {
     /// may make the line one past its cap, since the cap only refuses what
     /// the operator sends.
     fn desk_requeue_untaken(&mut self, seat: usize) {
-        let Some((thread, message, to_agent, hotkey)) = self
+        let Some((thread, message, order, to_agent, hotkey)) = self
             .desk
             .seats
             .get(seat)
@@ -1926,6 +1931,7 @@ impl Runtime {
                 Some((
                     turn.thread,
                     turn.message?,
+                    turn.order,
                     turn.to_agent.clone(),
                     turn.hotkey.clone(),
                 ))
@@ -1970,6 +1976,7 @@ impl Runtime {
                 author,
                 intent,
                 hotkey,
+                turn: order,
             },
         );
     }
@@ -2221,6 +2228,12 @@ impl Runtime {
             .as_ref()
             .and_then(|message| message.to_agent.clone());
         let hotkey = message.as_ref().and_then(|message| message.hotkey.clone());
+        // A message put back in line starts the turn it started before.
+        let order = message.as_ref().map(|message| {
+            message
+                .turn
+                .unwrap_or_else(|| body.conversation.next_turn())
+        });
         let now = crate::links::now_ms();
         let sent_at_ms = message
             .as_ref()
@@ -2270,6 +2283,7 @@ impl Runtime {
             thread,
             agent,
             message,
+            order,
             to_agent,
             hotkey,
             answer: hide_desk::Answer::default(),
@@ -2368,6 +2382,7 @@ impl Runtime {
             thread,
             agent,
             message: None,
+            order: None,
             to_agent: None,
             hotkey: None,
             answer: hide_desk::Answer::default(),
@@ -4635,6 +4650,7 @@ impl Runtime {
             thread,
             agent: AdapterId::CLAUDE,
             message: None,
+            order: None,
             to_agent: None,
             hotkey: None,
             answer: hide_desk::Answer::default(),
@@ -7847,6 +7863,7 @@ mod tests {
                 author: Default::default(),
                 intent: None,
                 hotkey: None,
+                turn: None,
             });
         runtime.desk.threads.changed(thread);
         let ready = |runtime: &mut Runtime, state: DeskAgentState| {
