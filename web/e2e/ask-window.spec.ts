@@ -15,6 +15,8 @@ test.describe.configure({ timeout: 180_000 }); // wait-ok: a fixture, a daemon a
 /** The host's side of `window.hideAsk`: what the page asked of it, and a way to hand the page the pick. */
 async function standInHost(page: Page) {
   await page.addInitScript(() => {
+    // The display under the small window: a viewport set on the page would make the screen as small as the window itself.
+    Object.defineProperty(window.screen, "availHeight", { value: 900 });
     const listeners: ((update: unknown) => void)[] = [];
     const host = { calls: [] as string[], heights: [] as number[], current: null as unknown, push: (update: unknown) => { host.current = update; for (const one of listeners) one(update); } };
     (window as unknown as { __ask: typeof host }).__ask = host;
