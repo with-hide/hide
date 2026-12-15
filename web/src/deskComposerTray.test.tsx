@@ -142,3 +142,16 @@ it("keeps a device pane's files while the device has no session and lets them go
   await act(async () => useShellStore.setState(remote("connected", [])));
   expect(box.container.querySelectorAll("[data-file]")).toHaveLength(0);
 });
+
+// Review round 2, O1: past what the kept boxes may hold, with only new threads' files left (which are never let go), a new
+// file is refused with its reason rather than kept without end.
+it("refuses a file past what kept boxes hold together once only new threads' files are left to keep", async () => {
+  for (let item = 1; item <= 16; item += 1) {
+    const draft = await stand(`start:9:${item}`);
+    await attach(draft, `${item}.png`, MAX_FILE_BYTES);
+    await draft.unmount();
+  }
+  const box = await stand("thread:1");
+  await act(async () => box.tray().add([picture("late.png", MAX_FILE_BYTES)]));
+  expect(box.container.querySelector('[data-file="late.png"]')?.getAttribute("data-state")).toBe("kept_full");
+});

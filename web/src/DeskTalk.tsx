@@ -40,6 +40,7 @@ import { madeView, outputKey, threadRow } from "./deskThreads";
 import { useDeskTyping, type DeskTypingBox } from "./deskTyping";
 import { outsideReaches } from "./externalTools";
 import { useInterfaceTranslation } from "./i18n/client";
+import { withParticle } from "./i18n/particle";
 import { allAgents, agentsByPane } from "./paneAgents";
 import { localDeviceId, type DeskAgent, type DeskAgentId, type DeskBot, type DeskGlanceFile, type DeskThreadBlocked, type DeskThreadMade, type DeskThreadRow } from "./snapshot";
 import { startRequestId } from "./startAnswer";
@@ -212,7 +213,7 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef
   const mentions = useShellStore((s) => s.deskMentions);
   const commandSection = useShellStore((s) => s.deskCommands);
   // Written in, the box opens the agent its next message goes to (mission-132), `준비 중` until it opened.
-  const typed = useDeskTyping(typing, draft.text, actions.deskTyping);
+  const typed = useDeskTyping(typing, draft.text, actions.deskTyping, !folded);
   // The `/` and `@` menus, the same as a session's box has (`useComposerMenus`); a pick here is a chip in the draft.
   const writeDraft = (next: { draft: DeskDraft; caret: number }) => {
     setDraft(next.draft);
@@ -307,7 +308,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
 }) {
   // The queued posts are one message of mine, lit as one.
   const queueHover = useMessageHover();
-  const { t } = useInterfaceTranslation();
+  const { t, i18n } = useInterfaceTranslation();
   const { read, row, cards, sessions, views } = talk;
   const thread = target.kind === "start" ? null : target.thread;
   const centre = side === "centre";
@@ -348,6 +349,14 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const dropTray = useMemo<ComposerTray>(() => ({ ...tray, add: (files) => { tray.add(files); if (look === "folded") unfold(); } }), [tray, look, unfold]);
   const send = useTalkSend({ target, tray, agent: agent?.label ?? null, onSent: (way) => { if (!way.apart) stick.current = true; onSent?.(); } });
   const blocked = row?.blocked ?? null;
+  // The agent picked to go on with while nothing was there to send: the next message goes with it, unless its own came back first.
+  const picked = useUiStore((s) => s.deskBoxes[key]?.next ?? null);
+  const next = blocked !== null && CONTINUES.has(blocked) ? picked : null;
+  // A box held up with no agent to go on with; with one it writes and sends as any other.
+  const stuck = blocked !== null && next === null;
+  useEffect(() => {
+    if (picked !== null && row && !row.blocked) set(key, { next: null });
+  }, [picked, row, key, set]);
   const sendExample = (words: DeskDraft) => {
     if (deskBoxSends(sends)) return send.send(words);
     set(key, { draft: words });
@@ -410,7 +419,9 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const answering = live !== null;
   // A conversation the core cannot read until it is restored says so where a send would, and keeps the words (core, desk_conversation_unreadable).
   const unreadable = page === null && read.code === "desk_conversation_unreadable";
-  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : blocked ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(started) ?? "" }) : send.notice;
+  const nextLabel = next === null ? null : (desk?.agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);
+  // A refused send says why first, then the agent the next message goes with, then what holds the box up.
+  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : send.notice !== null ? send.notice : nextLabel !== null ? t("desk.talk.continuesNext", { agent: withParticle(nextLabel, "toward", i18n.language) }) : blocked ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(started) ?? "" }) : null;
   // What it asks, read or not, stands over its box until answered or folded (final.html 4), as a session's does,
   // the one value its dot reads (with-hide/hide issue 3838); while a session's stands there, the box says the bot passes the
   // answer on (`desk.panel.replyAsk`).
@@ -472,8 +483,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     ? { item: page.head.item, text: page.head.text, mentions: page.head.mentions, attachments: page.head.attachments, at_ms: page.head.at_unix_ms, replies: replies ? (row?.replies ?? 0) : 0, author: page.head.author ?? row?.opener }
     : null;
   const paired = look === "open" || look === "folded";
-  const placeholder = blocked ? t("desk.talk.blockedWrite") : question?.ask.kind === "session" ? t("desk.panel.replyAsk")
-    : !paired || blocked ? words.to
+  const placeholder = stuck ? t("desk.talk.blockedWrite") : question?.ask.kind === "session" ? t("desk.panel.replyAsk")
+    : !paired || stuck ? words.to
       : answering || turnLine ? t("desk.talk.whileWorking")
         : t(target.kind === "thread" ? "desk.talk.goOn" : "desk.talk.easy");
   return (
@@ -537,8 +548,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               pickFirst={target.kind !== "thread" && !row && sends === null}
               label={words.label}
               placeholder={placeholder}
-              to={look === "open" && !blocked ? words.to : null}
-              folded={look === "folded" && !blocked ? { lead: words.lead, words: words.folded, label: words.to, onUnfold: unfold } : null}
+              to={look === "open" && !stuck ? words.to : null}
+              folded={look === "folded" && !stuck ? { lead: words.lead, words: words.folded, label: words.to, onUnfold: unfold } : null}
               takes={takes}
               onTaken={onTaken}
               tray={tray}
@@ -550,8 +561,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               preparing={preparing && !answering}
               // A blocked box still takes words, which wait and go once by whichever way the operator takes (contract, Q-5).
               held={send.sending || (!row && !deskBoxSends(sends))}
-              waits={blocked ? t("desk.talk.sendWaits") : null}
-              onSend={(draft) => send.send(draft)}
+              waits={stuck ? t("desk.talk.sendWaits") : null}
+              onSend={(draft) => send.send(draft, next === null ? {} : { agent: next })}
               onSendApart={centre ? (draft) => send.send(draft, { apart: true }) : undefined}
               onStop={thread === null ? undefined : () => actions.deskStop(thread)}
               escapeStops={!asks}
@@ -559,7 +570,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               {blocked ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
                   <BlockedFix blocked={blocked} agent={started} profile={page?.profile ?? null} actions={actions} />
-                  {CONTINUES.has(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={started} onPick={(id) => send.send(undefined, { agent: id })} /> : null}
+                  {CONTINUES.has(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={started} onPick={(id) => { send.goOn(id, queued.length > 0); unfold(); }} /> : null}
                 </span>
               ) : !row ? bar : agent && desk && thread !== null ? (
                 <DeskAgentBar fixed fixedHint={centre ? t("desk.talk.agentFixed") : undefined} agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }} choice={page?.choice} usage={usage} onAgent={(_, profile) => actions.deskThreadSelect(thread, null, null, profile)} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} />
@@ -628,7 +639,8 @@ function ContinueWith({ agents, current, onPick }: { agents: readonly DeskAgent[
       <DropdownMenuTrigger asChild>
         <Button variant="text-link" size="inline" className="min-w-0 truncate text-caption" data-desk-talk-continue="true">{t("desk.talk.continueWith")}</Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" side="top" className="min-w-(--size-tab-preferred)">
+      {/* The box takes the cursor for the words that go with the pick, not the menu's button. */}
+      <DropdownMenuContent align="start" side="top" className="min-w-(--size-tab-preferred)" onCloseAutoFocus={(event) => event.preventDefault()}>
         {ready.map((one) => <DropdownMenuItem key={one.id} onSelect={() => onPick(one.id)} data-desk-talk-continue-with={one.id}><AgentItemLabel kind={one.id} label={one.label} profile={null} className="truncate" /></DropdownMenuItem>)}
       </DropdownMenuContent>
     </DropdownMenu>

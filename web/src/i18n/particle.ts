@@ -10,11 +10,19 @@ function closed(name: string): boolean {
   return /[013678lmn]/iu.test(last);
 }
 
-const PARTICLE = { subject: ["이", "가"], with: ["과", "와"] } as const;
+/** The last sound is a final ㄹ: a Hangul syllable's, or 1, 7, 8 and l as they are read. */
+function endsInL(name: string): boolean {
+  const last = [...name.trim()].at(-1) ?? "";
+  const code = last.codePointAt(0)! - 0xac00;
+  return code >= 0 && code < 11_172 ? code % 28 === 8 : /[178l]/iu.test(last);
+}
+
+const PARTICLE = { subject: ["이", "가"], with: ["과", "와"], toward: ["으로", "로"] } as const;
 
 /** `name` with the particle `role` takes after it in Korean; the name alone in any other language. */
 export function withParticle(name: string, role: keyof typeof PARTICLE, language: string): string {
   if (!language.startsWith("ko")) return name;
   const [after, open] = PARTICLE[role];
-  return `${name}${closed(name) ? after : open}`;
+  // `로` follows a final ㄹ too (`서울로`, `Pixel로`).
+  return `${name}${closed(name) && !(role === "toward" && endsInL(name)) ? after : open}`;
 }

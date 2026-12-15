@@ -309,8 +309,8 @@ describe("Hide Bot's room", () => {
     await typeIn(replyBox, "한글 답장");
     expect(replyDraft().text).toBe("한글 답장");
     expect(drawn, "no message, line or reply was drawn again by a key").toEqual(before);
-    // The seat preload heard the room's box and the thread's box start, once each, not each key.
-    expect(sent("desk_typing")).toEqual([{ thread: TALK, typing: true }, { thread: 1, typing: true }]);
+    // The seat preload heard each box start once, not each key, and the conversation's let go as it folded (R-103).
+    expect(sent("desk_typing")).toEqual([{ thread: TALK, typing: true }, { thread: TALK, typing: false }, { thread: 1, typing: true }]);
 
     // Closed and opened again, the thread's box holds its words; the room's box held its own all along.
     await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, thread: null })));

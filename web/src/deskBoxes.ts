@@ -4,7 +4,7 @@
 // (`deskComposer.ts`), kept under the same key.
 
 import type { DeskQuote } from "./deskQuote";
-import type { DeskAttachment, DeskMention, DeskThreadsSection } from "./snapshot";
+import type { DeskAgentId, DeskAttachment, DeskMention, DeskThreadsSection } from "./snapshot";
 
 /** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
 export type DeskDraft = { text: string; mentions: DeskMention[] };
@@ -19,10 +19,12 @@ export type DeskBox = {
   caret: number | null;
   /** The key a new thread's first send goes under, its box's own from the first try, so sending it twice makes one thread. */
   intent: string | null;
+  /** The agent picked to go on with while the box's own is blocked and there was nothing to send (contract, Q-5): the next message goes with it. */
+  next: DeskAgentId | null;
 };
 
 const NO_DRAFT: DeskDraft = { text: "", mentions: [] };
-export const EMPTY_BOX: DeskBox = { draft: NO_DRAFT, quote: null, kept: [], caret: null, intent: null };
+export const EMPTY_BOX: DeskBox = { draft: NO_DRAFT, quote: null, kept: [], caret: null, intent: null, next: null };
 
 /** The message a thread starts from: its item in a bot's conversation. */
 export type ThreadStart = { conversation: number; item: number };
@@ -54,9 +56,12 @@ export function boxOf(section: Pick<DeskThreadsSection, "bots"> | null | undefin
   return bot === null ? threadBox(thread) : botBox(bot);
 }
 
-/** Whether a box holds nothing worth keeping; its caret and its key are nothing without words. */
+/**
+ * Whether a box holds nothing worth keeping: its caret is nothing without words, but a new thread's key is kept while it
+ * is held, so files alone (kept in their tray, not here) sent once and sent again still make one thread (contract B6).
+ */
 function boxEmpty(box: DeskBox): boolean {
-  return box.draft.text === "" && box.draft.mentions.length === 0 && box.quote === null && box.kept.length === 0;
+  return box.draft.text === "" && box.draft.mentions.length === 0 && box.quote === null && box.kept.length === 0 && box.intent === null && box.next === null;
 }
 
 /** `boxes` with `change` made to the box `key`, an emptied box let go at once. */

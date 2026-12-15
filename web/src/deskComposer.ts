@@ -203,8 +203,12 @@ export type TrayFile = {
   size: number;
   /** An image's thumbnail (an object URL the tray owns), else null. */
   preview: string | null;
-  /** `reading` while its bytes come in; `too_large` past a file's cap and `over_batch` past a message's (count or bytes), neither ever read; `unreadable` when the system would not give its bytes. None of the last three is sent. */
-  state: "reading" | "ready" | "too_large" | "over_batch" | "unreadable";
+  /**
+   * `reading` while its bytes come in; `too_large` past a file's cap and `over_batch` past a message's (count or bytes), neither ever read;
+   * `kept_full` past what the boxes kept together may hold while nothing kept can be let go (`TRAY_BYTES_KEPT`); `unreadable` when the
+   * system would not give its bytes. None of the last four is sent.
+   */
+  state: "reading" | "ready" | "too_large" | "over_batch" | "kept_full" | "unreadable";
   /** Bytes read in so far. */
   read: number;
 };
@@ -308,6 +312,17 @@ function keepTray(key: string, tray: KeptTray) {
     keptTrays.delete(oldest);
     gone.files.forEach((file) => releaseFile(gone.bytes, file));
   }
+}
+
+/**
+ * How many bytes tray `key` may still take: what the kept trays hold together may reach, less what none of them can let go
+ * (a box shown, a new thread whose dashed line stands, and this one); infinite for a tray that is not kept.
+ */
+function keptRoom(key: string | null): number {
+  if (key === null) return Infinity;
+  let held = 0;
+  for (const [one, tray] of keptTrays) if (one === key || shown.has(one) || isStartBox(one)) held += trayBytes(tray);
+  return TRAY_BYTES_KEPT - held;
 }
 
 /** A send was taken: its files leave the tray `key`, a box that shows it included. */
@@ -445,7 +460,14 @@ export function useComposerTray(keep: string | null = null, device: string | nul
   return {
     files,
     add: (picked) => {
-      const decided = trayEntries(current(), picked.map((file) => ({ id: crypto.randomUUID(), name: file.name, size: file.size })));
+      // Past what the kept boxes may hold with nothing left to let go, a file is refused with its reason, never kept unbounded.
+      let room = keptRoom(keep);
+      const decided = trayEntries(current(), picked.map((file) => ({ id: crypto.randomUUID(), name: file.name, size: file.size }))).map((entry): TrayFile => {
+        if (entry.state !== "reading") return entry;
+        if (entry.size > room) return { ...entry, state: "kept_full" };
+        room -= entry.size;
+        return entry;
+      });
       const entries = decided.map((entry, index) => {
         const file = picked[index]!;
         return { file, entry: entry.state === "reading" && file.type.startsWith("image/") ? { ...entry, preview: URL.createObjectURL(file) } : entry };
