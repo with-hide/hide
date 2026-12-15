@@ -1,8 +1,9 @@
 // Hide Bot's room on screen, the code's Desk (PRD hide-bot-threads; PRD
-// desk-2-ui, desk-own-desk): the center list of posts from `desk_threads`, a
-// thread at the right read with `desk_thread_call` and written live through
-// `desk_live.threads`, leading to its sessions in the Workspace, and a session opened beside Hide
-// Bot with its own desk floating at its left edge (`DeskRoom`). The core
+// desk-2-ui, desk-own-desk): the bot's one conversation at its centre
+// (`DeskConversation`), at the right a thread read with `desk_thread_call` and
+// written live through `desk_live.threads`, or 개요 and its pages
+// (`DeskGlance`), and a session opened beside Hide Bot with its own desk
+// floating at its left edge (`DeskRoom`). The core
 // decides every state, the desk's tabs included; this screen keeps what the
 // operator is writing in each box, where the `@` menu is, the pages it read,
 // and the room's window state (`deskRoom.ts`), which the core keeps only the

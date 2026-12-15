@@ -114,11 +114,12 @@ test("a question from the small window joins the hotkey conversation, answers th
     expect(prompt).toContain("<asked-over>");
     expect(prompt).toContain('"Ship 1.4.4 at seven?"');
 
-    // Hide's window: no line in the bot's conversation, one row of 개요's 다른 곳에서 온 대화, which opens it with its picture.
+    // Hide's window: no line in the bot's conversation, its hotkey talk in 개요's 외부 대화, which opens it with its picture.
     await expect(page.locator("[data-desk-line]")).toHaveCount(0);
-    const source = page.locator('[data-desk-glance-source="hotkey"]');
+    await page.locator('[data-desk-glance-line="outside"]').click();
+    const source = page.locator('[data-desk-outside-place="hotkey"]');
     await expect(source).toContainText("Hotkey");
-    await source.click();
+    await source.locator("[data-desk-thread-row]").click();
     const thread = page.locator("[data-hide-bot-thread]");
     await expect(thread).toContainText("What does this ask?");
     await expect(thread.locator('[data-desk-attachment-open="Slack · window.jpg"], [role="img"][aria-label="Slack · window.jpg"]')).toHaveCount(1);

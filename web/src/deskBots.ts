@@ -94,11 +94,6 @@ export function passesFilter(row: Pick<DeskThreadRow, "projects">, filter: DeskB
   return filter.kind === "no_project" ? projects.length === 0 : projects.some((project) => project.id === filter.id);
 }
 
-/** One bot's rows, by its project filter, in the list's order. */
-export function roomRows(rows: readonly DeskThreadRow[], bot: string, filter: DeskBotFilter | null): DeskThreadRow[] {
-  return rows.filter((row) => rowBot(row) === bot && passesFilter(row, filter));
-}
-
 /**
  * What a thread's row names at its bar's end (drawing ⑫): the projects it worked in other than its bot's working
  * project, `add` (`+ hide-app`) when it worked in that one too, and every one when the bot has no start folder; a

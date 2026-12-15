@@ -1940,7 +1940,7 @@ it("finds a thread by any words exchanged in it on a computer that looks for the
   try {
     const at = (hours: number) => ({ last_at_unix_ms: NOW - hours * 3_600_000, last_reply_at_unix_ms: NOW - hours * 3_600_000, state: "done" as const, mark: "quiet" as const });
     const program = (number: number, hours: number) => row(number, { outside: "program", from: "Hermes", ...at(hours) });
-    await openTalk(phone, talking({ rows: [row(5, at(1)), program(6, 2)], bot: { more: true, listed: 3, outside: [{ place: "program", name: "Hermes", threads: 2, last_at_unix_ms: NOW }] } }));
+    await openTalk(phone, talking({ rows: [row(5, at(1)), program(6, 2)], bot: { more: true, sources: [70], listed: 3, outside: [{ place: "program", name: "Hermes", threads: 2, last_at_unix_ms: NOW }] } }));
     await click("[data-desk-head-now]");
     const [own, outside] = calls().slice(-2);
     expect([own!.call, outside!.call]).toEqual([false, true].map((outside) => ({ threads: { bot: "deploy", outside, find: "", from: null } })));
@@ -1950,6 +1950,10 @@ it("finds a thread by any words exchanged in it on a computer that looks for the
     expect(items('[data-phone-bot-group="day"]')).toEqual(["5", "3"]);
     await click('[data-phone-bot-place="name:Hermes"] button');
     expect(items('[data-phone-bot-place="name:Hermes"]')).toEqual(["6", "4"]);
+    // The hotkey's conversation, whose row did not fit the frame, opens by its number.
+    await click('[data-phone-bot-place="hotkey"] button');
+    expect(phone.store.usePhone.getState().threadOpen).toBe(70);
+    await click('[data-phone-back="thread"]');
 
     await type("[data-phone-bot-search]", "harvest moon");
     await act(async () => { await new Promise((done) => setTimeout(done, 250)); });

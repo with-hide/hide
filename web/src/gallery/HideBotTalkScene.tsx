@@ -399,7 +399,7 @@ function automations(now: number): Automation[] {
   const next = (hour: number, days: number) => new Date(now + days * DAY).setHours(hour, 0, 0, 0);
   return [
     { ...base, id: "a-comments", name: "새 댓글 확인", task: "새 댓글을 보고 답이 필요한 것만 알려 줘.", schedule: { kind: "daily", time: "14:00" }, reads_as: { kind: "daily", time: "14:00" }, next_run_at_unix_ms: next(14, 0) },
-    { ...base, id: "a-weekly", name: "주간 콘텐츠 정리", task: "지난주 콘텐츠를 정리해 줘.", schedule: { kind: "weekly", days: ["mon"], time: "09:00" }, reads_as: { kind: "weekly", days: ["mon"], time: "09:00" }, next_run_at_unix_ms: next(9, 5) },
+    { ...base, id: "a-weekly", name: "주간 콘텐츠 정리", task: "지난주 콘텐츠를 정리해 줘.", schedule: { kind: "weekly", days: ["mon"], time: "09:00" }, reads_as: { kind: "weekly", days: ["mon"], time: "09:00" }, next_run_at_unix_ms: next(9, 6) },
   ] as Automation[];
 }
 

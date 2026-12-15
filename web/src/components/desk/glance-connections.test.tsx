@@ -12,11 +12,13 @@ import { OutsideTalks, outsideCount } from "./glance-connections";
 // first; a live connection's `⋯` and right-click hold 끊기, a cut one stays while it has a thread; a code stands over
 // 연결하기, which only this machine's own window offers (B38).
 
+/** The time every row is drawn at, inside a minute, so what it says does not turn with the clock the test runs on. */
+const NOW = Date.UTC(2026, 11, 15, 1, 42, 30);
 const BOT = { id: "b1", face: { default: false, name: "마케팅", look: null, photo: null } };
-const connection = (id: string, name: string, minutes = 3.5): AccessConnection => ({ id, name, mode: { kind: "bot", bot: "b1" }, program: null, created_ms: 0, last_used_ms: Date.now() - minutes * 60_000, post_count: 4, agent_count: 0, mission_count: 0 });
-const invite = (id: string, name: string, left: number): AccessInvite => ({ id, name, mode: { kind: "bot", bot: "b1" }, created_ms: Date.now() - 600_000 + left, expires_ms: Date.now() + left } as AccessInvite);
+const connection = (id: string, name: string, minutes = 3.5): AccessConnection => ({ id, name, mode: { kind: "bot", bot: "b1" }, program: null, created_ms: 0, last_used_ms: NOW - minutes * 60_000, post_count: 4, agent_count: 0, mission_count: 0 });
+const invite = (id: string, name: string, left: number): AccessInvite => ({ id, name, mode: { kind: "bot", bot: "b1" }, created_ms: NOW - 600_000 + left, expires_ms: NOW + left } as AccessInvite);
 const row = (number: number, title: string, minutes: number, from: Partial<DeskThreadRow>): DeskThreadRow => ({
-  number, bot: "b1", opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: Date.now() - minutes * 60_000, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [],
+  number, bot: "b1", opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: NOW - minutes * 60_000, agent: "claude", title, text: title, text_cut: false, files: 0, attachments: [],
   preview: { kind: "text", text: `${title} 답` }, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, ...from,
 });
 const hotkey = row(9, "댓글에 뭐라고 답할지", 12, { source: "hotkey" });
@@ -27,6 +29,7 @@ let root: Root;
 const opened = vi.fn();
 const menu = vi.fn();
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], now: NOW });
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   const host = document.createElement("div");
@@ -39,6 +42,7 @@ afterEach(async () => {
   document.body.innerHTML = "";
   useShellStore.setState({ deskThreads: null });
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 async function render({ outside = [], rows = [], sources = [], connections = [], invites = [], own = true, connectable = true, actions = {} }: { outside?: DeskOutsidePlace[]; rows?: DeskThreadRow[]; sources?: DeskThreadRow[]; connections?: AccessConnection[]; invites?: AccessInvite[]; own?: boolean; connectable?: boolean; actions?: Partial<Actions> }) {

@@ -221,8 +221,9 @@ describe.each(CHAPTERS.map((chapter) => [chapter.id, chapter] as const))("practi
 });
 
 it("resumes a matching bot connection step and keeps completed lessons complete", () => {
-  const resume = (step: number, finished = false) => currentProgress({ bots: { version: 2, step, finished } }).bots;
-  expect(resume(6)).toEqual({ version: 3, step: 4, finished: false });
-  expect(resume(12)).toEqual({ version: 3, step: 0, finished: false });
-  expect(resume(15, true)?.finished).toBe(true);
+  const resume = (version: number, step: number, finished = false) => currentProgress({ bots: { version, step, finished } }).bots;
+  // Copying the sentence: v2's sixth step, v3's fourth, after v4's own first one.
+  expect([resume(2, 6), resume(3, 4)]).toEqual([{ version: 4, step: 5, finished: false }, { version: 4, step: 5, finished: false }]);
+  expect([resume(2, 2), resume(3, 0), resume(2, 12)].map((at) => at?.step)).toEqual([0, 0, 0]);
+  expect(resume(2, 15, true)?.finished).toBe(true);
 });

@@ -23,7 +23,7 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { agentGroupTitle } from "../navigation";
 import { deskAskLine } from "../ownAsks";
-import type { DeskOutsidePlace, DeskThreadHit } from "../snapshot";
+import type { DeskThreadHit } from "../snapshot";
 import { lineWords } from "../talkLines";
 import { deskRowOf } from "./botDesk";
 import { keptList, matches, useBotThreadPages, type BotThreadPages } from "./botThreadPages";
@@ -40,8 +40,8 @@ import { closeOverTalk, openMission, openThread, useOwnRows, usePhone } from "./
 const NO_JOBS: Readonly<Record<string, never>> = {};
 const NO_HITS: ReadonlyMap<number, DeskThreadHit> = new Map();
 
-/** One place talk came from outside the conversation: the hotkey, this computer's terminal, a program or a connection by its name; `threads` may be more than `rows` holds. */
-type OutsidePlace = { key: string; name: string | null; threads: number; at: number; rows: PhoneThreadRow[] };
+/** One place talk came from outside the conversation: the hotkey, this computer's terminal, a program or a connection by its name; `threads` may be more than `rows` holds, and `at` is null while nothing says when it moved. */
+type OutsidePlace = { key: string; name: string | null; threads: number; at: number | null; rows: PhoneThreadRow[] };
 
 const nameKey = (name: string): string => `name:${name}`;
 
@@ -53,10 +53,11 @@ function placeKey(row: PhoneThreadRow): string | null {
   return name === undefined ? null : nameKey(name);
 }
 
-/** The places of `rows`, the one that moved last first, with what the computer says of each (`told`) where it does. */
-function placesOf(rows: readonly PhoneThreadRow[], told: readonly DeskOutsidePlace[]): OutsidePlace[] {
+/** The places of `rows`, the one that moved last first, with what the computer says of each (`bot.outside`) where it does; the hotkey's
+ * stands by its number (`bot.sources`) when its row did not fit the frame, since no page brings it. */
+function placesOf(rows: readonly PhoneThreadRow[], { outside = [], sources = [] }: PhoneBot): OutsidePlace[] {
   const places = new Map<string, OutsidePlace>();
-  for (const { place, name, threads, last_at_unix_ms: at } of told) {
+  for (const { place, name, threads, last_at_unix_ms: at } of outside) {
     const key = place === "hotkey" || place === "terminal" ? place : nameKey(name ?? "");
     const same = places.get(key);
     places.set(key, { key, name: name ?? null, threads: (same?.threads ?? 0) + threads, at: Math.max(same?.at ?? 0, at), rows: [] });
@@ -68,7 +69,8 @@ function placesOf(rows: readonly PhoneThreadRow[], told: readonly DeskOutsidePla
     place.rows.push(row);
     places.set(key, { ...place, threads: Math.max(place.threads, place.rows.length) });
   }
-  return [...places.values()].sort((a, b) => b.at - a.at);
+  if (sources.length > 0 && !places.has("hotkey")) places.set("hotkey", { key: "hotkey", name: null, threads: 1, at: null, rows: [] });
+  return [...places.values()].sort((a, b) => (b.at ?? 0) - (a.at ?? 0));
 }
 
 /** Keeps the list where it was left while a thread opened from it is read. */
@@ -132,7 +134,7 @@ function ListOfThreads({ bot, words, ...field }: { bot: PhoneBot } & Field) {
   const connected = usePhone((s) => s.connected);
   const onScroll = useReadOn(field.list, pages);
   const listed: Listed = {
-    rows: pages.rows, hits: pages.hits, places: finding ? [] : placesOf(outside.rows, bot.outside ?? []), placesMore: bot.outside_more ?? 0,
+    rows: pages.rows, hits: pages.hits, places: finding ? [] : placesOf(outside.rows, bot), placesMore: bot.outside_more ?? 0,
     more: pages.more, settled: pages.state === "ready" && !pages.more, onPlace: outside.onMore,
     foot: pages.state === "reading" ? <p role="status" className="px-lg text-center text-body text-muted-foreground" data-phone-bot-room-reading="true">{t(finding ? "desk.threads.finding" : "mobile.bots.reading")}</p>
       : pages.state === "failed" ? (
@@ -157,7 +159,7 @@ function ListOfPosts({ bot, words, ...field }: { bot: PhoneBot } & Field) {
   const newest = useMemo(() => [...room.rows].sort(laterFirst), [room.rows]);
   const listed: Listed = {
     rows: words === "" ? newest.filter((row) => placeKey(row) === null) : newest.filter((row) => matches(row, words)), hits: NO_HITS,
-    places: words === "" ? placesOf(newest, []) : [], placesMore: 0, more: room.more, settled: !room.reading && !room.more, onPlace: () => undefined,
+    places: words === "" ? placesOf(newest, bot) : [], placesMore: 0, more: room.more, settled: !room.reading && !room.more, onPlace: () => undefined,
     foot: room.reading ? <p role="status" className="text-center text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p> : room.more ? <div className="flex justify-center"><MoreRows room={room} bot={bot} /></div> : null,
   };
   return <ListPage bot={bot} listed={listed} placeholder={t("mobile.bots.search")} words={words} {...field} />;
@@ -215,7 +217,7 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
               {now.works.map((row) => <ThreadItem key={row.number} row={row} end="worked" onOpen={() => open(row.number)} />)}
             </Group>
             <Group title={t("ask.overview.titleNone")} count={listed.places.length + listed.placesMore} tag="outside">
-              {listed.places.map((place) => <PlaceItem key={place.key} place={place} onRead={listed.onPlace} onOpen={open} />)}
+              {listed.places.map((place) => <PlaceItem key={place.key} place={place} thread={place.rows[0]?.number ?? (place.key === "hotkey" ? (bot.sources?.[0] ?? null) : null)} onRead={listed.onPlace} onOpen={open} />)}
             </Group>
             {days.map((rows, index) => (
               // The oldest day goes on past what was read, so it is not counted until it is whole.
@@ -281,12 +283,12 @@ function ThreadItem({ row, end, found = null, onOpen }: { row: PhoneThreadRow; e
  * A place outside talk came from: its name, when its newest talk moved and what that says. One talk opens at a press; several open in
  * place, each its own row.
  */
-function PlaceItem({ place, onRead, onOpen }: { place: OutsidePlace; onRead: () => void; onOpen: (thread: number) => void }) {
+function PlaceItem({ place, thread, onRead, onOpen }: { place: OutsidePlace; /** Its newest talk's number; null until it was read. */ thread: number | null; onRead: () => void; onOpen: (thread: number) => void }) {
   const { t } = useInterfaceTranslation();
   const [open, setOpen] = useState(false);
   const [newest] = place.rows;
   const many = place.threads > 1;
-  const short = (open || !newest) && place.rows.length < place.threads;
+  const short = (open || thread === null) && place.rows.length < place.threads;
   useEffect(() => {
     if (short) onRead();
   }, [short, onRead]);
@@ -295,11 +297,11 @@ function PlaceItem({ place, onRead, onOpen }: { place: OutsidePlace; onRead: () 
   const line = [many ? t("externalTools.posts", { count: place.threads }) : null, newest?.title].filter(Boolean).join(" · ");
   return (
     <li data-scroll-anchor={place.key} data-phone-bot-place={place.key} data-phone-bot-place-open={open ? "true" : undefined}>
-      <RowButton className="min-h-(--size-touch-target) px-lg py-xs" aria-expanded={many ? open : undefined} onClick={() => (many || !newest ? setOpen(!open) : onOpen(newest.number))}>
+      <RowButton className="min-h-(--size-touch-target) px-lg py-xs" aria-expanded={many ? open : undefined} onClick={() => (many || thread === null ? setOpen(!open) : onOpen(thread))}>
         <TwoLineRow
-          lead={newest ? <ThreadMark row={newest} /> : null}
+          lead={newest ? <ThreadMark row={newest} /> : <StatusMark mark="quiet" />}
           head={<span className="min-w-0 truncate text-subhead font-medium text-foreground">{name}</span>}
-          end={<span className="flex items-center gap-xs"><Elapsed since={place.at} />{many ? <Chevron aria-hidden="true" className="size-(--size-icon)" /> : null}</span>}
+          end={<span className="flex items-center gap-xs">{place.at === null ? null : <Elapsed since={place.at} />}{many ? <Chevron aria-hidden="true" className="size-(--size-icon)" /> : null}</span>}
           line={line ? <span className="min-w-0 truncate text-muted-foreground">{line}</span> : null}
         />
       </RowButton>
