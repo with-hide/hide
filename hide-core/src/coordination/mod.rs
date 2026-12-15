@@ -30,6 +30,14 @@ pub(crate) fn refusal(code: &str, detail: &str) -> String {
     format!("{code}{DETAIL}{detail}")
 }
 
+/// Which window can add a path the operator has to confirm.
+pub(crate) fn folder_refusal(code: String, target: &str) -> String {
+    match code.as_str() {
+        "spawn_outside_home" | "spawn_home_confirmation" => refusal(&code, target),
+        _ => code,
+    }
+}
+
 /// A spawn's `shell_starting` refusal: how long its new shell was waited
 /// for, in whole seconds, and the screen's last line when there was one.
 pub(crate) fn shell_starting_refusal(waited: std::time::Duration, screen: Option<&str>) -> String {
@@ -58,6 +66,10 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
         Some((
             code @ ("machine_unknown"
             | "spawn_repo_required"
+            | "spawn_project_loading"
+            | FOLDER_GONE
+            | "spawn_outside_home"
+            | "spawn_home_confirmation"
             | "keys_not_sent"
             | "send_unconfirmed"
             | "operator_typing"
@@ -186,6 +198,33 @@ pub const FOLDER_GONE: &str = "spawn_folder_unreadable";
 
 pub(crate) const AGENT_LIMIT: usize = 2048;
 pub(crate) const SPAWN_LIMIT: usize = 4096;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FolderStart {
+    Open,
+    Listed,
+    Automation,
+}
+
+impl Command {
+    /// Only a caller naming a plain folder can open a project. An internal
+    /// task or a split must already have a place of its own.
+    pub(crate) fn folder_start(&self) -> FolderStart {
+        match self {
+            Self::Spawn {
+                task: Some(task), ..
+            } if task.kind == TaskKind::Automation => FolderStart::Automation,
+            Self::Spawn {
+                repo: Some(_),
+                branch: None,
+                task: None,
+                beside: false,
+                ..
+            } => FolderStart::Open,
+            _ => FolderStart::Listed,
+        }
+    }
+}
 
 // One per request, made and consumed by its caller and never kept in bulk
 // (a reservation keeps a `SpawnRecord`), so a spawn's size is not worth a box.
@@ -789,6 +828,10 @@ pub struct SpawnRecord {
     /// (with-hide/hide#2479).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub folder: bool,
+    /// The start admitted an unregistered folder. A retry and a late
+    /// identity still owe the child its project after the engine lists it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_folder: bool,
     pub requested_path: Option<String>,
     pub args: Vec<String>,
     /// Part of the intent like `args`; a record written before it existed
@@ -1211,6 +1254,7 @@ pub(crate) enum Mutation {
         attempt: u8,
     },
     Advance {
+        open_folder: bool,
         seed_tab: Option<naming::SeedTab>,
         id: String,
         path: Option<String>,
@@ -2299,6 +2343,7 @@ pub(crate) fn apply_with(
                 repo: repo.clone(),
                 branch: branch.clone().unwrap_or_else(|| repo.clone()),
                 folder: branch.is_none(),
+                open_folder: false,
                 requested_path: path.clone(),
                 args: args.clone(),
                 launch: launch.clone(),
@@ -2496,6 +2541,7 @@ pub(crate) fn apply_with(
             Ok(json!(record))
         }
         Mutation::Advance {
+            open_folder,
             seed_tab,
             id,
             path,
@@ -2556,6 +2602,7 @@ pub(crate) fn apply_with(
             if path.is_some() {
                 record.path = path.clone();
                 record.made |= *made;
+                record.open_folder |= *open_folder;
             };
             if pane.is_some() {
                 record.pane = pane.clone()
@@ -4447,6 +4494,7 @@ mod tests {
                 .to_owned();
             for step in [
                 Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: id.clone(),
                     path: Some("/fixture/topic".into()),
@@ -4663,6 +4711,7 @@ mod tests {
     fn rest_unregistered(ledger: &mut Ledger, caller: &Actor, id: &str, pane: &str, at: u64) {
         for mutation in [
             Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.into(),
                 path: Some("/fixture/topic".into()),
@@ -5378,6 +5427,7 @@ mod tests {
             &mut restored,
             &caller_one,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.clone(),
                 path: Some("/fixture/topic".into()),
@@ -5399,6 +5449,7 @@ mod tests {
                 &mut restored,
                 &caller_two,
                 &Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id,
                     path: None,
@@ -5529,6 +5580,7 @@ mod tests {
             &mut ledger,
             &actor,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.clone(),
                 path: Some("/fixture/topic".into()),
@@ -6103,6 +6155,7 @@ mod tests {
             &mut ledger,
             &actor,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.clone(),
                 path: Some("/fixture/topic".into()),
@@ -6171,6 +6224,7 @@ mod tests {
                 &mut ledger,
                 &actor,
                 &Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: spawn.clone(),
                     path: Some("/fixture/topic".into()),
@@ -6317,6 +6371,7 @@ mod tests {
         );
         for mutation in [
             Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: spawn.clone(),
                 path: Some("/fixture/topic".into()),
@@ -6484,6 +6539,7 @@ mod tests {
             &mut ledger,
             &actor,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: spawn.clone(),
                 path: Some("/fixture/topic".into()),
@@ -7095,6 +7151,7 @@ mod tests {
                 command: command("once"),
             },
             Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: spawn.clone(),
                 path: Some("/fixture/topic".into()),
@@ -7984,6 +8041,7 @@ mod tests {
             repo: "/repo".into(),
             branch: "feat/child".into(),
             folder: false,
+            open_folder: false,
             requested_path: None,
             args: Vec::new(),
             launch: Default::default(),

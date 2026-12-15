@@ -78,12 +78,9 @@ impl CoreLink for Wire {
         there.lock().unwrap().core_catalog(&self.here, true)
     }
 
-    fn project(&self, _: &str, path: &str, _: Duration) -> Result<Value, String> {
+    fn project(&self, _: &str, command: Value, _: Duration) -> Result<Value, String> {
         let there = self.there.upgrade().ok_or("machine_unavailable")?;
-        there
-            .lock()
-            .unwrap()
-            .core_project(&self.here, &json!({ "path": path }))
+        Runtime::core_project(&there, &self.here, &command)?.run()
     }
 
     /// The other core's store, read by its kit worker, which the test

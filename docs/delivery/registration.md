@@ -44,15 +44,28 @@ Asking again while the archive runs answers the same success and closes nothing 
 `--name` is 1 to 32 characters of lowercase letters, digits, `-` and `_`, starting with a lowercase letter (`hide_core::AGENT_NAME_LIMIT`, the engine's rule); another is `invalid_agent_name` before anything is reserved, whose next action names that rule (with-hide/hide#2634).
 `--repo` and `--branch` say where the child works.
 In a Git project they are required: the child works in a worktree of `--repo` with `--branch` out, an existing one or a new one (at `--path` when given), and a spawn without them there is `spawn_repo_required`, whose next action says to pass both.
-In a project that is a plain folder, not a Git repository, the child works in the folder itself, on no branch (with-hide/hide#2479): with neither, the caller's own checkout, and with `--repo` alone, the plain-folder project of that path on the child's machine (`--device` included).
-The core names that folder before reserving the intent (`Runtime::spawn_place`, `Runtime::checkout_kind`).
-For a project, its machine must hold a project row and identify the path as a Folder.
+In a plain folder the child works in the folder itself, on no branch (with-hide/hide#2479).
+Leave both out for the caller's checkout, or give `--repo` alone for an existing folder on the child's machine.
 A thread conducting a mission in its own bot folder can start workers there without registering a project.
 The core checks the folder on the machine running the bot before opening the pane and before starting the worker.
-For a folder with no row here, a paired machine's core judges ([ADR 0041](../adr/0041-peer-connection.md#the-two-cores-stream)).
-A folder no project holds gets its row from the caller's `hide <path>`, which, run by an agent, adds it as a temporary project that leaves the list once no agent works there ([projects.md](../ui-behavior/projects.md#a-folder-an-agent-opens-is-a-temporary-project)); a spawn after it has left is `spawn_repo_required` again, and the same `hide <path>` adds it again.
-A `--device` the caller cannot start on is refused first (`device_unknown`, `device_unavailable`); a folder or project list not yet answered is `spawn_project_loading`, run again; a folder gone, or whose Project is unreadable (a dangling `.git` link), `spawn_folder_unreadable`; one no project row holds, or a Git project's, `spawn_repo_required`, naming which.
-An automation's run is judged on what its machine says at the moment instead (`docs/ARCHITECTURE.md`, Automations): its folder is asked of the node before anything is reserved or made and again before its start is typed, and one gone then is `spawn_folder_unreadable` too; any other spawn still goes by the catalog's read, and a pane started in a folder gone since opens in the home folder.
+For an explicit folder no registered checkout holds, the target node checks the folder as for [an agent's open](../ui-behavior/projects.md#a-folder-an-agent-opens-is-a-temporary-project).
+The project is temporary and is added only when the child starts.
+An SSH device uses its node and the connected Hide's catalog.
+A paired computer checks and registers it in its own Hide ([ADR 0041](../adr/0041-peer-connection.md#the-two-cores-stream)).
+If that Hide is too old to open an unlisted folder, update it there (`update_needed`).
+If the link drops as a late child registers or the host is still waiting for the pane's folder, repeat the same intent once connected.
+The host can then finish listing the folder without starting another child.
+The device must permit the start before any folder read.
+Wait and retry for a project list still loading (`spawn_project_loading`) or an open in progress (`project_open_busy`), or wait a minute after six attempts (`project_open_rate_limited`).
+Only one folder check runs at a time in each group, including checks that fail.
+Local and SSH starts share a limit, and requests from paired computers share a separate one.
+A retry while the start line is busy spends no check.
+A missing folder is `spawn_folder_missing` and is never created.
+A listed folder gone or unreadable is `spawn_folder_unreadable`.
+A folder in a Git repository needs a branch (`spawn_repo_required`).
+Desk's own folders stay private (`spawn_desk_folder`).
+For home itself (`spawn_home_confirmation`) or a path outside it (`spawn_outside_home`), a person can add the project once, then the caller can repeat the same intent.
+An automation's run and an unlisted folder start check the folder again before typing the start.
 The same spawn asked again answers its agent from the ledger without judging the folder again, so a folder that became a Git repository since, or lost its row, does not refuse its own retry.
 The child's tab opens in the folder's owner, the workspace carrying the folder's mark or one made at the folder, as a tab opened there by hand does ([Checkout owner workspace](../ARCHITECTURE.md#checkout-owner-workspace)); `--branch` without `--repo`, or `--path` without `--branch`, is refused by the CLI.
 The ledger keeps such a spawn with `folder` set and `branch` repeating `repo`, so a build before folder spawns, which needs a branch on every record, still reads the ledger; it never starts that record again.
@@ -88,7 +101,9 @@ For an unlisted folder each spawn reads the current origin before it uses a host
 When a spawn or a device worktree update first sees the repository connection change, Hide discards the old host id before publishing the new name.
 A late response cannot restore the old id, so a new worker or checker binding waits for the new answer.
 While the new read is pending, retry the same intent (`mission_projects_loading`).
-The CLI sends `--repo` and `--path` in the machine's own spelling of the folders they name, as `hide diff open` sends its path; with `--device` they are that device's paths and go as typed.
+The CLI sends `--repo` and `--path` in the machine's own spelling of the folders they name, as `hide diff open` sends its path.
+For a plain folder reached through a link out of home it keeps the link so the node can refuse it on every machine.
+With `--device` they are paths on that device, and for a folder start the core converts Windows drive paths to the device wire spelling.
 The `windows check` lane runs these spawn tests on every pull request that plans it, since the case they guard is Windows' own spelling of a folder.
 The destination a mission records at its creation is the branch the worktree catalog last read for the checkout, with no Git call of its own: with no window showing the project, or right after a `git switch`, that can be the branch from before, so the guide has the Conductor compare `도착` with the checkout's branch and name the right one in the plan.
 With `--beside` the child opens in the caller's own tab instead: its pane is split right of the caller's (the engine's split, unfocused, the call Fork agent to the side uses), drawn at once on this machine's screen and replaced by the engine's layout when it arrives (a runtime that cannot draw it logs `beside.draw_skipped` and the spawn goes on), and the rest of the start (the agent, its brief, its session and the child record) is the tab path's.
@@ -137,7 +152,7 @@ The id is the `device_id` that `hide checkout show` shows, and that `hide agent 
 A spawn records the machine of its child only when that is not the caller's own, and the ledger refuses a child whose machine is not the spawn's.
 The caller keeps the parent registration, the authority and the watch; the child's checkout (a worktree when the branch has none), tab, agent start, identity wait and lineage tokens are the device's, made through its engine, and the tokens name this machine as `parent_machine`.
 The agent is registered under the device, so the sidebar and the Overview's tasks show it under its parent with the device's mark, its reports and inactivity warnings reach the parent as letters over the existing device paths, and a handed-off agent records the caller as `origin`.
-Before the intent is reserved or anything is made, the spawn is refused with a stable code and a next action when the id is not a device (`device_unknown`, naming the connected device ids the caller could have used), the device is not connected or its helper cannot answer (`device_unavailable`), `--repo` with `--branch` holds no repository there (`repository_unavailable`, whose next action says a plain folder takes no `--branch` once it is added as a project there) or the agent CLI is not on the device's `PATH` (`agent_not_installed`); the checks are the node link's `repository` and `agent_installed` calls, taken off the runtime lock.
+Before the intent is reserved or anything is made, the spawn is refused with a stable code and a next action when the id is not a device (`device_unknown`, naming the connected device ids the caller could have used), the device is not connected or its helper cannot answer (`device_unavailable`), `--repo` with `--branch` holds no repository there (`repository_unavailable`, whose next action says a plain folder takes no `--branch`) or the agent CLI is not on the device's `PATH` (`agent_not_installed`); the checks are the node link's `repository` and `agent_installed` calls, taken off the runtime lock.
 The device is part of the intent: the same intent on another device, or on none, returns `intent_conflict`, and a spawn that already completed answers from its receipt even while the device is away.
 A spawn on a device makes several calls over SSH, so its answer time is 60 seconds (`DEVICE_SPAWN_ANSWER_WAIT`), and the CLI waits that, the same kit pass wait and the ordinary 10; one that times out still finishes, and running the same command again returns the same agent (`spawn_busy`, whose next action is to wait and run the same command again, while the first still runs).
 The checks of the device only read, so they run before the process-wide spawn lock is taken and a slow device does not make local spawns answer `spawn_busy`.
