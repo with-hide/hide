@@ -303,9 +303,11 @@ async fn serve_relay_socket(
                 }
                 tokio::select! {
                     biased;
-                    _ = end_rx.wait_for(|ended| *ended) => {
-                        let _ = ws.close(None).await;
-                        break;
+                    changed = end_rx.changed() => {
+                        if changed.is_err() || *end_rx.borrow_and_update() {
+                            let _ = ws.close(None).await;
+                            break;
+                        }
                     }
                     incoming = ws.next() => match incoming {
                         Some(Ok(Message::Binary(bytes))) => {
