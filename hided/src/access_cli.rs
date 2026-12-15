@@ -652,7 +652,26 @@ fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
         ) {
             Ok(answer) if answer["state"] == "unknown" => remove_join(&folder, &old.key),
             Err(refusal) if ended(&refusal.code) => remove_join(&folder, &old.key),
-            Err(_) if old.invite.is_some() => {}
+            Err(_) if old.invite.is_some() => {
+                // Probe the Mac over the relay with the pending key (does not
+                // spend the old code): if it was rejected/expired, clear the
+                // stale pending file so the new join is not blocked forever.
+                if let Some(raw_old) = old.invite.as_deref()
+                    && let Ok(ParsedJoin::Invite { target, .. }) = parse_join_input(raw_old)
+                {
+                    let probe = BotClientMessage::Call {
+                        key: old.key.clone(),
+                        call: BotCall::Status {},
+                    };
+                    if let Err(err) =
+                        crate::bot_relay_cli::exchange(&env.relay_url, &target, &probe)
+                        && err.reached_mac
+                        && ended(&err.code)
+                    {
+                        remove_join(&folder, &old.key);
+                    }
+                }
+            }
             Err(refusal) => return Err(refusal),
             Ok(_) => {} // Still live or already accepted. Keep the original retry key.
         }
@@ -765,17 +784,16 @@ fn pending_join(folder: &Path, code: &str, invite: Option<&str>) -> Result<Strin
         match read_join(&path) {
             Ok(Some(kept)) if kept.code == code => return Ok(kept.key),
             Ok(Some(kept)) => {
-                let shown = kept
-                    .invite
-                    .as_deref()
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| spaced_code(&kept.code));
-                return Err(Refusal::with(
-                    "access_join_pending",
+                let message = if kept.invite.is_some() {
+                    // Never echo a relay invite code into error output.
+                    "This home has a join that did not finish; run hide bot join with that invite again to finish it, then run this one".to_owned()
+                } else {
                     format!(
-                        "This home has a join that did not finish; run hide bot join {shown} again to finish it, then run this one",
-                    ),
-                ));
+                        "This home has a join that did not finish; run hide bot join {} again to finish it, then run this one",
+                        spaced_code(&kept.code),
+                    )
+                };
+                return Err(Refusal::with("access_join_pending", message));
             }
             // A damaged file proves nothing: it goes, as a damaged key does.
             Err(()) => {
@@ -1583,7 +1601,8 @@ mod tests {
         let pending = pending_join(&folder, &code, Some(&raw)).ok().unwrap();
         let blocked = pending_join(&folder, "K7Q4MZ2PX3RD", None).err().unwrap();
         assert_eq!(blocked.code, "access_join_pending");
-        assert!(blocked.message.contains(&format!("hide bot join {invite}")));
+        assert!(!blocked.message.contains(&invite));
+        assert!(!blocked.message.contains(&code));
         remove_join(&folder, &pending);
 
         let key = "e".repeat(64);

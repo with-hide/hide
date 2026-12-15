@@ -163,7 +163,10 @@ async fn handle_join(
         Ok(Ok(value))
             if value.get("state").and_then(Value::as_str) == Some("connected")
                 && value.is_object()
-                && serde_json::from_value::<Mode>(value["mode"].clone()).is_ok() =>
+                && matches!(
+                    serde_json::from_value::<Mode>(value["mode"].clone()),
+                    Ok(Mode::Bot { .. })
+                ) =>
         {
             send_message(socket, connection, &BotServerMessage::Answer { value }).await;
         }
@@ -288,14 +291,18 @@ async fn handle_call(
                     BotCall::List {
                         bot: Some(bot),
                         limit,
-                    } => core.desk_thread_command(
-                        &device,
-                        &caller,
-                        DeskThreadCommand::List {
-                            bot: Some(bot),
-                            limit,
-                        },
-                    ),
+                    } => {
+                        let mut value = core.desk_thread_command(
+                            &device,
+                            &caller,
+                            DeskThreadCommand::List {
+                                bot: Some(bot),
+                                limit,
+                            },
+                        )?;
+                        crate::desk_talk::scrub_list_paths(&mut value);
+                        Ok(value)
+                    }
                     BotCall::Send { bot, body, intent } => crate::desk_talk::send(
                         &core,
                         &attachments,
