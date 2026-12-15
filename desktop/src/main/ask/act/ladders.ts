@@ -15,7 +15,9 @@ import {
   type ActDirection,
   type ActReadView,
   type ActTargetSelector,
+  type ElementIdentity,
   type PhysicalPoint,
+  type PhysicalTarget,
 } from "./contract";
 
 export type PickedTarget = {
@@ -235,10 +237,20 @@ function runsOnly(node: AdNode): boolean {
   });
 }
 
-/** Whether a box's value and what is inside it say the same, line breaks and spacing aside (a text area gives a run for each line), or only the value speaks. */
+/**
+ * Whether a box's value and what is inside it say the same, character for
+ * character, but for line breaks only the value has (a text area gives a run
+ * for each line), or only the value speaks: a space that shows inside and
+ * not in the value is an edit the value does not have yet.
+ */
 function agrees(value: string, inside: string): boolean {
-  const squeezed = (text: string) => withoutMarks(text).replace(/\s/g, "");
-  return !isFilled(inside) || squeezed(inside) === squeezed(value);
+  if (!isFilled(inside)) return true;
+  let at = 0;
+  for (const char of value) {
+    if (inside.startsWith(char, at)) at += char.length;
+    else if (char !== "\r" && char !== "\n") return false;
+  }
+  return at === inside.length;
 }
 
 /** Whether the read left part of `node`'s children out: cut at its depth limit, or rows not loaded. */
@@ -377,7 +389,7 @@ function nodesWhere(tree: AdNode, matches: (node: AdNode) => boolean): AdNode[] 
  * The nodes of `tree` that could be `like`: its role, name and description.
  * The one rule of who an element is; a caller adds where it stands.
  */
-function candidates(tree: AdNode, like: AdNode): AdNode[] {
+function candidates(tree: AdNode, like: ElementIdentity): AdNode[] {
   const name = (like.name ?? "").trim();
   const description = (like.description ?? "").trim();
   return nodesWhere(tree, (node) => node.role === like.role && (node.name ?? "").trim() === name && (node.description ?? "").trim() === description);
@@ -391,7 +403,7 @@ function candidates(tree: AdNode, like: AdNode): AdNode[] {
  * too, or a box of another name took its place) is undefined, and no write,
  * Return or physical point goes to it (review N2, S9).
  */
-export function findSameNode(afterTree: AdNode, before: AdNode, frame?: AdRect): AdNode | undefined {
+export function findSameNode(afterTree: AdNode, before: ElementIdentity, frame?: AdRect): AdNode | undefined {
   const found = candidates(afterTree, before).filter((node) => samePlace(node.bounds, before.bounds) && (!frame || insideFrame(node, frame)));
   return found.length === 1 ? found[0] : undefined;
 }
@@ -403,7 +415,7 @@ export function findSameNode(afterTree: AdNode, before: AdNode, frame?: AdRect):
  * high) on the frame's edge, which a background step still reaches by its
  * ref and a screen step never may (`shownWhole`).
  */
-export function insideFrame(node: AdNode, frame: AdRect): boolean {
+export function insideFrame(node: Pick<AdNode, "bounds">, frame: AdRect): boolean {
   return node.bounds !== undefined && node.bounds.width > 0 && node.bounds.height > 0 && contains(frame, node.bounds);
 }
 
@@ -416,17 +428,46 @@ export function shownWhole(node: AdNode, frame: AdRect): boolean {
   return insideFrame(node, frame) && isNodeVisible(node, frame);
 }
 
+/** Who `nodes` of one read of `window` are, for a screen step asked about them (`PhysicalTarget`). */
+export function identify(window: { pid: number; bounds: AdRect }, nodes: readonly AdNode[]): PhysicalTarget {
+  return { pid: window.pid, frame: window.bounds, parts: nodes.map(({ role, name, description, bounds }) => ({ role, name, description, bounds })) };
+}
+
+/** The part of the window that shows every one of `nodes` at once, or null when none does or where one stands is not known. */
+export function shownPart(frame: AdRect, nodes: readonly AdNode[]): AdRect | null {
+  let shown: AdRect | null = frame;
+  for (const node of nodes) shown = shown && node.bounds ? intersect(node.bounds, shown) : null;
+  return shown;
+}
+
 /**
- * The one node a screen step may go to in a window: named `label`
- * (`elementLabel`: its name, else its description, else its role) among the
- * nodes that show whole in the window's frame (`shownWhole`, the act host's
- * own rule for a point it hands out). Two such nodes anywhere in the frame
- * are `ambiguous`, however far apart, since the real mouse would press
- * whichever it took; none is null.
+ * What a screen step was asked about, found again in `window` as it is now
+ * by the rules the act host finds it by (`findSameNode`, `scrollsOnly`): the
+ * same app's window, each part the one of its role, name and description at
+ * its place in the window (which may have moved with it), and a pane still
+ * holding its list alone; with the part of the window that shows them, where
+ * the mouse may go. `ambiguous` when two of one part show whole anywhere in
+ * the frame, since a page handed twice cannot be told apart; `moved` when
+ * anything else is not as it was. What is missing is never replaced by
+ * another of its name.
  */
-export function onScreenTarget(tree: AdNode, frame: AdRect, label: string): AdNode | "ambiguous" | null {
-  const found = nodesWhere(tree, (node) => shownWhole(node, frame) && elementLabel(node, "") === label);
-  return found.length > 1 ? "ambiguous" : (found[0] ?? null);
+export function findTarget(tree: AdNode, window: { pid: number; bounds?: AdRect }, target: PhysicalTarget): { nodes: AdNode[]; shown: AdRect } | "moved" | "ambiguous" {
+  const frame = window.bounds;
+  if (!frame || window.pid !== target.pid) return "moved";
+  const nodes: AdNode[] = [];
+  for (const part of target.parts) {
+    if (!part.bounds) return "moved";
+    const asked = { ...part, bounds: { ...part.bounds, x: part.bounds.x + frame.x - target.frame.x, y: part.bounds.y + frame.y - target.frame.y } };
+    if (candidates(tree, asked).filter((node) => shownWhole(node, frame)).length > 1) return "ambiguous";
+    // A list larger than the window never stood wholly inside it; anything that did must still, so no copy beside the window is taken.
+    const node = findSameNode(tree, asked, insideFrame(part, target.frame) ? frame : undefined);
+    if (!node || !isNodeVisible(node, frame)) return "moved";
+    nodes.push(node);
+  }
+  const [moved, list] = nodes;
+  if (moved && list && !scrollsOnly(moved, list)) return "moved";
+  const shown = shownPart(frame, nodes);
+  return shown ? { nodes, shown } : "moved";
 }
 
 /**

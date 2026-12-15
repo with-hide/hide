@@ -3,6 +3,7 @@ import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWi
 import { ActHost, actHostCall, type ActReader } from "./actHost";
 import { isActResult, parseActRequest, type ActPicked, type ActReadView, type ActResult } from "./contract";
 import { buildReadView, findSameNode, findScrollContainer, findScrollbar, fitReadView, isWritable, listAround, nextScrollbarValue, readBox, resolveTargetWindow } from "./ladders";
+import { runScreenStep, screenStep, type HeadedTool } from "../physical/step";
 import { msaaCommand, powershellArgs, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
 
 const WINDOW_SLACK: AdWindow = { id: "w-100", title: "Self DM", app_name: "Slack", pid: 500, bounds: { x: 0, y: 0, width: 800, height: 600 }, is_focused: false, visible: true };
@@ -1456,6 +1457,9 @@ describe("ActHost after a write and around drafts", () => {
       [{ role: "edit", value: "••", states: ["secure"] }, { text: "••", read: true, exact: false }],
       [{ role: "edit", value: "", states: ["secure"] }, { text: "", read: false, exact: false }],
       [{ role: "edit", value: "\n", children: [run("   ")] }, { text: "   ", read: true, exact: true }],
+      [{ role: "edit", value: "ab", children: [run("a  b")] }, { text: "ab", read: true, exact: false }],
+      [{ role: "edit", value: "a b", children: [run("ab")] }, { text: "a b", read: true, exact: false }],
+      [{ role: "edit", value: "a b", children: [run("a b")] }, { text: "a b", read: true, exact: true }],
       // A text area's value with its line breaks, its insides one run a line.
       [{ role: "textarea", value: "one\ntwo", children: [run("one"), run("two")] }, { text: "one\ntwo", read: true, exact: true }],
       [{ role: "edit", value: "\n", children: [run("\n")] }, { text: "\n", read: true, exact: true }],
@@ -1475,6 +1479,19 @@ describe("ActHost after a write and around drafts", () => {
       await typeInto(harness);
       expect([harness.world.fieldValue, harness.world.writes.length]).toEqual([after, writes]);
     }
+  });
+
+  it("writes over no box whose insides show spaces its value does not have yet", async () => {
+    const harness = makeHarness({
+      ...typesUnsupported,
+      change: (snapshot) => {
+        // The operator adds two spaces once the typing failed: the page's runs show them, its value still the old words.
+        if (harness.world.typeRefs.length > 0 && harness.world.writes.length === 0) harness.world.fieldValue = "a  b";
+        Object.assign(composer(snapshot), { value: "ab", children: [{ role: "statictext", value: harness.world.fieldValue }] });
+      },
+    });
+    await typeInto(harness);
+    expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], "a  b"]);
   });
 
   it("writes over no box whose first read was short, though the later ones are whole and say the same", async () => {
@@ -1594,4 +1611,95 @@ describe("ActHost after a write and around drafts", () => {
     // What is in the window is still there: only the long words went.
     expect(view.elements.some((element) => element.name === "Message")).toBe(true);
   });
+});
+
+// Round 3 of #3993's review: what the operator allowed is what the real mouse acts on. The act host's own answer goes
+// through the screen step on a fake desktop, and only the points handed to the mouse count.
+describe("ActHost's request, run by the screen step the operator allowed", () => {
+  const conversation = { conversationId: "thread:1" };
+  const composerRow = (snapshot: AdSnapshot) => snapshot.tree.children!.find((node) => node.name === "Composer")!;
+
+  /** Asks for `action`, lets the operator allow it, and runs it on the window as `change` left it meanwhile: the request, where the mouse acted and how it ended. */
+  async function allowed(harness: Harness, action: Record<string, unknown>, change: (snapshot: AdSnapshot) => void = () => undefined, window: Partial<AdWindow> = {}) {
+    ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+    const asked = await harness.act({ ...conversation, action });
+    if (asked.status !== "needs_physical") throw new Error(`no screen request: ${JSON.stringify(asked).slice(0, 200)}`);
+    const step = screenStep(asked.physical)!;
+    const mouse: number[][] = [];
+    const tool: HeadedTool = {
+      windows: async () => [{ ...WINDOW_SLACK, ...window, is_focused: true }],
+      snapshot: async (id) => {
+        const snapshot = buildSnapshot(harness.world, id);
+        harness.world.change?.(snapshot);
+        change(snapshot);
+        return snapshot;
+      },
+      focusWindow: async () => undefined,
+      moveCursor: async () => undefined,
+      click: async (point) => void mouse.push([point.x, point.y]),
+      wheel: async (point) => void mouse.push([point.x, point.y]),
+    };
+    const outcome = await harness.host.exclusive(() => runScreenStep(step, tool, { holds: (at, snapshot) => harness.host.windowHolds(at, snapshot), cursor: () => ({ x: 2, y: 3, unit: "point" }), stop: { stopped: false, restoring: false } }));
+    return { step, mouse, outcome };
+  }
+
+  const click = { kind: "click", ref: "@s1:e3" };
+  const clickable = () => makeHarness({ clickMode: "unsupported" });
+
+  it("clicks the control it asked about once, where it stands now", async () => {
+    expect(await allowed(clickable(), click)).toMatchObject({ mouse: [[660, 520]], outcome: { outcome: "unconfirmed" } });
+    // The window moved a little with everything in it.
+    const moved = await allowed(clickable(), click, (snapshot) => {
+      for (const node of composerRow(snapshot).children!) node.bounds = { ...node.bounds!, x: node.bounds!.x + 20 };
+    }, { bounds: { x: 20, y: 0, width: 800, height: 600 } });
+    expect(moved.mouse).toEqual([[680, 520]]);
+  });
+
+  const others: Record<string, [(snapshot: AdSnapshot) => void, Partial<AdWindow>?]> = {
+    "the window's number is another app's": [() => undefined, { pid: 999 }],
+    "a link of its name took its place": [(snapshot) => Object.assign(composerRow(snapshot).children![1]!, { role: "link", description: "Open another page" })],
+    "its description changed": [(snapshot) => Object.assign(composerRow(snapshot).children![1]!, { description: "Delete" })],
+    "it went out of view and a link of its name stands there": [
+      (snapshot) => {
+        const row = composerRow(snapshot).children!;
+        const button = row[1]!;
+        row.push({ ...button, ref_id: "@s9:e88", role: "link", description: "Open another page" });
+        Object.assign(button, { bounds: { ...button.bounds!, y: 599, height: 1 }, states: ["offscreen"] });
+      },
+    ],
+    "it is gone and one of its kind stands elsewhere": [(snapshot) => Object.assign(composerRow(snapshot).children![1]!, { bounds: { x: 600, y: 520, width: 40, height: 40 } })],
+  };
+  for (const [what, [change, window]] of Object.entries(others)) {
+    it(`clicks nothing when ${what} by the time it is allowed`, async () => {
+      expect(await allowed(clickable(), click, change, window)).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: "target_moved" } });
+    });
+  }
+
+  /** The far row's list, which no ref names and fills the left of its pane alone. */
+  const inPane = (snapshot: AdSnapshot) => {
+    const [messages] = snapshot.tree.children as [AdNode];
+    const list: AdNode = { ...messages, ref_id: undefined, bounds: { x: 20, y: 40, width: 220, height: 420 }, children: messages.children!.filter((node) => node.role !== "scrollbar") };
+    snapshot.tree.children!.splice(0, 2, { ref_id: `@${snapshot.snapshot_id}:pane`, role: "scrollarea", name: "Viewport", bounds: messages.bounds, children: [list] });
+  };
+  const scrollable = () => makeHarness({ scrollToMode: "unsupported", scrollContainerMode: "unsupported", change: inPane });
+  const scroll = { kind: "scroll", ref: "@s1:e9" };
+  const paneOf = (snapshot: AdSnapshot) => snapshot.tree.children![0]!;
+
+  it("turns the wheel over the list itself, not the middle of the pane around it", async () => {
+    const { step, mouse } = await allowed(scrollable(), scroll);
+    expect(step.point).toMatchObject({ x: 130, y: 250 });
+    expect(mouse).toEqual([[130, 250]]);
+  });
+
+  const otherLists: Record<string, (snapshot: AdSnapshot) => void> = {
+    "another list took the list's place in its pane": (snapshot: AdSnapshot) => void (paneOf(snapshot).children![0]!.name = "Channels"),
+    "the list left its pane": (snapshot: AdSnapshot) => void snapshot.tree.children!.push(paneOf(snapshot).children!.pop()!),
+    "the pane came to scroll another list too": (snapshot: AdSnapshot) => void paneOf(snapshot).children!.push({ role: "table", name: "Second", bounds: { x: 300, y: 40, width: 200, height: 400 } }),
+    "where the list stands is not known": (snapshot: AdSnapshot) => void delete paneOf(snapshot).children![0]!.bounds,
+  };
+  for (const [what, change] of Object.entries(otherLists)) {
+    it(`turns no wheel when ${what} by the time it is allowed`, async () => {
+      expect(await allowed(scrollable(), scroll, change)).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: "target_moved" } });
+    });
+  }
 });

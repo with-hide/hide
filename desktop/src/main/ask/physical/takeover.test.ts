@@ -5,7 +5,7 @@ import type { StepOutcome, StopSignal } from "./step";
 import { MINI_DONE_MS } from "../../../../../web/src/ask/hostMini";
 import { ASKED_WAIT_MS, MAX_ASKING, MAX_OUTCOMES, Takeover } from "./takeover";
 
-const PHYSICAL: PhysicalAction = { kind: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", label: "Search", point: { x: 1, y: 2, unit: "point" } };
+const PHYSICAL: PhysicalAction = { kind: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", target: { pid: 11, frame: { x: 0, y: 0, width: 9, height: 9 }, parts: [{ role: "button", name: "Search" }] }, label: "Search", point: { x: 1, y: 2, unit: "point" } };
 const needsPhysical = (physical: PhysicalAction = PHYSICAL) => ({ status: "needs_physical", changed: false, reason: "no_background_action", message: "m", attempts: [], physical, read: {} });
 const ok = { status: "ok", changed: false, via: "read", observed: "", attempts: [], read: {} };
 
@@ -62,6 +62,10 @@ describe("screen control asks before anything moves", () => {
     const h = harness([needsPhysical()]);
     const answered = (await h.takeover.handle(request())) as { takeover: { id: string; line: string } };
     expect(answered.takeover.line).toBe("KakaoTalk: press Search");
+    // The agent is told the step; who it was asked about stays in the app, and runs with it.
+    const told = (JSON.parse(JSON.stringify(answered)) as { physical: Record<string, unknown> }).physical;
+    expect(told).toMatchObject({ kind: "click", windowId: "w-1", label: "Search" });
+    expect(told).not.toHaveProperty("target");
     expect(h.shown.at(-1)).toEqual({ kind: "asking", id: answered.takeover.id, threadId: 4, line: "KakaoTalk: press Search", asked: "pending" });
     expect(h.takeover.note({ id: answered.takeover.id, asked: "thread" })).toEqual({ known: true });
     expect(h.shown.at(-1)).toMatchObject({ kind: "asking", asked: "thread" });
@@ -81,6 +85,7 @@ describe("screen control asks before anything moves", () => {
     expect(h.takeover.note(answer(id, true))).toEqual({ known: true });
     await tick();
     expect(h.runs).toHaveLength(1);
+    expect(h.runs[0]!.action).toEqual(PHYSICAL);
     expect(h.shown.at(-1)).toMatchObject({ kind: "using", id });
     h.runs[0]!.finish(done);
     await h.idle();

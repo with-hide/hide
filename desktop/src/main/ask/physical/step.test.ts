@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
-import { boxesHold, onScreenTarget } from "../act/ladders";
+import { boxesHold, findTarget, identify } from "../act/ladders";
 import { REFOCUS_LIMIT, runScreenStep, screenStep, TARGET_DRIFT, type HeadedTool, type ScreenAction } from "./step";
 
 // A desktop the step drives: the windows and which is in front, the pointer, and the target window's page.
@@ -103,8 +103,8 @@ function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedT
   };
 }
 
-const click: ScreenAction = { kind: "click", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", ref: "@r1:2", label: "Search", point: { x: 470, y: 130, unit: "point" } };
-const scroll: ScreenAction = { kind: "scroll", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", ref: "@r1:4", label: "Chats", point: { x: 300, y: 400, unit: "point" }, direction: "down", amount: 3 };
+const click: Extract<ScreenAction, { kind: "click" }> = { kind: "click", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", target: { pid: 11, frame: TARGET.bounds!, parts: [{ role: "button", name: "Search", bounds: { x: 455, y: 115, width: 30, height: 30 } }] }, ref: "@r1:2", label: "Search", point: { x: 470, y: 130, unit: "point" } };
+const scroll: Extract<ScreenAction, { kind: "scroll" }> = { kind: "scroll", app: "KakaoTalk", windowId: TARGET.id, windowTitle: "Friends", target: { pid: 11, frame: TARGET.bounds!, parts: [{ role: "list", name: "Chats", bounds: { x: 120, y: 200, width: 360, height: 400 } }] }, ref: "@r1:4", label: "Chats", point: { x: 300, y: 400, unit: "point" }, direction: "down", amount: 3 };
 
 async function run(action: ScreenAction, w: World, stop = { stopped: false, restoring: false }) {
   return runScreenStep(action, tool(w, stop), { cursor: () => w.cursor, stop, holds: (window, snapshot) => (w.written && window.id === TARGET.id && window.pid === TARGET.pid ? "written" : boxesHold(snapshot)) });
@@ -138,7 +138,7 @@ describe("a screen step the operator allowed", () => {
 
   // Review S9: a whole-window scroll has no element to find; it needs its window, where it stands now, on its page.
   it("scrolls a whole window at its center where it stands now, only on the page it was asked on", async () => {
-    const whole: ScreenAction = { ...scroll, ref: undefined, label: "down scroll", point: { x: 300, y: 420, unit: "point" }, amount: 2, whole: true };
+    const whole: ScreenAction = { ...scroll, target: { ...scroll.target, parts: [] }, ref: undefined, label: "down scroll", point: { x: 300, y: 420, unit: "point" }, amount: 2, whole: true };
     const moved = world({ gone: true, windows: [{ ...TARGET, bounds: { ...TARGET.bounds!, x: 150 } }, OTHER] });
     expect((await run(whole, moved)).outcome).toBe("unconfirmed");
     expect(moved.log).toContain("wheel 350,420 0 -2");
@@ -217,15 +217,15 @@ describe("what a screen step never does", () => {
     }
     // Nor does one make the control that shows ambiguous.
     const beside = world({ copy: "inside" });
-    const frame = TARGET.bounds!;
     const shown = tree(beside);
     shown.children![0]!.bounds!.height = 1;
-    expect(onScreenTarget(shown, frame, "Search")).toMatchObject({ ref_id: "@s1:e2" });
+    expect(findTarget(shown, TARGET, click.target)).toMatchObject({ nodes: [{ ref_id: "@s1:e2" }] });
   });
 
   it("clicks no control whose description says it sends, whatever its name", async () => {
     const w = world({ description: "Send" });
-    expect(await run(click, w)).toMatchObject({ outcome: "failed", code: "send_by_user" });
+    const sends = { ...click, target: { ...click.target, parts: [{ ...click.target.parts[0]!, description: "Send" }] } };
+    expect(await run(sends, w)).toMatchObject({ outcome: "failed", code: "send_by_user" });
     expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
   });
 
@@ -233,7 +233,7 @@ describe("what a screen step never does", () => {
   // two of the name inside it press nothing.
   it("never presses a copy of the page: one outside the window's frame is no target, two inside it are ambiguous", async () => {
     const fake = world({ copy: "outside" });
-    expect(await run({ ...click, point: { x: 370, y: 30, unit: "point" } }, fake)).toMatchObject({ outcome: "failed", code: "target_moved" });
+    expect(await run({ ...click, point: { x: 370, y: 30, unit: "point" }, target: { ...click.target, parts: [{ ...click.target.parts[0]!, bounds: { x: 355, y: 15, width: 30, height: 30 } }] } }, fake)).toMatchObject({ outcome: "failed", code: "target_moved" });
     expect(fake.log.filter((line) => line.startsWith("click"))).toEqual([]);
     const both = world({ copy: "inside" });
     expect(await run(click, both)).toMatchObject({ outcome: "failed", code: "target_ambiguous" });
@@ -282,10 +282,22 @@ describe("what a screen step never does", () => {
   });
 });
 
-it("finds the one node of its name inside the window's frame, two anywhere there being ambiguous", () => {
-  const frame = TARGET.bounds!;
-  expect(onScreenTarget(tree(world()), frame, "Search")).toMatchObject({ ref_id: "@s1:e2" });
-  expect(onScreenTarget(tree(world({ copy: "outside" })), frame, "Search")).toMatchObject({ ref_id: "@s1:e2" });
-  expect(onScreenTarget(tree(world({ copy: "inside" })), frame, "Search")).toBe("ambiguous");
-  expect(onScreenTarget(tree(world({ gone: true })), frame, "Search")).toBeNull();
+it("finds what was asked about in the window as it is now, by who it was and where, and takes nothing of its name instead", () => {
+  const found = (overrides: Partial<World>, target = click.target, window: { pid: number; bounds?: typeof TARGET.bounds } = TARGET) => {
+    const answer = findTarget(tree(world(overrides)), window, target);
+    return typeof answer === "string" ? answer : answer.nodes.map((node) => node.ref_id);
+  };
+  expect(found({})).toEqual(["@s1:e2"]);
+  expect(found({ copy: "outside" })).toEqual(["@s1:e2"]);
+  expect(found({ copy: "inside" })).toBe("ambiguous");
+  expect(found({ gone: true })).toBe("moved");
+  expect(found({ description: "Delete" })).toBe("moved");
+  expect(found({}, click.target, { ...TARGET, pid: 99 })).toBe("moved");
+  expect(found({}, click.target, { pid: 11 })).toBe("moved");
+  // A part of no known place cannot be told again.
+  expect(found({}, { ...click.target, parts: [{ role: "button", name: "Search" }] })).toBe("moved");
+  // A list longer than its window shows only in part; its copy beside the window is another.
+  const long: AdNode = { role: "list", name: "Long", bounds: { x: 120, y: 50, width: 300, height: 2000 } };
+  const page: AdNode = { role: "window", children: [long] };
+  expect(findTarget(page, { pid: 11, bounds: TARGET.bounds! }, identify({ pid: 11, bounds: TARGET.bounds! }, [long]))).toMatchObject({ shown: { x: 120, y: 100, width: 300, height: 640 } });
 });

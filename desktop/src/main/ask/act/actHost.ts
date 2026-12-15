@@ -19,7 +19,6 @@ import type { LogFields } from "../../log";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
 import { addressOf } from "../bundle";
 import { pickable, type PickWindow } from "../pick";
-import { intersect } from "../rect";
 import { stackWindows, type MacStack } from "../stack";
 import type { HostCall } from "../../browserCdp";
 import {
@@ -68,6 +67,7 @@ import {
   fitReadView,
   followList,
   heldOnOneLine,
+  identify,
   indexNodes,
   isNodeVisible,
   nextScrollbarValue,
@@ -77,6 +77,7 @@ import {
   readFieldText,
   resolveTargetWindow,
   scrollsOnly,
+  shownPart,
   shownWhole,
   type PickedTarget,
   type BoxRead,
@@ -737,17 +738,16 @@ export class ActHost {
   }
 
   /** Where a screen step may go for `node` in the latest read `after`: its fresh ref and its center, or why it may not (gone, or not showing whole in the window's frame). */
-  private locate(after: ReadSession, node: AdNode): { ref?: string; point: PhysicalPoint } | { refusal: ActResult } {
+  private locate(after: ReadSession, node: AdNode): { at: { ref?: string; point: PhysicalPoint }; node: AdNode } | { refusal: ActResult } {
     const matched = findSameNode(after.snapshot.tree, node, after.window.bounds);
     if (!matched?.bounds) return { refusal: this.outOfView(after, node) ? outOfFrame() : gone() };
     if (!shownWhole(matched, after.window.bounds)) return { refusal: outOfFrame() };
-    return { ...(matched.ref_id ? { ref: matched.ref_id } : {}), point: centerOf(matched.bounds, this.unit()) };
+    return { at: { ...(matched.ref_id ? { ref: matched.ref_id } : {}), point: centerOf(matched.bounds, this.unit()) }, node: matched };
   }
 
-  /** The middle of what shows in the window of every one of `lists` at once (the list, and the pane scrolled for it; the window's own middle with none), or null when nothing does or where one stands is not known. */
+  /** The middle of what shows in the window of every one of `lists` at once (`shownPart`; the window's own middle with none), or null. */
   private middleOf(at: ReadSession, lists: readonly AdNode[]): PhysicalPoint | null {
-    let shown: AdRect | null = at.window.bounds;
-    for (const list of lists) shown = shown && list.bounds ? intersect(list.bounds, shown) : null;
+    const shown = shownPart(at.window.bounds, lists);
     return shown ? centerOf(shown, this.unit()) : null;
   }
 
@@ -871,7 +871,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background value write did not update the field; physical keyboard input is needed",
       attempts,
-      { kind: "fill", ...this.window(after), ...at, label: elementLabel(node, "input field"), text },
+      { kind: "fill", ...this.window(after), ...at.at, label: elementLabel(node, "input field"), text },
       after,
     );
   }
@@ -918,7 +918,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background accessibility press did not activate the element; physical click is needed",
       attempts,
-      { kind: "click", ...this.window(pressed.after), ...at, label: elementLabel(node, "button") },
+      { kind: "click", ...this.window(pressed.after), target: identify(pressed.after.window, [at.node]), ...at.at, label: elementLabel(node, "button") },
       pressed.after,
     );
   }
@@ -1059,6 +1059,7 @@ export class ActHost {
       {
         kind: "scroll",
         ...this.window(current),
+        target: identify(current.window, pins.map((pin) => pin.node)),
         ...(container?.ref_id ? { ref: container.ref_id } : {}),
         label: elementLabel(container ?? target, `${direction} scroll`),
         point,
@@ -1191,7 +1192,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background typing did not update the field; physical keyboard input is needed",
       attempts,
-      { kind: "type", ...this.window(after), ...at, label: elementLabel(node, "input field"), text },
+      { kind: "type", ...this.window(after), ...at.at, label: elementLabel(node, "input field"), text },
       after,
     );
   }
@@ -1230,7 +1231,7 @@ export class ActHost {
     return this.needsPhysical(
       "Background key press did not take effect; physical keyboard input is needed",
       attempts,
-      { kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at), label: elementLabel(node, key), key },
+      { kind: "press", ...this.window(pressed.after), ...("refusal" in at ? {} : at.at), label: elementLabel(node, key), key },
       pressed.after,
     );
   }

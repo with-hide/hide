@@ -12,6 +12,7 @@
 //   - `refused`        precondition or system error, with a stable `code`
 
 import { ASK_LIMITS, type AskList } from "../../../../../web/src/hostAsk";
+import type { AdNode, AdRect } from "../agentDesktop";
 
 /**
  * One act call's overall deadline in the desktop host, counted from the
@@ -140,6 +141,20 @@ export type PhysicalPoint = {
   unit: "point" | "pixel";
 };
 
+/** Who an element is: its role, name and description, and where it stood in the read it is from. */
+export type ElementIdentity = Pick<AdNode, "role" | "name" | "description" | "bounds">;
+
+/**
+ * Who a screen step was asked about, whole, as the read behind the request
+ * had it: the window's app process and its frame, then the element to
+ * click, or what the wheel scrolls (the pane, then the list in it when that
+ * is another; none for a whole window). Right before the mouse acts, all of
+ * it must be there again (`findTarget`), and no other of the same name
+ * stands in for it. It stays inside the desktop app: an agent's answer does
+ * not carry it (`Takeover.handle`).
+ */
+export type PhysicalTarget = { pid: number; frame: AdRect; parts: ElementIdentity[] };
+
 /** Exact physical action `takeover` asks permission for and runs via `--headed`. */
 export type PhysicalAction =
   | {
@@ -147,6 +162,7 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      target: PhysicalTarget;
       /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
       address?: string;
       ref?: string;
@@ -194,6 +210,7 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      target: PhysicalTarget;
       /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
       address?: string;
       ref?: string;
