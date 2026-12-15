@@ -13,15 +13,17 @@ import { Button } from "../ui/button";
 import { FoundWords } from "./desk-chat";
 import { WorkingLine } from "./working-line";
 
-/** Under a message in the conversation, in a list at the right, or in the phone's list at a finger's size. */
-export type FacePlace = "line" | "row" | "phone";
+/** Under a message in the conversation (on the phone too, where a word beside the line reaches a finger's height), in a list at the right, or in the phone's list at a finger's size. */
+export type FacePlace = "line" | "phone-line" | "row" | "phone";
 
+const LINE = {
+  head: "h-(--size-icon-lg) items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", title: "text-body", small: "text-caption leading-normal",
+  under: "pl-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--spacing-xxs))]", end: "gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", read: "text-subtle-foreground",
+};
 /** `under` sets what is said where the title starts: past the mark and the gap after it. */
-const PLACE: Record<FacePlace, { head: string; title: string; small: string; under: string; end: string; read: string }> = {
-  line: {
-    head: "h-(--size-icon-lg) items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", title: "text-body", small: "text-caption leading-normal",
-    under: "pl-[calc(var(--size-agent-mark)+var(--spacing-xs)+var(--spacing-xxs))]", end: "gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", read: "text-subtle-foreground",
-  },
+const PLACE: Record<FacePlace, { head: string; title: string; small: string; under: string; end: string; read: string; press?: string }> = {
+  line: LINE,
+  "phone-line": { ...LINE, press: "-my-md py-md" },
   row: { head: "items-start gap-sm", title: "text-body", small: "text-caption", under: "pl-[calc(var(--size-icon)+var(--spacing-sm))]", end: "h-lh max-w-[45%] gap-xs", read: "text-muted-foreground" },
   phone: { head: "items-start gap-sm", title: "text-subhead", small: "text-body", under: "pl-[calc(var(--size-icon)+var(--spacing-sm))]", end: "h-lh max-w-[45%] gap-xs", read: "text-muted-foreground" },
 };
@@ -65,12 +67,12 @@ export function ThreadFace({ name, place, mark, title, weight = "plain", beside,
         <span className={cn("flex shrink-0 items-center text-muted-foreground", look.end)}>
           {failure ? <span className={cn("truncate text-warning", look.small)} role="status" {...part("failed", "true")}>{failure}</span> : null}
           {lead}
-          {action ? <Button variant="text-link" size="inline" className={cn("pointer-events-auto relative shrink-0 text-subtle-foreground", look.small)} onClick={action.onPress} {...part("action", action.name)}>{action.label}</Button> : null}
+          {action ? <Button variant="text-link" size="inline" className={cn("pointer-events-auto relative shrink-0 text-subtle-foreground", look.small, look.press)} onClick={action.onPress} {...part("action", action.name)}>{action.label}</Button> : null}
           {end}
         </span>
       </div>
       {found ? <span className={cn("truncate text-muted-foreground", look.small, look.under)} {...part("words", "found")}><FoundWords text={found.text} term={found.term} /></span>
-        : says?.turn ? <span className={cn("flex min-w-0", look.under)} {...part("words", "turn")}><WorkingLine dense owl={false} phase={says.turn.phase} since={!clock || says.turn.phase === "waiting" ? null : says.turn.since} place={says.turn.place} line={says.turn.line} /></span>
+        : says?.turn ? <span className={cn("flex min-w-0", look.under)} {...part("words", "turn")}><WorkingLine dense owl={false} className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={!clock || says.turn.phase === "waiting" ? null : says.turn.since} place={says.turn.place} line={says.turn.line} /></span>
           : says?.text ? <span className={cn("min-w-0 truncate", look.small, look.under, says.tone === "read" ? look.read : TONE[says.tone])} {...part("words", says.tone)}>{says.text}</span> : null}
     </>
   );

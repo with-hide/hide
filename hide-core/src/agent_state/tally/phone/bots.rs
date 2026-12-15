@@ -19,11 +19,15 @@ use crate::agent_state::RowMark;
 use crate::agent_state::work::family::SessionPull;
 use crate::model::{
     DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskOutputKind,
-    DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk, DeskThreadAskKind,
-    DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview, DeskThreadRow,
-    DeskThreadState, DeskThreadsSection,
+    DeskOutsidePlace, DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk,
+    DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview,
+    DeskThreadRow, DeskThreadState, DeskThreadsSection,
 };
 use hide_desk::AdapterId;
+
+/// The most of a frame the bots' conversations' rows take: a quarter, so the
+/// threads' rows keep the rest.
+const CONVERSATION_BUDGET: usize = LIST_BUDGET / 4;
 
 /// The longest reply line a row carries, in characters: one line on a
 /// phone's row.
@@ -100,6 +104,16 @@ pub struct PhoneBot {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<u64>,
     pub conversation: Option<PhoneConversation>,
+    /// How many threads were started in Hide with it
+    /// (`DeskBotThreads::listed`). A phone asks `threads` (the one that
+    /// moved last first, or those a word finds) only of a bot that has it.
+    pub listed: u32,
+    /// Where its talk from outside came from (`DeskBotThreads::outside`, bot
+    /// contract B17); a phone before it reads past it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outside: Vec<DeskOutsidePlace>,
+    /// Places left out of `outside`.
+    pub outside_more: u32,
 }
 
 /// Even a frame too full for its row identifies the room to read.
@@ -107,6 +121,13 @@ pub struct PhoneBot {
 pub struct PhoneConversation {
     pub number: u64,
     pub rev: u64,
+    /// Its row, whose state (working, blocked) moves without `rev`, so the
+    /// phone's room says what the bot does now with no page read; absent
+    /// past [`CONVERSATION_BUDGET`]. A phone before it lists no
+    /// conversation, so the row stays out of `rows`, where that phone would
+    /// take it for a source conversation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<PhoneThreadRow>,
 }
 
 /// One thread as a room's row draws it (B36): no first-post words past its
@@ -322,7 +343,7 @@ impl PhoneBots {
         };
         let empty = DeskThreadsSection::default();
         let threads = threads.unwrap_or(&empty);
-        let bots: Vec<PhoneBot> = desk
+        let mut bots: Vec<PhoneBot> = desk
             .bots
             .iter()
             .map(|bot| PhoneBot {
@@ -339,6 +360,23 @@ impl PhoneBots {
                 )
             })
             .collect();
+        let mut room = CONVERSATION_BUDGET;
+        for bot in &mut bots {
+            let of = threads.bots.iter().find(|of| of.bot == bot.id);
+            let Some((held, row)) = bot
+                .conversation
+                .as_mut()
+                .zip(of.and_then(|of| of.conversation.as_ref()))
+            else {
+                continue;
+            };
+            let row = PhoneThreadRow::of(row);
+            let cost = wire_len(&row);
+            if cost <= room {
+                room -= cost;
+                held.row = Some(row);
+            }
+        }
         let listed = |bot: &str| bots.iter().any(|one| one.id == bot);
         let mut rows: Vec<PhoneThreadRow> = threads
             .live_rows
@@ -392,7 +430,6 @@ impl PhoneBots {
         rows.sort_by_key(|row| row.number);
         // A bot whose rows the budget dropped has older threads its room
         // reads by `list`, as one past the section's newest has.
-        let mut bots = bots;
         for dropped in &before[..omitted] {
             if let Some(bot) = bots.iter_mut().find(|bot| &bot.id == dropped) {
                 bot.more = true;
@@ -478,8 +515,12 @@ fn phone_bot(
             PhoneConversation {
                 number: row.number,
                 rev: row.rev,
+                row: None,
             }
         }),
+        listed: threads.map_or(0, |of| of.listed),
+        outside: threads.map(|of| of.outside.clone()).unwrap_or_default(),
+        outside_more: threads.map_or(0, |of| of.outside_more),
     }
 }
 
@@ -902,6 +943,14 @@ mod tests {
                     active: 2,
                 },
                 more: true,
+                listed: 120,
+                outside: vec![DeskOutsidePlace {
+                    place: crate::model::DeskThreadSource::Program,
+                    id: None,
+                    name: Some("Hermes".into()),
+                    threads: 3,
+                    last_at_unix_ms: 8,
+                }],
                 ..DeskBotThreads::default()
             }],
             ..DeskThreadsSection::default()
@@ -915,6 +964,7 @@ mod tests {
         let made = bots.bot("b1").unwrap();
         assert!(made.unread && made.turn && made.more);
         assert_eq!(made.rows_rev, 99);
+        assert_eq!((made.listed, made.outside[0].threads), (120, 3));
         assert_eq!((made.counts.asking, made.counts.active), (1, 2));
         assert_eq!(
             (made.model.as_deref(), made.effort.as_deref()),
@@ -1128,6 +1178,46 @@ mod tests {
         assert_eq!(numbers, [2]);
         assert_eq!(bots.bot("hide").unwrap().sources, [1]);
         assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
+    }
+
+    /// A conversation's state moves without its revision, so its row rides
+    /// with its bot and never among the threads' rows, where a phone before
+    /// it would list it; one too large for its share leaves the number and
+    /// the revision to read the room by.
+    #[test]
+    fn a_conversation_s_row_rides_with_its_bot_within_its_share() {
+        let project = |title: &str| {
+            let mut conversation = row(7, "hide");
+            conversation.source = Some(crate::model::DeskThreadSource::Conversation);
+            conversation.state = DeskThreadState::Thinking;
+            conversation.title = title.into();
+            let mut thread = row(8, "hide");
+            thread.state = DeskThreadState::Thinking;
+            let threads = DeskThreadsSection {
+                rows: vec![thread],
+                bots: vec![DeskBotThreads {
+                    bot: "hide".into(),
+                    conversation: Some(conversation),
+                    ..DeskBotThreads::default()
+                }],
+                ..DeskThreadsSection::default()
+            };
+            PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads))
+        };
+        let frame = serde_json::to_value(project("Hide")).unwrap();
+        // The one frame tells the conversation's state with the threads'.
+        assert_eq!(frame["bots"][0]["conversation"]["row"]["state"], "thinking");
+        assert_eq!(frame["rows"][0]["state"], "thinking");
+        assert_eq!(frame["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(frame["rows"][0]["number"], 8);
+        assert!(frame["bots"][0].get("sources").is_none());
+
+        let full = serde_json::to_value(project(&"가".repeat(LIST_BUDGET / 5))).unwrap();
+        assert_eq!(
+            full["bots"][0]["conversation"],
+            serde_json::json!({"number": 7, "rev": 7})
+        );
+        assert_eq!(full["rows"][0]["number"], 8);
     }
 
     /// A bot whose rows the budget dropped reads them in its room by `list`,

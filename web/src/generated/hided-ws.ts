@@ -1301,11 +1301,14 @@ export interface DeskThreadOrigin {
   asked_in: "conversation" | "thread";
 }
 /**
- * On desk_threads.bots the conversation is its row, on the phone just number and rev. Null until the first message, absent on older hosts. The conversation never enters the post list.
+ * On desk_threads.bots the conversation is its row, on the phone number and rev, with its phone row as row while the frame has room for it. Null until the first message, absent on older hosts. The conversation never enters the post list.
  */
 export interface DeskBotConversation {
   number: number;
   rev: number;
+  row?: {
+    [k: string]: unknown;
+  };
   [k: string]: unknown;
 }
 /**

@@ -1,10 +1,11 @@
 // A Hide Bot room and thread on the built phone app against a fake computer behind the relay (mission-135): both are the
-// desktop's parts at the phone's size (the room's `DeskThreadList`, the thread's `ThreadHead` and `DeskChat`), each box
+// desktop's parts at the phone's size (`DeskChat`, and `ThreadLines` under the message each thread started from), each box
 // carries the desktop's `DeskAgentBar` whose pick reaches the computer as `bot_select` and comes back on the next frame
 // (c1); a bot with no pick shows the first agent switched on, and with none on asks for one before a send (c2); the open
 // thread is kept in the address, so a reload opens it again (c3). A box takes files with the session reply bar's parts, a sent
 // picture shows in the thread and the session as the desktop draws it and opens large, read back by the name Hide kept it under,
-// and a computer before it keeps the box without + (phone-files).
+// and a computer before it keeps the box without + (phone-files). Most of these run against an older computer, whose bots keep
+// a list of posts (contract B25); `botTalk` is one whose bot has its lasting conversation (mission-160; drawing 14).
 
 import { readFile } from "node:fs/promises";
 import { expect, type Page } from "@playwright/test";
@@ -23,11 +24,11 @@ test("a bot's room and thread are the desktop's parts, and the box's agent bar p
   relay.state.botRoom = true;
   await pairRelay(page, relay);
 
-  // The room: the desktop's thread rows, opened at the newest, and its box with the bot's agent, model and effort.
+  // The room: each post with its thread's line, opened at the newest, and its box with the bot's agent, model and effort.
   await page.locator('[data-phone-bot="hide"] button').tap();
   const room = page.locator('[data-phone-bot-room="hide"]');
-  await expect(room.locator("[data-desk-thread-open]")).toHaveCount(5);
-  await expect(room.locator('[data-desk-thread-open="48"]')).toBeInViewport();
+  await expect(room.locator("[data-desk-line]")).toHaveCount(5);
+  await expect(room.locator('[data-desk-line="48"]')).toBeInViewport();
   const roomBar = page.locator('[data-phone-bot-box="bot:hide"] [data-desk-agent-bar="true"]');
   await expect(roomBar.locator('[data-desk-bar="agent"]')).toContainText("Claude Code");
   await expect(roomBar.locator('[data-desk-bar="model"]')).toContainText("Opus 5.5");
@@ -38,7 +39,7 @@ test("a bot's room and thread are the desktop's parts, and the box's agent bar p
   await expect(roomBar.locator('[data-desk-bar="agent"]')).toContainText("Codex");
 
   // The thread: the desktop's head and messages, its agent fixed, and its model a pick of the thread's own.
-  await room.locator('[data-desk-thread-bar="42"]').tap();
+  await room.locator('[data-desk-line="42"] [data-desk-line-open]').tap();
   const thread = page.locator('[data-phone-bot-thread="42"]');
   await expect(thread.locator("[data-desk-thread-first]")).toContainText("mention 버튼 정리하고 PR까지 올려 줘");
   await expect(thread.locator('[data-desk-item="reply"]').last()).toContainText("테스트는 mention 세션에 이어서 맡겼어요.");
@@ -79,7 +80,7 @@ test("the open thread is kept in the address, and a reload opens it again (c3)",
   relay.state.botRoom = true;
   await pairRelay(page, relay);
   await page.locator('[data-phone-bot="hide"] button').tap();
-  await page.locator('[data-phone-bot-room="hide"] [data-desk-thread-bar="43"]').tap();
+  await page.locator('[data-phone-bot-room="hide"] [data-desk-line="43"] [data-desk-line-open]').tap();
   await expect(page.locator('[data-phone-bot-thread="43"]')).toBeVisible();
   await expect.poll(() => new URL(page.url()).searchParams.get("thread")).toBe("43");
 
@@ -118,7 +119,7 @@ test("a bot's box takes a photo and a file as the reply bar does, and a sent pic
   // The post's thread: the photo drawn at once from what the phone sent (a photo goes up as JPEG), the log as its name, and the
   // photo opens large.
   await expect(box.locator("[data-phone-attached]")).toHaveCount(0);
-  await page.locator('[data-phone-bot-room="hide"] [data-desk-thread-bar="49"]').tap();
+  await page.locator('[data-phone-bot-room="hide"] [data-desk-line="49"] [data-desk-line-open]').tap();
   const thread = page.locator('[data-phone-bot-thread="49"]');
   await expect(thread.locator("[data-desk-thread-first]")).toContainText("holder가 왜 바쁜지 봐 줘");
   await expect(thread.locator('[data-desk-attachment-open="holder.jpg"] img')).toBeVisible();
@@ -133,7 +134,10 @@ test("a bot's box takes a photo and a file as the reply bar does, and a sent pic
   // A picture the desktop sent is read by its stored name and drawn in the thread and in the session alike.
   const back = () => page.getByRole("button", { name: "Back", exact: true }).tap();
   await back();
-  await page.locator('[data-phone-bot-room="hide"] [data-desk-thread-bar="41"]').tap();
+  // Up from the newest post by the reader's own scroll; any other move is taken back to the end.
+  await page.locator('[data-phone-bot-room="hide"] > div.overflow-auto').hover();
+  await page.mouse.wheel(0, -4000);
+  await page.locator('[data-phone-bot-room="hide"] [data-desk-line="41"] [data-desk-line-open]').tap();
   await expect(page.locator('[data-phone-bot-thread="41"] [data-desk-attachment-open="release-diff.png"] img')).toBeVisible();
   await back();
   await back();
@@ -157,7 +161,7 @@ test("a computer that takes no bot's files keeps the box without + and its pictu
   await page.locator('[data-phone-bot="hide"] button').tap();
   await expect(page.locator('[data-phone-bot-box="bot:hide"] [data-phone-bot-input]')).toBeVisible();
   await expect(page.locator('[data-phone-bot-box="bot:hide"] [data-phone-attach]')).toHaveCount(0);
-  await page.locator('[data-phone-bot-room="hide"] [data-desk-thread-bar="41"]').tap();
+  await page.locator('[data-phone-bot-room="hide"] [data-desk-line="41"] [data-desk-line-open]').tap();
   const thread = page.locator('[data-phone-bot-thread="41"]');
   await expect(thread.locator('[data-desk-attachment-kind="file"]')).toHaveCount(2);
   await expect(thread.locator("[data-desk-attachment-open]")).toHaveCount(0);
@@ -185,7 +189,7 @@ test.describe("a short screen", () => {
     const room = page.locator('[data-phone-bot-room="hide"]');
     const scroller = room.locator(":scope > div.overflow-auto");
     await expect.poll(() => scroller.evaluate((box) => box.scrollHeight - box.clientHeight)).toBeGreaterThan(100);
-    await expect(room.locator('[data-desk-thread-open="48"]')).toBeInViewport();
+    await expect(room.locator('[data-desk-line="48"]')).toBeInViewport();
     const foot = () => scroller.evaluate((box) => box.scrollHeight - box.clientHeight - box.scrollTop);
     await expect.poll(foot).toBe(0);
     await page.setViewportSize({ width: 402, height: 360 });
@@ -209,13 +213,13 @@ test.describe("a short screen", () => {
     }
     await expect.poll(foot).toBeGreaterThan(48);
     // Read up to the first thread's row, then open the second from there.
-    await room.locator('[data-desk-thread-row="41"]').evaluate((row) => row.scrollIntoView({ block: "start" }));
-    await room.locator('[data-desk-thread-bar="42"]').scrollIntoViewIfNeeded();
+    await room.locator('[data-desk-line="41"]').evaluate((row) => row.scrollIntoView({ block: "start" }));
+    await room.locator('[data-desk-line="42"] [data-desk-line-open]').scrollIntoViewIfNeeded();
     const read = await scroller.evaluate((box) => box.scrollTop);
     expect(read).toBeLessThan(await scroller.evaluate((box) => box.scrollHeight - box.clientHeight) - 48);
-    await room.locator('[data-desk-thread-bar="42"]').tap();
+    await room.locator('[data-desk-line="42"] [data-desk-line-open]').tap();
     await expect(page.locator('[data-phone-bot-page="ok"]')).toBeVisible();
-    await page.locator('[data-desk-thread-close="back"]').tap();
+    await page.locator('[data-phone-back="thread"]').tap();
     await expect.poll(() => scroller.evaluate((box) => box.scrollTop)).toBeCloseTo(read, 0);
     await page.locator('[data-phone-back="bots"]').tap();
     await page.locator('[data-phone-bot="hide"] button').tap();
@@ -236,10 +240,10 @@ test("a thread's head shows its Views, mission and pull request, and each opens 
   relay.state.look = { id: "v-notes", kind: "doc", name: "mention-버튼-정리.md", mode: "markdown", bytes: Buffer.from("# mention 버튼 정리\n\n- 버튼 크기를 하나로\n- 테스트는 mention 세션에서\n") };
   await pairRelay(page, relay);
   await page.locator('[data-phone-bot="hide"] button').tap();
-  // The bar's own press at its start: the thread's PR mark stands in the bar after `답글 n` and takes its own taps.
-  await page.locator('[data-phone-bot-room="hide"] [data-desk-thread-bar="42"] [data-desk-thread-open]').tap({ position: { x: 4, y: 4 } });
+  // The line's own press at its start: the thread's PR mark stands after its number and takes its own taps.
+  await page.locator('[data-phone-bot-room="hide"] [data-desk-line="42"] [data-desk-line-open]').tap({ position: { x: 4, y: 4 } });
   const thread = page.locator('[data-phone-bot-thread="42"]');
-  const made = thread.locator('[data-desk-thread-head-row="2"]');
+  const made = thread.locator('[data-phone-head-line]');
   await expect(made.locator("[data-phone-thread-views]")).toHaveAttribute("data-phone-thread-views", "2");
   await expect(made.locator("[data-phone-thread-views]")).toHaveAttribute("data-phone-thread-views-unseen", "true");
   await expect(made.locator('[data-mission-chip="mission-one"]')).toBeVisible();
@@ -271,4 +275,80 @@ test("a thread's head shows its Views, mission and pull request, and each opens 
   await page.locator('[data-phone-pr-page="p1#3741"] [data-phone-back]').tap();
   await thread.locator('[data-desk-automation-chip="nightly"]').tap();
   await expect(page.locator('[data-phone-automation-page="nightly"]')).toBeVisible();
+});
+
+// Mission-160 (contract B1, B5, B6, B21; drawing 14). The unit tests hold what each page draws and sends; only the built page shows a
+// finger's hold opening the tools with the message raised and in sight over them, the line and the draft under their message, and
+// the conversation coming back at the place it was left.
+test("a bot's one conversation: hold a message to start a thread, and go back to where it was read", async ({ page, relay }) => {
+  relay.state.bots = true;
+  relay.state.botRoom = true;
+  relay.state.botTalk = true;
+  relay.state.interfaceLanguage = "ko";
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-bot="hide"] button').tap();
+  const room = page.locator('[data-phone-bot-room="hide"]');
+  const message = (item: number) => room.locator(`[data-desk-message-hold="${item}"]`).first();
+  const scroller = room.locator(":scope > div.overflow-auto");
+  await expect(message(29)).toBeInViewport();
+  await expect(message(28).locator('[data-desk-line="42"]')).toBeVisible();
+  await screenshot(page, "phone-bot-talk");
+
+  // The newest message, at the foot, is raised over its tools rather than left under them.
+  const hold = async (item: number) => {
+    const box = (await message(item).boundingBox())!;
+    const input = await page.context().newCDPSession(page);
+    await input.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: box.x + 60, y: box.y + box.height / 2 }] });
+    await expect(page.locator("[data-phone-message-sheet]")).toBeVisible();
+    await input.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await input.detach();
+  };
+  await hold(29);
+  const sheet = page.locator("[data-phone-message-sheet]");
+  await expect(sheet.locator("[data-phone-message-action]")).toHaveText(["여기서 스레드 열기", "글 복사", "인용해 답글"]);
+  await expect.poll(async () => {
+    const [raised, tools] = [await message(29).boundingBox(), await sheet.boundingBox()];
+    return raised!.y + raised!.height <= tools!.y;
+  }).toBe(true);
+  await screenshot(page, "phone-bot-talk-hold");
+  await sheet.locator('[data-phone-message-action="start"]').tap();
+  await expect(page.locator('[data-phone-bot-start="29"] [data-desk-origin-words]')).toBeVisible();
+  await page.locator('[data-phone-bot-input="start:40:29"]').fill("제목 세 개만 뽑아 줘");
+  await screenshot(page, "phone-bot-talk-start");
+  await page.locator('[data-phone-back="start"]').tap();
+  await expect(message(29).locator("[data-desk-line-draft]")).toContainText("제목 세 개만 뽑아 줘");
+  await message(29).locator("[data-desk-line-draft] [data-desk-line-open]").tap();
+  await page.locator("[data-phone-bot-send]").tap();
+  await expect(page.locator('[data-phone-bot-thread="50"] [data-desk-origin-opened="operator"]')).toBeVisible();
+  await page.locator('[data-phone-back="thread"]').tap();
+  await expect(message(29).locator('[data-desk-line="50"]')).toBeVisible();
+
+  // Read further up, a thread opened from there comes back to that place.
+  await scroller.hover();
+  await page.mouse.wheel(0, -40);
+  await message(8).evaluate((row) => row.scrollIntoView({ block: "start" }));
+  await message(9).locator('[data-desk-line="41"] [data-desk-line-open]').scrollIntoViewIfNeeded();
+  const read = await scroller.evaluate((box) => box.scrollTop);
+  await message(9).locator('[data-desk-line="41"] [data-desk-line-open]').tap();
+  await expect(page.locator('[data-phone-bot-thread="41"]')).toBeVisible();
+  await page.locator('[data-phone-back="thread"]').tap();
+  await expect.poll(() => scroller.evaluate((box) => box.scrollTop)).toBeCloseTo(read, 0);
+
+  // Going on with the conversation from up there brings it to its end, at the message just sent.
+  await page.locator('[data-phone-bot-input="bot:hide"]').fill("고마워, 그렇게 하자");
+  await page.locator("[data-phone-bot-send]").tap();
+  await expect(message(30)).toBeInViewport();
+
+  // The pill: the bot's threads, and back.
+  await page.locator("[data-desk-head-now]").tap();
+  await expect(page.locator('[data-phone-bot-threads="hide"] [data-phone-bot-item="48"]')).toBeVisible();
+  await screenshot(page, "phone-bot-talk-threads");
+  // Words the row does not say find its thread, opened at the message that has them.
+  await page.locator("[data-phone-bot-search]").fill("같이 돌려");
+  await page.locator('[data-phone-bot-found] [data-phone-bot-item="41"] [data-desk-thread-row-open]').tap();
+  await expect(page.locator('[data-phone-bot-thread="41"] [data-scroll-anchor="20"]')).toBeInViewport();
+  await page.locator('[data-phone-back="thread"]').tap();
+  await expect(page.locator('[data-phone-bot-found="1"]')).toBeVisible();
+  await page.locator('[data-phone-back="threads"]').tap();
+  await expect(room).toBeVisible();
 });

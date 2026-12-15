@@ -28,7 +28,7 @@ const NOW_GROUPS = AGENT_GROUPS.flatMap(({ group }) => (group in GROUP ? [group 
 export type NowPart = { group: NowGroup; mark: RowMark; count: number; atLeast?: true };
 
 /** The groups that hold a thread, in the sidebar's order, as the core counted them; none while every count is 0. */
-export function nowParts(counts: DeskThreadCounts | null | undefined): NowPart[] {
+export function nowParts(counts: Partial<DeskThreadCounts> | null | undefined): NowPart[] {
   if (!counts) return [];
   return NOW_GROUPS.map((group) => ({ group, mark: GROUP[group].mark, count: counts[GROUP[group].list] ?? 0 })).filter((part) => part.count > 0);
 }

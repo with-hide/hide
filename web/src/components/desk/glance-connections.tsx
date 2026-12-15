@@ -1,4 +1,4 @@
-import { EllipsisIcon, KeyboardIcon, PlusIcon } from "lucide-react";
+import { EllipsisIcon, PlusIcon } from "lucide-react";
 import { useMemo, useRef, useState, type ReactNode } from "react";
 import { callAccess, type MadeBot } from "../../accessCall";
 import type { Actions } from "../../actions";
@@ -9,14 +9,13 @@ import { requireInterfaceLanguage } from "../../i18n/locale";
 import { agoText, sentenceText } from "../../externalTools";
 import { cn } from "../../lib/utils";
 import { ConnectDialog, SentenceDialog, type ConnectBot } from "../../settings/ConnectDialog";
-import type { AccessConnection, AccessInvite, DeskBotThreads, DeskJob, DeskOutsidePlace, DeskThreadRow, DeskThreadSource, DeskThreadsSection } from "../../snapshot";
+import type { AccessConnection, AccessInvite, DeskBotThreads, DeskJob, DeskOutsidePlace, DeskThreadRow, DeskThreadsSection } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { useThreadPages } from "../../useThreadPages";
 import { ConnectionFace } from "../bot-mark";
 import { useMinuteClock, useRemaining } from "../elapsed";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
-import { RowButton } from "../ui/row-button";
 import { ReadState, useReadOn } from "./all-threads";
 import { GLANCE_ROW, GlanceGroup, GlancePageFrame, GlanceSlot } from "./glance-panel";
 import { ThreadRow, type ThreadRowPresses } from "./thread-row";
@@ -164,41 +163,6 @@ function OutsideGroup({ place, own, actions, children }: { place: Place; own: bo
     >
       {children}
     </GlanceGroup>
-  );
-}
-
-/** The words a source conversation's row is named by (`단축키`). */
-const SOURCE_NAME: Record<DeskThreadSource, "ask.source.hotkey"> = { hotkey: "ask.source.hotkey" };
-
-/**
- * One source conversation of the bot (mission-156, E3; Doop frames ⑤ and ⑨): where it comes from, when it last moved,
- * its title and `새 답` while an answer waits to be read; a press opens it as the thread on the phone, the one screen that
- * draws it, in a finger's height.
- */
-export function SourceRow({ row, onOpen }: { row: Pick<DeskThreadRow, "number" | "source" | "title" | "unread" | "last_at_unix_ms">; onOpen: () => void }) {
-  const { t, i18n } = useInterfaceTranslation();
-  const language = requireInterfaceLanguage(i18n.language);
-  const now = useMinuteClock();
-  if (row.source && row.source !== "hotkey") return null;
-  const name = t(SOURCE_NAME[row.source ?? "hotkey"]);
-  return (
-    <RowButton className="min-h-(--size-touch-target) items-start rounded-xs px-lg py-xs" aria-label={t("ask.overview.open", { name })} onClick={onOpen} data-desk-glance-source={row.source} data-desk-glance-source-thread={row.number}>
-      {/* The source's mark in a tile, as a connection's letter stands beside it (Doop ④ and ⑥). */}
-      <GlanceSlot className="h-(--size-sidebar-line)">
-        <span aria-hidden="true" className="flex size-(--size-icon-lg) shrink-0 items-center justify-center rounded-sm border border-border text-subtle-foreground [&_svg]:size-(--size-icon-sm)">
-          <KeyboardIcon />
-        </span>
-      </GlanceSlot>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-xs">
-          <span className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">{name}</span>
-          {row.last_at_unix_ms > 0 ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{agoText(row.last_at_unix_ms, now, t, language)}</span> : null}
-          {/* An answer waiting to be read is one dot after the time (mission-156 round 2, open question: one dot). */}
-          {row.unread ? <span role="img" aria-label={t("ask.overview.newReply")} className="size-(--size-tab-status-dot) shrink-0 rounded-full bg-foreground" data-desk-glance-source-new="true" /> : null}
-        </span>
-        <span className="min-w-0 truncate text-body text-subtle-foreground">{row.title}</span>
-      </span>
-    </RowButton>
   );
 }
 

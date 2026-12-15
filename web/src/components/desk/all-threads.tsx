@@ -10,7 +10,8 @@ import { sameDay } from "../../deskThreads";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { DeskBotFilter, DeskBotPart, DeskJob, DeskThreadRow } from "../../snapshot";
 import { useShellStore } from "../../store";
-import { useThreadPages, type ThreadPages } from "../../useThreadPages";
+import type { ThreadPages } from "../../activityPages";
+import { useThreadPages } from "../../useThreadPages";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
@@ -131,7 +132,7 @@ export function ReadState({ pages, finding = false, empty }: { pages: ThreadPage
 const NEAR_PX = 240;
 
 /** Reads on as the list is scrolled near its end, and while what was read does not fill it. */
-export function useReadOn(scroller: React.RefObject<HTMLDivElement | null>, { more, state, rows, onMore }: ThreadPages): () => void {
+export function useReadOn(scroller: React.RefObject<HTMLDivElement | null>, { more, state, rows, onMore }: ThreadPages<unknown>): () => void {
   const near = () => {
     const box = scroller.current;
     if (more && state === "ready" && box && box.scrollHeight - box.scrollTop - box.clientHeight < NEAR_PX) onMore();

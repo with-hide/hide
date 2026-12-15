@@ -3368,12 +3368,12 @@ pub struct DeskThreadsPage {
 }
 
 /// The line of a thread a find's words stand in.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskThreadHit {
     pub thread: u64,
     /// The message it is in, which a press opens the thread at; none for a
     /// first post from before its item was kept.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<u64>,
     /// That line as it was written, cut around the words, at most
     /// [`DESK_FOUND_CHARS`] characters.

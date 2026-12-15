@@ -127,7 +127,7 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
     });
   };
   return (
-    <section className={cn(BOT_ASK_FRAME, "gap-xs rounded-lg bg-warning/10 px-md py-sm")} aria-label={title} data-desk-item="ask" data-desk-ask-card="waiting">
+    <section className={cn(BOT_ASK_FRAME, "gap-xs rounded-lg bg-warning/10 px-md py-sm", size === "touch" && "mt-xs")} aria-label={title} data-desk-item="ask" data-desk-ask-card="waiting">
       <p className="flex min-w-0 items-baseline gap-sm">
         <span className="shrink-0 text-micro font-semibold text-warning">{t("desk.botAsk.kind")}</span>
         <span className="min-w-0 shrink-0 font-medium text-foreground">{title}</span>

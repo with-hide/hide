@@ -7,7 +7,7 @@
 
 import { sampleShot } from "../../components/sample-shot";
 import type { SentAttachment } from "../../deskComposer";
-import type { ComposerFile } from "../../mobile/uploads";
+import type { DrawnFile } from "../../mobile/uploads";
 import type { CoreEvent, PracticePhoneScreen, PracticeWorld, WorldSnapshot } from "../world";
 import { agent, applyDesk, deskSnapshot, oneTabDesk, rowRequest, rowState, type DeskModel, type PracticePlace } from "./kit";
 
@@ -113,7 +113,7 @@ function phone(model: AttachmentsModel): PracticePhoneScreen {
     said.push({ who: "you", text: REPLY });
   }
   if (answered(model)) said.push({ who: "agent", text: ANSWERS[kept(model).map((file) => file.id).join(",")]! });
-  const files: ComposerFile[] = picked(model) && !sent(model)
+  const files: DrawnFile[] = picked(model) && !sent(model)
     ? kept(model).map((file) => {
         const up = file.kind === "photo" || uploaded(model);
         return { id: file.id, name: file.name, size: file.size, kind: file.kind, thumb: file.kind === "photo" ? thumb : null, state: up ? "ready" : "uploading", sent: up ? file.size : Math.round(file.size * 0.4), reason: null };

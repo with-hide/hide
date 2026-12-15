@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Weak};
 
 use super::passes_filter;
+use crate::agent_state::phone::pathless;
 use crate::desk::thread_store::{ThreadBody, ThreadLine, Within, read_body_within};
 use crate::handle::FindThreads;
 use crate::model::{
@@ -414,7 +415,10 @@ fn read_file(dir: Option<&Path>, number: u64, allowed: u64) -> Within<ThreadBody
 /// What a thread's line says of `needle`, without its record: none when only
 /// the record can say. With no words every thread is listed.
 fn line_found(line: &ThreadLine, title: &str, needle: &str) -> Option<Option<DeskThreadHit>> {
-    if needle.is_empty() || title.to_lowercase().contains(needle) || numbered(line.number, needle) {
+    if needle.is_empty()
+        || pathless(title).to_lowercase().contains(needle)
+        || numbered(line.number, needle)
+    {
         return Some(None);
     }
     let hit = |item, text| {
@@ -531,10 +535,12 @@ impl Walk<'_> {
 }
 
 /// The line of `text` that holds `needle` (lowercase), from a little before
-/// it when the line is longer than a row, with `…` where it was cut.
+/// it when the line is longer than a row, with `…` where it was cut. A
+/// project's chip is read by its name, so neither the words looked for nor a
+/// cut inside it ever brings the folder's path, which a phone is not sent.
 fn found_line(text: &str, needle: &str) -> Option<String> {
     text.lines().find_map(|line| {
-        let line = line.trim();
+        let line = pathless(line.trim());
         let lower = line.to_lowercase();
         let at = lower[..lower.find(needle)?].chars().count();
         let length = line.chars().count();
@@ -565,8 +571,10 @@ mod tests {
 
     use super::super::tests::{call, started};
     use crate::desk::AdapterId;
-    use crate::desk::thread_store::{ThreadBody, ThreadLine, ThreadProject};
-    use crate::model::{DESK_THREAD_ROWS, DeskItem, DeskThreadOpener, DeskThreadSource};
+    use crate::desk::thread_store::{ThreadBody, ThreadLine, ThreadProject, ThreadVerdict};
+    use crate::model::{
+        DESK_THREAD_ROWS, DeskItem, DeskThreadOpener, DeskThreadPreview, DeskThreadSource,
+    };
     use crate::runtime::Runtime;
 
     /// A thread titled `text` that last moved at `at`, as `change` makes it.
@@ -827,6 +835,53 @@ mod tests {
             found,
             [json!({"thread": long, "item": first, "text": "찾을 말"})]
         );
+    }
+
+    /// A project's chip is found by its name and shown by it: the line is cut
+    /// after the folder's path left it, so no part of the path, which a phone
+    /// is not sent, comes with the words (PRD Hide Bot 2 B40).
+    #[test]
+    fn a_found_line_never_holds_a_project_s_path() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let path = format!("/private/{}/account-name", "client/".repeat(40));
+        let words = format!("@project({path} app) 정리해 줘");
+        // In its title, its first post, the line under its title and a
+        // message of its record, each a thread of its own.
+        let titled = thread(&mut runtime, &words, 1, |_| {});
+        let posted = thread(&mut runtime, "제목", 2, |line| {
+            line.text = format!("둘째 줄\n{words}");
+        });
+        let summed = thread(&mut runtime, "제목", 3, |_| {});
+        let line = runtime.desk.threads.line_mut(summed).unwrap();
+        line.last_reply = Some(2);
+        line.preview = Some(DeskThreadPreview::Text { text: "답".into() });
+        line.verdict = Some(ThreadVerdict {
+            reply: 2,
+            line: words.clone(),
+            question: false,
+        });
+        let said = thread(&mut runtime, "제목", 4, |_| {});
+        say(&mut runtime, said, &[&words]);
+        let page = read(&mut runtime, json!({"bot": "hide", "find": "app"}));
+        let rows: Vec<&Value> = page["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| &row["number"])
+            .collect();
+        assert_eq!(rows, [said, summed, posted, titled]);
+        let hits: Vec<&Value> = page["hits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|hit| &hit["text"])
+            .collect();
+        assert_eq!(hits, ["@project(app app) 정리해 줘"; 4]);
+        for hidden in ["account-name", "client/client"] {
+            let page = read(&mut runtime, json!({"bot": "hide", "find": hidden}));
+            assert_eq!(page["rows"], json!([]), "{hidden}");
+        }
     }
 
     /// A thread that changes while a find goes on can stand ahead of where

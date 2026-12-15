@@ -1159,11 +1159,12 @@
       }
     },
     "deskBotConversation": {
-      "description": "On desk_threads.bots the conversation is its row, on the phone just number and rev. Null until the first message, absent on older hosts. The conversation never enters the post list.",
+      "description": "On desk_threads.bots the conversation is its row, on the phone number and rev, with its phone row as row while the frame has room for it. Null until the first message, absent on older hosts. The conversation never enters the post list.",
       "type": "object", "required": ["number", "rev"],
       "properties": {
         "number": { "type": "integer", "minimum": 1 },
-        "rev": { "type": "integer", "minimum": 0 }
+        "rev": { "type": "integer", "minimum": 0 },
+        "row": { "type": "object" }
       }
     },
     "windowThread": {

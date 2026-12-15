@@ -1,6 +1,6 @@
 # Ask with a hotkey: the small window's page and the hotkey conversation
 
-- Code: `web/src/ask/`, `web/src/appearance.ts`, `desktop/src/main/ask/notes/`, `desktop/src/main/ask/physical/`, `desktop/src/main/ask/mini/`, `desktop/src/preload/mini.ts`, `web/src/main.tsx`, `web/src/i18n/resources/ask.ts`, `web/src/components/desk/glance-connections.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/mobile/BotsScreen.tsx`, `web/src/ws.ts`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/desk/thread_store.rs`, `hided/src/desk_thread_call.rs`
+- Code: `web/src/ask/`, `web/src/appearance.ts`, `desktop/src/main/ask/notes/`, `desktop/src/main/ask/physical/`, `desktop/src/main/ask/mini/`, `desktop/src/preload/mini.ts`, `web/src/main.tsx`, `web/src/i18n/resources/ask.ts`, `web/src/components/desk/glance-connections.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/mobile/BotThreadList.tsx`, `web/src/ws.ts`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/desk/thread_store.rs`, `hided/src/desk_thread_call.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 The press, the pick and how the small window opens are the desktop host's ([Ask with a hotkey: the press, the pick and the small window](ask-hotkey.md)); this piece is what the page in that window does and where its conversation lives (mission-156, decisions E1 to E4; Doop page 단축키로 묻기, frames ①, ③, ⑤ and ⑨).
@@ -71,7 +71,7 @@ In the bot's 개요 it stands in [외부 대화](external-connections.md#a-bots-
 In the sidebar it is one row of the 태스크 list as any thread is, standing in 읽을 것 once a finished answer waits, until it is read.
 Plain Enter leaves the bot's kept side alone.
 A hotkey send with `open: true` (Hide에서 열기) moves the bot's kept side (`desk.lane.bot_sides`) to its conversation, as a window naming its room does ([room.md](hide-bot/room.md#the-room)).
-On the phone a bot's room has a part over its list, held there while the list scrolls (Doop ⑥), `외부 대화 n` with a row of its own in a finger's height (`SourceRow`), which opens the conversation; the computer sends the row with its `source` and keeps it before the list's rows in the frame's budget, and the bot carries the conversation's number (`PhoneBot::sources`), so a row the budget still left out stands by its place and opens by its number; a phone before it lists the conversation as any thread.
+On the phone the conversation is `단축키` under 외부 대화 in the bot's threads ([phone-app.md](phone-app.md)); the computer sends the row with its `source` and keeps it before the list's rows in the frame's budget, and the bot carries the conversation's number (`PhoneBot::sources`), so a row the budget still left out stands by its place and opens by its number; a phone before it lists the conversation as any thread.
 
 Why: a hotkey used many times a day would bury the threads the operator started in the room; the conversation still has one place to be found on every screen.
 

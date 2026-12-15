@@ -17,7 +17,7 @@ import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
 import type { AskLine } from "../components/open-asks";
 import type { Notice as ListNotice } from "../notices";
-import type { DeskBotConversation, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadStart } from "../generated/hided-ws";
+import type { DeskOutsidePlace, DeskThreadHeadFlags, DeskThreadHit, DeskThreadOpener, DeskThreadSpot, DeskThreadStart } from "../generated/hided-ws";
 import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
 import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
@@ -741,7 +741,16 @@ export type PhoneBot = {
   more: boolean;
   /** Its source conversations by number (mission-156), which the room's top line opens whether or not the frame carries their rows; absent from a Mac before them. */
   sources?: number[];
-  conversation?: DeskBotConversation | null;
+  /**
+   * Its lasting conversation: its number and revision, with its row, whose state moves without the revision, while the frame had
+   * room for it; null before the first message, absent from a computer whose bots keep a list of posts.
+   */
+  conversation?: { number: number; rev: number; row?: PhoneThreadRow } | null;
+  /** How many threads were started in Hide with it; a computer that says it takes `threads` (`DeskBotThreads::listed`), an older one only `list`. */
+  listed?: number;
+  /** Where its talk from outside came from (`desk_threads.bots[].outside`), and the places left out past it. */
+  outside?: DeskOutsidePlace[];
+  outside_more?: number;
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
@@ -792,6 +801,8 @@ export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; a
 export type BotThreadCall =
   | { read: { thread: number; before?: number; after?: number } }
   | { list: { bot: string; before: number; since?: number } }
+  /** The bot's threads by when each last moved, or those `find` names, the page after `from`, of what changed after `since` (contract B17, B20). */
+  | { threads: { bot: string; outside: boolean; find: string; from: DeskThreadSpot | null; since?: number } }
   | { send: { thread?: number; bot?: string; text: string; source?: "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; ask?: number; way?: "choice" | "direct"; intent?: string; /** The files uploaded for the box (`uploads.ts`), to a computer whose hello says `sent_files`. */ stages?: string[] } };
 
 /**
@@ -823,7 +834,12 @@ export type PhoneItem =
   | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean; /** Hide asks it for a step in another app; absent otherwise and from an older computer. */ screen?: true }
   | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }
+  /** Another agent went on with a blocked conversation or thread (contract, Q-5): the one that did. */
+  | { kind: "switched"; id: number; agent: DeskAgentId }
   | { kind: "job"; id: number; title: string | null; agent_kind: string | null; mark: RowMark | null };
+
+/** A page of a bot's threads, the one that moved last first, or of those some words find (`bot_thread` `threads`); `next` is where to go on, `rev` how far the threads had changed (what `since` takes) and `unreadable` the threads whose record could not be read whole. */
+export type PhoneThreadsPage = { rows: PhoneThreadRow[]; hits: DeskThreadHit[]; next: DeskThreadSpot | null; rev: number; unreadable: number[] };
 
 /** A page of a thread (`bot_thread` `read`): its row, its first post, its items oldest first and the replies waiting their turn. */
 export type PhoneThreadMessage = { item: number; text: string; truncated?: boolean; mentions: PhoneMention[]; files: PhoneFileWire[]; at_unix_ms: number };
@@ -831,7 +847,9 @@ export type PhoneThreadMessage = { item: number; text: string; truncated?: boole
 export type PhoneThreadPage = {
   row: PhoneThreadRow;
   head: DeskThreadHeadFlags & PhoneThreadMessage;
+  /** The message of the bot's conversation it started from, which it heads with as a quote (contract B5); absent for one that started from none, and from a computer whose bots keep a list of posts. */
   start?: PhoneThreadMessage & { author: DeskThreadOpener; agent: DeskAgentId | null };
+  /** A conversation's page: the threads started from the messages it carries; `threads_more` when the frame left some out. */
   threads?: PhoneThreadRow[];
   threads_more?: true;
   items: PhoneItem[];

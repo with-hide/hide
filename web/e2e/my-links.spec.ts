@@ -120,7 +120,7 @@ test("a web address in the operator's words is an answer's link in the room, a t
     await side.locator(".cm-md-link").filter({ hasText: ANSWERED }).click();
     await expect(display.filter({ hasText: bare(ANSWERED) })).toHaveCount(1);
 
-    // The phone: the bot thread's first post and the conversation's own message hold the links; a tap leaves for the
+    // The phone: the message the bot's thread started from and the conversation's own message hold the links; a tap leaves for the
     // phone's browser, as an answer's link does there.
     const paired = await pairPhone(browser, daemon, relay, { viewport: { width: 402, height: 874 } });
     context = paired.context;
@@ -136,8 +136,8 @@ test("a web address in the operator's words is an answer's link in the room, a t
     await tab.close();
     await phone.locator("button[data-phone-back]").tap();
     await phone.locator('[data-phone-bot="hide"] button').tap();
-    await phone.locator("[data-phone-bot-room='hide'] [data-desk-thread-bar='1']").tap();
-    const bubble = phone.locator("[data-phone-bot-thread] [data-desk-thread-first]");
+    await phone.locator("[data-phone-bot-room='hide'] [data-desk-line='1'] [data-desk-line-open]").tap();
+    const bubble = phone.locator("[data-phone-bot-thread] [data-desk-origin-words]");
     await expect(bubble.locator('a[target="_blank"]')).toHaveText(ADDRESSES);
     await themed(phone, "my-links-phone-thread");
     const [video] = await Promise.all([context.waitForEvent("page"), bubble.getByText(SHORT).tap()]);

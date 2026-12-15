@@ -361,7 +361,7 @@ it("sends the new computer nothing of the old one's uploads or replies, and its 
   const inputs = (socket: FakeSocket) => socket.sent.filter((message) => message.type === "input");
   // On A: a reply sent and not answered, a file uploading with the window full, and a removed file's cancel waiting behind it.
   expect(connection.sendReply("같은 답장")).toBe(true);
-  const big = uploads.reserveFile("big.png", "photo")!;
+  const big = uploads.reserveFile(uploads.REPLY_BAR, "big.png", "photo")!;
   await act(async () => uploads.addFile(big, { name: "big.png", bytes: new Uint8Array(uploads.CHUNK * 8), kind: "photo", thumb: null }));
   expect(attach(a).length).toBe(uploads.WINDOW);
   await act(async () => uploads.removeFile(big));
@@ -376,7 +376,7 @@ it("sends the new computer nothing of the old one's uploads or replies, and its 
   expect(attach(b)).toEqual([]);
   // A file picked on B starts uploading at once, and the same words on B are a new reply.
   await act(async () => connection.openDetail({ device_id: "local", pane_id: "w1:p1" }));
-  const small = uploads.reserveFile("small.png", "photo")!;
+  const small = uploads.reserveFile(uploads.REPLY_BAR, "small.png", "photo")!;
   await act(async () => uploads.addFile(small, { name: "small.png", bytes: new Uint8Array(10), kind: "photo", thumb: null }));
   expect(attach(b)[0]).toMatchObject({ type: "attach_begin", name: "small.png" });
   await act(async () => { await uploads.removeFile(small); });
