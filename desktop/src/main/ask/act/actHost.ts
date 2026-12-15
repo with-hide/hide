@@ -255,7 +255,7 @@ const sendByUser = (): ActResult =>
   refused("send_by_user", "A control that does something hard to undo stands where the real mouse would go", "Ask the operator to do this step themselves, or press that control itself by its own ref if that is what they asked for");
 
 const featureOff = (): ActResult =>
-  refused("host_unavailable", "Ask with a hotkey is off on this computer, and app actions are part of it", "Tell the operator to turn on Ask with a hotkey in Hide first; do not retry until then");
+  refused("host_unavailable", "Ask with a hotkey is off on this computer, and app actions are part of it", "Tell the operator it is turned on in Settings › Labs; do not retry until then");
 
 const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window, or another element took its place", "Run `hide app read` and act on a fresh ref");
 

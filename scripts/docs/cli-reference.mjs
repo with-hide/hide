@@ -4,17 +4,15 @@
 // help (`hide <topic> --help`) lists, with the syntax and options of the ones `contracts/hide-cli.json` also describes.
 // A person writes one line and an example per command in the notes file; this fails on a command with no
 // note and on a note whose command is gone, then prints the reference as Markdown.
+// A topic of a feature a person has to turn on in Settings › Labs (`LABS_TOPICS`) is left out, notes and all, until it is
+// everyone's.
 // Usage: cli-reference.mjs <hide-binary> <contracts/hide-cli.json> <notes.json> > cli.md
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-/**
- * Topics the user docs say nothing of yet: what they drive is off until the operator turns it on in Settings, Labs, and
- * is announced later. Each stays in `hide --help` and in the contract, and has no note. A topic here that the first
- * screen no longer lists is refused, so the entry goes with it.
- */
-export const UNANNOUNCED = new Set(["app"]);
+/** Topics of features still in Settings › Labs, which the site does not describe: `hide app` is Ask with a hotkey's. */
+const LABS_TOPICS = new Set(["app"]);
 
 // A placeholder in quotes (`"<command>"`) is an argument the shell takes as one word.
 const isArgument = (word) => /^["']?[<\[(-]/.test(word) || word === "…";
@@ -142,10 +140,10 @@ if (!notesPath) throw new Error("usage: cli-reference.mjs <hide-binary> <hide-cl
 const contract = new Map(JSON.parse(readFileSync(contractPath, "utf8")).commands.map((command) => [command.command, command]));
 const notes = JSON.parse(readFileSync(notesPath, "utf8"));
 const topics = topicsOf(execFileSync(hide, ["--help"], { encoding: "utf8" }));
-for (const topic of UNANNOUNCED) if (!topics.delete(topic)) throw new Error(`${hide} --help lists no topic ${topic}; take it out of UNANNOUNCED`);
 if (topics.size === 0) throw new Error(`${hide} --help listed no topic; the reference cannot hold the commands to their notes`);
 const commands = new Map();
 for (const [topic, group] of topics) {
+  if (LABS_TOPICS.has(topic)) continue;
   const listed = commandsOf(execFileSync(hide, [topic, "--help"], { encoding: "utf8" }), topic, group);
   if (listed.size === 0) throw new Error(`${hide} ${topic} --help listed no command of hide ${topic}`);
   for (const [name, info] of listed) commands.set(name, info);

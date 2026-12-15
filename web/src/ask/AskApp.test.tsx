@@ -7,7 +7,7 @@ import { TooltipProvider } from "../components/ui/tooltip";
 import { useShellStore } from "../store";
 import { AskApp } from "./AskApp";
 
-// Mission-156, E1 (the brief's decisions): the box has the keyboard at once with the pick as its chip; an empty Enter
+// Mission-156, E1 (the brief's decisions): the box has the keyboard at once, with the pick as its chip once there is one; an empty Enter
 // sends nothing; Enter sends to the bot's hotkey conversation and keeps the window for the answer; ⌘Enter sends and
 // opens it in Hide, hiding the window; Esc hides it; the chip's × sends with no attachment; a new press brings a new
 // chip. The host, the socket and the core are stood in for at their boundaries.
@@ -59,10 +59,10 @@ const bundle: AskBundle = {
   image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1, source: "window", takenAt: 0, complete: true },
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
-const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, picking: true, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
+const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
 let push: (update: AskUpdate) => void = () => undefined;
-let bridge: HideAskBridge & { endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn> };
+let bridge: HideAskBridge & { typed: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn> };
 let root: ReturnType<typeof createRoot> | null = null;
 const saved = useShellStore.getState();
 
@@ -81,6 +81,8 @@ beforeEach(() => {
       push = listener;
       return () => undefined;
     },
+    drawn: vi.fn(),
+    typed: vi.fn(),
     endPicking: vi.fn(),
     close: vi.fn(),
     openHide: vi.fn(),
@@ -148,6 +150,7 @@ it("draws a picked element chip and sends its element header in context", async 
     push({
       session: "p-el", pick: 0, icon: null, preview: null, maxHeight: 640,
       picking: true,
+      folded: false,
       state: "ready",
       target: { kind: "element", app: "Slack", title: "#general", element: { role: "button", name: "Send", snippet: "Send" } },
       bundle: elementBundle,
@@ -173,6 +176,7 @@ it("sends a text-only pick (no image) without staging an empty file list (d2)", 
     push({
       session: "p-no-img", pick: 0, icon: null, preview: null, maxHeight: 640,
       picking: true,
+      folded: false,
       state: "ready",
       target: { kind: "window", app: "Slack", title: "#general" },
       bundle: textOnly,
@@ -238,6 +242,83 @@ it("sends with no attachment once the chip's × was pressed, until the next pres
   await press("Enter");
   expect(calls.sends[0]).toEqual({ bot: "hide", text: "이어서", mentions: [], source: "hotkey", intent: expect.any(String) });
   expect(calls.staged).toEqual([]);
+});
+
+/** A press as the host starts it: the card folded, nothing picked. */
+const folded = (session: string): AskUpdate => ({ session, pick: 0, icon: null, preview: null, maxHeight: 640, picking: true, folded: true, state: "choosing", target: null, bundle: null, failure: null });
+const cardShown = () => document.querySelector("[data-window-card]")!.parentElement!.classList.contains("opacity-0") === false;
+
+// The face first (operator, 2026-12-15): the folded box has the keyboard from the press, and its first typing unfolds it.
+it("draws nothing while folded, keeps the same box and its words as it unfolds, and says so at the first typing", async () => {
+  useShellStore.setState({ rest: { ui_state: { theme: "light", color_theme: "neutral" } } as never });
+  await render();
+  await act(async () => push(folded("p1")));
+  expect(cardShown()).toBe(false);
+  const before = box();
+  expect(bridge.typed).not.toHaveBeenCalled();
+  await type("ㅎ");
+  expect(bridge.typed).toHaveBeenCalledOnce();
+  await act(async () => push({ ...ready("p1", "Slack", 1), state: "reading", bundle: null }));
+  expect(cardShown()).toBe(true);
+  // The same element: replaced, it would drop the syllable being composed.
+  expect(box()).toBe(before);
+  expect(document.activeElement).toBe(before);
+  expect(box().value).toBe("ㅎ");
+  // Typing in the open card tells the host nothing.
+  await type("하");
+  expect(bridge.typed).toHaveBeenCalledOnce();
+});
+
+it("shows words kept from an earlier press before Enter sends them", async () => {
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("쓰던 글");
+  await act(async () => push(folded("p2")));
+  await press("Enter");
+  expect(calls.sends).toEqual([]);
+  expect(bridge.typed).toHaveBeenCalledOnce();
+});
+
+it("asks for a pick and sends nothing while the words are about nothing yet, and sends them with the pick once made", async () => {
+  await render();
+  await act(async () => push({ ...folded("p1"), folded: false }));
+  await type("이거 뭐야?");
+  expect(document.querySelector("[data-desk-composer-hint]")?.textContent).toBe("Click or drag what to ask about");
+  await press("Enter");
+  expect(calls.sends).toEqual([]);
+  await act(async () => push(ready("p1", "Slack", 1)));
+  expect(calls.sends).toEqual([]);
+  await press("Enter");
+  expect(calls.sends).toHaveLength(1);
+  expect(calls.sends[0]).toMatchObject({ text: "이거 뭐야?", stages: ["r-0"] });
+});
+
+it("tells the host a press is drawn once its folded card is on the screen", async () => {
+  const frames: FrameRequestCallback[] = [];
+  vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => frames.push(run));
+  vi.stubGlobal("cancelAnimationFrame", () => undefined);
+  const paint = () => act(async () => frames.splice(0).forEach((run) => run(0)));
+  await render();
+  await act(async () => push(folded("p1")));
+  await paint();
+  expect(bridge.drawn).not.toHaveBeenCalled();
+  await paint();
+  expect(bridge.drawn).toHaveBeenCalledExactlyOnceWith("p1");
+});
+
+it("brings a pick back with the words kept when the operator picks again after ×, and not for the same pick's late picture", async () => {
+  await render();
+  await act(async () => push({ ...ready("p1", "Slack", 1), state: "reading", bundle: null }));
+  await type("이거 뭐야?");
+  await act(async () => document.querySelector<HTMLElement>("[data-ask-target-remove]")!.click());
+  await act(async () => push(ready("p1", "Slack", 1)));
+  expect(document.querySelector("[data-ask-target]")).toBeNull();
+  await act(async () => push(ready("p1", "KakaoTalk", 2)));
+  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · window");
+  expect(box().value).toBe("이거 뭐야?");
+  await press("Enter");
+  expect(calls.sends).toHaveLength(1);
+  expect((calls.staged[0] as { name: string }[])[0]!.name).toBe("KakaoTalk · window.jpg");
 });
 
 it("sends a message pressed while the pick is read once the read ends", async () => {
@@ -406,6 +487,31 @@ it("drops a waiting send when the same window is read again before its read ends
   expect(box().value).toBe("뭐야");
 });
 
+// A drag's start is a pick of its own, so the send that waited on the one before ends there, and one
+// already on its way does not end the new pick.
+it("sends nothing for the pick a drag left, and keeps the words and the new pick", async () => {
+  await render();
+  const dragged = (pick: number): AskUpdate => ({ ...ready("p1", "Slack", pick), state: "choosing", target: null, bundle: null, folded: true });
+  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
+  await type("뭐야");
+  await press("Enter");
+  await act(async () => push(dragged(1)));
+  await act(async () => push(ready("p1", "Slack", 1)));
+  expect([calls.sends, box().value]).toEqual([[], "뭐야"]);
+  const deskThreadCall = await import("../deskThreadCall");
+  let answer!: (value: unknown) => void;
+  const calling = vi.spyOn(deskThreadCall, "callDeskThreads").mockImplementation(() => new Promise((resolve) => (answer = resolve)) as never);
+  for (const without of [false, true]) {
+    if (without) await act(async () => document.querySelector<HTMLElement>("[data-ask-target-remove]")!.click());
+    await press("Enter");
+    await act(async () => push(dragged(without ? 5 : 3)));
+    await act(async () => answer({ ok: true, value: { thread: 4, item: 9 } }));
+    await act(async () => push(ready("p1", "Slack", without ? 5 : 3)));
+  }
+  calling.mockRestore();
+  expect(bridge.endPicking).not.toHaveBeenCalled();
+});
+
 it("keys a send by its words and pick, never by Enter or ⌘Enter", async () => {
   calls.answers.push({ ok: false, code: "socket_closed" }, { ok: false, code: "socket_closed" });
   await render();
@@ -459,7 +565,9 @@ it("asks the host for a height only when it changes", async () => {
   await render();
   const page = document.querySelector<HTMLElement>("[data-window-card]")!;
   let tall = 200;
-  page.getBoundingClientRect = () => ({ height: tall }) as DOMRect;
+  Object.defineProperty(page, "offsetHeight", { get: () => tall });
+  // Drawn smaller while it unfolds, which is not the height it asks for.
+  page.getBoundingClientRect = () => ({ height: tall * 0.35 }) as DOMRect;
   resized();
   await type("한 글자씩");
   resized();

@@ -11,24 +11,29 @@ Rule: the page the host loads with `?ask=1` (`mountAsk` in `web/src/ask/mount.ts
 It draws one card in a see-through window (`WindowCard`, which the screen mini draws too, and `seeThrough`): Windows 11's smaller corners (`--radius-md`) and the darker `--input` edge on Windows, `--radius-lg` and `--border` on macOS, and one shadow in both themes.
 The card follows the appearance Hide keeps (theme, color theme, accent, interface size) as the main window does, while it changes too (`useAppearance`, which the screen mini's page reads as well), and shows once Hide told it, so no other theme flashes first.
 The box is Desk's composer in its one-line form (`DeskComposer` `inline`, Doop page 단축키로 묻기 리디자인 ②): one line of words with send at its end, lime once there is something to send, the keyboard from the first key of each press, and the pick over the words (`target`).
+At the press the card is folded (`AskUpdate.folded`): the box has the keyboard and nothing of the card shows, while the overlay draws Hide's face; the first typing tells the host (`typed`), which picks what the overlay outlines and unfolds the card there, and a click or a drag unfolds it too ([ask-hotkey.md](ask-hotkey.md#the-press-and-the-pick)).
+The box is the same element folded and open, so a syllable composed across the unfolding stays whole, and the caret is in it as the card opens.
 The pick shows as the picture the press took of it (`PickedPicture`, operator decision of 2026-12-15): the window, the dragged region or the element in its own shape, 168 px wide, its foot cut past 112 px and fading out, with the `✕` that leaves the pick out on its corner; no picture is taken for it beyond the press's own.
-Under the picture stand the app's icon, when the system gave one with the window's picture, the pick's name (`<앱> · 창`, `<앱> · 고른 영역`, or `<앱> · <종류>` / `<앱> · <종류> · <짧은 이름>` for a picked element, such as `버튼 · 보내기`, `문단`, `글`) and what was read: a quoted snippet of the element's text, else `글 n줄`.
+Under the picture stand the app's icon, when the system gave one (on Windows with the window's picture, on macOS asked for by itself once picked), the pick's name (`<앱> · 창`, `<앱> · 고른 영역`, or `<앱> · <종류>` / `<앱> · <종류> · <짧은 이름>` for a picked element, such as `버튼 · 보내기`, `문단`, `글`) and what was read: a quoted snippet of the element's text, else `글 n줄`.
 While its text is read the picture is there already, with `읽는 중` and its turning ring beside it.
 A pick with no picture, or one that could not be read (`읽지 못했어요` with a warning mark, or `다시 골라 주세요` when the element pointed at left its window's list before it was picked), is its name and those words on one line with no room kept for a picture, and nothing of an unread pick goes with the question.
 When nothing could be read, the reason stands in the warning colour under the words inside the box, with what the operator can do about it: `손쉬운 사용 권한이 있어야 읽어요 · 설정 열기`, whose press ends the pick and opens macOS's settings, or `이 앱은 글을 주지 않아요 · 영역을 끌어 그림으로`, which names the drag the overlay already takes; `다 읽으면 보내요` and a refusal stand there too.
 A send that waits or is on its way dims the words and turns a ring in send's place.
 A new press brings a new chip and an empty talk, and leaves the words typed before it in the box; the box reads `무엇이든 물어보세요` until a conversation stands over it, then `이어서 말하기`.
-Under the box stand its keys as keycaps for the first five presses only (`keyHintsFor`, counted in the page's own storage): `Enter 여기서 답`, `⌘ Enter Hide에서 열기` (`Ctrl Enter` on Windows and Linux) and `Esc 숨기기`.
+Under the box stand its keys as keycaps for the first five presses only (`keyHintsFor`, counted in the page's own storage): `Enter 여기서 답`, `⌘ Enter Hide에서 열기` (`Ctrl Enter` on Windows and Linux) and `Esc 숨기기`, and while the overlay is up `다시 누르거나 끌면 바꾸기`.
 
 | The operator | What happens |
 | --- | --- |
 | Presses Enter with no words | Nothing is sent and nothing moves |
+| Presses Enter while the card is folded (words kept from an earlier press) | Nothing is sent: the card unfolds over what is outlined, so the words are seen before they go |
+| Presses Enter with words and nothing picked (`choosing`) | Nothing is sent; `물어볼 곳을 골라 주세요` stands under the box, and a click or a drag picks |
 | Presses ⌘Enter (Ctrl+Enter) with no words | Nothing is sent; with a conversation drawn in the window, the core takes its number (`desk_thread_call` `open`, which moves the bot's kept side to it), Hide's windows come forward on it (`window_call`, `openHide`) and the small window hides; a refusal (it left) keeps the window and says why |
 | Presses Enter | The words go to the default bot's hotkey conversation, with the pick unless its `✕` was pressed; the overlay ends (`endPicking`), the window stays and the conversation from the first message this window sent reads above the box, the answer being written included (`DeskChat`) |
 | Presses ⌘Enter (Ctrl+Enter) | The same send with `open`: once it is taken, every window of this machine that opens bot rooms comes forward on the conversation (`window_call` `desk_thread`), and the small window hides |
 | Presses Esc | The window hides (`close`); the words stay for the next press and the conversation stays where it is |
-| Presses Enter while the pick is read | The send waits (`다 읽으면 보내요`) and goes once that read ends, read or failed; any new pick (a new press, another target, the same window picked again; `AskUpdate.pick`), the chip's `✕` or the window hiding drops it |
-| Presses the chip's `✕` | The pick goes with nothing, and the bot's last answer in the hotkey conversation stands over the box, for the words to go on from (`Shown.since` null) |
+| Presses Enter while the pick is read | The send waits (`다 읽으면 보내요`) and goes once that read ends, read or failed; any new pick (a new press, another target, the same one picked again; every click is a pick of its own, `AskUpdate.pick`), another drag beginning, the chip's `✕` or the window hiding drops it |
+| Presses the chip's `✕` | The pick goes with nothing, and the bot's last answer in the hotkey conversation stands over the box, for the words to go on from (`Shown.since` null); a later picture or read of that same pick does not bring it back, and a new click or drag while the pick is up does, with the words kept |
+| Clicks or drags again before sending | The chip and its picture become the new pick's and the words stay; a send that waited on the old pick is dropped |
 | Sends again in the same press | The pick went with the first message, so the chip is gone and the words continue the conversation with nothing attached |
 
 Nothing leaves the window before a send: the host's reads stay in the page until Enter or ⌘Enter.

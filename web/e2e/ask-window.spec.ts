@@ -24,6 +24,8 @@ async function standInHost(page: Page) {
         if (host.current) listener(host.current);
         return () => listeners.splice(listeners.indexOf(listener), 1);
       },
+      drawn: () => undefined,
+      typed: () => host.calls.push("typed"),
       endPicking: () => host.calls.push("endPicking"),
       close: () => host.calls.push("close"),
       openHide: () => host.calls.push("openHide"),
@@ -45,6 +47,7 @@ const pick = (session: string): AskUpdate => ({
   preview: null,
   maxHeight: ASK_WINDOW.maxHeight,
   picking: true,
+  folded: false,
   state: "ready",
   target: { kind: "window", app: "Slack", title: "#release" },
   failure: null,

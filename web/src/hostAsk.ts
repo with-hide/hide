@@ -239,7 +239,7 @@ export type AskBundle = {
   readAt: number;
   app: { name: string; pid: number };
   window: {
-    /** agent-desktop's window id. */
+    /** agent-desktop's window id; empty for a region over no window, whose `title` and `app` are empty too. */
     id: string;
     title: string;
     /** The window's visible frame on the screen; every piece's `window` rectangle is measured from its top left. */
@@ -278,6 +278,7 @@ export type AskBundle = {
 /** The chip's words for the pick, before the bundle is read. */
 export type AskTarget = {
   kind: "window" | "region" | "element";
+  /** Empty for a region over no window, or before the press's window list says whose it is. */
   app: string;
   title: string;
   /** Element picks only: role, short name (when distinct) and a short text snippet for the chip. */
@@ -287,16 +288,21 @@ export type AskTarget = {
 /**
  * One state of a pick, sent to the small window on every change: the
  * press, each new target, the read finishing. `session` changes with each
- * press, so a page can drop an update from an earlier one.
+ * press, so a page can drop an update from an earlier one. A press starts
+ * `folded` and `choosing`: the window has the keyboard and draws nothing,
+ * while the overlay draws Hide's face beside the pointer.
  */
 export type AskUpdate = {
   session: string;
-  /** Which pick of the press it is of, from 0: each one the operator makes is a read of its own, however alike two are named. */
+  /** Which pick of the press it is of, from 0, which is none yet: each one the operator makes is a read of its own, however alike two are named. */
   pick: number;
   /** The overlay is up and a click or a drag still changes the target. */
   picking: boolean;
-  state: "reading" | "ready" | "failed";
-  target: AskTarget;
+  /** Nothing of the card shows: the operator still chooses with the face, or drags. The box has the keyboard all the same. */
+  folded: boolean;
+  /** `choosing`: nothing is picked, so there is no target, and a question waits for one. */
+  state: "choosing" | "reading" | "ready" | "failed";
+  target: AskTarget | null;
   /** The picked app's icon as a PNG `data:` URL, once the system gave one. */
   icon: string | null;
   /** While its text is still read, the picture the press took of the pick, once it is in; a ready pick's is its bundle's. */
@@ -309,6 +315,9 @@ export type AskUpdate = {
   failure: "permission" | "read" | "gone" | null;
 };
 
+/** An update whose pick stands: what the box's chip draws. */
+export type AskPicked = AskUpdate & { target: AskTarget };
+
 /** Where a small window's page drew its card, in its window's own pixels, and whether a press that began on it is still held. */
 export type CardBox = { x: number; y: number; width: number; height: number; held: boolean };
 
@@ -316,6 +325,10 @@ export type CardBox = { x: number; y: number; width: number; height: number; hel
 export type HideAskBridge = {
   /** Registers, then asks for the current state, so a page that loads late still gets it. Returns the unsubscribe. */
   onUpdate(listener: (update: AskUpdate) => void): () => void;
+  /** The page has drawn press `session`, so nothing of an earlier one is left in the window and it may show. */
+  drawn(session: string): void;
+  /** The operator typed in the folded box: what the overlay outlines now is picked, and the card unfolds. */
+  typed(): void;
   /** The question went out: close the overlay and keep the small window for the answer. */
   endPicking(): void;
   /** Hide the small window and the overlay; the page keeps its draft for the next press. */
@@ -371,10 +384,11 @@ export function readCardBox(value: unknown): CardBox | null {
  */
 export function readAskUpdate(value: unknown): AskUpdate | null {
   if (!isRecord(value)) return null;
-  const { session, pick, picking, state, target, icon, preview, maxHeight, bundle, failure } = value;
-  if (typeof session !== "string" || typeof picking !== "boolean" || !isCount(pick)) return null;
+  const { session, pick, picking, folded, state, target, icon, preview, maxHeight, bundle, failure } = value;
+  if (typeof session !== "string" || typeof picking !== "boolean" || typeof folded !== "boolean" || !isCount(pick)) return null;
   if (!(icon === null || (typeof icon === "string" && icon.startsWith("data:image/png;base64,"))) || !isImage(preview) || (preview !== null && state !== "reading")) return null;
   if (typeof maxHeight !== "number" || !(maxHeight > 0)) return null;
+  if (state === "choosing") return target === null && bundle === null && failure === null ? (value as AskUpdate) : null;
   if (!isRecord(target) || (target.kind !== "window" && target.kind !== "region" && target.kind !== "element") || typeof target.app !== "string" || typeof target.title !== "string") return null;
   if (target.kind === "element" ? !isTargetElement(target.element) : target.element !== undefined) return null;
   // Each state carries exactly what it says: reading nothing yet, ready its bundle, failed its reason.
@@ -461,7 +475,7 @@ function isAskBundle(value: unknown): value is AskBundle {
  * only partly inside the region, then what was left out.
  */
 export function askBundleText(bundle: AskBundle): string {
-  const head = [`${bundle.app.name} · ${bundle.window.title}`];
+  const head = [bundle.window.id === "" ? "a part of the screen, over no window" : `${bundle.app.name} · ${bundle.window.title}`];
   if (bundle.window.url) head.push(`url: ${bundle.window.url}`);
   if (bundle.window.frame === "approximate") head.push("(window coordinates include the window's invisible border)");
   if (bundle.region) head.push(`region (${bundle.unit}, screen): ${bundle.region.screen.join(", ")}`);
@@ -495,7 +509,7 @@ export function askBundleText(bundle: AskBundle): string {
   }
   const dropped = Object.entries(bundle.completeness.dropped).filter(([, count]) => count > 0);
   if (dropped.length > 0) notes.push(`left out: ${dropped.map(([reason, count]) => `${count} ${reason}`).join(", ")}`);
-  if (bundle.completeness.text === "unavailable") notes.push("the window's text could not be read; only its picture is attached");
+  if (bundle.completeness.text === "unavailable") notes.push(bundle.window.id === "" ? "only its picture is attached" : "the window's text could not be read; only its picture is attached");
   if (bundle.image && !bundle.image.complete) notes.push("the picture shows only part of what was picked");
   else if (!bundle.completeness.complete) notes.push("the read stopped before the end of the window");
   return [...head, ...lines, ...notes.map((note) => `(${note})`)].join("\n");
