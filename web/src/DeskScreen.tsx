@@ -912,7 +912,7 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
   // 읽을 것 past the rows the window was sent, read as far as `› n개 더` asked.
   const [asked, setAsked] = useState(0);
   const unread = useThreadPages({ bot, unread: true, on: named && asked > 0 });
-  const sections = useMemo(() => nowSections(threads, named ? bot : null, asked > 0 ? unread.rows : NO_ROWS, asked > 0 && unread.state === "ready" && !unread.more), [threads, named, bot, asked, unread]);
+  const sections = useMemo(() => nowSections(threads, named ? bot : null, asked > 0 ? unread.rows : NO_ROWS), [threads, named, bot, asked, unread.rows]);
   const reads = sections.find((one) => one.group === "done")?.lines.length ?? 0;
   useEffect(() => { if (reads < asked && unread.more && unread.state === "ready") unread.onMore(); }, [reads, asked, unread]);
   const { onCancel, onRetry, onMenu, failure, dialog } = useThreadPresses(actions, (thread) => threadRow(thread, threads));
@@ -976,7 +976,7 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
         glance={glance}
         conversation={conversation}
         top={top}
-        now={sections.length > 0 ? <NowGroups sections={sections} rest={{ pages: unread, onMore: () => setAsked(reads + GLANCE_READS) }} conversation={conversation} jobs={jobs} presses={presses} /> : null}
+        now={sections.length > 0 ? <NowGroups sections={sections} rest={{ pages: unread, whole: asked > 0 && unread.state === "ready" && !unread.more, onMore: () => setAsked(reads + GLANCE_READS) }} conversation={conversation} jobs={jobs} presses={presses} /> : null}
         lines={lists || own ? (
           <>
             {lists ? <GlanceLine label={t("desk.threads.title")} count={listed} onOpen={() => actions.deskOpenPage("threads")} data-desk-glance-line="threads" /> : null}

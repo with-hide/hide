@@ -49,7 +49,7 @@ export function NowButton({ parts, onOpen }: { parts: readonly NowPart[]; /** No
 export function NowGroups({ sections, rest = null, conversation, jobs, presses }: {
   sections: readonly NowSection[];
   /** The reading of 읽을 것 past the window's rows; none in a picture of the room. */
-  rest?: { pages: ThreadPages; onMore: () => void } | null;
+  rest?: { pages: ThreadPages; /** Every one of them was read. */ whole: boolean; onMore: () => void } | null;
   /** The bot's lasting conversation, by its inner number. */
   conversation: number | null;
   /** Desk's cards, which a reply that is a session's card names. */
@@ -62,7 +62,7 @@ export function NowGroups({ sections, rest = null, conversation, jobs, presses }
       {sections.map((section) => (
         <GlanceGroup key={section.group} name={agentGroupTitle(section.group, t)} count={countWords(section)} label={groupWords(section, t)} data-desk-now-group={section.group}>
           {section.lines.map((line) => <ThreadRow key={line.thread} thread={line.thread} row={line.row} ask={line.ask} jobs={jobs} end={line.thread === conversation ? "ago" : section.group === "working" ? "worked" : "number"} presses={presses} />)}
-          {section.group === "done" && rest && (section.atLeast || section.count > section.lines.length) ? (
+          {section.group === "done" && rest && !rest.whole && (section.atLeast || section.count > section.lines.length) ? (
             rest.pages.state === "ready" ? <MoreLine label={section.atLeast ? t("desk.list.postMore") : t("desk.glance.more", { count: section.count - section.lines.length })} open={false} onToggle={rest.onMore} data="reads" /> : <ReadState pages={rest.pages} empty={null} />
           ) : null}
         </GlanceGroup>

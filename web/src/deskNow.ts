@@ -37,19 +37,20 @@ export function nowParts(counts: DeskThreadCounts | null | undefined): NowPart[]
 export const fromOutside = (row: Pick<DeskThreadRow, "source">): boolean => row.source !== undefined && row.source !== null;
 
 /**
- * Bot `bot`'s groups (null on a core before many bots, whose one room takes every thread). A core before `외부 대화`
- * counts what came from outside in every group and does not say which: those the window has rows of are left out, and
- * while it has none of some (`older` brings them, `whole` once it brought all) the number is what it knows, `atLeast`.
+ * Bot `bot`'s groups (null on a core before many bots, whose one room takes every thread), from what the core sent alone:
+ * the room head and 개요 say one number, and reading a group further adds lines, never another number. A core before
+ * `외부 대화` counts what came from outside in every group and does not say which: those the window was sent rows of are
+ * left out, and while it was sent none of some the number is `atLeast` what it knows.
  */
-export function botNowParts(section: DeskThreadsSection | null, bot: string | null, older: readonly DeskThreadRow[] = [], whole = false): NowPart[] {
+export function botNowParts(section: DeskThreadsSection | null, bot: string | null): NowPart[] {
   const own = bot === null ? section : botThreads(section, bot);
   const parts = nowParts(own?.counts);
   if (!section || bot === null || (own as DeskBotThreads | null)?.outside !== undefined) return parts;
   return parts.flatMap((part) => {
     if (part.group === "needs_you") return [part];
-    const rows = (section[GROUP[part.group].list] ?? []).flatMap((thread) => threadRow(thread, section, older) ?? []).filter((row) => rowBot(row) === bot);
+    const rows = (section[GROUP[part.group].list] ?? []).flatMap((thread) => threadRow(thread, section) ?? []).filter((row) => rowBot(row) === bot);
     const count = rows.filter((row) => !fromOutside(row)).length;
-    const atLeast = !whole && rows.length < part.count;
+    const atLeast = rows.length < part.count;
     return count > 0 || atLeast ? [{ ...part, count, ...(atLeast ? { atLeast } : {}) }] : [];
   });
 }
@@ -69,13 +70,12 @@ const movedAt = (row: DeskThreadRow | null): number => row?.moved_at_unix_ms ?? 
  * What goes on now with bot `bot` (null on a core before many bots, whose one room takes every thread): each group the core counts a
  * thread of it in, with that group's threads from the section's list of the same name, newest first. A thread is the
  * bot's by its 내 차례 line or its row, and one from outside is in no group but 내 차례. A thread the window holds neither of
- * (a finished one left out past the section's live rows) is counted and listed once `older` brings its row, every one of
- * them once it is `whole`.
+ * (a finished one left out past the section's live rows) is listed once `older` brings its row.
  */
-export function nowSections(section: DeskThreadsSection | null, bot: string | null, older: readonly DeskThreadRow[] = [], whole = false): NowSection[] {
+export function nowSections(section: DeskThreadsSection | null, bot: string | null, older: readonly DeskThreadRow[] = []): NowSection[] {
   if (!section) return [];
   const asks = new Map(section.asks.map((ask) => [ask.thread, ask]));
-  return botNowParts(section, bot, older, whole).map((part) => {
+  return botNowParts(section, bot).map((part) => {
     const lines = (section[GROUP[part.group].list] ?? []).flatMap((thread): NowLine[] => {
       const ask = part.group === "needs_you" ? (asks.get(thread) ?? null) : null;
       const row = threadRow(thread, section, older);
