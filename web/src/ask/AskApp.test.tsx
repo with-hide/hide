@@ -613,6 +613,16 @@ it("draws nothing from a page read before its message, and all of a page its mes
   expect(talk().textContent).toContain("한참 뒤의 답");
 });
 
+// Review round 1, M2 and M4: a row with no time of its own is not `방금`, and the card ends where the host says the display does.
+it("gives a notice no time, and takes no more height than the host allows", async () => {
+  conversationOf([OLD[0], { kind: "notice", id: 4, notice: "turn_failed", agent: "claude", detail: "x" }]);
+  const talk = await goOn();
+  const heads = [...talk.querySelectorAll("[data-desk-message-head]")].map((head) => head.textContent);
+  expect(heads).toEqual(["Hide"]);
+  await act(async () => push({ ...ready("p2"), maxHeight: 300 }));
+  expect(document.querySelector<HTMLElement>("[data-window-card]")!.style.maxHeight).toBe("300px");
+});
+
 it("opens macOS's settings from a pick that Accessibility kept from being read", async () => {
   await render();
   await act(async () => push({ ...ready("p1"), state: "failed", bundle: null, failure: "permission" }));
