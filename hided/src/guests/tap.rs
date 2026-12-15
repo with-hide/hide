@@ -1211,9 +1211,18 @@ pub(crate) mod tests {
         assert!(listed[0].since_unix_ms >= first_seen);
         assert_eq!(
             listed[0].folder,
-            Some(folder),
+            Some(folder.clone()),
             "the folder is the file's too"
         );
+        // The host must keep the folder through the first list, before
+        // the node repeats its Folder frame, even for an undrawn pane.
+        again.take(ToHost::Welcome {
+            version: tap::NEWEST_TAP,
+            panes: vec![size("w1:p2", 0, 0)],
+        });
+        let restored = again.panes();
+        assert_eq!(restored[0].folder.as_ref(), Some(&folder));
+        assert_eq!(restored[0].since_unix_ms, listed[0].since_unix_ms);
     }
 
     fn names(tap: &GuestTap) -> Vec<(String, Option<String>)> {

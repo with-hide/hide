@@ -27,7 +27,7 @@ pub(super) type Terminate = Box<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Default)]
 struct TapState {
-    /// A holder scan has supplied the list, possibly an empty one.
+    /// A holder scan has supplied the list and read the panes' folders.
     listed: bool,
     /// The panes whose output passed here, each with the grid it is drawn
     /// at; `(0, 0)` until the service says.
@@ -685,25 +685,33 @@ mod tests {
             let hub = Arc::clone(&hub);
             std::thread::spawn(move || hub.accept(&listener));
         }
-        let mut host = host(&endpoint);
-        // Keep the holder scan outstanding through the first read.
-        host.set_read_timeout(Some(Duration::from_millis(100)))
-            .unwrap();
-        let error = host.read(&mut [0]).expect_err("premature welcome");
-        assert!(
-            matches!(
-                error.kind(),
-                std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
-            ),
-            "{error}"
-        );
+        // Let the host connect while the node is still reading the folder.
+        let (send, receive) = std::sync::mpsc::channel();
+        let _ = hub.folder_of.set(Box::new(move |_| {
+            let mut stream = host(&endpoint);
+            stream
+                .set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
+            let error = stream.read(&mut [0]).expect_err("premature welcome");
+            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+            send.send(stream).unwrap();
+            Some("/work/notes".to_owned())
+        }));
         hub.live(&["w1:p1".to_owned()]);
+        let mut host = receive.try_recv().unwrap();
         host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         assert_eq!(
             told(&mut host),
             ToHost::Welcome {
                 version: tap::NEWEST_TAP,
                 panes: vec![pane("w1:p1")],
+            }
+        );
+        assert_eq!(
+            told(&mut host),
+            ToHost::Folder {
+                pane: "w1:p1".to_owned(),
+                folder: "/work/notes".to_owned(),
             }
         );
     }
