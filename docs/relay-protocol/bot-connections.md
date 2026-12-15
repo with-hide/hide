@@ -10,7 +10,7 @@ The outside command joins the room as a phone-shaped peer (`phone {version: 1, r
 `hide-relay-protocol::bot` owns the invite code, message types, field bounds and validation.
 Nothing in a bot session reaches the phone command set (`client_kind: "phone"`), and nothing in a phone session reaches these calls; hided accepts `"client_kind": "bot"` only on the relay road, never on the Tailscale direct door.
 
-The core publishes `BotRelayDemand` through `bot_relay_demand`; `is_live` covers standing bot connections and unexpired invites.
+The core publishes `BotRelayDemand` through `bot_relay_demand`; `is_live` covers the standing connections that joined by the relay and unexpired invites, and `keeps_running` adds the ones that joined on this computer.
 In `hided/src/mobile/mod.rs`, `phone_roads_needed` decides the phones' demand and `phone_roads_wanted` adds networking.
 `relay_socket_needed` combines phone and bot demand for key preparation, and `relay_socket_wanted` adds networking for the socket, including its release.
 
@@ -39,7 +39,7 @@ The first encrypted message authenticates the caller; nothing is answered before
 
 | Message | Shape | Bounds and rules |
 | --- | --- | --- |
-| Join | `{"client_kind":"bot","v":1,"code":"<22 base64url>","key":"<64 hex>"}` | Redeems the one-time 16-byte `code` and binds a fresh 32-byte lowercase-hex `key` (whose SHA-256 alone the Mac stores). Retrying with the same `key` after a lost answer returns the existing connection. Must not carry `call`. |
+| Join | `{"client_kind":"bot","v":1,"code":"<22 base64url>","key":"<64 hex>"}` | Redeems the one-time 16-byte `code` and binds a fresh 32-byte lowercase-hex `key` (whose SHA-256 alone the Mac stores). Retrying with the same `key` over the relay after a lost answer returns the existing connection. Must not carry `call`. |
 | Call | `{"client_kind":"bot","v":1,"key":"<64 hex>","call":{...}}` | Authenticates with the standing `key` and runs one command below. Must not carry `code`. |
 | `list` | `{"type":"list","bot":"<id\|name>","limit":<1..=100>}` | Both `bot` and `limit` optional; `limit` requires `bot` (`bot` absent lists this connection's bot; `bot` present lists its threads). `bot` nonblank, at most 256 bytes, no control characters. |
 | `send` | `{"type":"send","bot":"<id\|name>","body":"<text>","intent":"<key>"}` | Text only (no `files` or `from` field). `body` nonblank, at most 64 KiB; `intent` nonblank, at most 256 bytes, no leading `-`, no control characters. |
@@ -56,7 +56,7 @@ The answers:
 | --- | --- | --- |
 | `answer` | `{"type":"answer","value":{...}}` | Command succeeded; `value` is a JSON object. `list <bot>` and `read` answer the rows and the page a phone is sent (`PhoneThreadList`, `PhoneThreadPage`), the rest what the local `hide bot` command returns. |
 | `error` | `{"type":"error","code":"<snake_case>","message":"<text>"}` | Authenticated command failed (`access_bot_off`, `access_bot_talk_only`, `access_in_flight`, `thread_not_found`, etc.). `code` is 1–64 lowercase ASCII/digit/underscore characters; `message` is 1–1,024 bytes without control characters. |
-| `refused` | `{"type":"refused","reason":"unauthorized"\|"busy"\|"invalid_request"}` | Refused before running a command. A wrong, used or expired `code` and an unknown, revoked, deleted-bot or legacy non-bot `key` all answer `unauthorized` identically, without revealing which failed. |
+| `refused` | `{"type":"refused","reason":"unauthorized"\|"busy"\|"invalid_request"}` | Refused before running a command. A wrong, used or expired `code` and an unknown, revoked, deleted-bot or legacy non-bot `key`, or one that joined on the Mac itself, all answer `unauthorized` identically, without revealing which failed. |
 
 What of a thread leaves the Mac has one owner, `hide-core/src/agent_state/tally/phone/bot_thread.rs`, for the phone and an outside tool alike: the words of the posts and replies and the names of sent files go, and the paths of files, projects and checkouts, tool calls, letter bodies and session records stay.
 A project named in words (`@project(<path> <name>)`) keeps its name in its path's place.
@@ -70,7 +70,8 @@ A code is judged by the core whatever was refused before it: a 128-bit code that
 The door writes at most 30 diagnostic lines a minute for refused codes and keys and only counts the rest; the core still notes each wrong code in its own rotating log.
 Revoking a connection (`끊기`), deleting its bot or running `leave` immediately closes its open relay sessions.
 
-A bot connection keeps the relay link up and Hide running, as a paired phone does ([ADR 0023](../adr/0023-bots.md)).
+A connection that joined by the relay, or an invite while its code lives, keeps the relay link up and Hide running, as a paired phone does ([ADR 0023](../adr/0023-bots.md)).
+One that joined on this computer keeps Hide running and opens no relay link, since its key works only here.
 The outside command says what to do about a failure with its code:
 
 | Code | When |
@@ -82,9 +83,13 @@ The outside command says what to do about a failure with its code:
 | `bot_invite_stale` | The Mac does not answer to the Noise key the invite named, so the connection needs a new code. |
 | `relay_version_mismatch` | The two ends do not read each other's messages. |
 
-Two limits are the relay's, which this connection does not change.
+A key works only by the road it joined by.
+The core keeps that road with the key (`KeyRoad` in `hide-core/src/access.rs`), each door names its own with every call, and `Access::standing` looks the key up on that road alone, whether it stands or ended.
+So a key joined on the Mac itself answers through the relay exactly what an unknown key answers, and one joined through the relay is an unknown key on the Mac's own door; a join, a status or a `leave` by the other road changes nothing of it.
+Keys kept before the core recorded roads (store schema 4 and earlier) are the Mac's own, so one joined through the relay by an unreleased build of then needs a new code.
+
+One limit is the relay's, which this connection does not change.
 Anyone who ever saw an invite knows the room, and can keep its four seats taken in ten-second turns before any key is checked, which keeps phones and tools out while it lasts; the room has no rotation.
-And a key is not bound to the road it joined by: one joined on the Mac itself also works through the relay for whoever holds both it and an invite.
 An agent in a pane is never a tool, but the command line is what refuses it: one that hides its pane and this computer's Hide from `hide bot join`, and holds a live code, joins over the relay and gains that one bot's talk.
 
 `hide-relay-protocol/tests/fixtures/bot-relay.json` pins the copyable invite and every client and server message byte for byte, checked by `hide-relay-protocol/tests/it/bot.rs` on native Rust and WASM.

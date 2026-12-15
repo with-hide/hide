@@ -31,8 +31,9 @@ pub(crate) const READ_CAP: u64 = 256 * 1024;
 /// reason, so a build that does not know one fails the whole decode and
 /// starts with no connection. A new reason therefore needs a new schema
 /// version, which an older build refuses by its number, not by that failure.
-/// Schema 4 separates former broad keys from bot connections.
-const SCHEMA_VERSION: u32 = 4;
+/// Schema 4 separates former broad keys from bot connections, and schema 5
+/// keeps the road each key joined by.
+const SCHEMA_VERSION: u32 = 5;
 
 /// A direct caller can carry a former id to recognize retries across an
 /// upgrade. Neither form is a connection id (sixteen hex digits).
@@ -139,6 +140,17 @@ fn same_hash(a: &str, b: &str) -> bool {
             == 0
 }
 
+/// The road a key joined by and every later call of it arrives on: this
+/// computer's own door, or Hide's relay from another computer. A key is
+/// looked up on the road it came by alone ([`Access::standing`]), so on the
+/// other one it is a key this core never knew.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyRoad {
+    Local,
+    Relay,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Connection {
     pub id: String,
@@ -151,6 +163,7 @@ pub struct Connection {
     pub created_ms: u64,
     pub last_used_ms: u64,
     pub key_sha256: String,
+    pub road: KeyRoad,
     /// The posts and replies its bot's threads took from it (PRD
     /// external-connections B1), counted as each is taken.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -307,19 +320,25 @@ pub fn access_context(node: &str, connection: &str) -> crate::workspace_control:
 }
 
 /// What hided asks the core for a tool. Each names the key by its hash
-/// alone; hided hashes the key the tool sent and forgets it.
+/// alone, with the road it came by; hided hashes the key the tool sent and
+/// forgets it.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Call {
     /// `hide bot status`: where the key stands, putting nothing up.
-    Status { key_sha256: String },
+    Status { key_sha256: String, road: KeyRoad },
     /// Looks up an interrupted join without redeeming the code.
-    JoinStatus { code: String, key_sha256: String },
+    JoinStatus {
+        code: String,
+        key_sha256: String,
+        road: KeyRoad,
+    },
     /// `hide bot join <code>`: the bot the operator made with this code
     /// becomes the connection of this key, or a key already joined answers
     /// where it stands.
     Join {
         code: String,
         key_sha256: String,
+        road: KeyRoad,
         program: Option<String>,
     },
     /// The operator makes a connection (a window's call only): hided draws
@@ -336,9 +355,9 @@ pub enum Call {
     /// window copies.
     Code { id: String },
     /// `hide bot leave`: the tool ends its own connection (B14).
-    Leave { key_sha256: String },
+    Leave { key_sha256: String, road: KeyRoad },
     /// A tool's command: the connection its key proves, for a credential.
-    Prove { key_sha256: String },
+    Prove { key_sha256: String, road: KeyRoad },
     /// A command run on that credential: the connection's kind now, which
     /// also moves its last use (B34).
     Check { id: String },
@@ -385,19 +404,35 @@ pub(crate) fn decode_store(bytes: &[u8]) -> Result<(Stored, bool), String> {
     }
     let version: Version = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
     let read = |error: serde_json::Error| error.to_string();
+    // No build before schema 5 recorded a road, and none was released that
+    // joined over the relay, so its keys are this computer's own.
+    let local = |mut row: serde_json::Value| {
+        if let Some(fields) = row.as_object_mut() {
+            fields.insert("road".to_owned(), serde_json::json!(KeyRoad::Local));
+        }
+        row
+    };
     let mut stored = match version.schema_version {
-        v @ 0..=3 => {
+        v @ 0..=4 => {
             #[derive(Deserialize)]
             struct Earlier {
                 #[serde(default)]
                 connections: Vec<serde_json::Value>,
                 #[serde(default)]
-                ended: Vec<Gone>,
+                converted: Vec<Converted>,
+                #[serde(default)]
+                ended: Vec<serde_json::Value>,
             }
             let old: Earlier = serde_json::from_slice(bytes).map_err(read)?;
             let mut stored = Stored {
                 schema_version: SCHEMA_VERSION,
-                ended: old.ended,
+                converted: old.converted,
+                ended: old
+                    .ended
+                    .into_iter()
+                    .map(|row| serde_json::from_value(local(row)))
+                    .collect::<Result<_, _>>()
+                    .map_err(read)?,
                 ..Stored::default()
             };
             for row in old.connections {
@@ -417,12 +452,13 @@ pub(crate) fn decode_store(bytes: &[u8]) -> Result<(Stored, bool), String> {
                         stored.ended.push(Gone {
                             id: Some(key.id),
                             key_sha256: key.key_sha256,
+                            road: KeyRoad::Local,
                             ended: Ended::Reapprove,
                         });
                     }
-                    (3, Some("bot")) => stored
+                    (3 | 4, Some("bot")) => stored
                         .connections
-                        .push(serde_json::from_value(row).map_err(read)?),
+                        .push(serde_json::from_value(local(row)).map_err(read)?),
                     _ => return Err(format!("unknown connection kind in schema {v}")),
                 }
             }
@@ -444,16 +480,16 @@ pub(crate) fn decode_store(bytes: &[u8]) -> Result<(Stored, bool), String> {
             && !stored
                 .connections
                 .iter()
-                .any(|bot| same_hash(&bot.key_sha256, &key.key_sha256))
+                .any(|bot| bot.is(&key.key_sha256, KeyRoad::Local))
             && !stored
                 .ended
                 .iter()
-                .any(|gone| same_hash(&gone.key_sha256, &key.key_sha256))
+                .any(|gone| gone.is(&key.key_sha256, KeyRoad::Local))
     });
     stored.converted.truncate(MAX_CONNECTIONS);
     // The ended keys, read back as [`Access::end`] keeps them: each a key's
-    // hash, once with its newest reason, none a standing connection's, the
-    // newest MAX_ENDED (verify round 1, F1).
+    // hash and road, once with its newest reason, none a standing
+    // connection's, the newest MAX_ENDED (verify round 1, F1).
     let mut seen = std::collections::BTreeSet::new();
     let mut ended: Vec<Gone> = std::mem::take(&mut stored.ended)
         .into_iter()
@@ -463,8 +499,8 @@ pub(crate) fn decode_store(bytes: &[u8]) -> Result<(Stored, bool), String> {
                 && !stored
                     .connections
                     .iter()
-                    .any(|connection| same_hash(&connection.key_sha256, &gone.key_sha256))
-                && seen.insert(gone.key_sha256.clone())
+                    .any(|connection| connection.is(&gone.key_sha256, gone.road))
+                && seen.insert((gone.key_sha256.clone(), gone.road))
         })
         .take(MAX_ENDED)
         .collect();
@@ -474,16 +510,27 @@ pub(crate) fn decode_store(bytes: &[u8]) -> Result<(Stored, bool), String> {
 }
 
 /// What the relay supervisor and bot door need from the core's bot
-/// connections: standing connection ids (so a disconnect or bot delete
-/// closes open relay sessions at once) and when the last pending invite
-/// expires (so the relay comes up for an invite and stops once it lapses).
+/// connections: the ids of the standing ones that joined by the relay (so a
+/// disconnect or bot delete closes open relay sessions at once) and when the
+/// last pending invite expires (so the relay comes up for an invite, which
+/// may join by it, and stops once it lapses). A connection of this computer
+/// wants no relay, but Hide still runs for it ([`Self::keeps_running`]).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct BotRelayDemand {
     pub connections: Vec<String>,
     pub invite_until_ms: Option<u64>,
+    /// Whether a connection that joined on this computer stands.
+    pub local: bool,
 }
 
 impl BotRelayDemand {
+    /// Whether Hide stays up for its bots with no window open: the relay is
+    /// wanted, or a program on this computer holds a connection.
+    pub fn keeps_running(&self, now_ms: u64) -> bool {
+        self.local || self.is_live(now_ms)
+    }
+
+    /// Whether the relay is wanted.
     pub fn is_live(&self, now_ms: u64) -> bool {
         !self.connections.is_empty() || self.invite_until_ms.is_some_and(|until| now_ms < until)
     }
@@ -500,7 +547,7 @@ pub struct Access {
     connections: Vec<Connection>,
     converted: Vec<Converted>,
     invites: Vec<Invite>,
-    /// The keys and records that ended, by the key's hash and the
+    /// The keys and records that ended, by the key's hash, its road and the
     /// connection's or request's id, newest last, at most [`MAX_ENDED`],
     /// written back with every save ([`Stored::ended`]).
     ended: VecDeque<Gone>,
@@ -510,10 +557,25 @@ pub struct Access {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct Gone {
     key_sha256: String,
+    road: KeyRoad,
     /// The connection's or request's id.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     ended: Ended,
+}
+
+impl Connection {
+    /// Whether this is the connection of the key `key_sha256` on `road`.
+    fn is(&self, key_sha256: &str, road: KeyRoad) -> bool {
+        same_hash(&self.key_sha256, key_sha256) & (self.road == road)
+    }
+}
+
+impl Gone {
+    /// Whether this is the end of the key `key_sha256` on `road`.
+    fn is(&self, key_sha256: &str, road: KeyRoad) -> bool {
+        same_hash(&self.key_sha256, key_sha256) & (self.road == road)
+    }
 }
 
 impl Access {
@@ -548,17 +610,21 @@ impl Access {
         &self.invites
     }
 
-    /// The standing bot connections and latest invite deadline for the relay
-    /// supervisor and bot door. Legacy converted keys are local-only and never
-    /// keep the relay up.
+    /// What the bots want of the relay and of Hide's idle exit. A former
+    /// broad key wants neither: it runs as the operator does.
     pub fn bot_relay_demand(&self) -> BotRelayDemand {
         BotRelayDemand {
             connections: self
                 .connections
                 .iter()
+                .filter(|connection| connection.road == KeyRoad::Relay)
                 .map(|connection| connection.id.clone())
                 .collect(),
             invite_until_ms: self.invites.iter().map(|invite| invite.expires_ms).max(),
+            local: self
+                .connections
+                .iter()
+                .any(|connection| connection.road == KeyRoad::Local),
         }
     }
 
@@ -590,17 +656,20 @@ impl Access {
             .find(|connection| connection.id == id)
     }
 
-    /// Where the key whose hash is `key_sha256` stands. Every record is
-    /// compared, so the time taken does not say which one matched.
-    pub fn standing(&self, key_sha256: &str) -> Standing {
+    /// Where the key whose hash is `key_sha256` stands on `road`, the one
+    /// place that decides it: a key of the other road is as unknown here as
+    /// one that never joined. A former broad key is this computer's own.
+    /// Every record is compared, so the time taken does not say which one
+    /// matched.
+    pub fn standing(&self, key_sha256: &str, road: KeyRoad) -> Standing {
         let mut found = Standing::Unknown;
         for connection in &self.connections {
-            if same_hash(&connection.key_sha256, key_sha256) {
+            if connection.is(key_sha256, road) {
                 found = Standing::Connected(connection.clone());
             }
         }
         for key in &self.converted {
-            if same_hash(&key.key_sha256, key_sha256) {
+            if same_hash(&key.key_sha256, key_sha256) & (road == KeyRoad::Local) {
                 found = Standing::Converted(key.clone());
             }
         }
@@ -609,7 +678,7 @@ impl Access {
                 .ended
                 .iter()
                 .rev()
-                .find(|gone| same_hash(&gone.key_sha256, key_sha256))
+                .find(|gone| gone.is(key_sha256, road))
                 .map(|gone| gone.ended)
         {
             found = Standing::Ended(ended);
@@ -726,8 +795,9 @@ impl Access {
         found
     }
 
-    /// `hide bot join <code>` with the key whose hash is `key_sha256`. A
-    /// key already known answers where it stands, so a join whose answer was
+    /// `hide bot join <code>` with the key whose hash is `key_sha256`, which
+    /// came by `road` and is bound to it from then on. A key already known
+    /// on that road answers where it stands, so a join whose answer was
     /// lost converges when run again (engineering 11); otherwise the made
     /// bot whose live code this is becomes the key's connection, under the
     /// name and mode the operator gave it, and the code is spent. Every made
@@ -736,10 +806,11 @@ impl Access {
         &mut self,
         code: &str,
         key_sha256: &str,
+        road: KeyRoad,
         program: Option<String>,
         now_ms: u64,
     ) -> Result<Joined, &'static str> {
-        let standing = self.standing(key_sha256);
+        let standing = self.standing(key_sha256, road);
         if standing != Standing::Unknown {
             return Ok(Joined {
                 standing,
@@ -759,6 +830,7 @@ impl Access {
             created_ms: now_ms,
             last_used_ms: now_ms,
             key_sha256: key_sha256.to_owned(),
+            road,
             posts: 0,
         });
         let connection = self.connections.last().expect("just pushed").clone();
@@ -772,7 +844,7 @@ impl Access {
     /// an older copy of the key turns up again.
     pub(crate) fn forget_converted(&mut self, key: Converted) {
         self.converted.retain(|old| old != &key);
-        self.end(key.key_sha256, Some(key.id), Ended::Revoked);
+        self.end(key.key_sha256, KeyRoad::Local, Some(key.id), Ended::Revoked);
     }
 
     /// Ends connection `id`: the operator's disconnect, or the tool's own
@@ -786,6 +858,7 @@ impl Access {
         let connection = self.connections.remove(index);
         self.end(
             connection.key_sha256.clone(),
+            connection.road,
             Some(connection.id.clone()),
             Ended::Revoked,
         );
@@ -831,21 +904,24 @@ impl Access {
             .partition(|connection| of_bot(&connection.mode));
         self.connections = kept;
         self.invites.retain(|invite| !of_bot(&invite.mode));
-        for (key_sha256, id) in ended
-            .iter()
-            .map(|connection| (connection.key_sha256.clone(), connection.id.clone()))
-        {
-            self.end(key_sha256, Some(id), Ended::BotDeleted);
+        for connection in &ended {
+            self.end(
+                connection.key_sha256.clone(),
+                connection.road,
+                Some(connection.id.clone()),
+                Ended::BotDeleted,
+            );
         }
         ended
     }
 
-    fn end(&mut self, key_sha256: String, id: Option<String>, ended: Ended) {
+    fn end(&mut self, key_sha256: String, road: KeyRoad, id: Option<String>, ended: Ended) {
         if self.ended.len() >= MAX_ENDED {
             self.ended.pop_front();
         }
         self.ended.push_back(Gone {
             key_sha256,
+            road,
             id,
             ended,
         });
@@ -1257,7 +1333,7 @@ mod tests {
         access
             .invite(id(n), CODE.into(), &format!("t{n}"), bot(), 0)
             .unwrap();
-        access.join(CODE, &key(n), None, 0).unwrap();
+        access.join(CODE, &key(n), KeyRoad::Local, None, 0).unwrap();
     }
 
     #[test]
@@ -1266,7 +1342,7 @@ mod tests {
         access
             .invite(id(1), CODE.into(), "hermes", bot(), 0)
             .unwrap();
-        let joined = access.join(CODE, &key(1), None, 1).unwrap();
+        let joined = access.join(CODE, &key(1), KeyRoad::Local, None, 1).unwrap();
         assert!(joined.created);
         let Standing::Connected(connection) = &joined.standing else {
             panic!("connected")
@@ -1281,12 +1357,14 @@ mod tests {
         );
         assert!(access.invites().is_empty());
         // The same key run again, its first answer lost, is the same bot.
-        let again = access.join(CODE, &key(1), None, 2).unwrap();
+        let again = access.join(CODE, &key(1), KeyRoad::Local, None, 2).unwrap();
         assert!(!again.created);
         assert_eq!(again.standing, joined.standing);
         // The code is spent: another key gets nothing.
         assert_eq!(
-            access.join(CODE, &key(2), None, 2).unwrap_err(),
+            access
+                .join(CODE, &key(2), KeyRoad::Local, None, 2)
+                .unwrap_err(),
             "access_code_invalid"
         );
         assert_eq!(access.connections().len(), 1);
@@ -1299,7 +1377,9 @@ mod tests {
             .invite(id(1), CODE.into(), "hermes", bot(), 0)
             .unwrap();
         assert_eq!(
-            access.join(CODE, &key(1), None, INVITE_TTL_MS).unwrap_err(),
+            access
+                .join(CODE, &key(1), KeyRoad::Local, None, INVITE_TTL_MS)
+                .unwrap_err(),
             "access_code_invalid"
         );
         assert_eq!(
@@ -1311,13 +1391,13 @@ mod tests {
             .unwrap();
         assert_eq!(
             access
-                .join(CODE, &key(1), None, INVITE_TTL_MS + 1)
+                .join(CODE, &key(1), KeyRoad::Local, None, INVITE_TTL_MS + 1)
                 .unwrap_err(),
             "access_code_invalid"
         );
         assert!(
             access
-                .join(OTHER_CODE, &key(1), None, INVITE_TTL_MS + 1)
+                .join(OTHER_CODE, &key(1), KeyRoad::Local, None, INVITE_TTL_MS + 1)
                 .unwrap()
                 .created
         );
@@ -1349,7 +1429,9 @@ mod tests {
         access
             .invite(id(101), OTHER_CODE.into(), "late", bot(), ended)
             .unwrap();
-        access.join(OTHER_CODE, &key(101), None, ended).unwrap();
+        access
+            .join(OTHER_CODE, &key(101), KeyRoad::Local, None, ended)
+            .unwrap();
         // Every seat is taken now, so a new code waits for one.
         assert_eq!(
             access
@@ -1529,23 +1611,29 @@ mod tests {
             };
             let bytes = serde_json::to_vec(&json!({"schema_version":version,"connections":[row(1,"old",kind),row(2,"second",limited)],"pending":[row(3,"never",kind)],"ended":[{"key_sha256":key(4),"ended":"revoked"}]})).unwrap();
             let mut access = Access::restored(decode(&bytes).unwrap());
-            assert_eq!(access.standing(&key(3)), Standing::Unknown);
-            assert_eq!(access.standing(&key(4)), Standing::Ended(Ended::Revoked));
+            assert_eq!(access.standing(&key(3), KeyRoad::Local), Standing::Unknown);
+            assert_eq!(
+                access.standing(&key(4), KeyRoad::Local),
+                Standing::Ended(Ended::Revoked)
+            );
             assert_eq!(access.connections().len(), usize::from(version == 3));
             if version == 3 {
                 assert!(
-                    matches!(access.standing(&key(2)),Standing::Connected(c) if c.mode==bot() && c.posts==7 && c.last_used_ms==11)
+                    matches!(access.standing(&key(2), KeyRoad::Local),Standing::Connected(c) if c.mode==bot() && c.posts==7 && c.last_used_ms==11)
                 );
             } else {
-                assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::Reapprove));
+                assert_eq!(
+                    access.standing(&key(2), KeyRoad::Local),
+                    Standing::Ended(Ended::Reapprove)
+                );
             }
             access.invite(id(5), CODE.into(), "old", bot(), 0).unwrap();
             let saved = access.stored();
-            assert_eq!(saved.schema_version, 4);
+            assert_eq!(saved.schema_version, 5);
             let again = Access::restored(decode(&encode(&saved).unwrap()).unwrap());
             assert_eq!(again.stored(), saved);
             assert!(
-                matches!(again.standing(&key(1)),Standing::Converted(k) if k.name=="old" && k.id==id(1))
+                matches!(again.standing(&key(1), KeyRoad::Local),Standing::Converted(k) if k.name=="old" && k.id==id(1))
             );
         }
     }
@@ -1587,18 +1675,24 @@ mod tests {
                 .all(|gone| gone.key_sha256.len() == 64 && gone.key_sha256 != standing)
         );
         let mut access = Access::restored(decode(&bytes).unwrap());
-        assert!(matches!(access.standing(&standing), Standing::Connected(_)));
-        assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::Reapprove));
-        assert_eq!(access.standing(&key(10)), Standing::Unknown);
+        assert!(matches!(
+            access.standing(&standing, KeyRoad::Local),
+            Standing::Connected(_)
+        ));
         assert_eq!(
-            access.standing(&key(15)),
+            access.standing(&key(2), KeyRoad::Local),
+            Standing::Ended(Ended::Reapprove)
+        );
+        assert_eq!(access.standing(&key(10), KeyRoad::Local), Standing::Unknown);
+        assert_eq!(
+            access.standing(&key(15), KeyRoad::Local),
             Standing::Ended(Ended::BotDeleted)
         );
         // Ends past the cap push the oldest out, and the file keeps the cap.
         for n in 0..MAX_ENDED as u8 {
-            access.end(key(150 + n), None, Ended::Revoked);
+            access.end(key(150 + n), KeyRoad::Local, None, Ended::Revoked);
         }
-        assert_eq!(access.standing(&key(2)), Standing::Unknown);
+        assert_eq!(access.standing(&key(2), KeyRoad::Local), Standing::Unknown);
         assert_eq!(access.stored().ended.len(), MAX_ENDED);
     }
 
@@ -1613,8 +1707,14 @@ mod tests {
         access.bot_deleted("b1");
         for _ in 0..3 {
             access = Access::restored(decode(&encode(&access.stored()).unwrap()).unwrap());
-            assert_eq!(access.standing(&key(1)), Standing::Ended(Ended::Revoked));
-            assert_eq!(access.standing(&key(2)), Standing::Ended(Ended::BotDeleted));
+            assert_eq!(
+                access.standing(&key(1), KeyRoad::Local),
+                Standing::Ended(Ended::Revoked)
+            );
+            assert_eq!(
+                access.standing(&key(2), KeyRoad::Local),
+                Standing::Ended(Ended::BotDeleted)
+            );
             assert_eq!(access.ended_of(&id(2)), Some(Ended::BotDeleted));
         }
     }
@@ -1627,17 +1727,127 @@ mod tests {
         connect(&mut access, 1);
         let written: serde_json::Value =
             serde_json::from_slice(&encode(&access.stored()).unwrap()).unwrap();
-        assert_eq!(written["schema_version"], 4);
+        assert_eq!(written["schema_version"], 5);
         assert_eq!(
             written["connections"][0]["mode"],
             serde_json::json!({"kind": "bot", "bot": "b1"})
         );
         let mut newer = written;
-        newer["schema_version"] = serde_json::json!(5);
+        newer["schema_version"] = serde_json::json!(6);
         assert_eq!(
             decode(&serde_json::to_vec(&newer).unwrap()).unwrap_err(),
-            "schema 5 is newer than this build reads"
+            "schema 6 is newer than this build reads"
         );
+    }
+
+    /// D3 of mission-159: on the road it did not join by, a key answers what
+    /// one that never joined does, whether it stands, ended or joins again.
+    #[test]
+    fn a_key_stands_only_on_the_road_it_joined_by() {
+        use KeyRoad::{Local, Relay};
+        for (own, other) in [(Local, Relay), (Relay, Local)] {
+            let mut access = Access::default();
+            access
+                .invite(id(1), CODE.into(), "hermes", bot(), 0)
+                .unwrap();
+            let joined = access.join(CODE, &key(1), own, None, 1).unwrap().standing;
+            assert!(matches!(&joined, Standing::Connected(c) if c.road == own));
+            access = Access::restored(decode(&encode(&access.stored()).unwrap()).unwrap());
+            assert_eq!(access.standing(&key(1), own), joined);
+            assert_eq!(access.standing(&key(1), other), Standing::Unknown);
+            // Its spent code run again by the other road is a stranger's.
+            assert_eq!(
+                access.join(CODE, &key(1), other, None, 2),
+                access.join(CODE, &key(9), other, None, 2)
+            );
+            assert_eq!(access.connections().len(), 1);
+
+            access.revoke(&id(1)).unwrap();
+            access = Access::restored(decode(&encode(&access.stored()).unwrap()).unwrap());
+            assert_eq!(
+                access.standing(&key(1), own),
+                Standing::Ended(Ended::Revoked)
+            );
+            assert_eq!(access.standing(&key(1), other), Standing::Unknown);
+        }
+    }
+
+    /// A live code joined with a key the other road knows makes the second
+    /// road its own connection, as it would for any key: the first keeps its
+    /// road, and each ends alone.
+    #[test]
+    fn a_live_code_by_the_other_road_never_moves_the_first_connection() {
+        let mut access = Access::default();
+        connect(&mut access, 1);
+        access
+            .invite(id(2), OTHER_CODE.into(), "second", bot(), 0)
+            .unwrap();
+        assert!(
+            access
+                .join(OTHER_CODE, &key(1), KeyRoad::Relay, None, 0)
+                .unwrap()
+                .created
+        );
+        let of = |access: &Access, road| match access.standing(&key(1), road) {
+            Standing::Connected(connection) => connection.id,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(of(&access, KeyRoad::Local), id(1));
+        assert_eq!(of(&access, KeyRoad::Relay), id(2));
+        access.revoke(&id(1)).unwrap();
+        access = Access::restored(decode(&encode(&access.stored()).unwrap()).unwrap());
+        assert_eq!(
+            access.standing(&key(1), KeyRoad::Local),
+            Standing::Ended(Ended::Revoked)
+        );
+        assert_eq!(of(&access, KeyRoad::Relay), id(2));
+    }
+
+    /// The bytes a schema 4 build wrote: each key it kept, standing, former
+    /// or ended, is this computer's own afterwards, and nothing else moves.
+    #[test]
+    fn a_schema_four_stores_keys_are_this_computers_own() {
+        use serde_json::json;
+        let before = json!({
+            "schema_version": 4,
+            "connections": [{"id": id(1), "name": "hermes", "mode": {"kind": "bot", "bot": "b1"},
+                "program": "/usr/bin/python3", "created_ms": 10, "last_used_ms": 11,
+                "key_sha256": key(1), "posts": 7}],
+            "converted": [{"id": id(2), "name": "old", "key_sha256": key(2)}],
+            "ended": [{"key_sha256": key(3), "id": id(3), "ended": "revoked"},
+                {"key_sha256": key(4), "ended": "bot_deleted"}],
+        });
+        let (stored, upgraded) = decode_store(before.to_string().as_bytes()).unwrap();
+        assert!(upgraded);
+        let mut after = before;
+        after["schema_version"] = json!(5);
+        after["connections"][0]["road"] = json!("local");
+        after["ended"][0]["road"] = json!("local");
+        after["ended"][1]["road"] = json!("local");
+        assert_eq!(serde_json::to_value(&stored).unwrap(), after);
+
+        let access = Access::restored(stored);
+        assert!(matches!(
+            access.standing(&key(1), KeyRoad::Local),
+            Standing::Connected(_)
+        ));
+        assert!(matches!(
+            access.standing(&key(2), KeyRoad::Local),
+            Standing::Converted(_)
+        ));
+        for n in 1..=4 {
+            assert_eq!(
+                access.standing(&key(n), KeyRoad::Relay),
+                Standing::Unknown,
+                "{n}"
+            );
+        }
+        // A row of this build that names no road is refused, not guessed.
+        after["connections"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("road");
+        assert!(decode(after.to_string().as_bytes()).is_err());
     }
 
     #[test]
@@ -1865,9 +2075,15 @@ mod tests {
             access.bot_relay_demand().invite_until_ms,
             Some(500 + INVITE_TTL_MS)
         );
-        assert!(access.join(&code_a, &key_sha, None, 600).is_err());
+        assert!(
+            access
+                .join(&code_a, &key_sha, KeyRoad::Local, None, 600)
+                .is_err()
+        );
 
-        let joined = access.join(&code_b, &key_sha, None, 600).unwrap();
+        let joined = access
+            .join(&code_b, &key_sha, KeyRoad::Relay, None, 600)
+            .unwrap();
         assert!(joined.created);
         let demand = access.bot_relay_demand();
         assert_eq!(demand.connections, vec!["00000000000000a1"]);
@@ -1878,6 +2094,16 @@ mod tests {
         access.revoke("00000000000000a1").unwrap();
         let demand = access.bot_relay_demand();
         assert!(!demand.is_live(700));
+        assert!(!demand.keeps_running(700));
         assert!(!demand.stands("00000000000000a1"));
+
+        // One that joined on this computer keeps Hide running, not the relay.
+        connect(&mut access, 1);
+        let demand = access.bot_relay_demand();
+        assert!(!demand.is_live(700));
+        assert!(demand.keeps_running(700));
+        assert!(!demand.stands(&id(1)));
+        access.revoke(&id(1)).unwrap();
+        assert!(!access.bot_relay_demand().keeps_running(700));
     }
 }

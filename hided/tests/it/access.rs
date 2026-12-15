@@ -598,7 +598,7 @@ fn put_join(tool: &Tool, code: &str, kept: &str) {
     .unwrap();
 }
 
-fn put_key(tool: &Tool, name: &str, key: &str, extension: &str) {
+pub(crate) fn put_key(tool: &Tool, name: &str, key: &str, extension: &str) {
     let path = tool.key_file(name, extension);
     hide_platform::fs::private::create_dir_all(path.parent().unwrap()).unwrap();
     hide_platform::fs::atomic::write_file(

@@ -1075,7 +1075,10 @@ pub(crate) fn attest_access(
     core: &CoreHandle,
 ) -> Result<Attestation, String> {
     let connection = match key_sha256 {
-        Some(key_sha256) => core.access(hide_core::access::Call::Prove { key_sha256 })?["id"]
+        Some(key_sha256) => core.access(hide_core::access::Call::Prove {
+            key_sha256,
+            road: hide_core::access::KeyRoad::Local,
+        })?["id"]
             .as_str()
             .filter(|id| !id.is_empty())
             .ok_or("access_unavailable")?

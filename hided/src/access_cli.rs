@@ -13,7 +13,9 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use hide_agent_hooks::hook_request::install::AccessAsk;
-use hide_core::access::{BOT_TALK_ONLY, reservable_name, valid_invite_code, valid_key, valid_name};
+use hide_core::access::{
+    BOT_TALK_ONLY, KeyRoad, reservable_name, valid_invite_code, valid_key, valid_name,
+};
 use hide_relay_protocol::bot::{
     BotCall, BotClientMessage, BotInvite, MAX_BODY_BYTES, MAX_LIST_LIMIT, decode_noise_key,
     valid_room,
@@ -603,26 +605,20 @@ fn parse_join_input(raw: &str) -> Result<ParsedJoin, Refusal> {
 
 /// The road a bot invite's code goes by, decided once from its relay room:
 /// this computer's own Hide when that Hide says the room is its own (a
-/// program on the same Mac), else Hide's relay to the Mac that made it.
-enum JoinRoad {
-    Local,
-    Relay,
-}
-
-/// Asks this computer's Hide whether `room` is its relay room. No Hide here,
-/// one of an earlier build or one of another room sends the code over the
+/// program on the same Mac), else Hide's relay to the Mac that made it. No
+/// Hide here, one of an earlier build or one of another room means the
 /// relay; only a pane's own refusal ends the command, since an agent in a
 /// pane is never a tool (D-08).
-fn join_road(env: &Env, room: &str) -> Result<JoinRoad, Refusal> {
+fn join_road(env: &Env, room: &str) -> Result<KeyRoad, Refusal> {
     match ask(
         env,
         AccessAsk::RelayRoom {
             room: room.to_owned(),
         },
     ) {
-        Ok(answer) if answer["ours"] == true => Ok(JoinRoad::Local),
+        Ok(answer) if answer["ours"] == true => Ok(KeyRoad::Local),
         Err(refusal) if refusal.code == "access_from_pane" => Err(refusal),
-        _ => Ok(JoinRoad::Relay),
+        _ => Ok(KeyRoad::Relay),
     }
 }
 
@@ -647,8 +643,8 @@ fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
         let old_parsed =
             parse_join_input(&old.invite).map_err(|_| Refusal::new("access_key_unreadable"))?;
         let over_relay = match join_road(env, &old_parsed.relay.room)? {
-            JoinRoad::Relay => Some(old_parsed.target),
-            JoinRoad::Local => None,
+            KeyRoad::Relay => Some(old_parsed.target),
+            KeyRoad::Local => None,
         };
         if let Some(target) = over_relay {
             // A Mac that refuses this key never took its code, so the old
@@ -682,7 +678,7 @@ fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
     let road = join_road(env, &parsed.relay.room)?;
     let key = pending_join(&folder, &code, &parsed.raw)?;
     let (value, saved_relay) = match road {
-        JoinRoad::Relay => {
+        KeyRoad::Relay => {
             let ParsedJoin { relay, target, .. } = parsed;
             let request = BotClientMessage::Join {
                 code,
@@ -701,7 +697,7 @@ fn join(env: &Env, raw_code: &str) -> Result<Value, Refusal> {
                 }
             }
         }
-        JoinRoad::Local => match ask(
+        KeyRoad::Local => match ask(
             env,
             AccessAsk::Join {
                 code,

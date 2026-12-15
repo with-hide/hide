@@ -522,7 +522,13 @@ fn a_connections_work_is_the_operators_and_names_the_connection() {
         )
         .unwrap();
     access
-        .join("EREREREREREREREREREREQ", &"8".repeat(64), None, 1)
+        .join(
+            "EREREREREREREREREREREQ",
+            &"8".repeat(64),
+            crate::access::KeyRoad::Local,
+            None,
+            1,
+        )
         .unwrap();
     let temp = tempfile::tempdir().unwrap();
     let (store, _) = crate::runtime::access::restore(temp.path().join("access.json"));

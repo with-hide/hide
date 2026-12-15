@@ -230,8 +230,13 @@ impl Runtime {
             Call::Join {
                 code,
                 key_sha256,
+                road,
                 program,
-            } => match self.access.state.join(&code, &key_sha256, program, now) {
+            } => match self
+                .access
+                .state
+                .join(&code, &key_sha256, road, program, now)
+            {
                 Ok(joined) => {
                     if let Standing::Connected(connection) = &joined.standing {
                         let kind = if joined.created {
@@ -293,8 +298,12 @@ impl Runtime {
                 .invite_code(&id, now)
                 .map(invite_answer)
                 .map_err(str::to_owned),
-            Call::JoinStatus { code, key_sha256 } => {
-                let standing = self.access.state.standing(&key_sha256);
+            Call::JoinStatus {
+                code,
+                key_sha256,
+                road,
+            } => {
+                let standing = self.access.state.standing(&key_sha256, road);
                 if standing == Standing::Unknown
                     && self.access.state.live_invite(&code, now).is_some()
                 {
@@ -302,10 +311,11 @@ impl Runtime {
                 }
                 standing_answer(&standing)
             }
-            Call::Status { key_sha256 } => {
-                standing_answer(&self.access.state.standing(&key_sha256))
+            Call::Status { key_sha256, road } => {
+                standing_answer(&self.access.state.standing(&key_sha256, road))
             }
-            Call::Prove { key_sha256 } => match self.access.state.standing(&key_sha256) {
+            Call::Prove { key_sha256, road } => match self.access.state.standing(&key_sha256, road)
+            {
                 Standing::Converted(key) => Ok(
                     json!({"id":format!("{}{}",crate::access::LOCAL,key.id),"name":key.name,"state":"operator"}),
                 ),
@@ -342,7 +352,8 @@ impl Runtime {
                 }
                 Ok(json!({"id": connection.id, "name": connection.name, "mode": connection.mode}))
             }
-            Call::Leave { key_sha256 } => match self.access.state.standing(&key_sha256) {
+            Call::Leave { key_sha256, road } => match self.access.state.standing(&key_sha256, road)
+            {
                 Standing::Connected(connection) => {
                     self.access
                         .state
@@ -647,13 +658,13 @@ mod tests {
     fn restore_rewrites_previous_files_without_waiting_for_a_new_connection() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("access.json");
-        for version in [1, 2, 3] {
+        for version in [1, 2, 3, 4] {
             let before = json!({"schema_version": version, "pending": [{}]});
             std::fs::write(&path, before.to_string()).unwrap();
             let (file, _) = super::restore(path.clone());
             drop(file); // The writer has flushed this upgrade.
             let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            assert_eq!(saved["schema_version"], 4);
+            assert_eq!(saved["schema_version"], 5);
             assert!(saved.get("pending").is_none());
         }
     }

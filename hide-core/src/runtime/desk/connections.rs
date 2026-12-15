@@ -304,7 +304,7 @@ mod tests {
     use super::super::tests::{claude_options, permission_with, send};
     use super::super::thread_call::tests::{call, started};
     use crate::access::{
-        APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, Call, IN_FLIGHT, Mode, key_hash,
+        APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, Call, IN_FLIGHT, KeyRoad, Mode, key_hash,
     };
     use crate::model::{DESK_CONNECTION_IN_FLIGHT, DeskItem, DeskThreadOpener, DeskWaitEnd};
     use crate::runtime::Runtime;
@@ -326,6 +326,7 @@ mod tests {
             .access_call(Call::Join {
                 code,
                 key_sha256: key_hash(&format!("key-of-{id}")),
+                road: KeyRoad::Local,
                 program: None,
             })
             .0
@@ -655,7 +656,13 @@ mod tests {
         std::fs::write(&path, json!({"schema_version":3,"connections":[{"id":id,"name":"Hermes","key_sha256":key_sha256,"mode":{"kind":"full"}}]}).to_string()).unwrap();
         let (store, stored) = crate::runtime::access::restore(path);
         runtime.install_access_store(store, stored);
-        let proven = runtime.access_call(Call::Prove { key_sha256 }).0.unwrap();
+        let proven = runtime
+            .access_call(Call::Prove {
+                key_sha256,
+                road: KeyRoad::Local,
+            })
+            .0
+            .unwrap();
         let local = access_caller_id(proven["id"].as_str().unwrap(), None);
         assert_eq!(
             talk(&mut runtime, &local, post).unwrap()["thread"],
