@@ -17,6 +17,7 @@ type FakeWorld = {
   change?: (snapshot: AdSnapshot) => void;
   /** The refs every value write and every scroll went to. */
   writes: string[];
+  clears: string[];
   scrolls: string[];
   /** Where each background wheel went. */
   wheelPoints: { x: number; y: number }[];
@@ -176,6 +177,7 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     actCost: 0,
     childBudgets: [],
     writes: [],
+    clears: [],
     scrolls: [],
     wheelPoints: [],
     failFocus: false,
@@ -314,8 +316,9 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       if (world.setValueMode === "ok") world.fieldValue = world.oneLineField ? value.replace(/[\r\n]/g, "") : value;
       return {};
     },
-    actClear: async (_ref, _home, ms) => {
+    actClear: async (ref, _home, ms) => {
       await acting(ms ?? 0);
+      world.clears.push(ref);
       if (world.clearRemovesField) {
         world.composerGone = true;
         return {};
@@ -1047,7 +1050,7 @@ describe("ActHost", () => {
         }
         // What it does show is so: the same press that worked, and a write its box holds.
         expect((await acting({}, 2, half, press)).answer).toBe("ok");
-        expect((await acting({}, 1, cut, fill)).answer).toBe("ok");
+        expect((await acting({}, 2, cut, fill)).answer).toBe("ok");
       });
     }
 
@@ -1387,8 +1390,8 @@ describe("ActHost after a write and around drafts", () => {
       },
     });
     await readNow(linked);
-    expect(await linked.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "y" } })).toMatchObject({ status: "needs_physical", physical: { kind: "type" } });
-    expect([linked.world.fieldValue, linked.world.writes]).toEqual(["x", []]);
+    expect(await linked.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "y" } })).toMatchObject({ status: "refused", code: "read_failed" });
+    expect([linked.world.fieldValue, linked.world.writes, linked.world.typeRefs]).toEqual(["x", [], []]);
   });
 
   it("stops before a write when the box's description changed, and never hands a point for it", async () => {
@@ -1516,8 +1519,8 @@ describe("ActHost after a write and around drafts", () => {
           Object.assign(box, { children: [{ role: "statictext", value: box.value!.slice(0, 1) }], value: "\n", ...cut });
         },
       });
-      expect(await typeInto(harness)).toMatchObject({ status: "needs_physical", physical: { kind: "type" } });
-      expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], "ab"]);
+      expect(await typeInto(harness)).toMatchObject({ status: "refused", code: "read_failed" });
+      expect([harness.world.writes, harness.world.typeRefs, harness.world.fieldValue]).toEqual([[], [], "ab"]);
     }
     // Nor one in a read that stopped short, its own words given or not, at the first write over it or at the next.
     for (const from of ["typeRefs", "writes"] as const) {
@@ -1531,7 +1534,7 @@ describe("ActHost after a write and around drafts", () => {
         },
         "win32",
       );
-      expect(await typeInto(harness)).toMatchObject({ status: "needs_physical" });
+      expect(await typeInto(harness)).toMatchObject({ status: "refused", code: "unconfirmed" });
       expect([harness.world.writes.length, harness.world.msaaBounds.length, harness.world.fieldValue]).toEqual([from === "writes" ? 1 : 0, 0, "ab"]);
     }
     // Nor one cut deeper, under a run the read did give.
@@ -1558,7 +1561,7 @@ describe("ActHost after a write and around drafts", () => {
       },
       "win32",
     );
-    expect(await typeInto(linked)).toMatchObject({ status: "needs_physical" });
+    expect(await typeInto(linked)).toMatchObject({ status: "refused", code: "unconfirmed" });
     expect(linked.world.msaaBounds).toEqual([]);
     // A fill's fallback too.
     const filled = makeHarness(
@@ -1584,19 +1587,73 @@ describe("ActHost after a write and around drafts", () => {
     expect(empty.world.fieldValue).toBe("z");
   });
 
-  it("takes a password box the reader withholds for an unread one, never an empty one", async () => {
-    const harness = makeHarness({
-      browser: true,
-      typeMode: "unsupported",
-      change: (snapshot) => {
-        composer(snapshot).states = ["secure"];
-      },
+  describe("with a password box or one whose words are not read whole", () => {
+    /** The composer as a password box or an unread one, from the `from`th read on. */
+    const guarded: Record<string, [shape: (box: AdNode) => void, code: string]> = {
+      "an empty password box": [(box) => Object.assign(box, { value: "", states: ["focused", "secure"] }), "protected_field"],
+      "a password box whose value is withheld": [(box) => void (delete box.value, (box.states = ["focused", "secure"])), "protected_field"],
+      "a password box that shows a mask": [(box) => Object.assign(box, { value: "••••", states: ["focused", "secure"] }), "protected_field"],
+      "a box with a part cut": [(box) => Object.assign(box, { children: [{ role: "statictext", value: "a" }], subtree_truncated: true }), "read_failed"],
+      "a box that says nothing of what it holds": [(box) => void delete box.value, "read_failed"],
+      "a box that holds a link": [(box) => Object.assign(box, { value: "\n", children: [{ role: "link", name: "a" }] }), "read_failed"],
+    };
+    /** Every way Hide writes, points a real step at a box or takes a key there. */
+    const tries = ({ world, events }: Harness) => [world.typeRefs, world.writes, world.clears, world.msaaBounds, world.focusCalls, world.pressCalls, events.filter((event) => event.fields.status === "needs_physical")];
+    const none = [[], [], [], [], [], [], []];
+
+    for (const [what, [shape, code]] of Object.entries(guarded)) {
+      for (const platform of ["darwin", "win32"] as const) {
+        it(`tries no write and asks for none into ${what} (${platform})`, async () => {
+          const actions: [(ref: string) => object, from: number][] = [
+            [(ref) => ({ kind: "fill", ref, text: "x" }), 1],
+            [(ref) => ({ kind: "fill", ref, text: "" }), 1],
+            [(ref) => ({ kind: "type", ref, text: "x" }), 1],
+            // Turned into one between the agent's read and the write.
+            [(ref) => ({ kind: "fill", ref, text: "x" }), 2],
+            [(ref) => ({ kind: "type", ref, text: "x" }), 2],
+            [() => ({ kind: "type", text: "x" }), 2],
+          ];
+          for (const [action, from] of actions) {
+            // Every step fails, so each way left would be tried.
+            const harness: Harness = makeHarness({ typeMode: "unsupported", setValueMode: "unsupported", msaaMode: "no_match", change: (snapshot) => void (harness.world.snapshotSeq >= from && shape(composer(snapshot))) }, platform);
+            await readNow(harness);
+            expect(await harness.act({ ...conversation, action: action("@s1:e2") })).toMatchObject({ status: "refused", code });
+            expect(tries(harness)).toEqual(none);
+          }
+        });
+      }
+    }
+
+    it("writes into no other box while the keyboard is in a password box, and sends no key there", async () => {
+      const login = (focused: boolean) => (snapshot: AdSnapshot) =>
+        void snapshot.tree.children!.push({ ref_id: `@${snapshot.snapshot_id}:pw`, role: "textfield", name: "암호", states: focused ? ["focused", "secure"] : ["secure"], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: 560, width: 600, height: 30 } });
+      for (const action of [{ kind: "type", text: "x" }, { kind: "press", key: "a" }, { kind: "press", key: "space" }]) {
+        const harness = makeHarness({ focus: "none", change: login(true) });
+        expect(await harness.act({ ...conversation, action })).toMatchObject({ status: "refused", code: "protected_field" });
+        expect(tries(harness)).toEqual(none);
+      }
+      // With the keyboard elsewhere the one box that takes a message is still written, the password box never.
+      const beside = makeHarness({ focus: "none", change: login(false) });
+      expect(await beside.act({ ...conversation, action: { kind: "type", text: "x" } })).toMatchObject({ status: "ok" });
+      expect(beside.world.typeRefs).toEqual(["@s1:e2"]);
     });
-    expect(await harness.act({ ...conversation, action: { kind: "press", key: "space" } })).toMatchObject({ status: "refused" });
-    await readNow(harness);
-    expect(await harness.act({ ...conversation, action: { kind: "click", ref: "@s2:e3" } })).toMatchObject({ status: "refused", code: "draft_pending" });
-    expect(await harness.act({ ...conversation, action: { kind: "type", ref: `@s${harness.world.snapshotSeq}:e2`, text: "z" } })).toMatchObject({ status: "needs_physical" });
-    expect([harness.world.clickCalls, harness.world.writes]).toEqual([[], []]);
+
+    it("goes no further once the box turns into a password box after a step that did not take", async () => {
+      const harness: Harness = makeHarness({ setValueMode: "unsupported", change: (snapshot) => void (harness.world.writes.length > 0 && (composer(snapshot).states = ["secure"])) }, "win32");
+      await readNow(harness);
+      expect(await harness.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "protected_field" });
+      expect([harness.world.writes.length, harness.world.msaaBounds]).toEqual([1, []]);
+    });
+
+    it("writes once into an empty box and keeps what it was given as it was", async () => {
+      const text = "첫 줄\n\t둘째  줄 ";
+      for (const world of [{}, { browser: true }]) {
+        const harness = makeHarness(world);
+        await readNow(harness);
+        expect(await harness.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text } })).toMatchObject({ status: "ok", via: "set_value" });
+        expect([harness.world.fieldValue, harness.world.writes]).toEqual([text, ["@s2:e2"]]);
+      }
+    });
   });
 
   it("never writes into or points at a button that also takes a value, named or found by itself", async () => {
@@ -1792,8 +1849,8 @@ describe("ActHost after a write and around drafts", () => {
           if (harness.world.typeRefs.length === 0) short(snapshot);
         },
       });
-      expect(await typeInto(harness)).toMatchObject({ status: "needs_physical" });
-      expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], "ab"]);
+      expect(await typeInto(harness)).toMatchObject({ status: "refused", code: "read_failed" });
+      expect([harness.world.writes, harness.world.typeRefs, harness.world.fieldValue]).toEqual([[], [], "ab"]);
     }
   });
 

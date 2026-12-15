@@ -216,7 +216,7 @@ const hasWords = (text: string): boolean => withoutMarks(text).trim() !== "";
 const isFilled = (text: string): boolean => withoutMarks(text).replace(/[\r\n]/g, "") !== "";
 
 /** A password box: the reader says it is one and withholds its value, or gives a mask for it. */
-const isSecure = (node: AdNode): boolean => (node.states ?? []).includes("secure");
+export const isSecure = (node: AdNode): boolean => (node.states ?? []).includes("secure");
 
 /** Whether everything inside `node` is a text run's own, each said once: what a box's runs joined rebuild exactly. */
 function runsOnly(node: AdNode): boolean {
@@ -267,12 +267,13 @@ export const isWhole = (read: { complete: boolean; tree: AdNode }): boolean => r
  * the words cannot be rebuilt as the box holds them (a link's name, a run
  * said twice, a part the read left out, a value and insides that disagree,
  * spaces included): nothing is written over the whole box then. A page hands each box's words as its value or what is inside,
- * so a page's box (`inPage`) with neither is an empty one (review S2 of
- * round 3).
+ * so a page's box (`inPage`) with neither is an empty one, as is an app's
+ * own search box that holds only its button (`isEmptySearch`).
  */
 export function readBox(node: AdNode | undefined, inPage = false): BoxRead {
   if (!node) return { text: "", read: false, exact: false };
   const { value } = node;
+  if (!inPage && isEmptySearch(node)) return { text: "", read: true, exact: true };
   const inside = innerText(node);
   // Where the words are: the value when it has any, else what is inside, spaces that stand alone included, else nothing.
   const fromValue = value !== undefined && hasWords(value);
@@ -613,14 +614,14 @@ export const PRESSED_ROLES: ReadonlySet<string> = new Set(["button", "menubutton
 
 /**
  * Whether Hide may write into `node` now: narrower than `isEditable`, which
- * takes anything that could hold a draft. A text box, or a combobox that
+ * takes anything that could hold a draft. Never a password box. A text box, or a combobox that
  * takes typed text and not only a choice (`TypeText`), is one whatever it is
  * called ("Reply"); any other node that takes a value
  * is one only when nothing says it is pressed (a role, a `Click`) or sends
  * (its name or description), since typing a space there would press it.
  */
 export function isWritable(node: AdNode): boolean {
-  if (!isEditable(node)) return false;
+  if (!isEditable(node) || isSecure(node)) return false;
   if (EDITABLE_ROLES.has(node.role)) return true;
   if (node.role === "combobox") return (node.available_actions ?? []).includes("TypeText");
   return !PRESSED_ROLES.has(node.role) && !(node.available_actions ?? []).includes("Click") && !isSendControl(node.name, node.description);
@@ -838,7 +839,7 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
   const walk = (node: AdNode, place: Place, at: Standing) => {
     if (held === "text") return;
     if (isCut(node)) held = "unknown";
-    if (isEditable(node) && node !== frame?.address && !isRowName(node, at) && !(place !== "page" && isEmptySearch(node))) {
+    if (isEditable(node) && node !== frame?.address && !isRowName(node, at)) {
       const box = readBox(node, place === "page");
       const wordless = node.value === undefined && !node.children?.length && !isSecure(node);
       const sizeless = node.bounds !== undefined && node.bounds.width <= 0 && node.bounds.height <= 0;
@@ -863,6 +864,9 @@ export const mayHideBox = (read: { complete: boolean; tree: AdNode }): boolean =
 
 /** Whether `node` has the keyboard focus in the read it is from. */
 export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes("focused");
+
+/** Whether the keyboard is in a password box: nothing is written then, and no other box is taken in its place. */
+export const focusInSecure = (tree: AdNode): boolean => nodesWhere(tree, (node) => isSecure(node) && nodesWhere(node, isFocused).length > 0).length > 0;
 
 /**
  * The box a message is written in, looked for in the whole read tree (a

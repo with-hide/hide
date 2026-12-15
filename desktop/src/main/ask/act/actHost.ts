@@ -54,12 +54,14 @@ import {
   boxesHold,
   findComposer,
   findSameNode,
+  focusInSecure,
   inPage,
   isWhole,
   mayHideBox,
   insideFrame,
   isEditable,
   isFocused,
+  isSecure,
   isWritable,
   listAround,
   findMatchingNode,
@@ -252,6 +254,13 @@ const outOfFrame = (): ActResult =>
 
 const notABox = (): ActResult =>
   refused("element_not_found", "The element is not a box that takes text: Hide writes only into a box", "Run `hide app read` and pass the ref of an input field");
+
+/** A password box is the operator's alone: no write, no key and no question about one goes there. */
+const protectedField = (): ActResult =>
+  refused("protected_field", "The box is a password box, and Hide never writes into one", "Ask the operator to type it there themselves; never ask them to tell you what it holds");
+
+const unreadBox = (): ActResult =>
+  refused("read_failed", "What the box holds could not be read whole, such as a link in it or a part left out, so Hide writes nothing over it", "Run `hide app read` once more; if the box still reads in part, ask the operator to write there themselves");
 
 const twoAlike = (): ActResult =>
   refused("element_not_found", "Another of the same name shows in the window too, so a screen step cannot be told which one is meant", "Ask the operator to do this step themselves");
@@ -658,24 +667,38 @@ export class ActHost {
    * read the ref came from and in the window read now (`boxNow`). Anything
    * else is refused before anything is written.
    */
-  private async freshBox(found: { session: ReadSession; node: AdNode; window: PickWindow }, request: ActRequest): Promise<{ session: ReadSession; node: AdNode } | { refusal: ActResult }> {
+  private async freshBox(found: { session: ReadSession; node: AdNode; window: PickWindow }, request: ActRequest): Promise<{ session: ReadSession; node: AdNode; held: BoxRead } | { refusal: ActResult }> {
     const named = this.boxNow(found.session, found.node);
     if ("refusal" in named) return named;
     if (named.node !== found.node) return { refusal: notOneBox() };
     const session = await this.readWindow(found.window, request.conversationId);
     const now = this.boxNow(session, found.node);
-    return "refusal" in now ? now : { session, node: now.node };
+    return "refusal" in now ? now : { session, node: now.node, held: now.held };
+  }
+
+  /** The box written into, in the latest read: `node` found again for sure, inside the window's frame, no password box, and one that takes text now. */
+  private boxAt(after: ReadSession, node: AdNode): { node: AdNode } | { refusal: ActResult } {
+    const same = findSameNode(after.snapshot.tree, node, after.window.bounds);
+    if (!same?.ref_id) return { refusal: this.missed(after, node, notOneBox()) };
+    if (isSecure(same)) return { refusal: protectedField() };
+    return isWritable(same) ? { node: same } : { refusal: notABox() };
   }
 
   /**
    * The one rule of what may be written into, asked of the latest read
-   * before every write and every point handed for one: `node` found again
-   * for sure, inside the window's frame, and a box that takes text now.
+   * before every write, the first included, and every point handed for one:
+   * the box (`boxAt`), and every word it holds read exactly (`wordsOf`).
+   * Once a step ran, a box that no longer reads so may hold what it wrote.
    */
-  private boxNow(after: ReadSession, node: AdNode): { node: AdNode } | { refusal: ActResult } {
-    const same = findSameNode(after.snapshot.tree, node, after.window.bounds);
-    if (!same?.ref_id) return { refusal: this.missed(after, node, notOneBox()) };
-    return isWritable(same) ? { node: same } : { refusal: notABox() };
+  private boxNow(after: ReadSession, node: AdNode): { node: AdNode; held: BoxRead } | { refusal: ActResult } {
+    const box = this.boxAt(after, node);
+    if ("refusal" in box) return box;
+    const held = this.wordsOf(after, box.node);
+    return held.exact ? { node: box.node, held } : { refusal: this.acted ? this.unreadAfter() : unreadBox() };
+  }
+
+  private unreadAfter(): ActResult {
+    return refused("unconfirmed", "A write was tried, and what the box holds now could not be read whole", "Run `hide app read` and check the box before writing more");
   }
 
   /**
@@ -860,7 +883,8 @@ export class ActHost {
    */
   private async settle(tried: Attempted, node: AdNode, window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null): Promise<Attempted> {
     if (tried.observed || !this.timeFor()) return tried;
-    const fresh = this.boxNow(tried.after, node);
+    // A focus writes nothing, and a value its page shows late is what it waits for, so the words need not be read whole here.
+    const fresh = this.boxAt(tried.after, node);
     if ("refusal" in fresh || !inPage(tried.after.snapshot.tree, fresh.node)) return tried;
     const homeDir = tried.after.homeDir;
     const focused = await this.attempt((ms) => this.deps.reader!.actFocus(fresh.node.ref_id!, homeDir, ms), window, conversationId, judge, waitsIfRan);
@@ -1150,12 +1174,14 @@ export class ActHost {
   private async runType(text: string, ref: string | undefined, request: ActRequest): Promise<ActResult> {
     let session: ReadSession;
     let node: AdNode;
+    // A write over the whole field is built on the field's own words as first read, never on their form for comparing; an editor's empty mark is no words.
+    let held: BoxRead;
     if (ref) {
       const named = await this.requireLatestRef(ref, request);
       if ("refusal" in named) return named.refusal;
       const found = await this.freshBox(named, request);
       if ("refusal" in found) return found.refusal;
-      ({ session, node } = found);
+      ({ session, node, held } = found);
     } else {
       const base = await this.baseline(request);
       if ("refusal" in base) return base.refusal;
@@ -1163,13 +1189,14 @@ export class ActHost {
       if (mayHideBox(session.snapshot)) {
         return refused("read_failed", "The window was read only in part, so which box a message goes in is not known", "Run `hide app read` and pass `--ref <@ref>`");
       }
+      if (focusInSecure(session.snapshot.tree)) return protectedField();
       const composer = findComposer(session.snapshot.tree, session.window.bounds);
       if (!composer?.ref_id) {
         return refused("element_not_found", "No focused or writable input field found in the window", "Run `hide app read` and pass `--ref <@ref>`");
       }
       const box = this.boxNow(session, composer);
       if ("refusal" in box) return box.refusal;
-      node = box.node;
+      ({ node, held } = box);
     }
     const targetRef = node.ref_id!;
     const { window } = session;
@@ -1193,8 +1220,6 @@ export class ActHost {
     if (first.observed) return this.ok("type_text", true, first.observed, attempts, first.after);
     let after = first.after;
 
-    // A write over the whole field is built on the field's own words as first read, never on their form for comparing; an editor's empty mark is no words.
-    const held = this.wordsOf(session, node);
     const combined = `${beforeText === "" ? "" : held.text}${text}`;
     const judge = (next: ReadSession): string | null => {
       const matched = findSameNode(next.snapshot.tree, node);
@@ -1243,12 +1268,12 @@ export class ActHost {
   private untouched(after: ReadSession, node: AdNode, held: BoxRead, attempts: ActStepAttempt[], text: string): { node: AdNode } | { stop: ActResult } {
     const box = this.boxNow(after, node);
     if ("refusal" in box) return { stop: box.refusal };
-    const now = this.wordsOf(after, box.node);
+    const now = box.held;
     const blank = normalizeFieldValue(now.text) === "" && normalizeFieldValue(held.text) === "";
     if (now.text !== held.text && !blank) {
       return { stop: refused("unconfirmed", "The field changed while typing and does not hold the text", "Run `hide app read` and check the field before writing more") };
     }
-    return held.exact && now.exact && sameBox(box.node, node) ? { node: box.node } : { stop: this.physicalType(attempts, after, node, text) };
+    return sameBox(box.node, node) ? { node: box.node } : { stop: this.physicalType(attempts, after, node, text) };
   }
 
   /** What a box holds in one read; a read that stopped short may have left words of it out, whatever the box itself says, so none of its words are exact. */
@@ -1282,6 +1307,8 @@ export class ActHost {
     if (named && (!node || findSameNode(session.snapshot.tree, named.node) !== node)) {
       return refused("not_focused", "The key would go to the element that has the focus, not to the one named", "Click the element first, or press the key with no ref");
     }
+    // A key in a password box is a character of it, or takes one out.
+    if (focusInSecure(session.snapshot.tree)) return protectedField();
     if (node && isActivatingKey(key) && this.sends(session, node)) {
       return sendByUser("That key presses the control that sends, which has the focus");
     }
