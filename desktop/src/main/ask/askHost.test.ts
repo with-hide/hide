@@ -4,7 +4,7 @@ import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
 const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], cursor: { x: 0, y: 0 } }));
-type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; focused: boolean; webContents: unknown };
+type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; focused: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
     options: Record<string, unknown>;
@@ -23,7 +23,8 @@ vi.mock("electron", () => {
     }
     loadFile = () => Promise.resolve();
     loadURL = () => Promise.resolve();
-    on() {}
+    heard: Record<string, () => void> = {};
+    on(name: string, run: () => void) { this.heard[name] = run; }
     once() {}
     setBounds(bounds: AdRect) { this.bounds = bounds; }
     getBounds() { return this.bounds; }
@@ -77,7 +78,7 @@ function deferred<T>() {
 }
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 /** Past the face's wait after the capture on macOS. */
-const shown = () => new Promise((resolve) => setTimeout(resolve, 40));
+const shown = () => new Promise((resolve) => setTimeout(resolve, 60));
 const win = (id: string, app: string, bounds: AdRect, focused = false): AdWindow & { bounds: AdRect } => ({ id, title: app, app_name: app, pid: 100, is_focused: focused, bounds });
 const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", complete: true, tree: { role: "window", bounds: { x: 0, y: 0, width: 1728, height: 1117 }, children: [{ role: "statictext", value: text, bounds: { x: 120, y: 120, width: 100, height: 20 } }] } });
 
@@ -216,6 +217,19 @@ describe("a press", () => {
       closePick();
       world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: made.webContents }, "cleared", 0, 0);
       expect([made.visible, made.opacity, made.ignoring]).toEqual([true, 0, [true]]);
+      host.cool();
+    });
+  });
+
+  it("keeps macOS's overlay on its display when the system grows it by a title bar, so an outline stands on what it names", async () => {
+    await onPlatform("darwin", async () => {
+      const { host } = setup();
+      host.warm();
+      await flush();
+      const overlay = world.windows.find((window) => window.options.focusable === false)!;
+      overlay.bounds = { x: 0, y: -28, width: 1728, height: 1145 };
+      overlay.heard.resize!();
+      expect(overlay.bounds).toEqual({ x: 0, y: 0, width: 1728, height: 1117 });
       host.cool();
     });
   });

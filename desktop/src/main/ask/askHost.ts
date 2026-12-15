@@ -161,10 +161,11 @@ function loggedCode(code: string): string {
 /** Windows a pick offers and reads at most, front to back: more would keep more trees and pictures than a pick needs; the rest are counted in the log. */
 const MAX_WINDOWS = 16;
 /**
- * macOS: the face shows this long after the screen's capture began. With the overlay's own exclusion from captures off,
- * a face shown at once was in 6 of 6 pictures, and one shown 20 ms later in none of 6 (measured on macOS 15.1).
+ * macOS: the face shows this long after the screen's capture began, since the newest systems picture the overlay too.
+ * With the overlay's own exclusion from captures off (macOS 15.1, a busy machine), a face shown at once was in 6 of 6
+ * pictures, one 20 ms later in 2 of 12, and one 40 ms later in none of 12.
  */
-const FACE_AFTER_CAPTURE_MS = 20;
+const FACE_AFTER_CAPTURE_MS = 40;
 /** A page that has not said it drew nothing by then is put away all the same; it is drawn again before it shows. */
 const PARK_DEADLINE_MS = 400;
 /** A quit waits this long at most for the pick's children to exit and their state to go. */
@@ -882,7 +883,15 @@ export class AskHost {
       window.setAlwaysOnTop(true, "pop-up-menu");
       // The pictures are still being taken while it shows; nothing of it may be in them.
       window.setContentProtection(true);
-      if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      if (process.platform === "darwin") {
+        window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+        // Once, some time after it first shows, macOS grows the frameless window upward by a title bar (28 DIP, measured
+        // on 15.1): every outline would stand that much above what it names, and a click pick what is under the one seen.
+        window.on("resize", () => {
+          const { x, y, width, height } = window.getBounds();
+          if (x !== display.x || y !== display.y || width !== display.width || height !== display.height) window.setBounds(display);
+        });
+      }
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("will-navigate", (event) => event.preventDefault());
     } catch (error) {
