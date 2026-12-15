@@ -95,6 +95,9 @@ impl Runtime {
             let Some(temporary) = &registration.temporary else {
                 continue;
             };
+            if temporary.guest && !self.guests_resumed {
+                continue;
+            }
             let Some(workspace) = self
                 .catalog_workspaces()
                 .find(|workspace| workspace.id == registration.id)

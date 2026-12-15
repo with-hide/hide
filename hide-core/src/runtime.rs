@@ -1825,6 +1825,8 @@ pub struct Runtime {
     birth_clock: session::BirthClock,
     next_async_operation_id: u64,
     workspace_creations_in_flight: HashSet<String>,
+    /// The daemon has listed all guest panes saved before this start.
+    guests_resumed: bool,
     /// `hide <path>` requests by id, each waiting on or settled by the
     /// registration it started (`project_open`).
     project_opens: project_open::ProjectOpens,
@@ -2802,6 +2804,7 @@ impl Runtime {
             birth_clock: Arc::new(Instant::now),
             next_async_operation_id: 0,
             workspace_creations_in_flight: HashSet::new(),
+            guests_resumed: false,
             project_opens: project_open::ProjectOpens::default(),
             row_registrations: HashMap::new(),
             row_registration_generation: 0,

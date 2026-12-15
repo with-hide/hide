@@ -1868,6 +1868,15 @@ fn a_paired_folder_is_kept_only_by_the_host_and_only_after_a_start() {
     assert_eq!(child["id"], start().unwrap()["id"]);
     assert_eq!(spawner.count("start_agent"), 1);
     assert_temporary(&host, crate::node::TEST_NODE, PATH);
+    assert!(
+        host.lock()
+            .unwrap()
+            .snapshot
+            .ui_state
+            .workspace_registrations
+            .iter()
+            .any(|row| row.path == PATH && row.temporary.as_ref().is_some_and(|t| t.guest))
+    );
     assert!(!registered(&spawner.runtime));
     assert_eq!(spawner.device.lock().unwrap().launched.len(), 1);
 }

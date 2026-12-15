@@ -514,11 +514,14 @@ impl Guests {
     /// only when it differs. Called from a tap's own thread or a blocking
     /// one, never under a lock of this module.
     fn tell_core(&self) {
+        // A daemon always supplies screens, even when no window is open.
+        // Tests without a core have no project list to settle.
         let Some(screens) = &self.screens else { return };
+        let resumed = lock(&self.told).resumed;
         let event = json!({
             "schema_version": hide_core::SCHEMA_VERSION,
             "kind": "guest_panes",
-            "payload": { "guests": self.panes() },
+            "payload": { "guests": self.panes(), "resumed": resumed },
         });
         if let Err(error) = screens.core.dispatch(event.to_string().into_bytes()) {
             hide_core::diagnostic!(json!({
@@ -661,12 +664,13 @@ impl Guests {
             self.unhook_if_idle(&guest);
             record("guests.resumed", &guest, json!({"panes": has_panes}));
         }
-        self.tell_core();
         let granted = {
             let mut told = lock(&self.told);
             told.resumed = true;
             told.granted.clone()
         };
+        // An empty final list also ends the core's wait.
+        self.tell_core();
         if let Some(granted) = granted {
             self.sweep(&granted);
         }

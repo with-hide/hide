@@ -189,6 +189,7 @@ When an agent opens a folder no registered checkout holds, Hide lists it as a te
 The operator's checkout stays in front.
 The project appears only after the child starts, so an interrupted or refused start leaves no project.
 A paired computer keeps its own list and counts a pane reported by the connected computer's node as open there.
+After a restart it waits for the complete list of restored guest panes, even if empty, before deciding whether that project is still in use.
 A person must first add home itself or a folder outside home with Add a project, choosing the SSH device in this window or opening the paired computer's Hide screen to add it there.
 An agent's open of a temporary project already listed brings nothing forward either; its open of the operator's own project comes forward as anyone's does.
 It is in use while a live registration, running or asleep, works in one of its checkouts, or while a pane is open in it, and until an agent first works there the agent that added it keeps it.

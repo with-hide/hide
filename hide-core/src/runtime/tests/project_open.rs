@@ -276,6 +276,7 @@ fn temporary_registration(
     let node = runtime.node.as_str().to_owned();
     let registration = WorkspaceRegistration {
         temporary: Some(crate::model::TemporaryProject {
+            guest: false,
             opener: opener.map(Into::into),
         }),
         ..workspace::registration(path, "", &node).unwrap()
@@ -321,6 +322,7 @@ fn an_agent_s_open_adds_a_temporary_project_and_leaves_the_operator_s_screen_whe
     assert!(runtime.workspace_creations_in_flight.contains(path));
     let registration = WorkspaceRegistration {
         temporary: Some(crate::model::TemporaryProject {
+            guest: false,
             opener: Some("agent-1".into()),
         }),
         ..workspace::registration(path, "hide-temp-measure", &node).unwrap()
@@ -456,7 +458,10 @@ fn a_temporary_project_stays_while_its_opener_lives_and_leaves_once_its_agents_e
     assert!(runtime.settle_temporary_projects());
     assert_eq!(
         registration_of(&runtime, &temporary.id).and_then(|kept| kept.temporary),
-        Some(crate::model::TemporaryProject { opener: None })
+        Some(crate::model::TemporaryProject {
+            guest: false,
+            opener: None
+        })
     );
 
     // The child's end retires it, though the opener still lives.
@@ -535,6 +540,7 @@ fn a_registration_reads_a_store_from_before_temporary_projects_as_the_operator_s
     );
     let temporary = WorkspaceRegistration {
         temporary: Some(crate::model::TemporaryProject {
+            guest: false,
             opener: Some("agent-1".into()),
         }),
         ..older
@@ -596,20 +602,45 @@ fn a_paired_spawn_uses_the_guest_pane_until_it_closes() {
     let mut runtime = live_runtime();
     let path = "/home/me/notes";
     with_agents(&mut runtime, vec![]);
-    let temporary = temporary_registration(&mut runtime, path, None);
-    let report = |guests| {
+    let restore = |runtime: &mut Runtime| {
+        let registration = temporary_registration(runtime, path, None);
+        runtime
+            .snapshot
+            .ui_state
+            .workspace_registrations
+            .last_mut()
+            .unwrap()
+            .temporary
+            .as_mut()
+            .unwrap()
+            .guest = true;
+        runtime.ingest_session(Ok(context_payload()));
+        assert!(registration_of(runtime, &registration.id).is_some());
+        registration.id
+    };
+    let id = restore(&mut runtime);
+    let report = |guests, resumed| {
         serde_json::to_vec(&serde_json::json!({
             "schema_version": SCHEMA_VERSION,
-            "kind":"guest_panes", "payload":{"guests":guests}
+            "kind":"guest_panes", "payload":{"guests":guests,"resumed":resumed}
         }))
         .unwrap()
     };
+    runtime.dispatch_json(&report(serde_json::json!([]), false));
+    assert!(registration_of(&runtime, &id).is_some());
     runtime.dispatch_json(&report(serde_json::json!([{
         "device_id":"laptop", "key":"a1".repeat(32),
         "panes":[{"id":"guest:laptop:pane:w2:p1","pane":"w2:p1","since_unix_ms":1,"folder":path}]
-    }])));
+    }]), true));
     runtime.ingest_session(Ok(context_payload()));
-    assert!(registration_of(&runtime, &temporary.id).is_some());
-    runtime.dispatch_json(&report(serde_json::json!([])));
-    assert!(registration_of(&runtime, &temporary.id).is_none());
+    assert!(registration_of(&runtime, &id).is_some());
+    runtime.dispatch_json(&report(serde_json::json!([]), true));
+    assert!(registration_of(&runtime, &id).is_none());
+
+    // No panes survived. The complete empty report changes no pane.
+    let mut runtime = live_runtime();
+    with_agents(&mut runtime, vec![]);
+    let id = restore(&mut runtime);
+    runtime.dispatch_json(&report(serde_json::json!([]), true));
+    assert!(registration_of(&runtime, &id).is_none());
 }

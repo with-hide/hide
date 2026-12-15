@@ -100,7 +100,7 @@ impl Opening {
             } => runtime
                 .lock()
                 .map_err(|_| "delivery_unavailable")?
-                .keep_spawn_folder(device, &self.path),
+                .keep_spawn_folder(device, &self.path, false),
             Owner::There(ask) => ask.run(true, Some(pane), within).map(drop),
         }
     }
@@ -156,12 +156,15 @@ impl Runtime {
         Ok(())
     }
 
-    fn keep_spawn_folder(&mut self, device: &str, path: &str) -> Result<(), String> {
+    fn keep_spawn_folder(&mut self, device: &str, path: &str, guest: bool) -> Result<(), String> {
         self.check_spawn_root(device, path)?;
         if self.project_holds(device, path) {
             return Ok(());
         }
-        let temporary = Some(crate::model::TemporaryProject { opener: None });
+        let temporary = Some(crate::model::TemporaryProject {
+            opener: None,
+            guest,
+        });
         if device == self.node.as_str() {
             let mut row = crate::workspace::registration(path, "", device)?;
             row.temporary = temporary;
@@ -242,7 +245,7 @@ impl Runtime {
             core.check_spawn_root(&device, &root)?;
             if let Some(pane) = started {
                 core.guest_started(&key, &pane, &root)?;
-                core.keep_spawn_folder(&device, &root)?;
+                core.keep_spawn_folder(&device, &root, true)?;
             }
             answer(Some(root))
         })))
