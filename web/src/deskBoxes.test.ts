@@ -24,12 +24,13 @@ describe("a box's key", () => {
 });
 
 describe("what a box keeps", () => {
+  const pending = { sent: { call: { intent: "first-send", text: "", mentions: [] }, draft: draft(""), files: ["file-1"], quote: null }, waiting: false };
   it("changes one box alone, and lets an emptied one go with its caret", () => {
     const other: DeskBox = { ...EMPTY_BOX, draft: draft("다른 칸") };
-    const written = changeBox({ [threadBox(3)]: other }, botBox("b1"), { draft: draft("영상 길이는"), caret: 3, intent: "k" });
-    expect(written[botBox("b1")]).toEqual({ ...EMPTY_BOX, draft: draft("영상 길이는"), caret: 3, intent: "k" });
+    const written = changeBox({ [threadBox(3)]: other }, botBox("b1"), { draft: draft("영상 길이는"), caret: 3, pending });
+    expect(written[botBox("b1")]).toEqual({ ...EMPTY_BOX, draft: draft("영상 길이는"), caret: 3, pending });
     expect(written[threadBox(3)]).toBe(other);
-    expect(changeBox(written, botBox("b1"), { draft: draft(""), intent: null })).toEqual({ [threadBox(3)]: other });
+    expect(changeBox(written, botBox("b1"), { draft: draft(""), pending: null })).toEqual({ [threadBox(3)]: other });
     const same = { [threadBox(3)]: other };
     expect(changeBox(same, botBox("b1"), { caret: 0 }), "a caret alone keeps no box").toBe(same);
   });
@@ -37,7 +38,7 @@ describe("what a box keeps", () => {
   // Review round 2, S2: a new thread of files alone keeps the key its first send went under, so a send again makes one thread.
   it("keeps a new thread's key with no words, its files being in their tray", () => {
     const key = startBox({ conversation: 9, item: 2 });
-    expect(changeBox({}, key, { intent: "first-send" })[key]?.intent).toBe("first-send");
+    expect(changeBox({}, key, { pending })[key]?.pending).toBe(pending);
   });
 
   it("stays while it holds a quote or a file and no words", () => {

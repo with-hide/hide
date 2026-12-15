@@ -325,6 +325,11 @@ function keptRoom(key: string | null): number {
   return TRAY_BYTES_KEPT - held;
 }
 
+/** A send reads the live tray after its answer, even if its composer has since unmounted. */
+export function trayFiles(key: string): readonly TrayFile[] {
+  return keptTrays.get(key)?.files ?? NO_FILES;
+}
+
 /** A send was taken: its files leave the tray `key`, a box that shows it included. */
 export function dropTrayFiles(key: string, ids: readonly string[]): void {
   const tray = keptTrays.get(key);
@@ -358,7 +363,8 @@ export function moveTray(from: string, to: string): void {
   const tray = keptTrays.get(from);
   if (!tray) return;
   keptTrays.delete(from);
-  keptTrays.set(to, tray);
+  const there = keptTrays.get(to);
+  keptTrays.set(to, there ? { ...there, files: [...there.files, ...tray.files], bytes: new Map([...there.bytes, ...tray.bytes]) } : tray);
   keptChanged();
 }
 
@@ -425,8 +431,28 @@ export function useComposerTray(keep: string | null = null, device: string | nul
       ownNow.current = NO_FILES;
     }
   }, []);
-  const update = (id: string, change: Partial<TrayFile>) => setFiles((now) => now.map((file) => (file.id === id ? { ...file, ...change } : file)));
   const read = async (id: string, file: File) => {
+    // A new thread can take its tray, even one still reading, into a reply box with files of its own.
+    let owner = keep;
+    const present = () => {
+      if (owner === null) return current().some((one) => one.id === id);
+      if (trayFiles(owner).some((one) => one.id === id)) return true;
+      if (!isStartBox(owner)) return false;
+      for (const [key, tray] of keptTrays) {
+        if (tray.files.some((one) => one.id === id)) {
+          owner = key;
+          return true;
+        }
+      }
+      return false;
+    };
+    const update = (change: Partial<TrayFile>) => {
+      const changed = (list: TrayFile[]) => list.map((one) => one.id === id ? { ...one, ...change } : one);
+      if (owner === null) return setFiles(changed);
+      const tray = keptTrays.get(owner)!;
+      tray.files = changed(tray.files);
+      keptChanged();
+    };
     const parts: Uint8Array[] = [];
     let total = 0;
     try {
@@ -434,28 +460,28 @@ export function useComposerTray(keep: string | null = null, device: string | nul
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (!current().some((one) => one.id === id)) {
+        if (!present()) {
           await reader.cancel();
           return;
         }
         parts.push(value);
         total += value.byteLength;
-        update(id, { read: total });
+        update({ read: total });
       }
     } catch {
       // It stays, red, holding the send until the operator takes it out, so no file goes missing from a message unseen.
-      if (current().some((one) => one.id === id)) update(id, { state: "unreadable" });
+      if (present()) update({ state: "unreadable" });
       return;
     }
-    if (!current().some((one) => one.id === id)) return;
+    if (!present()) return;
     const whole = new Uint8Array(total);
     let at = 0;
     for (const part of parts) {
       whole.set(part, at);
       at += part.byteLength;
     }
-    bytesOf()!.set(id, { bytes: whole, type: file.type });
-    update(id, { state: "ready", read: total });
+    (owner === null ? ownBytes.current : keptTrays.get(owner)!.bytes).set(id, { bytes: whole, type: file.type });
+    update({ state: "ready", read: total });
   };
   return {
     files,

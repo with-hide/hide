@@ -3,11 +3,19 @@
 // The window's memory alone, for as long as the page lives; the files picked into a box are its tray's
 // (`deskComposer.ts`), kept under the same key.
 
+import type { DeskThreadCall } from "./deskThreadCall";
+import type { SentParts } from "./sentParts";
 import type { DeskQuote } from "./deskQuote";
 import type { DeskAgentId, DeskAttachment, DeskMention, DeskThreadsSection } from "./snapshot";
 
 /** What the operator is writing to Desk, kept while they go elsewhere: the words and the sessions and projects picked from the `@` menu. */
 export type DeskDraft = { text: string; mentions: DeskMention[] };
+
+/** One press, including the ids the tray gave the uploads. No bytes live here beyond the tray's own lifetime. */
+export type DeskSend = SentParts<DeskDraft> & {
+  readonly quote: DeskQuote | null;
+  readonly call: Extract<DeskThreadCall, { send: unknown }>["send"] & { intent: string };
+};
 
 export type DeskBox = {
   draft: DeskDraft;
@@ -17,14 +25,14 @@ export type DeskBox = {
   kept: readonly DeskAttachment[];
   /** Where the caret stood when the box was left, so a folded box pressed again goes on there; null at the words' end. */
   caret: number | null;
-  /** The key a new thread's first send goes under, its box's own from the first try, so sending it twice makes one thread. */
-  intent: string | null;
+  /** Owned by the box across remounts. After a dropped answer only the same send may go under its key. */
+  pending: { sent: DeskSend; waiting: boolean } | null;
   /** The agent picked to go on with while the box's own is blocked and there was nothing to send (contract, Q-5): the next message goes with it. */
   next: DeskAgentId | null;
 };
 
 const NO_DRAFT: DeskDraft = { text: "", mentions: [] };
-export const EMPTY_BOX: DeskBox = { draft: NO_DRAFT, quote: null, kept: [], caret: null, intent: null, next: null };
+export const EMPTY_BOX: DeskBox = { draft: NO_DRAFT, quote: null, kept: [], caret: null, pending: null, next: null };
 
 /** The message a thread starts from: its item in a bot's conversation. */
 export type ThreadStart = { conversation: number; item: number };
@@ -61,7 +69,7 @@ export function boxOf(section: Pick<DeskThreadsSection, "bots"> | null | undefin
  * is held, so files alone (kept in their tray, not here) sent once and sent again still make one thread (contract B6).
  */
 function boxEmpty(box: DeskBox): boolean {
-  return box.draft.text === "" && box.draft.mentions.length === 0 && box.quote === null && box.kept.length === 0 && box.intent === null && box.next === null;
+  return box.draft.text === "" && box.draft.mentions.length === 0 && box.quote === null && box.kept.length === 0 && box.pending === null && box.next === null;
 }
 
 /** `boxes` with `change` made to the box `key`, an emptied box let go at once. */

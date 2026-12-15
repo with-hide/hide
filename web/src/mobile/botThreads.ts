@@ -7,6 +7,7 @@
 // under the same request id, and a new post under the same intent, so the
 // core takes it once.
 
+import { sameParts, takenParts, type SentParts } from "../sentParts";
 import { keepThreadWindow } from "../threadHistory";
 import type { BotSelect, BotThreadCall, PhoneItem, PhoneMessage, PhoneThreadPage, PhoneThreadRow, ServerFrame } from "./protocol";
 import { MAX_FRAME_BYTES, STAGE_CHARS } from "./protocol";
@@ -43,7 +44,7 @@ type Waiting =
   | { kind: "read"; thread: number; before: number | null; refresh: boolean }
   | { kind: "list"; bot: string; rowsRev: number | null }
   | RoomRefresh
-  | { kind: "send"; box: string; text: string; files: readonly string[]; unanswered: string };
+  | { kind: "send"; box: string; sent: Unanswered; unanswered: string };
 
 /** One scan of the changed rows, sharing the ordinary list's page and byte limits. */
 type RoomRefresh = { kind: "refresh"; bot: string; since: number | null; rev: number };
@@ -52,7 +53,7 @@ type RoomRefresh = { kind: "refresh"; bot: string; since: number | null; rev: nu
 const waiting = new Map<string, Waiting>();
 
 /** A send no answer settled: a press again on the same words and files in its box goes under the same id and intent. */
-type Unanswered = { text: string; files: readonly string[]; requestId: string; intent: string | null };
+type Unanswered = SentParts<{ text: string } | undefined> & { text: string; requestId: string; intent: string | null };
 
 /**
  * How many boxes keep an unanswered send. None is forgotten while unanswered, since the core may have taken it: at the cap a
@@ -169,7 +170,7 @@ export function botSendFits(box: BotBox, text: string, files = 0): boolean {
  * its thread, or a card's answer (B36, B46). One send at a time; the words and files stay in their box until the core took them,
  * and a refusal stays under the box until the words change.
  */
-export function sendBot(box: BotBox, text: string): boolean {
+export function sendBot(box: BotBox, text: string, draft?: { text: string }): boolean {
   const state = usePhone.getState();
   const key = boxKey(box);
   const own = box.kind !== "answer" && state.filesFor === key && state.files.length > 0;
@@ -183,11 +184,12 @@ export function sendBot(box: BotBox, text: string): boolean {
     return false;
   }
   // The files by what was picked, not by their stages: a file uploaded again after a lost connection is the same send's.
-  const again = last?.text === text && last.files.join(",") === attached.ids.join(",") ? last : null;
+  const again = last?.text === text && sameParts(last, draft, attached.ids) ? last : null;
   const id = again?.requestId ?? requestId();
   const intent = box.kind === "post" ? (again?.intent ?? requestId()) : null;
-  unanswered.set(kept, { text, files: attached.ids, requestId: id, intent });
-  const sent = call(id, sendCall(box, text, intent, attached.stages), { kind: "send", box: key, text, files: attached.ids, unanswered: kept });
+  const press = again ?? { text, draft, files: attached.ids, requestId: id, intent };
+  unanswered.set(kept, press);
+  const sent = call(id, sendCall(box, text, intent, attached.stages), { kind: "send", box: key, sent: press, unanswered: kept });
   patch(sent ? { botSending: { requestId: id, box: key }, botRefusal: null } : { botRefusal: { box: key, code: "offline" } });
   return sent;
 }
@@ -287,14 +289,15 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       return;
     }
     case "send": {
-      if (state.botSending?.requestId !== frame.request_id) return;
+      if (state.botSending?.requestId !== frame.request_id || pending.unanswered !== unansweredKey(pending.box)) return;
       // Taken, or refused for a reason a new press would meet again: the next press is a new send.
       if (frame.ok || (frame.code !== "in_flight" && frame.code !== "uncertain")) unanswered.delete(pending.unanswered);
       const drafts = { ...state.botDrafts };
       // Words written while the send was on its way stay in the box.
-      if (frame.ok && drafts[pending.box] === pending.text) delete drafts[pending.box];
+      const taken = takenParts(pending.sent, drafts[pending.box], state.files);
+      if (frame.ok && taken.draft) delete drafts[pending.box];
       patch({ botSending: null, botDrafts: drafts, botRefusal: frame.ok ? null : { box: pending.box, code: frame.code ?? "failed" } });
-      if (frame.ok) filesTaken(pending.files);
+      if (frame.ok && taken.files.length) filesTaken(taken.files);
       // The computer no longer holds a file the send named: every file goes up again, and the send waits for them.
       else if (frame.code === "attachment_lost") reuploadFiles();
       return;

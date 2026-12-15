@@ -4,7 +4,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MAX_FILE_BYTES } from "./attachments";
-import { dropTrayFiles, letGoTrays, sessionTrayKey, useComposerTray, type ComposerTray } from "./deskComposer";
+import { dropTrayFiles, letGoTrays, moveTray, sessionTrayKey, useComposerTray, type ComposerTray } from "./deskComposer";
 import "./sessionDraftSends";
 import { useShellStore } from "./store";
 
@@ -64,6 +64,22 @@ async function attach(box: Awaited<ReturnType<typeof stand>>, name: string, size
   await act(async () => box.tray().add([picture(name, size)]));
   await vi.waitFor(() => expect(box.container.querySelector(`[data-file="${name}"][data-state="ready"]`)).not.toBeNull());
 }
+
+it("finishes a pick still reading when its start joins a thread with a tray of its own", async () => {
+  const start = await stand("start:9:4");
+  const reply = await stand("thread:7");
+  await attach(reply, "other.png");
+  const picked = picture("later.png");
+  let finish!: () => void;
+  picked.stream = () => new ReadableStream({ start(controller) {
+    finish = () => { controller.enqueue(new Uint8Array([4, 5, 6])); controller.close(); };
+  } });
+  await act(async () => start.tray().add([picked]));
+  await act(async () => moveTray("start:9:4", "thread:7"));
+  await start.unmount();
+  await act(async () => finish());
+  expect(reply.tray().outgoing()?.map(({ name, bytes }) => [name, ...bytes])).toEqual([["other.png", 1, 2, 3], ["later.png", 4, 5, 6]]);
+});
 
 // Contract B22: a box keeps its files for as long as the window lives; what is capped is their weight together.
 it("never lets a tray go for the cap while a box shows it or a new thread's line stands for it, and lets the one left longest ago go, its thumbnail with it", async () => {

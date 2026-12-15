@@ -12,7 +12,7 @@ import { ThreadLines, type LineFailure, type ThreadLineActions } from "./compone
 import { useThreadRowMenu } from "./components/desk/thread-row-menu";
 import { BotFace } from "./components/bot-mark";
 import { DeskFindBar } from "./Overlays";
-import { botBox, startBox, type ThreadStart } from "./deskBoxes";
+import { botBox, EMPTY_BOX, startBox, type ThreadStart } from "./deskBoxes";
 import { HIDE_FACE } from "./deskBots";
 import { deskChosenAgent } from "./deskBox";
 import { letGoTrays, useTrayStarts } from "./deskComposer";
@@ -23,7 +23,7 @@ import type { DeskItem, DeskJob, DeskMention } from "./desk";
 import { useInterfaceTranslation } from "./i18n/client";
 import { catalogWorkspaces, type DeskAgent, type DeskBot } from "./snapshot";
 import { useShellStore } from "./store";
-import { cancelThread, forgetFirstSent, retryThread } from "./talkSend";
+import { cancelThread, retryThread } from "./talkSend";
 import { useUiStore } from "./ui";
 import { usePostMenu } from "./usePostMenu";
 import { useStartedThreads } from "./useStartedThreads";
@@ -167,10 +167,8 @@ function useMessageLines({ botId, conversation, started, items, head, newer, act
 /** `지우기` on a new thread not sent yet: its words, quote and files go, and its side closes if it stands open. */
 function clearStart(start: ThreadStart, actions: Actions): void {
   const key = startBox(start);
-  const { deskRoom, deskBoxes, setDeskBox } = useUiStore.getState();
-  const intent = deskBoxes[key]?.intent;
-  if (intent) forgetFirstSent(intent);
-  setDeskBox(key, { draft: { text: "", mentions: [] }, quote: null, kept: [], intent: null, caret: null });
+  const { deskRoom, setDeskBox } = useUiStore.getState();
+  setDeskBox(key, EMPTY_BOX);
   letGoTrays((tray) => tray === key);
   if (deskRoom.start?.conversation === start.conversation && deskRoom.start.item === start.item) actions.deskCloseSession();
 }

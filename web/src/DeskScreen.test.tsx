@@ -1515,6 +1515,8 @@ describe("Hide Bot's room", () => {
     const file = { name: "shot.png", bytes: 2, path: "/state/desk-attachments/s1-shot.png" };
     setReplyDraft("이거 봐 줘");
     await render(desk(), undefined, thread());
+    configureAttachments({ dispatch: () => true, sendBinary: () => undefined });
+    await dropFile("shot.png", [1, 2], OPEN + " [data-desk-composer-frame]");
     sendAnswer = () => ({ ok: false, code: "desk_posts_full", kept: [file] });
     await press(`${OPEN} [data-desk-composer-send]`);
     expect(document.body.querySelector(`${OPEN} [data-desk-attachments]`)?.textContent).toContain("shot.png");
@@ -1531,7 +1533,7 @@ describe("Hide Bot's room", () => {
     setReplyDraft("ask @session(w1:p2 fixer)", [fixer]);
     await render(desk("ready", false), undefined, thread());
     await press(`${OPEN} [data-desk-composer-send]`);
-    expect(posts()).toEqual([{ thread: 1, text: "ask @session(w1:p2 fixer)", mentions: [fixer] }]);
+    expect(posts()).toEqual([{ thread: 1, text: "ask @session(w1:p2 fixer)", intent: expect.any(String), mentions: [fixer] }]);
     expect(replyDraft()).toEqual({ text: "", mentions: [] });
     // The core refused the turn, said how to sign in and put the reply first in the waiting line.
     await show(desk("ready", false), thread([{ kind: "notice", id: 2, notice: "login_needed", agent: "claude", detail: "claude /login" }], { queued: [{ id: 3, text: "ask @session(w1:p2 fixer)", at_ms: 0, mentions: [fixer] }], held: true }));
@@ -1641,6 +1643,40 @@ describe("Hide Bot's room", () => {
     expect(restaged!.intent).toBe(first!.intent);
     expect(restaged!.stages[0]).not.toBe(first!.stages[0]);
     expect(sent("attachment_stage")).toHaveLength(2);
+  });
+
+  it("restages only the pressed files even if a file and the words changed while waiting", async () => {
+    configureAttachments({ dispatch: (event) => { events.push(event); return true; }, sendBinary: () => undefined });
+    setBox(ROOM, { text: "first", mentions: [] });
+    await render(withBots());
+    await dropFile("report.txt", [1]);
+    const finish = holdSend();
+    await press("[data-desk-composer-send]");
+    await press('[data-desk-attachment-remove="report.txt"]');
+    await dropFile("report.txt", [2, 3]);
+    await act(async () => setBox(ROOM, { text: "later", mentions: [] }));
+    sendAnswer = () => ({ ok: true, value: { thread: 1 } });
+    await finish({ ok: false, code: "unknown_stage" });
+    await settle();
+    expect(sent("attachment_stage").map((file) => (file as { size: number }).size)).toEqual([1, 1]);
+    expect(posts()[1]).toMatchObject({ text: "first", intent: (posts()[0] as { intent: string }).intent });
+    expect(held(ROOM)?.draft.text).toBe("later");
+    expect(tiles()).toEqual([["ready", expect.stringContaining("report.txt")]]);
+  });
+
+  it("converts only uploads still present to kept paths on refusal", async () => {
+    configureAttachments({ dispatch: () => true, sendBinary: () => undefined });
+    await render(withBots());
+    await dropFile("one.txt", [1]);
+    await dropFile("two.txt", [2]);
+    const finish = holdSend();
+    await press("[data-desk-composer-send]");
+    await press('[data-desk-attachment-remove="one.txt"]');
+    await dropFile("one.txt", [3]);
+    const kept = ["one.txt", "two.txt"].map((name) => ({ name, bytes: 1, path: "/kept/" + name }));
+    await finish({ ok: false, code: "desk_posts_full", kept });
+    expect(held(ROOM)?.kept).toEqual([kept[1]]);
+    expect(tiles()).toHaveLength(2);
   });
 
   // Review round 1: one tray served every room, so a file attached in one bot's room stood in every room's box.
@@ -2739,7 +2775,7 @@ describe("Hide Bot's room", () => {
       await writing();
       expect(document.body.querySelector(`${OPEN} [data-desk-composer-stop]`)).not.toBeNull();
       await keyReply("Enter");
-      expect(posts()).toEqual([{ thread: 1, text: "끝나면 알려줘", mentions: [] }]);
+      expect(posts()).toEqual([{ thread: 1, text: "끝나면 알려줘", intent: expect.any(String), mentions: [] }]);
       // The core took it: the box lets the words go, and the thread shows them waiting.
       expect(replyDraft()).toEqual({ text: "", mentions: [] });
       await show(desk(), thread([], { queued: [waiting(5, "끝나면 알려줘")] }));
@@ -2803,7 +2839,7 @@ describe("Hide Bot's room", () => {
       sendAnswer = () => ({ ok: false, code: "desk_queued_full" });
       await keyReply("Enter");
       await settle();
-      expect(posts()).toEqual([{ thread: 1, text: "九番目", mentions: [] }]);
+      expect(posts()).toEqual([{ thread: 1, text: "九番目", intent: expect.any(String), mentions: [] }]);
       expect(replyDraft().text).toBe("九番目");
       expect(document.body.querySelector(`${OPEN} [data-desk-composer-notice]`)?.textContent).toBe("The waiting line is full");
       // One leaves the line, and the same press goes.
