@@ -135,6 +135,9 @@ type FakeWorld = {
   /** How long each read and each act child take on the act's clock, and what each child was given. */
   readCost: number;
   actCost: number;
+  /** Whether Ask with a hotkey is on, and whether the operator turns it off while the act's first step runs. */
+  on: boolean;
+  offDuringAct: boolean;
   childBudgets: { at: number; ms: number }[];
 };
 
@@ -197,6 +200,8 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     incoming: false,
     readCost: 0,
     actCost: 0,
+    on: true,
+    offDuringAct: false,
     childBudgets: [],
     writes: [],
     clears: [],
@@ -308,6 +313,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
   const acting = async (ms: number) => {
     world.childBudgets.push({ at: clock.now, ms });
     clock.now += world.actCost;
+    if (world.offDuringAct) world.on = false;
     if (world.shiftAfterAct && !world.shifted) world.shifted = world.shiftAfterAct;
     if (world.twinAfterAct) world.twin = true;
     if (world.listSwapAfterAct) world.listSwapped = true;
@@ -507,6 +513,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
         }
       : null;
   const host = new ActHost({
+    on: () => world.on,
     platform,
     ownPid: 1,
     reader,
@@ -1366,8 +1373,28 @@ describe("ActHost", () => {
     expect(await act({ conversationId: "thread:5", action: { kind: "press", key: "escape" } })).not.toMatchObject({ status: "refused" });
   });
 
+  it("does nothing while Ask with a hotkey is off: no act starts a child", async () => {
+    const { act, world } = makeHarness({ on: false });
+    for (const action of [{ kind: "read" }, { kind: "click", ref: "@s1:e3" }, { kind: "fill", ref: "@s1:e1", text: "hi" }, { kind: "press", key: "escape" }]) {
+      expect(await act({ conversationId: "thread:5", action }), action.kind).toMatchObject({ status: "refused", code: "feature_off" });
+    }
+    expect([world.childBudgets, world.clickCalls, world.pressCalls, world.writes]).toEqual([[], [], [], []]);
+  });
+
+  it("turned off while a press runs, starts no child after it and asks for no mouse", async () => {
+    const { act, world } = makeHarness({ clickMode: "unsupported" });
+    const read = ok(await act({ conversationId: "thread:5", action: { kind: "read" } })).read;
+    world.offDuringAct = true;
+    const result = await act({ conversationId: "thread:5", action: { kind: "click", ref: refOf(read, "Emoji") } });
+    expect(world.clickCalls).toHaveLength(1);
+    const children = world.childBudgets.length;
+    expect(result.status).toBe("refused");
+    expect(await act({ conversationId: "thread:5", action: { kind: "read" } })).toMatchObject({ code: "feature_off" });
+    expect(world.childBudgets).toHaveLength(children);
+  });
+
   it("refuses on a system without the feature", async () => {
-    const linux = new ActHost({ platform: "linux", ownPid: 1, reader: null, stack: null, winFallback: null, displays: () => [], log: { event: () => undefined } });
+    const linux = new ActHost({ on: () => true, platform: "linux", ownPid: 1, reader: null, stack: null, winFallback: null, displays: () => [], log: { event: () => undefined } });
     const res: ActResult = await linux.handle({ conversationId: "local", action: { kind: "read" } });
     expect(res).toMatchObject({ status: "refused", code: "unsupported_os" });
   });

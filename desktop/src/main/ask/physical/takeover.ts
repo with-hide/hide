@@ -196,6 +196,21 @@ export class Takeover {
     this.deps.cancel();
   }
 
+  /** Ask with a hotkey turned off: what waits is let go unasked and unrun, a running step stops, and the mini goes. */
+  off(): void {
+    this.letGo();
+    this.stop();
+    this.refresh();
+  }
+
+  private letGo(): void {
+    this.asking.splice(0);
+    this.allowed.splice(0);
+    this.clearDone();
+    for (const timer of this.askedTimers.values()) timer.cancel();
+    this.askedTimers.clear();
+  }
+
   /**
    * On quit: no new request opens and nothing waiting runs; a running step is stopped, and the promise
    * ends once it put the window and the pointer back, or after `QUIT_WAIT_MS` (logged), so the headed child that
@@ -203,11 +218,7 @@ export class Takeover {
    */
   quit(): Promise<void> {
     this.quitting = true;
-    this.asking.splice(0);
-    this.allowed.splice(0);
-    this.clearDone();
-    for (const timer of this.askedTimers.values()) timer.cancel();
-    this.askedTimers.clear();
+    this.letGo();
     const running = this.current;
     if (!this.running || !running) return Promise.resolve();
     this.deps.log.event("ask.screen_quit_mid_step", { request: this.running.request.id, restoring: this.running.stop.restoring });

@@ -279,6 +279,22 @@ describe("screen control asks before anything moves", () => {
     expect(ended).toBe(true);
   });
 
+  it("turned off, lets go what waits, stops the running step and shows nothing more to answer", async () => {
+    const h = harness([needsPhysical(), needsPhysical()]);
+    const first = await opened(h, "thread:4", 4);
+    const second = await opened(h, "thread:7", 7);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.takeover.off();
+    expect(h.runs[0]!.stop.stopped).toBe(true);
+    expect(h.takeover.note(answer(second, true, "choice", 7))).toEqual({ known: false });
+    h.runs[0]!.finish({ ...done, outcome: "stopped" });
+    await tick();
+    await tick();
+    expect(h.runs).toHaveLength(1);
+    expect(h.takeover.view().kind).not.toBe("asking");
+  });
+
   it(`keeps the last outcome of at most ${MAX_OUTCOMES} conversations, dropping the oldest with a log line`, async () => {
     const h = harness([]);
     for (let at = 1; at <= MAX_OUTCOMES + 1; at += 1) h.takeover.note(answer(`s-old-${at}`, true, "choice", at));

@@ -308,6 +308,7 @@ export type ActRefusalCode =
   | "use_fill"
   | "permission_denied"
   | "unsupported_os"
+  | "feature_off"
   | "host_unavailable"
   | "busy"
   | "timed_out"
@@ -363,6 +364,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "use_fill",
   "permission_denied",
   "unsupported_os",
+  "feature_off",
   "host_unavailable",
   "busy",
   "timed_out",

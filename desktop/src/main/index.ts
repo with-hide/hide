@@ -86,14 +86,18 @@ if (!app.requestSingleInstanceLock()) {
   let hotkey: AskHotkey | null = null;
   let tray: HostTray | null = null;
   let arrow: PressArrow | null = null;
-  const arrowItem = (): AskArrowItem | undefined => (arrow ? { on: arrow.on, toggle: (on) => (arrow?.set(on), showMenu(current, true)) } : undefined);
+  const arrowItem = (): AskArrowItem | undefined => (arrow && hotkey?.on ? { on: arrow.on, toggle: (on) => (arrow?.set(on), showMenu(current, true)) } : undefined);
   const askItem = (): AskHotkeyItem | undefined => (hotkey ? { on: hotkey.on, chord, toggle: (on) => setHotkey(on) } : undefined);
   const setHotkey = (on: boolean) => {
     const outcome = hotkey?.set(on);
     if (outcome === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
     // The overlay is kept ready only while the chord can open it.
     if (outcome === "on") ask?.warm();
-    else ask?.cool();
+    else {
+      ask?.cool();
+      screenControl?.off();
+      arrow?.stop();
+    }
     showMenu(current, true);
   };
   app.on("before-quit", () => {
@@ -166,6 +170,7 @@ if (!app.requestSingleInstanceLock()) {
         };
         arrow = new PressArrow(arrowFile(app.getPath("userData")), makeArrowWindow, (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point));
         act = new ActHost({
+          on: () => hotkey?.on ?? false,
           platform: process.platform,
           ownPid: process.pid,
           reader,

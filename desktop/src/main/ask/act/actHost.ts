@@ -78,6 +78,8 @@ export type ActReader = Pick<
 >;
 
 export type ActHostDeps = {
+  /** Whether Ask with a hotkey is on: while it is off no act runs, and one under way starts no further child. */
+  on: () => boolean;
   platform: NodeJS.Platform;
   ownPid: number;
   reader: ActReader | null;
@@ -231,6 +233,9 @@ function attemptOf(step: string, attempted: Attempted, unchanged: string): ActSt
 const sendByUser = (why: string): ActResult =>
   refused("send_by_user", `${why}: Hide does not send for you`, "Tell the operator the text is in the box and ask them to press send themselves");
 
+const featureOff = (): ActResult =>
+  refused("feature_off", "Ask with a hotkey is turned off in Hide, and `hide app` works only while it is on", "Tell the operator to turn on Ask with a hotkey in Hide first; Hide did nothing");
+
 const gone = (): ActResult => refused("element_not_found", "The element is no longer in the window, or another element took its place", "Run `hide app read` and act on a fresh ref");
 
 const draftPending = (held: Exclude<Reach, "clear">): ActResult => {
@@ -376,6 +381,7 @@ export class ActHost {
     if ((this.deps.platform !== "darwin" && this.deps.platform !== "win32") || !this.deps.reader) {
       return refused("unsupported_os", "App actions are supported on macOS and Windows only", "See docs/INSTALL.md for system support");
     }
+    if (!this.deps.on()) return featureOff();
     if (request.action.kind === "press" && isSendKey(request.action.key)) return sendByUser("Return/Enter sends a message or submits a form");
     // A line break in `type` is a Return keystroke, which sends in a chat: text with line breaks is written with `fill`.
     if (request.action.kind === "type" && hasLineBreak(request.action.text)) {
@@ -402,6 +408,7 @@ export class ActHost {
     if (this.stopped) {
       return refused("host_unavailable", "Hide desktop app is shutting down", "Reopen the Hide desktop app and retry");
     }
+    if (!this.deps.on()) return featureOff();
     this.picked = request.picked ?? null;
     this.request = request;
     this.open = null;
@@ -417,6 +424,8 @@ export class ActHost {
     }
     try {
       const result = await this.execute(request);
+      // Turned off as it ended: what is left needs the real mouse, which nobody is asked for now.
+      if (result.status === "needs_physical" && !this.deps.on()) return featureOff();
       return "attempts" in result ? { ...result, attempts: result.attempts.slice(0, ACT_MAX_ATTEMPTS) } : result;
     } catch (error) {
       if (isPermission(error)) return this.permissionRefusal();
@@ -562,9 +571,14 @@ export class ActHost {
     this.deps.log.event("ask.act", base);
   }
 
+  /** The act's time left, none once Ask with a hotkey is turned off: the act then ends as one out of time does. */
+  private left(): number {
+    return this.deps.on() ? this.deadline - this.now() : 0;
+  }
+
   /** Whether one more child fits in the act's time left, and a whole read of this window in it. */
   private timeFor(): boolean {
-    return this.deadline - this.now() - CHILD_RESERVE_MS >= Math.max(MIN_STEP_MS, this.readMs);
+    return this.left() - CHILD_RESERVE_MS >= Math.max(MIN_STEP_MS, this.readMs);
   }
 
   /**
@@ -574,14 +588,14 @@ export class ActHost {
    * `hided`'s 18 s wait sees the answer.
    */
   private stepMs(): number {
-    const left = this.deadline - this.now() - CHILD_RESERVE_MS;
+    const left = this.left() - CHILD_RESERVE_MS;
     if (left < MIN_STEP_MS) throw new AgentDesktopError("read", "timed_out");
     return Math.min(left, STEP_MS);
   }
 
   /** Whether a Windows PowerShell fallback (`WIN_ACT_DEADLINE_MS`) and the read after it fit in the act's time left. */
   private fallbackFits(): boolean {
-    return this.deadline - this.now() >= WIN_ACT_DEADLINE_MS + CHILD_RESERVE_MS + MIN_STEP_MS;
+    return this.left() >= WIN_ACT_DEADLINE_MS + CHILD_RESERVE_MS + MIN_STEP_MS;
   }
 
   private unit(): "point" | "pixel" {
