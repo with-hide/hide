@@ -91,6 +91,7 @@ export type ActHostDeps = {
   on: () => boolean;
   platform: NodeJS.Platform;
   ownPid: number;
+  passThrough?: (window: AdWindow) => boolean;
   reader: ActReader | null;
   stack: Pick<MacStack, "read"> | null;
   winFallback: WinBackgroundFallback | null;
@@ -555,7 +556,7 @@ export class ActHost {
    * conversation wrote) and a draft a box holds or may hold. A box a read
    * says nothing of is asked itself, by `ask`.
    */
-  private reach(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode | null, ask: AskBox | undefined, sends: boolean): Promise<Reached> {
+  private reach(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode, ask: AskBox | undefined, sends: boolean): Promise<Reached> {
     const key = windowKey(window);
     const written: AdNode[] = [];
     for (const held of this.locks.values()) {
@@ -712,7 +713,7 @@ export class ActHost {
     ]);
     this.noteOpen(listed as readonly AdWindow[]);
     const ordered = this.deps.platform === "win32" || stack !== null;
-    return { windows: stackWindows(listed as readonly AdWindow[], stack), ordered };
+    return { windows: stackWindows(listed as readonly AdWindow[], stack, this.deps.passThrough), ordered };
   }
 
   private noteOpen(listed: readonly AdWindow[]): void {

@@ -84,16 +84,13 @@ async function readUntilBuilt(read: ReadTree, ms: number, known: boolean, now: (
   let last = await read([AS_IT_IS], ms);
   // One its time cut is the caller's to take as it is, as before.
   if (!last.complete || !small(last) || (known && shows(last))) return last;
-  // A page not built yet is read in a moment: a window that took this long and has no page is a small one of another kind.
-  if (pages(last).length === 0 && now() - start > SETTLE_MS) return last;
   for (;;) {
-    const page = pages(last).length > 0;
     const room = Math.max(left(), MIN_READ_MS);
     let failed: unknown = new AgentDesktopError("read", "ACTION_FAILED");
     try {
-      const told = await read([], page ? Math.min(SETTLE_MS, room) : room);
-      // Cut short and small, of a window with a page: what it had of one being built.
-      if (told.complete || !page || !small(told)) return told;
+      const told = await read([], Math.min(SETTLE_MS, room));
+      // Only the reader can tell a native window from a browser frame still waiting for its page.
+      if (told.complete || !small(told)) return told;
     } catch (error) {
       if (!STILL_SMALL.has(String((error as { code?: unknown } | null)?.code))) throw error;
       failed = error;

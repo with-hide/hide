@@ -15,6 +15,7 @@
 //   - `refused`        precondition or system error, with a stable `code`
 
 import { ASK_LIMITS, type AskList } from "../../../../../web/src/hostAsk";
+import type { InterfaceLanguage } from "../../../../../web/src/i18n/locale";
 import type { AdNode, AdRect } from "../agentDesktop";
 import type { FinalCard } from "./final";
 
@@ -59,12 +60,6 @@ export const ACT_MAX_ATTEMPTS = 8;
  * which the operator confirms (`final.ts`), but for a search.
  */
 const SEND_KEYS: ReadonlySet<string> = new Set(["return", "enter", "kp_enter", "numpadenter"]);
-
-/** Keys that activate the control with the focus (Space presses a button): judged as a press on it. */
-export function isActivatingKey(key: string): boolean {
-  const parts = normalizeKeyCombo(key).split("+");
-  return parts[parts.length - 1] === "space";
-}
 
 /** A text's size in UTF-8 bytes, as `hided` counts it. */
 export function utf8Bytes(text: string): number {
@@ -369,7 +364,7 @@ export type ActResult =
 export type ActTakeover = { id: string; line: string; confirm?: ConfirmWords };
 
 /** A confirmation card's words in the operator's language, its first line being the request's `line`: what goes with the step, what could not be shown, and the word of the button that does it. */
-export type ConfirmWords = { text: string; note: string; yes: string };
+export type ConfirmWords = { language: InterfaceLanguage; text: string; note: string; yes: string };
 
 /** Where the conversation's screen step stands: still asked or running on each result, then how it ended, carried once (`../physical/`). */
 export type ActScreenOutcome = { id: string; outcome: "asking" | "running" | "done" | "unconfirmed" | "stopped" | "failed" | "declined" | "expired"; did: string };

@@ -60,16 +60,21 @@ describe("reading a window's tree on Windows", () => {
     // Nor is one the reader's own wait cut short.
     const short = { ...native(), complete: false };
     expect((await reading([shell()], Array.from({ length: 9 }, () => short))).nodes).toBe("ACTION_FAILED");
-    expect((await reading([native()], [short])).calls).toEqual(["as is 4000", "wait 3850"]);
+    expect((await reading([native(), page(60)], [short])).nodes).toBe(60);
     // One that stays empty is the reader's failure at the deadline, as before.
     const empty = await reading([shell()], Array.from({ length: 9 }, () => "ACTION_FAILED"));
     expect(empty.nodes).toBe("ACTION_FAILED");
     expect(empty.took).toBeLessThanOrEqual(4_000);
   });
 
-  it("has the reader tell a small window of another kind, and keeps one that is slow to read", async () => {
-    expect(await reading([native()], [native()])).toMatchObject({ calls: ["as is 4000", "wait 3850"], took: 300 });
-    expect(await reading([native()], [], { cost: 900 })).toMatchObject({ calls: ["as is 4000"], took: 900 });
+  it("waits for the page even when reading the browser frame alone took longer than the settle time", async () => {
+    expect((await reading([native()], [page(9)], { cost: 800 })).nodes).toBe(9);
+    expect((await reading([native(), page(9), page(9)], ["ACTION_FAILED", "TIMEOUT"], { cost: 800 })).nodes).toBe(9);
+  });
+
+  it("has the plain read tell a small window of another kind even after a slow first read", async () => {
+    expect(await reading([native()], [native()])).toMatchObject({ calls: ["as is 4000", "wait 700"], took: 300 });
+    expect((await reading([native()], [native()], { cost: 900 })).calls).toHaveLength(2);
   });
 
   it("lets another failure end the read, and asks for nothing new on macOS", async () => {

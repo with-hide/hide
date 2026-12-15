@@ -17,10 +17,10 @@ Rule: one place decides it for every click and key, from what the press would do
 | Anything that only mentions one and leads somewhere (`결제 내역`, `게시판 목록`, `삭제된 항목`, `Payment history`) | No; told by where the act stands, last in Korean, Japanese and Chinese and first or last in English (so `Post list` is asked about), by one rule for a button, a link, a row and whatever else a reader calls it (`namedAct`) |
 | A control with no name (an arrow sign or a shortcut such as `Ctrl+Enter` is none), or one whose name could mean anything (`확인`, `완료`, `OK`, `답장`; `tellsItself`), that reaches words still to be sent | Yes; with nothing written beside it, no |
 | The yes of a dialog whose own words speak of such an act or say an amount of money, or of a window that is only such a question | Yes |
-| Return in a box, whatever the modifiers | Yes, as what the send, submit or pay button beside the box does; the key itself is pressed, never a button in its place, and since a key did not reach a window behind others on macOS or Windows (it then ends `unconfirmed` with nothing sent), every agent is told to press the button |
-| Space or Return on a control | As a press on that control |
+| Return or Enter in a box with a draft, whatever the modifiers | Yes, as what the send, submit or pay button beside the box does; the key itself is pressed, never a button in its place, and since Return reached neither a front window nor one behind others on macOS and Windows (it then ends `unconfirmed` with nothing sent), every agent is told to press the button |
+| Space alone or Return on a control | As a press on that control |
 | Delete or Backspace on an item, with no box in the focus | Yes |
-| A shortcut with Ctrl, Alt or the Command key that is no editing, saving or finding one | Only while the window holds words still to be sent |
+| Any other shortcut, even beside a draft | No |
 | A control whose name says something else (굵게, 파일 첨부, 이모지, 취소, 임시저장), a menu button, a control that has a menu or whose part is open, a name that ends in an ellipsis, a box, a setting, a tab | No |
 | A search: its button, Return in its box or in a browser's address bar | No |
 | Anything the agent marks with `--final` | Yes; the mark only adds the question |
@@ -41,7 +41,8 @@ Rule: the step is the thread's own question, so the small ask window, the conver
 - Under that stand the words that go with it exactly as they are in the boxes, each box by its name when there are several, spaces and line breaks kept; a long text scrolls in its own box, which says there is more below. For a delete it is what the row, the dialog or the part around the button says, and for a payment the part around it that says how much.
 - What could not be read is said on the card, never left out unsaid: words not read whole, words past 16,000 characters on the whole card, a password box, a message with no words, a payment with no amount, a delete with nothing that says of what (`무엇인지 읽지 못했어요. 화면에서 확인해 주세요.`).
 - A phone and an outside connection are never sent the path in a project's token (`@project(...)`), so where the words hold one the card says on every screen that a phone shows them without it.
-- Two buttons: the act's own word (보내기, 제출, 삭제, 결제, 누르기), with the key when it is made by one (`Return 키로 보내기`, Enter on Windows), and 직접 할게요. Neither is the default.
+- Two buttons: the act's own word (보내기, 제출, 삭제, 결제, 누르기), with the key when it is made by one (`Return 키로 보내기`, Enter on Windows), and 직접 할게요. The question, both buttons and the note about hidden paths use the same interface language, the one Hide used when it wrote the question.
+  Neither is the default.
 
 Only the first button, pressed on the card by the operator, allows it.
 직접 할게요, a message in the thread, the agent asking something else, the conversation deleted, Ask with a hotkey turned off and a quit press nothing, and so do ten minutes with no answer, after which the question leaves every screen.

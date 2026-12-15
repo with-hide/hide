@@ -43,7 +43,7 @@ function harness(answers: unknown[], file = path.join(fs.mkdtempSync(path.join(o
       // As the act host does: the press is written down, then made, and its end comes later.
       confirmed: (asked, conversationId, begin) => new Promise((finish) => finals.push({ asked, conversationId, began: begin(), finish })),
     },
-    confirmWords: (confirm) => ({ line: `${confirm.app} ‘${confirm.windowTitle}’에 이 글을 보낼까요?`, text: confirm.texts.map((one) => one.text).join("\n"), note: "", yes: "보내기" }),
+    confirmWords: (confirm) => ({ line: `${confirm.app} ‘${confirm.windowTitle}’에 이 글을 보낼까요?`, text: confirm.texts.map((one) => one.text).join("\n"), note: "", yes: "보내기", language: "ko" }),
     journal: new FinalJournal(file, (code) => events.push(`journal ${code}`)),
     ended: (ids) => ended.push(...ids),
     run: (action, stop) => new Promise((finish) => runs.push({ action, stop, finish })),
@@ -332,11 +332,11 @@ describe("a step that is hard to undo is confirmed once", () => {
     const h = harness([needsConfirm()]);
     const told = await asks(h);
     const { id } = told.takeover!;
-    expect(told.takeover).toEqual({ id, line: "KakaoTalk ‘나와의 채팅’에 이 글을 보낼까요?", confirm: { text: "내일 봐요", note: "", yes: "보내기" } });
+    expect(told.takeover).toEqual({ id, line: "KakaoTalk ‘나와의 채팅’에 이 글을 보낼까요?", confirm: { text: "내일 봐요", note: "", yes: "보내기", language: "ko" } });
     // The agent is told what is asked; the text and the facts it is held to stay with the card and the request.
     expect(JSON.stringify(told.confirm)).not.toMatch(/내일 봐요|facts/);
     h.takeover.note({ id, asked: "thread" });
-    expect(h.shown.at(-1)).toEqual({ kind: "asking", id, threadId: 4, line: "KakaoTalk ‘나와의 채팅’에 이 글을 보낼까요?", asked: "thread", confirm: { text: "내일 봐요", note: "", yes: "보내기" } });
+    expect(h.shown.at(-1)).toEqual({ kind: "asking", id, threadId: 4, line: "KakaoTalk ‘나와의 채팅’에 이 글을 보낼까요?", asked: "thread", confirm: { text: "내일 봐요", note: "", yes: "보내기", language: "ko" } });
     await tick();
     expect(h.finals).toEqual([]);
     // Two answers at once, from the phone and the desktop, and one of them delivered twice.

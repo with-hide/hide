@@ -5535,7 +5535,7 @@ impl RightPanelSection {
 }
 
 /// Explicit interface languages shared by every client of this core.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub enum InterfaceLanguage {
     #[serde(rename = "en")]
     English,

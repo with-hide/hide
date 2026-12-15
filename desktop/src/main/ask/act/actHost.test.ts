@@ -49,6 +49,7 @@ type FakeWorld = {
   windows: AdWindow[];
   /** macOS window order front to back, or null when it could not be read. */
   stack: number[] | null;
+  passThrough?: (window: AdWindow) => boolean;
   fieldValue: string;
   buttonPressed: boolean;
   messages: string[];
@@ -545,6 +546,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     sleep: async () => undefined,
     now: () => clock.now,
     marker,
+    passThrough: world.passThrough,
     notes: {
       ended: (one) => void learned.push(one),
       keep: (app, line) => (noted.push([app, line]), noting.saved),
@@ -744,9 +746,9 @@ describe("ActHost", () => {
   it("shows where it presses only while the press runs, gone before its result is read, and only over a target in sight", async () => {
     const order: string[] = [];
     const marker = { on: true, show: (point: { x: number; y: number }) => order.push(`show ${point.x},${point.y}`), hide: () => order.push("hide") };
-    const press = async (world: Partial<FakeWorld>, on = true) => {
+    const press = async (world: Partial<FakeWorld>, on = true, platform: NodeJS.Platform = "darwin") => {
       order.length = 0;
-      const harness = makeHarness({ clickMode: "silent_noop", ...world }, "darwin", { now: 1_000 }, { ...marker, on });
+      const harness = makeHarness({ clickMode: "silent_noop", ...world }, platform, { now: 1_000 }, { ...marker, on });
       const read = ok(await harness.act({ conversationId: "thread:13", action: { kind: "read" } }));
       const reads = harness.world.snapshotSeq;
       harness.world.change = () => void order.push(`read ${harness.world.snapshotSeq - reads}`);
@@ -762,6 +764,10 @@ describe("ActHost", () => {
     const own: AdWindow = { id: "w-300", title: "Hide", app_name: "Hide", pid: 1, bounds: { x: 0, y: 0, width: 800, height: 600 }, is_focused: false, visible: true };
     expect((await press({ windows: [own, WINDOW_SLACK], stack: [300, 100] })).some((step) => step.startsWith("show"))).toBe(false);
     expect((await press({ windows: [own, WINDOW_SLACK], stack: [100, 300] })).some((step) => step.startsWith("show"))).toBe(true);
+    const overlay = { ...own, id: "w-301" };
+    const parked = { stack: null, passThrough: (window: AdWindow) => window.id === overlay.id };
+    expect(await press({ ...parked, windows: [overlay, WINDOW_SLACK] }, true, "win32")).toContain("show 660,520");
+    expect(await press({ ...parked, windows: [overlay, own, WINDOW_SLACK] }, true, "win32")).not.toContain("show 660,520");
     expect((await press({}, false)).some((step) => step.startsWith("show"))).toBe(false);
   });
 
@@ -1386,11 +1392,11 @@ describe("ActHost", () => {
       expect(await pressing({}, [titleBar, ...calendar({ search: { value: "" } }).slice(1)], "@x:day")).toMatchObject({ code: "pressed" });
     });
 
-    it("sends a plain key to what has the focus alone, and a shortcut nowhere beside a draft", async () => {
+    it("presses a shortcut once even beside a draft", async () => {
       const focused = calendar({ search: { value: "" }, rows: [{ value: "초안" }, {}] });
       (focused[1]!.children![1]!.children![0]! as AdNode).states = ["focused"];
       expect(await pressing({}, focused, "", "escape")).toMatchObject({ code: "pressed" });
-      expect(await pressing({}, focused, "", "cmd+n")).toMatchObject({ code: "asks", presses: 0 });
+      for (const key of ["cmd+comma", "cmd+n"]) expect(await pressing({}, focused, "", key), key).toMatchObject({ code: "pressed", presses: 1 });
     });
 
     it("reads once more when the read right before a press stopped short, and presses on what the whole one shows", async () => {
@@ -1691,8 +1697,8 @@ describe("ActHost", () => {
     expect(world.pressCalls).toEqual([]);
   });
 
-  it("asks before Return or Enter in a box, as agent-desktop reads the combo, whatever the modifiers and spaces", async () => {
-    const { act, world } = makeHarness();
+  it("asks before Return or Enter in a written box, whatever the modifiers and spaces", async () => {
+    const { act, world } = makeHarness({ fieldValue: "글" });
     ok(await act({ conversationId: "thread:5", action: { kind: "read" } }));
     for (const key of ["cmd+shift+return", "alt+Return", "option+enter", "ctrl+shift+enter", "KP_Enter", "Shift + NumpadEnter", "re turn", "cmd+ent er"]) {
       expect(await act({ conversationId: "thread:5", action: { kind: "press", key } }), key).toMatchObject({ status: "needs_confirm" });
