@@ -55,6 +55,8 @@ import {
   boxesHold,
   findComposer,
   findSameNode,
+  findScrolledNode,
+  inPage,
   isEditable,
   isFocused,
   findMatchingNode,
@@ -85,6 +87,7 @@ export type ActReader = Pick<
   | "actSetValue"
   | "actClear"
   | "actClick"
+  | "actFocus"
   | "actScroll"
   | "actScrollTo"
   | "actType"
@@ -596,6 +599,22 @@ export class ActHost {
 
   // --- fill ladder: set-value -> Windows MSAA accValue -> needs_physical ------
 
+  /**
+   * A page shows a box's value written from outside only once the box has
+   * the page's focus (Chromium, measured in round 4: the read stays one write
+   * behind for seconds): a write into a page's box that the read does not
+   * show yet is read again after that box is focused, so the write is judged
+   * by what the box holds and a draft it left is seen by the next press.
+   */
+  private async settle(tried: Attempted, node: AdNode, window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null): Promise<Attempted> {
+    if (tried.observed || !this.timeFor()) return tried;
+    const fresh = findSameNode(tried.after.snapshot.tree, node);
+    if (!fresh?.ref_id || !inPage(tried.after.snapshot.tree, fresh)) return tried;
+    const homeDir = tried.after.homeDir;
+    const focused = await this.attempt((ms) => this.deps.reader!.actFocus(fresh.ref_id!, homeDir, ms), window, conversationId, judge);
+    return focused.observed ? focused : { ...tried, after: focused.after };
+  }
+
   private async runFill(ref: string, text: string, request: ActRequest): Promise<ActResult> {
     const found = await this.requireLatestRef(ref, request);
     if ("refusal" in found) return found.refusal;
@@ -614,8 +633,14 @@ export class ActHost {
     const changed = !fieldValueMatches(readFieldText(node), text);
 
     const step1 = text === "" ? "clear" : "set_value";
-    const first = await this.attempt(
-      (ms) => (text === "" ? this.deps.reader!.actClear(ref, session.homeDir, ms) : this.deps.reader!.actSetValue(ref, text, session.homeDir, ms)),
+    const first = await this.settle(
+      await this.attempt(
+        (ms) => (text === "" ? this.deps.reader!.actClear(ref, session.homeDir, ms) : this.deps.reader!.actSetValue(ref, text, session.homeDir, ms)),
+        window,
+        id,
+        judge,
+      ),
+      node,
       window,
       id,
       judge,
@@ -628,7 +653,7 @@ export class ActHost {
     const fresh = findSameNode(after.snapshot.tree, node);
     if (text === "" && fresh?.ref_id && this.timeFor()) {
       const homeDir = after.homeDir;
-      const second = await this.attempt((ms) => this.deps.reader!.actSetValue(fresh.ref_id!, "", homeDir, ms), window, id, judge);
+      const second = await this.settle(await this.attempt((ms) => this.deps.reader!.actSetValue(fresh.ref_id!, "", homeDir, ms), window, id, judge), node, window, id, judge);
       attempts.push(attemptOf("set_value_empty", second, "reported success but the field still holds text"));
       if (second.observed) return this.ok("set_value_empty", changed, second.observed, attempts, second.after);
       after = second.after;
@@ -725,7 +750,7 @@ export class ActHost {
       const matchedTarget = findMatchingNode(current.snapshot.tree, target);
       if (!container) return noListAround();
       // That list, found again for sure; one that left the window is never replaced by another or by the window's middle (review S9).
-      const kept = findSameNode(current.snapshot.tree, container);
+      const kept = findScrolledNode(current.snapshot.tree, container);
       if (!kept) return listGone();
       container = kept;
       direction = directionToward(matchedTarget?.bounds, kept.bounds ?? current.window.bounds);
@@ -784,7 +809,7 @@ export class ActHost {
         last = attempted;
         current = attempted.after;
         if (box) {
-          const kept = findSameNode(current.snapshot.tree, box);
+          const kept = findScrolledNode(current.snapshot.tree, box);
           if (!kept) return listGone();
           container = kept;
         }
@@ -828,7 +853,7 @@ export class ActHost {
   private inView(after: ReadSession, target: AdNode, container: AdNode | null): string | null {
     const matched = findMatchingNode(after.snapshot.tree, target);
     if (!matched || !isNodeVisible(matched, after.window.bounds)) return null;
-    const box = container ? findSameNode(after.snapshot.tree, container) : undefined;
+    const box = container ? findScrolledNode(after.snapshot.tree, container) : undefined;
     if (container && (!box?.bounds || !isNodeVisible(matched, box.bounds))) return null;
     return "element is in view";
   }
@@ -865,10 +890,11 @@ export class ActHost {
       return matched ? normalizeFieldValue(readFieldText(matched)) : null;
     };
 
-    const first = await this.attempt((ms) => this.deps.reader!.actType(targetRef, text, session.homeDir, ms), window, id, (after) => {
+    const typedJudge = (after: ReadSession): string | null => {
       const now = fieldText(after);
       return now !== null && now !== beforeText && now.includes(typed) ? "typed text verified" : null;
-    });
+    };
+    const first = await this.settle(await this.attempt((ms) => this.deps.reader!.actType(targetRef, text, session.homeDir, ms), window, id, typedJudge), node, window, id, typedJudge);
     attempts.push(attemptOf("type_text", first, "reported success but the field did not change"));
     if (first.observed) return this.ok("type_text", true, first.observed, attempts, first.after);
     let after = first.after;
@@ -887,7 +913,7 @@ export class ActHost {
     const fresh = findSameNode(after.snapshot.tree, node);
     if (fresh?.ref_id && this.timeFor()) {
       const homeDir = after.homeDir;
-      const set = await this.attempt((ms) => this.deps.reader!.actSetValue(fresh.ref_id!, combined, homeDir, ms), window, id, judge);
+      const set = await this.settle(await this.attempt((ms) => this.deps.reader!.actSetValue(fresh.ref_id!, combined, homeDir, ms), window, id, judge), node, window, id, judge);
       attempts.push(attemptOf("set_value", set, "reported success but the field did not change"));
       if (set.observed) return this.ok("set_value", true, set.observed, attempts, set.after);
       after = set.after;

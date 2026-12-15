@@ -94,7 +94,8 @@ export const isTextRole = (role: string): boolean => role === "statictext" || ro
  * for what a box holds (`act/ladders.ts`), so the two never disagree.
  */
 export function ownText(node: AdNode, role = node.role): string {
-  if (isTextRole(role)) return clean(node.value) ? (node.value ?? "") : (node.name ?? "");
+  // A run's value is its words whenever it holds any character, a lone space included: a box's text is its runs joined as written.
+  if (isTextRole(role)) return (node.value ?? "").replace(/[\u200b\ufeff]/g, "") ? (node.value ?? "") : (node.name ?? "");
   return clean(node.name) ? (node.name ?? "") : (node.description ?? "");
 }
 

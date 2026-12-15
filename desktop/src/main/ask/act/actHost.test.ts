@@ -58,6 +58,18 @@ type FakeWorld = {
   fieldWordsInName: boolean;
   /** The composer has no value and one empty group inside it. */
   fieldEmptyGroup: boolean;
+  /** The composer's value is a lone line break (an editor's empty mark) and its words sit in a text run's name. */
+  fieldNewlineWordsInName: boolean;
+  /** The composer's value is empty and its text is runs split at each space, as some editors draw words. */
+  fieldRuns: boolean;
+  /** As a browser draws it: the page in a web area, beside the browser's own address bar holding the page's address. */
+  browser: boolean;
+  /** The page shows a box's value written from outside only once the box has its focus, as Chromium does; the read shows this meanwhile. */
+  pageLags: boolean;
+  lagShown?: string;
+  focusCalls: string[];
+  /** The list is part of a page that scrolls as a whole, as a browser page's list is: it moves with each scroll, a screen at a time. */
+  pageScrolls: boolean;
   /** After the first act child, the message list is replaced by another list in another place. */
   listSwapAfterAct: boolean;
   listSwapped: boolean;
@@ -118,11 +130,17 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     sendKeepsDraft: false,
     impostor: false,
     listSwapAfterAct: false,
+    browser: false,
+    pageLags: false,
+    focusCalls: [],
+    pageScrolls: false,
     rowOutsideList: false,
     fieldUnread: false,
     fieldCut: false,
     fieldWordsInName: false,
     fieldEmptyGroup: false,
+    fieldNewlineWordsInName: false,
+    fieldRuns: false,
     listSwapped: false,
     manyButtonsOnSend: 0,
     setValueMode: "ok",
@@ -162,7 +180,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       ref_id: `@${s}:e1`,
       role: "list",
       name: world.listSwapped ? "Threads" : "Messages",
-      bounds: world.listSwapped ? { x: 20, y: 40, width: 300, height: 200 } : { x: 20, y: 40, width: 700, height: 420 },
+      bounds: world.listSwapped ? { x: 20, y: 40, width: 300, height: 200 } : world.pageScrolls ? { x: 20, y: 40 - world.scrollTop, width: 700, height: 1200 } : { x: 20, y: 40, width: 700, height: 420 },
       available_actions: ["Scroll"],
       children: [
         ...world.messages.map((text, index) => ({ role: "statictext", value: text, bounds: { x: 40, y: 60 + index * 40 - world.scrollTop, width: 500, height: 30 } })),
@@ -182,7 +200,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       name: "Composer",
       bounds: { x: 20, y: row, width: 760, height: 40 },
       children: [
-        ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", ...(world.fieldUnread || world.fieldCut || world.fieldEmptyGroup ? {} : { value: world.fieldWordsInName ? "" : world.fieldValue }), ...(world.fieldCut ? { subtree_truncated: true, children: [{ role: "group" }] } : {}), ...(world.fieldEmptyGroup ? { children: [{ role: "group" }] } : {}), ...(world.fieldWordsInName ? { children: [{ role: "statictext", value: "", name: world.fieldValue }] } : {}), states: world.focus === "field" ? ["focused"] : [], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
+        ...(world.composerGone ? [] : [{ ref_id: `@${s}:e2`, role: "textfield", name: "Message", ...(world.fieldUnread || world.fieldCut || world.fieldEmptyGroup ? {} : (world.browser && (world.lagShown ?? world.fieldValue) === "" ? {} : { value: world.fieldNewlineWordsInName ? "\n" : world.fieldWordsInName || world.fieldRuns ? "" : world.lagShown ?? world.fieldValue })), ...(world.fieldNewlineWordsInName ? { children: [{ role: "statictext", value: "", name: world.fieldValue }] } : {}), ...(world.fieldRuns ? { children: world.fieldValue.split(/( )/).filter(Boolean).map((run) => ({ role: "statictext", value: run })) } : {}), ...(world.fieldCut ? { subtree_truncated: true, children: [{ role: "group" }] } : {}), ...(world.fieldEmptyGroup ? { children: [{ role: "group" }] } : {}), ...(world.fieldWordsInName ? { children: [{ role: "statictext", value: "", name: world.fieldValue }] } : {}), states: world.focus === "field" ? ["focused"] : [], available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: row, width: 600, height: 40 } }]),
         { ref_id: `@${s}:e3`, role: "button", name: "Emoji", states: world.buttonPressed ? ["expanded"] : [], available_actions: world.clickMode === "unsupported" ? [] : ["Click"], bounds: { x: 640, y: row, width: 40, height: 40 } },
         ...(world.impostor ? [{ ref_id: `@${s}:e6`, role: "textfield", name: "검색", value: "", states: ["focused"], available_actions: ["SetValue"], bounds: { x: 20, y: row, width: 600, height: 40 } }] : []),
         ...(world.twin ? [{ ref_id: `@${s}:e5`, role: "textfield", name: "Message", value: "", available_actions: ["SetValue"], bounds: { x: 30, y: row, width: 600, height: 40 } }] : []),
@@ -201,7 +219,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       children: Array.from({ length: world.manyButtons }, (_, index) => ({ ref_id: `@${s}:t${index}`, role: "button", name: `Tool ${index}`, available_actions: ["Click"], bounds: { x: 20 + (index % 70) * 10, y: 470, width: 9, height: 20 } })),
     });
   }
-  if (world.noisyStrip) {
+  if (world.noisyStrip || world.browser) {
     // As a browser draws it: the page in a web area, the browser's own tab strip beside it.
     const page: AdNode = { ref_id: `@${s}:page`, role: "webarea", name: "Page", bounds: { x: 0, y: 30, width: 770, height: 570 }, children: children.splice(0) };
     children.push(page, {
@@ -211,6 +229,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       bounds: { x: 780, y: 40, width: 20, height: 400 },
       children: [{ role: "statictext", value: `Tab - Memory usage - ${100 + world.snapshotSeq} MB`, bounds: { x: 780, y: 40 + world.snapshotSeq, width: 20, height: 20 } }],
     });
+    if (world.browser) children.unshift({ ref_id: `@${s}:addr`, role: "textfield", name: "Address and search bar", value: "127.0.0.1:8765/index.html", available_actions: ["SetValue"], bounds: { x: 0, y: 0, width: 800, height: 30 } });
   }
   return { app, snapshot_id: s, complete: true, tree: { ref_id: `@${s}:root`, role: "window", name: app, bounds: { x: 0, y: 0, width: 800, height: 600 }, children } };
 }
@@ -262,6 +281,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       if (world.setValueMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
       if (world.setValueMode === "policy_denied") throw new AgentDesktopError("read", "POLICY_DENIED");
       if (world.editDuringSetValue !== undefined) world.fieldValue = world.editDuringSetValue;
+      if (world.pageLags && world.lagShown === undefined) world.lagShown = world.fieldValue;
       if (world.setValueMode === "ok") world.fieldValue = world.oneLineField ? value.replace(/[\r\n]/g, "") : value;
       return {};
     },
@@ -297,6 +317,13 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       }
       return {};
     },
+    actFocus: async (ref, _home, ms) => {
+      await acting(ms ?? 0);
+      world.focusCalls.push(ref);
+      world.lagShown = undefined;
+      if (ref.endsWith(":e2")) world.focus = "field";
+      return {};
+    },
     actScrollTo: async (_ref, _home, ms) => {
       await acting(ms ?? 0);
       if (world.scrollToMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
@@ -306,7 +333,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     actScroll: async (_ref, _direction, _amount, _home, ms) => {
       await acting(ms ?? 0);
       if (world.scrollContainerMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
-      world.scrollTop += 100;
+      world.scrollTop += world.pageScrolls ? 700 : 100;
       return {};
     },
     actType: async (ref, text, _home, ms) => {
@@ -511,6 +538,14 @@ describe("ActHost", () => {
     expect(result).toMatchObject({ status: "needs_physical", reason: "unchanged_after_background", physical: { kind: "scroll", direction: "down" } });
   });
 
+  it("follows a list that moves with its page as it scrolls, by its name, and answers the move it made", async () => {
+    const byRef = makeHarness({ pageScrolls: true, scrollToMode: "unsupported" });
+    const read = ok(await byRef.act({ conversationId: "thread:5", action: { kind: "read" } }));
+    expect(ok(await byRef.act({ conversationId: "thread:5", action: { kind: "scroll", ref: refOf(read.read, "Old Message") } }))).toMatchObject({ via: "scroll_container", changed: true });
+    const down = makeHarness({ pageScrolls: true });
+    expect(ok(await down.act({ conversationId: "thread:5", action: { kind: "scroll", direction: "down", amount: 3 } }))).toMatchObject({ via: "scroll_container", changed: true });
+  });
+
   it("stops a scroll whose list left the window, and never moves another list or points at the window's middle", async () => {
     const { act, world } = makeHarness({ scrollToMode: "unsupported", listSwapAfterAct: true });
     const read = ok(await act({ conversationId: "thread:5", action: { kind: "read" } }));
@@ -619,12 +654,41 @@ describe("ActHost", () => {
   });
 
   it("reads a box's words as a bundle does, and takes a box with no value and no words for an unread one", async () => {
-    for (const shape of [{ fieldWordsInName: true, fieldValue: "이름에 든 초안" }, { fieldEmptyGroup: true }]) {
+    for (const shape of [{ fieldWordsInName: true, fieldValue: "이름에 든 초안" }, { fieldEmptyGroup: true }, { fieldNewlineWordsInName: true, fieldValue: "줄바꿈 뒤 초안" }]) {
       const { act, world } = makeHarness({ sendName: "↑", ...shape });
       const read = ok(await act({ conversationId: "thread:9", action: { kind: "read" } }));
       expect(await act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(read.read, "↑") } }), JSON.stringify(shape)).toMatchObject({ status: "refused", code: "draft_pending" });
       expect(world.clickCalls).toEqual([]);
     }
+  });
+
+  it("builds a write over the whole box on its runs joined as written, spaces kept", async () => {
+    const { act, world } = makeHarness({ fieldRuns: true, fieldValue: "앞 뒤", typeMode: "unsupported" });
+    expect(ok(await act({ conversationId: "thread:11", action: { kind: "type", text: "!" } }))).toMatchObject({ via: "set_value" });
+    expect(world.fieldValue).toBe("앞 뒤!");
+  });
+
+  it("reads a page's box again after focusing it when the write does not show yet, so the write is confirmed and its draft stops a press", async () => {
+    const { act, world } = makeHarness({ browser: true, pageLags: true, focus: "none" });
+    const read = ok(await act({ conversationId: "thread:11", action: { kind: "read" } }));
+    expect(ok(await act({ conversationId: "thread:11", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "초안" } }))).toMatchObject({ via: "set_value", changed: true });
+    expect(world.focusCalls).toHaveLength(1);
+    const again = ok(await act({ conversationId: "thread:11", action: { kind: "read" } }));
+    expect(await act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(again.read, "Emoji") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    const native = makeHarness({ pageLags: true, setValueMode: "silent_noop", focus: "none" });
+    const plain = ok(await native.act({ conversationId: "thread:11", action: { kind: "read" } }));
+    await native.act({ conversationId: "thread:11", action: { kind: "fill", ref: refOf(plain.read, "Message"), text: "초안" } });
+    expect(native.world.focusCalls).toEqual([]);
+  });
+
+  it("counts only the page's boxes in a browser: its address bar is no draft, and an input the page hands with no value and nothing inside is empty", async () => {
+    const empty = makeHarness({ browser: true, fieldUnread: true });
+    const read = ok(await empty.act({ conversationId: "thread:11", action: { kind: "read" } }));
+    expect(ok(await empty.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(read.read, "Emoji") } }))).toMatchObject({ status: "ok" });
+    const drafted = makeHarness({ browser: true, fieldValue: "페이지 칸의 초안" });
+    const again = ok(await drafted.act({ conversationId: "thread:11", action: { kind: "read" } }));
+    expect(await drafted.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(again.read, "Emoji") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    expect(drafted.world.clickCalls).toEqual([]);
   });
 
   it("presses nothing whose words changed since the agent's read: the node read now is the one checked", async () => {
