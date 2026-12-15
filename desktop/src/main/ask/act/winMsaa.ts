@@ -184,7 +184,8 @@ export type PostedClick = "sent" | "kind" | "nowhere" | "failed";
 
 export type WinBackgroundFallback = {
   postClick(windowId: string, point: { x: number; y: number }): Promise<PostedClick>;
-  setMsaaValue(windowId: string, bounds: AdRect, value: string): Promise<MsaaOutcome>;
+  /** Within `ms`, the act's time left, never more than `WIN_ACT_DEADLINE_MS`. */
+  setMsaaValue(windowId: string, bounds: AdRect, value: string, ms: number): Promise<MsaaOutcome>;
   postWheel(windowId: string, point: { x: number; y: number }, direction: ActDirection, amount: number): Promise<boolean>;
   stop(): Promise<void>;
 };
@@ -236,7 +237,7 @@ export class WinMsaaFallback implements WinBackgroundFallback {
     });
   }
 
-  async setMsaaValue(windowId: string, bounds: AdRect, value: string): Promise<MsaaOutcome> {
+  async setMsaaValue(windowId: string, bounds: AdRect, value: string, ms: number): Promise<MsaaOutcome> {
     const handle = handleOf(windowId);
     if (!handle) return "failed";
     const encoded = Buffer.from(value, "utf8").toString("base64");
@@ -244,7 +245,7 @@ export class WinMsaaFallback implements WinBackgroundFallback {
       .run(
         "powershell.exe",
         powershellArgs(msaaCommand(handle, bounds)),
-        WIN_ACT_DEADLINE_MS,
+        Math.max(0, Math.min(WIN_ACT_DEADLINE_MS, ms)),
         () => ({ ...this.env(), HIDE_ACT_VALUE_B64: encoded }),
         false,
       )

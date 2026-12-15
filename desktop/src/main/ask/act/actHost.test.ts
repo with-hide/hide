@@ -25,6 +25,10 @@ type FakeWorld = {
   clears: string[];
   /** What a box's own states read live right before a write: a list, or the read fails. */
   liveStates: string[] | "fails";
+  /** Live states of the element whose ref ends so, over `liveStates`. */
+  liveStatesOf: Record<string, string[]>;
+  /** The time each Windows MSAA write was given, and the act's time left when it was asked. */
+  msaaTimes: { ms: number; left: number }[];
   /** How long a check inside a write's turn takes on the act's clock. */
   getCost: number;
   /** What a click posted to the window's own queue does: the window's kind takes none, it presses, or it is taken and shows nothing. */
@@ -201,6 +205,8 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     getCost: 0,
     postMode: "kind",
     posted: [],
+    liveStatesOf: {},
+    msaaTimes: [],
     units: 0,
     unitSteps: [],
     asked: [],
@@ -418,6 +424,8 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
         world.fieldValue = "";
       } else if (key.toLowerCase() === "escape") {
         world.buttonPressed = false;
+      } else if (/^[a-z]$/i.test(key) && world.focus === "field" && world.pressMode === "ok") {
+        world.fieldValue += key;
       }
       return {};
     },
@@ -448,6 +456,8 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
             case "get":
               clock.now += world.getCost;
               if (args[2] === "states") {
+                const own = Object.entries(world.liveStatesOf).find(([suffix]) => words[0]!.endsWith(suffix));
+                if (own) return { value: own[1] };
                 if (world.liveStates === "fails") throw new AgentDesktopError("read", "AMBIGUOUS_TARGET");
                 return { value: world.liveStates };
               }
@@ -474,7 +484,8 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
   const winFallback: WinBackgroundFallback | null =
     platform === "win32"
       ? {
-          setMsaaValue: async (_windowId, bounds, value) => {
+          setMsaaValue: async (_windowId, bounds, value, ms) => {
+            world.msaaTimes.push({ ms, left: 15_000 - clock.now });
             world.msaaBounds.push(bounds);
             if (world.msaaMode === "no_match" || world.msaaMode === "protected" || world.msaaMode === "refused") return world.msaaMode;
             if (world.msaaMode === "ok") world.fieldValue = value;
@@ -1893,7 +1904,7 @@ describe("ActHost after a write and around drafts", () => {
 
     it("takes a key that types into the box with the focus, or out of it, for a write", async () => {
       const typed = makeHarness({ fieldValue: "" });
-      expect(await typed.act({ ...conversation, action: { kind: "press", key: "a" } })).toMatchObject({ status: "needs_physical" });
+      expect(await typed.act({ ...conversation, action: { kind: "press", key: "a" } })).toMatchObject({ status: "ok", observed: "the box's text changed" });
       expect(typed.world.unitSteps).toEqual(["get states", "press"]);
       // The window is locked for the turn, as after any write.
       const read = await readNow(typed);
@@ -2015,6 +2026,45 @@ describe("ActHost after a write and around drafts", () => {
       clock.now = 0;
       expect(await harness.act({ ...conversation, action: { kind: "fill", ref: refOf(view, "Message"), text: "x" } })).toMatchObject({ status: "refused", code: "timed_out" });
       expect([harness.world.writes, clock.now <= 14_000]).toEqual([[], true]);
+    });
+
+    it("checks the very element a key goes to right before it, not only the box around it", async () => {
+      const inner = (snapshot: AdSnapshot) => {
+        const box = composer(snapshot);
+        box.states = [];
+        box.children = [{ ref_id: `@${snapshot.snapshot_id}:clr`, role: "button", states: ["focused"], available_actions: ["Click"], bounds: { ...box.bounds!, width: 20 } }];
+      };
+      for (const [own, code] of [[[], "not_focused"], [["focused", "secure"], "protected_field"]] as const) {
+        const harness = makeHarness({ fieldValue: "", focus: "none", change: inner, liveStatesOf: { ":clr": [...own] } });
+        expect(await harness.act({ ...conversation, action: { kind: "press", key: "a" } })).toMatchObject({ status: "refused", code });
+        expect(harness.world.pressCalls).toEqual([]);
+      }
+    });
+
+    it("names no password box in any answer, a screen step's label included", async () => {
+      const harness = makeHarness({ clickMode: "unsupported", change: (snapshot) => void Object.assign(composer(snapshot), { states: ["secure", "readonly"], name: "비밀 이름", description: "비밀 설명", available_actions: ["Click"] }) });
+      await readNow(harness);
+      const answer = JSON.stringify(await harness.act({ ...conversation, action: { kind: "click", ref: "@s1:e2" } }));
+      expect([answer.includes("비밀 이름"), answer.includes("비밀 설명")], answer.slice(0, 400)).toEqual([false, false]);
+    });
+
+    it("judges a key into a box as it judges a write: not known when the box does not show it whole, never handed to the keyboard", async () => {
+      const silent = makeHarness({ fieldValue: "", pressMode: "silent_noop" });
+      expect(await silent.act({ ...conversation, action: { kind: "press", key: "ctrl+v" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+      // The key went in, but the read after it stopped short: not known, never `ok`.
+      const cut: Harness = makeHarness({ fieldValue: "", change: (snapshot) => void (cut.world.pressCalls.length > 0 && (snapshot.complete = false)) });
+      expect(await cut.act({ ...conversation, action: { kind: "press", key: "a" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+    });
+
+    it("gives Windows' fallback write only the act's time left", async () => {
+      const clock = { now: 0 };
+      const harness = makeHarness({ setValueMode: "unsupported", msaaMode: "no_match" }, "win32", clock);
+      const view = await readNow(harness);
+      clock.now = 1_000;
+      // Each check before the write takes 1.5 s of the turn's 4 s: the write gets what is left of it, not 4 s of its own.
+      harness.world.getCost = 1_500;
+      await harness.act({ ...conversation, action: { kind: "fill", ref: refOf(view, "Message"), text: "x" } });
+      expect(harness.world.msaaTimes.map((time) => time.ms <= 2_500)).toEqual([true]);
     });
 
     it("writes once into an empty box and keeps what it was given as it was", async () => {

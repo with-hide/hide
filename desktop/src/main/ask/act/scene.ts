@@ -16,6 +16,7 @@ import { isSendControl, type PhysicalPoint, type PhysicalTarget } from "./contra
 import { alike, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, shownWhole } from "./find";
 import { pressSends, takesPress } from "./press";
 import { scrolls, scrollsOnly } from "./scroll";
+import { isSecure } from "./box";
 
 export type SceneRead = { window: { pid: number; bounds?: AdRect }; snapshot: AdSnapshot };
 
@@ -48,9 +49,7 @@ const lasting = (states: readonly string[] | undefined): string[] => (states ?? 
 const own = (node: AdNode): unknown[] => [
   node.role,
   node.subrole,
-  node.name,
-  node.value,
-  node.description,
+  ...(isSecure(node) ? [] : [node.name, node.value, node.description]),
   lasting(node.states),
   [...(node.available_actions ?? [])].sort(),
   node.bounds,
@@ -176,7 +175,11 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
     target: {
       pid: read.window.pid,
       frame,
-      parts: parts.map(({ role, name, value, description, states, available_actions, bounds }) => ({ role, name, value, description, states: lasting(states), available_actions, bounds })),
+      // A password box's words, name and description stay out of it, as out of every answer.
+      parts: parts.map((part) => {
+        const { role, name, value, description, states, available_actions, bounds } = part;
+        return { role, ...(isSecure(part) ? {} : { name, value, description }), states: lasting(states), available_actions, bounds };
+      }),
       at: places.map((place) => [...place]),
       around: digest(shownIn(frame, around)),
       line: digest(line.filter((node) => !inAround.has(node)).map(own)),
