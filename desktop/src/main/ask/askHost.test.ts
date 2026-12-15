@@ -4,7 +4,7 @@ import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
 const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], cursor: { x: 0, y: 0 } }));
-type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; focused: boolean; webContents: unknown };
+type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; focused: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
     options: Record<string, unknown>;
@@ -27,7 +27,9 @@ vi.mock("electron", () => {
     once() {}
     setBounds(bounds: AdRect) { this.bounds = bounds; }
     getBounds() { return this.bounds; }
-    setAlwaysOnTop() {}
+    // As Windows has it: one put on top while minimized comes back under the windows that are.
+    onTop = false;
+    setAlwaysOnTop(on: boolean) { this.onTop = on && !this.minimized; }
     setContentProtection() {}
     setVisibleOnAllWorkspaces() {}
     ignoring: unknown[] = [];
@@ -582,7 +584,8 @@ describe("a press", () => {
         closePick();
         expect([platform, ask().visible && !ask().minimized, ask().focused, ask().opacity]).toEqual([platform, false, false, 0]);
         await host.press();
-        expect([ask().visible, ask().minimized, ask().focused]).toEqual([true, false, true]);
+        // Over the overlay again: under it, Windows takes the page for covered and it stops drawing (seen 2026-12-15).
+        expect([ask().visible, ask().minimized, ask().focused, ask().onTop]).toEqual([true, false, true, true]);
         host.cool();
       });
     }

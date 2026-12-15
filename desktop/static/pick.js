@@ -25,6 +25,8 @@ let press = null;
 let lastPoint = null;
 /** The window and element last told to the host as outlined. */
 let told = "";
+/** The pick its tag was last placed for, and on which side. */
+let tagged = { key: "", above: true };
 
 const target = document.getElementById("target");
 const targetTag = document.getElementById("target-tag");
@@ -100,21 +102,27 @@ function clampPos(el, x, y) {
   el.style.top = `${Math.round(Math.min(Math.max(y, EDGE_PAD), maxY))}px`;
 }
 
-/** Places the primary PickTag above a window or an element, below a region or where there is no room above, and inside a window that reaches the screen's top. */
+/**
+ * Places the primary PickTag above a window, or inside one that reaches the screen's top, and at an element's or a
+ * region's edge away from the pointer, since the small window opens at the edge nearest it and would cover the tag.
+ */
 function placeTargetTag(picked) {
   if (!targetTag) return;
   if (!picked || !picked.tag || !overlaps(picked.rect)) {
     targetTag.hidden = true;
     return;
   }
+  // Decided once for each pick: the pointer moves on, and the tag stays where it is.
+  const key = JSON.stringify([picked.kind, picked.windowId, picked.elementId || null, picked.kind === "region" ? picked.rect : null]);
+  if (key !== tagged.key) tagged = { key, above: !lastPoint || lastPoint.y - picked.rect.y >= picked.rect.height / 2 };
   targetTag.textContent = picked.tag;
   targetTag.hidden = false;
   const rx = picked.rect.x - state.display.x;
   const ry = picked.rect.y - state.display.y;
   const height = tagHeight(targetTag);
-  const above = ry - height - TAG_GAP >= EDGE_PAD;
-  if (picked.kind === "window" && !above) clampPos(targetTag, rx + TAG_GAP, ry + TAG_GAP);
-  else clampPos(targetTag, rx, picked.kind !== "region" && above ? ry - height - TAG_GAP : ry + picked.rect.height + TAG_GAP);
+  const room = ry - height - TAG_GAP >= EDGE_PAD;
+  if (picked.kind === "window" && !room) clampPos(targetTag, rx + TAG_GAP, ry + TAG_GAP);
+  else clampPos(targetTag, rx, room && (picked.kind === "window" || tagged.above) ? ry - height - TAG_GAP : ry + picked.rect.height + TAG_GAP);
 }
 
 /** Places a quiet PickTag beside a hovered element (right side centered, flipping left/above/below near edges). */
@@ -255,6 +263,7 @@ function clear() {
   press = null;
   lastPoint = null;
   told = "";
+  tagged = { key: "", above: true };
   for (const element of [target, targetTag, hover, hoverLabel, drag, dragLabel, face]) element.hidden = true;
   for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
   window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.hidePick.pointer("cleared", 0, 0)));

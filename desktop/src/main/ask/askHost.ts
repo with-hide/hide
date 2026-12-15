@@ -1033,6 +1033,9 @@ export class AskHost {
   private holdKeyboard(session: Session, url: string): void {
     const ask = this.readyAsk(url);
     ask.setOpacity(0);
+    // Back from minimized first: a window put on top while Windows holds it minimized comes back under the overlay,
+    // where Chromium takes it for covered and its page stops drawing.
+    if (ask.isMinimized()) ask.restore();
     ask.setBounds(askWindowBounds({ pointer: session.pointer, beside: null }, screen.getDisplayNearestPoint(session.pointer).workArea, this.askHeight));
     // Above the overlay while the pick is up (the overlay sits at pop-up-menu level), over a full-screen app too.
     ask.setAlwaysOnTop(true, "screen-saver");
@@ -1041,7 +1044,6 @@ export class AskHost {
     ask.setContentProtection(true);
     this.pointer?.pass();
     this.sendChoosing(session);
-    if (ask.isMinimized()) ask.restore();
     if (this.deps.showInactive) ask.showInactive();
     else {
       ask.show();

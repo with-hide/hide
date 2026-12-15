@@ -540,7 +540,9 @@ it("asks the host for a height only when it changes", async () => {
   await render();
   const page = document.querySelector<HTMLElement>("[data-window-card]")!;
   let tall = 200;
-  page.getBoundingClientRect = () => ({ height: tall }) as DOMRect;
+  Object.defineProperty(page, "offsetHeight", { get: () => tall });
+  // Drawn smaller while it unfolds, which is not the height it asks for.
+  page.getBoundingClientRect = () => ({ height: tall * 0.35 }) as DOMRect;
   resized();
   await type("한 글자씩");
   resized();

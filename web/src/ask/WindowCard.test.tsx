@@ -16,7 +16,13 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { resized = run; } observe() {} unobserve() {} disconnect() {} });
   height = 100;
-  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ left: 20, top: 12, width: 382, height }) as DOMRect);
+  // The card is told by its layout: while it unfolds from a smaller size its drawn box is smaller, and that would stay.
+  const laid = (name: "offsetLeft" | "offsetTop" | "offsetWidth" | "offsetHeight", read: () => number) => vi.spyOn(HTMLElement.prototype, name, "get").mockImplementation(read);
+  laid("offsetLeft", () => 20);
+  laid("offsetTop", () => 12);
+  laid("offsetWidth", () => 382);
+  laid("offsetHeight", () => height);
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(() => ({ left: 20, top: 12, width: 382 * 0.35, height: height * 0.35 }) as DOMRect);
 });
 afterEach(async () => {
   await act(async () => root?.unmount());

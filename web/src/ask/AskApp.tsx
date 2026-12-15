@@ -34,6 +34,7 @@ import type { DeskItem, DeskJob, DeskThreadRow } from "../snapshot";
 import { useShellStore } from "../store";
 import { useConversationFoot } from "../useConversationFoot";
 import { connectShell, type DispatchFn } from "../ws";
+import { layoutBox } from "./layoutBox";
 import { WindowCard } from "./WindowCard";
 import { askCall, askKey, bundleFiles, keyHintsFor, lastAnswerStart, modKey, talkFrom, targetWords } from "./ask";
 
@@ -304,7 +305,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const measure = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const height = Math.ceil(element.getBoundingClientRect().height);
+        const { height } = layoutBox(element);
         if (height === asked) return;
         asked = height;
         bridge.setHeight(height);
