@@ -334,6 +334,11 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
   await page.locator('[data-phone-back="thread"]').tap();
   await expect.poll(() => scroller.evaluate((box) => box.scrollTop)).toBeCloseTo(read, 0);
 
+  // Going on with the conversation from up there brings it to its end, at the message just sent.
+  await page.locator('[data-phone-bot-input="bot:hide"]').fill("고마워, 그렇게 하자");
+  await page.locator("[data-phone-bot-send]").tap();
+  await expect(message(30)).toBeInViewport();
+
   // The pill: the bot's threads, and back.
   await page.locator("[data-desk-head-now]").tap();
   await expect(page.locator('[data-phone-bot-threads="hide"] [data-phone-bot-item="48"]')).toBeVisible();

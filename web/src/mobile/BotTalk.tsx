@@ -142,6 +142,15 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   const later = useCallback(() => { if (thread !== null && lastItem !== undefined) readLater(thread, lastItem); }, [thread, lastItem]);
   useThreadEdges(scroller, stick, items, olderMore, held?.newer, earlier, later);
 
+  // A message taken from this box brings the conversation to its end, where it stands, as on the desktop.
+  const key = boxKey(box);
+  const sending = usePhone((s) => s.botSending?.box === key);
+  const sent = useRef(false);
+  useEffect(() => {
+    if (sent.current && !sending && usePhone.getState().botRefusal?.box !== key) stick.current = true;
+    sent.current = sending;
+  }, [sending, key]);
+
   // The tray over the box, the desktop room's own (`useThreadTray`): what the thread asks, the Views its sessions made not
   // looked at yet, opening full screen, and what its agent runs in the background; a session it started opens nothing here
   // (B40) but a mission's session it started, whose own ask the thread's line is, opens to be answered (mission-147), and a
@@ -197,7 +206,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
         box={box} placeholder={placeholder} label={label} agent={row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
         context={contextShown(held?.context ?? null, lasting)} blocked={blocked} agents={agents} waiting={(held?.queued.length ?? 0) > 0}
       />
-      <MessageSheet post={raised} box={boxKey(box)} onStart={onStart} onLift={setLift} onClose={() => setRaised(null)} />
+      <MessageSheet post={raised} box={key} onStart={onStart} onLift={setLift} onClose={() => setRaised(null)} />
     </>
   );
 }

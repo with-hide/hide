@@ -57,6 +57,8 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
   let posted: { text: string; files: PhoneFile[] } | null = null;
   // The thread the phone opened from a message of the conversation.
   let opened: { item: number; text: string } | null = null;
+  // What the phone said in the conversation since.
+  const told: PhoneItem[] = [];
   const from = (item: number, opened_by: "operator" | "bot" = "bot") => (talk() ? { origin: { conversation: TALK, item, opened_by, asked_in: "conversation" as const } } : {});
   const row = (number: number, title: string, minutes: number, over: Partial<PhoneThreadRow> = {}): PhoneThreadRow => ({
     number, bot: "hide", at_unix_ms: at(minutes + 2), last_at_unix_ms: at(minutes), last_reply_at_unix_ms: at(minutes), agent: "claude", title, files: 0, replies: 1, sessions: 0,
@@ -83,7 +85,7 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
   const bot = (id: string, name: string, look: { animal: "fox"; color: "teal" } | null) => {
     const pick = shown(id);
     return { id, name, default: id === "hide", look, agent: pick.agent, model: label(pick.agent, pick.model, "models"), effort: label(pick.agent, pick.effort, "efforts"), selection: pick,
-      unread: id === "hide" && !authors(), turn: id === "hide" && !authors(), counts: id === "hide" && !authors() ? { asking: 2, active: 1 } : { asking: 0, active: 0 }, more: false, ...(talk() ? { rows_rev: 1, conversation: id === "hide" ? { number: TALK, rev: 1, row: talkRow() } : null, listed: 6 } : {}) };
+      unread: id === "hide" && !authors(), turn: id === "hide" && !authors(), counts: id === "hide" && !authors() ? { asking: 2, active: 1 } : { asking: 0, active: 0 }, more: false, ...(talk() ? { rows_rev: 1, conversation: id === "hide" ? { number: TALK, rev: talkRow().rev, row: talkRow() } : null, listed: 6 } : {}) };
   };
   const talkRow = () => row(TALK, "Hide", 3, { source: "conversation", mark: "quiet" });
   /** The conversation: thirty messages in turn, which fill more than a screen. */
@@ -92,7 +94,7 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
     : { kind: "reply", id, agent: "claude", text: `${id}번째 답이에요. 살펴보고 알려 드릴게요.`, at_ms: at(40 - id), state: "done", sessions: [], missions: [] });
   const talkPage = (): PhoneThreadPage => ({
     row: talkRow(), head: { item: 1, text: "", mentions: [], files: [], at_unix_ms: at(40), is_start: true },
-    items: Array.from({ length: 28 }, (_, index) => said(index + 2)), more: false, queued: [], selection: threadPick,
+    items: [...Array.from({ length: 28 }, (_, index) => said(index + 2)), ...told], more: false, queued: [], selection: threadPick,
   });
   const frame = (): ServerFrame => ({ type: "bots", agents: off() ? [] : AGENTS, bots: [bot("hide", "Hide", null), bot("notes", "메모", { animal: "fox", color: "teal" })], rows: rows(), asks: [], resting: [] } as ServerFrame);
   const page = (number: number): PhoneThreadPage => {
@@ -149,7 +151,11 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
         opened = { item: start.item, text: String(call.send.text) };
         return { ok: true, value: { thread: 50 } };
       }
-      if (call.send.source === "conversation") return { ok: true, value: { thread: TALK } };
+      if (call.send.source === "conversation") {
+        told.push({ kind: "user", id: 30 + told.length, text: String(call.send.text), at_ms: at(0), mentions: [], files: [] });
+        revs[TALK] = told.length + 1;
+        return { ok: true, value: { thread: TALK } };
+      }
       if (call.send.thread === undefined) posted = { text: String(call.send.text), files: stages.map((stage) => ({ name: uploaded(stage)!, stored: `${stage}-${uploaded(stage)}` })) };
       return { ok: true, value: { thread: 49 } };
     }
