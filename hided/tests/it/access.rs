@@ -440,11 +440,17 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     let status = tool.run(&["access", "status", "--json"]);
     assert_eq!(status.json()["value"]["name"], "hermes", "{}", status.out);
 
-    // The code is spent. A malformed invite asks for a fresh copy.
+    // A spent code needs a new invite; malformed input also asks for a fresh copy.
     let other = Tool::new(root.path(), "other-home");
-    other
-        .run(&["access", "join", &code])
-        .refused("access_code_invalid");
+    let spent = other.run(&["access", "join", &code]);
+    spent.refused("access_code_invalid");
+    assert!(
+        spent.out.contains("directly")
+            && spent.out.contains("new one")
+            && spent.out.contains("bot overview"),
+        "{}",
+        spent.out
+    );
     other
         .run(&["access", "join", "not-a-code"])
         .refused("access_code_invalid");
@@ -520,6 +526,7 @@ async fn local_commands_run_as_the_operator_without_requesting_a_connection() {
     assert!(!hide_kit::layout::access_keys(&tool.home).exists());
     let old_code = tool.run(&["bot", "join", "K7Q4-MZ2P-X3RD", "--json"]);
     old_code.refused("access_code_invalid");
+    assert!(old_code.out.contains("directly") && old_code.out.contains("bot overview"));
     for args in [
         &["access", "status", "--json"][..],
         &["access", "list", "--json"],

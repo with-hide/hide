@@ -85,7 +85,7 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
             "Choose a different name in the bot overview or disconnect the existing connection there."
         }
         "access_code_invalid" => {
-            "Copy the code again from the bot overview and run hide bot join <code>."
+            "The code is incomplete, unknown, expired or used. On this computer run hide directly. For a bot connection copy the whole code again, or get a new one, from the bot overview and run hide bot join <code>."
         }
         "access_join_pending" => {
             "This home has a join that did not finish; run hide bot join with that invite again to finish it, then run this one"

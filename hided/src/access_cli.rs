@@ -1502,7 +1502,7 @@ mod tests {
             assert_eq!(refusal.code, "access_code_invalid", "{old}");
             assert_eq!(
                 refusal.message,
-                "Copy the code again from the bot overview and run hide bot join <code>."
+                "The code is incomplete, unknown, expired or used. On this computer run hide directly. For a bot connection copy the whole code again, or get a new one, from the bot overview and run hide bot join <code>."
             );
         }
     }
