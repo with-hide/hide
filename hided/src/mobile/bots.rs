@@ -378,6 +378,7 @@ mod tests {
                     counts: Default::default(),
                     more: false,
                     sources: Vec::new(),
+                    conversation: None,
                 })
                 .collect(),
             ..PhoneBots::default()

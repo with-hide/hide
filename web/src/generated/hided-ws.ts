@@ -141,6 +141,11 @@ export type SnapshotSections =
   | AccessResult
   | AccessSnapshot
   | DeskThreadOpener
+  | DeskThreadPlace
+  | DeskThreadStart
+  | DeskThreadOrigin
+  | DeskBotConversation
+  | WindowThread
   | AccessIdPayload
   | BotStarter
   | GuestPaneClosePayload
@@ -200,6 +205,19 @@ export type DeskThreadOpener =
       kind: "connection";
       id: string;
       name: string;
+    };
+/**
+ * The centre conversation and hotkey each have one row per bot. Outside posts are grouped by opener.id (connection), opener.from (program) or terminal.
+ */
+export type DeskThreadPlace = "conversation" | "hotkey" | "connection" | "program" | "terminal";
+/**
+ * A shortcut places the new message and opens its thread in one send. A draft names an existing message. Repeat the draft's intent to retrieve the same thread.
+ */
+export type DeskThreadStart =
+  | "new"
+  | {
+      conversation: number;
+      item: number;
     };
 
 export interface HideWireTypes {
@@ -1259,6 +1277,27 @@ export interface AccessConnection {
    * Open missions those agents conduct.
    */
   mission_count: number;
+}
+export interface DeskThreadOrigin {
+  conversation: number;
+  item: number;
+  opened_by: "operator" | "bot" | "automation";
+  asked_in: "conversation" | "thread";
+}
+/**
+ * On desk_threads.bots the conversation is its row, on the phone just number and rev. Null until the first message, absent on older hosts. The conversation never enters the post list.
+ */
+export interface DeskBotConversation {
+  number: number;
+  rev: number;
+  [k: string]: unknown;
+}
+/**
+ * A window reports both visible places together. Null or absent conversation while the room is covered or in the background.
+ */
+export interface WindowThread {
+  thread: number | null;
+  conversation?: number | null;
 }
 /**
  * Payload of access_revoke (a connection `id`, whose next command is refused and whose waiting read ends) and access_invite_cancel (a made connection `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.

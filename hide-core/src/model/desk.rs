@@ -2211,6 +2211,48 @@ pub enum DeskThreadBlocked {
 pub enum DeskThreadSource {
     /// Asked with the hotkey from the small window over another app.
     Hotkey,
+    /// The bot's lasting conversation in the room.
+    Conversation,
+    /// The following places label outside posts. A window cannot select them.
+    Connection,
+    Program,
+    Terminal,
+}
+
+/// The first send of a draft names its conversation item. A shortcut
+/// instead places the item and starts its thread together.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum DeskThreadStart {
+    #[serde(rename = "new")]
+    New,
+    #[serde(untagged)]
+    Message { conversation: u64, item: u64 },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskThreadOpenedBy {
+    Operator,
+    Bot,
+    Automation,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskThreadAskedIn {
+    Conversation,
+    Thread,
+}
+
+/// The item id survives paging and archival. The opener and the place
+/// work was requested are independent of the author of that item.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadOrigin {
+    pub conversation: u64,
+    pub item: u64,
+    pub opened_by: DeskThreadOpenedBy,
+    pub asked_in: DeskThreadAskedIn,
 }
 
 /// The most bytes of what a source message tells its agent alone about
@@ -2334,6 +2376,8 @@ pub struct DeskThreadRow {
     /// `sources`; absent for an ordinary thread and from a core before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<DeskThreadSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<DeskThreadOrigin>,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
     /// When Hide Bot sent the reply used for this row's preview.
@@ -2786,9 +2830,11 @@ pub struct DeskThreadsSection {
 
 /// One bot's threads, over all of them, not only the rows the section
 /// carries.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct DeskBotThreads {
     pub bot: String,
+    /// Absent on an older host, null until the first message.
+    pub conversation: Option<DeskThreadRow>,
     /// The latest row revision of this bot, including rows left out of a frame.
     pub rows_rev: u64,
     /// A thread of it has a reply the operator has not read (B2).
@@ -3038,6 +3084,11 @@ pub struct DeskThreadSend {
     /// A reply names its thread and leaves this out.
     #[serde(default)]
     pub source: Option<DeskThreadSource>,
+    #[serde(default)]
+    pub start: Option<DeskThreadStart>,
+    /// The operator's choice for a blocked conversation.
+    #[serde(default)]
+    pub continue_with: Option<AdapterId>,
     /// What its agent alone reads after the words, about where it was asked
     /// (a hotkey's window or region, as `askBundleText` writes it), never
     /// drawn in the conversation; at most [`DESK_CONTEXT_BYTES`].

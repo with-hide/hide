@@ -6,9 +6,9 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // layout. Every selector is a lookup: the snapshot carries every tab's layout,
 // so a tab switch never draws a waiting state (PRD S2 B3).
 
-import type { AgentLogoMode, DeskMentionThread, DeskThreadOpener, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
+import type { AgentLogoMode, DeskMentionThread, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
 
-export type { DeskThreadOpener, ThreadSource } from "./generated/hided-ws";
+export type { DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadStart, ThreadSource } from "./generated/hided-ws";
 
 /** The status codes the core sends in `status_code`; the catalogs name one word for each (agents.status.*). */
 export type AgentStatusCode = "error" | "question" | "approval" | "working" | "done" | "idle" | "unknown" | "starting" | "waiting" | "unfinished" | "stopped" | "attached" | "sleeping" | "waking" | "sleep_failed";
@@ -3644,7 +3644,7 @@ export type DeskItem =
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /** The thread's profile changed: its next turn opens a new session in that profile's account, carrying the conversation; `name` is null for the built-in one (mission-132). */
-  | { kind: "profile"; id: number; name: string | null }
+  | { kind: "profile"; id: number; name: string | null; agent?: DeskAgentId }
   /**
    * A request the agent made that waits for the operator (D-92): `options`
    * are the agent's own answers in its order, `chosen` the kind of the one
@@ -4029,7 +4029,7 @@ export type DeskThreadCounts = { asking: number; reads: number; active: number }
  * One bot's threads over all of them (B2, B7): its tile's dots, its room's head, 개요's first line and `개요 › 지금`
  * (`counts`) and its 개요's parts, which the core composes from every thread of the bot (absent from a core before them).
  */
-export type DeskBotThreads = { bot: string; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number };
+export type DeskBotThreads = { bot: string; conversation?: DeskThreadRow | null; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number };
 
 /**
  * A project a thread worked in as every screen names it (operator 2026-12-04, drawing ⑫): the catalog's name while
@@ -4179,8 +4179,9 @@ export type DeskThreadRow = {
   bot?: string;
   /** Who wrote its post: the operator, or an automation, with its name and the day it posted (PRD bot-automation D-07, D-16). */
   opener: DeskThreadOpener;
-  /** The place it is its bot's source conversation of (mission-156, E3): it rides in the section's `sources`, never the list's rows; absent for an ordinary thread. */
-  source?: DeskThreadSource;
+  /** Centre in bots[].conversation, hotkey in sources, outside posts in the pageable rows. */
+  source?: DeskThreadPlace;
+  origin?: DeskThreadOrigin;
   at_unix_ms: number;
   last_at_unix_ms: number;
   last_reply_at_unix_ms?: number;

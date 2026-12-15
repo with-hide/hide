@@ -467,6 +467,7 @@ fn bot_asks(asks: &[(&str, u64)]) -> PhoneBots {
             counts: Default::default(),
             more: false,
             sources: Vec::new(),
+            conversation: None,
         }],
         asks: asks
             .iter()

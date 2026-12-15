@@ -3,7 +3,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { callDeskThreads, configureDeskThreadCalls, keptOnRefusal, receiveDeskThreadResult } from "./deskThreadCall";
-import type { DeskThreadBlocked, DeskThreadState } from "./snapshot";
+import type { BotThreadCall, PhoneBot, PhoneThreadRow } from "./mobile/protocol";
+import type { DeskThreadBlocked, DeskThreadState, DeskThreadPlace } from "./snapshot";
 
 const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8")) as {
   desk_thread_state: string[];
@@ -18,6 +19,31 @@ describe("Hide Bot's threads on the wire", () => {
   it("names a thread's states and why it is blocked exactly as the core writes them", () => {
     expect(Object.keys(STATES).sort()).toEqual([...contract.desk_thread_state].sort());
     expect(Object.keys(BLOCKED).sort()).toEqual([...contract.desk_thread_blocked].sort());
+  });
+
+  it("shares a durable message address and draft send between desktop and phone", async () => {
+    const defs = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/hided-ws.schema.json"), "utf8")).$defs;
+    const places = ["conversation", "hotkey", "connection", "program", "terminal"] satisfies DeskThreadPlace[];
+    expect(defs.deskThreadPlace.enum).toEqual(places);
+    const conversation: PhoneBot["conversation"] = { number: 7, rev: 42 };
+    const start = { conversation: conversation.number, item: 12 };
+    const origin: PhoneThreadRow["origin"] = { ...start, opened_by: "operator", asked_in: "thread" };
+    expect(defs.deskThreadOrigin.required).toEqual(Object.keys(origin));
+    const sent: Record<string, unknown>[] = [];
+    const before = configureDeskThreadCalls(({ payload }) => { sent.push(payload); return true; });
+    try {
+      for (const mode of [{ source: "conversation" }, { start }, { start: "new" }] as const) {
+        const phone = { send: { bot: "b1", text: "go", intent: "draft", ...mode } } satisfies BotThreadCall;
+        const call = { send: { ...phone.send, mentions: [] } };
+        const posted = callDeskThreads(call);
+        const request = sent.at(-1)!;
+        expect(request.call).toEqual(call);
+        receiveDeskThreadResult({ request_id: String(request.request_id), ok: true, value: { thread: 8 } });
+        await expect(posted).resolves.toEqual({ ok: true, value: { thread: 8 } });
+      }
+    } finally {
+      configureDeskThreadCalls(before);
+    }
   });
 
   it("sends one desk_thread_call per call and resolves it with its own result", async () => {

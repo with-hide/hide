@@ -99,6 +99,14 @@ pub struct PhoneBot {
     /// and from a Mac before them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<u64>,
+    pub conversation: Option<PhoneConversation>,
+}
+
+/// Even a frame too full for its row identifies the room to read.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneConversation {
+    pub number: u64,
+    pub rev: u64,
 }
 
 /// One thread as a room's row draws it (B36): no first-post words past its
@@ -148,6 +156,8 @@ pub struct PhoneThreadRow {
     /// past it and lists it as any thread.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::model::DeskThreadSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::model::DeskThreadOrigin>,
     pub files: u32,
     /// The last reply's line: Hide AI's one line about it, else its first
     /// line of words, else the letter it handed; none for a reply that only
@@ -460,6 +470,12 @@ fn phone_bot(
         counts: threads.map(|of| of.counts).unwrap_or_default(),
         more: threads.is_some_and(|of| of.more),
         sources: Vec::new(),
+        conversation: threads.and_then(|of| of.conversation.as_ref()).map(|row| {
+            PhoneConversation {
+                number: row.number,
+                rev: row.rev,
+            }
+        }),
     }
 }
 
@@ -500,6 +516,7 @@ impl PhoneThreadRow {
             },
             from: row.opener.program().map(str::to_owned),
             source: row.source,
+            origin: row.origin,
             connection: row.opener.connection_name().map(str::to_owned),
             files: row.files,
             line,
@@ -652,6 +669,7 @@ mod tests {
             bot: bot.into(),
             opener: DeskThreadOpener::default(),
             source: None,
+            origin: None,
             at_unix_ms: number,
             last_at_unix_ms: number,
             moved_at_unix_ms: number,

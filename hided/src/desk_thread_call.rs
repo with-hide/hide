@@ -836,7 +836,21 @@ mod tests {
         assert_eq!(
             send,
             [
-                "again", "ask", "bot", "intent", "kept", "mentions", "stages", "text", "thread",
+                "again",
+                "ask",
+                "bot",
+                "context",
+                "continue_with",
+                "intent",
+                "kept",
+                "mentions",
+                "open",
+                "picked",
+                "source",
+                "stages",
+                "start",
+                "text",
+                "thread",
                 "way"
             ]
         );
@@ -853,6 +867,19 @@ mod tests {
             1,
             "every field the contract names is read"
         );
+
+        for fields in [
+            json!({"source":"conversation", "continue_with":"codex"}),
+            json!({"start":"new"}),
+            json!({"start":{"conversation":3,"item":7}}),
+            json!({"source":"hotkey","context":"notes","open":true,
+                "picked":{"app":"Notes","pid":1,"window_id":"a","title":"Note"}}),
+        ] {
+            let mut send = fields;
+            send["text"] = json!("send");
+            answer(&event(json!({"send":send})), &core);
+        }
+        assert_eq!(core.calls.lock().unwrap().len(), 5);
 
         let settings = json!({"name": "Painter", "look": {"animal": "fox", "color": "teal"},
             "photo": "face.png", "agent": "codex", "model": null, "effort": null,

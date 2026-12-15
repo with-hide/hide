@@ -4,7 +4,7 @@
 // `rev` in the `desk_threads` section says when a thread the window holds
 // is to be read again; a reply being written comes through `desk_live`.
 
-import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadSource, DeskThreadStopped } from "./snapshot";
+import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadStart, DeskThreadStopped } from "./snapshot";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
 /** How a bot's question card was answered (PRD Hide Bot 2 B52): a choice pressed, or the operator's own words. */
@@ -18,7 +18,7 @@ export type AskWay = "choice" | "direct";
  * (mission-156, the small window's ⌘Enter).
  */
 export type DeskThreadCall =
-  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: DeskThreadSource; context?: string; picked?: { app: string; pid: number; window_id: string; title: string }; open?: boolean } }
+  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: "hotkey" | "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; context?: string; picked?: { app: string; pid: number; window_id: string; title: string }; open?: boolean } }
   /** This machine's windows come forward on thread `thread` with nothing sent (the small window's ⌘Enter on an empty box). */
   | { open: { thread: number } }
   /** `through` reaches back at least to that item, a find's hit on an older page (`DeskThreadRead`). */
