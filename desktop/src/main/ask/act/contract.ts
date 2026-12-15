@@ -124,9 +124,9 @@ export type ActRequest = {
   /** The window that conversation was last asked over with the hotkey, kept by the core with the message: the default target. */
   picked?: ActPicked;
   /**
-   * The operator's message the caller's turn answers (a Hide Bot thread's;
-   * a pane caller has none): a read's refs and the write lock a write takes
-   * hold for that turn, until a later message's.
+   * The caller's turn, by its place in the order its conversation's turns
+   * started (a Hide Bot thread's; a pane caller has none): a read's refs and
+   * the write lock a write takes hold for that turn, until a later one.
    */
   turn?: number;
   target?: ActTargetSelector;

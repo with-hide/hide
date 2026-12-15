@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow } from "../agentDesktop";
 import { ActHost, actHostCall, type ActReader } from "./actHost";
 import { isActResult, parseActRequest, type ActPicked, type ActReadView, type ActResult } from "./contract";
-import { buildReadView, findScrollContainer, findScrollbar, fitReadView, nextScrollbarValue, readBox, resolveTargetWindow } from "./ladders";
+import { buildReadView, findSameNode, findScrollContainer, findScrollbar, fitReadView, isWritable, nextScrollbarValue, readBox, resolveTargetWindow, scrollAncestor } from "./ladders";
 import { msaaCommand, powershellArgs, wheelCommand, type WinBackgroundFallback } from "./winMsaa";
 
 const WINDOW_SLACK: AdWindow = { id: "w-100", title: "Self DM", app_name: "Slack", pid: 500, bounds: { x: 0, y: 0, width: 800, height: 600 }, is_focused: false, visible: true };
@@ -1190,5 +1190,203 @@ describe("ActHost after a write and around drafts", () => {
     const cut = fitReadView(view(), max);
     expect(cut.dropped.bytes).toBeGreaterThan(0);
     expect(bytes(cut)).toBeLessThanOrEqual(max);
+  });
+
+  // Round 1 of #3993's review: each stands for one way a write, a scroll or a lock still missed.
+  const typesUnsupported = { fieldValue: "ab", typeMode: "unsupported" as const };
+  const typeInto = async (harness: Harness, ref = "@s1:e2", text = "z") => {
+    await readNow(harness);
+    return harness.act({ ...conversation, action: { kind: "type", ref, text } });
+  };
+
+  it("never writes over a box whose read left a part of it out", async () => {
+    for (const cut of [{ subtree_truncated: true }, { children_count: 2 }]) {
+      const harness = makeHarness({
+        ...typesUnsupported,
+        change: (snapshot) => {
+          const box = composer(snapshot);
+          Object.assign(box, { children: [{ role: "statictext", value: box.value!.slice(0, 1) }], value: "\n", ...cut });
+        },
+      });
+      expect(await typeInto(harness)).toMatchObject({ status: "needs_physical", physical: { kind: "type" } });
+      expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], "ab"]);
+    }
+    // Nor one cut deeper, under a run the read did give.
+    expect(readBox({ role: "edit", value: "\n", children: [{ role: "group", subtree_truncated: true, children: [{ role: "text", value: "a" }] }] })).toEqual({ text: "a", read: true, exact: false });
+  });
+
+  it("checks the box again before each later write: one turned read-only, or whose words became a link, is not written over", async () => {
+    const readonly = makeHarness({
+      ...typesUnsupported,
+      change: (snapshot) => {
+        if (readonly.world.typeRefs.length > 0) composer(snapshot).states = ["readonly"];
+      },
+    });
+    expect(await typeInto(readonly)).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect([readonly.world.writes, readonly.world.fieldValue]).toEqual([[], "ab"]);
+    const linked = makeHarness(
+      {
+        ...typesUnsupported,
+        setValueMode: "unsupported",
+        change: (snapshot) => {
+          const box = composer(snapshot);
+          if (linked.world.writes.length > 0) Object.assign(box, { children: [{ role: "link", name: box.value }], value: "\n" });
+        },
+      },
+      "win32",
+    );
+    expect(await typeInto(linked)).toMatchObject({ status: "needs_physical" });
+    expect(linked.world.msaaBounds).toEqual([]);
+    // A fill's fallback too.
+    const filled = makeHarness(
+      {
+        setValueMode: "unsupported",
+        change: (snapshot) => {
+          if (filled.world.writes.length > 0) composer(snapshot).states = ["readonly"];
+        },
+      },
+      "win32",
+    );
+    await readNow(filled);
+    expect(await filled.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(filled.world.msaaBounds).toEqual([]);
+  });
+
+  it("adds typed text to the box's own words, hidden characters and all, and to a page's empty box", async () => {
+    const hidden = makeHarness({ fieldValue: "a\u200bb", typeMode: "unsupported" });
+    expect(await typeInto(hidden)).toMatchObject({ status: "ok", via: "set_value" });
+    expect(hidden.world.fieldValue).toBe("a\u200bbz");
+    const empty = makeHarness({ browser: true, typeMode: "unsupported" });
+    expect(await typeInto(empty)).toMatchObject({ status: "ok", via: "set_value" });
+    expect(empty.world.fieldValue).toBe("z");
+  });
+
+  it("takes a password box the reader withholds for an unread one, never an empty one", async () => {
+    const harness = makeHarness({
+      browser: true,
+      typeMode: "unsupported",
+      change: (snapshot) => {
+        composer(snapshot).states = ["secure"];
+      },
+    });
+    expect(await harness.act({ ...conversation, action: { kind: "press", key: "space" } })).toMatchObject({ status: "refused" });
+    await readNow(harness);
+    expect(await harness.act({ ...conversation, action: { kind: "click", ref: "@s2:e3" } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    expect(await harness.act({ ...conversation, action: { kind: "type", ref: `@s${harness.world.snapshotSeq}:e2`, text: "z" } })).toMatchObject({ status: "needs_physical" });
+    expect([harness.world.clickCalls, harness.world.writes]).toEqual([[], []]);
+  });
+
+  it("never writes into or points at a button that also takes a value, named or found by itself", async () => {
+    const pressable = (snapshot: AdSnapshot) => {
+      const row = snapshot.tree.children!.find((node) => node.name === "Composer")!;
+      row.children!.find((node) => node.ref_id?.endsWith(":e4"))!.available_actions = ["Click", "SetValue", "TypeText"];
+    };
+    for (const action of [{ kind: "type", ref: "@s1:e4", text: " " }, { kind: "fill", ref: "@s1:e4", text: " " }]) {
+      const harness = makeHarness({ focus: "send", fieldValue: "x", typeMode: "unsupported", setValueMode: "unsupported", change: pressable }, "win32");
+      await readNow(harness);
+      expect(await harness.act({ ...conversation, action })).toMatchObject({ status: "refused", code: "element_not_found" });
+      expect([harness.world.typeRefs, harness.world.writes, harness.world.msaaBounds]).toEqual([[], [], []]);
+    }
+    const focused = makeHarness({ focus: "send", change: pressable }, "win32");
+    expect(await focused.act({ ...conversation, action: { kind: "type", text: "글" } })).toMatchObject({ status: "ok" });
+    expect(focused.world.typeRefs).toEqual(["@s1:e2"]);
+    // A text box is one whatever it is called; a control of no text role that sends is not.
+    expect(isWritable({ role: "textfield", name: "Reply" })).toBe(true);
+    expect(isWritable({ role: "group", name: "Send", available_actions: ["SetValue"] })).toBe(false);
+  });
+
+  for (const shape of ["a neighbour's bar under the same parent", "a bar of a list nested without a ref", "a twin that showed up later and stayed"]) {
+    it(`never moves ${shape}`, async () => {
+      const harness = makeHarness({
+        scrollToMode: "unsupported",
+        scrollContainerMode: "unsupported",
+        change: (snapshot) => {
+          const children = snapshot.tree.children!;
+          const [messages, channels] = children as [AdNode, AdNode];
+          if (shape.startsWith("a twin")) {
+            channels.name = messages.name;
+            if (snapshot.snapshot_id === "s1") children.splice(1, 1);
+            else if (harness.world.scrolls.length > 0) children.shift();
+            return;
+          }
+          messages.children = messages.children!.filter((node) => node.role !== "scrollbar");
+          if (shape.startsWith("a neighbour")) children.push(channels.children!.pop()!);
+          else {
+            messages.children.push({ ...channels, ref_id: undefined });
+            children.splice(1, 1);
+          }
+        },
+      });
+      await readNow(harness);
+      await harness.act({ ...conversation, action: { kind: "scroll", ref: "@s1:e9" } });
+      expect(harness.world.writes).toEqual([]);
+    });
+  }
+
+  it("still scrolls a list by the bar of the pane it alone fills", () => {
+    const list: AdNode = { role: "table", name: "Rows", bounds: { x: 0, y: 0, width: 300, height: 400 }, children: [{ role: "row", name: "far" }] };
+    const bar: AdNode = { ref_id: "@s1:bar", role: "scrollbar", value: "0.0", bounds: { x: 290, y: 0, width: 10, height: 400 } };
+    const pane: AdNode = { role: "scrollarea", ref_id: "@s1:pane", bounds: { x: 0, y: 0, width: 300, height: 400 }, children: [list, bar] };
+    const tree: AdNode = { role: "window", children: [pane, { role: "list", name: "Other", bounds: { x: 400, y: 0, width: 100, height: 400 } }] };
+    expect(findScrollbar(tree, list, "down")).toBe(bar);
+    // The list has no ref of its own: its pane, which scrolls nothing else, is the one to scroll.
+    expect(scrollAncestor(tree, list.children![0]!)).toBe(pane);
+    pane.children!.push({ role: "list", name: "Second", bounds: { x: 0, y: 200, width: 300, height: 200 } });
+    expect(findScrollbar(tree, list, "down")).toBeNull();
+    expect(scrollAncestor(tree, list.children![0]!)).toBe(list);
+  });
+
+  it("writes and points only inside the window's frame as it is now, and tells a page's copy outside it apart", async () => {
+    const away = makeHarness(
+      {
+        setValueMode: "unsupported",
+        msaaMode: "no_match",
+        change: (snapshot) => {
+          composer(snapshot).bounds!.x = 1000;
+        },
+      },
+      "win32",
+    );
+    await readNow(away);
+    for (const action of [{ kind: "fill", ref: "@s1:e2", text: "x" }, { kind: "type", ref: `@s1:e2`, text: "x" }]) {
+      expect(await away.act({ ...conversation, action })).toMatchObject({ status: "refused" });
+    }
+    expect([away.world.writes, away.world.typeRefs, away.world.msaaBounds]).toEqual([[], [], []]);
+    // The window shrank since the read: the box the read placed inside it no longer is.
+    const shrunk = makeHarness();
+    await readNow(shrunk);
+    shrunk.world.windows[0] = { ...WINDOW_SLACK, bounds: { x: 0, y: 0, width: 800, height: 520 } };
+    expect(await shrunk.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(shrunk.world.writes).toEqual([]);
+    // A background press reaches a control out of view, but no screen step is pointed at it.
+    const button = (snapshot: AdSnapshot) => {
+      snapshot.tree.children!.find((node) => node.name === "Composer")!.children![1]!.bounds!.y = 700;
+    };
+    for (const [clickMode, answer] of [["ok", { status: "ok" }], ["unsupported", { status: "refused", code: "element_not_found" }]] as const) {
+      const harness = makeHarness({ clickMode, change: button });
+      await readNow(harness);
+      expect(await harness.act({ ...conversation, action: { kind: "click", ref: "@s1:e3" } })).toMatchObject(answer);
+    }
+    const box: AdNode = { ref_id: "@s1:a", role: "textfield", name: "Message", bounds: { x: 10, y: 10, width: 100, height: 20 } };
+    const copy: AdNode = { ...box, ref_id: "@s1:b", bounds: { x: -10, y: 5, width: 100, height: 20 } };
+    const frame = { x: 0, y: 0, width: 400, height: 400 };
+    expect(findSameNode({ role: "window", children: [copy, box] }, box)).toBeUndefined();
+    expect(findSameNode({ role: "window", children: [copy, box] }, box, frame)).toBe(box);
+  });
+
+  it("keeps a read within its cap when the window's own address alone would pass it, and says it was cut", async () => {
+    const harness = makeHarness({
+      browser: true,
+      change: (snapshot) => {
+        snapshot.app = "a".repeat(300_000);
+        snapshot.tree.children![1]!.value = `https://a.test/${"x".repeat(262_144)}`;
+      },
+    });
+    const view = await readNow(harness);
+    expect(Buffer.byteLength(JSON.stringify(view))).toBeLessThanOrEqual(256 * 1024);
+    expect(view.window.url).toMatch(/^https:\/\/a\.test\/x+…$/);
+    expect(view.dropped.cut).toBeGreaterThanOrEqual(2);
+    // What is in the window is still there: only the long words went.
+    expect(view.elements.some((element) => element.name === "Message")).toBe(true);
   });
 });
