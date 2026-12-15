@@ -58,7 +58,8 @@ export function phoneBotTalk(blocked = false) {
   const talkRow = row(TALK, "마케팅", 8, { source: "conversation", blocked: blocked ? "signed_out" : null });
   const bot: PhoneBot = {
     id: "marketing", name: "마케팅", default: false, look: { animal: "fox", color: "slate" }, agent: "claude", model: "Opus 5.5", effort: "high", selection: PICK, unread: false, turn: true, counts: { asking: 1, reads: 0, active: 2 }, more: false, rows_rev: 1, sources: [90],
-    conversation: { number: TALK, rev: 1, row: talkRow },
+    conversation: { number: TALK, rev: 1, row: talkRow }, listed: 8,
+    outside: [{ place: "hotkey", threads: 1, last_at_unix_ms: at(12) }, { place: "connection", id: "hermes", name: "Hermes", threads: 4, last_at_unix_ms: at(60) }],
   };
   const head = { item: 1, text: "", mentions: [], files: [], at_unix_ms: at(0) };
   const talk = held(TALK, { row: talkRow, head: { ...head, is_start: true }, items, more: false, queued: [], selection: PICK });

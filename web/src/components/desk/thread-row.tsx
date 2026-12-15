@@ -63,7 +63,7 @@ export function ThreadRowView({ number, title, mark, words, at, worked, end, fou
       <span className="pointer-events-none relative flex min-w-0 flex-1 flex-col">
         <span className={cn("truncate font-medium text-foreground", phone ? "text-subhead" : "text-body")} data-desk-thread-row-title="true">{title}</span>
         {found ? <span className={cn("truncate text-muted-foreground", small)} data-desk-thread-row-words="found"><FoundWords text={found.text} term={found.term} /></span>
-          : words.turn ? <span className="flex min-w-0" data-desk-thread-row-words="turn"><WorkingLine dense owl={false} phase={words.turn.phase} since={end === "worked" || words.turn.phase === "waiting" ? null : words.turn.since} place={words.turn.place} line={words.turn.line} /></span>
+          : words.turn ? <span className="flex min-w-0" data-desk-thread-row-words="turn"><WorkingLine dense owl={false} className={small} phase={words.turn.phase} since={end === "worked" || words.turn.phase === "waiting" ? null : words.turn.since} place={words.turn.place} line={words.turn.line} /></span>
             : words.text ? <span className={cn("truncate", small, TONE[words.tone])} data-desk-thread-row-words={words.tone}>{words.text}</span> : null}
       </span>
       <span className={cn("pointer-events-none relative flex h-lh max-w-[45%] shrink-0 items-center gap-xs text-muted-foreground", small)}>

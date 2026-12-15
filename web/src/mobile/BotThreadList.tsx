@@ -10,9 +10,9 @@ import { laterFirst } from "../activityPages";
 import { agentProductName } from "../agentAdapters";
 import { useReadOn } from "../components/desk/all-threads";
 import { useDayWords } from "../components/desk/day-caption";
-import { AgoWords } from "../components/desk/thread-clock";
 import { ThreadMark } from "../components/desk/thread-mark";
 import { ThreadRowView, type ThreadRowFound } from "../components/desk/thread-row";
+import { Elapsed } from "../components/elapsed";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -299,7 +299,7 @@ function PlaceItem({ place, onRead, onOpen }: { place: OutsidePlace; onRead: () 
         <TwoLineRow
           lead={newest ? <ThreadMark row={newest} /> : null}
           head={<span className="min-w-0 truncate text-subhead font-medium text-foreground">{name}</span>}
-          end={<span className="flex items-center gap-xs"><AgoWords at={place.at} />{many ? <Chevron aria-hidden="true" className="size-(--size-icon)" /> : null}</span>}
+          end={<span className="flex items-center gap-xs"><Elapsed since={place.at} />{many ? <Chevron aria-hidden="true" className="size-(--size-icon)" /> : null}</span>}
           line={line ? <span className="min-w-0 truncate text-muted-foreground">{line}</span> : null}
         />
       </RowButton>

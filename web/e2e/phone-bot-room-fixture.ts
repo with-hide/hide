@@ -83,7 +83,7 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
   const bot = (id: string, name: string, look: { animal: "fox"; color: "teal" } | null) => {
     const pick = shown(id);
     return { id, name, default: id === "hide", look, agent: pick.agent, model: label(pick.agent, pick.model, "models"), effort: label(pick.agent, pick.effort, "efforts"), selection: pick,
-      unread: id === "hide" && !authors(), turn: id === "hide" && !authors(), counts: id === "hide" && !authors() ? { asking: 2, active: 1 } : { asking: 0, active: 0 }, more: false, ...(talk() ? { rows_rev: 1, conversation: id === "hide" ? { number: TALK, rev: 1, row: talkRow() } : null } : {}) };
+      unread: id === "hide" && !authors(), turn: id === "hide" && !authors(), counts: id === "hide" && !authors() ? { asking: 2, active: 1 } : { asking: 0, active: 0 }, more: false, ...(talk() ? { rows_rev: 1, conversation: id === "hide" ? { number: TALK, rev: 1, row: talkRow() } : null, listed: 6 } : {}) };
   };
   const talkRow = () => row(TALK, "Hide", 3, { source: "conversation", mark: "quiet" });
   /** The conversation: thirty messages in turn, which fill more than a screen. */
@@ -138,6 +138,8 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
   const answer = (call: Record<string, Record<string, unknown>>): { ok: boolean; value?: unknown; code?: string } => {
     if (call.read) return { ok: true, value: page(Number(call.read.thread)) };
     if (call.list) return { ok: true, value: { rows: [], more: false } };
+    // A search finds what the operator wrote in thread 41.
+    if (call.threads) return { ok: true, value: call.threads.outside || !call.threads.find ? { rows: [], hits: [], next: null } : { rows: rows().filter((one) => one.number === 41), hits: [{ thread: 41, item: 20, text: "테스트도 같이 돌려 줘" }], next: null } };
     if (call.send) {
       if (call.send.thread === undefined && shown(String(call.send.bot ?? "hide")).agent === null) return { ok: false, code: "no_agent" };
       const stages = (call.send.stages ?? []) as string[];

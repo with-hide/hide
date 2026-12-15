@@ -338,6 +338,12 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
   await page.locator("[data-desk-head-now]").tap();
   await expect(page.locator('[data-phone-bot-threads="hide"] [data-phone-bot-item="48"]')).toBeVisible();
   await screenshot(page, "phone-bot-talk-threads");
+  // Words the row does not say find its thread, opened at the message that has them.
+  await page.locator("[data-phone-bot-search]").fill("같이 돌려");
+  await page.locator('[data-phone-bot-found] [data-phone-bot-item="41"] [data-desk-thread-row-open]').tap();
+  await expect(page.locator('[data-phone-bot-thread="41"] [data-scroll-anchor="20"]')).toBeInViewport();
+  await page.locator('[data-phone-back="thread"]').tap();
+  await expect(page.locator('[data-phone-bot-found="1"]')).toBeVisible();
   await page.locator('[data-phone-back="threads"]').tap();
   await expect(room).toBeVisible();
 });

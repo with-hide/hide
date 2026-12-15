@@ -54,10 +54,10 @@ export function ThinkingDots({ line }: { line: ThreadTurnLine }) {
  * A step's word never gives way; Hide AI's line (`line`) does, cut with `…` so the mark beside it and the time stay
  * whole in a reply bar too narrow for it.
  */
-export function WorkingLine({ phase, since, place, line, owl = true, dense = false, beside = null }: { phase: WorkingPhase; since: number | null; place?: number; /** Hide AI's line for the turn, said in place of the word (a Hide Bot thread's, PRD bot-thread-analysis B6). */ line?: string; owl?: boolean; /** As tall as its words, for a line of two under a thread's title. */ dense?: boolean; beside?: ReactNode }) {
+export function WorkingLine({ phase, since, place, line, owl = true, dense = false, beside = null, className }: { phase: WorkingPhase; since: number | null; place?: number; /** Hide AI's line for the turn, said in place of the word (a Hide Bot thread's, PRD bot-thread-analysis B6). */ line?: string; owl?: boolean; /** As tall as its words, for a line of two under a thread's title. */ dense?: boolean; beside?: ReactNode; /** Its size, where the words beside it are not a caption's. */ className?: string }) {
   const { t } = useInterfaceTranslation();
   return (
-    <p role="status" className={cn("flex min-w-0 items-center gap-xxs whitespace-nowrap text-caption text-muted-foreground", dense ? "h-lh" : "h-(--size-control-compact)", !line && "shrink-0")} data-working-line={phase} data-working-line-ai={line ? "true" : undefined}>
+    <p role="status" className={cn("flex min-w-0 items-center gap-xxs whitespace-nowrap text-caption text-muted-foreground", dense ? "h-lh" : "h-(--size-control-compact)", !line && "shrink-0", className)} data-working-line={phase} data-working-line-ai={line ? "true" : undefined}>
       {owl ? <WorkingOwl className="mr-xxs" /> : null}
       <span className="working-shimmer min-w-0 truncate">{line ?? (phase === "waiting" ? t(PHASE_WORDS.waiting, { place: place ?? 1 }) : t(PHASE_WORDS[phase]))}</span>
       {beside}
