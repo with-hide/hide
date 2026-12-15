@@ -4,6 +4,7 @@
 // one still waiting, a check made again once the one before it has exited;
 // `stop` does the same for good and answers when the last child has exited.
 
+import { AsyncLocalStorage } from "node:async_hooks";
 import { ChildRunner, type ChildResult } from "../spawn";
 
 /** A run whose time ran out while it waited behind others: it never started. */
@@ -22,6 +23,16 @@ export class Cancelled extends Error {
     super("cancelled");
   }
 }
+
+/** A run asked for from inside a held turn of the same line, which would wait for that turn forever: refused at once. */
+export class HeldTurn extends Error {
+  constructor() {
+    super("held_turn");
+  }
+}
+
+/** The line whose held turn the code running now is inside (`hold`). */
+const holding = new AsyncLocalStorage<SerialChild>();
 
 export class SerialChild {
   private readonly runner: ChildRunner;
@@ -60,6 +71,7 @@ export class SerialChild {
     cancellable = true,
     until?: number,
   ): Promise<ChildResult> {
+    if (holding.getStore() === this) return Promise.reject(new HeldTurn());
     if (this.stopped) return Promise.reject(new Cancelled());
     if (this.waiting >= this.maxWaiting) return Promise.reject(new Error("busy"));
     this.waiting += 1;
@@ -73,6 +85,39 @@ export class SerialChild {
       this.runningCancellable = cancellable;
       try {
         return await this.runner.run(file, args, Math.min(timeoutMs, left), env());
+      } finally {
+        this.runningCancellable = true;
+      }
+    });
+    this.queue = turn.catch(() => undefined);
+    return turn;
+  }
+
+  /**
+   * Runs `job` as one turn of the line: every child it starts through the
+   * `run` it is handed runs at once, one after the other, and no run queued
+   * meanwhile starts before `job` ends, so a check and the step it allows
+   * have nothing between them. Not cancellable; a stop ends it. With
+   * `until`, as `run`. A `run` or `hold` of this line asked for from inside
+   * `job` is refused at once (`HeldTurn`), since it would wait for `job`.
+   */
+  hold<T>(job: (run: (file: string, args: readonly string[], timeoutMs: number, env: () => Record<string, string | undefined>) => Promise<ChildResult>) => Promise<T>, until?: number): Promise<T> {
+    if (holding.getStore() === this) return Promise.reject(new HeldTurn());
+    if (this.stopped) return Promise.reject(new Cancelled());
+    if (this.waiting >= this.maxWaiting) return Promise.reject(new Error("busy"));
+    this.waiting += 1;
+    const turn = this.queue.then(async () => {
+      this.waiting -= 1;
+      if (this.stopped) throw new Cancelled();
+      if (until !== undefined && until - Date.now() < MIN_START_MS) throw new NotStarted();
+      this.runningCancellable = false;
+      try {
+        return await holding.run(this, () => job(async (file, args, timeoutMs, env) => {
+          if (this.stopped) throw new Cancelled();
+          const left = until === undefined ? timeoutMs : until - Date.now();
+          if (left < MIN_START_MS) throw new NotStarted();
+          return this.runner.run(file, args, Math.min(timeoutMs, left), env());
+        }));
       } finally {
         this.runningCancellable = true;
       }

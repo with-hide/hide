@@ -21,9 +21,8 @@
 
 import { isDeepStrictEqual } from "node:util";
 import type { AdSnapshot, AdWindow } from "../agentDesktop";
-import { addressOf } from "../bundle";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
-import type { WindowHolds } from "../act/ladders";
+import { pageAddress, type WindowHolds } from "../act/ladders";
 import { changedPart, SCENE_PARTS, sceneOf } from "../act/scene";
 import { holds } from "../rect";
 
@@ -145,7 +144,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     // A click goes by the act's own rule too (review S1, round 4): never in a window Hide wrote into in a turn still
     // under way, or while a box of it holds a draft, or that cannot be told (`holds`).
     if (action.kind === "click" && options.holds(window, snapshot) !== "empty") throw new Halt("draft_pending");
-    if (addressOf(snapshot.tree) !== (action.address ?? null)) throw new Halt("target_changed", "address");
+    if (pageAddress(snapshot.tree) !== (action.address ?? null)) throw new Halt("target_changed", "address");
     const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit);
     if (now === "sends") throw new Halt("send_by_user");
     if (now === "ambiguous") throw new Halt("target_ambiguous");
