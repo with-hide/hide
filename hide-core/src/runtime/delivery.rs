@@ -2339,6 +2339,7 @@ impl Runtime {
             // names.
             return Err("reserved_name".into());
         }
+        let open = matches!(&command, Command::Agents { command } if command.opens_folder());
         // A Conductor's spawn is one of its mission's workers: refused before
         // the plan is approved or on another machine, and capped in the
         // ledger (PRD software-factory-conductor B4, B11, B12).
@@ -2403,7 +2404,6 @@ impl Runtime {
             {
                 self.spawn_target(&actor.device_id, target)?;
             }
-            let open = repo.is_some() && !*beside;
             let asked = match (admitted.as_ref(), repo.take()) {
                 (None, asked) => self
                     .prepare_worker_place(&actor, machine.as_deref(), intent, asked)?

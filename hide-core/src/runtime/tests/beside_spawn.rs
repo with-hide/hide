@@ -1037,7 +1037,7 @@ impl Spawner {
         machine: Option<&str>,
         repo: Option<&str>,
     ) -> Result<Value, String> {
-        self.folder_command(intent, beside, machine, repo, !beside)
+        self.folder_command(intent, beside, machine, repo, !beside, None)
     }
 
     fn folder_command(
@@ -1047,6 +1047,7 @@ impl Spawner {
         machine: Option<&str>,
         repo: Option<&str>,
         parent: bool,
+        task: Option<crate::coordination::SpawnTask>,
     ) -> Result<Value, String> {
         let prepared = {
             let mut runtime = self.runtime.lock().unwrap();
@@ -1080,7 +1081,7 @@ impl Spawner {
                         path: None,
                         args: Vec::new(),
                         launch: Default::default(),
-                        task: None,
+                        task,
                         brief: None,
                         beside,
                         profile: None,
@@ -1473,7 +1474,8 @@ fn an_independent_start_on_an_older_host_distinguishes_unlisted_from_git() {
     let (host, ..) = crate::runtime::delivery::tests::fixture(root.path());
     let spawner = caller_here_with_device();
     pair_device(&spawner, &host, true);
-    let start = |path| spawner.folder_command("older", false, Some(DEVICE), Some(path), false);
+    let start =
+        |path| spawner.folder_command("older", false, Some(DEVICE), Some(path), false, None);
     assert_eq!(start("/home/me/notes"), Err("update_needed".into()));
     assert_eq!(start(LOCAL_CHECKOUT), Err(is_git(LOCAL_CHECKOUT)));
     assert!(spawner.ledger().spawns.is_empty());
@@ -1502,6 +1504,42 @@ fn an_unlisted_folder_waits_for_a_late_child_and_replays_offline() {
             .workspace_registrations
             .iter()
             .any(|row| row.path == path)
+    );
+    // The shell is already visible while the identity is still unknown.
+    // Neither closing it nor asking again may treat it as a kept project.
+    {
+        let mut core = spawner.runtime.lock().unwrap();
+        let mut row = core.snapshot.navigator.workspaces[0].clone();
+        row.id = "w2".into();
+        row.path = path.into();
+        row.registered = false;
+        row.checkouts[0].path = path.into();
+        let panes = &mut row.checkouts[0].tabs[0].panes;
+        panes.truncate(1);
+        panes[0].id = "w2:p1".into();
+        panes[0].terminal_id = Some("terminal-w2:p1".into());
+        core.snapshot.navigator.workspaces.push(row);
+        core.retain_project_before_last_pane_closes("w2:p1");
+        assert!(core.row_registrations.is_empty());
+        assert!(
+            !core
+                .snapshot
+                .ui_state
+                .workspace_registrations
+                .iter()
+                .any(|r| r.path == path)
+        );
+    }
+    assert!(
+        crate::runtime::spawn_folder::prepare(
+            &spawner.runtime,
+            node,
+            path,
+            true,
+            Duration::from_secs(1)
+        )
+        .unwrap()
+        .is_some()
     );
     let wait = spawner.ledger().identity_waits[0].id.clone();
     let agent = fake::session(json!({"agents":[child_row()]}))
@@ -1556,6 +1594,21 @@ fn unlisted_folder_starts_share_the_open_limit_even_when_a_read_fails() {
         );
     }
     assert_eq!(open().err().as_deref(), Some("project_open_rate_limited"));
+    assert!(spawner.ledger().spawns.is_empty());
+}
+
+#[test]
+fn an_automation_still_needs_its_project_before_the_folder_is_read() {
+    let spawner = local_spawner();
+    let task = crate::coordination::SpawnTask {
+        kind: crate::coordination::TaskKind::Automation,
+        target: Some("a-1".into()),
+    };
+    let path = "/somewhere/else";
+    assert_eq!(
+        spawner.folder_command("automation", false, None, Some(path), false, Some(task)),
+        Err(CheckoutKind::unheld(path))
+    );
     assert!(spawner.ledger().spawns.is_empty());
 }
 

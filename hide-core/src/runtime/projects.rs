@@ -4044,6 +4044,38 @@ impl Runtime {
         }
     }
 
+    /// The engine can show a new folder before its child has bound, even
+    /// after a failed launch. Its pane neither grants another start that
+    /// project nor asks to keep the folder permanently on close.
+    fn pending_folder_start(&self, row: &crate::model::WorkspaceSnapshot) -> bool {
+        if row.registered {
+            return false;
+        }
+        self.delivery_state().is_ok_and(|ledger| {
+            ledger.spawns.iter().any(|start| {
+                start.open_folder
+                    && !start.completed
+                    && start.path.as_deref() == Some(row.path.as_str())
+                    && crate::coordination::spawn_machine(&ledger, start)
+                        == Some(row.device_id.as_str())
+                    && row
+                        .checkouts
+                        .iter()
+                        .flat_map(|c| &c.tabs)
+                        .flat_map(|tab| &tab.panes)
+                        .any(|pane| {
+                            start.pane.as_deref()
+                                == Some(crate::address::split_pane(self.node.as_str(), &pane.id).1)
+                                && start
+                                    .terminal
+                                    .as_ref()
+                                    .zip(pane.terminal_id.as_ref())
+                                    .is_none_or(|(a, b)| a == b)
+                        })
+            })
+        })
+    }
+
     /// What the checkout at `path` on `device`, held by one of the machine's
     /// project rows, is (with-hide/hide#2478, #2479); none when no row holds
     /// it. A row that is not Git says only that no repository was listed for
@@ -4062,6 +4094,7 @@ impl Runtime {
                     .checkouts
                     .iter()
                     .any(|checkout| checkout.path == path)
+                    && !self.pending_folder_start(workspace)
             })?;
         if workspace.is_git {
             return Some(CheckoutKind::Git);
@@ -5613,7 +5646,7 @@ impl Runtime {
             .flat_map(|checkout| checkout.tabs.iter())
             .map(|tab| tab.panes.len())
             .sum::<usize>();
-        if project.registered || pane_count != 1 {
+        if project.registered || pane_count != 1 || self.pending_folder_start(project) {
             return;
         }
         let registration =

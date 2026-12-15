@@ -1823,7 +1823,7 @@ fn spawn(
                 &runtime,
                 device,
                 repo,
-                !*beside,
+                command.opens_folder(),
                 TARGET_CHECK_TIMEOUT,
             )?
         }

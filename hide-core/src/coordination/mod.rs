@@ -197,6 +197,23 @@ pub const FOLDER_GONE: &str = "spawn_folder_unreadable";
 pub(crate) const AGENT_LIMIT: usize = 2048;
 pub(crate) const SPAWN_LIMIT: usize = 4096;
 
+impl Command {
+    /// Only a caller naming a plain folder can open a project. An internal
+    /// task or a split must already have a place of its own.
+    pub(crate) fn opens_folder(&self) -> bool {
+        matches!(
+            self,
+            Self::Spawn {
+                repo: Some(_),
+                branch: None,
+                task: None,
+                beside: false,
+                ..
+            }
+        )
+    }
+}
+
 // One per request, made and consumed by its caller and never kept in bulk
 // (a reservation keeps a `SpawnRecord`), so a spawn's size is not worth a box.
 #[allow(clippy::large_enum_variant)]
