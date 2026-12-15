@@ -14,6 +14,23 @@ describe("a serial child", () => {
     expect(order).toEqual(["first", "second"]);
   });
 
+  it("runs a held turn's children one after the other, and nothing queued meanwhile between them", async () => {
+    const child = new SerialChild();
+    const order: string[] = [];
+    let queued: Promise<unknown> | null = null;
+    const held = child.hold(async (run) => {
+      await run(node, sleeper(50), 5_000, env);
+      order.push("check");
+      // A read asked for while the turn is held waits for all of it.
+      queued = child.run(node, sleeper(10), 5_000, env).then(() => order.push("read"));
+      await run(node, sleeper(150), 5_000, env);
+      order.push("write");
+    });
+    await held;
+    await queued;
+    expect(order).toEqual(["check", "write", "read"]);
+  });
+
   it("starts a run with only what is left of its time, and never one whose time ran out while it waited", async () => {
     const child = new SerialChild();
     const first = child.run(node, sleeper(600), 5_000, env);

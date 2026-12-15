@@ -97,6 +97,10 @@ const MSAA_SCRIPT = [
   "        }",
   "      }",
   "      if (matches.Count != 1) return matches.Count == 0 ? \"no_match\" : \"ambiguous\";",
+  "      object now; try { now = matches[0].Item1.get_accState(matches[0].Item2); } catch { return \"refused\"; }",
+  "      if (!(now is int)) return \"refused\";",
+  "      if (((int)now & STATE_PROTECTED) != 0) return \"protected\";",
+  "      if (((int)now & (STATE_READONLY | STATE_INVISIBLE | STATE_UNAVAILABLE)) != 0) return \"refused\";",
   "      try { matches[0].Item1.set_accValue(matches[0].Item2, text); return \"ok\"; } catch { return \"write_failed\"; }",
   "    }",
   "    static void Check(IAccessible acc, object childId, int x, int y, int w, int h, int tol, List<Tuple<IAccessible, object>> matches) {",
@@ -104,7 +108,8 @@ const MSAA_SCRIPT = [
   "        object roleObj = acc.get_accRole(childId);",
   "        if (!(roleObj is int) || (int)roleObj != ROLE_TEXT) return;",
   "        object stateObj = acc.get_accState(childId);",
-  "        int state = stateObj is int ? (int)stateObj : 0;",
+  "        if (!(stateObj is int)) return;",
+  "        int state = (int)stateObj;",
   "        if ((state & (STATE_READONLY | STATE_INVISIBLE | STATE_UNAVAILABLE | STATE_PROTECTED)) != 0) return;",
   "        int lx, ly, lw, lh;",
   "        acc.accLocation(out lx, out ly, out lw, out lh, childId);",
@@ -138,8 +143,13 @@ const WHEEL_SCRIPT = [
 const WM_MOUSEWHEEL = 0x020a;
 const WM_MOUSEHWHEEL = 0x020e;
 
-/** An MSAA write's answer: written, no editable element at that place, more than one, or the helper failed (logged). */
-export type MsaaOutcome = "ok" | "no_match" | "ambiguous" | "failed";
+/**
+ * An MSAA write's answer: written, no editable element at that place, more
+ * than one, protected or not writable by its state read again right before
+ * the write (`protected`, `refused`, nothing written), or the helper failed
+ * (logged).
+ */
+export type MsaaOutcome = "ok" | "no_match" | "ambiguous" | "protected" | "refused" | "failed";
 
 /** What a failed helper run leaves in the log: its exit, whether it timed out, and how much it wrote to stderr, never the text. */
 type FallbackLog = (fields: { helper: "msaa" | "wheel"; code: number | null; timed_out: boolean; stderr_bytes: number; answer: string }) => void;
@@ -206,7 +216,7 @@ export class WinMsaaFallback implements WinBackgroundFallback {
       )
       .catch(() => null);
     const out = result && result.code === 0 && !result.timedOut ? result.stdout.trim() : "";
-    if (out === "ok" || out === "no_match" || out === "ambiguous") return out;
+    if (out === "ok" || out === "no_match" || out === "ambiguous" || out === "protected" || out === "refused") return out;
     this.note("msaa", result);
     return "failed";
   }

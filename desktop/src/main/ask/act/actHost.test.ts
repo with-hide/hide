@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow } from "../agentDesktop";
+import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
 import { ActHost, actHostCall, type ActReader } from "./actHost";
 import { isActResult, parseActRequest, type ActPicked, type ActReadView, type ActResult } from "./contract";
 import { buildReadView, findSameNode, findScrollContainer, findScrollbar, fitReadView, isWritable, listAround, nextScrollbarValue, readBox, resolveTargetWindow } from "./ladders";
@@ -18,6 +18,11 @@ type FakeWorld = {
   /** The refs every value write and every scroll went to. */
   writes: string[];
   clears: string[];
+  /** What a box's own states read live right before a write: a list, or the read fails. */
+  liveStates: string[] | "fails";
+  /** Turns of the reader's line a write took, and the commands in them. */
+  units: number;
+  unitSteps: string[];
   /** What a box the read says nothing of answers when it is asked itself: its words, nothing (null), or it fails. */
   ownValue: "words" | "nothing" | "fails";
   asked: string[];
@@ -101,7 +106,7 @@ type FakeWorld = {
   scrollbarMode: "ok" | "unsupported";
   typeMode: "ok" | "unsupported" | "partial";
   pressMode: Mode;
-  msaaMode: "ok" | "no_match" | "silent_noop";
+  msaaMode: "ok" | "no_match" | "silent_noop" | "protected" | "refused";
   wheelMode: "ok" | "silent_noop";
   snapshotSeq: number;
   releasedFolders: string[];
@@ -182,6 +187,9 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     writes: [],
     clears: [],
     ownValue: "nothing",
+    liveStates: [],
+    units: 0,
+    unitSteps: [],
     asked: [],
     scrolls: [],
     wheelPoints: [],
@@ -289,7 +297,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       throw new AgentDesktopError("read", "not_started");
     }
   };
-  const reader: ActReader = {
+  const raw: Omit<ActReader, "actUnit"> & Pick<AgentDesktop, "actClear" | "actType"> = {
     actFolder: (seq) => `/tmp/act-${seq}`,
     releaseActFolder: (folder) => {
       world.releasedFolders.push(folder);
@@ -401,12 +409,60 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
       return {};
     },
   };
+  // Every write into a box goes through one turn of the reader's line, its live check first (`ActHost.written`).
+  let inUnit = false;
+  const outside = (what: string) => {
+    if (!inUnit) throw new Error(`a write outside one turn of the reader's line: ${what}`);
+  };
+  const reader: ActReader = {
+    ...raw,
+    actSetValue: (ref, value, home, ms) => {
+      if (!ref.includes(":sb")) outside(ref);
+      return raw.actSetValue(ref, value, home, ms);
+    },
+    actPress: (key, home, options, ms) => {
+      if (world.focus === "field" && /^[a-z]$|^space$|^backspace$|^delete$|^tab$/i.test(key)) outside(key);
+      return raw.actPress(key, home, options, ms);
+    },
+    actUnit: async (_home, ms, job) => {
+      world.units += 1;
+      inUnit = true;
+      try {
+        return await job(async (args) => {
+          const words = args.slice(args.indexOf("--") + 1);
+          world.unitSteps.push(args[0] === "get" ? `get ${args[2]}` : args[0]!);
+          switch (args[0]) {
+            case "get":
+              if (args[2] === "states") {
+                if (world.liveStates === "fails") throw new AgentDesktopError("read", "AMBIGUOUS_TARGET");
+                return { value: world.liveStates };
+              }
+              world.asked.push(words[0]!);
+              if (world.ownValue === "fails") throw new AgentDesktopError("read", "APP_UNRESPONSIVE");
+              return { value: world.ownValue === "words" ? world.fieldValue : null };
+            case "set-value":
+              return raw.actSetValue(words[0]!, words[1]!, "", ms);
+            case "clear":
+              return raw.actClear(words[0]!, "", ms);
+            case "type":
+              return raw.actType(words[0]!, words[1]!, "", ms);
+            case "press":
+              return raw.actPress(words[0]!, "", { windowId: args[2] }, ms);
+            default:
+              throw new Error(`an act verb a write does not use: ${args[0]}`);
+          }
+        });
+      } finally {
+        inUnit = false;
+      }
+    },
+  };
   const winFallback: WinBackgroundFallback | null =
     platform === "win32"
       ? {
           setMsaaValue: async (_windowId, bounds, value) => {
             world.msaaBounds.push(bounds);
-            if (world.msaaMode === "no_match") return "no_match";
+            if (world.msaaMode === "no_match" || world.msaaMode === "protected" || world.msaaMode === "refused") return world.msaaMode;
             if (world.msaaMode === "ok") world.fieldValue = value;
             return "ok";
           },
@@ -1237,7 +1293,8 @@ describe("ActHost after a write and around drafts", () => {
       it(`refuses a ${kind} beside ${shape}`, async () => {
         const harness = makeHarness({ browser: true, change });
         await readNow(harness);
-        const result = await harness.act({ ...conversation, action: kind === "press" ? { kind, key: "space" } : { kind, ref: "@s1:e3" } });
+        // A key that moves nothing: one that types is a write into the box, judged as one.
+        const result = await harness.act({ ...conversation, action: kind === "press" ? { kind, key: "escape" } : { kind, ref: "@s1:e3" } });
         expect([result.status, result.status === "refused" && result.code, presses(harness.world)]).toEqual(["refused", "draft_pending", 0]);
       });
     }
@@ -1606,6 +1663,9 @@ describe("ActHost after a write and around drafts", () => {
       "a box with a part cut": [(box) => Object.assign(box, { children: [{ role: "statictext", value: "a" }], subtree_truncated: true }), "read_failed"],
       "a box that says nothing of what it holds": [(box) => void delete box.value, "read_failed"],
       "a box that holds a link": [(box) => Object.assign(box, { value: "\n", children: [{ role: "link", name: "a" }] }), "read_failed"],
+      // A reader may say so by the box's subrole alone, or by a state the system gives a protected box.
+      "a box a reader calls a password box by its subrole alone": [(box) => Object.assign(box, { subrole: "AXSecureTextField", states: ["focused"] }), "protected_field"],
+      "a box the system protects": [(box) => Object.assign(box, { states: ["focused", "protected"] }), "protected_field"],
     };
     /** Every way Hide writes, points a real step at a box or takes a key there. */
     const tries = ({ world, events }: Harness) => [world.typeRefs, world.writes, world.clears, world.msaaBounds, world.focusCalls, world.pressCalls, events.filter((event) => event.fields.status === "needs_physical")];
@@ -1674,6 +1734,91 @@ describe("ActHost after a write and around drafts", () => {
           expect(await say({ ownValue: "words", fieldValue: "초안" })).toEqual(["read_failed", "초안", 0, 1]);
         }
       }
+    });
+
+    it("checks the box live and writes in one turn of the reader's line, nothing read between", async () => {
+      const plain = makeHarness({}, "win32");
+      await readNow(plain);
+      expect(await plain.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "ok" });
+      expect([plain.world.units, plain.world.unitSteps]).toEqual([1, ["get states", "set-value"]]);
+      // A box the read says nothing of is asked in that same turn.
+      const silent: Harness = makeHarness({ ownValue: "words", change: (snapshot) => void (silent.world.fieldValue === "" && delete composer(snapshot).value) }, "win32");
+      await readNow(silent);
+      expect(await silent.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "ok" });
+      expect(silent.world.unitSteps).toEqual(["get states", "get value", "set-value"]);
+      // A box that turned into a password box after the read, or whose states cannot be read now, takes nothing.
+      for (const [liveStates, code] of [[["secure"], "protected_field"], [["protected"], "protected_field"], ["fails", "read_failed"]] as const) {
+        for (const action of [{ kind: "fill", ref: "@s1:e2", text: "x" }, { kind: "type", ref: "@s1:e2", text: "x" }, { kind: "type", text: "x" }, { kind: "press", key: "a" }]) {
+          const harness = makeHarness({ liveStates: liveStates as string[] | "fails" }, "win32");
+          await readNow(harness);
+          expect(await harness.act({ ...conversation, action }), JSON.stringify([liveStates, action])).toMatchObject({ status: "refused", code });
+          expect(tries(harness)).toEqual(none);
+        }
+      }
+    });
+
+    it("takes no box inside a password box for one of its own", async () => {
+      const harness = makeHarness({
+        change: (snapshot) => {
+          const box = composer(snapshot);
+          Object.assign(box, { states: ["secure"], available_actions: [], children: [{ ref_id: `@${snapshot.snapshot_id}:in`, role: "textfield", name: "inner", value: "", available_actions: ["SetValue", "TypeText"], bounds: box.bounds }] });
+        },
+      });
+      await readNow(harness);
+      for (const action of [{ kind: "fill", ref: "@s1:in", text: "x" }, { kind: "fill", ref: "@s1:in", text: "" }, { kind: "type", ref: "@s1:in", text: "x" }]) {
+        expect(await harness.act({ ...conversation, action })).toMatchObject({ status: "refused", code: "protected_field" });
+      }
+      expect(tries(harness)).toEqual(none);
+    });
+
+    it("takes a key that types into the box with the focus, or out of it, for a write", async () => {
+      const typed = makeHarness({ fieldValue: "" });
+      expect(await typed.act({ ...conversation, action: { kind: "press", key: "a" } })).toMatchObject({ status: "needs_physical" });
+      expect(typed.world.unitSteps).toEqual(["get states", "press"]);
+      // The window is locked for the turn, as after any write.
+      const read = await readNow(typed);
+      expect(await typed.act({ ...conversation, action: { kind: "click", ref: refOf(read, "Emoji") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+      // A box not read whole takes no key either, Backspace included.
+      for (const key of ["backspace", "delete", "space", "a"]) {
+        const unread = makeHarness({ fieldCut: true });
+        expect(await unread.act({ ...conversation, action: { kind: "press", key } })).toMatchObject({ status: "refused", code: "read_failed" });
+        expect(unread.world.pressCalls).toEqual([]);
+      }
+      // A key that only moves the caret writes nothing.
+      const moved = makeHarness({ fieldValue: "" });
+      await moved.act({ ...conversation, action: { kind: "press", key: "left" } });
+      expect([moved.world.units, moved.world.pressCalls.length]).toEqual([0, 1]);
+    });
+
+    it("calls a write done only by what the box reads now: not once it turned into a password box or was cut", async () => {
+      const secured: Harness = makeHarness({ change: (snapshot) => void (secured.world.writes.length > 0 && (composer(snapshot).states = ["secure"])) });
+      await readNow(secured);
+      expect(await secured.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: "protected_field" });
+      const cut: Harness = makeHarness({ fieldValue: "ab", change: (snapshot) => void (cut.world.clears.length > 0 && Object.assign(composer(snapshot), { subtree_truncated: true, children: [{ role: "group" }] })) });
+      await readNow(cut);
+      expect(await cut.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+    });
+
+    it("hands an agent nothing of what a password box holds, its mask and length included", async () => {
+      for (const [states, value] of [[["focused", "secure"], "••••"], [["focused", "protected"], "fake-secret"], [["focused"], "pw-by-subrole"]] as const) {
+        const harness = makeHarness({ change: (snapshot) => void Object.assign(composer(snapshot), { states: [...states], value, ...(states.length === 1 ? { subrole: "AXSecureTextField" } : {}), children: [{ role: "statictext", value }] }) });
+        const answer = JSON.stringify(await harness.act({ ...conversation, action: { kind: "read" } }));
+        expect(answer.includes(value), answer.slice(0, 300)).toBe(false);
+        expect(answer).toContain("Message");
+      }
+    });
+
+    it("writes nothing through Windows' fallback once the box reads protected, or its state is not told, right before the write", async () => {
+      for (const [msaaMode, code] of [["protected", "protected_field"], ["refused", "read_failed"]] as const) {
+        const harness = makeHarness({ setValueMode: "unsupported", msaaMode }, "win32");
+        await readNow(harness);
+        expect(await harness.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } })).toMatchObject({ status: "refused", code: code === "read_failed" ? "unconfirmed" : code });
+        expect(harness.world.fieldValue).toBe("");
+      }
+      const script = Buffer.from(powershellArgs(msaaCommand("1", { x: 0, y: 0, width: 1, height: 1 })).at(-1)!, "base64").toString("utf16le");
+      // The state is read again right before the write, and one that is no number writes nothing.
+      expect(script.indexOf("now = matches[0].Item1.get_accState")).toBeLessThan(script.indexOf("set_accValue(matches[0]"));
+      expect(script).toContain('if (!(now is int)) return "refused";');
     });
 
     it("writes once into an empty box and keeps what it was given as it was", async () => {
