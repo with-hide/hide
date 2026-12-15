@@ -59,7 +59,7 @@ Rule: allowed, the step waits its turn in the act host's one queue, and right be
 | The control | Who it is, where it stands, and that it is not disabled |
 | What is around it, for a delete, a payment or a step with no words | All that shows of the row, the dialog or the page it is in |
 
-Any difference presses nothing, and one line says which (`방이나 문서가 바뀌어서 하지 않았어요`); a new message in the same room is none.
+Any difference presses nothing, and one line says which (`방이나 문서가 바뀌어서 보내지 않았어요`); a new message in the same room is none.
 In the same turn of the reader's line as the press, the control and up to four boxes are asked themselves once more.
 Then the start is written to `ask-final.json` in the app's profile, on the disk before the press (a step whose start could not be written is not made), and the control is pressed once, in the background.
 From then on nothing makes it again: not a second answer from another screen, not an answer that was lost, not a step that showed nothing, and not a restart, after which its conversation is told that it is not known.

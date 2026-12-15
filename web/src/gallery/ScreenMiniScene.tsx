@@ -25,7 +25,7 @@ const LONG = Array.from({ length: 14 }, (_, n) => `${n + 1}. 회의에서 정한
 /** What each card asks, as the host writes it in Korean (`confirmWords`): a message, a form, a delete, a payment, a text longer than its box and one not read whole. */
 const CONFIRMS: { name: string; question: string; yes: string }[] = [
   { name: "confirm-message", question: "카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?\n\n내일 10시 회의 자료 올려 뒀어요.\n확인하고 의견 주세요!", yes: "보내기" },
-  { name: "confirm-form", question: "Chrome ‘시험 문의 양식’에서 ‘등록’ 버튼으로 이 내용을 제출할까요?\n\n이름: 김하나\n제목: 배송 날짜 문의\n내용: 금요일에 받을 수 있을까요?\n비밀번호: 비밀번호라 보여 줄 수 없어요", yes: "제출" },
+  { name: "confirm-form", question: "Chrome ‘시험 문의 양식’에서 ‘등록’ 버튼으로 이 내용을 제출할까요?\n\n이름: 김하나\n제목: 배송 날짜 문의\n내용: 금요일에 받을 수 있을까요?\n비밀번호: (가렸어요)", yes: "제출" },
   { name: "confirm-delete", question: "Finder ‘여행 사진’에서 이 항목을 삭제할까요?\n\n해변 3.jpg · 2.4MB · 12월 3일", yes: "삭제" },
   { name: "confirm-pay", question: "Chrome ‘시험 상점 주문서’에서 결제할까요?\n\n무선 키보드 1개 59,000원 배송비 0원", yes: "결제" },
   { name: "confirm-long", question: `Slack ‘나 (DM)’에 이 글을 보낼까요?\n\n${LONG}`, yes: "보내기" },

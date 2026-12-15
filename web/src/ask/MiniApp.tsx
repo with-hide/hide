@@ -122,12 +122,16 @@ export function MiniConfirmCard({ question, yes, myself, disabled = false, onAns
   );
 }
 
+/** Why nothing was pressed, where the person knows the reason by its own words; any other is only that it could not be. */
+const SAID: ReadonlySet<MiniWhy> = new Set(["window", "room", "text", "control", "around", "unread"]);
+
 /** Where a confirmed step ended, by what it was: done only when the screen showed it. */
 function finalTitle(outcome: MiniOutcome, kind: MiniFinalKind, why: MiniWhy | undefined, t: Translate): string {
   if (outcome === "done") return t(`ask.mini.final.done.${kind}`);
   if (outcome === "unconfirmed") return t(`ask.mini.final.check.${kind}`);
   if (why === "by_hand") return t("ask.mini.final.byHand");
-  return t(why === "window" || why === "room" || why === "text" || why === "control" || why === "around" ? `ask.mini.final.changed.${why}` : "ask.mini.final.notDone");
+  const told = why && SAID.has(why) ? (why as "window" | "room" | "text" | "control" | "around" | "unread") : "other";
+  return t(`ask.mini.final.not.${kind}`, { why: t(`ask.mini.final.why.${told}`) });
 }
 
 const isFinal = (action: string): action is MiniFinalKind => action !== "click" && action !== "scroll";

@@ -212,9 +212,9 @@ it("says a confirmed step was done only when the host saw it, else asks the pers
   };
   expect(await ended({ outcome: "done" })).toEqual(["done", "Sent"]);
   expect(await ended({ outcome: "unconfirmed" })).toEqual(["asking", "Check that it was sent"]);
-  expect(await ended({ outcome: "failed", why: "room" })).toEqual(["failed", "Not done: the room or document changed"]);
+  expect(await ended({ outcome: "failed", why: "room" })).toEqual(["failed", "Not sent: the room or document changed"]);
   expect(await ended({ outcome: "failed", why: "by_hand" })).toEqual(["failed", "Please press it yourself"]);
-  expect(await ended({ outcome: "failed", why: "unrecorded" })).toEqual(["failed", "Not done: nothing was pressed"]);
+  expect(await ended({ outcome: "failed", why: "unrecorded" })).toEqual(["failed", "Not sent: it could not be pressed"]);
 });
 
 it("reads no confirmation that is not whole, so none is shown without its words", () => {
