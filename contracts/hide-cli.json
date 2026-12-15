@@ -14046,9 +14046,47 @@
             ],
             "repeats_at_most": null,
             "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "line",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "app note",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
         }
     ],
-    "digest": "sha256:3ffaed23ef4725b8d751710e4f5471764deaf1d410e72b824d2dfa33c8f0504c",
+    "digest": "sha256:9929eabdb0a6d6c26964106dc2ed6ad2b255908d458cce74b841f2c91fe141da",
     "envelopes": {
         "access": {
             "answer": "value",

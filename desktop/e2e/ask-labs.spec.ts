@@ -48,8 +48,21 @@ test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs,
     await expect(toggle).toHaveAttribute("aria-checked", "false");
     expect(hostLog(stack.run.env).filter((line) => line.event.startsWith("ask."))).toEqual([]);
 
+    // What an earlier run learned about an app: not shown while the switch is off, and the person's to forget while it is on.
+    const kept = path.join(await app.evaluate(({ app: host }) => host.getPath("userData")), "ask-app-notes.json");
+    const learned = { name: "Chat", tries: [], lines: ["the + button opens a box"] };
+    fs.writeFileSync(kept, JSON.stringify({ v: 1, apps: [learned] }));
+    const notes = page.locator("[data-app-notes]");
+    await expect(notes).toHaveCount(0);
+
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-checked", "true");
+    await notes.locator("summary").click();
+    await expect(notes.locator("[data-app-notes-app]")).toContainText("the + button opens a box");
+    await notes.locator("[data-app-notes-all]").dblclick();
+    await expect(notes).toHaveCount(0);
+    expect(JSON.parse(fs.readFileSync(kept, "utf8"))).toEqual({ v: 1, apps: [] });
+
     // One overlay for each display and the small window, made ahead and not on the screen.
     const displays = await app.evaluate(({ screen }) => screen.getAllDisplays().length);
     await expect.poll(() => traces(app!)).toEqual({ windows: displays + 1, chord: true, item: true, arrow: true });

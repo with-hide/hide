@@ -44,6 +44,7 @@ import { CardPointer } from "./cardPointer";
 import { coordsFor, type Coords } from "./coords";
 import { dragRegion, extractPickElements, MAX_PICK_ELEMENTS, inFrontOf, NO_WINDOW, pickable, regionWindow, targetRect, windowAt, type PickElement, type PickTargetState, type PickWindow, type Point } from "./pick";
 import { buildOverlayState } from "./pickPage";
+import type { AppNotes } from "./notes/appNotes";
 import type { MacStack } from "./stack";
 import type { WindowFrames } from "./winFrames";
 
@@ -58,6 +59,8 @@ export type AskHostDeps = {
   stack: Pick<MacStack, "windows" | "cancel" | "stop"> | null;
   /** macOS: one app's icon by its process, for the window picked; null on Windows, whose icons come with the pictures (`capture.ts`). */
   appIcon: ((pid: number) => Promise<NativeImage | null>) | null;
+  /** What is known about each app from earlier acts, which goes with the pick (`notes/`); none in tests. */
+  notes?: Pick<AppNotes, "known"> | null;
   /** The daemon URL the main window loads (its token in the hash), or null while no core answers. */
   daemonUrl: () => string | null;
   language: () => { code: string; t: TFunction<"translation"> };
@@ -817,6 +820,9 @@ export class AskHost {
       this.sendPick(session, window, { state: "failed", target: chip, failure: "read" });
       return;
     }
+    // A pick over no window is of no app.
+    const known = bare ? [] : (this.deps.notes?.known(target.window.app_name) ?? []);
+    if (known.length > 0) bundle.known = known;
     this.deps.log.event("ask.read", { kind: target.kind, pieces: bundle.pieces.length, elements: bundle.elements.length, picture: image?.source ?? "none", text: bundle.completeness.text, frame: bundle.window.frame, read_after_ms: read.readAt - session.capturedAt });
     this.sendPick(session, window, { state: "ready", target: chip, bundle });
   }

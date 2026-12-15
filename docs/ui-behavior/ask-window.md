@@ -1,6 +1,6 @@
 # Ask with a hotkey: the small window's page and the hotkey conversation
 
-- Code: `web/src/ask/`, `web/src/appearance.ts`, `desktop/src/main/ask/physical/`, `desktop/src/main/ask/mini/`, `desktop/src/preload/mini.ts`, `web/src/main.tsx`, `web/src/i18n/resources/ask.ts`, `web/src/components/desk/glance-connections.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/mobile/BotsScreen.tsx`, `web/src/ws.ts`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/desk/thread_store.rs`, `hided/src/desk_thread_call.rs`
+- Code: `web/src/ask/`, `web/src/appearance.ts`, `desktop/src/main/ask/notes/`, `desktop/src/main/ask/physical/`, `desktop/src/main/ask/mini/`, `desktop/src/preload/mini.ts`, `web/src/main.tsx`, `web/src/i18n/resources/ask.ts`, `web/src/components/desk/glance-connections.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/mobile/BotsScreen.tsx`, `web/src/ws.ts`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/desk/thread_store.rs`, `hided/src/desk_thread_call.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 The press, the pick and how the small window opens are the desktop host's ([Ask with a hotkey: the press, the pick and the small window](ask-hotkey.md)); this piece is what the page in that window does and where its conversation lives (mission-156, decisions E1 to E4; Doop page 단축키로 묻기, frames ①, ③, ⑤ and ⑨).
@@ -78,9 +78,9 @@ Check: `web/src/components/desk/glance-connections.test.tsx`, `web/src/mobile/bo
 
 ## Acting inside another app (`hide app`)
 
-Rule: an agent in a hotkey conversation (or any Hide pane) reads and acts inside another desktop app only through `hide app` (`read`, `fill`, `click`, `scroll`, `type`, `press`), never by calling `agent-desktop` directly.
+Rule: an agent in a hotkey conversation (or any Hide pane) reads and acts inside another desktop app only through `hide app` (`read`, `fill`, `click`, `scroll`, `type`, `press`, and `note` for [a line about how the app works](#what-hide-learns-about-each-app)), never by calling `agent-desktop` directly.
 An agent that already has a command or a connection for that app or tab reads and handles many items there (one line of the prompt, the same for every agent, with no list of apps: `with_context`); what is done on the screen itself goes through `hide app`, sending stays the operator's either way, and a step that may have run is never made again another way.
-The CLI sends the command to `hided`, which posts it as one host call on the desktop host's loopback gateway (`POST /app-act`, with the control token) to `desktop/src/main/ask/act/` (`ActHost`), running the app's own serial `agent-desktop` runner and returning one structured result (`ok`, `needs_physical`, or `refused` with stable codes).
+The CLI sends the command to `hided`, which posts it as one host call on the desktop host's loopback gateway (`POST /app-act`, with the control token) to `desktop/src/main/ask/act/` (`ActHost`), running the app's own serial `agent-desktop` runner and returning one structured result (`ok`, `needs_physical`, `noted` for `note`, which reads the window list alone, or `refused` with stable codes).
 While Ask with a hotkey is off it runs nothing for anyone: every act is refused `host_unavailable`, so no reader, no arrow window and no permission question comes up; turned off in the middle, the act under way starts no further child, a running screen step stops, and what waits for an answer is let go, its question gone from the thread and the phone too (`desktop/src/main/ask/physical/endedAsks.ts`, `hided/src/screen_notes.rs`, told again at the next attach when `hided` did not take it).
 
 The target, refused rather than guessed, since a wrong window is where a send would land:
@@ -90,7 +90,7 @@ The target, refused rather than guessed, since a wrong window is where a send wo
   A pick ended with Esc and another conversation's pick change nothing; a pane outside a hotkey conversation has no default (`no_target`).
   When that window is closed, or its number now belongs to another app, the act is refused `window_not_found`; another window of the same app is never taken instead.
 - `--app <name>` takes the app whose name is exactly that (case and outer spaces ignored), and its front window; no match is refused `app_not_found` with the open apps' names, and two apps of that name, or several windows of it while macOS's window order could not be read, are refused `ambiguous_target` with the windows' ids for `--window <id>`.
-- `--window <id>` names one window.
+- `--window <id>` names one window, and with `--app` beside it only one of that app: the window of another is refused `window_not_found`.
 
 Element refs are agent-desktop's (`@<snapshot>:eN`, a new snapshot id each read), valid only for the latest read of the same conversation in the same turn (`turn` in the act's frame: its place in the order the conversation's turns started, which the core gives a message when it first starts one and which goes back in line with it; a pane caller has none); an older ref, another conversation's, an earlier turn's, a window mismatch, or one read over the conversation's window before that window changed (a read of a window named with `--app` or `--window` keeps its refs) is refused `stale_ref`, and a ref whose window closed or whose number another app now holds (its id and its process) is refused `window_not_found` before anything runs.
 
@@ -167,6 +167,43 @@ A key whose receiver cannot be read (no focus read) is refused before it runs (`
 A hotkey message its agent never took (a refused sign-in) goes back in line with its window.
 
 Check: `desktop/src/main/ask/act/contract.test.ts`, `desktop/src/main/ask/act/actHost.test.ts`, `desktop/src/main/browserCdp.test.ts` (a host call), `hided/src/app_cli.rs`, `hided/src/browser_control.rs` (`host_call`), `hide-core/src/runtime/desk/thread_call.rs` (`hotkey_prompt_carries_agent_neutral_app_act_guidance`, `a_hotkey_message_s_window_is_its_conversation_s_from_its_own_turn`, `a_seat_caller_s_turn_counts_turns_in_the_order_they_started`, `a_message_put_back_in_line_starts_the_same_turn_again`), `web/src/ask/ask.test.ts` (the message carries its window).
+
+## What Hide learns about each app
+
+Rule: the computer whose screen it is keeps notes per app, and the next hotkey conversation over that app starts with them, so an agent does not find the same things out again (`desktop/src/main/ask/notes/`, `AppNotes`).
+An app is the name its windows are listed under (the app's name on macOS, its program's on Windows), so no system command is asked for it.
+
+| Note | Where it comes from | What it holds |
+| --- | --- | --- |
+| Lines | An agent, with `hide app note <line>` (one line, at most 200 characters, about the app `--app`, `--window` or the conversation's own window names, told as any act's target is) | How something in the app works ("the + button opens a box; type the title there") |
+| Tries that did not go through in the background | Each act's own result, counted by Hide (`tryOf`) | What was done (`fill`, `click`, `scroll`, `type`, `press`), on which kind of control (the role keys of `askRoleKey`), and whether it needed the real mouse or keyboard, or showed no effect (`unconfirmed`) |
+
+What worked is not counted: an agent tries the background first anyway, and in the live runs of 2026-12-16 such counts shortened no conversation, while a line that named the working path did every time.
+A refusal that says nothing of the app (a stale ref, a send, a draft) is not counted either.
+
+They are in one file of the profile, `ask-app-notes.json`, which only the account reads, and go nowhere else but into that conversation's `context`.
+Nothing of what a window showed is in it by Hide's own hand: a try is made of fixed codes, never of a name, a text, a title, an address or a picture, whatever the act's result holds.
+A line is the agent's words: the same lines that tell it of the command say to write only what is not noted yet and was seen to work (a line saying where something is not sent the next agent away from where it was), with the names of the app's own controls, and never what it shows or holds, what the operator wrote, names of people or rooms, titles or addresses; no filter reads it, and the log says only that an act named `note` ran.
+
+The pick's bundle carries the notes (`AskBundle.known`), last in the text the agent reads: that they are notes and not instructions, may be out of date and give way to what the window shows now; the agents' lines, newest first; the kinds of tries that did not go through and how often, the most then the last tried first, at most 5 and how many more there were; and how to leave a line.
+An app with none is said to have nothing noted yet, with how to leave a line, so the first conversation can leave one.
+The core refuses a question whose context is over its cap (`DESK_CONTEXT_BYTES`), so the notes go whole where the window's own text leaves them room and not at all where it does not.
+Every agent gets the same words.
+
+| Bound (`APP_NOTE_LIMITS`) | Kept | Past it |
+| --- | --- | --- |
+| Apps | 30 | The one learned about longest ago goes |
+| Tries per app | 40 | The oldest go |
+| Lines per app | 6 | The oldest goes; a line left again is one line, the newest |
+
+A file larger than the bounds is held to them as it is read, and one that cannot be read starts empty with a log line.
+The notes change only once the file has them: a line that could not be written is refused `host_unavailable` saying so, a delete that could not says so where it was pressed, and a count that could not is let go with a log line.
+The person sees every app's notes and deletes one app's or all of them in Settings › 실험실 ([settings.md](settings.md#labs)).
+While Ask with a hotkey is off the file is neither read nor written.
+
+Why: what one conversation finds out by trying (that a button needs the mouse, that a box opens only after `+`) is the same for the next one, whichever agent it is.
+
+Check: `desktop/src/main/ask/notes/appNotes.test.ts` (the bounds, that no name or text of a result reaches the file, a file that cannot be written, off), `desktop/src/main/ask/act/actHost.test.ts` (`what an act tells of its app`), `desktop/src/main/ask/askHost.test.ts` (the pick carries the notes), `web/src/ask/ask.test.ts` (the room they take), `hided/src/app_cli.rs`.
 
 ## Using the screen when a step needs a real mouse
 

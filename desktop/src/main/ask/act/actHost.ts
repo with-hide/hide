@@ -56,6 +56,7 @@ import { resolveTargetWindow, type PickedTarget } from "./target";
 import { buildReadView, elementLabel, fitReadView } from "./view";
 import { placeIn, pointFor, pointIn, sceneOf, type Scene } from "./scene";
 import { inSight, type PressMarker } from "./arrow";
+import type { AppNotes } from "../notes/appNotes";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 
 type Log = { event(name: string, fields: LogFields): void };
@@ -89,6 +90,8 @@ export type ActHostDeps = {
   log: Log;
   /** Where Hide presses in the background, drawn for a moment over a target in sight (`arrow.ts`); none in tests. */
   marker?: PressMarker | null;
+  /** What is learned of each app: the acts that did not go through, and the lines agents leave (`../notes/`); none in tests. */
+  notes?: Pick<AppNotes, "ended" | "keep"> | null;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 };
@@ -337,6 +340,8 @@ export class ActHost {
   private acted = false;
   /** How long the running act's latest whole read took: what the next one needs (`timeFor`). */
   private readMs = 0;
+  /** The element the running act is for, whose kind its result is counted under (`AppNotes.ended`). */
+  private about: AdNode | null = null;
   private latestRead: ReadSession | null = null;
   /** The act under way: what each read it takes is bound to (its conversation's turn and window). */
   private request: ActRequest | null = null;
@@ -417,6 +422,8 @@ export class ActHost {
       this.waiting -= 1;
       const result = await this.run(request, deadline);
       this.logOutcome(request, result, this.now() - accepted);
+      // One that did not go through read its window first, so the latest read is of that window.
+      if (this.latestRead) this.deps.notes?.ended({ app: this.latestRead.window.app_name, action: request.action.kind, role: this.about?.role ?? null, result });
       return result;
     });
     this.queue = turn.catch(() => undefined);
@@ -434,6 +441,7 @@ export class ActHost {
     this.deadline = deadline;
     this.acted = false;
     this.readMs = 0;
+    this.about = null;
     this.observeTurn(request);
     if (!this.timeFor()) {
       return refused("timed_out", "App action waited too long behind earlier ones and did nothing", "Run the command again");
@@ -592,7 +600,7 @@ export class ActHost {
       base.reason = result.reason;
       base.physical_kind = result.physical.kind;
       base.attempts = result.attempts.length;
-    } else {
+    } else if (result.status === "refused") {
       base.code = result.code;
     }
     this.deps.log.event("ask.act", base);
@@ -740,7 +748,7 @@ export class ActHost {
         return {
           refusal: refused(
             "window_not_found",
-            selector?.windowId ? "That window is no longer open" : "The window this conversation was asked over is no longer open",
+            selector?.windowId ? (selector.app === undefined ? "That window is no longer open" : "No open window of that app has that id") : "The window this conversation was asked over is no longer open",
             "Ask over the window again with the hotkey, or pass `--app <name>`",
           ),
         };
@@ -785,6 +793,7 @@ export class ActHost {
     if (!window) {
       return { refusal: refused("window_not_found", "The window that read was of is closed, or its number now belongs to another app", "Run `hide app read` for the window now") };
     }
+    this.about = node;
     return { session: current, node, window };
   }
 
@@ -1070,7 +1079,20 @@ export class ActHost {
         return this.runType(action.text, action.ref, request);
       case "press":
         return this.runPress(action.key, action.ref, request);
+      case "note":
+        return this.runNote(action.text, request);
     }
+  }
+
+  /** Keeps a line about the app of the act's target window, told as any act's is. */
+  private async runNote(text: string, request: ActRequest): Promise<ActResult> {
+    const resolved = await this.resolveWindow(request.target);
+    if ("refusal" in resolved) return resolved.refusal;
+    if (!this.deps.on()) return featureOff();
+    const app = resolved.window.app_name;
+    return this.deps.notes?.keep(app, text)
+      ? { status: "noted", changed: false, app }
+      : refused("host_unavailable", "The line was not kept: Hide could not write its notes file on this computer", "Go on without it; nothing in the window was touched");
   }
 
   // --- read -------------------------------------------------------------------
@@ -1455,6 +1477,7 @@ export class ActHost {
       const box = await this.boxNow(session, composer.box);
       if ("refusal" in box) return box.refusal;
       ({ node, held } = box);
+      this.about = node;
     }
     const targetRef = node.ref_id!;
     if (held.secret) {
@@ -1698,6 +1721,7 @@ export class ActHost {
     if ("refusal" in base) return base.refusal;
     const session: ReadSession = base.session;
     const node: AdNode | undefined = session.view.focus ? session.nodesByRef.get(session.view.focus.ref) : undefined;
+    this.about = node ?? null;
     if (named && !node && !isWhole(session.snapshot)) return this.readInPart();
     if (named && (!node || findSameNode(session.snapshot.tree, named.node) !== node)) {
       return refused("not_focused", "The key would go to the element that has the focus, not to the one named", "Click the element first, or press the key with no ref");
