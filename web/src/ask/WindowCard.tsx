@@ -6,6 +6,7 @@
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
 import { CARD_SHADOW, type CardBox } from "../hostAsk";
 import { cn } from "../lib/utils";
+import { layoutBox } from "./layoutBox";
 
 /**
  * Tells the host where the card stands, each time it changes, and while a press that began on it is held: the host lets the
@@ -18,10 +19,7 @@ function useCardBox(card: RefObject<HTMLDivElement | null>, onCard?: (box: CardB
     const element = card.current;
     if (!element) return undefined;
     let held = false;
-    const say = () => {
-      const { left, top, width, height } = element.getBoundingClientRect();
-      tell.current?.({ x: left, y: top, width, height, held });
-    };
+    const say = () => tell.current?.({ ...layoutBox(element), held });
     const pressed = () => {
       held = true;
       say();

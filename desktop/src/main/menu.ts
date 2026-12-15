@@ -163,7 +163,7 @@ export function menuTemplate(options: {
   registry?: readonly Command[];
   /** Desk availability, retained for callers of the host menu. */
   desk?: boolean;
-  /** Ask with a hotkey's switch, where the system has the feature: a checkable item under Settings, off by default. */
+  /** Ask with a hotkey's switch while it is on: a checkable item under Settings that turns it off. */
   askHotkey?: AskHotkeyItem;
   askArrow?: AskArrowItem;
 }): MenuItemConstructorOptions[] {

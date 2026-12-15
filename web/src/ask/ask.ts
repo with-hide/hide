@@ -3,7 +3,7 @@
 // the chip says, and what one send carries to the bot's hotkey
 // conversation. The page (`AskApp.tsx`) draws them.
 
-import { askBundleText, askElementLabel, shownAppName, type AskBundle, type AskUpdate } from "../hostAsk";
+import { askBundleText, askElementLabel, shownAppName, type AskBundle, type AskPicked } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { DeskItem } from "../snapshot";
@@ -38,9 +38,11 @@ const clipSnippet = (text: string): string => {
  * that nothing was; and why, for the line under the words, with what the operator can do about it (`next`): macOS's
  * settings when Accessibility is missing, or dragging an area of an app that gave nothing.
  */
-export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string; failed?: true; reason?: string; next?: "settings" | "drag" } {
+export function targetWords(update: AskPicked, t: TFunction<"translation">): { name: string; detail: string; failed?: true; reason?: string; next?: "settings" | "drag" } {
   let name: string;
-  if (update.target.kind === "element" && update.target.element) {
+  if (update.target.app === "") {
+    name = t("ask.target.area");
+  } else if (update.target.kind === "element" && update.target.element) {
     name = t("ask.target.element", { app: shownAppName(update.target.app), element: askElementLabel(update.target.element, t) });
   } else {
     name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: shownAppName(update.target.app) });
@@ -121,7 +123,7 @@ export function bundleFiles(bundle: AskBundle, name: string): AttachmentInput[] 
 /**
  * The one send to bot `bot`'s hotkey conversation (E2): the words as written, the bundle's picture among `stages` and
  * its lines as what the agent alone reads, with the window it was asked over, which `hide app` acts on by default for
- * that conversation (round 2, A2), or none of them when the chip was taken off or nothing was read; `open` brings
+ * that conversation (round 2, A2; a region over no window names none), or none of them when the chip was taken off or nothing was read; `open` brings
  * Hide's windows forward on the conversation once it is taken (⌘Enter).
  */
 export function askCall({ bot, text, bundle, stages, intent, open }: { bot: string; text: string; bundle: AskBundle | null; stages: string[]; intent: string; open: boolean }): Extract<DeskThreadCall, { send: unknown }> {
@@ -133,7 +135,8 @@ export function askCall({ bot, text, bundle, stages, intent, open }: { bot: stri
       source: "hotkey",
       intent,
       ...(stages.length > 0 ? { stages } : {}),
-      ...(bundle ? { context: askBundleText(bundle), picked: { app: bundle.app.name, pid: bundle.app.pid, window_id: bundle.window.id, title: bundle.window.title } } : {}),
+      ...(bundle ? { context: askBundleText(bundle) } : {}),
+      ...(bundle && bundle.window.id !== "" ? { picked: { app: bundle.app.name, pid: bundle.app.pid, window_id: bundle.window.id, title: bundle.window.title } } : {}),
       ...(open ? { open: true } : {}),
     },
   };
