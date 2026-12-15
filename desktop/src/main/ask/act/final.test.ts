@@ -139,8 +139,9 @@ describe("which steps are hard to undo", () => {
     expect(await kindOf(list, "사진 1", { kind: "press", key: "cmd+backspace" })).toBe("delete");
     expect(await kindOf(chat, "메시지", { kind: "press", key: "backspace" })).toBeNull();
     for (const key of ["tab", "escape", "a", "cmd+a", "cmd+b"]) expect(await kindOf(chat, "메시지", { kind: "press", key }), key).toBeNull();
-    // An app's own shortcut may reach what is written anywhere in the window.
-    expect(await kindOf(chat, "메시지", { kind: "press", key: "cmd+shift+d" })).toBe("submit");
+    for (const key of ["cmd+comma", "cmd+shift+d", "ctrl+alt+p", "alt+delete"]) expect(await kindOf(chat, "메시지", { kind: "press", key }), key).toBeNull();
+    expect(await kindOf(chat, "전송", { kind: "press", key: "ctrl+space" })).toBeNull();
+    expect(await kindOf(page(box("본문", "")), "본문", RETURN)).toBeNull();
   });
 
   it("takes a chat window's one box for what its named send button sends, though the two share only the window", async () => {
@@ -246,7 +247,7 @@ describe("who and how much a card is about", () => {
     // An amount the card has no room for is not on it.
     for (const [long, missing] of [[35, false], [70, true]] as const) {
       const card = await cardFor(page(button(`Pay for ${"a".repeat(long)} $10`)), `Pay for ${"a".repeat(long)} $10`);
-      const said = confirmWords({ ...card, app: "A", windowId: "w", windowTitle: "주문", pid: 1, said: false }, ((key: string, values?: { label?: string }) => `${key} ${values?.label ?? ""}`) as never);
+      const said = confirmWords({ ...card, app: "A", windowId: "w", windowTitle: "주문", pid: 1, said: false }, ((key: string, values?: { label?: string }) => `${key} ${values?.label ?? ""}`) as never, "ko");
       expect([card.missing, `${said.line}${said.text}`.includes("$10"), said.note !== ""]).toEqual([missing, !missing, missing]);
     }
     expect(await cardFor(page(node("group", "", [text("여행 계획"), button("삭제")])), "삭제")).toMatchObject({ about: "여행 계획", whole: true });
@@ -255,11 +256,12 @@ describe("who and how much a card is about", () => {
   it("keeps a form of many boxes within what every screen shows, names and all, and says it was cut", async () => {
     const boxes = Array.from({ length: 100 }, (_, n) => box(`이름이 긴 칸 번호 ${n} ${"가".repeat(40)}`, "나".repeat(160)));
     const card = await cardFor(page({ role: "form", bounds: WINDOW.bounds, children: [...boxes, button("제출")] }), "제출");
-    const words = confirmWords({ ...card, app: "A", windowId: "w", windowTitle: "양식", pid: 1, said: false }, ((key: string) => key) as never);
+    const words = confirmWords({ ...card, app: "A", windowId: "w", windowTitle: "양식", pid: 1, said: false }, ((key: string) => key) as never, "ko");
+    expect(words).toMatchObject({ language: "ko" });
     expect(words.text.length).toBeLessThanOrEqual(MINI_TEXT_MAX);
     expect([words.note, words.yes]).toEqual(["native.ask.final.partial", "native.ask.final.yes.submit"]);
     // A key is asked for as that key, since the agent asked for no button.
-    const byKey = confirmWords({ ...card, press: RETURN, app: "A", windowId: "w", windowTitle: "양식", pid: 1, said: false }, ((key: string, values?: object) => (values ? `${key} ${JSON.stringify(values)}` : key)) as never);
+    const byKey = confirmWords({ ...card, press: RETURN, app: "A", windowId: "w", windowTitle: "양식", pid: 1, said: false }, ((key: string, values?: object) => (values ? `${key} ${JSON.stringify(values)}` : key)) as never, "ko");
     expect(byKey.yes).toBe(`native.ask.final.byKey {"act":"native.ask.final.yes.submit","key":"${process.platform === "darwin" ? "Return" : "Enter"}"}`);
   });
 });

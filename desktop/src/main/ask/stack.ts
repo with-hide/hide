@@ -58,10 +58,10 @@ export function parseStanding(stdout: string): Standing[] | null {
 
 /**
  * The windows in the order they stand, front first, and only those on the
- * screen; with no stack (Windows, or a read that failed) as listed.
+ * screen. Windows lists them in order, including the parked pick overlays that let the mouse through.
  */
-export function stackWindows<W extends AdWindow>(windows: readonly W[], stack: readonly number[] | null): W[] {
-  if (!stack) return [...windows];
+export function stackWindows<W extends AdWindow>(windows: readonly W[], stack: readonly number[] | null, passThrough?: (window: AdWindow) => boolean): W[] {
+  if (!stack) return windows.filter((window) => !passThrough?.(window));
   const at = new Map(stack.map((number, index) => [number, index]));
   const place = (window: W) => at.get(Number(/^w-(\d+)$/.exec(window.id)?.[1] ?? NaN));
   return windows.filter((window) => place(window) !== undefined).sort((a, b) => place(a)! - place(b)!);

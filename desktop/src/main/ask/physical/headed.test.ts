@@ -21,6 +21,9 @@ it.skipIf(process.platform === "win32")("lists the windows front to back by the 
     const file = path.join(dir, "agent-desktop");
     const windows = ["w-1", "w-2"].map((id) => ({ id, title: "", app_name: "A", pid: 1, is_focused: id === "w-1", bounds: { x: 0, y: 0, width: 9, height: 9 } }));
     fs.writeFileSync(file, `#!/bin/sh\nprintf '%s' '${JSON.stringify({ ok: true, data: windows })}'\n`, { mode: 0o755 });
+    // Windows lists the resident overlay ahead of the target. A second Hide window still covers it.
+    const windowsTool = new HeadedAgentDesktop(file, () => ({ PATH: process.env.PATH }), path.join(dir, "home"), null, () => [], (window) => window.id === "w-2");
+    expect((await windowsTool.windows()).map((window) => window.id)).toEqual(["w-1"]);
     const over = (order: number[] | null) => new HeadedAgentDesktop(file, () => ({ PATH: process.env.PATH }), path.join(dir, "home"), { standing: async () => order?.map((number) => ({ number, layer: 0, pid: 1, bounds: { x: 0, y: 0, width: 9, height: 9 } })) ?? null, cancel: () => undefined, stop: async () => undefined }, () => []);
     expect((await over([2, 1]).windows()).map((window) => window.id)).toEqual(["w-2", "w-1"]);
     await expect(over(null).windows()).rejects.toMatchObject({ code: "stack_unread" });

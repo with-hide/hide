@@ -43,7 +43,7 @@ function placeOf(confirm: ActConfirm, t: TFunction<"translation">): string {
  * in the boxes, the word of the button that does it, and, where not all of
  * it could be read, that it could not.
  */
-export function confirmWords(confirm: ActConfirm, t: TFunction<"translation">): { line: string } & ConfirmWords {
+export function confirmWords(confirm: ActConfirm, t: TFunction<"translation">, language: ConfirmWords["language"]): { line: string } & ConfirmWords {
   const { kind, texts } = confirm;
   const values = { place: placeOf(confirm, t), label: confirm.label };
   const said = (text: string | null): string => text ?? t("native.ask.final.secret");
@@ -59,5 +59,5 @@ export function confirmWords(confirm: ActConfirm, t: TFunction<"translation">): 
   const all = [confirm.near && t("native.ask.final.near", { words: confirm.near }), confirm.about, written].filter((part) => part.trim() !== "").join("\n");
   const note = confirm.missing ? t("native.ask.final.unread") : confirm.whole && all.length <= FINAL_TEXT_MAX ? "" : t("native.ask.final.partial");
   const act = t(`native.ask.final.yes.${kind}`);
-  return { line, text: all.slice(0, FINAL_TEXT_MAX), note, yes: confirm.press.kind === "click" ? act : t("native.ask.final.byKey", { act, key: keyName(confirm.press.key) }) };
+  return { line, language, text: all.slice(0, FINAL_TEXT_MAX), note, yes: confirm.press.kind === "click" ? act : t("native.ask.final.byKey", { act, key: keyName(confirm.press.key) }) };
 }
