@@ -29,7 +29,11 @@ const MAX_OPENS: usize = 32;
 #[derive(Default)]
 pub(super) struct ProjectOpens {
     entries: VecDeque<ProjectOpen>,
+    // One folder judgment at once, six attempts (failed reads included)
+    // per rolling minute. Local and SSH starts share a window, incoming
+    // guests another. A busy or full window refuses before the node read.
     pub(super) spawn: hide_node_link::panes::ProjectOpenLimit,
+    pub(super) guest: hide_node_link::panes::ProjectOpenLimit,
     // A guest's proof can arrive after other opens. Bound rechecks too,
     // without charging a successful start twice against its six opens.
     pub(super) recheck: hide_node_link::panes::ProjectOpenLimit,

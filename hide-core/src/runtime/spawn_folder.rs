@@ -3,7 +3,7 @@
 use super::{CheckoutKind, Runtime};
 use crate::core_calls::{ProjectAsk, ProjectReply, ProjectThere};
 use crate::node_access::{LinkError, NodeLink, call_as};
-use hide_node_link::{ErrorCode, panes::OpenSlot, protocol::Call, register::Registrable};
+use hide_node_link::{ErrorCode, protocol::Call, register::Registrable};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -16,7 +16,6 @@ enum Owner {
     Here {
         runtime: Arc<Mutex<Runtime>>,
         device: String,
-        _slot: Option<OpenSlot>,
     },
     There(ProjectAsk),
 }
@@ -28,7 +27,7 @@ pub(crate) fn prepare(
     open: bool,
     within: Duration,
 ) -> Result<Option<Opening>, String> {
-    let (node, slot, local) = {
+    let (node, _slot, local) = {
         let mut core = runtime.lock().map_err(|_| "delivery_unavailable")?;
         if let Some(mut ask) = core.project_ask(device, folder)? {
             drop(core);
@@ -47,7 +46,9 @@ pub(crate) fn prepare(
         if !open {
             return Ok(None);
         }
-        let (node, slot) = core.folder_probe(device, folder)?;
+        core.check_spawn_root(device, folder)?;
+        let node = core.node_link(device).map_err(|_| "machine_unavailable")?;
+        let slot = core.project_opens.spawn.claim(Instant::now())?;
         (node, slot, device == core.node.as_str())
     };
     let path = judge(node.as_ref(), folder, within).map_err(|code| {
@@ -64,7 +65,6 @@ pub(crate) fn prepare(
         owner: Owner::Here {
             runtime: runtime.clone(),
             device: device.into(),
-            _slot: Some(slot),
         },
     }))
 }
@@ -86,7 +86,6 @@ pub(crate) fn resume(
         None => Owner::Here {
             runtime: runtime.clone(),
             device: device.into(),
-            _slot: None,
         },
     };
     Ok(Some(Opening { path, owner }))
@@ -95,9 +94,7 @@ pub(crate) fn resume(
 impl Opening {
     pub(crate) fn finish(&self, pane: &str, within: Duration) -> Result<(), String> {
         match &self.owner {
-            Owner::Here {
-                runtime, device, ..
-            } => runtime
+            Owner::Here { runtime, device } => runtime
                 .lock()
                 .map_err(|_| "delivery_unavailable")?
                 .keep_spawn_folder(device, &self.path, false),
@@ -131,16 +128,6 @@ fn judge(node: &dyn NodeLink, folder: &str, within: Duration) -> Result<String, 
 }
 
 impl Runtime {
-    fn folder_probe(
-        &mut self,
-        device: &str,
-        folder: &str,
-    ) -> Result<(Arc<dyn NodeLink>, OpenSlot), String> {
-        self.check_spawn_root(device, folder)?;
-        let node = self.node_link(device).map_err(|_| "machine_unavailable")?;
-        Ok((node, self.project_opens.spawn.claim(Instant::now())?))
-    }
-
     fn check_spawn_root(&self, device: &str, folder: &str) -> Result<(), String> {
         if !crate::project_open::valid_path(folder) {
             return Err("spawn_folder_unreadable".into());
@@ -176,7 +163,7 @@ impl Runtime {
             if !self.device_hosts.contains_key(device) {
                 return Err("machine_unavailable".into());
             }
-            self.ingest_device_registration(
+            if self.ingest_device_registration(
                 device,
                 path,
                 String::new(),
@@ -185,7 +172,9 @@ impl Runtime {
                     root: path.into(),
                     is_git: false,
                 }),
-            );
+            ) {
+                self.request_republish();
+            }
         }
         Ok(())
     }
@@ -199,7 +188,7 @@ impl Runtime {
         key: &str,
         command: &serde_json::Value,
     ) -> Result<ProjectReply, String> {
-        let mut core = runtime.lock().map_err(|_| "delivery_unavailable")?;
+        let core = runtime.lock().map_err(|_| "delivery_unavailable")?;
         crate::access::project_admit(core.peer_keyed(key)?)?;
         let path = command["path"]
             .as_str()
@@ -221,15 +210,12 @@ impl Runtime {
             return Ok(ProjectReply(Box::new(move || answer(None))));
         }
         let started = command["started"].as_str().map(str::to_owned);
-        let (node, slot) = if let Some(pane) = &started {
-            core.check_spawn_root(&device, &path)?;
+        let node = core.own_node();
+        let slot = if let Some(pane) = &started {
             core.guest_started(key, pane, &path)?;
-            (
-                core.own_node(),
-                core.project_opens.recheck.claim(Instant::now())?,
-            )
+            core.project_opens.recheck.claim(Instant::now())?
         } else {
-            core.folder_probe(&device, &path)?
+            core.project_opens.guest.claim(Instant::now())?
         };
         let runtime = runtime.clone();
         let key = key.to_owned();

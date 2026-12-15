@@ -1819,6 +1819,12 @@ fn spawn(
         if let Some(record) = earlier.as_ref().filter(|r| r.placed()) {
             crate::runtime::spawn_folder::resume(&runtime, device, record)?
         } else {
+            // A retry while another start runs spends no folder reads.
+            // Leave the line free during the probe. Take it for real
+            // below before the first side effect, even if it was free now.
+            if command.opens_folder() {
+                drop(StartLine::take()?);
+            }
             crate::runtime::spawn_folder::prepare(
                 &runtime,
                 device,

@@ -1584,10 +1584,27 @@ fn unlisted_folder_starts_share_the_open_limit_even_when_a_read_fails() {
             Duration::from_secs(1),
         )
     };
-    let first = open().unwrap().unwrap();
+    let held = crate::coordination::executor::hold_start_line("busy");
+    for _ in 0..7 {
+        assert_eq!(
+            spawner.spawn_in_folder("later", false, None, Some("/home/me/notes")),
+            Err("spawn_busy".into())
+        );
+    }
+    drop(held);
+    let reading = spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .project_opens
+        .spawn
+        .claim(std::time::Instant::now())
+        .unwrap();
     assert_eq!(open().err().as_deref(), Some("project_open_busy"));
-    drop(first);
-    for _ in 1..6 {
+    drop(reading);
+    // A completed judgment no longer occupies the slot while starting.
+    let _first = open().unwrap().unwrap();
+    for _ in 2..6 {
         assert_eq!(
             spawner.spawn_in_folder("missing", false, None, Some("/somewhere/else")),
             Err("spawn_folder_missing".into())
@@ -1857,6 +1874,14 @@ fn a_paired_folder_is_kept_only_by_the_host_and_only_after_a_start() {
     host.lock().unwrap().own_node = Arc::new(Node::default());
     let spawner = caller_here_with_device();
     let silent = pair_device(&spawner, &host, true);
+    // Guest requests cannot occupy the host's own opening window.
+    let _held = host
+        .lock()
+        .unwrap()
+        .project_opens
+        .spawn
+        .claim(std::time::Instant::now())
+        .unwrap();
     owner(&spawner, DEVICE, PATH);
     let start =
         || spawner.spawn_in_folder("there", false, Some(DEVICE), Some(r"C:\Users\me\notes"));
@@ -1889,6 +1914,23 @@ fn a_paired_folder_is_kept_only_by_the_host_and_only_after_a_start() {
         "panes":[{"id":"guest:laptop:pane:w2:p1","pane":"w2:p1","since_unix_ms":1,"folder":PATH}]
     }]))
     .unwrap();
+    // A pane with exactly the right name and folder on another guest
+    // cannot be used as proof. Even a valid report loses its authority
+    // when the grant is withdrawn during the check on the node.
+    let key = CALLER_KEY.repeat(32);
+    host.lock().unwrap().snapshot.navigator.guest_panes[0].key = HOST_KEY.repeat(32);
+    assert_eq!(
+        Runtime::core_project(&host, &key, &report).err(),
+        Some("spawn_project_loading".into())
+    );
+    host.lock().unwrap().snapshot.navigator.guest_panes[0].key = key.clone();
+    let pending = Runtime::core_project(&host, &key, &report).unwrap();
+    let grant = host.lock().unwrap().snapshot.navigator.peers[0]
+        .opened_by
+        .take();
+    assert_eq!(pending.run(), Err("machine_not_permitted".into()));
+    assert!(!registered(&host));
+    host.lock().unwrap().snapshot.navigator.peers[0].opened_by = grant;
     // A late session binds the real child while its host is unreachable.
     // The original intent still owes the host the folder, never another start.
     use crate::coordination::identity_wait::{self, Step};
