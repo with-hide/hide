@@ -1,6 +1,5 @@
 // The real mouse, through the agent-desktop the app ships, run
-// only for a screen step the operator allowed (`step.ts`, mission-156
-// takeover). It has a child of its own, one at a time, so a stop ends the
+// only for a screen step the operator allowed (`step.ts`). It has a child of its own, one at a time, so a stop ends the
 // command in flight at once without touching the act host's reader; the act
 // host's queue keeps the two from running together (`ActHost.exclusive`).
 // Its state folder is its own and goes when the app quits.
@@ -70,6 +69,11 @@ export class HeadedAgentDesktop implements HeadedTool {
     await this.run(["mouse-wheel", "--headed", `--x=${Math.round(point.x)}`, `--y=${Math.round(point.y)}`, `--dx=${dx}`, `--dy=${dy}`]);
   }
 
+
+  async value(ref: string): Promise<string | null> {
+    const value = ((await this.run(["get", "--property", "value", "--timeout-ms", String(COMMAND_DEADLINE_MS), "--", ref])) as { value?: unknown } | null)?.value;
+    return typeof value === "string" ? value : null;
+  }
 
   async moveCursor(point: PhysicalPoint): Promise<void> {
     await this.run(["mouse-move", "--headed", xy(point)]);

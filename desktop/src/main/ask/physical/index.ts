@@ -1,5 +1,5 @@
 // Screen control for an app step that needs the real mouse, a click or a
-// wheel scroll (mission-156 takeover): the request and its answer (`takeover.ts`), the
+// wheel scroll: the request and its answer (`takeover.ts`), the
 // step itself (`step.ts`) and the headed agent-desktop it drives (`headed.ts`).
 
 import type { TFunction } from "i18next";
@@ -14,5 +14,7 @@ export { HeadedAgentDesktop } from "./headed";
 export function screenLine(action: ScreenAction, t: TFunction<"translation">): string {
   const app = shownAppName(action.app) || action.windowTitle;
   const label = (action.label || action.windowTitle).slice(0, 60);
-  return action.kind === "click" ? t("native.ask.screen.click", { app, label }) : t("native.ask.screen.scroll", { app, label });
+  if (action.kind === "scroll") return t("native.ask.screen.scroll", { app, label });
+  // A press that went with nothing seen of it: the operator looks first, and allows only if it did not happen.
+  return t(action.mayHaveRun ? "native.ask.screen.clickAgain" : "native.ask.screen.click", { app, label });
 }

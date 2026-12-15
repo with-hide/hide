@@ -360,13 +360,14 @@ test("a run's screen draws its terminal beside the run's desk, which leads with 
     await expect(summaryTab.locator("button")).toHaveCount(0);
     await expect(terminal).toBeVisible();
 
-    // The summary lists what the agent opened; the file's tab closed, its row opens it again in front.
+    // The summary lists what the agent opened; Close all views takes the file's tab and leaves the fixed summary (issue 3988), whose row opens it again in front.
     await summaryTab.click();
     const row = desk.locator('[data-automation-run-result-kind="file"]');
     await expect(row).toContainText("report.md");
-    await fileTab.hover();
-    await fileTab.locator("button").click();
+    await summaryTab.click({ button: "right" });
+    await page.locator('[role="menu"] [data-menu-item="close_all_views"]').click();
     await expect(fileTab).toHaveCount(0);
+    await expect(summaryTab).toHaveCount(1);
     await expect(row).toHaveCount(1);
     await row.locator("[data-automation-run-result-open]").click();
     await expect(fileTab).toHaveAttribute("aria-selected", "true", { timeout: 30_000 }); // wait-ok: the core opened the closed View again from what it kept

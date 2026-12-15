@@ -5,7 +5,8 @@
 // installed by quitting at that moment (`updater.ts`,
 // `installOnWindowClose`). Which windows count: every window a person works
 // in, and none of Ask with a hotkey's own while they wait hidden (the
-// overlay, made while the switch is on, and the small window between picks),
+// overlay, made while the switch is on, the small window between picks, and
+// the arrow between background presses),
 // so their being alive never keeps a ready update from installing. Electron's
 // `window-all-closed` counts them, so the host asks this itself whenever a
 // window closes or the small window hides.

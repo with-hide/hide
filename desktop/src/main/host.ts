@@ -67,6 +67,7 @@ import type { FirewallAnswer, FirewallState } from "../../../web/src/host";
 import { allowFirewall, firewallState } from "./firewall";
 import { NOTIFICATION_SETTINGS_URL, NotificationPermissionReader } from "./notificationPermission";
 import { fromPage, toPage, WirePathError } from "./wirePath";
+import { EndedAsks } from "./ask/physical/endedAsks";
 import { WhatsNew, whatsNewIo } from "./whatsNew";
 import { AppUpdates, fetchReleases, macosLocation, readPackageType, readUpdateChoices, saveUpdateChoices, updatesFile, updateSystem, type UpdateSystem, type UpdaterLike } from "./updater";
 
@@ -187,6 +188,7 @@ export class DesktopHost {
   private readonly hostCalls = new Map<string, HostCall>();
   private browserControlAddress: { endpoint: string; token: string } | null = null;
   private browserControlRegistration: { daemon: Attached; credential: string } | null = null;
+  private readonly endedAsks = new EndedAsks((ids) => this.postEndedAsks(ids));
   private browserControlEpoch = 0;
   private browserControlAttempted = -1;
   /** One registration transaction at a time, with one attempt per attach transition. */
@@ -1464,6 +1466,7 @@ export class DesktopHost {
         await response.arrayBuffer();
         if (!response.ok) { this.log.event("browser.control_register_failed", { status: response.status }); return; }
         this.browserControlRegistration = { daemon: current, credential };
+        void this.endedAsks.tell();
         if (!this.quitting && epoch === this.browserControlEpoch) this.browserCdp?.setAvailable(true);
         this.log.event("browser.control_registered", { owner_pid: process.pid });
       } catch { this.log.event("browser.control_register_failed", { reason: "transport" }); }
@@ -1471,6 +1474,28 @@ export class DesktopHost {
       this.browserControlFlight = null;
       if (epoch !== this.browserControlEpoch) this.syncBrowserControl();
     });
+  }
+
+  /** Screen requests this host let go while it runs on: `hided` takes their questions off their threads (`ask/physical/endedAsks.ts`). */
+  endScreenAsks(ids: readonly string[]): void {
+    void this.endedAsks.end(ids);
+  }
+
+  private async postEndedAsks(ids: readonly string[]): Promise<boolean> {
+    const registration = this.browserControlRegistration;
+    if (!registration) return false;
+    try {
+      const response = await fetch(`${registration.daemon.origin}/browser-control/screens-ended`, {
+        method: "POST", headers: { Authorization: `Bearer ${registration.credential}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ owner_pid: process.pid, ids }), signal: AbortSignal.timeout(3_000),
+      });
+      await response.arrayBuffer();
+      if (!response.ok) this.log.event("ask.screen_end_failed", { status: response.status });
+      return response.ok;
+    } catch {
+      this.log.event("ask.screen_end_failed", { reason: "transport" });
+      return false;
+    }
   }
 
   private async unregisterBrowserControl(registration: { daemon: Attached; credential: string }): Promise<void> {

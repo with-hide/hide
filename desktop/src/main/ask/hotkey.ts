@@ -10,7 +10,6 @@ import path from "node:path";
 import type { AskHotkeyStatus } from "../../../../web/src/host";
 import { readJsonFile, writeJsonFile } from "../jsonFile";
 import type { LogFields } from "../log";
-import type { ActResult } from "./act/contract";
 
 /** The systems Ask with a hotkey runs on this round. */
 export function askSupported(platform: NodeJS.Platform): boolean {
@@ -95,15 +94,6 @@ export class AskHotkey {
     }
   }
 }
-
-/** What `hide app` answers while the switch is off: the app then reads no window and runs no reader, whoever asks. */
-export const ASK_OFF: ActResult = {
-  status: "refused",
-  changed: false,
-  code: "host_unavailable",
-  message: "Ask with a hotkey is off on this computer, and app actions are part of it",
-  nextAction: "Tell the operator it is turned on in Settings › Labs; do not retry until then",
-};
 
 /**
  * What stands only while the switch is on: the chord's windows made ahead (`warm`), the switch's item in the app menu and

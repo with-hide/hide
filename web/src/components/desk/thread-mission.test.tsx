@@ -203,6 +203,19 @@ it("leaves another Conductor's decision and takeover off this thread, even if th
   expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
 });
 
+it.each([["a decision", asking], ["a raise alone", mission({ asks: [{ kind: "takeover", since_unix_ms: 1 }] })]])("puts the mission away from the card's head for %s, and the card goes once the core leaves it out of what asks", async (_what, one) => {
+  const { sent, host, root, actions } = await mount(one);
+  const put = host.querySelector<HTMLButtonElement>("[data-thread-mission-ask] [data-mission-put-away]")!;
+  expect(put.textContent).toBe("치우기");
+  await act(async () => put.click());
+  expect(sent).toEqual([{ schema_version: 2, kind: "mission_put_away", payload: { mission: "mission-140" } }]);
+  // The mission still asks, on its map; a newer ask puts it back into what the thread's missions ask.
+  await act(async () => root.render(<Harness actions={actions} asking={[]} />));
+  expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
+  await act(async () => root.render(<Harness actions={actions} />));
+  expect(host.querySelector("[data-thread-mission-ask]")).not.toBeNull();
+});
+
 it("reports a dropped press on the question without claiming an answer", async () => {
   const { host, root } = await mount(asking);
   await act(async () => root.render(<Harness actions={createActions(() => false)} />));

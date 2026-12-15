@@ -10,13 +10,13 @@ import { hostLog, launchShell, startStack, test } from "./fixture";
 
 const CHORD = process.platform === "darwin" ? "Command+Shift+Space" : "Control+Shift+Space";
 
-/** What of the feature the app has now: its windows beside the main one, the chord, and its item in the app menu. */
+/** What of the feature the app has now: its windows beside the main one, the chord, and its items in the app menu. */
 const traces = (app: ElectronApplication) =>
   app.evaluate(({ BrowserWindow, globalShortcut, Menu }, chord) => {
     const item = Menu.getApplicationMenu()?.getMenuItemById("ask_hotkey");
-    return { windows: BrowserWindow.getAllWindows().length - 1, chord: globalShortcut.isRegistered(chord), item: item ? item.checked : null };
+    return { windows: BrowserWindow.getAllWindows().length - 1, chord: globalShortcut.isRegistered(chord), item: item ? item.checked : null, arrow: Boolean(Menu.getApplicationMenu()?.getMenuItemById("ask_arrow")) };
   }, CHORD);
-const NONE = { windows: 0, chord: false, item: null };
+const NONE = { windows: 0, chord: false, item: null, arrow: false };
 
 // @platform: the chord and where the page is: macOS and Windows have the feature, Linux has no Labs page at all.
 test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs, and nothing after it is turned off", { tag: "@platform" }, async () => {
@@ -52,7 +52,7 @@ test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs,
     await expect(toggle).toHaveAttribute("aria-checked", "true");
     // One overlay for each display and the small window, made ahead and not on the screen.
     const displays = await app.evaluate(({ screen }) => screen.getAllDisplays().length);
-    await expect.poll(() => traces(app!)).toEqual({ windows: displays + 1, chord: true, item: true });
+    await expect.poll(() => traces(app!)).toEqual({ windows: displays + 1, chord: true, item: true, arrow: true });
 
     // Turned off in the menu, which then has no such item, and Settings follows.
     await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById("ask_hotkey")!.click());

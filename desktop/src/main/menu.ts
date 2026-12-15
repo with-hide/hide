@@ -143,6 +143,13 @@ export function askHotkeyItem(item: AskHotkeyItem, t: TFunction<"translation">):
   return { id: "ask_hotkey", type: "checkbox", label: t("native.menu.askHotkey", { chord: item.chord }), checked: item.on, click: (menuItem) => item.toggle(menuItem.checked) };
 }
 
+export type AskArrowItem = { on: boolean; toggle: (on: boolean) => void };
+
+/** The checkable item that shows, or stops showing, where Hide presses in the background (`ask/act/arrow.ts`). */
+export function askArrowItem(item: AskArrowItem, t: TFunction<"translation">): MenuItemConstructorOptions {
+  return { id: "ask_arrow", type: "checkbox", label: t("native.menu.askArrow"), checked: item.on, click: (menuItem) => item.toggle(menuItem.checked) };
+}
+
 /** What a menu item sends the shell: a registry command, or the host's own Set up Hide and Check for Updates…, or Ask with a hotkey's Open Hide. */
 export type MenuCommand = CommandId | typeof SETUP_COMMAND | typeof CHECK_UPDATES_COMMAND | typeof OPEN_HIDE_BOT_COMMAND;
 
@@ -158,6 +165,7 @@ export function menuTemplate(options: {
   desk?: boolean;
   /** Ask with a hotkey's switch while it is on: a checkable item under Settings that turns it off. */
   askHotkey?: AskHotkeyItem;
+  askArrow?: AskArrowItem;
 }): MenuItemConstructorOptions[] {
   const { appName, send, developer, system, t } = options;
   const registry = options.registry ?? systemRegistry(system);
@@ -190,6 +198,7 @@ export function menuTemplate(options: {
         { type: "separator" },
         ...items(MENU_LAYOUT.app, send, registry, t),
         ...(options.askHotkey ? [askHotkeyItem(options.askHotkey, t)] : []),
+        ...(options.askArrow ? [askArrowItem(options.askArrow, t)] : []),
         { type: "separator" },
         ...macOnly,
         { role: "quit", label: t("native.menu.quit", { appName }), ...pcKeys(QUIT_CHORD_PC) },

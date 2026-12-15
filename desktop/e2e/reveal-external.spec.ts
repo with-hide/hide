@@ -129,19 +129,20 @@ test("reveal: Explorer, History, a View tab and a sidebar row hand the item to t
   await menu.locator('[data-menu-item="reveal_external"]').click();
   await expect.poll(revealed).toEqual([notes, src]);
 
-  // A View tab: Copy path, Select in File Tree, the reveal, Close view.
+  // A View tab: Copy path, Select in File Tree, the reveal, Close view, Close all views.
   await page.locator(`[data-explorer-row="${toPage(notes)}"]`).dblclick();
   const tab = page.locator('[data-view-tab-bar] [role="tab"][data-display][aria-label*="/notes.md"]');
   await expect(tab).toBeVisible({ timeout: 20_000 });
   await tab.click({ button: "right" });
   menu = page.locator('[role="menu"]').filter({ has: page.locator('[data-menu-item="close_view"]') });
   await expect(menu).toBeVisible();
-  expect((await menuLines(menu)).slice(-6)).toEqual(["─", "Copy path", "Select in File Tree", label, "─", "Close view"]);
-  expect(await menu.locator("[data-menu-item]").evaluateAll((items) => items.map((item) => item.getAttribute("data-menu-item")).slice(-4))).toEqual([
+  expect((await menuLines(menu)).slice(-7)).toEqual(["─", "Copy path", "Select in File Tree", label, "─", "Close view", "Close all views"]);
+  expect(await menu.locator("[data-menu-item]").evaluateAll((items) => items.map((item) => item.getAttribute("data-menu-item")).slice(-5))).toEqual([
     "copy_path",
     "select_in_tree",
     "reveal_external",
     "close_view",
+    "close_all_views",
   ]);
   await screenshot(page, "reveal-view-tab-menu");
   await menu.locator('[data-menu-item="reveal_external"]').click();
