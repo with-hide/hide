@@ -653,12 +653,12 @@ describe("ActHost", () => {
     ok(await beside.act({ conversationId: "thread:1", turn: 2, action: { kind: "read" } }));
     expect(await beside.act({ conversationId: "thread:1", turn: 2, action: { kind: "fill", ref: "@x:memo", text: "새 말" } })).toMatchObject({ code: "replaces_text" });
     // Typed into Hide's own words, and one of those changed by the operator before it was read back: theirs now; untouched, still Hide's.
-    for (const [edit, code] of [[(words: string) => words.replace("나", "너"), "refused"], [(words: string) => words, "ok"]] as const) {
+    for (const [edit, code, platform] of (["darwin", "win32"] as const).flatMap((os) => [[(words: string) => words.replace("나", "너"), "refused", os], [(words: string) => words, "ok", os]] as const)) {
       const typed: Harness = makeHarness({ change: (snapshot) => {
         if (typed.world.typeRefs.length !== 1) return;
         typed.world.fieldValue = edit(typed.world.fieldValue);
         snapshot.tree.children!.flatMap((part) => part.children ?? []).find((box) => box.name === "Message")!.value = typed.world.fieldValue;
-      } });
+      } }, platform);
       ok(await filling(typed, "가나다"));
       ok(await typed.act({ conversationId: "thread:1", turn: 2, action: { kind: "type", text: "라" } }));
       expect((await filling(typed, "새 글", {}, 3)).status).toBe(code);
@@ -1156,7 +1156,7 @@ describe("ActHost", () => {
 
   // What a press reaches decides it, never the window as a whole. Calendar as macOS reads it (measured): a toolbar with
   // its add button and a search box that holds only its magnifier, a sidebar whose calendars are each a box in a row.
-  describe("judging a press by what it reaches", () => {
+  describe.each(["darwin", "win32"] as const)("judging a press by what it reaches (%s)", (platform) => {
     const at = (x: number, y: number, width = 120, height = 18): AdRect => ({ x, y, width, height });
     const nameBox = (row: number, more: Partial<AdNode> = {}): AdNode => ({ ref_id: `@x:name${row}`, role: "textfield", name: `Calendar ${row}`, value: `달력 ${row}`, available_actions: ["Click", "SetValue", "SetFocus"], bounds: at(40, 60 + row * 20), ...more });
     const row = (n: number, box: Partial<AdNode> = {}): AdNode => ({ role: "treeitem", bounds: at(10, 60 + n * 20, 180), children: [{ role: "cell", bounds: at(10, 60 + n * 20, 180), children: [{ ref_id: `@x:check${n}`, role: "checkbox", name: `Show ${n}`, available_actions: ["Click"], bounds: at(12, 60 + n * 20, 16) }, nameBox(n, box)] }] });
@@ -1167,7 +1167,7 @@ describe("ActHost", () => {
       ...(parts.extra ?? []),
     ];
     const pressing = async (world: Partial<FakeWorld>, children: AdNode[], ref: string, action: "click" | string = "click") => {
-      const harness = makeHarness({ focus: "none", clickMode: "silent_noop", ...world, change: (snapshot) => void (snapshot.tree.children = structuredClone(children)) });
+      const harness = makeHarness({ focus: "none", clickMode: "silent_noop", ...world, change: (snapshot) => void (snapshot.tree.children = structuredClone(children)) }, platform);
       ok(await harness.act({ conversationId: "thread:12", action: { kind: "read" } }));
       const result = await harness.act({ conversationId: "thread:12", action: action === "click" ? { kind: "click", ref } : { kind: "press", key: action } });
       // A press that went with nothing seen of it (`unconfirmed`) was pressed all the same.
@@ -1235,14 +1235,14 @@ describe("ActHost", () => {
     });
 
     it("reads once more when the read right before a press stopped short, and presses on what the whole one shows", async () => {
-      const harness = makeHarness({ focus: "none", clickMode: "silent_noop", change: (snapshot) => void Object.assign(snapshot, { tree: { ...snapshot.tree, children: calendar({ search: { value: "" } }) }, complete: harness.world.snapshotSeq !== 2 }) });
+      const harness = makeHarness({ focus: "none", clickMode: "silent_noop", change: (snapshot) => void Object.assign(snapshot, { tree: { ...snapshot.tree, children: calendar({ search: { value: "" } }) }, complete: harness.world.snapshotSeq !== 2 }) }, platform);
       ok(await harness.act({ conversationId: "thread:12", action: { kind: "read" } }));
       await harness.act({ conversationId: "thread:12", action: { kind: "click", ref: "@x:day" } });
       expect(harness.world.clickCalls).toEqual(["@x:day"]);
     });
 
     it("presses nothing while the read stopped short, wherever the press is", async () => {
-      const harness = makeHarness({ focus: "none", clickMode: "silent_noop", change: (snapshot) => void Object.assign(snapshot, { tree: { ...snapshot.tree, children: calendar({ search: { value: "" } }) }, complete: harness.world.snapshotSeq === 1 }) });
+      const harness = makeHarness({ focus: "none", clickMode: "silent_noop", change: (snapshot) => void Object.assign(snapshot, { tree: { ...snapshot.tree, children: calendar({ search: { value: "" } }) }, complete: harness.world.snapshotSeq === 1 }) }, platform);
       ok(await harness.act({ conversationId: "thread:12", action: { kind: "read" } }));
       expect(await harness.act({ conversationId: "thread:12", action: { kind: "click", ref: "@x:day" } })).toMatchObject({ status: "refused", code: "draft_pending" });
       // Read twice: once more after the first stopped short.
@@ -1253,7 +1253,7 @@ describe("ActHost", () => {
     it("never picks a box for a message from several none has the keyboard in: names each, and asks only as one card can", async () => {
       const asking = async (names: (string | undefined)[]) => {
         const boxes = names.map((name, n): AdNode => ({ ref_id: `@x:box${n}`, role: "textfield", ...(name === undefined ? {} : { name }), value: "", available_actions: ["SetValue", "TypeText"], bounds: at(220, 60 + n * 24, 200) }));
-        const harness = makeHarness({ composerGone: true, focus: "none", change: (snapshot) => void snapshot.tree.children!.push({ role: "group", bounds: at(210, 40, 580, 540), children: boxes }) });
+        const harness = makeHarness({ composerGone: true, focus: "none", change: (snapshot) => void snapshot.tree.children!.push({ role: "group", bounds: at(210, 40, 580, 540), children: boxes }) }, platform);
         const result = await harness.act({ conversationId: "thread:12", action: { kind: "type", text: "글" } });
         expect([result, harness.world.typeRefs]).toMatchObject([{ status: "refused", code: "ambiguous_target" }, []]);
         return result.status === "refused" ? result.nextAction : "";
@@ -1271,7 +1271,7 @@ describe("ActHost", () => {
 
     it("takes no row's own name for a message box, unless it is being edited or named", async () => {
       const typing = async (rows: Partial<AdNode>[], ref?: string) => {
-        const harness = makeHarness({ focus: "none", change: (snapshot) => void (snapshot.tree.children = structuredClone(calendar({ rows }).slice(1))) });
+        const harness = makeHarness({ focus: "none", change: (snapshot) => void (snapshot.tree.children = structuredClone(calendar({ rows }).slice(1))) }, platform);
         if (ref) ok(await harness.act({ conversationId: "thread:12", action: { kind: "read" } }));
         const result = await harness.act({ conversationId: "thread:12", action: { kind: "type", text: "글", ...(ref ? { ref } : {}) } });
         return [result.status === "refused" ? result.code : result.status, harness.world.typeRefs];
@@ -1286,7 +1286,7 @@ describe("ActHost", () => {
       const reply = (role: string, value: string): AdNode => ({ ref_id: "@x:reply", role, name: "댓글", value, available_actions: ["SetValue", "TypeText"], bounds: at(30, 110, 400, 60) });
       const rows = (inside: AdNode): AdNode => ({ role: "list", bounds: at(0, 100, 600, 200), children: [{ role: "listitem", bounds: at(0, 100, 600, 100), children: [inside] }] });
       const typing = async (children: AdNode[]) => {
-        const harness = makeHarness({ focus: "none", change: (snapshot) => void (snapshot.tree.children = [{ role: "webarea", bounds: at(0, 0, 800, 600), children: structuredClone(children) }]) });
+        const harness = makeHarness({ focus: "none", change: (snapshot) => void (snapshot.tree.children = [{ role: "webarea", bounds: at(0, 0, 800, 600), children: structuredClone(children) }]) }, platform);
         const result = await harness.act({ conversationId: "thread:12", action: { kind: "type", text: "글" } });
         return [result.status === "refused" ? result.code : "typed", harness.world.typeRefs];
       };
@@ -1313,6 +1313,23 @@ describe("ActHost", () => {
       const page: AdNode = { role: "webarea", bounds: at(0, 0, 800, 600), children: [link, rowed] };
       expect(await pressing({}, [page], "@x:go")).toMatchObject({ code: "draft_pending", presses: 0 });
       expect(await pressing({}, [page], "@x:out")).toMatchObject({ code: "pressed" });
+      // A dialog's own button goes with what a form inside it holds, and what was just written there is held back the same.
+      const dialog: AdNode = { role: "dialog", bounds: at(0, 0, 800, 600), children: [{ role: "form", bounds: at(0, 0, 800, 480), children: [rowed.children![0]!] }, rowed.children![1]!] };
+      for (const part of [page, dialog]) {
+        expect(await pressing({}, [part], "@x:go")).toMatchObject({ code: "draft_pending", presses: 0 });
+        let words = "";
+        const harness = makeHarness({ focus: "none", change: (snapshot) => {
+          const now = structuredClone(part);
+          const box = (function find(node: AdNode): AdNode | undefined { return node.ref_id === "@x:q" ? node : node.children?.map(find).find(Boolean); })(now)!;
+          if (harness.world.writes.length > 0) words = "새 글";
+          box.value = words;
+          snapshot.tree.children = [now];
+        } }, platform);
+        ok(await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "read" } }));
+        ok(await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "fill", ref: "@x:q", text: "새 글" } }));
+        expect(await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "click", ref: "@x:go" } })).toMatchObject({ status: "refused", code: "draft_pending" });
+        expect(harness.world.clickCalls).toEqual([]);
+      }
       // With no form, a page's row is no part of its own either: a reply written in one goes with a button beside the list.
       const loose = form("group");
       loose.children![0] = rowed.children![0]!;

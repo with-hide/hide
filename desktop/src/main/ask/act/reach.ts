@@ -2,12 +2,14 @@
 //
 // A draft is a box that holds words, one whose words were not read, a box
 // Hide wrote into in a turn still under way, or a part a read left out. A
-// press reaches a draft unless the read shows the two apart:
+// press reaches every draft in the part that is sent alone with it (a form, a
+// search, a dialog, a sheet, a popover, a menu), whatever else the box is in.
+// Where no such part holds both, it reaches a draft unless the read shows the
+// two apart:
 //
-// - the box sits in a part that is sent alone (a form, a search, a dialog, a
-//   sheet, a popover, a menu) and the press is outside it;
+// - the box sits in such a part, and so the press is outside it;
 // - the press is in a page the box is not in;
-// - no such part holds both, and the box is the one-line box of a row of an
+// - the box is the one-line box of a row of an
 //   app's own list, as its name is, and the press is outside that row; or the two share nothing but the window, or a page, as a
 //   whole, and the press is on a control that says what it is.
 //
@@ -49,10 +51,10 @@ export function apart(box: readonly AdNode[], target: readonly AdNode[]): boolea
   if (shared === target.length && shared < box.length) return target.some((node) => ENTRY_ROLES.has(node.role));
   // One holds the other, or they are not of one window.
   if (shared === 0 || shared === box.length || shared === target.length) return false;
+  // Both in one part that is sent alone come first: its button sends every box of it, whatever else the box is in.
+  if (box.slice(0, shared).some((node) => SENT_ALONE.has(node.role))) return false;
   if (box.slice(shared).some((node) => SENT_ALONE.has(node.role))) return true;
   if (target.slice(shared).some((node) => PAGE_ROLES.has(node.role))) return true;
-  // Both in one part that is sent alone: its button sends every box of it, one in a row of a list in it too.
-  if (box.slice(0, shared).some((node) => SENT_ALONE.has(node.role))) return false;
   // An app's own list keeps a row's name to its row. In a page a row's box may be a reply a button outside the list sends.
   if (box.slice(shared).some((node) => ENTRY_ROLES.has(node.role)) && isRowsOwn(box) && !box.some((node) => PAGE_ROLES.has(node.role))) return true;
   const pressed = target[target.length - 1]!;
