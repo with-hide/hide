@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
+import { ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
 import type { HideAskBridge } from "../../../web/src/hostAsk";
 
 type Listener = (event: unknown, value: unknown) => void;
@@ -19,8 +19,10 @@ describe("the small window's preload", () => {
     await import("./ask");
     const api = world.api as HideAskBridge;
     expect(world.name).toBe("hideAsk");
-    expect(Object.keys(api).sort()).toEqual(["card", "close", "endPicking", "onUpdate", "openHide", "openSettings", "setHeight"]);
+    expect(Object.keys(api).sort()).toEqual(["card", "close", "drawn", "endPicking", "onUpdate", "openHide", "openSettings", "setHeight", "typed"]);
     const box = { x: 20, y: 12, width: 382, height: 128, held: false };
+    api.drawn("p1");
+    api.typed();
     api.endPicking();
     api.close();
     api.openHide();
@@ -28,7 +30,7 @@ describe("the small window's preload", () => {
     api.card(box);
     api.setHeight(300);
     api.setHeight(Number.NaN);
-    expect(world.sent).toEqual([[ASK_END_PICKING_CHANNEL], [ASK_CLOSE_CHANNEL], [ASK_OPEN_HIDE_CHANNEL], [ASK_OPEN_SETTINGS_CHANNEL], [ASK_CARD_CHANNEL, box], [ASK_HEIGHT_CHANNEL, 300]]);
+    expect(world.sent).toEqual([[ASK_DRAWN_CHANNEL, "p1"], [ASK_TYPED_CHANNEL], [ASK_END_PICKING_CHANNEL], [ASK_CLOSE_CHANNEL], [ASK_OPEN_HIDE_CHANNEL], [ASK_OPEN_SETTINGS_CHANNEL], [ASK_CARD_CHANNEL, box], [ASK_HEIGHT_CHANNEL, 300]]);
   });
 
   it("asks for the current state once it listens, and hands on only updates the contract reads", async () => {
@@ -39,14 +41,18 @@ describe("the small window's preload", () => {
     const stop = api.onUpdate((update) => heard.push(update));
     expect(world.sent).toEqual([[ASK_GET_CHANNEL]]);
     const tell = (value: unknown) => world.channels.get(ASK_UPDATE_CHANNEL)?.forEach((listener) => listener({}, value));
-    const reading = { session: "p1", pick: 0, icon: null, preview: null, maxHeight: 640, picking: true, state: "reading", target: { kind: "window", app: "Chat", title: "Chat" }, bundle: null, failure: null };
+    const reading = { session: "p1", pick: 0, icon: null, preview: null, maxHeight: 640, picking: true, folded: false, state: "reading", target: { kind: "window", app: "Chat", title: "Chat" }, bundle: null, failure: null };
     tell(reading);
     tell({ ...reading, state: "ready" });
+    // A press starts with nothing picked: a target beside that says two things at once.
+    const choosing = { ...reading, folded: true, state: "choosing", target: null };
+    tell(choosing);
+    tell({ ...choosing, target: reading.target });
     // An icon is a picture of the host's own making, never an address the page would fetch.
     tell({ ...reading, icon: "https://example.com/icon.png" });
-    expect(heard).toEqual([reading]);
+    expect(heard).toEqual([reading, choosing]);
     stop();
     tell(reading);
-    expect(heard).toHaveLength(1);
+    expect(heard).toHaveLength(2);
   });
 });

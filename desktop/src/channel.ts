@@ -215,7 +215,7 @@ export const REMOTE_PAIRED_CHANNEL = "hide:remote-paired";
 /**
  * Ask with a hotkey's small window (`web/src/hostAsk.ts`): the pick's state,
  * main -> renderer on every change and once more when the page asks
- * (`ASK_GET_CHANNEL`); the page's end of the pick after it sent, its close,
+ * (`ASK_GET_CHANNEL`); that it drew a press, the first typing of one, the page's end of the pick after it sent, its close,
  * the height its content needs and its ask for Hide's own window, renderer -> main. The main process hears
  * them only from the small window's own top frame on the daemon origin.
  */
@@ -227,6 +227,8 @@ export const ASK_HEIGHT_CHANNEL = "hide-ask:height";
 export const ASK_OPEN_HIDE_CHANNEL = "hide-ask:open-hide";
 export const ASK_OPEN_SETTINGS_CHANNEL = "hide-ask:open-settings";
 export const ASK_CARD_CHANNEL = "hide-ask:card";
+export const ASK_DRAWN_CHANNEL = "hide-ask:drawn";
+export const ASK_TYPED_CHANNEL = "hide-ask:typed";
 
 /**
  * The screen mini (`web/src/ask/hostMini.ts`, mission-156 takeover): what it
@@ -245,8 +247,8 @@ export const MINI_SHOWN_CHANNEL = "hide-mini:shown";
 
 /**
  * The pick overlay (`desktop/static/pick.html`), one per display: what it
- * draws (the windows it can pick, the picked target), main -> renderer; the
- * pointer's hover, click and drag in screen coordinates, renderer -> main.
+ * draws (Hide's face, the windows it can pick, the picked target), main -> renderer; what
+ * it outlines under the pointer, and the pointer's click and drag in screen coordinates, renderer -> main.
  */
 export const PICK_STATE_CHANNEL = "hide-pick:state";
 export const PICK_POINTER_CHANNEL = "hide-pick:pointer";

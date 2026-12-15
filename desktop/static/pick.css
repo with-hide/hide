@@ -1,6 +1,7 @@
-/* The pick overlay (Ask with a hotkey, Doop redesign ①):
-   - OS theme matching via `.dark` on `<html>` (Light scrim 0.32, Dark scrim 0.6)
-   - Picked window: outside 2px --primary border (--radius-lg on macOS, --radius-md on Windows) + primary PickTag
+/* The pick overlay (Ask with a hotkey, Doop redesign ①, the face first: approved prototype 2026-12-15):
+   - OS theme matching via `.dark` on `<html>` (Light scrim 0.32, Dark scrim 0.6), which dims only once something is picked or dragged
+   - Until then: Hide's face beside the pointer, and the screen as it is
+   - Picked window: 2px --primary border around it, drawn inside the screen's edge where it reaches one (--radius-lg on macOS, --radius-md on Windows) + primary PickTag
    - Hovered element: --primary --pick-hover-edge border + --primary at --opacity-selected-fill + quiet PickTag beside it
    - Dragging: live clear cutout with 2px dashed --primary border + quiet size PickTag
    Every color, radius, shadow and text size comes from generated tokens.css beside this file. */
@@ -8,6 +9,8 @@
   /* The overlay's own two measures (Doop ①), named once: the hover's edge, thinner than a pick's, and a tag's height. */
   --pick-hover-edge: 1.5px;
   --pick-tag-height: 20px;
+  /* Hide's face beside the pointer. */
+  --pick-face: 26px;
 }
 
 html,
@@ -15,7 +18,9 @@ body {
   height: 100%;
   margin: 0;
   overflow: hidden;
-  background: transparent;
+  /* Fully clear pixels let a press through to the app under them on macOS, so the whole overlay keeps the faintest fill
+     from its first frame and takes every press. */
+  background: rgb(0 0 0 / 0.01);
   cursor: crosshair;
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
   font-size: var(--text-caption);
@@ -29,14 +34,10 @@ body {
   pointer-events: none;
 }
 
-/* Fully clear pixels let a press through to the app under them on macOS, so
-   the clear target keeps the faintest fill and the overlay takes every press. */
 #target {
   position: fixed;
   box-sizing: border-box;
-  background: rgb(0 0 0 / 0.01);
-  outline: var(--size-selected-edge) solid var(--primary);
-  outline-offset: 0;
+  border: var(--size-selected-edge) solid var(--primary);
   border-radius: var(--radius-lg);
   pointer-events: none;
 }
@@ -46,14 +47,11 @@ html[data-platform="win32"] #target[data-kind="window"] {
 }
 
 #target[data-kind="region"] {
-  outline: none;
-  border: var(--size-selected-edge) dashed var(--primary);
+  border-style: dashed;
   border-radius: 0;
 }
 
 #target[data-kind="element"] {
-  outline: var(--size-selected-edge) solid var(--primary);
-  outline-offset: 0;
   border-radius: var(--radius-sm);
 }
 
@@ -74,7 +72,6 @@ html[data-platform="win32"] #target[data-kind="window"] {
 #hover[data-kind="window"] {
   border: var(--pick-hover-edge) solid var(--primary);
   border-radius: var(--radius-lg);
-  background: rgb(0 0 0 / 0.01);
 }
 
 html[data-platform="win32"] #hover[data-kind="window"] {
@@ -84,7 +81,6 @@ html[data-platform="win32"] #hover[data-kind="window"] {
 #drag {
   border: var(--size-selected-edge) dashed var(--primary);
   border-radius: 0;
-  background: rgb(0 0 0 / 0.01);
 }
 
 .pick-tag {
@@ -122,4 +118,58 @@ html[data-platform="win32"] #hover[data-kind="window"] {
 
 #drag-label {
   font-variant-numeric: tabular-nums;
+}
+
+/* Hide's face beside the pointer, over everything else the overlay draws; with the words while the operator chooses,
+   alone while they drag. `translate` moves it and `scale` pops it, so the one never restarts the other. */
+#face {
+  position: fixed;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  padding: var(--spacing-xs) var(--spacing-md) var(--spacing-xs) var(--spacing-xs);
+  border-radius: 999px;
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: var(--shadow-overlay);
+  white-space: nowrap;
+  pointer-events: none;
+  transform-origin: 0 0;
+  animation: face-pop calc(var(--motion-ask-unfold) * 1s) cubic-bezier(0.2, 1.4, 0.5, 1);
+}
+
+#face[hidden] {
+  display: none;
+}
+
+#face img {
+  display: block;
+  width: var(--pick-face);
+  height: var(--pick-face);
+  border-radius: 999px;
+}
+
+#face[data-dragging="true"] {
+  padding: var(--spacing-xs);
+  animation: none;
+}
+
+#face[data-dragging="true"] span {
+  display: none;
+}
+
+@keyframes face-pop {
+  from {
+    scale: 0.3;
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #face {
+    animation: none;
+  }
 }

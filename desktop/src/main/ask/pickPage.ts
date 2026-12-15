@@ -1,13 +1,16 @@
 // What the host hands the pick overlay page (`desktop/static/pick.js`) on each
-// display: the theme, platform, windows front-to-back with their hit-testable
-// elements converted to DIPs and pre-sorted smallest-first, and the picked
-// target with its tag label. Pure, so tests pin the exact wire shape without Electron.
+// display: the theme, platform, where the pointer was at the press and whether
+// Hide's face still stands beside it, windows front-to-back with their
+// hit-testable elements converted to DIPs and pre-sorted smallest-first (none
+// before the press's list is in), and the picked target with its tag label,
+// once one is picked. Pure, so tests pin the exact wire shape without Electron.
 
 import type { Rectangle } from "electron";
 import type { TFunction } from "i18next";
 import { askElementLabel } from "../../../../web/src/hostAsk";
 import type { Coords } from "./coords";
-import type { PickElement, PickTargetState, PickWindow } from "./pick";
+import { targetRect, type PickElement, type PickTargetState, type PickWindow, type Point } from "./pick";
+import { holds } from "./rect";
 
 
 export type OverlayElement = {
@@ -20,19 +23,17 @@ export type OverlayWindow = {
   id: string;
   rect: Rectangle;
   app: string;
-  /** True once the host has finished reading this window's elements (even if zero were exposed). */
-  loaded: boolean;
   /** Sorted smallest visible area first, deepest on ties (`extractPickElements`). */
   elements: OverlayElement[];
 };
 
 export type OverlayTarget = {
   kind: "window" | "region" | "element";
+  /** Empty for a region over no window. */
   windowId: string;
   /** Present when `kind === "element"`. */
   elementId?: string;
   rect: Rectangle;
-  app: string;
   /** Primary pill text shown on the picked target (Doop ①). */
   tag: string;
 };
@@ -42,10 +43,13 @@ export type OverlayState = {
   display: Rectangle;
   dark: boolean;
   platform: NodeJS.Platform;
+  /** Where the pointer was at the press, when that was on this display: no move tells the page of a pointer that stands still. */
+  pointer: Point | null;
+  /** Nothing is picked and the small window is folded: Hide's face stands beside the pointer. */
+  choosing: boolean;
   windows: OverlayWindow[];
-  target: OverlayTarget;
-  words: { window: string; region: string; element: string };
-  unit: "point" | "pixel";
+  target: OverlayTarget | null;
+  words: { window: string; face: string };
 };
 
 /**
@@ -57,63 +61,50 @@ export function formatHoverTag(element: Pick<PickElement, "role" | "name" | "nam
   return element.named && element.name ? label : `${label} · ${t("native.pick.element")}`;
 }
 
+function overlayTarget(target: PickTargetState, coords: Coords, t: TFunction<"translation">): OverlayTarget {
+  const app = target.window.app_name;
+  const tag =
+    target.kind === "region"
+      ? app === "" ? t("ask.target.area") : t("ask.target.region", { app })
+      : target.kind === "element"
+        ? t("ask.target.element", { app, element: askElementLabel({ role: target.element.role, name: target.element.named ? target.element.name : "" }, t) })
+        : t("ask.target.window", { app });
+  return { kind: target.kind, windowId: target.window.id, ...(target.kind === "element" ? { elementId: target.element.id } : {}), rect: coords.toDip(targetRect(target)), tag };
+}
+
 export function buildOverlayState(input: {
   session: string;
   display: Rectangle;
   dark: boolean;
   platform: NodeJS.Platform;
   coords: Coords;
+  /** The pointer at the press, in screen DIPs. */
+  pointer: Point;
+  choosing: boolean;
   windows: readonly PickWindow[];
   elementsByWindow: ReadonlyMap<string, readonly PickElement[]>;
-  target: PickTargetState;
+  target: PickTargetState | null;
   t: TFunction<"translation">;
 }): OverlayState {
-  const { session, display, dark, platform, coords, windows, elementsByWindow, target, t } = input;
-  const targetRect =
-    target.kind === "region"
-      ? coords.toDip(target.region)
-      : target.kind === "element"
-        ? coords.toDip(target.element.hitBounds)
-        : coords.toDip(target.window.bounds);
-  const targetTag =
-    target.kind === "region"
-      ? t("ask.target.region", { app: target.window.app_name })
-      : target.kind === "element"
-        ? t("ask.target.element", { app: target.window.app_name, element: askElementLabel({ role: target.element.role, name: target.element.named ? target.element.name : "" }, t) })
-        : t("ask.target.window", { app: target.window.app_name });
-
+  const { session, display, dark, platform, coords, pointer, choosing, windows, elementsByWindow, target, t } = input;
   return {
     session,
     display,
     dark,
     platform,
-    windows: windows.map((window) => {
-      const list = elementsByWindow.get(window.id);
-      return {
-        id: window.id,
-        rect: coords.toDip(window.bounds),
-        app: window.app_name,
-        loaded: list !== undefined,
-        elements: (list ?? []).map((element) => ({
-          id: element.id,
-          rect: coords.toDip(element.hitBounds),
-          tag: formatHoverTag(element, t),
-        })),
-      };
-    }),
-    target: {
-      kind: target.kind,
-      windowId: target.window.id,
-      ...(target.kind === "element" ? { elementId: target.element.id } : {}),
-      rect: targetRect,
-      app: target.window.app_name,
-      tag: targetTag,
-    },
-    words: {
-      window: t("native.pick.window"),
-      region: t("native.pick.region"),
-      element: t("native.pick.element"),
-    },
-    unit: coords.unit,
+    pointer: holds(display, pointer) ? pointer : null,
+    choosing,
+    windows: windows.map((window) => ({
+      id: window.id,
+      rect: coords.toDip(window.bounds),
+      app: window.app_name,
+      elements: (elementsByWindow.get(window.id) ?? []).map((element) => ({
+        id: element.id,
+        rect: coords.toDip(element.hitBounds),
+        tag: formatHoverTag(element, t),
+      })),
+    })),
+    target: target && overlayTarget(target, coords, t),
+    words: { window: t("native.pick.window"), face: t("native.pick.face") },
   };
 }

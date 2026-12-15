@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdNode, AdWindow } from "./agentDesktop";
-import { dragRegion, elementAt, extractPickElements, findNodeByPath, frontWindow, inFrontOf, pickable, windowAt } from "./pick";
+import { dragRegion, elementAt, extractPickElements, findNodeByPath, inFrontOf, NO_WINDOW, pickable, regionWindow, windowAt } from "./pick";
 
 const win = (id: string, x: number, y: number, width: number, height: number, extra: Partial<AdWindow> = {}): AdWindow => ({ id, title: id, app_name: id, pid: 1, is_focused: false, bounds: { x, y, width, height }, ...extra });
 const box = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
@@ -14,12 +14,13 @@ describe("a pick", () => {
     expect(pickable(LIST, HIDE).map((window) => window.id)).toEqual(["chat", "browser"]);
   });
 
-  it("starts on the frontmost window of a list in the screen's order, else on the one with the keyboard", () => {
+  it("gives a region the window its drag began on, else the frontmost it reaches into, and none over the bare desktop", () => {
     const windows = pickable(LIST, HIDE);
-    expect(frontWindow(windows)?.id).toBe("chat");
-    expect(frontWindow(windows, false)?.id).toBe("browser");
-    expect(frontWindow(windows.map((window) => ({ ...window, is_focused: false })), false)?.id).toBe("chat");
-    expect(frontWindow([])).toBeNull();
+    const drag = (from: { x: number; y: number }, to: { x: number; y: number }) => regionWindow(windows, from, dragRegion(from, to)).id;
+    expect(drag({ x: 350, y: 250 }, { x: 1000, y: 700 })).toBe("chat");
+    expect(drag({ x: 1150, y: 750 }, { x: 900, y: 600 })).toBe("browser");
+    expect(drag({ x: 50, y: 50 }, { x: 350, y: 250 })).toBe("chat");
+    expect(regionWindow(windows, { x: 1200, y: 900 }, dragRegion({ x: 1200, y: 900 }, { x: 1300, y: 1000 }))).toBe(NO_WINDOW);
   });
 
   it("lands a click on the frontmost window under it, and knows what stood in front", () => {

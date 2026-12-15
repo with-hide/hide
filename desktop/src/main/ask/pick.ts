@@ -1,7 +1,7 @@
 // The rules of a pick, apart from any window or screen (D2, mission-156 round 2):
-// which window is picked when the hotkey is pressed, which window or element
-// sits under the pointer, what a drag makes, and which windows stood in front
-// of a picked one. Every rectangle is in agent-desktop's unit (points on macOS,
+// which windows a press offers, which window or element sits under the
+// pointer, what a drag makes and whose window it is, and which windows stood
+// in front of a picked one. Every rectangle is in agent-desktop's unit (points on macOS,
 // physical pixels on Windows); the window list is front to back, as
 // agent-desktop reads it.
 
@@ -16,8 +16,19 @@ export type PickWindow = AdWindow & { bounds: AdRect };
 /** What a pick has picked: a window, a region of the screen over a window, or one element in a window. */
 export type PickTargetState =
   | { kind: "window"; window: PickWindow }
-  | { kind: "region"; window: PickWindow; region: AdRect }
+  | { kind: "region"; window: PickWindow; region: AdRect; /** Where the drag began, which names its window. */ from: Point }
   | { kind: "element"; window: PickWindow; element: PickElement };
+
+/** The target's own rectangle on the screen, an element's as far as it shows. */
+export function targetRect(target: PickTargetState): AdRect {
+  return target.kind === "region" ? target.region : target.kind === "element" ? target.element.hitBounds : target.window.bounds;
+}
+
+/**
+ * What stands for a region's window when it lies over none, and until the press's window list says which one it is: no
+ * app, no id, nothing an agent could act on.
+ */
+export const NO_WINDOW: PickWindow = { id: "", title: "", app_name: "", pid: 0, is_focused: false, bounds: { x: 0, y: 0, width: 0, height: 0 } };
 
 /** Below this a window is a sliver (a status item, a hidden helper), not something a person picks. */
 const MIN_SIDE = 40;
@@ -200,19 +211,14 @@ export function pickable(windows: readonly AdWindow[], ownPid: number): PickWind
   });
 }
 
-/**
- * The window picked at the press: the frontmost when the list is in the
- * screen's order (`stacked`, macOS's read of it, Windows' own list), else the
- * one agent-desktop names as having the keyboard, else the first.
- */
-export function frontWindow(windows: readonly PickWindow[], stacked = true): PickWindow | null {
-  if (stacked) return windows[0] ?? null;
-  return windows.find((window) => window.is_focused) ?? windows[0] ?? null;
-}
-
 /** The frontmost window under a point. */
 export function windowAt(windows: readonly PickWindow[], point: Point): PickWindow | null {
   return windows.find((window) => holds(window.bounds, point)) ?? null;
+}
+
+/** A region's window: the one the drag started on, else the frontmost it reaches into, else none (a drag over the bare desktop). */
+export function regionWindow(windows: readonly PickWindow[], start: Point, region: AdRect): PickWindow {
+  return windowAt(windows, start) ?? windows.find((window) => intersect(window.bounds, region) !== null) ?? NO_WINDOW;
 }
 
 /** The windows in front of `id` at the press, whose area hid part of it. */

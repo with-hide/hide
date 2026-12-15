@@ -212,7 +212,8 @@ if (!app.requestSingleInstanceLock()) {
           log,
           reader,
           frames: process.platform === "win32" ? new WindowFrames(() => readerEnvironment(env.inherited)) : null,
-          stack,
+          // Its own, so a press never waits behind an act's read, and its end never cancels one.
+          stack: process.platform === "darwin" ? new MacStack() : null,
           daemonUrl: () => host.daemonUrl(),
           openHide: () => host.openHideBot(),
           language: () => ({ code: language.language, t: language.t }),
@@ -223,6 +224,8 @@ if (!app.requestSingleInstanceLock()) {
           showInactive,
         });
         hotkey = new AskHotkey(globalShortcut, askAccelerator(process.platform), askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
+        // The small window's page is loaded from the core before a press needs it.
+        host.listenAttached(() => ask?.attached());
         const started = hotkey.start();
         if (started === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
         if (started === "on") ask.warm();

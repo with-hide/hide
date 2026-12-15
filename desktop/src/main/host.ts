@@ -126,6 +126,7 @@ function mtimeMs(file: string): number | null {
 
 export class DesktopHost {
   private state: HostState = { kind: "connecting" };
+  private onAttached: (() => void) | null = null;
   private window: BrowserWindow | null = null;
   /** The practice window, while one is open; it lives no longer than `window` (`practice.ts`). */
   private practice: BrowserWindow | null = null;
@@ -803,6 +804,11 @@ export class DesktopHost {
     });
   }
 
+  /** Calls `run` each time a core answers, another one included: `daemonUrl` is new then. */
+  listenAttached(run: () => void): void {
+    this.onAttached = run;
+  }
+
   /** The daemon URL the main window loads (its token in the hash), while a core answers; a lost one gives none, so nothing opens a page on it. */
   daemonUrl(): string | null {
     return this.state.kind === "attached" ? this.state.url : null;
@@ -1374,7 +1380,9 @@ export class DesktopHost {
     // A screen another machine shows is opened with this daemon's token: a
     // daemon gone or replaced closes every one, and the shell asks again.
     if (next.kind !== "attached" || this.state.kind !== "attached" || next.url !== this.state.url) this.remote?.closeAll();
+    const arrived = next.kind === "attached" && (this.state.kind !== "attached" || next.url !== this.state.url);
     this.state = next;
+    if (arrived) this.onAttached?.();
     if (next.kind === "attached") return;
     this.clicks.shellGone();
     this.heldCommands.shellGone();

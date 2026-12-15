@@ -2,13 +2,15 @@
 // names every window with its macOS window number (`w-<number>`) but does
 // not list them in the order they stand on the screen, and may name no
 // window as focused (seen on 2026-12-14: the frontmost window came last), so
-// the pick takes the order from CoreGraphics' on-screen list itself, read by
-// the system's own `osascript` (no permission: only numbers are read, never a
-// title). Windows lists front to back already (`EnumWindows`), so this is
-// macOS's alone.
+// that order is read from CoreGraphics' on-screen list itself, by the
+// system's own `osascript`. The pick takes its whole window list from there
+// (`windows`): it answers in about 0.03 s where `list-windows` takes 0.5
+// (measured 2026-12-15), and the outline under the pointer waits for it.
+// Windows lists front to back already (`EnumWindows`), so this is macOS's
+// alone.
 
 import { SerialChild } from "./serial";
-import type { AdRect, AdWindow } from "./agentDesktop";
+import { AgentDesktopError, parseWindows, type AdRect, type AdWindow } from "./agentDesktop";
 import { contains } from "./rect";
 
 /** The windows on the screen, front to back, as CoreGraphics tells them. */
@@ -17,6 +19,11 @@ const ON_SCREEN = 'ObjC.import("CoreGraphics"); JSON.stringify(ObjC.deepUnwrap(O
 const STACK_SCRIPT = `${ON_SCREEN}.filter((w) => w.kCGWindowLayer === 0).map((w) => w.kCGWindowNumber))`;
 /** Every window on the screen, of any layer, front to back: number, layer, process, alpha, place. */
 const STANDING_SCRIPT = `${ON_SCREEN}.map((w) => [w.kCGWindowNumber, w.kCGWindowLayer, w.kCGWindowOwnerPID, w.kCGWindowAlpha, w.kCGWindowBounds.X, w.kCGWindowBounds.Y, w.kCGWindowBounds.Width, w.kCGWindowBounds.Height]))`;
+/**
+ * The normal windows on the screen, front to back, as the pick offers them: number, process, app, title, place. Hide has
+ * Screen Recording by then (`askHost.ts` asks for it first), without which macOS gives no other app's titles.
+ */
+const WINDOWS_SCRIPT = `${ON_SCREEN}.filter((w) => w.kCGWindowLayer === 0).map((w) => ({ id: "w-" + w.kCGWindowNumber, pid: w.kCGWindowOwnerPID, app_name: w.kCGWindowOwnerName || "", title: w.kCGWindowName || "", is_focused: false, bounds: { x: w.kCGWindowBounds.X, y: w.kCGWindowBounds.Y, width: w.kCGWindowBounds.Width, height: w.kCGWindowBounds.Height } })))`;
 /** The layer the pointer's own picture is drawn in (`kCGCursorWindowLevel`), over everything and in nothing's way. */
 const CURSOR_LAYER = 2_147_483_630;
 const STACK_TIMEOUT_MS = 3_000;
@@ -86,6 +93,13 @@ export class MacStack {
   async read(): Promise<number[] | null> {
     const said = await this.ask(STACK_SCRIPT);
     return said === null ? null : parseStack(said);
+  }
+
+  /** The normal windows on the screen now, front to back; refused when the system could not be asked. */
+  async windows(): Promise<AdWindow[]> {
+    const said = await this.ask(WINDOWS_SCRIPT);
+    if (said === null) throw new AgentDesktopError("read", "windows_unread");
+    return parseWindows(JSON.parse(said));
   }
 
   /** Every window that draws on the screen now, of any layer, or null when they could not be read. */

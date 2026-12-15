@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL } from "../../channel";
+import { ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], cursor: { x: 0, y: 0 } }));
-type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; webContents: unknown };
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], cursor: { x: 0, y: 0 } }));
+type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; focused: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
     options: Record<string, unknown>;
@@ -33,12 +33,20 @@ vi.mock("electron", () => {
     ignoring: unknown[] = [];
     page: Record<string, (...args: unknown[]) => void> = {};
     setIgnoreMouseEvents(...args: unknown[]) { this.ignoring = args; }
-    showInactive() { this.visible = true; }
+    opacity = 1;
+    minimized = false;
+    focused = false;
+    setOpacity(opacity: number) { this.opacity = opacity; }
+    showInactive() { this.visible = true; world.steps.push(this.options.focusable === false ? "overlay" : "window"); }
     show() { this.visible = true; }
-    focus() {}
-    blur() {}
-    hide() { this.visible = false; }
-    moveTop() {}
+    focus() { this.focused = true; }
+    isFocused() { return this.focused; }
+    blur() { this.focused = false; }
+    hide() { this.visible = false; this.focused = false; }
+    minimize() { this.minimized = true; this.focused = false; }
+    restore() { this.minimized = false; }
+    isMinimized() { return this.minimized; }
+    moveTop() { if (this.options.focusable === false) world.steps.push("overlay"); }
     isVisible() { return this.visible; }
     isDestroyed() { return this.destroyed; }
     destroy() { this.destroyed = true; }
@@ -49,12 +57,12 @@ vi.mock("electron", () => {
     BrowserWindow,
     ipcMain: { on: (channel: string, handler: (...args: unknown[]) => void) => world.ipc.set(channel, handler) },
     nativeTheme: { shouldUseDarkColors: false },
-    screen: { getAllDisplays: () => Array.from({ length: world.displays }, (_, index) => ({ ...display, id: index + 1, bounds: { ...display.bounds, x: index * display.bounds.width } })), getDisplayMatching: () => display, getCursorScreenPoint: () => world.cursor, on: () => undefined, screenToDipRect: same, dipToScreenRect: same },
+    screen: { getAllDisplays: () => Array.from({ length: world.displays }, (_, index) => ({ ...display, id: index + 1, bounds: { ...display.bounds, x: index * display.bounds.width } })), getDisplayMatching: () => display, getDisplayNearestPoint: () => display, getPrimaryDisplay: () => display, getCursorScreenPoint: () => world.cursor, on: () => undefined, screenToDipRect: same, dipToScreenRect: same },
     globalShortcut: { register: () => true, unregister: () => undefined },
     systemPreferences: { isTrustedAccessibilityClient: () => true, getMediaAccessStatus: () => "granted" },
     shell: { openExternal: (url: string) => (world.opened.push(url), Promise.resolve()) },
     // Windows' own pictures answer when a test says so (`world.windowSources`), else at once with none.
-    desktopCapturer: { getSources: (options: { types: string[] }) => (options.types[0] === "window" && world.windowSources) || Promise.resolve([]) },
+    desktopCapturer: { getSources: (options: { types: string[] }) => (world.steps.push(`capture:${options.types[0]}`), (options.types[0] === "window" ? world.windowSources : world.screenSources) || Promise.resolve([])) },
   };
 });
 const { AskHost } = await import("./askHost");
@@ -66,20 +74,24 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+/** Past the face's wait after the capture on macOS. */
+const shown = () => new Promise((resolve) => setTimeout(resolve, 40));
 const win = (id: string, app: string, bounds: AdRect, focused = false): AdWindow & { bounds: AdRect } => ({ id, title: app, app_name: app, pid: 100, is_focused: focused, bounds });
 const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", complete: true, tree: { role: "window", bounds: { x: 0, y: 0, width: 1728, height: 1117 }, children: [{ role: "statictext", value: text, bounds: { x: 120, y: 120, width: 100, height: 20 } }] } });
 
-// Front to back: Chat over Browser. The list names Browser first and focused, so the stack, not the list, says Chat is in front.
+// Front to back: Chat, then Browser.
 const CHAT = win("w-1", "Chat", { x: 100, y: 100, width: 600, height: 400 });
 const BROWSER = win("w-2", "Browser", { x: 800, y: 100, width: 600, height: 600 }, true);
 
-function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void> } = {}) {
+function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean } = {}) {
+  world.windows.length = 0;
+  world.ipc.clear();
   const logged: [string, unknown][] = [];
   const reads = new Map<string, ReturnType<typeof deferred<AdSnapshot>>>();
   const order: string[] = [];
   const frames = deferred<Map<string, AdRect>>();
   const reader = {
-    listWindows: () => Promise.resolve([BROWSER, CHAT]),
+    listWindows: () => stops.list ?? Promise.resolve([CHAT, BROWSER]),
     snapshot: (id: string) => {
       order.push(id);
       const read = deferred<AdSnapshot>();
@@ -93,7 +105,7 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
     log: { event: (event: string, fields: unknown) => void logged.push([event, fields]) },
     reader,
     frames: { read: () => frames.promise, cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
-    stack: { read: () => Promise.resolve([1, 2]), cancel: vi.fn(), stop: () => Promise.resolve() },
+    stack: { windows: () => stops.list ?? Promise.resolve([CHAT, BROWSER]), cancel: vi.fn(), stop: () => Promise.resolve() },
     daemonUrl: () => "http://127.0.0.1:4100/#token=t",
     language: () => ({ code: "en", t: ((key: string) => key) as never }),
     openHide: () => undefined,
@@ -101,21 +113,28 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
     windowsChanged: () => undefined,
     distDir: "/app/dist",
     chord: "⌘⇧Space",
-    showInactive: true,
+    showInactive: !stops.focus,
   });
   const ask = () => world.windows.find((window) => String(window.options.webPreferences && (window.options.webPreferences as { preload: string }).preload).endsWith("ask-preload.js"))!;
-  const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { state: string; target: { app: string; kind: string }; bundle: { pieces: { text: string }[] } | null });
+  const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { state: string; pick: number; folded: boolean; picking: boolean; target: { app: string; kind: string } | null; bundle: { pieces: { text: string }[] } | null });
   const overlay = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed).at(-1)!;
-  const hover = (x: number, y: number, window: string) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "hover", x, y, window);
+  const drawn = () => overlay().sent.filter(([channel]) => channel === PICK_STATE_CHANNEL).map(([, state]) => state as { choosing: boolean; windows: unknown[]; target: { kind: string; windowId: string } | null; pointer: unknown });
+  // The overlay names what it outlines under the pointer: the window's id and the element's, each or null.
+  const hover = (x: number, y: number, window: string | null, element: string | null = null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "outline", x, y, window, element);
   // A click names what the overlay outlined there: its window's id and its element's, as the page sends them.
   const click = (x: number, y: number, window: string | null = null, element: string | null = null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "click", x, y, window, element);
-  const drag = (x: number, y: number, x2: number, y2: number) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "region", x, y, x2, y2);
+  const drag = (x: number, y: number, x2: number, y2: number) => {
+    world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "drag", x2, y2);
+    world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "region", x, y, x2, y2);
+  };
   const askEvent = () => ({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } });
   const endPicking = () => world.ipc.get(ASK_END_PICKING_CHANNEL)!(askEvent());
   const closePick = () => world.ipc.get(ASK_CLOSE_CHANNEL)!(askEvent());
   const openSettings = () => world.ipc.get(ASK_OPEN_SETTINGS_CHANNEL)!(askEvent());
   const card = (box: unknown) => world.ipc.get(ASK_CARD_CHANNEL)!(askEvent(), box);
-  return { host, reads, order, frames, updates, hover, click, drag, endPicking, closePick, openSettings, card, ask, logged };
+  const typed = () => world.ipc.get(ASK_TYPED_CHANNEL)!(askEvent());
+  const pageDrew = (session: unknown) => world.ipc.get(ASK_DRAWN_CHANNEL)!(askEvent(), session);
+  return { host, reads, order, frames, updates, drawn, hover, click, drag, typed, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
 }
 
 beforeEach(() => {
@@ -129,60 +148,205 @@ beforeEach(() => {
   world.windows.length = 0;
   world.ipc.clear();
   world.windowSources = null;
+  world.screenSources = null;
+  world.steps = [];
 });
+const onPlatform = async (platform: string, run: () => Promise<void>) => {
+  const system = process.platform;
+  Object.defineProperty(process, "platform", { value: platform });
+  try {
+    await run();
+  } finally {
+    Object.defineProperty(process, "platform", { value: system });
+  }
+};
+const picture = (words: string) => {
+  const image = { isEmpty: () => false, getSize: () => ({ width: 1200, height: 800 }), crop: () => image, resize: () => image, toJPEG: () => Buffer.from(words), toDataURL: () => `data:image/png;base64,${words}` };
+  return image;
+};
 
 describe("a press", () => {
-  it("gives the small window the keyboard and shows the overlay before the windows' pictures are in, and the window's bundle carries its picture once they are", async () => {
-    const sources = deferred<unknown[]>();
-    world.windowSources = sources.promise;
-    const { host, reads, frames, updates } = setup();
+  // The face first (operator, 2026-12-15): the keyboard and the face at once, nothing picked, nothing read.
+  it("gives the folded small window the keyboard and shows the face with nothing picked, and shows the window once its page drew the press", async () => {
+    const { host, ask, updates, drawn, order, pageDrew } = setup({ focus: true });
+    world.cursor = { x: 300, y: 250 };
     await host.press();
-    await flush();
-    // The pictures took about 3 s on Windows; nothing waits for them but the bundle.
-    const ask = world.windows.find((window) => String((window.options.webPreferences as { preload?: string } | undefined)?.preload).endsWith("ask-preload.js"))!;
-    expect([ask.visible, world.windows.filter((window) => window.options.focusable === false).every((window) => window.visible)]).toEqual([true, true]);
-    reads.get("w-1")!.resolve(tree("hello"));
-    frames.resolve(new Map());
-    await flush();
-    expect(updates().map((update) => update.state)).toEqual(["reading"]);
-    const thumbnail = { isEmpty: () => false, getSize: () => ({ width: 1200, height: 800 }), crop: () => thumbnail, resize: () => thumbnail, toJPEG: () => Buffer.from("jpeg") };
-    sources.resolve([{ id: "window:1:0", thumbnail }]);
-    await flush();
-    expect(updates().at(-1)!.state).toBe("ready");
-    expect((updates().at(-1)!.bundle as unknown as { image: { source: string } }).image.source).toBe("window");
-  });
-
-  // Operator, 2026-12-15: the pick shows as the picture the press took, before its text is read.
-  it("hands the small window the press's picture and the app's icon under the same pick while the text is still read, and the icon alone where there is no picture", async () => {
-    const picture = (words: string) => {
-      const image = { isEmpty: () => false, getSize: () => ({ width: 1200, height: 800 }), crop: () => image, resize: () => image, toJPEG: () => Buffer.from(words), toDataURL: () => `data:image/png;base64,${words}` };
-      return image;
-    };
-    world.windowSources = Promise.resolve([{ id: "window:1:0", thumbnail: picture("window"), appIcon: picture("icon") }]);
-    const { host, updates, drag } = setup();
-    await host.press();
-    await flush();
-    const told = () => updates().map((update) => { const { pick, state, icon, preview } = update as unknown as { pick: number; state: string; icon: string | null; preview: { data: string } | null }; return [pick, state, icon, preview && Buffer.from(preview.data, "base64").toString()]; });
-    expect(told()).toEqual([[0, "reading", null, null], [0, "reading", "data:image/png;base64,icon", "window"]]);
-    // With no picture of the displays, a region has its app's icon alone.
-    drag(120, 120, 300, 200);
-    expect(told().at(-1)).toEqual([1, "reading", "data:image/png;base64,icon", null]);
+    expect([ask().visible, ask().focused, ask().opacity, ask().ignoring]).toEqual([true, true, 0, [true, { forward: true }]]);
+    expect(updates()).toEqual([expect.objectContaining({ state: "choosing", folded: true, picking: true, target: null, pick: 0 })]);
+    expect(drawn()[0]).toMatchObject({ choosing: true, target: null, pointer: { x: 300, y: 250 } });
+    // Nothing is read before the operator points at it.
+    expect(order).toEqual([]);
+    pageDrew("an earlier press");
+    expect(ask().opacity).toBe(0);
+    pageDrew((updates()[0] as unknown as { session: string }).session);
+    expect(ask().opacity).toBe(1);
     host.cool();
   });
 
-  it("reads only the front window at press (I1), and reads another window lazily on first hover", async () => {
+  it("pictures the screen before the face shows on macOS, and shows the face before the picture on Windows", async () => {
+    for (const [platform, first] of [["darwin", "capture:screen"], ["win32", "overlay"]] as const) {
+      await onPlatform(platform, async () => {
+        world.windows.length = 0;
+        world.ipc.clear();
+        const { host } = setup();
+        host.warm();
+        world.steps = [];
+        await host.press();
+        const shown = world.steps.indexOf("overlay"), captured = world.steps.indexOf("capture:screen");
+        expect([platform, shown >= 0 && captured >= 0, world.steps.find((step) => step === "overlay" || step === "capture:screen")]).toEqual([platform, true, first]);
+        host.cool();
+      });
+    }
+  });
+
+  it("keeps Windows' overlay shown outside every display between presses and moves it onto its display at the press", async () => {
+    await onPlatform("win32", async () => {
+      const { host } = setup();
+      host.warm();
+      const made = world.windows.find((window) => window.options.focusable === false)!;
+      expect([made.visible, made.bounds.x + made.bounds.width <= 0]).toEqual([true, true]);
+      await host.press();
+      expect(made.bounds).toMatchObject({ x: 0, y: 0, width: 1728, height: 1117 });
+      host.cool();
+    });
+  });
+
+  it("reads a window once, when the overlay first outlines it", async () => {
     const { host, order, hover } = setup();
     await host.press();
-    expect(order).toEqual(["w-1"]);
+    hover(300, 300, "w-1");
     hover(1000, 300, "w-2");
-    hover(1020, 310, "w-2");
+    hover(320, 310, "w-1", "0");
     expect(order).toEqual(["w-1", "w-2"]);
+    host.cool();
+  });
+
+  it("picks what is outlined at the first typing and unfolds there, and with nothing outlined only unfolds and waits for a pick", async () => {
+    const { host, frames, updates, hover, typed } = setup();
+    await host.press();
+    frames.resolve(new Map());
+    hover(300, 300, null);
+    typed();
+    expect(updates().at(-1)).toMatchObject({ state: "choosing", folded: false, target: null });
+    hover(300, 300, "w-1");
+    // The words are seen already: typing again changes nothing.
+    typed();
+    expect(updates().at(-1)).toMatchObject({ state: "choosing", target: null });
+    host.cool();
+
+    const again = setup();
+    await again.host.press();
+    again.frames.resolve(new Map());
+    again.hover(300, 300, "w-1");
+    again.typed();
+    expect(again.updates().at(-1)).toMatchObject({ state: "reading", folded: false, pick: 1, target: { kind: "window", app: "Chat" } });
+    again.reads.get("w-1")!.resolve(tree("hello"));
+    await flush();
+    expect(again.updates().at(-1)).toMatchObject({ state: "ready", pick: 1 });
+    again.host.cool();
+  });
+
+  it("takes a click and a drag made before the window list is in, and names their windows once it is", async () => {
+    const listing = deferred<AdWindow[]>();
+    const { host, updates, click } = setup({ list: listing.promise });
+    const pressing = host.press();
+    await shown();
+    click(300, 300, null, null);
+    expect(updates().at(-1)).toMatchObject({ state: "choosing", folded: true });
+    listing.resolve([CHAT, BROWSER]);
+    await pressing;
+    expect(updates().at(-1)).toMatchObject({ state: "reading", folded: false, target: { kind: "window", app: "Chat" } });
+    host.cool();
+
+    const late = deferred<AdWindow[]>();
+    const second = setup({ list: late.promise });
+    const pressed = second.host.press();
+    await shown();
+    second.drag(900, 200, 1000, 300);
+    // Its words wait for whose window it is, its card open where it was let go.
+    expect(second.updates().at(-1)).toMatchObject({ state: "reading", folded: false, target: { kind: "region", app: "" } });
+    late.resolve([CHAT, BROWSER]);
+    await pressed;
+    expect(second.updates().at(-1)).toMatchObject({ state: "reading", target: { kind: "region", app: "Browser" } });
+    second.host.cool();
+  });
+
+  it("folds the card while a drag runs, lets the mouse through it, and unfolds it where the drag was let go", async () => {
+    const { host, updates, click, ask, drag } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    const at = ask().bounds;
+    world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: world.windows.filter((window) => window.options.focusable === false && !window.destroyed).at(-1)!.webContents }, "drag", 1000, 400);
+    expect([updates().at(-1)!.folded, ask().ignoring]).toEqual([true, [true, { forward: true }]]);
+    drag(900, 300, 1000, 400);
+    expect(updates().at(-1)).toMatchObject({ folded: false, target: { kind: "region" } });
+    expect(ask().bounds).not.toEqual(at);
+    host.cool();
+  });
+
+  it("picks again on another click, under a new pick number, and moves the card there", async () => {
+    const { host, updates, click, ask } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    const first = ask().bounds;
+    click(1000, 300, "w-2");
+    expect(updates().filter((update) => update.state === "reading").map((update) => [update.pick, update.target!.app])).toEqual([[1, "Chat"], [2, "Browser"]]);
+    expect(ask().bounds).not.toEqual(first);
+    // The same window again is no new pick.
+    click(1010, 310, "w-2");
+    expect(updates().at(-1)!.pick).toBe(2);
+    host.cool();
+  });
+
+  it("gives the small window the keyboard back at a pick when another window took it, and never at a picture or a text coming in", async () => {
+    world.windowSources = Promise.resolve([{ id: "window:1:0", thumbnail: picture("window") }]);
+    const { host, reads, frames, ask, click } = setup({ focus: true });
+    await host.press();
+    ask().focused = false;
+    click(300, 300, "w-1");
+    expect(ask().focused).toBe(true);
+    ask().focused = false;
+    frames.resolve(new Map());
+    reads.get("w-1")!.resolve(tree("hello"));
+    await flush();
+    expect(ask().focused).toBe(false);
+    host.cool();
+  });
+
+  it("hands the small window the press's picture and the app's icon under the same pick while the text is still read, and the icon alone where there is no picture", async () => {
+    world.windowSources = Promise.resolve([{ id: "window:1:0", thumbnail: picture("window"), appIcon: picture("icon") }]);
+    const { host, updates, click, drag } = setup();
+    await host.press();
+    await flush();
+    click(300, 300, "w-1");
+    const told = () => updates().filter((update) => update.state !== "choosing").map((update) => { const { pick, state, icon, preview } = update as unknown as { pick: number; state: string; icon: string | null; preview: { data: string } | null }; return [pick, state, icon, preview && Buffer.from(preview.data, "base64").toString()]; });
+    expect(told()).toEqual([[1, "reading", "data:image/png;base64,icon", "window"]]);
+    // With no picture of the displays, a region has its app's icon alone.
+    drag(120, 120, 300, 200);
+    expect(told().at(-1)).toEqual([2, "reading", "data:image/png;base64,icon", null]);
+    host.cool();
+  });
+
+  it("reads a region over no window as its picture alone, naming no window", async () => {
+    const shot = picture("screen");
+    world.screenSources = Promise.resolve([{ display_id: "1", thumbnail: { ...shot, getSize: () => ({ width: 3456, height: 2234 }) } }]);
+    const { host, updates, drag, order, frames } = setup();
+    await host.press();
+    frames.resolve(new Map());
+    await flush();
+    drag(1500, 900, 1700, 1050);
+    await flush();
+    const last = updates().at(-1) as unknown as { state: string; target: { app: string }; bundle: { window: { id: string }; image: { source: string } } };
+    expect([last.state, last.target.app, last.bundle.window.id, last.bundle.image.source]).toEqual(["ready", "", "", "screen"]);
+    expect(order).toEqual([]);
+    host.cool();
   });
 
   it("picks an element when clicked after its window tree is read, and falls back to the whole window outside elements", async () => {
-    const { host, reads, frames, updates, click } = setup();
+    const { host, reads, frames, updates, click, hover } = setup();
     await host.press();
     frames.resolve(new Map());
+    hover(150, 135, "w-1");
     reads.get("w-1")!.resolve({
       app: "Chat",
       snapshot_id: "s1",
@@ -194,21 +358,20 @@ describe("a press", () => {
       },
     });
     await flush();
-    // A click on the outlined button picks that element.
     click(150, 135, "w-1", "0");
     await flush();
     const last = updates().at(-1)!;
     expect(last.state).toBe("ready");
-    expect(last.target.kind).toBe("element");
+    expect(last.target!.kind).toBe("element");
     expect((last.bundle as unknown as { picked: { role: string; name: string } }).picked).toMatchObject({ role: "button", name: "Send" });
-    // A click where the overlay outlined no element picks the whole window.
     click(500, 400, "w-1", null);
     await flush();
-    expect(updates().at(-1)!.target.kind).toBe("window");
+    expect(updates().at(-1)!.target!.kind).toBe("window");
     // A click naming an element no longer in the list voids the pick: the small window is told to pick again.
     click(150, 135, "w-1", "9.9");
     await flush();
     expect(updates().at(-1)).toMatchObject({ state: "failed", failure: "gone", bundle: null });
+    host.cool();
   });
 
   // Review S1: once Windows' frames replaced the windows' bounds, an element was cut from the window's picture as if the
@@ -216,15 +379,15 @@ describe("a press", () => {
   it("cuts a picked element from the window picture by the bounds the picture was taken at, with frames in before the click or after", async () => {
     const frame = { x: 109, y: 100, width: 582, height: 391 };
     for (const framesFirst of [true, false]) {
-      // The button well inside the frame, and one inside the listed bounds but past the frame's right edge.
       for (const [element, point] of [["0", [250, 220]], ["1", [685, 160]]] as const) {
         world.windows.length = 0;
         world.ipc.clear();
         const cuts: string[] = [];
-        const picture = { isEmpty: () => false, getSize: () => ({ width: 1200, height: 800 }), crop: (r: AdRect) => (cuts.push(`${r.x},${r.y} ${r.width}x${r.height}`), picture), resize: () => picture, toJPEG: () => Buffer.from("jpeg") };
-        world.windowSources = Promise.resolve([{ id: "window:1:0", thumbnail: picture }]);
-        const { host, reads, frames, updates, click } = setup();
+        const shot = { isEmpty: () => false, getSize: () => ({ width: 1200, height: 800 }), crop: (r: AdRect) => (cuts.push(`${r.x},${r.y} ${r.width}x${r.height}`), shot), resize: () => shot, toJPEG: () => Buffer.from("jpeg") };
+        world.windowSources = Promise.resolve([{ id: "window:1:0", thumbnail: shot }]);
+        const { host, reads, frames, updates, click, hover } = setup();
         await host.press();
+        hover(point[0], point[1], "w-1");
         reads.get("w-1")!.resolve({
           app: "Chat",
           snapshot_id: "s1",
@@ -248,7 +411,6 @@ describe("a press", () => {
         const ready = updates().at(-1)! as unknown as { state: string; bundle: { picked: { fullyVisible: boolean; bounds: { window: number[] } }; image: { area: number[] } } };
         expect(ready.state).toBe("ready");
         if (element === "0") {
-          // The picture covers the listed 600x400 at 2 px a point: the button is 100,100 into it.
           expect(cuts.at(-1)).toBe("200,200 200x80");
           expect(ready.bundle.image.area).toEqual([200, 200, 100, 40]);
           expect(ready.bundle.picked.bounds.window).toEqual([91, 100, 100, 40]);
@@ -261,13 +423,14 @@ describe("a press", () => {
   });
 
   // Review round 2, S1/S3: an element gone from the list between the outline and the click, or left nowhere by Windows'
-  // frames, made the earlier pick (the front window's) go with the question, or kept the element's old bounds.
-  it("voids the pick when the element pointed at is gone, so neither the earlier pick nor the window is sent for it", async () => {
+  // frames, made the earlier pick go with the question, or kept the element's old bounds.
+  it("voids the pick when the element pointed at is gone, so neither an earlier pick nor the window is sent for it", async () => {
     for (const how of ["click", "frames"] as const) {
       world.windows.length = 0;
       world.ipc.clear();
-      const { host, reads, frames, updates, click } = setup();
+      const { host, reads, frames, updates, click, hover } = setup();
       await host.press();
+      hover(695, 160, "w-1");
       reads.get("w-1")!.resolve({
         app: "Chat",
         snapshot_id: "s1",
@@ -283,9 +446,8 @@ describe("a press", () => {
       await flush();
       const last = updates().at(-1)! as unknown as { state: string; failure: string; target: { kind: string } };
       expect([how, last.state, last.failure, last.target.kind]).toEqual([how, "failed", "gone", "element"]);
-      // Nothing is ready for this pick afterwards: the front window's read, finished, is not sent in its place.
       expect(updates().filter((update) => update.state === "ready")).toEqual([]);
-      // Round 3, S3: the same window picked again after the void is read and ready, not taken as already picked.
+      // The same window picked again after the void is read and ready, not taken as already picked.
       click(300, 300, "w-1", null);
       await flush();
       expect(updates().at(-1)).toMatchObject({ state: "ready", target: { kind: "window" } });
@@ -294,55 +456,60 @@ describe("a press", () => {
   });
 
   it("picks nothing for a click the overlay found no window under", async () => {
-    const { host, reads, frames, updates, click } = setup();
+    const { host, updates, click } = setup();
     await host.press();
-    reads.get("w-1")!.resolve(tree("hello"));
-    frames.resolve(new Map());
-    await flush();
     const before = updates().length;
     click(1600, 1000, null, null);
     await flush();
     expect(updates()).toHaveLength(before);
+    host.cool();
   });
 
   // Review round 2, O4: the second display's overlay failing left the first made and the next warm making none.
   it("makes every display's overlay or none, and a pick ends even when remaking them fails", async () => {
     world.displays = 2;
     world.overlayFailsAt = 2;
-    const { host, closePick, updates } = setup();
+    const { host, closePick, updates, logged } = setup();
     const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
     expect(() => host.warm()).toThrow("overlay");
     expect(live()).toHaveLength(0);
     host.warm();
     expect(live()).toHaveLength(2);
     await host.press();
-    await flush();
     world.overlayFailsAt = world.overlaysMade + 2;
     closePick();
+    await flush();
     expect(live()).toHaveLength(0);
+    expect(logged.some(([event]) => event === "ask.overlay_remake_failed")).toBe(true);
     expect((updates().at(-1) as unknown as { picking: boolean }).picking).toBe(false);
     world.overlayFailsAt = 0;
     host.cool();
   });
 
-  // Round 3, O4: an overlay that could not be remade at a pick's end, and again at the next press, left a pick with no overlay.
   it("ends the next press's pick and says so when its overlay cannot be made either", async () => {
-    const { host, closePick, logged, updates } = setup();
+    const { host, closePick, logged, updates, ask } = setup();
     host.warm();
     await host.press();
-    await flush();
     world.overlaysFail = true;
     closePick();
-    expect(logged.some(([event]) => event === "ask.overlay_remake_failed")).toBe(true);
-    await host.press();
     await flush();
+    await host.press();
     expect(world.notified).toEqual(["ask-failed"]);
     expect(logged.some(([event, fields]) => event === "ask.pick_failed" && (fields as { reason: string }).reason === "overlay")).toBe(true);
-    // Recheck O4: the failed pick's small window opened again after the notice and stayed reading.
-    const ask = world.windows.find((window) => String((window.options.webPreferences as { preload?: string } | undefined)?.preload).endsWith("ask-preload.js"))!;
-    expect(ask.visible).toBe(false);
+    expect(ask().visible).toBe(false);
     expect((updates().at(-1) as unknown as { picking: boolean }).picking).toBe(false);
     world.overlaysFail = false;
+    host.cool();
+  });
+
+  it("ends the pick and says so when the window list cannot be read", async () => {
+    const refused = Promise.reject(new Error("list"));
+    refused.catch(() => undefined);
+    const { host, logged, ask } = setup({ list: refused });
+    await host.press();
+    expect(world.notified).toEqual(["ask-failed"]);
+    expect(logged.some(([event, fields]) => event === "ask.pick_failed" && (fields as { reason: string }).reason === "list")).toBe(true);
+    expect(ask().visible).toBe(false);
     host.cool();
   });
 
@@ -352,29 +519,28 @@ describe("a press", () => {
     await host.press();
     frames.resolve(new Map());
     hover(1000, 300, "w-2");
-    // The reader turns a thrown message into its code (`agentDesktop.ts`): one shaped like a word, and one of agent-desktop's.
     const { AgentDesktopError } = await import("./agentDesktop");
     reads.get("w-2")!.reject(new AgentDesktopError("read", "Project_Alice"));
     await flush();
     expect(logged.filter(([event]) => event === "ask.read_failed").map(([, fields]) => fields)).toEqual([{ reason: "read", code: "other" }]);
+    host.cool();
   });
 
-  // Review O4: opening in Hide sends endPicking and then close; the second end remade the overlay just made for the next press.
-  it("keeps the hidden overlay made for the next press when a pick's end comes twice", async () => {
+  it("keeps the overlay made for the next press when a pick's end comes twice", async () => {
     const { host, endPicking, closePick } = setup();
     host.warm();
     await host.press();
-    await flush();
     endPicking();
+    await flush();
     const live = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
     const next = live();
     expect(next).toHaveLength(1);
     closePick();
+    await flush();
     expect(live()).toEqual(next);
     host.cool();
   });
 
-  // Mission-156 round 2, node ask-window-look: the system's own shadow comes with a black line around the window on macOS.
   it("makes the small window see-through with no shadow of the system's, so only the page's card shows", async () => {
     const { host, ask } = setup();
     await host.press();
@@ -384,43 +550,55 @@ describe("a press", () => {
   });
 
   // Review round 1, S1: the window is larger than its card by the shadow's room, and stands over the picked window's edge.
-  it("leaves every click beside its card to the window below for as long as it shows, and takes those on it", async () => {
+  it("leaves every click beside its card to the window below once it unfolds, and takes those on it", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
     const through = [true, { forward: true }];
-    const { host, reads, click, closePick, card, ask } = setup();
+    const { host, click, closePick, card, ask } = setup();
     await host.press();
-    // Chat ends at 700 and the card starts 12 past it, so the window's first 8 px lie over Chat.
-    expect(ask().bounds).toMatchObject({ x: 692, y: 88 });
+    // Folded, it takes no mouse at all, wherever the pointer is.
+    world.cursor = { x: ask().bounds.x + 40, y: ask().bounds.y + 30 };
+    vi.advanceTimersByTime(50);
     expect(ask().ignoring).toEqual(through);
     const pointer = (x: number, y: number) => {
       world.cursor = { x, y };
       vi.advanceTimersByTime(50);
       return ask().ignoring;
     };
-    expect(pointer(720, 110)).toEqual([false]);
-    expect(pointer(696, 110)).toEqual(through);
-    // The page drew its card shorter than the window has room for.
+    click(300, 300, "w-1");
+    const { x, y } = ask().bounds;
+    expect(pointer(x + 40, y + 30)).toEqual([false]);
+    expect(pointer(x + 4, y + 30)).toEqual(through);
     card({ x: 20, y: 12, width: 382, height: 60, held: false });
-    expect(pointer(720, 150)).toEqual([false]);
-    expect(pointer(720, 170)).toEqual(through);
+    expect(pointer(x + 40, y + 70)).toEqual([false]);
+    expect(pointer(x + 40, y + 90)).toEqual(through);
     // A selection dragged out of the card stays its own until it is let go.
-    pointer(720, 110);
+    pointer(x + 40, y + 30);
     card({ x: 20, y: 12, width: 382, height: 60, held: true });
-    expect(pointer(696, 110)).toEqual([false]);
+    expect(pointer(x + 4, y + 30)).toEqual([false]);
     card({ x: 20, y: 12, width: 382, height: 60, held: false });
     expect(ask().ignoring).toEqual(through);
-    // Another window picked brings the card under a pointer that stands still.
-    reads.get("w-1")!.resolve(tree("hello"));
-    await flush();
-    click(900, 200, "w-2");
-    expect(pointer(ask().bounds.x + 30, ask().bounds.y + 20)).toEqual([false]);
-    pointer(0, 0);
     closePick();
-    // Hidden, nothing reads the pointer for it.
+    // Away, nothing reads the pointer for it.
     expect(ask().ignoring).toEqual([false]);
     expect(vi.getTimerCount()).toBe(0);
     host.cool();
     vi.useRealTimers();
+  });
+
+  it("gives the keyboard back by hiding the small window on macOS and minimizing it on Windows, and brings it back at the next press", async () => {
+    for (const platform of ["darwin", "win32"]) {
+      await onPlatform(platform, async () => {
+        world.windows.length = 0;
+        world.ipc.clear();
+        const { host, ask, closePick } = setup({ focus: true });
+        await host.press();
+        closePick();
+        expect([platform, ask().visible && !ask().minimized, ask().focused, ask().opacity]).toEqual([platform, false, false, 0]);
+        await host.press();
+        expect([ask().visible, ask().minimized, ask().focused]).toEqual([true, false, true]);
+        host.cool();
+      });
+    }
   });
 
   it("makes the small window again at the next press when its page crashed", async () => {
@@ -429,7 +607,6 @@ describe("a press", () => {
     const crashed = ask();
     crashed.page["render-process-gone"]!({}, { reason: "crashed" });
     expect(crashed.destroyed).toBe(true);
-    // The pick ended with it, so this press begins one.
     await host.press();
     const again = world.windows.filter((window) => !window.destroyed && window.visible && window.page["render-process-gone"] && window.options.focusable !== false);
     expect(again).toHaveLength(1);
@@ -442,9 +619,9 @@ describe("a press", () => {
     world.windowSources = sources.promise;
     const { host, reads, frames, updates, drag } = setup();
     await host.press();
-    reads.get("w-1")!.resolve(tree("hello"));
     frames.resolve(new Map());
     drag(110, 110, 300, 200);
+    reads.get("w-1")!.resolve(tree("hello"));
     await flush();
     expect(updates().at(-1)).toMatchObject({ state: "ready", pick: 1, icon: null });
     const icon = { isEmpty: () => false, resize: () => icon, toDataURL: () => "data:image/png;base64,icon" };
@@ -454,99 +631,69 @@ describe("a press", () => {
     host.cool();
   });
 
-  // The overlay stands over every window, the settings among them, so the pick ends first.
   it("ends the pick and opens Accessibility's settings on macOS, and does nothing elsewhere", async () => {
-    const system = process.platform;
-    const on = (platform: string) => Object.defineProperty(process, "platform", { value: platform });
-    try {
-      const { host, updates, openSettings } = setup();
-      await host.press();
-      on("win32");
-      openSettings();
-      expect([world.opened, (updates().at(-1) as unknown as { picking: boolean }).picking]).toEqual([[], true]);
-      on("darwin");
-      openSettings();
-      expect(world.opened).toEqual([expect.stringContaining("Privacy_Accessibility")]);
-      expect((updates().at(-1) as unknown as { picking: boolean }).picking).toBe(false);
-      host.cool();
-    } finally {
-      on(system);
-    }
+    const { host, updates, openSettings } = setup();
+    await host.press();
+    await onPlatform("win32", async () => openSettings());
+    expect([world.opened, (updates().at(-1) as unknown as { picking: boolean }).picking]).toEqual([[], true]);
+    await onPlatform("darwin", async () => openSettings());
+    expect(world.opened).toEqual([expect.stringContaining("Privacy_Accessibility")]);
+    expect((updates().at(-1) as unknown as { picking: boolean }).picking).toBe(false);
+    host.cool();
   });
 
-  it("destroys the pick overlay at the end of each pick and pre-creates a fresh hidden one for the next press (d1)", async () => {
+  it("destroys the pick overlay at the end of each pick and makes a fresh one for the next press (d1)", async () => {
     const { host, closePick, endPicking } = setup();
     host.warm();
     const liveOverlays = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed);
-    expect(liveOverlays()).toHaveLength(1);
     const first = liveOverlays()[0]!;
     await host.press();
-    await flush();
     expect(first.visible).toBe(true);
-
-    // Ending via close destroys the first overlay and pre-creates a fresh hidden one.
     closePick();
-    expect(first.destroyed).toBe(true);
-    expect(liveOverlays()).toHaveLength(1);
-    const second = liveOverlays()[0]!;
-    expect(second).not.toBe(first);
-    expect(second.visible).toBe(false);
-
-    // Second press shows the fresh overlay; ending via send destroys it and pre-creates a third.
-    await host.press();
     await flush();
+    expect(first.destroyed).toBe(true);
+    const second = liveOverlays()[0]!;
+    expect([liveOverlays().length, second === first, second.visible]).toEqual([1, false, false]);
+    await host.press();
     expect(second.visible).toBe(true);
     endPicking();
+    await flush();
     expect(second.destroyed).toBe(true);
     expect(liveOverlays()).toHaveLength(1);
-    const third = liveOverlays()[0]!;
-    expect(third).not.toBe(second);
-    expect(third.visible).toBe(false);
-
-    // Cooling destroys the pre-warmed overlay without re-creating one.
     host.cool();
-    expect(third.destroyed).toBe(true);
     expect(liveOverlays()).toHaveLength(0);
   });
 
   for (const first of ["text", "frames"] as const) {
-    it(`finishes the front pick once when its ${first} come${first === "text" ? "s" : ""} first`, async () => {
-      const { host, reads, frames, updates } = setup();
+    it(`finishes a pick once when its ${first} come${first === "text" ? "s" : ""} first`, async () => {
+      const { host, reads, frames, updates, click } = setup();
       await host.press();
+      click(300, 300, "w-1");
       if (first === "text") reads.get("w-1")!.resolve(tree("hello"));
       else frames.resolve(new Map([["w-1", { x: 101, y: 100, width: 598, height: 399 }]]));
       await flush();
       if (first === "text") frames.resolve(new Map([["w-1", { x: 101, y: 100, width: 598, height: 399 }]]));
       else reads.get("w-1")!.resolve(tree("hello"));
       await flush();
-      expect(updates().map((update) => [update.state, update.target.app])).toEqual([["reading", "Chat"], ["ready", "Chat"]]);
-      expect(updates()[1]!.bundle!.pieces.map((piece) => piece.text)).toEqual(["hello"]);
+      const picked = updates().filter((update) => update.state !== "choosing");
+      expect(picked.map((update) => [update.state, update.target!.app])).toEqual([["reading", "Chat"], ["ready", "Chat"]]);
+      expect(picked[1]!.bundle!.pieces.map((piece) => piece.text)).toEqual(["hello"]);
+      host.cool();
     });
   }
 
   it("finishes only the pick the operator made last when they pick again before the frames arrive", async () => {
     const { host, reads, frames, updates, click } = setup();
     await host.press();
+    click(300, 300, "w-1");
     click(1000, 300, "w-2");
     await flush();
     frames.resolve(new Map());
     reads.get("w-1")!.resolve(tree("chat"));
     reads.get("w-2")!.resolve(tree("page"));
     await flush();
-    expect(updates().map((update) => [update.state, update.target.app])).toEqual([["reading", "Chat"], ["reading", "Browser"], ["ready", "Browser"]]);
-  });
-
-  it("finishes a region drawn before the frames arrived, and a click on the same window after it picks the whole window", async () => {
-    const { host, reads, frames, updates, drag, click } = setup();
-    await host.press();
-    drag(110, 110, 300, 200);
-    await flush();
-    frames.resolve(new Map([["w-1", { x: 101, y: 100, width: 598, height: 399 }]]));
-    reads.get("w-1")!.resolve(tree("inside"));
-    await flush();
-    click(400, 300, "w-1");
-    await flush();
-    expect(updates().map((update) => [update.state, update.target.kind])).toEqual([["reading", "window"], ["reading", "region"], ["ready", "region"], ["reading", "window"], ["ready", "window"]]);
+    expect(updates().filter((update) => update.state !== "choosing").map((update) => [update.state, update.target!.app])).toEqual([["reading", "Chat"], ["reading", "Browser"], ["ready", "Browser"]]);
+    host.cool();
   });
 });
 

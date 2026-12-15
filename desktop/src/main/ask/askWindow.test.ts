@@ -15,15 +15,36 @@ describe("the small window", () => {
   /** The card inside the system window, which is larger by the room its page draws the shadow in. */
   const card = (window: { x: number; y: number; width: number; height: number } | null) => window && { x: window.x + 20, y: window.y + 12, width: window.width - 40, height: window.height - 40 };
 
-  it("opens its card right of the target, else left of it, else inside its right edge, always on the screen", () => {
-    // Room on the right: 12 past the target's right edge, at its top.
-    expect(card(askWindowBounds({ x: 100, y: 200, width: 400, height: 300 }, SCREEN))).toEqual({ x: 512, y: 200, width: 382, height: 128 });
-    // A target at the right edge: 12 before its left edge.
-    expect(card(askWindowBounds({ x: 1300, y: 200, width: 400, height: 300 }, SCREEN))).toEqual({ x: 906, y: 200, width: 382, height: 128 });
-    // A full-screen target: inside its right edge, the card's top right under the menu bar and only its shadow's room past it.
-    expect(askWindowBounds({ x: 0, y: 0, width: 1728, height: 1117 }, SCREEN)).toEqual({ x: 1314, y: 13, width: 422, height: 168 });
-    // A target near the bottom: lifted so the card's bottom stays on the screen.
-    expect(card(askWindowBounds({ x: 100, y: 1050, width: 200, height: 40 }, SCREEN))).toEqual({ x: 312, y: 989, width: 382, height: 128 });
+  const region = (x: number, y: number, width: number, height: number) => ({ x, y, width, height });
+
+  it("opens its card clear of the region or element picked, on the side nearest the pointer that has room", () => {
+    const beside = region(500, 300, 500, 200);
+    // Let go at the bottom right corner: under it, within its width.
+    expect(card(askWindowBounds({ pointer: { x: 1000, y: 500 }, beside }, SCREEN))).toEqual({ x: 618, y: 512, width: 382, height: 128 });
+    // Let go at its top: over it, its foot 12 above, at whatever height.
+    expect(card(askWindowBounds({ pointer: { x: 700, y: 302 }, beside: region(500, 400, 500, 200) }, SCREEN, 200))).toEqual({ x: 618, y: 188, width: 382, height: 200 });
+    // Near its left edge, where the side has the room; a region that fills the height leaves only its sides.
+    expect(card(askWindowBounds({ pointer: { x: 510, y: 600 }, beside: region(500, 30, 900, 1080) }, SCREEN))).toEqual({ x: 106, y: 600, width: 382, height: 128 });
+    // At the screen's bottom there is no room under it: beside it, at its top.
+    expect(card(askWindowBounds({ pointer: { x: 400, y: 1100 }, beside: region(100, 900, 300, 200) }, SCREEN))).toEqual({ x: 412, y: 900, width: 382, height: 128 });
+  });
+
+  it("never changes sides as its picture makes it taller", () => {
+    for (const pointer of [{ x: 1000, y: 830 }, { x: 560, y: 610 }]) {
+      const place = { pointer, beside: region(500, 600, 500, 230) };
+      const side = (height: number) => {
+        const { x, y, height: tall } = card(askWindowBounds(place, SCREEN, height))!;
+        return y >= 830 ? "under" : y + tall <= 600 ? "over" : x >= 1000 ? "right" : "left";
+      };
+      expect(side(250)).toBe(side(128));
+    }
+  });
+
+  it("opens over a window from where the face stood beside the pointer, on the side of it with room", () => {
+    expect(card(askWindowBounds({ pointer: { x: 600, y: 400 }, beside: null }, SCREEN))).toEqual({ x: 616, y: 418, width: 382, height: 128 });
+    expect(card(askWindowBounds({ pointer: { x: 1700, y: 1100 }, beside: null }, SCREEN))).toEqual({ x: 1302, y: 954, width: 382, height: 128 });
+    // A full-screen region has no side with room: the card opens over it the same way.
+    expect(card(askWindowBounds({ pointer: { x: 600, y: 400 }, beside: region(0, 0, 1728, 1117) }, SCREEN))).toEqual({ x: 616, y: 418, width: 382, height: 128 });
   });
 
   it("gives its card the height its page asks for within its bounds, lifting it off the screen's bottom", () => {
