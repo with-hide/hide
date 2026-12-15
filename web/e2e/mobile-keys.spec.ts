@@ -94,6 +94,7 @@ test("the arrow row gives and takes its own room, keeps its state for every term
     await toggle.tap();
     await expect(toggle).toHaveAttribute("aria-expanded", "false");
     await expect.poll(height).toBe(open + 54);
+    await expect(line("NEWEST")).toBeInViewport({ ratio: 1 });
     await screenshot(phone, "mobile-keys-closed");
     // The row comes back in the moment the terminal scrolled by itself, as it does for each line that arrives.
     await scroll.evaluate((element) => {
