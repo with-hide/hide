@@ -181,10 +181,10 @@ impl TapHub {
                     cols: 0,
                 }));
             }
-            state.listed = true;
             started
         };
         self.tell_folders(live);
+        lock(&self.state).listed = true;
         self.ready.notify_all();
         if let Some(node) = self.node() {
             for pane in started {
@@ -236,18 +236,23 @@ impl TapHub {
 
     /// Takes each host connection in turn until the listener closes.
     pub(super) fn accept(self: &Arc<Self>, taps: &LocalListener) {
-        while let Ok(stream) = taps.accept() {
-            // Welcome replaces the host's saved list. Until the first
-            // successful scan an empty map says nothing about survivors.
-            // Wait here so a slow scan holds at most one connection.
-            drop(
-                self.ready
-                    .wait_while(lock(&self.state), |state| !state.listed)
-                    .unwrap_or_else(std::sync::PoisonError::into_inner),
-            );
+        while let Ok(stream) = self.accept_after_scan(taps) {
             let hub = Arc::clone(self);
             std::thread::spawn(move || hub.attach(stream));
         }
+    }
+
+    /// Welcome replaces the host's saved list. Until the first successful
+    /// scan an empty map says nothing about survivors. Wait here so a slow
+    /// scan holds at most one connection.
+    fn accept_after_scan(&self, taps: &LocalListener) -> std::io::Result<LocalStream> {
+        let stream = taps.accept()?;
+        drop(
+            self.ready
+                .wait_while(lock(&self.state), |state| !state.listed)
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        Ok(stream)
     }
 
     /// Reads the host's hello, then replaces the connected host with this
@@ -681,10 +686,13 @@ mod tests {
         let endpoint = root.path().join("tap.sock");
         let listener = LocalListener::bind(&endpoint).unwrap();
         let hub = Arc::new(TapHub::default());
-        {
+        let server = {
             let hub = Arc::clone(&hub);
-            std::thread::spawn(move || hub.accept(&listener));
-        }
+            std::thread::spawn(move || {
+                let stream = hub.accept_after_scan(&listener).unwrap();
+                hub.attach(stream);
+            })
+        };
         // Let the host connect while the node is still reading the folder.
         let (send, receive) = std::sync::mpsc::channel();
         let _ = hub.folder_of.set(Box::new(move |_| {
@@ -714,6 +722,8 @@ mod tests {
                 folder: "/work/notes".to_owned(),
             }
         );
+        drop(host);
+        server.join().unwrap();
     }
 
     /// D-55: the host is told the folder each pane was started in, once
