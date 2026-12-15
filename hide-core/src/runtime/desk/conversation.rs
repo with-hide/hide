@@ -112,3 +112,233 @@ impl Runtime {
         Ok(None)
     }
 }
+
+use crate::desk::{
+    Initial,
+    thread_store::{ThreadBody, ThreadLine},
+};
+use crate::model::{
+    DeskStartingMessage, DeskThreadAskedIn, DeskThreadCall, DeskThreadOpenedBy, DeskThreadOpener,
+    DeskThreadOrigin, DeskThreadRow, DeskThreadStart,
+};
+
+impl Runtime {
+    /// Capture the tail while the owner holds it. Even a draft started far
+    /// back reads the location map and the older parts off the runtime lock.
+    pub(crate) fn desk_initial(
+        &self,
+        call: &DeskThreadCall,
+    ) -> Option<impl FnOnce() -> Result<Initial, String> + use<>> {
+        let DeskThreadCall::Send(send) = call else {
+            return None;
+        };
+        if send.thread.is_some() || send.source.is_some() || self.desk_sent_before(send).is_some() {
+            return None;
+        }
+        let bot = self.desk.bots.live(send.bot.as_deref()).ok()?;
+        let room = self
+            .desk
+            .threads
+            .by_source(&bot.id, DeskThreadSource::Conversation);
+        let body = room.and_then(|n| self.desk.threads.body(n)).cloned();
+        let author = DeskThreadOpener::Bot {
+            id: bot.id.clone(),
+            name: bot.name.clone(),
+        };
+        let start = send.start;
+        let dir = self.desk.threads.dir();
+        Some(move || {
+            let item = match start {
+                Some(DeskThreadStart::Message { conversation, item }) => {
+                    if room != Some(conversation) {
+                        return Err("thread_not_found".into());
+                    }
+                    Some(item)
+                }
+                _ => None,
+            };
+            match body {
+                Some(body) => body.initial(dir.as_deref(), item, author),
+                None if room.is_none() => Ok(Initial::default()),
+                None => Err("desk_thread_unsaved".into()),
+            }
+        })
+    }
+
+    /// A direct post is visible in the room but never enters its prompt
+    /// queue. A draft instead points back to the exact item already there.
+    pub(super) fn desk_place_post(
+        &mut self,
+        line: &mut ThreadLine,
+        body: &mut ThreadBody,
+        initial: Initial,
+    ) -> Result<(), &'static str> {
+        let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
+        let room = number(line.bot.as_deref());
+        let automation = line.opener.automation().is_some();
+        let (item, asked_in) = if let Some(message) = &initial.start {
+            (message.item, DeskThreadAskedIn::Thread)
+        } else {
+            if self.desk.threads.line(room).is_none() {
+                let name = self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?;
+                let own = self.desk_post_selection(&bot, None);
+                let mut centre = ThreadLine::centre(line.bot.clone(), &name, own, body.head.at_ms);
+                centre.profile_name = centre
+                    .agent
+                    .zip(centre.profile.as_deref())
+                    .map(|(agent, id)| self.desk_profile_name(agent, id));
+                let empty = ThreadBody::centre(&centre);
+                self.desk.threads.insert(centre, empty);
+            }
+            if self.desk.threads.retry_full_history(room) {
+                return Err("desk_thread_unsaved");
+            }
+            let centre = self
+                .desk
+                .threads
+                .body_mut(room)
+                .ok_or("desk_thread_unsaved")?;
+            let item = centre.place(&body.head, &line.opener);
+            self.desk.threads.save_body(room);
+            (
+                item,
+                if automation {
+                    DeskThreadAskedIn::Thread
+                } else {
+                    DeskThreadAskedIn::Conversation
+                },
+            )
+        };
+        line.origin = Some(DeskThreadOrigin {
+            conversation: room,
+            item,
+            asked_in,
+            opened_by: if automation {
+                DeskThreadOpenedBy::Automation
+            } else {
+                DeskThreadOpenedBy::Operator
+            },
+        });
+        body.conversation.initial = Some(Box::new(initial));
+        Ok(())
+    }
+
+    pub(super) fn desk_page_threads(
+        &self,
+        line: &ThreadLine,
+        items: &[DeskItem],
+        budget: usize,
+    ) -> (Vec<DeskThreadRow>, bool) {
+        if !line.is_conversation() {
+            return (Vec::new(), false);
+        }
+        let ids: std::collections::HashSet<_> = items.iter().map(DeskItem::id).collect();
+        let mut left = budget.saturating_sub(items.iter().map(DeskItem::text_bytes).sum());
+        let mut rows = Vec::new();
+        let facts = self.desk_all_thread_facts();
+        for child in self.desk.threads.lines().filter(|child| {
+            child
+                .origin
+                .is_some_and(|o| o.conversation == line.number && ids.contains(&o.item))
+        }) {
+            let row = self.desk_thread_row_of(
+                child,
+                facts
+                    .get(&child.number)
+                    .unwrap_or(&super::threads::Facts::default()),
+            );
+            let len = serde_json::to_vec(&row).map_or(usize::MAX, |v| v.len());
+            if len > left || rows.len() == crate::model::DESK_THREAD_PAGE_ITEMS {
+                return (rows, true);
+            }
+            rows.push(row);
+            left -= len;
+        }
+        (rows, false)
+    }
+}
+
+pub(super) fn starting_message(
+    line: &ThreadLine,
+    body: &ThreadBody,
+) -> (Option<DeskStartingMessage>, bool) {
+    let Some(origin) = line.origin else {
+        return (None, false);
+    };
+    if let Some(start) = body
+        .conversation
+        .initial
+        .as_ref()
+        .and_then(|initial| initial.start.as_ref())
+    {
+        return (Some(start.clone()), false);
+    }
+    if body.head.item == 0 && body.head.text.is_empty() {
+        return (None, false);
+    }
+    (
+        Some(DeskStartingMessage {
+            item: origin.item,
+            author: line.opener.clone(),
+            agent: None,
+            at_unix_ms: body.head.at_ms,
+            text: body.head.text.clone(),
+            mentions: body.head.mentions.clone(),
+            attachments: body.head.attachments.clone(),
+        }),
+        true,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::sent;
+    use super::super::thread_call::tests::{call, started};
+    use serde_json::json;
+
+    #[test]
+    fn the_shortcut_posts_once_and_an_older_draft_takes_only_its_prefix() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        runtime.desk.stored.settings.threads_cap = Some(4);
+        let post = json!({"send":{"text":"start here","start":"new","intent":"fast"}});
+        let first = call(&mut runtime, post.clone()).unwrap();
+        assert_eq!(first, call(&mut runtime, post).unwrap());
+        let work = sent(&rx);
+        assert_eq!(work.thread, first["thread"]);
+        let page = call(&mut runtime, json!({"read":first})).unwrap();
+        let origin = &page["row"]["origin"];
+        assert_eq!(origin["asked_in"], "conversation");
+        assert_eq!(page["head"]["is_start"], true);
+        let room = origin["conversation"].as_u64().unwrap();
+        assert!(runtime.desk.seats.of(room).is_none());
+        let item = origin["item"].as_u64().unwrap();
+        call(
+            &mut runtime,
+            json!({"send":{"text":"later","start":"new","intent":"second"}}),
+        )
+        .unwrap();
+        let _later = sent(&rx);
+        let draft = json!({"send":{"text":"details","start":{"conversation":room,"item":item},"intent":"draft"}});
+        let second = call(&mut runtime, draft.clone()).unwrap();
+        assert_eq!(second, call(&mut runtime, draft).unwrap());
+        let carry = sent(&rx).carried.unwrap();
+        assert!(carry.contains("start here") && carry.contains("hide thread read"));
+        assert!(!carry.contains("later"));
+        let page = call(&mut runtime, json!({"read":second})).unwrap();
+        assert_eq!(page["start"]["text"], "start here");
+        assert_eq!(page["row"]["origin"]["asked_in"], "thread");
+        assert_eq!(page["head"]["text"], "details");
+        assert!(page["head"]["is_start"].is_null());
+        let centre = call(&mut runtime, json!({"read":{"thread":room,"through":item}})).unwrap();
+        assert_eq!(centre["items"].as_array().unwrap().len(), 2);
+        assert_eq!(centre["threads"].as_array().unwrap().len(), 3);
+        assert_eq!(
+            call(
+                &mut runtime,
+                json!({"send":{"text":"nested","start":{"conversation":work.thread,"item":1},"intent":"nested"}})
+            ),
+            Err("thread_not_found".into())
+        );
+    }
+}

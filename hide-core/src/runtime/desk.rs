@@ -76,6 +76,7 @@ use worker::{Order, Report};
 /// A post's facts besides its words, as `desk_thread_from_post` makes its
 /// thread from them.
 struct Post<'a> {
+    initial: Option<Box<crate::desk::Initial>>,
     bot: &'a str,
     text: &'a str,
     mentions: Vec<DeskMention>,
@@ -706,6 +707,7 @@ pub(super) struct Answering {
 /// Who a window's or a connection's post is from and where it was asked
 /// (`Runtime::desk_thread_post`).
 pub(super) struct PostFrom<'a> {
+    pub initial: Option<Box<crate::desk::Initial>>,
     pub opener: crate::model::DeskThreadOpener,
     /// Where the operator posted it from; none for a connection's.
     pub surface: Option<crate::product_analytics::ActiveSurface>,
@@ -1418,6 +1420,7 @@ impl Runtime {
         from: PostFrom<'_>,
     ) -> Result<u64, &'static str> {
         let PostFrom {
+            initial,
             opener,
             surface,
             source,
@@ -1432,6 +1435,7 @@ impl Runtime {
             self.desk_box_selection(&bot)
         };
         let thread = self.desk_thread_from_post(Post {
+            initial,
             bot: &bot,
             text,
             mentions,
@@ -1487,6 +1491,7 @@ impl Runtime {
         }
         let thread = self.desk_thread_from_post(Post {
             bot: &bot,
+            initial: Some(Box::default()),
             text: &post.task,
             mentions: post.project.into_iter().collect(),
             files: Vec::new(),
@@ -1568,6 +1573,7 @@ impl Runtime {
     /// seat, the one place a thread is made from a post.
     fn desk_thread_from_post(&mut self, post: Post<'_>) -> Result<u64, &'static str> {
         let Post {
+            initial,
             bot,
             text,
             mentions,
@@ -1701,6 +1707,9 @@ impl Runtime {
             hotkey: None,
             turn: None,
         });
+        if let Some(initial) = initial {
+            self.desk_place_post(&mut line, &mut body, *initial)?;
+        }
         let thread = self.desk.threads.create(line, body);
         self.desk_fetch_adapter(thread, agent);
         self.desk_threads_sweep();

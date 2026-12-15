@@ -512,6 +512,7 @@ impl PhoneThreadRow {
             automation: match &row.opener {
                 crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
                 crate::model::DeskThreadOpener::Operator { .. }
+                | crate::model::DeskThreadOpener::Bot { .. }
                 | crate::model::DeskThreadOpener::Connection { .. } => None,
             },
             from: row.opener.program().map(str::to_owned),

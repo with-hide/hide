@@ -1282,6 +1282,8 @@ pub enum DeskItem {
     /// and holds no place.
     Handed {
         id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<u64>,
         agent_id: String,
         /// The recipient's pane, where its row and status mark are.
         #[serde(default)]
@@ -1315,6 +1317,8 @@ pub enum DeskItem {
     /// older Hide drops the item and keeps the rest of the conversation.
     Letter {
         id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<u64>,
         /// The sender's registration and pane, where its row and mark are.
         agent_id: String,
         #[serde(default)]
@@ -2288,7 +2292,14 @@ pub enum DeskThreadOpener {
     },
     /// The connection `id` (`hide_core::access`), with its name as it was
     /// when it wrote, which a later disconnect leaves as it was (B11).
-    Connection { id: String, name: String },
+    Connection {
+        id: String,
+        name: String,
+    },
+    Bot {
+        id: String,
+        name: String,
+    },
 }
 
 impl Default for DeskThreadOpener {
@@ -2322,6 +2333,7 @@ impl DeskThreadOpener {
             Self::Operator { .. } => "operator",
             Self::Automation { .. } => "automation",
             Self::Connection { .. } => "connection",
+            Self::Bot { .. } => "bot",
         }
     }
 
@@ -2335,6 +2347,7 @@ impl DeskThreadOpener {
         match (self, other) {
             (Self::Operator { from: one }, Self::Operator { from: two }) => one == two,
             (Self::Automation { id: one, .. }, Self::Automation { id: two, .. })
+            | (Self::Bot { id: one, .. }, Self::Bot { id: two, .. })
             | (Self::Connection { id: one, .. }, Self::Connection { id: two, .. }) => one == two,
             _ => false,
         }
@@ -2344,7 +2357,7 @@ impl DeskThreadOpener {
     pub fn connection(&self) -> Option<&str> {
         match self {
             Self::Connection { id, .. } => Some(id),
-            Self::Operator { .. } | Self::Automation { .. } => None,
+            Self::Operator { .. } | Self::Automation { .. } | Self::Bot { .. } => None,
         }
     }
 
@@ -2352,7 +2365,7 @@ impl DeskThreadOpener {
     pub fn automation(&self) -> Option<&str> {
         match self {
             Self::Automation { id, .. } => Some(id),
-            Self::Operator { .. } | Self::Connection { .. } => None,
+            Self::Operator { .. } | Self::Connection { .. } | Self::Bot { .. } => None,
         }
     }
 }
@@ -3120,6 +3133,9 @@ pub struct DeskThreadSend {
     /// external-connections D-29).
     #[serde(skip)]
     pub author: DeskThreadOpener,
+    /// Captured off the owner lock, never accepted from the caller.
+    #[serde(skip)]
+    pub(crate) initial: Option<Box<crate::desk::Initial>>,
 }
 
 /// The window a hotkey message was asked over, as the desktop host's
@@ -3291,9 +3307,25 @@ pub struct DeskThreadSent {
 /// The first post, whole.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DeskThreadHeadSnapshot {
+    pub author: DeskThreadOpener,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_start: bool,
     /// Its item id, which `다시 시도` names as `again` when the first
     /// post's turn failed, since `items` leaves the head out.
     pub item: u64,
+    pub text: String,
+    pub mentions: Vec<DeskMention>,
+    pub attachments: Vec<DeskAttachment>,
+    pub at_unix_ms: u64,
+}
+
+/// An immutable copy of the message a draft was opened on. It stays
+/// readable if that message has since moved to an older part.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskStartingMessage {
+    pub item: u64,
+    pub author: DeskThreadOpener,
+    pub agent: Option<AdapterId>,
     pub text: String,
     pub mentions: Vec<DeskMention>,
     pub attachments: Vec<DeskAttachment>,
@@ -3328,6 +3360,12 @@ pub struct DeskThreadPage {
     pub choice: crate::model::ThreadChoice,
     /// The first post, which is never among `items` or `queued`.
     pub head: DeskThreadHeadSnapshot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<DeskStartingMessage>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<DeskThreadRow>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub threads_more: bool,
     /// Oldest first: at most [`DESK_THREAD_PAGE_ITEMS`] or the call's
     /// bytes ([`DESK_THREAD_PAGE_BYTES`] for a window,
     /// [`DESK_THREAD_READ_BYTES`] for `hide thread read`).

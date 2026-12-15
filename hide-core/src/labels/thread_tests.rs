@@ -96,6 +96,7 @@ fn reply(id: u64, text: &str) -> DeskItem {
 
 fn letter(id: u64, name: &str, body: &str) -> DeskItem {
     DeskItem::Letter {
+        thread: None,
         id,
         agent_id: "agent-9".into(),
         pane_id: "w1:p9".into(),

@@ -1313,6 +1313,7 @@ impl Runtime {
                     .iter()
                     .find(|agent| agent.actor.same_identity(&letter.sender));
                 DeskItem::Letter {
+                    thread: None,
                     id: 0,
                     agent_id: sender.map(|agent| agent.id.clone()).unwrap_or_default(),
                     pane_id: letter.sender.pane_id.clone(),

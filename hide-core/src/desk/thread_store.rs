@@ -234,6 +234,8 @@ pub(crate) struct ThreadLine {
     pub source: Option<crate::model::DeskThreadSource>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub continued: Option<(String, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::model::DeskThreadOrigin>,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -632,6 +634,7 @@ impl ThreadLine {
             opener: ThreadOpener::default(),
             source: None,
             continued: None,
+            origin: None,
             head_item: None,
             at_ms,
             last_at_ms: at_ms,
@@ -1852,3 +1855,54 @@ fn sweep_orphans(dir: &Path, index: &ThreadIndex) {
 
 #[cfg(test)]
 mod tests;
+
+impl ThreadLine {
+    pub(crate) fn centre(
+        bot: Option<String>,
+        name: &str,
+        own: crate::model::DeskSelection,
+        at_ms: u64,
+    ) -> Self {
+        Self {
+            bot,
+            source: Some(crate::model::DeskThreadSource::Conversation),
+            model: own.model,
+            effort: own.effort,
+            profile: own.profile,
+            ..Self::new(at_ms, own.agent, name, &[])
+        }
+    }
+}
+
+impl ThreadBody {
+    pub(crate) fn centre(line: &ThreadLine) -> Self {
+        Self {
+            number: line.number,
+            bot: line.bot.clone(),
+            head: ThreadHead {
+                item: 0,
+                text: String::new(),
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                at_ms: line.at_ms,
+            },
+            conversation: Default::default(),
+            queued: Vec::new(),
+            settled_ask: 0,
+        }
+    }
+
+    pub(crate) fn place(&mut self, head: &ThreadHead, opener: &ThreadOpener) -> u64 {
+        let id = self.conversation.next_id();
+        self.conversation.push(DeskItem::User {
+            id,
+            text: head.text.clone(),
+            at_ms: head.at_ms,
+            mentions: head.mentions.clone(),
+            attachments: head.attachments.clone(),
+            author: opener.clone(),
+            intent: None,
+        });
+        id
+    }
+}

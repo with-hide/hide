@@ -1162,7 +1162,15 @@ impl Core {
             } else {
                 None
             };
-            let answered = runtime.desk_thread_call_prepared(call, surface, window);
+            let initial = if let Some(load) = runtime.desk_initial(&call) {
+                drop(runtime);
+                let initial = load();
+                runtime = lock_recover(&self.runtime);
+                Some(initial)
+            } else {
+                None
+            };
+            let answered = runtime.desk_thread_call_prepared(call, surface, window, initial);
             runtime.desk_thread_end_call(loaded);
             let ending = runtime.desk_take_sessions_end();
             let (value, changed, saving) = answered?;

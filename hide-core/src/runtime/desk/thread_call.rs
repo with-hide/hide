@@ -127,7 +127,8 @@ impl Runtime {
         } else {
             None
         };
-        self.desk_thread_call_prepared(call, surface, window)
+        let initial = self.desk_initial(&call).map(|load| load());
+        self.desk_thread_call_prepared(call, surface, window, initial)
     }
 
     /// Use the owner's body lifetime in both command and window tests.
@@ -177,7 +178,9 @@ impl Runtime {
             // A source message names no thread: its bot's conversation
             // from that place is read in as a reply's thread is (review S2).
             DeskThreadCall::Send(send) => send.thread.or_else(|| {
-                let source = send.source?;
+                let source = send
+                    .source
+                    .unwrap_or(crate::model::DeskThreadSource::Conversation);
                 let bot = self.desk.bots.live(send.bot.as_deref()).ok()?;
                 self.desk.threads.by_source(&bot.id, source)
             }),
@@ -207,6 +210,7 @@ impl Runtime {
         call: DeskThreadCall,
         surface: ActiveSurface,
         window: Prepared,
+        initial: Option<Result<crate::desk::Initial, String>>,
     ) -> Result<(Value, bool, Vec<crate::latest_file::Written>), String> {
         if self.desk.worker.is_none() {
             return Err("desk_unavailable".into());
@@ -215,7 +219,8 @@ impl Runtime {
             value.map_err(|error| format!("desk_thread_encode: {error}"))
         };
         match call {
-            DeskThreadCall::Send(send) => {
+            DeskThreadCall::Send(mut send) => {
+                send.initial = initial.transpose()?.map(Box::new);
                 let check = send.check;
                 // Only a window's box sends one, after hided's check; an
                 // outside connection's post is no sign of the operator.
@@ -339,6 +344,14 @@ impl Runtime {
         // A source message joins its bot's one conversation from there,
         // which the first one makes (mission-156, E2); it names no thread.
         let source = send.source;
+        if send.start.is_some() && (source.is_some() || send.thread.is_some() || surface.is_none())
+            || matches!(
+                send.start,
+                Some(crate::model::DeskThreadStart::Message { .. })
+            ) && send.intent.as_deref().is_none_or(str::is_empty)
+        {
+            return Err("invalid_request");
+        }
         let hotkey = source == Some(crate::model::DeskThreadSource::Hotkey);
         if source == Some(crate::model::DeskThreadSource::Conversation)
             && (send.picked.is_some() || send.context.is_some())
@@ -455,6 +468,7 @@ impl Runtime {
                     files,
                     send.intent,
                     super::PostFrom {
+                        initial: send.initial,
                         opener: send.author,
                         surface,
                         source,
@@ -503,7 +517,15 @@ impl Runtime {
         };
         // A source message is not the room box's: the seat the box opened
         // ahead stays the box's next post's (review S3).
-        if source.is_none() {
+        if source.is_none()
+            && (send.thread.is_some()
+                || self.desk.threads.body(thread).is_none_or(|body| {
+                    body.conversation
+                        .initial
+                        .as_ref()
+                        .is_none_or(|initial| initial.carried.is_none())
+                }))
+        {
             self.desk_preload_sent(from, thread);
         }
         self.desk_kept_files(&send.kept, false)?;
@@ -980,7 +1002,12 @@ impl Runtime {
             .collect();
         let cleared = self.desk.cleared.get(&thread);
         let asked = self.desk_thread_page_question(line, &facts);
+        let (start, is_start) = super::conversation::starting_message(line, body);
+        let (threads, threads_more) = self.desk_page_threads(line, &page_items, budget);
         Ok(DeskThreadPage {
+            start,
+            threads,
+            threads_more,
             row: self.desk_thread_row_of(line, &facts),
             agent: line.agent,
             model: line.model.clone(),
@@ -994,6 +1021,8 @@ impl Runtime {
                 self.desk.threads.choice(thread),
             ),
             head: DeskThreadHeadSnapshot {
+                author: line.opener.clone(),
+                is_start,
                 item: body.head.item,
                 text: body.head.text.clone(),
                 mentions: body.head.mentions.clone(),

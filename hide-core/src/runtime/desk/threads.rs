@@ -356,7 +356,14 @@ impl Threads {
 
     /// A new thread from its line and body, numbered here: the number only
     /// grows (D-17).
-    pub(super) fn create(&mut self, mut line: ThreadLine, mut body: ThreadBody) -> u64 {
+    pub(super) fn create(&mut self, line: ThreadLine, body: ThreadBody) -> u64 {
+        let number = self.insert(line, body);
+        self.changed(number);
+        number
+    }
+
+    /// Keep a new room and the thread opened in it in the same index write.
+    pub(super) fn insert(&mut self, mut line: ThreadLine, mut body: ThreadBody) -> u64 {
         let number = if line.is_conversation() {
             super::conversation::number(line.bot.as_deref())
         } else {
@@ -373,7 +380,6 @@ impl Threads {
             "kind": "desk.thread_created",
             "thread": number,
         }));
-        self.changed(number);
         number
     }
 
@@ -458,7 +464,15 @@ impl Threads {
     /// reach the disk; none when no store keeps the threads (a test's) or the
     /// index cannot be written over.
     pub(super) fn changed_written(&mut self, number: u64) -> Option<crate::latest_file::Written> {
-        let line = self.lines.get_mut(&number)?;
+        self.lines.get(&number)?;
+        self.save_body(number);
+        self.save_index_written()
+    }
+
+    pub(super) fn save_body(&mut self, number: u64) {
+        let Some(line) = self.lines.get_mut(&number) else {
+            return;
+        };
         if let Some(body) = self.bodies.get_mut(&number) {
             body.conversation.trim();
             line.summarize(body);
@@ -468,7 +482,6 @@ impl Threads {
         }
         self.next_rev += 1;
         self.revs.insert(number, self.next_rev);
-        self.save_index_written()
     }
 
     /// Only a line moved (`seen`, the seat line): the index is saved.
@@ -1870,7 +1883,7 @@ impl Runtime {
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
             opener: line.opener.clone(),
             source: line.source,
-            origin: None,
+            origin: line.origin,
             at_unix_ms: line.at_ms,
             last_at_unix_ms: line.last_at_ms,
             moved_at_unix_ms: line.last_at_ms,
@@ -3282,6 +3295,7 @@ mod tests {
             opener: Default::default(),
             source: None,
             continued: None,
+            origin: None,
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,

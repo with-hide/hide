@@ -1477,6 +1477,7 @@ fn a_letter_an_end_and_a_reply_keep_their_places_past_two_mib_and_a_restart() {
     let mut body = read_body(dir, 1).unwrap().unwrap();
     let mut expected = vec![
         DeskItem::Letter {
+            thread: None,
             id: 1,
             agent_id: "agent-1".into(),
             pane_id: "pane".into(),
