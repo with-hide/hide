@@ -2,29 +2,32 @@
 //
 // A draft is a box that holds words, one whose words were not read, a box
 // Hide wrote into in a turn still under way, or a part a read left out. A
-// press reaches a draft unless the read shows the two apart: the box sits in
-// a part that is sent alone (a form, a search, a dialog, a sheet, a popover,
-// a menu) or in a row of a list, and the press is outside it; the press is in
-// a page the box is not in; or the two share nothing but the window, or a
-// page, as a whole, in no such part together, and the press is on a control that says what it is. A
-// press on a row, or a part of one, that holds the box selects the row. A
+// press reaches every draft in the part that is sent alone with it (a form, a
+// search, a dialog, a sheet, a popover, a menu), whatever else the box is in.
+// Where no such part holds both, it reaches a draft unless the read shows the
+// two apart:
+//
+// - the box sits in such a part, and so the press is outside it;
+// - the press is in a page the box is not in;
+// - the box is the one-line box of a row of an
+//   app's own list, as its name is, and the press is outside that row; or the two share nothing but the window, or a page, as a
+//   whole, and the press is on a control that says what it is.
+//
+// A press on a row, or a part of one, that holds the box selects the row. A
 // press inside the box, on anything else that holds it, or on a control with
-// no name is never apart. A key goes to what has the focus, and one with a modifier is
-// an app's shortcut, which may reach anything in the window.
+// no name is never apart. A key goes to what has the focus, and one with a
+// modifier is an app's shortcut, which may reach anything in the window.
 
 import type { AdNode, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
-import { hasWords, isEditable, normalizeFieldValue, readBox, saysNothing } from "./box";
-import { REGION_ROLES } from "./change";
-import { ENTRY_ROLES, isCut, PAGE_ROLES, pathTo } from "./find";
+import { hasWords, isEditable, isRowsOwn, normalizeFieldValue, readBox, saysNothing } from "./box";
+import { ENTRY_ROLES, isCut, PAGE_ROLES, pathTo, SENT_ALONE } from "./find";
 
 /** What a press reaches, worst first: a box Hide wrote into this turn, words, something not read, or nothing. */
 export type Reach = "written" | "text" | "unknown" | "clear";
 const RANK: Record<Reach, number> = { clear: 0, unknown: 1, text: 2, written: 3 };
 const worse = (a: Reach, b: Reach): Reach => (RANK[a] >= RANK[b] ? a : b);
 
-/** Parts a box is sent from alone: a form, a search, and what is drawn over the window. */
-const SENT_ALONE: ReadonlySet<string> = new Set([...REGION_ROLES, "search"]);
 /** Boxes a read says nothing of are asked themselves, at most this many for one press; past it they stay unread. */
 export const MAX_ASKED = 4;
 
@@ -33,14 +36,8 @@ export type AskBox = (box: AdNode) => Promise<string | null>;
 
 const shown = (node: AdNode): AdNode[] => (node.children ?? []).filter((child) => !hiddenByState(child.states));
 
-/**
- * Whether `line`, from the window down, is the window or a page as a whole:
- * each part after the last page the one part shown in what holds it, and
- * none of them a part that is sent alone (a form that fills its page is
- * still one form).
- */
+/** Whether `line`, from the window down, is the window or a page as a whole: each part after the last page the one part shown in what holds it. */
 function whole(line: readonly AdNode[]): boolean {
-  if (line.some((node) => SENT_ALONE.has(node.role))) return false;
   let from = 0;
   line.forEach((node, index) => void (PAGE_ROLES.has(node.role) && (from = index)));
   return line.slice(from + 1).every((node, index) => shown(line[from + index]!).length === 1 && shown(line[from + index]!)[0] === node);
@@ -50,12 +47,17 @@ function whole(line: readonly AdNode[]): boolean {
 export function apart(box: readonly AdNode[], target: readonly AdNode[]): boolean {
   let shared = 0;
   while (shared < box.length && shared < target.length && box[shared] === target[shared]) shared += 1;
-  // A press on an entry of a list, or on a part of one, that holds the box selects that entry: the box is its name.
-  if (shared === target.length && shared < box.length) return target.some((node) => ENTRY_ROLES.has(node.role));
-  // One holds the other, or they are not of one window.
-  if (shared === 0 || shared === box.length || shared === target.length) return false;
-  if (box.slice(shared).some((node) => SENT_ALONE.has(node.role) || ENTRY_ROLES.has(node.role))) return true;
+  // They are not of one window, or the press is in the box.
+  if (shared === 0 || shared === box.length) return false;
+  // Both in one part that is sent alone come first: its button sends every box of it, whatever else the box is in.
+  if (box.slice(0, shared).some((node) => SENT_ALONE.has(node.role))) return false;
+  // An app's own list keeps a row's name to its row, and a part the read left out of a row is that row's. In a page a row's box may be a reply a button outside the list sends.
+  const rowsName = !isEditable(box.at(-1)!) || (isRowsOwn(box) && !box.some((node) => PAGE_ROLES.has(node.role)));
+  // A press on what holds the box: on its row, or on a part of one, it selects the row the box names.
+  if (shared === target.length) return rowsName && target.some((node) => ENTRY_ROLES.has(node.role));
+  if (box.slice(shared).some((node) => SENT_ALONE.has(node.role))) return true;
   if (target.slice(shared).some((node) => PAGE_ROLES.has(node.role))) return true;
+  if (rowsName && box.slice(shared).some((node) => ENTRY_ROLES.has(node.role))) return true;
   const pressed = target[target.length - 1]!;
   return whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => hasWords(words ?? ""));
 }

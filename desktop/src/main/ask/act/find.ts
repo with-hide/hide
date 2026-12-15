@@ -80,6 +80,12 @@ export function samePlace(a: AdRect | undefined, b: AdRect | undefined): boolean
   return w * h >= 0.5 * Math.min(a.width * a.height, b.width * b.height);
 }
 
+/** Parts drawn as one thing of their own: a form, and what is drawn over the window. */
+export const REGION_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog", "sheet", "alert", "form", "popover", "menu"]);
+
+/** Parts a box is sent from alone: each of those, and a search. */
+export const SENT_ALONE: ReadonlySet<string> = new Set([...REGION_ROLES, "search"]);
+
 /** One entry of a list, a table or an outline: a box in it is its own, as a row's name is. */
 export const ENTRY_ROLES: ReadonlySet<string> = new Set(["listitem", "treeitem", "option", "row"]);
 

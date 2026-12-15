@@ -5,7 +5,7 @@ import type { AdNode, AdRect } from "../agentDesktop";
 import { addressOf } from "../bundle";
 import { isTextRole, nodeRole, ownText } from "../roles";
 import { isSendControl } from "./contract";
-import { ENTRY_ROLES, insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole } from "./find";
+import { ENTRY_ROLES, inPage, insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole, SENT_ALONE } from "./find";
 import { PRESSED_ROLES } from "./press";
 import { LIST_ROLES } from "./scroll";
 
@@ -205,6 +205,16 @@ export function normalizeFieldValue(text: string): string {
   return cleaned;
 }
 
+/** Whether `now` is `before` with `typed` put in at one place and nothing else changed. */
+export function insertedInto(before: string, typed: string, now: string): boolean {
+  if (now.length !== before.length + typed.length) return false;
+  let same = 0;
+  while (same < before.length && before[same] === now[same]) same += 1;
+  // It went in at most where the two part ways, and what follows it is the rest of `before`.
+  for (let at = same; at >= 0 && before.slice(at) === now.slice(at + typed.length); at -= 1) if (now.startsWith(typed, at)) return true;
+  return false;
+}
+
 /** Whether `observed` satisfies a fill of `expected`. */
 export function fieldValueMatches(observed: string, expected: string): boolean {
   const a = normalizeFieldValue(observed);
@@ -252,19 +262,34 @@ function boxRoots(tree: AdNode): AdNode[] {
 }
 
 /**
+ * Whether the box at the end of `line`, from the window down, is a list
+ * row's own one-line box, as the row's name is: not one of several lines, or
+ * one in a form of its own in the row, where something new is written.
+ */
+export function isRowsOwn(line: readonly AdNode[]): boolean {
+  const part = line.slice(0, -1).reverse().find((one) => ENTRY_ROLES.has(one.role) || SENT_ALONE.has(one.role) || PAGE_ROLES.has(one.role));
+  return part !== undefined && ENTRY_ROLES.has(part.role) && line.at(-1)!.role !== "textarea";
+}
+
+/** Whether `node` is a list row's own box (`isRowsOwn`) and holds words, as the row's name does; an empty one is where something new is written. */
+const rowsWords = (tree: AdNode, node: AdNode): boolean => isRowsOwn(pathTo(tree, node) ?? [node]) && hasWords(readFieldText(node));
+
+/**
  * The box a message is written in, looked for in the whole read tree (a
  * read's element list stops at its cap), inside the window's frame and, in
  * a window that shows a page, inside the page (`boxRoots`): the focused box
- * Hide may write into (`isWritable`), else the one such box shown that is
- * no row's own (a calendar's name in its list is no place for a message,
- * unless it is being edited); with several shown and none focused, which is
- * meant is not told, and every one is named back.
+ * Hide may write into (`isWritable`), else the one such box shown. A list
+ * row's own words (`rowsWords`, a calendar's name in its list) are no place
+ * for a message unless they are being edited: an app's own list leaves them
+ * out, and in a page, where a row's box may be a reply under way, one is
+ * never taken alone but counts beside another. With several shown and none
+ * focused, which is meant is not told, and every one is named back.
  */
 export function findComposer(tree: AdNode, windowBounds: AdRect): { box: AdNode } | { boxes: AdNode[] } {
   const boxes = boxRoots(tree).flatMap((root) => nodesWhere(root, (node) => Boolean(node.ref_id) && isWritable(node) && insideFrame(node, windowBounds)));
   const focused = boxes.find(isFocused);
-  const rowsOwn = (node: AdNode) => (pathTo(tree, node) ?? []).some((part) => ENTRY_ROLES.has(part.role));
-  const shown = boxes.filter((node) => isNodeVisible(node, windowBounds) && !rowsOwn(node));
+  const shown = boxes.filter((node) => isNodeVisible(node, windowBounds) && (inPage(tree, node) || !rowsWords(tree, node)));
   if (focused) return { box: focused };
-  return shown.length === 1 ? { box: shown[0]! } : { boxes: shown };
+  if (shown.length !== 1) return { boxes: shown };
+  return rowsWords(tree, shown[0]!) ? { boxes: [] } : { box: shown[0]! };
 }
