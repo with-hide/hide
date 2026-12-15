@@ -141,6 +141,7 @@ export type SnapshotSections =
   | AccessResult
   | AccessSnapshot
   | DeskThreadOpener
+  | DeskThreadHeadFlags
   | DeskThreadPlace
   | DeskThreadStart
   | DeskThreadOrigin
@@ -203,6 +204,11 @@ export type DeskThreadOpener =
     }
   | {
       kind: "connection";
+      id: string;
+      name: string;
+    }
+  | {
+      kind: "bot";
       id: string;
       name: string;
     };
@@ -1277,6 +1283,13 @@ export interface AccessConnection {
    * Open missions those agents conduct.
    */
   mission_count: number;
+}
+/**
+ * is_start is true only when the opening post is the starting message. A bot author is identified independently of the agent that spoke.
+ */
+export interface DeskThreadHeadFlags {
+  is_start?: true;
+  author?: DeskThreadOpener;
 }
 export interface DeskThreadOrigin {
   conversation: number;

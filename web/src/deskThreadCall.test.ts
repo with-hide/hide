@@ -3,8 +3,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { callDeskThreads, configureDeskThreadCalls, keptOnRefusal, receiveDeskThreadResult } from "./deskThreadCall";
-import type { BotThreadCall, PhoneBot, PhoneThreadRow } from "./mobile/protocol";
-import type { DeskThreadBlocked, DeskThreadState, DeskThreadPlace } from "./snapshot";
+import type { BotThreadCall, PhoneBot, PhoneThreadPage, PhoneThreadRow } from "./mobile/protocol";
+import type { DeskThreadBlocked, DeskThreadState, DeskThreadPlace, DeskThreadPage } from "./snapshot";
 
 const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8")) as {
   desk_thread_state: string[];
@@ -44,6 +44,20 @@ describe("Hide Bot's threads on the wire", () => {
     } finally {
       configureDeskThreadCalls(before);
     }
+  });
+
+  it("keeps the starting message distinct from the post and addresses older page rows", () => {
+    const defs = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/hided-ws.schema.json"), "utf8")).$defs;
+    const author = { kind: "bot", id: "b1", name: "Guide" } as const;
+    const message = { item: 42, author, agent: null, at_unix_ms: 5, text: "earlier", mentions: [] };
+    const start = { ...message, attachments: [] } satisfies DeskThreadPage["start"];
+    const phone = { ...message, files: [] } satisfies PhoneThreadPage["start"];
+    const head = { ...phone, is_start: true } satisfies PhoneThreadPage["head"];
+    expect(defs.deskThreadPageLinks.properties.start.required.sort()).toEqual(Object.keys(start).sort());
+    expect(defs.deskThreadHeadFlags.properties.is_start.const).toBe(head.is_start);
+    expect(defs.deskThreadOpener.oneOf.map((shape: { properties: { kind: { const: string } } }) => shape.properties.kind.const)).toContain(author.kind);
+    const links = { threads: [], threads_more: true } satisfies Pick<DeskThreadPage & PhoneThreadPage, "threads" | "threads_more">;
+    expect(Object.keys(defs.deskThreadPageLinks.properties).sort()).toEqual(Object.keys({ start, ...links }).sort());
   });
 
   it("sends one desk_thread_call per call and resolves it with its own result", async () => {
