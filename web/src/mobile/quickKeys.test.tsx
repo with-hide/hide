@@ -172,7 +172,9 @@ it("forgets the keys that wait when one is refused, the detail closes, another p
   expect(container.querySelector("[data-phone-input-error]")).not.toBeNull();
   expect(pressed()).toEqual(["w1:p1 down"]);
 
-  await tap("up", "enter");
+  // As many as may wait, so one left behind would keep the next pane's keys drawn off.
+  const full = Array.from({ length: 8 }, () => "enter");
+  await tap("up", ...full);
   await open("w1:p2");
   await answer();
   expect(pressed().slice(1)).toEqual(["w1:p1 up"]);
@@ -184,7 +186,7 @@ it("forgets the keys that wait when one is refused, the detail closes, another p
   await answer();
   expect(pressed().slice(2)).toEqual(["w1:p2 left"]);
 
-  await tap("right", "enter");
+  await tap("right", ...full);
   await reconnect(true);
   expect(pressed().slice(3)).toEqual(["w1:p2 right"]);
   await tap("tab");
