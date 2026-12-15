@@ -130,16 +130,32 @@ impl Runtime {
         self.desk_thread_call_prepared(call, surface, window)
     }
 
+    /// Use the owner's body lifetime in both command and window tests.
+    /// A completed save can leave a resting thread on disk alone.
+    #[cfg(test)]
+    fn load_for_call(&mut self, thread: Option<u64>) -> Option<u64> {
+        let read =
+            self.desk_thread_begin_call(thread)
+                .map(|(thread, dir)| crate::runtime::DeskBodyRead {
+                    thread,
+                    body: crate::desk::thread_store::read_body(&dir, thread),
+                });
+        self.desk_thread_read_in(read)
+    }
+
     #[cfg(test)]
     pub(crate) fn desk_thread_command(
-        &self,
+        &mut self,
         caller: &str,
         command: &DeskThreadCommand,
     ) -> Result<Value, String> {
+        let loaded = self.load_for_call(Self::desk_thread_command_target(command));
         let window = self
             .desk_command_history(caller, command)
             .map(|load| load());
-        self.desk_thread_command_prepared(caller, command, window)
+        let answer = self.desk_thread_command_prepared(caller, command, window);
+        self.desk_thread_end_call(loaded);
+        answer
     }
 
     #[cfg(test)]
@@ -1378,16 +1394,10 @@ pub(super) mod tests {
         call: Value,
     ) -> Result<Value, String> {
         let call: crate::model::DeskThreadCall = serde_json::from_value(call).expect("a call");
-        let read = runtime
-            .desk_thread_to_load(runtime.desk_thread_call_target(&call))
-            .map(|(thread, dir)| crate::runtime::DeskBodyRead {
-                thread,
-                body: crate::desk::thread_store::read_body(&dir, thread),
-            });
-        let loaded = runtime.desk_thread_read_in(read);
+        let loaded = runtime.load_for_call(runtime.desk_thread_call_target(&call));
         let answered =
             runtime.desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop);
-        runtime.desk_thread_let_go(loaded);
+        runtime.desk_thread_end_call(loaded);
         // As hided does, off the lock: the answer once its files are on disk.
         let ending = runtime.desk_take_sessions_end();
         answered.and_then(|(value, _, saving)| {
@@ -2025,6 +2035,11 @@ pub(super) mod tests {
             "{sent_typed}"
         );
         assert!(!sent_typed.contains("/srv/owner"), "{sent_typed}");
+        // Force the earlier thread out of memory, as can happen when
+        // its save finishes before the seat moves to the second thread.
+        runtime.desk.threads.test_saved();
+        runtime.desk.threads.drop_body(1);
+        assert!(runtime.desk.threads.body(1).is_none());
         let page = runtime.desk_thread_command("", &read(1)).unwrap();
         let row = page["row"].to_string();
         assert!(
