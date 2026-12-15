@@ -9,7 +9,7 @@
 // since a region is what the screen showed there. Either is scaled to the
 // bundle's long edge.
 
-import { desktopCapturer, type Display, type NativeImage, type Rectangle } from "electron";
+import { desktopCapturer, nativeImage, type Display, type NativeImage, type Rectangle } from "electron";
 import { ASK_LIMITS, type AskImage } from "../../../../web/src/hostAsk";
 import type { AdRect } from "./agentDesktop";
 import type { Coords } from "./coords";
@@ -107,6 +107,14 @@ export type WindowIcons = Map<number, NativeImage>;
 
 /** An app icon's pixels: twice the size the small window draws it at. */
 const ICON_PIXELS = 32;
+
+/**
+ * A macOS app bundle's own icon, drawn off the app's thread. Electron's `getFileIcon` answers the system's blank app
+ * icon for every bundle there (seen 2026-12-16), so the system's thumbnail of the bundle, which is its icon, is taken.
+ */
+export function macAppIcon(bundle: string): Promise<NativeImage> {
+  return nativeImage.createThumbnailFromPath(bundle, { width: ICON_PIXELS * 2, height: ICON_PIXELS * 2 });
+}
 
 /** An app icon as the PNG `data:` URL the small window draws. */
 export function iconUrl(icon: NativeImage): string {
