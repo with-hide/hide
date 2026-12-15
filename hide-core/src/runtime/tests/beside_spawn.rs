@@ -136,6 +136,7 @@ struct Device {
     checkout: String,
     panes: Vec<(String, Option<String>)>,
     started: bool,
+    late_session: bool,
     split_refused: bool,
     /// Whether the engine refuses to label the split.
     rename_refused: bool,
@@ -190,7 +191,7 @@ fn device_engine(device: Arc<Mutex<Device>>) -> Fake {
                     "terminal_id": format!("terminal-{pane}"),
                     "agent_status": "idle", "cwd": checkout,
                     "label": label})).collect::<Vec<_>>(),
-                "agents": if device.started { vec![child_row()] } else { Vec::new() }
+                "agents": if device.started && !device.late_session { vec![child_row()] } else { Vec::new() }
             }))),
             "split_beside" if device.split_refused => {
                 refused("pane_not_found", "pane w2:p0 not found")
@@ -1031,6 +1032,17 @@ impl Spawner {
         machine: Option<&str>,
         repo: Option<&str>,
     ) -> Result<Value, String> {
+        self.folder_command(intent, beside, machine, repo, !beside)
+    }
+
+    fn folder_command(
+        &self,
+        intent: &str,
+        beside: bool,
+        machine: Option<&str>,
+        repo: Option<&str>,
+        parent: bool,
+    ) -> Result<Value, String> {
         let prepared = {
             let mut runtime = self.runtime.lock().unwrap();
             runtime.install_delivery_client(self.client.clone());
@@ -1053,7 +1065,7 @@ impl Spawner {
                         mission: None,
                         plan_node: None,
                         plan: None,
-                        parent: (!beside).then(|| "here".to_owned()),
+                        parent: parent.then(|| "here".to_owned()),
                         machine: machine.map(str::to_owned),
                         name: "worker".into(),
                         intent: intent.into(),
@@ -1451,6 +1463,73 @@ fn an_unheld_folder_opens_once_where_the_agent_starts() {
 }
 
 #[test]
+fn an_independent_start_on_an_older_host_distinguishes_unlisted_from_git() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, ..) = crate::runtime::delivery::tests::fixture(root.path());
+    let spawner = caller_here_with_device();
+    pair_device(&spawner, &host, true);
+    let start = |path| spawner.folder_command("older", false, Some(DEVICE), Some(path), false);
+    assert_eq!(start("/home/me/notes"), Err("update_needed".into()));
+    assert_eq!(start(LOCAL_CHECKOUT), Err(is_git(LOCAL_CHECKOUT)));
+    assert!(spawner.ledger().spawns.is_empty());
+}
+
+#[test]
+fn an_unlisted_folder_waits_for_a_late_child_and_replays_offline() {
+    use crate::coordination::identity_wait::{self, Step};
+    let spawner = local_spawner();
+    let node = crate::node::TEST_NODE;
+    let path = "/home/me/late";
+    owner(&spawner, node, path);
+    spawner.device.lock().unwrap().late_session = true;
+    let start = || spawner.spawn_in_folder("late", false, None, Some(path));
+    assert_eq!(
+        crate::coordination::split_refusal(&start().unwrap_err()).0,
+        "native_identity_unavailable"
+    );
+    assert!(
+        !spawner
+            .runtime
+            .lock()
+            .unwrap()
+            .snapshot
+            .ui_state
+            .workspace_registrations
+            .iter()
+            .any(|row| row.path == path)
+    );
+    let wait = spawner.ledger().identity_waits[0].id.clone();
+    let agent = fake::session(json!({"agents":[child_row()]}))
+        .agents
+        .remove(0);
+    let settled = identity_wait::settle(
+        &Arc::downgrade(&spawner.runtime),
+        node,
+        &wait,
+        Step::Bind(Box::new(agent)),
+    )
+    .unwrap();
+    assert_temporary(&spawner.runtime, node, path);
+    assert_eq!(start().unwrap()["id"], settled["bound"]);
+    assert_eq!(spawner.count("start_agent"), 1);
+}
+
+#[test]
+fn a_device_caller_cannot_probe_another_machines_folder() {
+    let spawner = spawner();
+    assert_eq!(
+        spawner.spawn_in_folder(
+            "probe",
+            false,
+            Some(crate::node::TEST_NODE),
+            Some("/somewhere/else")
+        ),
+        Err("machine_not_permitted".into())
+    );
+    assert!(spawner.ledger().spawns.is_empty());
+}
+
+#[test]
 fn a_refused_folder_or_failed_start_adds_no_project() {
     let spawner = local_spawner();
     let before = spawner
@@ -1463,6 +1542,11 @@ fn a_refused_folder_or_failed_start_adds_no_project() {
         .clone();
     let start = |path| spawner.spawn_in_folder("notes", false, None, Some(path));
     assert_eq!(start("/somewhere/else"), Err("spawn_folder_missing".into()));
+    let desk = hide_kit::layout::desk_dir(&spawner._root.path().join("state"));
+    assert_eq!(
+        start(&hide_platform::path::to_wire(&desk).unwrap()),
+        Err("spawn_desk_folder".into())
+    );
     assert_eq!(start("/home/me/repo/src"), Err(is_git("/home/me/repo/src")));
     assert!(spawner.ledger().spawns.is_empty());
     owner(&spawner, crate::node::TEST_NODE, "/home/me/notes");
@@ -1502,10 +1586,27 @@ impl crate::core_calls::CoreLink for HostCore {
         &self,
         _: &str,
         _: &crate::core_calls::Party,
-        _: &crate::core_calls::Asked,
+        asked: &crate::core_calls::Asked,
         _: Duration,
     ) -> Result<Value, String> {
-        unreachable!("a start with a parent asks only about its folder")
+        let crate::core_calls::Asked::Delivery(command) = asked else {
+            panic!("expected a forwarded start")
+        };
+        let crate::delivery::Command::Agents {
+            command: Command::Spawn {
+                repo: Some(path), ..
+            },
+        } = command.as_ref()
+        else {
+            panic!("expected a folder")
+        };
+        if path == LOCAL_CHECKOUT {
+            return Err(is_git(path));
+        }
+        Err(crate::coordination::refusal(
+            "spawn_repo_required",
+            &format!("no project of that machine holds {path}"),
+        ))
     }
     fn settings(&self, _: &str, _: Duration) -> Result<Value, String> {
         unreachable!("a start with a parent asks only about its folder")
@@ -1578,7 +1679,7 @@ fn pair_device(
 /// Hide, which the caller's core never hears. A child asked for in a
 /// plain-folder project of that machine is judged by its answer: it starts
 /// in the folder there, and a folder it still reads, a Git project, a folder
-/// no project of it holds and a build that cannot answer are refused with
+/// that is missing and a build that cannot answer are refused with
 /// nothing reserved.
 #[test]
 fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
@@ -1818,8 +1919,8 @@ fn an_automation_start_is_not_typed_once_its_folder_is_gone() {
 
 /// with-hide/hide#2479: in a Git project `--repo` and `--branch` stay
 /// required, and a folder its machine has not read yet, one it could not
-/// read (a `.git` link to a missing repository, or gone), or one no project
-/// row holds, is refused before anything is reserved or made; a row that is
+/// read (a `.git` link to a missing repository, or gone), or a missing
+/// folder is refused before anything is reserved or made. A row that is
 /// not Git is a plain folder only on the node's own answer.
 #[test]
 fn a_git_project_keeps_repo_and_branch_required() {

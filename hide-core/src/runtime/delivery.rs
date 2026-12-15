@@ -1896,9 +1896,6 @@ impl Runtime {
             return repo.ok_or_else(|| "spawn_repo_required".to_owned());
         }
         let device = machine.unwrap_or(caller.device_id.as_str());
-        if device != caller.device_id {
-            self.spawn_target(&caller.device_id, device)?;
-        }
         let folder = match repo {
             Some(repo) => repo,
             // The caller's checkout is on its own machine.
@@ -2397,6 +2394,15 @@ impl Runtime {
                 .map(|record| record.repo.clone());
             // A retry keeps its admitted folder. For a new start, the
             // node's repository comes before any thread default.
+            // Even a mission's choice of repository can request a read on
+            // the device. Check authority before asking for that choice.
+            if admitted.is_none()
+                && branch.is_none()
+                && let Some(target) = machine.as_deref()
+                && target != actor.device_id
+            {
+                self.spawn_target(&actor.device_id, target)?;
+            }
             let open = repo.is_some() && !*beside;
             let asked = match (admitted.as_ref(), repo.take()) {
                 (None, asked) => self

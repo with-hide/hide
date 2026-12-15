@@ -320,6 +320,15 @@ pub fn device_folder(path: String) -> String {
     path
 }
 
+#[test]
+fn device_folders_use_drive_spelling_without_changing_unix_names() {
+    assert_eq!(
+        device_folder(r"c:\Users\me\notes".into()),
+        "C:/Users/me/notes"
+    );
+    assert_eq!(device_folder(r"/home/me/a\b".into()), r"/home/me/a\b");
+}
+
 /// The Windows path a POSIX shell word names on Windows, where Git Bash
 /// (MSYS2) and Cygwin mount each drive at `/c` and `/cygdrive/c`:
 /// `/c/work/x` is `C:\work\x`. `None` for a word that names no drive mount.
