@@ -307,10 +307,15 @@ function newestPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thre
   if (!frame.ok) return frame.code === "thread_not_found" ? { ...page, state: "gone" } : page.page ? { ...page, state: "ok", stale: true } : { ...page, state: "failed" };
   const next = frame.value as PhoneThreadPage;
   if (page.page?.newer) return { ...page, page: { ...next, items: page.page.items, newer: true }, state: "ok", stale: false };
-  // The items read before this page stay, those it now carries itself left out: by number, since a message keeps the one it was taken with and the numbers' order is not the thread's.
-  const carried = new Set(next.items.map((item) => item.id));
-  const older = page.older.filter((item) => !carried.has(item.id));
-  return { ...page, page: next, state: "ok", stale: false, older, olderMore: older.length > 0 ? page.olderMore : next.more };
+  // The last forward read can hold several pages in page.items. Keep their
+  // overlapping prefix on refresh, never join across an unread interval.
+  const shown = pageItems(page);
+  const at = shown.findIndex((item) => item.id === next.items[0]?.id);
+  const prefix = at > 0 && next.more ? shown.slice(0, at) : [];
+  const joined = [...prefix, ...next.items];
+  const held = keepThreadWindow(joined, true);
+  const older = held.slice(0, Math.max(0, held.length - next.items.length));
+  return { ...page, page: next, state: "ok", stale: false, older, olderMore: held.length < joined.length || (older.length ? page.olderMore : next.more) };
 }
 
 function olderPage(page: BotPage, frame: Extract<ServerFrame, { type: "bot_thread_result" }>): BotPage {

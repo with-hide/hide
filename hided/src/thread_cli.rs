@@ -370,6 +370,18 @@ fn draw_read(page: &Value, thread: u64, now: u64, spelling: Spelling) -> String 
     for item in page["items"].as_array().into_iter().flatten() {
         item_text(&mut text, item, &cards, now);
     }
+    if page["newer"] == true
+        && let Some(last) = page["items"]
+            .as_array()
+            .and_then(|items| items.last())
+            .and_then(|item| item["id"].as_u64())
+    {
+        let _ = writeln!(
+            text,
+            "\nRead later replies with hide {} read {thread} --after {last}",
+            spelling.topic()
+        );
+    }
     for message in page["queued"].as_array().into_iter().flatten() {
         let _ = writeln!(text, "\n{} · waiting to be sent", author(message, "author"));
         words(
@@ -704,7 +716,7 @@ mod tests {
             "head": {"item": 1, "text": "@session(w1:p2 fix login) 정리해 줘", "at_unix_ms": 0,
                 "mentions": [{"kind": "session", "id": "w1:p2", "name": "fix login"}],
                 "attachments": [{"name": "a.png", "bytes": 1, "path": "/desk/a.png"}]},
-            "more": true,
+            "more": true, "newer": true,
             "items": [
                 {"kind": "reply", "id": 7, "text": "정리했어요\n둘째 줄", "at_ms": 0},
                 {"kind": "job", "id": 8, "job_id": "j1"},
@@ -724,6 +736,7 @@ mod tests {
              \n[7] Hide Bot · just now\n정리했어요\n둘째 줄\n\
              \nsession login cleanup · working\n\
              \n[9] operator answered mission-148 · just now\nquestion: 목록 열을 어떻게 할까요?\nanswer: 실시간으로 따라오게 (option 1)\n\
+             \nRead later replies with hide thread read 12 --after 9\n\
              \noperator · waiting to be sent\n하나 더\n"
         );
     }

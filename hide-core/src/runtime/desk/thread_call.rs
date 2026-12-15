@@ -2944,6 +2944,50 @@ pub(super) mod tests {
         assert_eq!(call(&mut runtime, staged), Ok(json!({"thread": 1})));
     }
 
+    #[test]
+    fn a_stalled_archive_refuses_a_new_message_until_the_writer_catches_up() {
+        use crate::model::DeskItem;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"opening post"}})).unwrap();
+        sent(&received);
+        let body = runtime.desk.threads.body_mut(1).unwrap();
+        let first = body.conversation.next_id();
+        // Stage a backlog without starting the writer. The first post and
+        // these 3,600 records put 32 batches in front of the live tail.
+        body.conversation
+            .items
+            .extend((first..first + 3600).map(|id| DeskItem::User {
+                id,
+                text: "kept".into(),
+                at_ms: id,
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                author: Default::default(),
+                intent: None,
+            }));
+        body.conversation.next_id = first + 3599;
+        body.conversation.trim();
+        assert!(body.conversation.items.len() <= 500);
+        assert_eq!(
+            call(&mut runtime, json!({"send":{"thread":1,"text":"retry"}})),
+            Err("desk_thread_unsaved".into())
+        );
+        let body = runtime.desk.threads.body(1).unwrap();
+        assert!(body.queued.is_empty());
+        assert_eq!(body.conversation.next_id, first + 3599);
+        runtime
+            .desk
+            .threads
+            .changed_written(1)
+            .unwrap()
+            .wait(std::time::Duration::from_secs(10))
+            .unwrap();
+        assert!(!runtime.desk.threads.history_full(1));
+        let first_page = call(&mut runtime, json!({"read":{"thread":1,"through":first}})).unwrap();
+        assert_eq!(first_page["items"][0]["text"], "kept");
+    }
+
     /// Review round 2, S7 and O6 (D-05): the page is cut over the replies
     /// after the first post, so a page that reaches the first reply says
     /// nothing more is left, however long the first post, and `before`
