@@ -221,6 +221,8 @@ describe("who and how much a card is about", () => {
     const far = (who: string) => letter(...Array.from({ length: 12 }, (_, n) => text(`안내 ${n} ${"가".repeat(30)}`)), text(who));
     const cut = await cardFor(far("김하나"), "전송");
     expect([cut.whole, changedFact(cut.facts, (await cardFor(far("박둘"), "전송")).facts)]).toEqual([false, "room"]);
+    // A heading's words stand on the card once, though its reader gives them twice.
+    expect((await cardFor(letter(node("heading", "김하나", [text("김하나")])), "전송")).near).toBe("김하나");
     // A search or a menu at the head of a page names no one.
     expect((await cardFor(letter({ role: "search", bounds: at(), children: [box("q", ""), node("group", "", [text("검색")])] }, text("김하나")), "전송")).near).toBe("김하나");
     // A new message is no other room, in a history drawn as plain groups too.

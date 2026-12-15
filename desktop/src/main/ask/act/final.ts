@@ -248,7 +248,7 @@ function standing(tree: AdNode): string[] {
   const lines: string[] = [];
   const head = (node: AdNode): boolean =>
     (node.children ?? []).filter((child) => !hiddenByState(child.states) && !ASIDE_ROLES.has(child.role) && !isSetting(child) && (isEditable(child) || !takesPress(child))).every((child) => {
-      const said = worded([ownText(child, nodeRole(child)), ...wordsOf(child)]);
+      const said = worded(wordsOf({ role: "group", children: [child] }));
       if (endsHead(child)) return false;
       if (said.length === 0) return (child.children ?? []).length === 0 || head(child);
       // A header or a wrapper that comes first holds those lines; a part of parts after a line is where what is said starts.
