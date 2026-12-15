@@ -524,8 +524,7 @@ pub struct RelayDemand {
 
 impl RelayDemand {
     pub fn needed(&self, now_ms: u64) -> bool {
-        !self.connections.is_empty()
-            || self.invite_until_ms.is_some_and(|until| now_ms < until)
+        !self.connections.is_empty() || self.invite_until_ms.is_some_and(|until| now_ms < until)
     }
 
     pub fn stands(&self, id: &str) -> bool {
@@ -1886,7 +1885,10 @@ mod tests {
         bad.pop();
         bad.push('B');
         assert!(!valid_relay_code(&bad));
-        assert_eq!(normalize_invite_code("k7q4-mz2p-x3rd"), Some("K7Q4MZ2PX3RD".into()));
+        assert_eq!(
+            normalize_invite_code("k7q4-mz2p-x3rd"),
+            Some("K7Q4MZ2PX3RD".into())
+        );
     }
 
     #[test]
@@ -1902,7 +1904,9 @@ mod tests {
                 "00000000000000a1".into(),
                 code_a.clone(),
                 "hermes",
-                Mode::Bot { bot: "bot-1".into() },
+                Mode::Bot {
+                    bot: "bot-1".into(),
+                },
                 100,
             )
             .unwrap();
@@ -1915,7 +1919,10 @@ mod tests {
         access
             .renew("00000000000000a1", code_b.clone(), 500)
             .unwrap();
-        assert_eq!(access.relay_demand().invite_until_ms, Some(500 + INVITE_TTL_MS));
+        assert_eq!(
+            access.relay_demand().invite_until_ms,
+            Some(500 + INVITE_TTL_MS)
+        );
         assert!(access.join(&code_a, &key_sha, None, 600).is_err());
 
         let joined = access.join(&code_b, &key_sha, None, 600).unwrap();

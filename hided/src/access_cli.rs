@@ -589,10 +589,9 @@ enum ParsedJoin {
 fn parse_join_input(raw: &str) -> Result<ParsedJoin, Refusal> {
     let trimmed = raw.trim();
     if trimmed.starts_with(INVITE_PREFIX) {
-        let parsed =
-            BotInvite::decode(trimmed).map_err(|_| Refusal::new("access_code_invalid"))?;
-        let noise_key = decode_noise_key(&parsed.noise_key)
-            .map_err(|_| Refusal::new("access_code_invalid"))?;
+        let parsed = BotInvite::decode(trimmed).map_err(|_| Refusal::new("access_code_invalid"))?;
+        let noise_key =
+            decode_noise_key(&parsed.noise_key).map_err(|_| Refusal::new("access_code_invalid"))?;
         let relay = RelayKey {
             room: parsed.room.clone(),
             noise_key: parsed.noise_key,
@@ -867,10 +866,9 @@ fn read_join(path: &Path) -> Result<Option<JoinFile>, ()> {
         return Ok(None);
     };
     let kept: JoinFile = serde_json::from_slice(&bytes).map_err(|_| ())?;
-    let invite_ok = kept
-        .invite
-        .as_deref()
-        .is_none_or(|invite| BotInvite::decode(invite).is_ok_and(|parsed| parsed.code == kept.code));
+    let invite_ok = kept.invite.as_deref().is_none_or(|invite| {
+        BotInvite::decode(invite).is_ok_and(|parsed| parsed.code == kept.code)
+    });
     (kept.schema_version == KEY_SCHEMA_VERSION
         && normalize_invite_code(&kept.code).as_deref() == Some(kept.code.as_str())
         && valid_key(&kept.key)
@@ -1149,7 +1147,10 @@ fn read_key(path: &Path) -> Result<Option<KeyFile>, ()> {
         return Ok(None);
     };
     let key: KeyFile = serde_json::from_slice(&bytes).map_err(|_| ())?;
-    let relay_ok = key.relay.as_ref().is_none_or(|relay| relay.target().is_some());
+    let relay_ok = key
+        .relay
+        .as_ref()
+        .is_none_or(|relay| relay.target().is_some());
     (key.schema_version == KEY_SCHEMA_VERSION
         && valid_name(&key.name)
         && valid_key(&key.key)
@@ -1574,10 +1575,7 @@ mod tests {
             .encode()
             .unwrap();
         let ParsedJoin::Invite {
-            raw,
-            code,
-            relay,
-            ..
+            raw, code, relay, ..
         } = parse_join_input(&invite).ok().unwrap()
         else {
             panic!("expected relay invite");

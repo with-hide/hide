@@ -1095,6 +1095,10 @@ mod tests {
         assert!(page["records"][0].get("path").is_none());
         assert!(page["cards"][0]["outputs"][0].get("checkout").is_none());
         assert!(page["cards"][0]["outputs"][0].get("path").is_none());
-        assert!(page["spawned"][0]["card"]["outputs"][0].get("checkout").is_none());
+        assert!(
+            page["spawned"][0]["card"]["outputs"][0]
+                .get("checkout")
+                .is_none()
+        );
     }
 }

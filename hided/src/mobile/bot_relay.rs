@@ -50,11 +50,7 @@ async fn send_message(socket: &mut phone::Socket, connection: u64, message: &Bot
             }
         }
         Err(error) => {
-            diagnostic(
-                connection,
-                "bot_relay.encode_failed",
-                &error.to_string(),
-            );
+            diagnostic(connection, "bot_relay.encode_failed", &error.to_string());
             return;
         }
     };
@@ -71,7 +67,10 @@ fn error_message(raw_code: &str) -> BotServerMessage {
     let base = hide_core::coordination::split_refusal(raw_code)
         .0
         .split_once(':')
-        .map_or(hide_core::coordination::split_refusal(raw_code).0, |(head, _)| head);
+        .map_or(
+            hide_core::coordination::split_refusal(raw_code).0,
+            |(head, _)| head,
+        );
     if matches!(
         base,
         "access_revoked" | "access_reapprove" | "access_bot_deleted"
@@ -116,7 +115,12 @@ pub(super) async fn serve_socket(
         Ok(request) => request,
         Err(error) => {
             diagnostic(connection, "bot_relay.invalid_request", &error.to_string());
-            send_message(&mut socket, connection, &refused(BotRefusal::InvalidRequest)).await;
+            send_message(
+                &mut socket,
+                connection,
+                &refused(BotRefusal::InvalidRequest),
+            )
+            .await;
             return;
         }
     };
@@ -438,9 +442,7 @@ mod tests {
                 id: id.clone(),
                 code: code.clone(),
                 name: "remote".into(),
-                mode: Mode::Bot {
-                    bot: "hide".into(),
-                },
+                mode: Mode::Bot { bot: "hide".into() },
             })
             .unwrap();
         assert!(mobile.relay_needed());

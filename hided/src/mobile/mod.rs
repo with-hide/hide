@@ -818,11 +818,7 @@ impl Mobile {
             let sweeping = Arc::clone(&mobile);
             let bot_watch = Arc::clone(&mobile);
             async move {
-                tokio::join!(
-                    sweeping.sweep_loop(),
-                    bot_watch.watch_bot_relay(),
-                    opened,
-                );
+                tokio::join!(sweeping.sweep_loop(), bot_watch.watch_bot_relay(), opened,);
             }
         });
         *mobile

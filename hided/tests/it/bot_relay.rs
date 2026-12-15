@@ -9,9 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_util::{SinkExt, StreamExt};
-use hide_relay_protocol::admission::{
-    ClientMessage, PendingAdmission, Refusal, ServerMessage,
-};
+use hide_relay_protocol::admission::{ClientMessage, PendingAdmission, Refusal, ServerMessage};
 use hide_relay_protocol::bot::{
     BotCall, BotClientMessage, BotInvite, BotRefusal, BotServerMessage, decode_noise_key,
 };
@@ -469,7 +467,11 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
         )
         .await;
     assert_eq!(made_bot["payload"]["value"], json!({"bot": "b1"}));
-    assert_eq!(relay.room_count(), 0, "relay stays off with no phones or bots");
+    assert_eq!(
+        relay.room_count(),
+        0,
+        "relay stays off with no phones or bots"
+    );
 
     // Creating a bot invite brings the relay up and hands back an `hb1-...` code.
     let invite_frame = window
@@ -494,7 +496,10 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
     let joined = outside.run_with(&["bot", "join", &invite_code, "--json"], &relay_env);
     assert!(joined.ok, "{}", joined.out);
     assert_eq!(joined.json()["value"]["name"], "outside-cli");
-    assert_eq!(joined.json()["value"]["mode"], json!({"kind": "bot", "bot": "hide"}));
+    assert_eq!(
+        joined.json()["value"]["mode"],
+        json!({"kind": "bot", "bot": "hide"})
+    );
 
     // Saved key is private and stores the relay target.
     let key_path = outside.key_file("outside-cli", "key");
@@ -532,7 +537,11 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
     );
     let read_value = &read.json()["value"];
     assert_eq!(read_value["items"][0]["text"], "check @secret-repo please");
-    assert!(read_value["items"][0]["attachments"][0].get("path").is_none());
+    assert!(
+        read_value["items"][0]["attachments"][0]
+            .get("path")
+            .is_none()
+    );
     assert_eq!(
         read_value["items"][1]["files"][0],
         json!({"name": "summary.md", "error": "bot_files_unsupported"})
@@ -544,14 +553,24 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
         .refused(hide_core::access::BOT_TALK_ONLY);
     outside
         .run_with(
-            &["bot", "send", "b1", "--body", "hi", "--intent", "b1-send", "--json"],
+            &[
+                "bot", "send", "b1", "--body", "hi", "--intent", "b1-send", "--json",
+            ],
             &relay_env,
         )
         .refused(hide_core::access::BOT_TALK_ONLY);
     outside
         .run_with(
             &[
-                "bot", "send", "hide", "--body", "hi", "--file", "/tmp/a.txt", "--intent", "f1",
+                "bot",
+                "send",
+                "hide",
+                "--body",
+                "hi",
+                "--file",
+                "/tmp/a.txt",
+                "--intent",
+                "f1",
                 "--json",
             ],
             &relay_env,
@@ -560,7 +579,15 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
     outside
         .run_with(
             &[
-                "bot", "reply", "1", "--body", "hi", "--file", "/tmp/a.txt", "--intent", "f2",
+                "bot",
+                "reply",
+                "1",
+                "--body",
+                "hi",
+                "--file",
+                "/tmp/a.txt",
+                "--intent",
+                "f2",
                 "--json",
             ],
             &relay_env,
@@ -924,7 +951,10 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
             assert_eq!(reply, None, "direct door must reject bot sessions");
             break;
         }
-        assert!(Instant::now() < deadline, "direct door did not open for mobile_show_code");
+        assert!(
+            Instant::now() < deadline,
+            "direct door did not open for mobile_show_code"
+        );
         tokio::time::sleep(Duration::from_millis(50)).await; // wait-ok: mobile_show_code reaching core
     }
     window.send("mobile_hide_code", json!({})).await;
@@ -967,7 +997,9 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
     env_b.relay_url = relay.url.clone();
     let running_b = hided::start_daemon(env_b).await.unwrap();
     let first_invite = window
-        .call(json!({"call": "invite", "name": "from-mac-b", "mode": {"kind": "bot", "bot": "hide"}}))
+        .call(
+            json!({"call": "invite", "name": "from-mac-b", "mode": {"kind": "bot", "bot": "hide"}}),
+        )
         .await["payload"]["value"]["code"]
         .as_str()
         .unwrap()

@@ -161,10 +161,18 @@ async fn exchange_async(
     tokio::time::timeout(IO_DEADLINE, socket.send(Message::Text(join_text.into())))
         .await
         .map_err(|_| {
-            RelayRefusal::custom("access_unavailable", "Timed out joining Hide's relay.", false)
+            RelayRefusal::custom(
+                "access_unavailable",
+                "Timed out joining Hide's relay.",
+                false,
+            )
         })?
         .map_err(|_| {
-            RelayRefusal::custom("access_unavailable", "Relay connection closed early.", false)
+            RelayRefusal::custom(
+                "access_unavailable",
+                "Relay connection closed early.",
+                false,
+            )
         })?;
 
     let join_deadline = Instant::now() + IO_DEADLINE;
