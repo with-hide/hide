@@ -29,11 +29,13 @@ export function openerOf(row: { automation?: string; connection?: string; from?:
 
 /** A room's row as the desktop's list draws it: its post, else its title, standing for the post, its last reply's line for the preview. */
 export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
+  const source = row.source ?? row.outside;
   return {
     number: row.number,
     bot: row.bot,
     opener: openerOf(row),
-    ...(row.source ? { source: row.source } : {}),
+    ...(source ? { source } : {}),
+    ...(row.origin ? { origin: row.origin } : {}),
     at_unix_ms: row.at_unix_ms,
     last_at_unix_ms: row.last_at_unix_ms,
     ...(row.last_reply_at_unix_ms !== undefined ? { last_reply_at_unix_ms: row.last_reply_at_unix_ms } : {}),

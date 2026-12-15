@@ -111,6 +111,7 @@ pub enum AutomationRunner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThreadOpener {
     Operator,
+    Bot,
     Automation,
     /// An outside connection's post (PRD external-connections D-29).
     Connection,
@@ -121,6 +122,7 @@ impl ThreadOpener {
     pub(crate) fn of(author: &crate::model::DeskThreadOpener) -> Self {
         match author {
             crate::model::DeskThreadOpener::Operator { .. } => Self::Operator,
+            crate::model::DeskThreadOpener::Bot { .. } => Self::Bot,
             crate::model::DeskThreadOpener::Automation { .. } => Self::Automation,
             crate::model::DeskThreadOpener::Connection { .. } => Self::Connection,
         }
@@ -777,6 +779,7 @@ impl Event {
                             ThreadOpener::Operator => "operator",
                             ThreadOpener::Automation => "automation",
                             ThreadOpener::Connection => "connection",
+                            ThreadOpener::Bot => "bot",
                         },
                     ),
                 ];

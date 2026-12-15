@@ -884,9 +884,19 @@ impl TurnLines {
     }
 }
 
+/// Context carried into a newly opened thread, also when it first
+/// waits for a seat or its process must be opened again.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Initial {
+    pub start: Option<u64>,
+    pub carried: Option<String>,
+}
+
 /// The conversation as Desk keeps it.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Conversation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial: Option<String>,
     pub generation: u64,
     pub items: Vec<DeskItem>,
     /// Loss already reported by older builds, never incremented for paging.
@@ -908,6 +918,8 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Conversation, D::Error> {
     #[derive(Deserialize)]
     struct Loose {
+        #[serde(default)]
+        initial: Option<String>,
         generation: u64,
         items: Vec<serde_json::Value>,
         dropped: u64,
@@ -919,6 +931,7 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
     }
     let loose = Loose::deserialize(deserializer)?;
     Ok(Conversation {
+        initial: loose.initial,
         generation: loose.generation,
         items: decode_items(loose.items),
         dropped: loose.dropped,
@@ -1092,27 +1105,71 @@ impl Conversation {
     /// agent reads them; the oldest are left out past
     /// [`MAX_CARRIED_BYTES`].
     pub(crate) fn carried(&self) -> Option<String> {
-        let mut lines = Vec::new();
-        let mut bytes = 0;
-        for item in self.items.iter().rev() {
-            let line = match item {
-                DeskItem::User { text, .. } => format!("Operator: {text}"),
+        let mut carry = Carry::default();
+        carry.take(&self.items);
+        carry.finish(None).or_else(|| self.initial.clone())
+    }
+}
+
+/// Keep the newest words, retaining placement order even when a queued
+/// message has a lower id than the reply that preceded it.
+#[derive(Default)]
+pub(crate) struct Carry {
+    lines: Vec<(&'static str, String)>,
+    bytes: usize,
+}
+
+impl Carry {
+    pub(crate) fn take(&mut self, items: &[DeskItem]) -> bool {
+        for item in items.iter().rev() {
+            let (author, text) = match item {
+                DeskItem::User { text, .. } => ("Operator", text),
                 DeskItem::Reply { agent, text, .. } if !item.holds_only_its_end() => {
-                    format!("{}: {text}", agent.label())
+                    (agent.label(), text)
                 }
                 _ => continue,
             };
-            if bytes + line.len() + 1 > MAX_CARRIED_BYTES {
-                break;
+            let prefix = author.len() + 2 + usize::from(!self.lines.is_empty());
+            let size = prefix + text.len();
+            if self.bytes + size > MAX_CARRIED_BYTES {
+                if self.lines.is_empty() {
+                    let start = text.ceil_char_boundary(size - MAX_CARRIED_BYTES);
+                    self.lines.push((author, text[start..].to_owned()));
+                    self.bytes = prefix + text.len() - start;
+                }
+                return false;
             }
-            bytes += line.len() + 1;
-            lines.push(line);
+            self.bytes += size;
+            self.lines.push((author, text.clone()));
         }
-        if lines.is_empty() {
+        true
+    }
+
+    pub(crate) fn finish(mut self, earlier: Option<u64>) -> Option<String> {
+        if self.lines.is_empty() {
             return None;
         }
-        lines.reverse();
-        Some(lines.join("\n"))
+        let mut out = earlier
+            .map(|number| format!("Earlier messages: hide thread read {number}\n"))
+            .unwrap_or_default();
+        // Leave out whole earlier messages. For a single long message
+        // keep the speaker and the latest complete characters.
+        while self.lines.len() > 1 && self.bytes + out.len() > MAX_CARRIED_BYTES {
+            if let Some((author, text)) = self.lines.pop() {
+                self.bytes -= author.len() + 3 + text.len();
+            }
+        }
+        for (i, (author, text)) in self.lines.into_iter().rev().enumerate() {
+            if i != 0 {
+                out.push('\n');
+            }
+            out.push_str(author);
+            out.push_str(": ");
+            let cut =
+                text.ceil_char_boundary((out.len() + text.len()).saturating_sub(MAX_CARRIED_BYTES));
+            out.push_str(&text[cut..]);
+        }
+        Some(out)
     }
 }
 
@@ -1953,13 +2010,26 @@ pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
     // Hide Bot's threads, and the move of an older Desk's one conversation
     // into thread 1 (D-17).
     let threads_dir = layout::desk_threads_dir(state_dir);
-    let threads_restored = thread_store::restore(
+    let mut threads_restored = thread_store::restore(
         &threads_dir,
         &layout::desk_store(state_dir),
         &layout::desk_store_backup(state_dir),
         &mut stored,
         bots_restored.list.first_thread,
     );
+    if threads_restored.unreadable.is_none()
+        && let Err(reason) = thread_store::rooms::restore(
+            &threads_dir,
+            &bots_restored.list,
+            &stored.selection,
+            &mut threads_restored,
+        )
+    {
+        crate::diagnostic!(
+            serde_json::json!({"component":"desk","kind":"desk.rooms_unreadable","message":reason})
+        );
+        threads_restored.unreadable = Some(reason);
+    }
     Restored {
         folder: layout::desk_dir(state_dir),
         files: layout::desk_attachments(state_dir),
@@ -2646,6 +2716,18 @@ mod tests {
             author: Default::default(),
             intent: None,
         }
+    }
+
+    #[test]
+    fn a_room_handover_bounds_utf8_and_keeps_the_latest_placed_words_and_read_address() {
+        let mut carry = super::Carry::default();
+        let latest = "가".repeat(24_000) + "끝";
+        assert!(!carry.take(&[user(8, "earlier"), user(5, &latest)]));
+        let text = carry.finish(Some(123)).unwrap();
+        assert!(text.len() <= 64 * 1024);
+        assert!(text.starts_with("Earlier messages: hide thread read 123\nOperator: "));
+        assert!(text.ends_with("끝"));
+        assert!(!text.contains("earlier"));
     }
 
     #[test]

@@ -58,7 +58,9 @@ The waiting card stays in the thread past the conversation's cap, and the line N
 The thread holds one question: when its agent asks again before the operator answered, the new card takes the 내 차례 line and the earlier one folds to one dim line (`바뀜 · <question>`), since what it asked no longer stands.
 The thread's own box writes to the thread's agent, which the bar names and does not change; its model and effort ([as a session's bar](../session-thread/waiting-line.md)) and profile can change, the agent menu listing its agent's lines alone (one with no profile a plain value), and a new profile drops its session, puts `프로필 <name> · 다음 말부터 지금까지의 대화를 이어 새 세션으로` in the conversation, and opens the next turn in that profile's account carrying the conversation (mission-132); what is typed and attached stays with each thread while the operator moves between tabs and threads.
 A reply sent while Hide Bot writes waits over the box as a dimmed `나` message with `취소`, at most eight a thread; ■ pauses them as it pauses a session's line.
-A thread whose agent is switched off, not installed or signed out is read only: its box says why in one line with a way to Settings › Agents.
+The older box points to Settings › Agents and stays read only when a thread's agent is switched off, missing or signed out.
+The send call accepts replies while blocked and queues them until the agent returns.
+The operator can instead send `continue_with` to choose another ready agent for that thread alone ([ADR 0066](../../adr/0066-hide-bot-threads.md)).
 A thread open on its replies tab is read in every window, as it opens and as each reply lands while it stays open, whether or not the window holds the keyboard ([status-model.md](../../status-model.md#hide-owns-the-read-axis-at-pane-level)); a reply that lands after it closed is unread.
 Scrolling up or pressing the earlier replies button continues into [older parts](../../adr/0066-hide-bot-threads.md#threads-on-disk) until the first reply, on the desktop and phone.
 Both keep one continuous window of at most 200 items (two full pages) or 4 MiB of encoded items, always allowing one item.

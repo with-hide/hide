@@ -312,7 +312,11 @@ impl Runtime {
                 continue;
             };
             let cap = self.desk.stored.settings.threads_cap;
-            let Some(seat) = self.desk.seats.preload_room(cap, line_waits) else {
+            let Some(seat) = self
+                .desk
+                .seats
+                .preload_room(cap, line_waits, |n| self.desk.threads.exempt(n))
+            else {
                 break;
             };
             self.desk_preload_start(seat, of, wanted);
@@ -1432,7 +1436,8 @@ mod tests {
         let (seat, open) = opens(&sent)[0];
         let tag = open.tag;
         let second = post(&mut runtime, "again");
-        orders(&received);
+        let orders_sent = orders(&received);
+        assert!(orders_sent.iter().any(|(_,order)| matches!(order, SeatOrder::Send(send) if send.thread == second && send.carried.is_some())));
         report(
             &mut runtime,
             seat,

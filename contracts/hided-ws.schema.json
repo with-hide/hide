@@ -1102,6 +1102,78 @@
         "state": { "description": "`desk_thread_state` in snapshot-wire-enums.json.", "type": "string", "enum": ["asking", "thinking", "waiting", "stopped", "working", "done"] }
       }
     },
+    "deskThreadPlace": {
+      "description": "The centre conversation and hotkey each have one row per bot. Outside posts are grouped by opener.id (connection), opener.from (program) or terminal.",
+      "enum": ["conversation", "hotkey", "connection", "program", "terminal"]
+    },
+    "deskThreadStart": {
+      "description": "A shortcut places the new message and opens its thread in one send. A draft names an existing message. Repeat the draft's intent to retrieve the same thread.",
+      "oneOf": [
+        { "const": "new" },
+        {
+          "type": "object", "additionalProperties": false, "required": ["conversation", "item"],
+          "properties": {
+            "conversation": { "type": "integer", "minimum": 1 },
+            "item": { "type": "integer", "minimum": 1 }
+          }
+        }
+      ]
+    },
+    "deskThreadOrigin": {
+      "type": "object", "additionalProperties": false,
+      "required": ["conversation", "item", "opened_by", "asked_in"],
+      "properties": {
+        "conversation": { "type": "integer", "minimum": 1 },
+        "item": { "type": "integer", "minimum": 1 },
+        "opened_by": { "enum": ["operator", "bot", "automation"] },
+        "asked_in": { "enum": ["conversation", "thread"] }
+      }
+    },
+    "deskThreadHeadFlags": {
+      "description": "is_start is true only when the opening post is the starting message. A bot author is identified independently of the agent that spoke.",
+      "type": "object",
+      "properties": {
+        "is_start": { "const": true },
+        "author": { "$ref": "#/$defs/deskThreadOpener" }
+      },
+      "additionalProperties": false
+    },
+    "deskThreadPageLinks": {
+      "description": "A conversation page includes the threads anchored to the returned items. On overflow threads_more is true and list supplies the rest. Refresh visible pages on bots[].rows_rev changes and keep the greater row.rev. The phone uses its own row and head file shapes. Letter and handed items optionally identify the other side by thread number.",
+      "type": "object",
+      "properties": {
+        "threads": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/deskThreadRowLabel" } },
+        "threads_more": { "const": true },
+        "start": {
+          "type": "object", "required": ["item", "author", "agent", "at_unix_ms", "text", "mentions", "attachments"],
+          "properties": {
+            "item": { "type": "integer", "minimum": 1 },
+            "author": { "$ref": "#/$defs/deskThreadOpener" },
+            "agent": { "type": ["string", "null"] },
+            "at_unix_ms": { "type": "integer" },
+            "text": { "type": "string" },
+            "mentions": { "type": "array" },
+            "attachments": { "type": "array" }
+          }
+        }
+      }
+    },
+    "deskBotConversation": {
+      "description": "On desk_threads.bots the conversation is its row, on the phone just number and rev. Null until the first message, absent on older hosts. The conversation never enters the post list.",
+      "type": "object", "required": ["number", "rev"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "rev": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "windowThread": {
+      "description": "A window reports both visible places together. Null or absent conversation while the room is covered or in the background.",
+      "type": "object", "additionalProperties": false, "required": ["thread"],
+      "properties": {
+        "thread": { "type": ["integer", "null"], "minimum": 1 },
+        "conversation": { "type": ["integer", "null"], "minimum": 1 }
+      }
+    },
     "deskThreadRowLabel": {
       "description": "The fields of a `desk_threads` row (`DeskThreadRow` in `hide-core/src/model/desk.rs`) that name the thread and say what its turn does now (PRD bot-thread-analysis D-05 to D-07); the row's other fields are outside this contract. The phone's row (`PhoneThreadRow`) carries the same `title` and `working_line`.",
       "type": "object",
@@ -1111,6 +1183,8 @@
         "title": { "description": "Hide AI's short title, the goal of its conversation as a session's title is, renamed when its flow changes; its first post's first line (at most 120 characters) before Hide AI named it, while Hide AI is off, and for an automation's thread, which its name and day title.", "type": "string" },
         "text": { "description": "Its first post, cut at 400 bytes, chips read as their names: the title's hover shows it and the searches match it.", "type": "string" },
         "text_cut": { "type": "boolean" },
+        "source": { "$ref": "#/$defs/deskThreadPlace" },
+        "origin": { "$ref": "#/$defs/deskThreadOrigin" },
         "working_line": { "description": "Hide AI's line for the turn its bot runs now, its turn start's as a session's working line is; absent before that line came, once the turn ended, and with Hide AI off.", "type": "string", "minLength": 1 }
       }
     },
@@ -1243,7 +1317,8 @@
       "oneOf": [
         { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "operator" }, "from": { "type": "string" } } },
         { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name", "day"], "properties": { "kind": { "const": "automation" }, "id": { "type": "string" }, "name": { "type": "string" }, "day": { "type": "string" } } },
-        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name"], "properties": { "kind": { "const": "connection" }, "id": { "type": "string" }, "name": { "type": "string" } } }
+        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name"], "properties": { "kind": { "const": "connection" }, "id": { "type": "string" }, "name": { "type": "string" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name"], "properties": { "kind": { "const": "bot" }, "id": { "type": "string" }, "name": { "type": "string" } } }
       ]
     },
     "accessMode": {
@@ -1641,7 +1716,7 @@
       }
     },
     "deskThreadCall": {
-      "description": "A client `desk_thread_call` event is a call on Hide Bot's threads whose answer the window waits for (PRD hide-bot-threads D-02, B15, B24, B46). `call` holds exactly one of: `send` {thread?, bot?, text, mentions, stages, kept, again?, ask?, way?, intent?, source?, context?, open?}, a post without `thread` and a reply with it, `source` (`hotkey`) a message to the bot's one conversation from that place, which the first one makes and every later one joins, refused `invalid_request` with `thread`, `context` what its agent alone reads after the words (at most 131072 bytes, `message_size` past it), never drawn in the conversation, and `open` a send whose taking brings this machine's windows forward on its thread (a `window_call` {desk_thread: {thread, bot}}, mission-156), `stages` the staged uploads hided commits only after the core admitted the message and `kept` the paths of files a cancelled post gave back, `ask` the question card a reply answers and `way` how (`choice`, a choice pressed, or `direct`, words of the operator's own even when they spell a choice; a window that sends none is read by the words), `intent` a post's key from its window, at most 128 bytes, so a post sent again before or after a restart answers the thread the first one made (PRD Hide Bot 2 B52); `open` {thread}, a thread named to open with nothing sent (the small window's ⌘Enter on an empty box and its presses, mission-156): the core refuses a gone one `thread_not_found` and moves its bot's kept side to it, answered {thread}, and hided then brings this machine's windows forward on it as after a `send` with `open`; `read` {thread or pane, before?, through?}, a page of a thread, by its number or by a pane one of its sessions runs in, `before` an item id, `through` an item id the page reaches back to whatever its bounds (a find's hit, refused `item_not_found` when the thread holds no such item before `before`); `list` {before, bot?, through?}, the threads older than that number, one bot's alone when it names one, back at least to the thread `through` names; `cancel` {thread}, a post that still waits for a seat taken back; `stop` {thread}, ■ on the thread's turn under way: it stops with its cards and the messages waiting behind it pause, and when the agent had written nothing, made no call, opened no file and asked no card, the operator's message that began the turn comes back to the window that pressed it, its files held for ten minutes as a taken-back post's, while the message stays in the thread as sent; a second ■ before the turn ends gives nothing more (mission-135); `delete` {thread}, a thread deleted for good from its row's right-click: it leaves every list at once with its seat and its conversation, the sessions it started run on as the operator's own and its bot and that bot's Memory stay, a deleted bot's thread refused `thread_not_found`; hided answers it once the index without its line and the removal of its file are on disk, `desk_thread_unsaved` when one failed or took past ten seconds, and the same delete asked again, its line gone or not, writes both again and answers as the first would have, while a number no thread took is refused `thread_not_found` before anything is written; `gone` {threads}, at most 100 numbers, which of them have no thread now, each once, by which a window checks after a sweep the chips of the replies it holds, older ones the core no longer keeps too; `bot_create` {name, look?, photo?, agent?, model?, effort?, project?, words?, memory?, intent?} and `bot_edit` {id, and any of those but `intent`}, a bot of Hide Bot made or changed (PRD Hide Bot 2 B4, B6, B8, B9, B25, B26), `model` and `effort` at most 128 bytes each and `intent` the make's key, so a make sent again answers the bot it made; changed settings or picture take a new key. hided checks the create settings before committing its staged picture. `photo` the stage of a picture hided commits as the bot's face, a `null` `look`, `agent`, `model`, `effort` or `project` clearing it; `bot_delete` {id}, a made bot deleted with its threads, Memory, folder and picture (B28): it leaves every list and takes no message at once, and its threads, Memory, folder, picture and record go in that order as the disk takes each, a stop between them finished by the next start. A window sends `list.bot`, the bot calls, and `send.bot`, `send.ask`, `send.way` and `send.intent` only when the snapshot carries `desk.bots`, since older cores can refuse the new fields. A `send` names its bot with `bot`, none being the default bot `hide`. A window never sends `files`, `check`, `staged` or `photo_file`, which hided writes itself (`hide_core::DeskThreadCall`). hided asks the core on a blocking task and answers this window alone with a desk_thread_result frame under the same `request_id`; a call it cannot read is answered `desk_thread_call_invalid` without asking the core.",
+      "description": "A client `desk_thread_call` event is a call on Hide Bot's threads whose answer the window waits for (PRD hide-bot-threads D-02, B15, B24, B46). `call` holds exactly one of: `send` {thread?, bot?, text, mentions, stages, kept, again?, ask?, way?, intent?, source?, start?, continue_with?, context?, picked?, open?}, a post without `thread` and a reply with it, `start` (deskThreadStart) opens a thread from a message and an older unqualified post acts as start=new. With source=conversation or a thread reply, continue_with selects a ready agent for that thread alone only when blocked. Replies while blocked wait for that choice or the existing agent to return. An empty text resumes the waiting message once per intent, otherwise the supplied text follows it. `source` (`hotkey` or `conversation`) sends a message to the bot's one conversation from that place, which the first one makes and every later one joins, refused `invalid_request` with `thread`, `context` what its agent alone reads after the words (at most 131072 bytes, `message_size` past it), never drawn in the conversation, and `open` a send whose taking brings this machine's windows forward on its thread (a `window_call` {desk_thread: {thread, bot}}, mission-156), `stages` the staged uploads hided commits only after the core admitted the message and `kept` the paths of files a cancelled post gave back, `ask` the question card a reply answers and `way` how (`choice`, a choice pressed, or `direct`, words of the operator's own even when they spell a choice; a window that sends none is read by the words), `intent` a post's key from its window, at most 128 bytes, so a post sent again before or after a restart answers the thread the first one made (PRD Hide Bot 2 B52); `open` {thread}, a thread named to open with nothing sent (the small window's ⌘Enter on an empty box and its presses, mission-156): the core refuses a gone one `thread_not_found` and moves its bot's kept side to it, answered {thread}, and hided then brings this machine's windows forward on it as after a `send` with `open`; `read` {thread or pane, before?, through?}, a page of a thread, by its number or by a pane one of its sessions runs in, `before` an item id, `through` an item id the page reaches back to whatever its bounds (a find's hit, refused `item_not_found` when the thread holds no such item before `before`); `list` {before, bot?, through?}, the threads older than that number, one bot's alone when it names one, back at least to the thread `through` names; `cancel` {thread}, a post that still waits for a seat taken back; `stop` {thread}, ■ on the thread's turn under way: it stops with its cards and the messages waiting behind it pause, and when the agent had written nothing, made no call, opened no file and asked no card, the operator's message that began the turn comes back to the window that pressed it, its files held for ten minutes as a taken-back post's, while the message stays in the thread as sent; a second ■ before the turn ends gives nothing more (mission-135); `delete` {thread}, a thread deleted for good from its row's right-click: it leaves every list at once with its seat and its conversation, the sessions it started run on as the operator's own and its bot and that bot's Memory stay, a deleted bot's thread refused `thread_not_found`; hided answers it once the index without its line and the removal of its file are on disk, `desk_thread_unsaved` when one failed or took past ten seconds, and the same delete asked again, its line gone or not, writes both again and answers as the first would have, while a number no thread took is refused `thread_not_found` before anything is written; `gone` {threads}, at most 100 numbers, which of them have no thread now, each once, by which a window checks after a sweep the chips of the replies it holds, older ones the core no longer keeps too; `bot_create` {name, look?, photo?, agent?, model?, effort?, project?, words?, memory?, intent?} and `bot_edit` {id, and any of those but `intent`}, a bot of Hide Bot made or changed (PRD Hide Bot 2 B4, B6, B8, B9, B25, B26), `model` and `effort` at most 128 bytes each and `intent` the make's key, so a make sent again answers the bot it made; changed settings or picture take a new key. hided checks the create settings before committing its staged picture. `photo` the stage of a picture hided commits as the bot's face, a `null` `look`, `agent`, `model`, `effort` or `project` clearing it; `bot_delete` {id}, a made bot deleted with its threads, Memory, folder and picture (B28): it leaves every list and takes no message at once, and its threads, Memory, folder, picture and record go in that order as the disk takes each, a stop between them finished by the next start. A window sends `list.bot`, the bot calls, and `send.bot`, `send.ask`, `send.way` and `send.intent` only when the snapshot carries `desk.bots`, since older cores can refuse the new fields. A `send` names its bot with `bot`, none being the default bot `hide`. A window never sends `files`, `check`, `staged` or `photo_file`, which hided writes itself (`hide_core::DeskThreadCall`). hided asks the core on a blocking task and answers this window alone with a desk_thread_result frame under the same `request_id`; a call it cannot read is answered `desk_thread_call_invalid` without asking the core.",
       "type": "object",
       "required": ["request_id", "call"],
       "properties": {
@@ -1666,6 +1741,18 @@
                 "bot": { "type": ["string", "null"] },
                 "ask": { "type": "integer", "minimum": 0 },
                 "way": { "enum": ["choice", "direct"] },
+                "source": { "enum": ["conversation", "hotkey"] },
+                "start": { "$ref": "#/$defs/deskThreadStart" },
+                "continue_with": { "type": "string" },
+                "open": { "type": "boolean" },
+                "context": { "type": "string" },
+                "picked": {
+                  "type": "object", "additionalProperties": false, "required": ["app", "pid", "window_id", "title"],
+                  "properties": {
+                    "app": { "type": "string" }, "pid": { "type": "integer" },
+                    "window_id": { "type": "string" }, "title": { "type": "string" }
+                  }
+                },
                 "intent": { "type": "string", "maxLength": 128 }
               }
             },
@@ -1759,7 +1846,7 @@
       }
     },
     "deskThreadResult": {
-      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `cancel`: {text, mentions, kept}; `stop`: {back}, the message ■ gave back as {text, mentions, kept}, null when it gave none or no turn ran; `delete`: {thread}; `gone`: {gone}, the numbers asked that have no thread, ascending; `bot_create` and `bot_edit`: {bot}; `bot_delete`: {bot}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, `desk_bot_name_empty`, `desk_bot_name_long`, `desk_bots_full`, `desk_bot_default`, `desk_bot_unknown`, `desk_bot_words_long`, `desk_bot_photo_size`, `desk_bot_photo_type`, `desk_bot_project_unknown`, `desk_bots_unreadable`, `desk_bot_value_long`, `desk_bots_large`, `desk_thread_unsaved`, `agent_not_offered`, `invalid_request`, ...), which the window words; on a refusal the box keeps its words and files. A send refused after hided committed its staged files (another window's message filled the line between the core's check and the send) carries `kept`, those files as a taken-back post's {name, bytes, path}: they are held for the box for ten minutes and sent again as `kept` paths, since their stages are gone.",
+      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `cancel`: {text, mentions, kept}; `stop`: {back}, the message ■ gave back as {text, mentions, kept}, null when it gave none or no turn ran; `delete`: {thread}; `gone`: {gone}, the numbers asked that have no thread, ascending; `bot_create` and `bot_edit`: {bot}; `bot_delete`: {bot}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, `desk_bot_name_empty`, `desk_bot_name_long`, `desk_bots_full`, `desk_bot_default`, `desk_bot_unknown`, `desk_bot_words_long`, `desk_bot_photo_size`, `desk_bot_photo_type`, `desk_bot_project_unknown`, `desk_bots_unreadable`, `desk_bot_value_long`, `desk_bots_large`, `desk_conversation_unreadable` (restore that conversation and restart), `desk_thread_unsaved`, `agent_not_offered`, `invalid_request`, ...), which the window words; on a refusal the box keeps its words and files. A send refused after hided committed its staged files (another window's message filled the line between the core's check and the send) carries `kept`, those files as a taken-back post's {name, bytes, path}: they are held for the box for ten minutes and sent again as `kept` paths, since their stages are gone.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],

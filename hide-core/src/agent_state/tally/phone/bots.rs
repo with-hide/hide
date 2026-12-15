@@ -99,6 +99,14 @@ pub struct PhoneBot {
     /// and from a Mac before them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<u64>,
+    pub conversation: Option<PhoneConversation>,
+}
+
+/// Even a frame too full for its row identifies the room to read.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneConversation {
+    pub number: u64,
+    pub rev: u64,
 }
 
 /// One thread as a room's row draws it (B36): no first-post words past its
@@ -148,6 +156,12 @@ pub struct PhoneThreadRow {
     /// past it and lists it as any thread.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::model::DeskThreadSource>,
+    /// Phones predating the room conversation hide every row with a source.
+    /// These are posts, so keep them on those phones' lists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside: Option<crate::model::DeskThreadSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::model::DeskThreadOrigin>,
     pub files: u32,
     /// The last reply's line: Hide AI's one line about it, else its first
     /// line of words, else the letter it handed; none for a reply that only
@@ -460,6 +474,12 @@ fn phone_bot(
         counts: threads.map(|of| of.counts).unwrap_or_default(),
         more: threads.is_some_and(|of| of.more),
         sources: Vec::new(),
+        conversation: threads.and_then(|of| of.conversation.as_ref()).map(|row| {
+            PhoneConversation {
+                number: row.number,
+                rev: row.rev,
+            }
+        }),
     }
 }
 
@@ -479,6 +499,11 @@ impl PhoneThreadRow {
             }
             (None, Some(DeskThreadPreview::Job { .. }) | None) => None,
         };
+        use crate::model::DeskThreadSource::{Conversation, Hotkey};
+        let (source, outside) = match row.source {
+            Some(Conversation | Hotkey) => (row.source, None),
+            other => (None, other),
+        };
         PhoneThreadRow {
             number: row.number,
             bot: row.bot.clone(),
@@ -496,10 +521,13 @@ impl PhoneThreadRow {
             automation: match &row.opener {
                 crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
                 crate::model::DeskThreadOpener::Operator { .. }
+                | crate::model::DeskThreadOpener::Bot { .. }
                 | crate::model::DeskThreadOpener::Connection { .. } => None,
             },
             from: row.opener.program().map(str::to_owned),
-            source: row.source,
+            source,
+            outside,
+            origin: row.origin,
             connection: row.opener.connection_name().map(str::to_owned),
             files: row.files,
             line,
@@ -646,12 +674,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn older_phones_keep_outside_posts_on_the_list() {
+        use crate::model::DeskThreadSource::*;
+        let mut thread = row(1, "hide");
+        for source in [Connection, Program, Terminal, Hotkey, Conversation] {
+            thread.source = Some(source);
+            let wire = serde_json::to_value(PhoneThreadRow::of(&thread)).unwrap();
+            if matches!(source, Hotkey | Conversation) {
+                assert_eq!(wire["source"], serde_json::json!(source));
+                assert!(wire.get("outside").is_none());
+            } else {
+                assert!(wire.get("source").is_none());
+                assert_eq!(wire["outside"], serde_json::json!(source));
+            }
+        }
+    }
+
     fn row(number: u64, bot: &str) -> DeskThreadRow {
         DeskThreadRow {
             number,
             bot: bot.into(),
             opener: DeskThreadOpener::default(),
             source: None,
+            origin: None,
             at_unix_ms: number,
             last_at_unix_ms: number,
             moved_at_unix_ms: number,

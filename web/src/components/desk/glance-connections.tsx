@@ -77,6 +77,7 @@ export function SourceRow({ row, size = "desktop", onOpen }: { row: Pick<DeskThr
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const now = useMinuteClock();
+  if (row.source && row.source !== "hotkey") return null;
   const name = t(SOURCE_NAME[row.source ?? "hotkey"]);
   const phone = size === "phone";
   return (

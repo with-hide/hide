@@ -208,7 +208,8 @@ No connection or approval is needed.
 Name the project with `--repo <path>` where a command needs it.
 A pane agent uses `hide thread` and keeps its own identity.
 
-- `hide bot list` lists the bots you can talk with. Give the id or name of a bot to list its threads, newest first.
+- `hide bot list` lists the bots you can talk with. Give the bot id or name to list its conversation first, then its newest threads.
+  The number after `conversation` is for reading only. Use `send` to start a separate thread.
 - `hide bot send hide --from Calendar --body "What is due today?" --intent due-1` starts a thread. Its answer gives the `thread` number and the `item` number of the post.
 - `hide bot reply 12 --from Calendar --body "Tomorrow" --intent date-2` adds a message or answers a question. Only the operator can approve a command or edit in Hide. A reply while approval is needed returns `bot_approval_operator_only`.
 - A local post is yours. Optional `--from` adds the program name for display. Use 1 to 64 ASCII letters, digits, dots, underscores or hyphens, beginning with a letter or digit. Avoid a trailing dot and reserved file names such as `CON`. A bot connection already has a name and refuses `--from`.
@@ -218,7 +219,7 @@ A pane agent uses `hide thread` and keeps its own identity.
 
 ### Connect a program to one bot
 
-1. In the bot overview, make a connection and give its one-time code to the program. It can talk with this bot alone, including the threads you started. Anyone who can send messages through the program can ask that bot to do work in Hide.
+1. In the bot overview, make a connection and give its one-time code to the program. It can read this bot's conversation and all its threads, and reply only in threads it started. Anyone who can send messages through the program can ask that bot to do work in Hide.
 2. Run `hide bot join <code>` in the program's home within ten minutes, on this computer or on another computer where only `hide` is installed. Copy the whole `hb1-…` code from the bot overview. The code carries the computer's relay room, its Noise public key and a single-use code that disappears on restart. If the answer was lost, retry the same command. A home finishes one join at a time. An unknown code needs a new code from the overview.
 3. Hide keeps a private key in that home's `~/.hide/access` (with the relay target when joined from another computer). Programs under the same account can read it. Later commands outside Hide's panes use the key. Choose among several keys with `HIDE_BOT=<name>`. A bot connection can list, send, reply and read for its bot, check `status` and `leave`; any other command is refused `bot_talk_only`.
 4. Over the relay from another computer, commands are text only (`--file` is refused `bot_files_unsupported`), `read --wait` is capped at thirty seconds and one command of a connection runs at a time (`relay_busy` beside it: run it again after the first ends). `read` and `list <bot>` leave out that computer's paths, and a long thread comes cut with `more`: read on with `--before`. When Hide is off on that computer commands fail immediately with `hide_offline` without queuing; `relay_unreachable` is a network problem here, and after `relay_answer_lost` the same command with the same `--intent` is safe to run again. On the computer running Hide, bot connections stay on loopback.
@@ -284,7 +285,7 @@ hide thread read <n> [--before <item>] [--json]
 - `read` masks credentials, refuses a session file whose path looks like a credential file (`credential_path_refused`) and a disconnected device (`device_unavailable`); read the record instead. `list`, `show` and `read` change nothing on the operator's screen.
 - `rename <id> <name>` gives a session the name every screen then calls it by, as the operator's `Rename…` does; `--clear` takes it back to its automatic name. Rename a session only when the operator asks you to; a rename made later inside the agent (Claude Code's `/rename`) wins over it.
 - `fold-ask` folds a question your own session asked, as your prompt's open questions list it, out of the operator's Needs You.
-- Every post to Hide Bot is a thread with its own conversation: `hide thread list` prints the newest threads first (20 unless you ask, 100 at most), one line each with its number, state, who opened it, its agent, replies, sessions and title.
+- `hide thread list` prints the lasting conversation first when present, then the newest threads (20 unless you ask, 100 at most), one line each with its number, state, who opened it, its agent, replies, sessions and title.
 - `hide thread read <n>` (or `#<n>`) prints the first post, then the replies up to 64 KiB with a line for each session, letter and question; when earlier replies were left out it names the `--before <item>` that reads them.
 - Who may run `hide thread` is who may run `hide session`, refused the same way, and it changes nothing either.
 

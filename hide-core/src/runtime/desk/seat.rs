@@ -907,6 +907,9 @@ impl SeatWorker {
         let Some(running) = &mut self.running else {
             return;
         };
+        if let Some(carried) = send.carried {
+            running.guide.handover(carried, send.recent);
+        }
         let text = running.guide.message(send.placement, send.kind, &send.text);
         running.node = Some(Arc::clone(&send.node));
         running.since_ms = crate::links::now_ms();
@@ -964,6 +967,9 @@ impl SeatWorker {
         }
         if let Some(running) = &mut self.running {
             running.thread = running.thread.or(open.thread);
+            if open.retell {
+                running.prepare_guide(open, false);
+            }
             return true;
         }
         self.tell(SeatReport::Starting { tag: open.tag });
@@ -999,19 +1005,7 @@ impl SeatWorker {
         }
         let fresh = send.resume.is_none() || resume_failed;
         if fresh || send.retell {
-            let mut brief = send.bot.brief.clone();
-            running.memory = send
-                .bot
-                .memory
-                .as_ref()
-                .and_then(|memory| memory.given(send.adapter, &running.session_id));
-            brief.memory = running.memory.as_ref().map(|given| given.text.clone());
-            let guide = if fresh {
-                hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
-            } else {
-                hide_desk::Guide::replacing(send.recent.clone())
-            };
-            running.guide = guide.with_bot(brief);
+            running.prepare_guide(send, fresh);
         }
         self.tell(SeatReport::Opened {
             tag: send.tag,
@@ -1708,6 +1702,24 @@ impl SeatWorker {
 }
 
 impl Running {
+    /// A changed brief reaches an open conversation the same way as a
+    /// loaded session whose guide was written by an older build.
+    fn prepare_guide(&mut self, send: &Open, fresh: bool) {
+        let mut brief = send.bot.brief.clone();
+        self.memory = send
+            .bot
+            .memory
+            .as_ref()
+            .and_then(|memory| memory.given(send.adapter, &self.session_id));
+        brief.memory = self.memory.as_ref().map(|given| given.text.clone());
+        let guide = if fresh {
+            hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
+        } else {
+            hide_desk::Guide::replacing(send.recent.clone())
+        };
+        self.guide = guide.with_bot(brief);
+    }
+
     /// Whether this process is the one `open` would open: the same agent,
     /// profile and bot, and its thread's session, or a new post's process
     /// for a thread that loads no session yet.
