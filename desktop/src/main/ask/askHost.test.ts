@@ -35,6 +35,11 @@ vi.mock("electron", () => {
     setVisibleOnAllWorkspaces() {}
     ignoring: unknown[] = [];
     page: Record<string, (...args: unknown[]) => void> = {};
+    getNativeWindowHandle() {
+      const handle = Buffer.alloc(8);
+      handle.writeBigUInt64LE(this.options.focusable === false ? 71n : 72n);
+      return handle;
+    }
     setIgnoreMouseEvents(...args: unknown[]) { this.ignoring = args; }
     opacity = 1;
     minimized = false;
@@ -264,13 +269,20 @@ describe("a press", () => {
       host.warm();
       await flush();
       const made = world.windows.find((window) => window.options.focusable === false)!;
+      const parked = { ...CHAT, pid: process.pid, id: "w-71" };
+      expect(host.passesMouse(parked)).toBe(true);
+      expect(host.passesMouse({ ...parked, id: "w-72" })).toBe(false);
+      expect(host.passesMouse({ ...parked, pid: process.pid + 1 })).toBe(false);
       expect([made.visible, made.opacity, made.ignoring, made.bounds]).toEqual([true, 0, [true], { x: 0, y: 0, width: 1728, height: 1117 }]);
       await host.press();
+      expect(host.passesMouse(parked)).toBe(false);
       expect([made.opacity, made.ignoring]).toEqual([1, [false]]);
       closePick();
       world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: made.webContents }, "cleared", 0, 0);
       expect([made.visible, made.opacity, made.ignoring]).toEqual([true, 0, [true]]);
+      expect(host.passesMouse(parked)).toBe(true);
       host.cool();
+      expect(host.passesMouse(parked)).toBe(false);
     });
   });
 

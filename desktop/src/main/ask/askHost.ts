@@ -289,6 +289,12 @@ export class AskHost {
     return window === this.ask && !this.askOut();
   }
 
+  /** Windows keeps one click-through window per display between picks. During a pick it takes the mouse. */
+  passesMouse(window: AdWindow): boolean {
+    return process.platform === "win32" && !this.session && window.pid === process.pid &&
+      this.overlays.some(({ window: overlay }) => !overlay.isDestroyed() && window.id === `w-${overlay.getNativeWindowHandle().readBigUInt64LE()}`);
+  }
+
   /** The hotkey. A press while a pick is up is ignored. */
   async press(): Promise<void> {
     // Every press is one line, so a press that changes nothing on the screen still shows in the log.

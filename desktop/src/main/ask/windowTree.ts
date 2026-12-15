@@ -6,14 +6,14 @@
 // for one whose page is not built yet, waits for it until its deadline and
 // then fails, so a page that is small, such as a sign-in form, could never be
 // read. There every read asks for the tree as it is
-// (`--force-electron-a11y`, which changes nothing in the app), and only a
-// small one is looked at again: a window of another kind is told at once by
-// the reader itself, a page still being built by the reader's own short wait,
+// (`--force-electron-a11y`, which changes nothing in the app), and a small
+// tree or an empty focused page is looked at again. The reader itself
+// identifies a native window at once, a page still being built by its short wait,
 // and a small page by reading the same twice with a size of its own. A
 // window whose page was read once is built, and is not waited for again.
 
 import { ASK_LIMITS } from "../../../../web/src/hostAsk";
-import { PAGE_ROLES } from "./act/find";
+import { isFocused, PAGE_ROLES } from "./act/find";
 import { AgentDesktopError, type AdNode, type AdSnapshot } from "./agentDesktop";
 
 const AS_IT_IS = "--force-electron-a11y";
@@ -25,6 +25,7 @@ const SETTLE_MS = 700;
 const MIN_READ_MS = 250;
 /** What the reader answers when its wait ended with the tree still small, or ran out. */
 const STILL_SMALL: ReadonlySet<string> = new Set(["ACTION_FAILED", "TIMEOUT", "timed_out"]);
+const stillSmall = (error: unknown): boolean => STILL_SMALL.has(String((error as { code?: unknown } | null)?.code));
 
 /** The reader's arguments for `windowId`'s whole tree, as deep as a bundle reads. */
 export const treeArgs = (windowId: string): string[] => ["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth)];
@@ -45,6 +46,17 @@ const pages = (read: AdSnapshot): AdNode[] => few(read.tree).filter((node) => PA
 
 /** Whether a page of it is built: one that is not has no size yet (measured on Windows 11, from a window's first moment on). */
 const shows = (read: AdSnapshot): boolean => read.complete && pages(read).some((page) => page.bounds !== undefined && page.bounds.width > 1 && page.bounds.height > 1);
+
+/** A browser frame can be large on its own. Only its focused page counts here: hidden tabs can stay empty. */
+function waitingForPage(node: AdNode): boolean {
+  if (PAGE_ROLES.has(node.role) && isFocused(node) && node.bounds?.width === 0 && node.bounds.height === 0 && !node.children?.length) return true;
+  return node.children?.some(waitingForPage) ?? false;
+}
+
+/** A complete frame is not a complete page. Only small trees need additional evidence from the reader. */
+function ready(read: AdSnapshot, acceptSmall: () => boolean): boolean {
+  return !waitingForPage(read.tree) && (!small(read) || acceptSmall());
+}
 
 /** Whether two reads say the same, but for their refs, which are new in every read. */
 const same = (a: AdSnapshot, b: AdSnapshot): boolean => {
@@ -70,7 +82,7 @@ export class BuiltPages {
   }
 }
 
-/** `windowId`'s tree by `read`, within `ms` as a whole. A large one costs one read, as before, and so does a small page already read once (`built`). */
+/** `windowId`'s tree by `read`, within `ms` as a whole. A large one with its page ready costs one read, as before, and so does a small page already read once (`built`). */
 export async function readWindowTree(windowId: string, read: ReadTree, ms: number, built: BuiltPages, platform: NodeJS.Platform = process.platform, now: () => number = Date.now): Promise<AdSnapshot> {
   if (platform !== "win32") return read([], ms);
   const tree = await readUntilBuilt(read, ms, built.has(windowId), now);
@@ -83,26 +95,34 @@ async function readUntilBuilt(read: ReadTree, ms: number, known: boolean, now: (
   const left = (): number => start + ms - now();
   let last = await read([AS_IT_IS], ms);
   // One its time cut is the caller's to take as it is, as before.
-  if (!last.complete || !small(last) || (known && shows(last))) return last;
-  // A page not built yet is read in a moment: a window that took this long and has no page is a small one of another kind.
-  if (pages(last).length === 0 && now() - start > SETTLE_MS) return last;
+  if (!last.complete || ready(last, () => known && shows(last))) return last;
+  let failed: unknown = new AgentDesktopError("read", "ACTION_FAILED");
   for (;;) {
-    const page = pages(last).length > 0;
-    const room = Math.max(left(), MIN_READ_MS);
-    let failed: unknown = new AgentDesktopError("read", "ACTION_FAILED");
+    const room = left();
+    if (room < MIN_READ_MS) break;
     try {
-      const told = await read([], page ? Math.min(SETTLE_MS, room) : room);
-      // Cut short and small, of a window with a page: what it had of one being built.
-      if (told.complete || !page || !small(told)) return told;
+      const told = await read([], Math.min(SETTLE_MS, room));
+      // Only the reader can tell a native window from a browser frame still waiting for its page.
+      if (ready(told, () => told.complete)) return told;
+      if (waitingForPage(told.tree)) last = told;
     } catch (error) {
-      if (!STILL_SMALL.has(String((error as { code?: unknown } | null)?.code))) throw error;
+      if (!stillSmall(error)) throw error;
       failed = error;
     }
-    if (left() < MIN_READ_MS) throw failed;
-    const next = await read([AS_IT_IS], left());
-    if (!small(next) || (shows(next) && same(last, next))) return next;
-    // Cut short now, or out of time: nothing says this is a page and not one being built.
-    if (!next.complete || left() < MIN_READ_MS) throw failed;
+    const remaining = left();
+    if (remaining < MIN_READ_MS) break;
+    let next: AdSnapshot;
+    try {
+      next = await read([AS_IT_IS], remaining);
+    } catch (error) {
+      if (!waitingForPage(last.tree) || !stillSmall(error)) throw error;
+      break;
+    }
+    if (ready(next, () => shows(next) && same(last, next))) return next;
     last = next;
+    if (!last.complete) break;
   }
+  // The browser frame is still useful, but it says nothing about the missing page.
+  if (waitingForPage(last.tree)) return { ...last, complete: false };
+  throw failed;
 }

@@ -20,8 +20,7 @@
 //   (`tellsItself`).
 //
 // A press inside the box, on anything else that holds it, or on a control
-// that does not say what it does is never apart. A key goes to what has the focus, and one with
-// a modifier is an app's shortcut, which may reach anything in the window.
+// that does not say what it does is never apart. A key goes to what has the focus.
 
 import type { AdNode, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
@@ -108,15 +107,14 @@ function draftsIn(tree: AdNode): Draft[] {
 }
 
 /**
- * What a press on `target` of `snapshot` reaches, or a key with a modifier
- * when `target` is null, and the boxes it does. `written` are the boxes Hide
+ * What a press on `target` of `snapshot` reaches, and the boxes it does. `written` are the boxes Hide
  * wrote into in this turn as the read has them; null when one of them is not
  * found for sure, so every press in the window that may send reaches it. A
  * read that stopped short may hide a draft anywhere.
  */
-export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, written: readonly AdNode[] | null, ask?: AskBox, sends = false): Promise<Reached> {
+export async function reachOf(snapshot: AdSnapshot, target: AdNode, written: readonly AdNode[] | null, ask?: AskBox, sends = false): Promise<Reached> {
   const { tree } = snapshot;
-  const at = target ? pathTo(tree, target) : null;
+  const at = pathTo(tree, target);
   const reaches = (line: readonly AdNode[] | null): boolean => !at || !line || !apart(line, at, sends);
   const wrote = (written ?? []).map((box) => pathTo(tree, box)).filter((line): line is AdNode[] => line !== null && reaches(line));
   // Where Hide wrote is not told for sure: whatever may send might send it.
@@ -140,6 +138,3 @@ export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, writt
   }
   return { reach, boxes, more: lost || !snapshot.complete };
 }
-
-/** Whether a key is plain, and so goes to what has the focus alone: Shift is the only modifier it may have. */
-export const plainKey = (key: string): boolean => key.replace(/\s+/g, "").toLowerCase().split("+").filter((part) => part !== "shift").length === 1;

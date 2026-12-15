@@ -4,7 +4,7 @@
 // step is done without asking.
 //
 // It is told from what the press would do: a control called by the act itself
-// (`namedFinal`); the Return of a box; beside words that are still to be sent
+// (`namedFinal`); Return in a box with a draft; beside words that are still to be sent
 // (`reachOf`), a control with no name, or one whose name could mean anything
 // ("확인", "OK", a link called "등록"); the yes of a dialog that asks about
 // one. What only opens something (a menu, a dialog, a compose box), a box, a
@@ -20,11 +20,11 @@ import type { AdNode, AdSnapshot } from "../agentDesktop";
 import { hiddenByState, innerText, ownText, nodeRole, repeatsInnerText } from "../roles";
 import type { PickWindow } from "../pick";
 import { hasWords, isEditable, isSecure, isSetting, normalizeFieldValue, pageAddress, readBox, searches } from "./box";
-import { isActivatingKey, isSendKey, normalizeKeyCombo, type ElementIdentity } from "./contract";
+import { isSendKey, normalizeKeyCombo, type ElementIdentity } from "./contract";
 import { alike, ENTRY_ROLES, entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo, ROWS_ROLES } from "./find";
 import { namedIn, namesOne, onlyReasks, saysAmount, saysNo, saysYes, type FinalKind } from "./finalWords";
 import { actOf, besideOf, called, namedFinal, opens, takesPress, tellsItself } from "./press";
-import { apart, plainKey, sharedParts, type Reached, type ReachedBox } from "./reach";
+import { apart, sharedParts, type Reached, type ReachedBox } from "./reach";
 import { digest, shownIn } from "./scene";
 
 /** How the step is made: a press on the control, or a key into what has the focus. */
@@ -33,14 +33,12 @@ export type FinalPress = { kind: "click" } | { kind: "press"; key: string };
 /** A hard-to-undo step as one read shows it: what it does, the control (or the element with the focus), and the boxes whose words go with it. */
 export type Final = { kind: FinalKind; press: FinalPress; control: AdNode; label: string; boxes: ReachedBox[]; more: boolean };
 
-/** What a press on `target` reaches in the read being judged (`reachOf`); null: anything in the window. */
-export type Reaching = (target: AdNode | null, sends: boolean) => Promise<Reached>;
+/** What a press on `target` reaches in the read being judged (`reachOf`). */
+export type Reaching = (target: AdNode, sends: boolean) => Promise<Reached>;
 
 /** Parts an app puts over its window to ask or tell something. */
 const ASKING_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog", "alert", "sheet"]);
 const DELETE_KEYS: ReadonlySet<string> = new Set(["delete", "backspace", "forwarddelete"]);
-/** Shortcuts every app keeps for editing, saving or looking something up, which send nothing. */
-const EDITING_KEYS: ReadonlySet<string> = new Set(["a", "b", "c", "f", "i", "k", "s", "u", "v", "x", "y", "z", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "tab", "escape", "esc", "backspace", "delete"]);
 
 /**
  * What a Return in the box at the end of `box` does, told by the buttons of
@@ -136,7 +134,8 @@ async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reach
     if (inBox >= 0) {
       const box = line.slice(0, inBox + 1);
       if (searches(box)) return null;
-      const { boxes, more } = await reaching(box.at(-1)!, false);
+      const { reach, boxes, more } = await reaching(box.at(-1)!, false);
+      if (reach === "clear") return null;
       return { kind: byReturn(tree, box), control, label: "", boxes, more };
     }
     const pressed = await ofControl(tree, control, reaching);
@@ -147,12 +146,9 @@ async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reach
     const asked = button ? await ofControl(tree, button, reaching) : null;
     return asked && { ...asked, control };
   }
-  if (isActivatingKey(key)) return inBox >= 0 ? null : ofControl(tree, control, reaching);
+  if (normalizeKeyCombo(key) === "space" && inBox < 0) return ofControl(tree, control, reaching);
   if (DELETE_KEYS.has(last) && inBox < 0) return { kind: "delete", control, label: "", boxes: [], more: false };
-  if (plainKey(key) || EDITING_KEYS.has(last)) return null;
-  // An app's own shortcut may reach any box of the window.
-  const { reach, boxes, more } = await reaching(null, false);
-  return reach === "clear" ? null : { kind: "submit", control, label: key, boxes, more };
+  return null;
 }
 
 /** Whether `press` on `control` (for a key, the element with the focus) is hard to undo in this read, and what it is. `said`: the agent says it is. */
