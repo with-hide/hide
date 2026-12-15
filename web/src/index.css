@@ -676,3 +676,28 @@ html[data-view-drag="row-resize"] * {
     color: var(--color-muted-foreground);
   }
 }
+
+/*
+ * The desktop host's small windows (`web/src/ask/`, Doop 리디자인 ②, ③). A card casts the same shadow in both themes (`WindowCard`),
+ * Light's floating shadow laid twice, since it stands over other apps' windows and not on Hide's own dark ground; and while
+ * an answer is being written in the small ask window a block in the working colour stands after its last word.
+ */
+@utility window-card-shadow {
+  box-shadow: var(--elevation-overlay), var(--elevation-overlay);
+}
+.ask-writing .cm-content > .cm-line:last-child::after {
+  content: "";
+  display: inline-block;
+  width: 0.54em;
+  height: 1.15em;
+  margin-left: 0.15em;
+  border-radius: var(--size-hairline);
+  vertical-align: -0.15em;
+  background: var(--agent-working);
+  animation: working-pulse calc(var(--motion-working-pulse) * 1s) steps(1) infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-writing .cm-content > .cm-line:last-child::after {
+    animation: none;
+  }
+}

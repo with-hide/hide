@@ -102,22 +102,40 @@ export function cropShot(shots: readonly ScreenShot[], dip: Rectangle, coords: C
 
 /** Each window's own picture, keyed by its macOS or Windows window number, each at most the bundle's long edge. */
 export type WindowPictures = Map<number, NativeImage>;
+/** Each window's app icon, keyed as its picture is; a window the system gave none for has none. */
+export type WindowIcons = Map<number, NativeImage>;
+
+/** An app icon's pixels: twice the size the small window draws it at. */
+const ICON_PIXELS = 32;
+
+/** An app icon as the PNG `data:` URL the small window draws. */
+export function iconUrl(icon: NativeImage): string {
+  return icon.resize({ width: ICON_PIXELS, height: ICON_PIXELS, quality: "best" }).toDataURL();
+}
 
 /**
  * Every window's own picture, taken at the press in one capture: a window
  * clicked later is attached as it was drawn then, with nothing that stood in
- * front of it. Null when the system gave none (no grant, no answer in time).
+ * front of it, with its app's icon. Null when the system gave none (no grant, no answer in time).
  */
-export async function captureWindowPictures(): Promise<WindowPictures | null> {
+export async function captureWindowPictures(): Promise<{ pictures: WindowPictures; icons: WindowIcons } | null> {
   const edge = ASK_LIMITS.imageLongEdge;
-  const sources = await bounded("window", () => desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: edge, height: edge }, fetchWindowIcons: false }));
+  const sources = await bounded("window", () => desktopCapturer.getSources({ types: ["window"], thumbnailSize: { width: edge, height: edge }, fetchWindowIcons: true }));
   if (!sources) return null;
   const pictures: WindowPictures = new Map();
+  const icons: WindowIcons = new Map();
   for (const source of sources) {
     const number = Number(/^window:(\d+):/.exec(source.id)?.[1]);
-    if (Number.isFinite(number) && !source.thumbnail.isEmpty()) pictures.set(number, source.thumbnail);
+    if (!Number.isFinite(number)) continue;
+    if (!source.thumbnail.isEmpty()) pictures.set(number, source.thumbnail);
+    if (source.appIcon && !source.appIcon.isEmpty()) icons.set(number, source.appIcon);
   }
-  return pictures;
+  return { pictures, icons };
+}
+
+/** The system's number in agent-desktop's window id, `w-<n>`; NaN for another shape. */
+export function windowNumber(id: string): number {
+  return Number(/^w-(\d+)$/.exec(id)?.[1]);
 }
 
 /**
@@ -131,7 +149,7 @@ export async function captureWindowPictures(): Promise<WindowPictures | null> {
  * the press, so nothing that stood in front of it is in an element's cut.
  */
 export function windowImage(pictures: WindowPictures | null, window: { id: string; bounds?: AdRect }, frame: AdRect, pixelsPerUnit: number, takenAt: number, element?: AdRect): AskImage | null {
-  const number = Number(/^w-(\d+)$/.exec(window.id)?.[1]);
+  const number = windowNumber(window.id);
   const picture = Number.isFinite(number) ? pictures?.get(number) : undefined;
   if (!picture) return null;
   const listed = window.bounds ?? frame;

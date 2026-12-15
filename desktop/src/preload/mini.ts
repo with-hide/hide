@@ -1,10 +1,11 @@
 // The screen mini's whole view of the host (`web/src/ask/hostMini.ts`, mission-156
 // takeover): what it shows in, the operator's answer, 멈추기 and the expand
-// arrow out. No Node API, no other channel; the main process hears these only
+// arrow and where its card stands out. No Node API, no other channel; the main process hears these only
 // from the mini's own top frame on the daemon origin (`ask/mini/miniWindow.ts`).
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../channel";
+import { MINI_CARD_CHANNEL, MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../channel";
+import type { CardBox } from "../../../web/src/hostAsk";
 import { readMiniView, type HideMiniBridge, type MiniView } from "../../../web/src/ask/hostMini";
 
 const bridge: HideMiniBridge = {
@@ -26,6 +27,9 @@ const bridge: HideMiniBridge = {
   },
   expand(): void {
     ipcRenderer.send(MINI_EXPAND_CHANNEL);
+  },
+  card(box: CardBox): void {
+    ipcRenderer.send(MINI_CARD_CHANNEL, box);
   },
   shown(id: string, kind: MiniView["kind"]): void {
     ipcRenderer.send(MINI_SHOWN_CHANNEL, id, kind);

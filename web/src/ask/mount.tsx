@@ -9,6 +9,7 @@ import { clientI18n } from "../i18n/translator";
 import { isInterfaceLanguage } from "../i18n/locale";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { AskApp } from "./AskApp";
+import { seeThrough } from "./page";
 
 export function mountAsk(root: Root, params: URLSearchParams) {
   const language = params.get("lang");
@@ -16,6 +17,7 @@ export function mountAsk(root: Root, params: URLSearchParams) {
     void clientI18n.changeLanguage(language);
     document.documentElement.lang = language;
   }
+  seeThrough();
   root.render(
     <StrictMode>
       <TooltipProvider>

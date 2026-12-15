@@ -26,7 +26,7 @@ const bundle: AskBundle = {
   image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1, source: "window", takenAt: 0, complete: true },
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
-const update = (over: Partial<AskUpdate>): AskUpdate => ({ session: "s1", picking: true, state: "ready", target: { kind: "region", app: "Slack", title: "#general" }, bundle, failure: null, ...over });
+const update = (over: Partial<AskUpdate>): AskUpdate => ({ session: "s1", pick: 0, icon: null, preview: null, maxHeight: 640, picking: true, state: "ready", target: { kind: "region", app: "Slack", title: "#general" }, bundle, failure: null, ...over });
 const t = ((words: string, values?: Record<string, unknown>) => (values ? `${words}:${JSON.stringify(values)}` : words)) as never;
 
 describe("askKey", () => {
@@ -54,10 +54,10 @@ describe("targetWords", () => {
     expect(targetWords(update({}), t)).toEqual({ name: 'ask.target.region:{"app":"Slack"}', detail: 'ask.target.read:{"count":1}' });
     // Windows names a process with its `.exe`, which the chip leaves out.
     expect(targetWords(update({ state: "reading", bundle: null, target: { kind: "window", app: "Aside.exe", title: "" } }), t).name).toBe('ask.target.window:{"app":"Aside"}');
-    expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t)).toMatchObject({ detail: "ask.target.failed", reason: "ask.target.permission" });
+    expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t)).toMatchObject({ detail: "ask.target.failed", reason: "ask.target.permission", next: "settings" });
     // The element pointed at left the window's list before it was picked: the chip asks to pick again.
     expect(targetWords(update({ state: "failed", bundle: null, failure: "gone" }), t).detail).toBe("ask.target.gone");
-    expect(targetWords(update({ state: "failed", bundle: null, failure: "read" }), t).detail).toBe("ask.target.failed");
+    expect(targetWords(update({ state: "failed", bundle: null, failure: "read" }), t)).toMatchObject({ detail: "ask.target.failed", reason: "ask.target.noText", next: "drag" });
     expect(targetWords(update({ bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.pictureOnly");
     expect(targetWords(update({ bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.failed");
   });

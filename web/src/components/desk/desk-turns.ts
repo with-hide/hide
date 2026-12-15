@@ -304,6 +304,26 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
   return { rows, items: partItems };
 }
 
+/** The items the small ask window leaves to Hide's own window: steps of an answer, and lines that name a setting. */
+const WINDOW_LEAVES: ReadonlySet<DeskItem["kind"]> = new Set(["job", "handed", "letter", "session_end", "answered", "model", "profile"]);
+
+/**
+ * The rows the small ask window draws (Doop 리디자인 ②): each message, an answer's own words, the working foot while it has
+ * none yet, and the cards and notices that need the operator. The steps an answer took are read in Hide's own window, and
+ * a turn that ended with words only between its steps keeps those.
+ */
+export function windowRows(rows: readonly DeskRow[]): DeskRow[] {
+  return rows.flatMap((row): DeskRow[] => {
+    if (row.kind === "compaction" || row.kind === "cut" || (row.kind === "item" && WINDOW_LEAVES.has(row.item.kind))) return [];
+    if (row.kind !== "segment") return [row];
+    const { source, lastWords } = row.segment;
+    const between = !source.live && lastWords === null;
+    const words = row.segment.rows.flatMap((one): ConversationRow[] => (one.kind === "text" ? [one] : one.kind === "progress" && between ? [{ ...one, kind: "text", live: false }] : []));
+    const drawn = words.length > 0 ? words : row.segment.rows.filter((one) => one.kind === "foot");
+    return drawn.length > 0 ? [{ ...row, segment: { ...row.segment, rows: drawn } }] : [];
+  });
+}
+
 /**
  * The key of the row that draws Desk item `item`, the one place an item is found among `deskRows`' rows: a reply's
  * first row (keyed by the reply's id), an item's own row, or the row it stands in inside the reply it came in (a card
