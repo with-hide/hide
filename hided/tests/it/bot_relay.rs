@@ -870,9 +870,13 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
     )
     .unwrap();
     let relay_env = [("HIDE_RELAY_URL", relay.url.as_str())];
-    tool_on_b
-        .run_with(&["bot", "join", &codes[1], "--json"], &relay_env)
-        .refused("access_join_pending");
+    let next = tool_on_b.run_with(&["bot", "join", &codes[1], "--json"], &relay_env);
+    assert_eq!(
+        next.json()["error"]["code"],
+        "bot_join_pending",
+        "{}",
+        next.out
+    );
     assert!(pending.exists());
     let finished = tool_on_b.run_with(&["bot", "join", &codes[0], "--json"], &relay_env);
     assert!(finished.ok, "{}", finished.out);
