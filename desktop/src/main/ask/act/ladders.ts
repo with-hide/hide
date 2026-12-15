@@ -764,7 +764,7 @@ const isRowName = (node: AdNode, inRow: boolean): boolean => inRow && node.role 
 const isEmptySearch = (node: AdNode): boolean => {
   const inside = node.children ?? [];
   const searches = (child: AdNode): boolean => child.role === "button" && !child.children?.length && hasWords(child.name ?? "") && (child.name ?? "").trim() === (node.name ?? "").trim();
-  return node.role === "textfield" && node.value === undefined && !isSecure(node) && !isFocused(node) && !isCut(node) && inside.length === 1 && inside.every(searches);
+  return node.role === "textfield" && node.value === undefined && !isSecure(node) && !isCut(node) && inside.length === 1 && inside.every(searches);
 };
 
 /** The address a browser's own bar shows in this read (`browserFrame`), or null. */

@@ -898,6 +898,7 @@ describe("ActHost", () => {
 
     it("presses beside row names no one is editing and an empty search box", async () => {
       expect(await pressing(outline(cell(nameBox())), { role: "toolbar", children: [search()] })).toEqual(["ok", 1]);
+      expect(await pressing(search({ states: ["focused"] }))).toEqual(["ok", 1]);
       for (const role of ["row", "listitem", "option"]) expect(await pressing({ role: "list", children: [{ role, children: [nameBox()] }] }), role).toEqual(["ok", 1]);
     });
 
@@ -911,7 +912,6 @@ describe("ActHost", () => {
       "a box in a row of a page": { role: "webarea", children: [outline(cell(nameBox()))] },
       "a page in a row": outline(cell({ role: "webarea", children: [nameBox()] })),
       "a search box with words in it": search({ value: "회의" }),
-      "a search box with the keyboard in it": search({ states: ["focused"] }),
       "a box that holds a button of another name": search({ name: "Message" }),
       "a box that holds words beside its button": search({ children: [...search().children!, { role: "statictext", value: "글" }] }),
       "a page's box that holds a button of its name": { role: "webarea", children: [search()] },
