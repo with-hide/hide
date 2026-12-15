@@ -25,13 +25,15 @@ use tokio::sync::watch;
 
 use super::{BotSlotError, Mobile, phone};
 
-/// How long a bot session waits for the peer to read its final encrypted
-/// answer and close the relay socket before `relay::serve` sends
-/// `ClientMessage::Close` (which preempts unread outbound frames in
-/// `hide-relay/src/server.rs`). Normal peers close within one round trip.
+/// The most a bot session holds its relay seat after its final answer while
+/// the outside peer reads it and leaves. The outside command closes as soon
+/// as it has the answer, and the relay's `PeerLeft` ends this session at once
+/// (`send_and_drain`); this is only the cap for a peer that never leaves,
+/// after which `relay::serve` sends `ClientMessage::Close`, which preempts
+/// frames the peer has not read (`hide-relay/src/server.rs`).
 const ANSWER_CLOSE_GRACE: Duration = Duration::from_secs(3);
-/// Shorter drain window for refusals so unauthenticated peers cannot hold
-/// relay slots open.
+/// The same cap for a refusal, shorter so an unadmitted peer cannot hold one
+/// of the room's four seats.
 const REFUSAL_CLOSE_GRACE: Duration = Duration::from_secs(1);
 
 fn diagnostic(connection: u64, kind: &str, reason: &str) {
@@ -74,9 +76,12 @@ async fn send_message(
     true
 }
 
-/// Sends one final `BotServerMessage` and gives the relay up to `grace` for
-/// the peer to receive it and close the socket before `relay::serve` emits
-/// `ClientMessage::Close`.
+/// Sends one final `BotServerMessage`, then waits for the peer to leave: the
+/// relay's `PeerLeft` drops this session's inbound queue (or aborts its task),
+/// so `recv` returns as soon as the outside command has read the answer and
+/// closed. A frame from the peer instead also ends the wait, since a one-shot
+/// session takes nothing after its request. `grace` only caps a peer that
+/// never leaves.
 async fn send_and_drain(
     socket: &mut phone::Socket,
     connection: u64,
@@ -132,8 +137,9 @@ fn error_message(raw_code: &str) -> BotServerMessage {
 }
 
 /// Serves one Noise session whose first decrypted message named `client_kind: "bot"`.
-/// Always returns after queuing at most one `BotServerMessage`, letting
-/// `relay::serve` send `Output::Closed` right behind it.
+/// Always returns after queuing at most one `BotServerMessage` and waiting
+/// for the peer to leave (`send_and_drain`), so the routing close that
+/// `relay::serve` sends behind it never cuts off the answer.
 pub(super) async fn serve_socket(
     mut socket: phone::Socket,
     first_text: String,
