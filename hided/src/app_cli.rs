@@ -14,13 +14,13 @@ use crate::browser_control::{BrowserControl, Failure, HostCallError};
 use crate::env::Env;
 
 pub const USAGE: &str = "hide app read [--app <name>] [--window <id>] [--json]\n\
-     hide app fill <ref> <text> [--app <name>] [--window <id>] [--json]\n\
+     hide app fill <ref> <text> [--replace] [--app <name>] [--window <id>] [--json]\n\
      hide app click <ref> [--app <name>] [--window <id>] [--json]\n\
      hide app scroll (up|down|left|right|<ref>) [--amount <n>] [--app <name>] [--window <id>] [--json]\n\
      hide app type <text> [--ref <ref>] [--app <name>] [--window <id>] [--json]\n\
      hide app press <key> [--ref <ref>] [--app <name>] [--window <id>] [--json]";
 
-pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action re-reads the window. Use `fill` to put text in a box and stop there: sending is the operator's own, and Hide refuses a send (`send_by_user`).";
+pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action re-reads the window. Use `fill` to put text in a box and stop there; over words Hide did not write it is refused (`replaces_text`) unless `--replace` says the operator means them replaced. Sending is the operator's own, and Hide refuses a send (`send_by_user`).";
 
 /// The desktop host's call for `hide app` (`ACT_PATH`, `desktop/src/main/ask/act/contract.ts`).
 const HOST_PATH: &str = "/app-act";
@@ -58,6 +58,10 @@ pub enum AppActAction {
     Fill {
         r#ref: String,
         text: String,
+        /// The operator asked for the words in the box to be replaced, or
+        /// agreed to it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        replace: bool,
     },
     Click {
         r#ref: String,
@@ -106,7 +110,7 @@ impl AppActCommand {
         }
         match &self.action {
             AppActAction::Read => true,
-            AppActAction::Fill { r#ref, text } => valid_ref(r#ref) && valid_field_text(text),
+            AppActAction::Fill { r#ref, text, .. } => valid_ref(r#ref) && valid_field_text(text),
             AppActAction::Click { r#ref } => valid_ref(r#ref),
             AppActAction::Scroll {
                 direction,
@@ -288,6 +292,7 @@ pub(crate) fn valid_ref(value: &str) -> bool {
 pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, String> {
     let verb = args.next().map(String::as_str).ok_or(USAGE)?;
     let mut json_flag = false;
+    let mut replace = false;
     let mut app: Option<String> = None;
     let mut window_id: Option<String> = None;
     let mut amount: Option<u32> = None;
@@ -303,6 +308,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         match arg.as_str() {
             "--" => after_dash = true,
             "--json" if !json_flag => json_flag = true,
+            "--replace" if !replace && verb == "fill" => replace = true,
             "--app" if app.is_none() => {
                 let value = args
                     .next()
@@ -339,6 +345,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             AppActAction::Fill {
                 r#ref: words[0].to_owned(),
                 text: words[1].to_owned(),
+                replace,
             }
         }
         "click"
@@ -718,8 +725,20 @@ mod tests {
             AppActAction::Fill {
                 r#ref: "@s1:e2".to_owned(),
                 text: "--leading-dash".to_owned(),
+                replace: false,
             }
         );
+        // `--replace` reaches the desktop host only when it was given, and only on `fill`.
+        let replace = parse(words(&["fill", "@s1:e2", "새 글", "--replace"]).iter()).unwrap();
+        assert_eq!(
+            replace.command.host_frame("pane:1", None)["action"],
+            json!({"kind": "fill", "ref": "@s1:e2", "text": "새 글", "replace": true})
+        );
+        assert_eq!(
+            fill.command.host_frame("pane:1", None)["action"],
+            json!({"kind": "fill", "ref": "@s1:e2", "text": "--leading-dash"})
+        );
+        assert!(parse(words(&["type", "새 글", "--replace"]).iter()).is_err());
 
         let click = parse(words(&["click", "@e3", "--window", "w-10"]).iter()).unwrap();
         assert_eq!(
@@ -809,6 +828,7 @@ mod tests {
             action: AppActAction::Fill {
                 r#ref: "@s1:e2".to_owned(),
                 text: long,
+                replace: false,
             },
         };
         assert!(!command.valid());
@@ -817,6 +837,7 @@ mod tests {
             action: AppActAction::Fill {
                 r#ref: "@s1:e2".to_owned(),
                 text: "a\u{7}b".to_owned(),
+                replace: false,
             },
         };
         assert!(!bell.valid());

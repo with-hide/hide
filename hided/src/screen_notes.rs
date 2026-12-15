@@ -15,7 +15,9 @@
 //! was asked ended it, so that question goes too (review S5). A withdrawal
 //! reads which hosts run when it runs, and takes only questions asked
 //! before that read, so a host that registered meanwhile keeps its own
-//! (review S7).
+//! (review S7). A host that lets its requests go while it runs on, as Ask
+//! with a hotkey turned off does, names them (`EndedAsks`), and their
+//! questions go the same way.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -45,6 +47,26 @@ pub const MAX_ASKED: usize = 64;
 enum Job {
     Note { id: String, body: Value },
     Withdraw,
+    Ended(Vec<String>),
+}
+
+/// The screen requests a running desktop host let go of by itself.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndedAsks {
+    pub owner_pid: i32,
+    pub ids: Vec<String>,
+}
+
+impl EndedAsks {
+    /// The host's own requests among them: it ends no other host's.
+    fn own(&self) -> Vec<String> {
+        self.ids
+            .iter()
+            .filter(|id| host_of(id) == Some(self.owner_pid))
+            .cloned()
+            .collect()
+    }
 }
 
 /// The one owner of the notes to the desktop host.
@@ -118,10 +140,19 @@ impl ScreenNotes {
         }
     }
 
+    /// A running host let its own requests go: their questions leave Needs
+    /// You and the phone, as ones it says it no longer holds do.
+    pub fn ended(&self, asks: &EndedAsks) {
+        let ids = asks.own();
+        if !ids.is_empty() {
+            self.hand(Job::Ended(ids));
+        }
+    }
+
     fn hand(&self, job: Job) -> bool {
         let id = match &job {
             Job::Note { id, .. } => Some(id.clone()),
-            Job::Withdraw => None,
+            Job::Withdraw | Job::Ended(_) => None,
         };
         let handed = self
             .jobs
@@ -167,6 +198,11 @@ fn run(
                 withdrawing.store(false, Ordering::SeqCst);
                 let before = hide_core::links::now_ms();
                 core.desk_withdraw_screen_asks(control.owner_marks(), before);
+            }
+            Ok(Job::Ended(ids)) => {
+                for id in ids {
+                    core.desk_withdraw_screen_ask(id);
+                }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
@@ -243,7 +279,7 @@ fn lost(id: &str, why: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_ASKED, admit, host_of, keep};
+    use super::{EndedAsks, MAX_ASKED, admit, host_of, keep};
     use serde_json::json;
     use std::collections::VecDeque;
 
@@ -281,6 +317,17 @@ mod tests {
         assert!(!admit(&held));
         held.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
         assert!(admit(&held));
+    }
+
+    #[test]
+    fn a_host_ends_only_its_own_requests() {
+        let asks = EndedAsks {
+            owner_pid: 41,
+            ids: ["s-41-a", "s-4-b", "p-1", "s-41-c"]
+                .map(str::to_owned)
+                .into(),
+        };
+        assert_eq!(asks.own(), ["s-41-a", "s-41-c"]);
     }
 
     #[test]

@@ -13820,6 +13820,12 @@
             "command": "app fill",
             "options": [
                 {
+                    "name": "--replace",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--app",
                     "required": false,
                     "requires": [],
@@ -14036,7 +14042,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:c5524323d6cac71349464facffdb031ded098716cd3a48b8b91ffa0b4c8e729a",
+    "digest": "sha256:4f7f86efd241d2debd53296d94146a44d0d770cf8ee50b140b61c35ba78caa22",
     "envelopes": {
         "access": {
             "answer": "value",

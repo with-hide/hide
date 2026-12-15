@@ -318,6 +318,10 @@ pub fn router(state: AppState) -> Router {
             "/browser-control/action",
             post(browser_control_action).layer(browser_control_limit),
         )
+        .route(
+            "/browser-control/screens-ended",
+            post(end_screen_asks).layer(browser_control_limit),
+        )
         .route("/", get(static_asset))
         .route("/assets/{*path}", get(static_asset))
         // The desktop app's view of a paired machine (`remote_screen`).
@@ -496,6 +500,20 @@ async fn register_browser_control(
 /// phone, and one a running host holds stays (`ScreenNotes::withdraw`).
 fn withdraw_screen_asks(state: &AppState) {
     state.screen_notes.withdraw();
+}
+
+/// The screen requests a desktop host that still runs let go itself, as
+/// Ask with a hotkey turned off does: their questions go too.
+async fn end_screen_asks(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::Json(request): axum::Json<crate::screen_notes::EndedAsks>,
+) -> Response {
+    if !browser_route_authorized(&headers, &state) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    state.screen_notes.ended(&request);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn release_browser_control(
