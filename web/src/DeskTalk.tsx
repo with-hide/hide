@@ -197,12 +197,14 @@ function DraftComposer({ boxKey, typing, actions, agent, opening, face, inputRef
   at.current = caret;
   // The box left for another place comes back with its caret where it stood.
   useEffect(() => () => useUiStore.getState().setDeskBox(boxKey, { caret: at.current }), [boxKey]);
-  // Before the paint, so no key typed after the press falls between two boxes.
+  // Before the paint, so no key typed after the press falls between two boxes. A menu whose item was the press still holds
+  // the keyboard then and takes it straight back, so the box asks again as each layer over the room closes.
+  const layers = useUiStore((s) => (takes ? s.escapeLayers : null));
   useLayoutEffect(() => {
     if (!takes || folded) return;
     inputRef.current?.focus(at.current);
-    onTaken();
-  });
+    if (inputRef.current?.focused()) onTaken();
+  }, [takes, folded === null, layers]);
   const mentions = useShellStore((s) => s.deskMentions);
   const commandSection = useShellStore((s) => s.deskCommands);
   // Written in, the box opens the agent its next message goes to (mission-132), `준비 중` until it opened.

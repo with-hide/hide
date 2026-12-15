@@ -64,8 +64,7 @@ export function changeBox(boxes: Readonly<Record<string, DeskBox>>, key: string,
   const next = { ...(boxes[key] ?? EMPTY_BOX), ...change };
   if (boxEmpty(next)) {
     if (!(key in boxes)) return boxes;
-    const { [key]: _gone, ...rest } = boxes;
-    return rest;
+    return Object.fromEntries(Object.entries(boxes).filter(([one]) => one !== key));
   }
   return { ...boxes, [key]: next };
 }

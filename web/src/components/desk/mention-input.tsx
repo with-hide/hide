@@ -10,7 +10,7 @@ import { caretRect } from "./caret-line";
 import { DeskMentionChip } from "./desk-chat";
 
 /** What the composer asks of the box: the keyboard, at `caret` in the draft's text when given, and the caret at a place. */
-export type MentionInputHandle = { focus: (caret?: number) => void; place: (caret: number) => void };
+export type MentionInputHandle = { focus: (caret?: number) => void; place: (caret: number) => void; /** Whether the box holds the keyboard. */ focused: () => boolean };
 
 // The box is an editable element whose text nodes the browser owns while the
 // operator types, Hangul composition included; React never renders into it.
@@ -225,6 +225,7 @@ export function MentionInput({ draft, label, placeholder, autoFocus = false, cla
   }, [onCaret]);
 
   useImperativeHandle(ref, () => ({
+    focused: () => box.current !== null && document.activeElement === box.current,
     focus: (caret) => {
       const element = box.current;
       if (caret === undefined || !element || document.activeElement === element) return focusBox();
