@@ -39,6 +39,24 @@ impl NodeLink for Node {
             Call::ShellIntegration => {
                 json!({"command": ["/bin/sh"], "readiness": "plain", "env": {}})
             }
+            Call::Registrable {
+                path,
+                confirmed_outside_home: None,
+            } => match path.as_str() {
+                "/somewhere/else" => {
+                    return Err(LinkError::Refused(hide_node_link::HostError::new(
+                        hide_node_link::ErrorCode::NotFound,
+                        "no such folder",
+                    )));
+                }
+                "C:/ci-runner" => {
+                    return Err(LinkError::Refused(
+                        hide_node_link::HostError::needs_confirmation(None, "outside home".into()),
+                    ));
+                }
+                "/home/me/repo/src" => json!({"root": "/home/me/repo", "is_git": true}),
+                _ => json!({"root": path, "is_git": false}),
+            },
             Call::Directory { path } => {
                 let mut folders = self.folders.lock().unwrap();
                 let there = match folders.len() {
@@ -1366,7 +1384,7 @@ impl Spawner {
 
 /// A device's projects arrive with its first session: until then a folder
 /// there is still loading, never refused as unheld; once they are listed, a
-/// folder no project of the device holds is refused as that.
+/// folder no project holds may open on the device.
 #[test]
 fn a_folder_of_a_device_whose_projects_have_not_arrived_is_loading() {
     const FOLDER: &str = "/srv/notes";
@@ -1380,8 +1398,88 @@ fn a_folder_of_a_device_whose_projects_have_not_arrived_is_loading() {
         &spawner,
         Fact::Known(project(hide_project::ProjectKind::Folder)),
     );
-    assert_eq!(ask(), Err(unheld(FOLDER)));
+    owner(&spawner, DEVICE, FOLDER);
+    ask().unwrap();
+    assert_temporary(&spawner.runtime, DEVICE, FOLDER);
+}
+
+fn owner(spawner: &Spawner, device: &str, path: &str) {
+    let mark = crate::checkout_owner::owner_mark(device, path);
+    spawner.device.lock().unwrap().owners = vec![("w2".into(), Some(mark))];
+}
+
+fn assert_temporary(runtime: &Arc<Mutex<Runtime>>, device: &str, path: &str) {
+    let runtime = runtime.lock().unwrap();
+    let mut registrations = runtime
+        .snapshot
+        .ui_state
+        .workspace_registrations
+        .iter()
+        .filter(|row| row.device_id == device && row.path == path);
+    let row = registrations.next().expect("the started agent's project");
+    assert!(
+        row.temporary
+            .as_ref()
+            .is_some_and(|temp| temp.opener.is_none())
+    );
+    assert!(registrations.next().is_none());
+}
+
+#[test]
+fn an_unheld_folder_opens_once_where_the_agent_starts() {
+    for device in [None, Some(DEVICE)] {
+        let spawner = if device.is_some() {
+            caller_here_with_device()
+        } else {
+            local_spawner()
+        };
+        let machine = device.unwrap_or(crate::node::TEST_NODE);
+        let (asked, path) = if device.is_some() {
+            (r"C:\Users\me\notes", "C:/Users/me/notes")
+        } else {
+            ("/home/me/notes", "/home/me/notes")
+        };
+        owner(&spawner, machine, path);
+        let start = || spawner.spawn_in_folder("notes", false, device, Some(asked));
+        let child = start().unwrap();
+        assert_eq!(start().unwrap()["id"], child["id"]);
+        assert_eq!(
+            spawner.device.lock().unwrap().launched,
+            [("w2".to_owned(), path.to_owned())]
+        );
+        assert_eq!(spawner.ledger().spawns.len(), 1);
+        assert_temporary(&spawner.runtime, machine, path);
+    }
+}
+
+#[test]
+fn a_refused_folder_or_failed_start_adds_no_project() {
+    let spawner = local_spawner();
+    let before = spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .snapshot
+        .ui_state
+        .workspace_registrations
+        .clone();
+    let start = |path| spawner.spawn_in_folder("notes", false, None, Some(path));
+    assert_eq!(start("/somewhere/else"), Err("spawn_folder_missing".into()));
+    assert_eq!(start("/home/me/repo/src"), Err(is_git("/home/me/repo/src")));
     assert!(spawner.ledger().spawns.is_empty());
+    owner(&spawner, crate::node::TEST_NODE, "/home/me/notes");
+    spawner.device.lock().unwrap().lost_reads = 1;
+    assert!(start("/home/me/notes").is_err());
+    assert_eq!(
+        spawner
+            .runtime
+            .lock()
+            .unwrap()
+            .snapshot
+            .ui_state
+            .workspace_registrations,
+        before
+    );
 }
 
 /// How the paired machine of these tests and the caller's know each other.
@@ -1688,7 +1786,7 @@ fn a_git_project_keeps_repo_and_branch_required() {
         path_read(LOCAL_CHECKOUT, Some(hide_project::ProjectKind::Folder));
     assert_eq!(
         spawner.spawn_in_folder("unknown", false, None, Some("/somewhere/else")),
-        Err(unheld("/somewhere/else"))
+        Err("spawn_folder_missing".into())
     );
     assert!(spawner.ledger().spawns.is_empty());
     for method in [
