@@ -1617,10 +1617,9 @@ impl CoreLink for PeerCore {
             .value()
     }
 
-    fn project(&self, key: &str, path: &str, within: Duration) -> Result<Value, String> {
+    fn project(&self, key: &str, command: Value, within: Duration) -> Result<Value, String> {
         let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
-        self.ask(key, None, Ask::Project, json!({ "path": path }), within)?
-            .value()
+        self.ask(key, None, Ask::Project, command, within)?.value()
     }
 
     fn outbox_moved(&self) {
@@ -2925,7 +2924,7 @@ mod tests {
         lock(&pair.pc_core.calls).push_back(Ok(json!({"kind": "folder"})));
         let (service, to) = (Arc::clone(&pair.mac_service), pair.pc_key.clone());
         let answer = tokio::task::spawn_blocking(move || {
-            service.project(&to, "/srv/notes", Duration::from_secs(30))
+            service.project(&to, json!({"path": "/srv/notes"}), Duration::from_secs(30))
         });
         assert_eq!(answer.await.unwrap(), Ok(json!({"kind": "folder"})));
         assert_eq!(

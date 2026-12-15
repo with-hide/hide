@@ -36,7 +36,7 @@ pub fn start(command: &mut Command) -> std::io::Result<OwnedChild> {
 }
 
 /// Where a guest's node stands, as its guest is told.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub enum Phase {
     /// Not running, why, and whether this host starts it again by itself.
     Stopped {
@@ -47,7 +47,8 @@ pub enum Phase {
     /// Being started.
     Starting,
     /// Running and bound: its link and tap endpoints take connections.
-    Ready(Running),
+    /// Its first idle report follows the holder scan, even on older builds.
+    Ready(Running, watch::Receiver<bool>),
 }
 
 /// What a running node said of itself in its ready line.
@@ -344,7 +345,7 @@ impl GuestNode {
     /// The node as it runs now, when it does.
     pub fn running(&self) -> Option<Running> {
         match &*self.phase.borrow() {
-            Phase::Ready(running) => Some(running.clone()),
+            Phase::Ready(running, _) => Some(running.clone()),
             _ => None,
         }
     }
@@ -813,13 +814,17 @@ impl GuestNode {
             "guest_node.ready",
             json!({"build": running.build, "build_id": running.build_id, "pid": child.id()}),
         );
-        self.phase.send_replace(Phase::Ready(Running {
-            // The build is the folder this host started it from, whatever
-            // the node says; a node started from anywhere else is taken at
-            // its word.
-            build_id: built.map_or(running.build_id.clone(), str::to_owned),
-            ..running
-        }));
+        let (listed, scan) = watch::channel(false);
+        self.phase.send_replace(Phase::Ready(
+            Running {
+                // The build is the folder this host started it from, whatever
+                // the node says; a node started from anywhere else is taken at
+                // its word.
+                build_id: built.map_or(running.build_id.clone(), str::to_owned),
+                ..running
+            },
+            scan,
+        ));
         // While the node says it is idle it is ended after the contract's
         // wait; anything it says first starts the wait again.
         let mut idle = false;
@@ -841,7 +846,12 @@ impl GuestNode {
                 },
             };
             match FromNode::parse(&line) {
-                Some(FromNode::Idle(now)) => idle = now,
+                Some(FromNode::Idle(now)) => {
+                    if !*listed.borrow() {
+                        listed.send_replace(true);
+                    }
+                    idle = now;
+                }
                 Some(FromNode::Event(_)) => self.relay(&line),
                 // A report the box had no room for. This build's node
                 // keeps only what a pane sends, and answers that pane.
