@@ -1948,11 +1948,12 @@ it("lists the bot's threads from the pill: now, where outside talk came from, th
 // and a search of every word written, whose hit opens the thread at its message. The list comes back as it was left.
 it("finds a thread by any words exchanged in it on a computer that looks for them, and comes back to the search", async () => {
   const phone = await connect();
-  const { q, all, click, calls, type, answer, unmount } = phone;
+  const { q, all, serve, click, calls, type, answer, lose, reconnect, unmount } = phone;
   try {
     const at = (hours: number) => ({ last_at_unix_ms: NOW - hours * 3_600_000, last_reply_at_unix_ms: NOW - hours * 3_600_000, state: "done" as const, mark: "quiet" as const });
     const program = (number: number, hours: number) => row(number, { outside: "program", from: "Hermes", ...at(hours) });
-    await openTalk(phone, talking({ rows: [row(5, at(1)), program(6, 2)], bot: { more: true, sources: [70], listed: 3, outside: [{ place: "program", name: "Hermes", threads: 2, last_at_unix_ms: NOW }] } }));
+    const frame = (rev: number) => talking({ rows: [row(5, at(1)), program(6, 2)], bot: { rows_rev: rev, more: true, sources: [70], listed: 3, outside: [{ place: "program", name: "Hermes", threads: 2, last_at_unix_ms: NOW }] } });
+    await openTalk(phone, frame(1));
     await click("[data-desk-head-now]");
     const [own, outside] = calls().slice(-2);
     expect([own!.call, outside!.call]).toEqual([false, true].map((outside) => ({ threads: { bot: "deploy", outside, find: "", from: null } })));
@@ -1982,6 +1983,12 @@ it("finds a thread by any words exchanged in it on a computer that looks for the
     expect((q("[data-phone-bot-search]") as HTMLInputElement).value).toBe("harvest moon");
     expect(items("[data-phone-bot-found]")).toEqual(["3"]);
     expect(calls()).toHaveLength(asked);
+    // A thread that changed is looked through by itself; a connection that came back has every list read from its top.
+    await serve(frame(2));
+    expect(calls().at(-1)!.call).toEqual({ threads: { bot: "deploy", outside: true, find: "harvest moon", from: null, since: 1 } });
+    await lose();
+    await reconnect(frame(2));
+    expect(calls().slice(-2).map((one) => one.call)).toEqual([false, true].map((outside) => ({ threads: { bot: "deploy", outside, find: "harvest moon", from: null } })));
   } finally {
     await unmount();
   }

@@ -1,22 +1,30 @@
 // The pick overlay's page, one per display (Ask with a hotkey, Doop redesign ①).
-// The host sends what to draw: this display's bounds, theme and OS, the windows
-// front to back with their pre-sorted hit-testable elements, and the picked
-// target, all in screen DIPs. The page draws element/window hover and live
-// drag cutouts locally at 60fps with zero OS calls, notifies the host once when
-// hovering an unread background window (lazy I1 load), and tells the host only
-// a click, with the ids of what it outlined there, or a finished drag in screen DIPs. The keyboard never comes here: the
-// window cannot be focused, and Escape is the host's.
+// The host sends what to draw: this display's bounds, theme and OS, where the
+// pointer was at the press, whether the operator still chooses (Hide's face
+// stands beside the pointer then), the windows front to back with their
+// pre-sorted hit-testable elements, and the picked target, all in screen
+// DIPs. The windows and the target come after the press: until then the page
+// draws the face alone and takes a press or a drag all the same. A null state
+// ends the pick: the page draws nothing and says so (`cleared`), and the same
+// page draws the next one. The page
+// draws the face, the hover and the live drag cutout locally at 60fps with zero OS calls, and tells the host
+// each change of what it outlines (which reads an unread window, and is what typing without a pick asks about),
+// the start of a drag, a click, with the ids of what it outlined there, or a finished drag, in screen DIPs. The keyboard
+// never comes here: the window cannot be focused, and Escape is the host's.
 "use strict";
 
 // A press that moves less than this many DIPs is a click; the main process takes the page's call (`ask/pick.ts`).
 const DRAG_THRESHOLD = 4;
 const TAG_GAP = 6;
 const EDGE_PAD = 4;
+/** The face's place from the pointer's tip; at the screen's right or bottom edge it stands on the pointer's other side. */
+const FACE_OFFSET = { x: 16, y: 18 };
 
 let state = null;
 let press = null;
 let lastPoint = null;
-const requestedWindows = new Set();
+/** The window and element last told to the host as outlined. */
+let told = "";
 
 const target = document.getElementById("target");
 const targetTag = document.getElementById("target-tag");
@@ -24,13 +32,23 @@ const hover = document.getElementById("hover");
 const hoverLabel = document.getElementById("hover-label");
 const drag = document.getElementById("drag");
 const dragLabel = document.getElementById("drag-label");
+const face = document.getElementById("face");
+const faceWords = document.getElementById("face-words");
 const dims = ["top", "bottom", "left", "right"].map((side) => document.getElementById(`dim-${side}`));
 
-function place(element, rect) {
-  element.style.left = `${rect.x - state.display.x}px`;
-  element.style.top = `${rect.y - state.display.y}px`;
-  element.style.width = `${rect.width}px`;
-  element.style.height = `${rect.height}px`;
+/**
+ * Places a box over `rect`, `around` larger on each side for a border drawn around it, cut to this display: a window that
+ * fills the screen, or reaches past it, keeps its whole edge in sight.
+ */
+function place(element, rect, around = 0) {
+  const left = Math.max(0, rect.x - state.display.x - around);
+  const top = Math.max(0, rect.y - state.display.y - around);
+  const right = Math.min(state.display.width, rect.x - state.display.x + rect.width + around);
+  const bottom = Math.min(state.display.height, rect.y - state.display.y + rect.height + around);
+  element.style.left = `${left}px`;
+  element.style.top = `${top}px`;
+  element.style.width = `${Math.max(0, right - left)}px`;
+  element.style.height = `${Math.max(0, bottom - top)}px`;
 }
 
 function overlaps(rect) {
@@ -42,7 +60,7 @@ function holds(rect, x, y) {
   return x >= rect.x && y >= rect.y && x < rect.x + rect.width && y < rect.y + rect.height;
 }
 
-/** The four panels around the clear rectangle, in this display's own pixels; with nothing picked here, the top one covers it all. */
+/** The four panels around the clear rectangle, in this display's own pixels; with the pick on another display, the top one covers it all. */
 function dimAround(clear) {
   const w = state.display.width;
   const h = state.display.height;
@@ -82,7 +100,10 @@ function clampPos(el, x, y) {
   el.style.top = `${Math.round(Math.min(Math.max(y, EDGE_PAD), maxY))}px`;
 }
 
-/** Places the primary PickTag above a window/element (or below a picked region), clamped inside this display. */
+/**
+ * Places the primary PickTag above the pick, inside a window that reaches the screen's top, and below an element or a
+ * region whose small window stands above it (`tagBelow`) or that has no room above.
+ */
 function placeTargetTag(picked) {
   if (!targetTag) return;
   if (!picked || !picked.tag || !overlaps(picked.rect)) {
@@ -94,9 +115,9 @@ function placeTargetTag(picked) {
   const rx = picked.rect.x - state.display.x;
   const ry = picked.rect.y - state.display.y;
   const height = tagHeight(targetTag);
-  const preferBelow = picked.kind === "region" || ry - height - TAG_GAP < EDGE_PAD;
-  const y = preferBelow ? ry + picked.rect.height + TAG_GAP : ry - height - TAG_GAP;
-  clampPos(targetTag, rx, y);
+  const above = !picked.tagBelow && ry - height - TAG_GAP >= EDGE_PAD;
+  if (picked.kind === "window" && !above) clampPos(targetTag, rx + TAG_GAP, ry + TAG_GAP);
+  else clampPos(targetTag, rx, above ? ry - height - TAG_GAP : ry + picked.rect.height + TAG_GAP);
 }
 
 /** Places a quiet PickTag beside a hovered element (right side centered, flipping left/above/below near edges). */
@@ -129,8 +150,10 @@ function draw() {
   const shown = picked && overlaps(picked.rect);
   target.hidden = !shown;
   target.dataset.kind = picked ? picked.kind : "";
-  if (shown) place(target, picked.rect);
-  setDims(shown ? picked.rect : null);
+  // A region's dashed edge is drawn in it, as the drag drew it; a window's and an element's stand around them.
+  if (shown) place(target, picked.rect, picked.kind === "region" ? 0 : target.clientLeft || 0);
+  if (picked) setDims(shown ? picked.rect : null);
+  else for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
   placeTargetTag(shown ? picked : null);
 }
 
@@ -156,25 +179,45 @@ function region(from, to) {
   return { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) };
 }
 
+/** Draws Hide's face beside the pointer while the operator chooses, and alone while they drag; with the pointer on another display it is drawn there. */
+function drawFace() {
+  const dragging = Boolean(press && press.dragging);
+  const shown = Boolean(lastPoint) && (dragging || state.choosing);
+  face.dataset.dragging = dragging ? "true" : "false";
+  face.hidden = !shown;
+  if (!shown) return;
+  const x = lastPoint.x - state.display.x;
+  const y = lastPoint.y - state.display.y;
+  const w = face.offsetWidth || 0;
+  const h = face.offsetHeight || 0;
+  const left = x + FACE_OFFSET.x + w + EDGE_PAD <= state.display.width ? x + FACE_OFFSET.x : x - FACE_OFFSET.x - w;
+  const top = y + FACE_OFFSET.y + h + EDGE_PAD <= state.display.height ? y + FACE_OFFSET.y : y - FACE_OFFSET.y - h;
+  face.style.translate = `${left}px ${top}px`;
+}
+
 function hideHover() {
   hover.hidden = true;
   if (hoverLabel) hoverLabel.hidden = true;
-  if (state && state.target && overlaps(state.target.rect)) placeTargetTag(state.target);
+}
+
+/** Tells the host what this page outlines at the pointer, once per change; nothing when it is over no window, or left. */
+function tellOutline(under, el) {
+  const ids = [under ? under.id : null, el ? el.id : null];
+  const key = JSON.stringify(ids);
+  if (key === told) return;
+  told = key;
+  window.hidePick.pointer("outline", lastPoint ? lastPoint.x : 0, lastPoint ? lastPoint.y : 0, ids[0], ids[1]);
 }
 
 function updateHover(point) {
   if (!state || !point) return;
   const under = windowAt(point.x, point.y);
+  const el = elementAt(under, point.x, point.y);
+  tellOutline(under, el);
   if (!under) {
     hideHover();
     return;
   }
-  // I1: lazily trigger a snapshot once when the pointer enters an unread window.
-  if (under.id && under.loaded === false && !requestedWindows.has(under.id)) {
-    requestedWindows.add(under.id);
-    window.hidePick.pointer("hover", point.x, point.y, under.id);
-  }
-  const el = elementAt(under, point.x, point.y);
   if (el) {
     const alreadyPicked =
       state.target &&
@@ -193,15 +236,9 @@ function updateHover(point) {
       hoverLabel.hidden = false;
       placeHoverTag(el.rect, "element");
     }
-    // Keep the hovered element's tag as the single focus peak when hovering inside the picked window (Doop ①).
-    if (targetTag && state.target && state.target.windowId === under.id) targetTag.hidden = true;
     return;
   }
-  const pickedWindow =
-    state.target &&
-    state.target.kind === "window" &&
-    (state.target.windowId ? state.target.windowId === under.id : JSON.stringify(under.rect) === JSON.stringify(state.target.rect));
-  if (pickedWindow) {
+  if (state.target && state.target.kind === "window" && state.target.windowId === under.id) {
     hideHover();
     return;
   }
@@ -215,37 +252,54 @@ function updateHover(point) {
   }
 }
 
+/** The pick ended: nothing of it is drawn, and once that is on the screen the host puts the window away. */
+function clear() {
+  state = null;
+  press = null;
+  lastPoint = null;
+  told = "";
+  for (const element of [target, targetTag, hover, hoverLabel, drag, dragLabel, face]) element.hidden = true;
+  for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
+  window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.hidePick.pointer("cleared", 0, 0)));
+}
+
 window.hidePick.onState((next) => {
-  // A new pick session starts with no hover and no drag of the last one; a redraw of the same pick (a
-  // window's frame or element tree arriving, a new target) keeps a press in progress, so the drag still ends as a region.
+  if (next === null) return clear();
+  // A new press starts with no hover and no drag of the last one, and the pointer where it stood at the press, which no
+  // move has told yet; a redraw of the same one (the windows, a frame or an element tree arriving, a new target) keeps a
+  // press in progress, so the drag still ends as a region.
   if (!state || state.session !== next.session) {
     press = null;
-    lastPoint = null;
-    requestedWindows.clear();
-    hover.hidden = true;
-    if (hoverLabel) hoverLabel.hidden = true;
-    drag.hidden = true;
-    if (dragLabel) dragLabel.hidden = true;
+    lastPoint = next.pointer;
+    told = "";
+    hideHover();
   }
   state = next;
+  faceWords.textContent = next.words.face;
   if (document.documentElement) {
     if (document.documentElement.classList) document.documentElement.classList.toggle("dark", Boolean(next.dark));
     if (document.documentElement.dataset) document.documentElement.dataset.platform = next.platform || "";
   }
   if (!(press && press.dragging)) {
+    drag.hidden = true;
+    if (dragLabel) dragLabel.hidden = true;
     draw();
     if (lastPoint) updateHover(lastPoint);
   }
+  drawFace();
 });
 
 document.addEventListener("mousemove", (event) => {
   if (!state) return;
   const point = screenPoint(event);
   lastPoint = point;
-  if (press && (Math.abs(point.x - press.x) >= DRAG_THRESHOLD || Math.abs(point.y - press.y) >= DRAG_THRESHOLD)) press.dragging = true;
+  if (press && (Math.abs(point.x - press.x) >= DRAG_THRESHOLD || Math.abs(point.y - press.y) >= DRAG_THRESHOLD) && !press.dragging) {
+    press.dragging = true;
+    window.hidePick.pointer("drag", point.x, point.y);
+  }
+  drawFace();
   if (press && press.dragging) {
-    hover.hidden = true;
-    if (hoverLabel) hoverLabel.hidden = true;
+    hideHover();
     target.hidden = true;
     if (targetTag) targetTag.hidden = true;
     const rect = region(press, point);
@@ -267,7 +321,9 @@ document.addEventListener("mousemove", (event) => {
 document.addEventListener("mouseout", (event) => {
   if (event.relatedTarget || !state || (press && press.dragging)) return;
   lastPoint = null;
+  tellOutline(null, null);
   hideHover();
+  drawFace();
 });
 
 document.addEventListener("mousedown", (event) => {
@@ -278,7 +334,9 @@ document.addEventListener("mousedown", (event) => {
 document.addEventListener("mouseup", (event) => {
   if (!state || !press || event.button !== 0) return;
   const point = screenPoint(event);
-  if (press.dragging) window.hidePick.pointer("region", press.x, press.y, point.x, point.y);
+  const dragged = press.dragging;
+  // A finished drag stays drawn until the host's next state draws it as the pick, so the screen never flashes between them.
+  if (dragged) window.hidePick.pointer("region", press.x, press.y, point.x, point.y);
   else {
     // The click picks what this page outlines at the point, by the same test as the hover, so the two never differ.
     const under = windowAt(point.x, point.y);
@@ -286,7 +344,5 @@ document.addEventListener("mouseup", (event) => {
     window.hidePick.pointer("click", point.x, point.y, under ? under.id : null, el ? el.id : null);
   }
   press = null;
-  drag.hidden = true;
-  if (dragLabel) dragLabel.hidden = true;
-  draw();
+  drawFace();
 });

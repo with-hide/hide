@@ -1346,6 +1346,11 @@ async fn run(
     // computer that says it holds them (PRD desk-queue D-11); an older
     // bundle ignores the field.
     hello["queue"] = json!(true);
+    // An addition (docs/adr/0059-mobile-companion/files-and-input.md): a
+    // bundle draws Tab, Shift+Tab, Left and Right (`pane::engine_key`) only
+    // for a computer that says it takes them; an older bundle ignores the
+    // field.
+    hello["terminal_keys"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // holds the automations tab's place for a computer that says it sends
     // the `automations` frame, before that frame comes; an older bundle

@@ -308,6 +308,43 @@ pub fn is_wire_absolute(path: &str) -> bool {
     path.starts_with('/') || windows::drive_rest(path).is_some()
 }
 
+/// A drive path copied on another machine, as its node spells it. Leave
+/// Unix paths alone: a backslash can be part of a file name there.
+pub fn device_folder(path: String) -> String {
+    if !path.starts_with('/')
+        && let Ok(wire) = windows::to_wire(&path)
+        && windows::drive_rest(&wire).is_some()
+    {
+        return wire;
+    }
+    path
+}
+
+/// Compares canonical folder names from the same node, accepting the
+/// native spelling of a drive. The node resolves links and short names
+/// before sending them. Never fold component case on a case-sensitive disk.
+pub fn same_device_folder(left: &str, right: &str) -> bool {
+    left == right
+        || (!left.starts_with('/')
+            && !right.starts_with('/')
+            && device_folder(left.to_owned()) == device_folder(right.to_owned()))
+}
+
+#[test]
+fn device_folders_use_drive_spelling_without_changing_unix_names() {
+    assert!(same_device_folder(
+        r"\\?\c:\Users\me\notes",
+        "C:/Users/me/notes"
+    ));
+    assert!(!same_device_folder("C:/Notes", "C:/notes"));
+    assert!(!same_device_folder("/work/A", "/work/a"));
+    assert_eq!(
+        device_folder(r"c:\Users\me\notes".into()),
+        "C:/Users/me/notes"
+    );
+    assert_eq!(device_folder(r"/home/me/a\b".into()), r"/home/me/a\b");
+}
+
 /// The Windows path a POSIX shell word names on Windows, where Git Bash
 /// (MSYS2) and Cygwin mount each drive at `/c` and `/cygdrive/c`:
 /// `/c/work/x` is `C:\work\x`. `None` for a word that names no drive mount.

@@ -11,7 +11,7 @@ import type { PressedAnswer } from "../missionAnswer";
 import type { DeskAgentId, InputQueue, ThreadLeftover } from "../snapshot";
 import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
-import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -208,7 +208,13 @@ export type StartSheet = {
 
 export const CLOSED_SHEET: StartSheet = { open: false, text: "", choice: NO_CHOICE, pending: null, error: null };
 
-export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" | "interrupt" };
+export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" | "interrupt" | "leftover" };
+
+/** The most keys that wait behind one on its way: past it the keys are drawn off until one is taken. */
+export const MAX_WAITING_KEYS = 8;
+
+/** What waits behind the input on its way, emptied: pressed for one pane on one connection, it goes to no other. */
+export const NOTHING_WAITS: { waitingKeys: readonly QuickKey[]; stopWaits: boolean } = { waitingKeys: [], stopWaits: false };
 
 /**
  * A choice picked on an agent's ask (`askIdentity`): sending, sent, or refused with why. `inTerminal` says nothing more is sent
@@ -332,6 +338,8 @@ type PhoneState = {
   sentFiles: boolean;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
+  /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
+  terminalKeys: boolean;
   /** The files picked in every box, each naming its own (`ComposerFile.box`), in the order they were picked (`uploads.ts`). */
   files: ComposerFile[];
   /** The one line under a box's files: what was left out, or why an upload stopped. */
@@ -426,6 +434,10 @@ type PhoneState = {
   /** The deep link waiting for the first list (B32). */
   pendingOpen: AgentKey | null;
   pendingInput: PendingInput | null;
+  /** The keys tapped in the open detail's terminal behind the one on its way, in order: each is sent once the one before it was taken (`sendKey`). */
+  waitingKeys: readonly QuickKey[];
+  /** ■ was pressed while something was on its way: it goes as soon as that is answered, and no key waits beside it (`sendInterrupt`). */
+  stopWaits: boolean;
   inputError: Notice | null;
   /** The choices picked on agents' asks, by the ask each was picked on (`askIdentity`), kept across the detail closing and the link dropping. */
   answers: Record<string, ChoiceState>;
@@ -476,6 +488,7 @@ const initial: PhoneState = {
   takesFiles: false,
   sentFiles: false,
   queues: false,
+  terminalKeys: false,
   files: [],
   fileNotices: {},
   otherMachines: [],
@@ -522,6 +535,7 @@ const initial: PhoneState = {
   prDelegated: null,
   pendingOpen: null,
   pendingInput: null,
+  ...NOTHING_WAITS,
   inputError: null,
   answers: {},
   answering: {},
@@ -581,6 +595,7 @@ export function applyFrame(frame: ServerFrame): void {
         takesFiles: frame.attachments === true,
         sentFiles: frame.sent_files === true,
         queues: frame.queue === true,
+        terminalKeys: frame.terminal_keys === true,
       });
       return;
     case "queue":

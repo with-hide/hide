@@ -24,7 +24,7 @@ import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/de
 import { botGlance, GlanceCrumb, GlanceLine, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
 import { GlanceAutomations } from "../components/desk/glance-automations";
 import { AskBox, AskCard } from "../ask/AskApp";
-import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskUpdate } from "../hostAsk";
+import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked } from "../hostAsk";
 import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
 import { LineButton } from "../LinkSessions";
@@ -524,13 +524,13 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   keepSent("6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c-0", "메신저.png", samplePicture());
   const shots = useMemo(sceneShots, []);
   const at = new Date().setHours(14, 14, 0, 0);
-  const pick = (over: Partial<AskUpdate>): AskUpdate => ({ session: "scene", pick: 0, picking: true, state: "ready", target: { kind: "window", app: "메신저", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, bundle: null, failure: null, ...over });
+  const pick = (over: Partial<AskPicked>): AskPicked => ({ session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "window", app: "메신저", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, bundle: null, failure: null, ...over });
   const picture = (data: string): AskImage => ({ mime: "image/jpeg", data, width: 1, height: 1, area: [0, 0, 1, 1], scale: 1, source: "window", takenAt: 0, complete: true });
   const read = (lines: number, data: string | null): AskBundle => ({ ...SCENE_BUNDLE, pieces: Array.from({ length: lines }, () => SCENE_BUNDLE.pieces[0]!), image: data === null ? null : picture(data) });
   const mine: DeskItem = { kind: "user", id: 1, text: SCENE_WORDS, at_ms: at, mentions: [], attachments: [{ name: "메신저 · 고른 영역.jpg", bytes: 1, path: SCENE_PICKED }] };
   const answer: DeskItem = { kind: "reply", id: 2, agent: "claude", text: SCENE_ANSWER, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [] };
   const live = (text: string) => ({ text, lines: [], cut: 0, mentions: [], missions: [] });
-  const region: Partial<AskUpdate> = { target: { kind: "region", app: "메신저", title: "" }, bundle: read(3, shots.region) };
+  const region: Partial<AskPicked> = { target: { kind: "region", app: "메신저", title: "" }, bundle: read(3, shots.region) };
   const states: { name: string; box: Partial<ComponentProps<typeof AskBox>>; talk?: Pick<ComponentProps<typeof DeskChat>, "items" | "live" | "working" | "named"> }[] = [
     { name: "1 비어 있음", box: { update: pick({ bundle: read(24, shots.window) }) } },
     { name: "2 쓰는 중", box: { update: pick(region), draft: SCENE_WORDS } },
@@ -932,6 +932,13 @@ const BOT_PARENT_ITEMS: DeskItem[] = [
 ];
 
 /** The bot's question about one of its sessions, waiting. */
+/** Hide's own question before a step in another app that is hard to undo: a message, a form and a delete. */
+const CONFIRM_ASKS: DeskBotAsk[] = [
+  ["카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?\n\n내일 10시 회의 자료 올려 뒀어요.\n확인하고 의견 주세요!", "보내기"],
+  ["Chrome ‘시험 문의 양식’에서 ‘등록’ 버튼으로 이 내용을 제출할까요?\n\n이름: 김하나\n제목: 배송 날짜 문의\n내용: 금요일에 받을 수 있을까요?", "제출"],
+  ["Finder ‘여행 사진’에서 이 항목을 삭제할까요?\n\n해변 3.jpg · 2.4MB · 12월 3일", "삭제"],
+].map(([question, yes], at) => ({ kind: "ask", id: 101 + at, question: question!, choices: [yes!, "직접 할게요"], session: null, at_ms: 0, answer: null, screen: `s-1-${at}` }));
+
 const BOT_ASK: DeskBotAsk = {
   kind: "ask", id: 91, question: "record-now가 결제 화면 문구를 바꾸는 PR을 열었어요. 지금 머지할까요?", choices: ["머지", "리뷰 후 머지", "닫기"],
   session: { agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name }, at_ms: 0, answer: null,
@@ -962,6 +969,8 @@ function CardStates() {
         <h3 className="pt-sm text-micro text-muted-foreground">직접 답하기를 누르면 · 선택지 없이 물으면 처음부터 한 줄</h3>
         <DeskBotAskCard item={{ ...BOT_ASK, id: 92 }} onAnswer={() => Promise.resolve(true)} onSession={noop} defaultOwn="월요일 오전에 머지해 줘" />
         <DeskBotAskCard item={{ ...BOT_ASK, id: 93, choices: [], session: null, question: "배포 전에 확인할 사람이 있을까요?" }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
+        <h3 className="pt-sm text-micro text-muted-foreground">다른 앱에서 되돌리기 힘든 일: 무엇을 어디에, 함께 가는 글 전체, 그 일의 말과 직접 할게요</h3>
+        {CONFIRM_ASKS.map((item) => <div key={item.id} data-gallery-confirm={item.id}><DeskBotAskCard item={item} onAnswer={() => Promise.resolve(true)} /></div>)}
         <h3 className="pt-sm text-micro text-muted-foreground">답한 카드 · 봇이 다시 물어 바뀐 카드는 한 줄로 접힘</h3>
         <DeskBotAskCard item={{ ...BOT_ASK, id: 94, answer: { choice: 0, text: "머지", at_ms: 0, message: 95 } }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
         <DeskBotAskCard item={{ ...BOT_ASK, id: 96, replaced: true, question: "이 폴더를 믿을지 세션 창에서 골라 주시겠어요?" }} onAnswer={() => Promise.resolve(true)} onSession={noop} />

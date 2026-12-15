@@ -45,6 +45,11 @@ export type LoopbackRelay = {
   env: { HIDE_RELAY_URL: string };
   /** How many devices hold a room now: a daemon's relay link is up while its count is in it. */
   rooms(): number;
+  /**
+   * Keeps what devices say to their phones until the returned call lets it go, in order: a computer whose answers are slow, for as
+   * long as the spec needs. What phones say still arrives.
+   */
+  holdAnswers(): () => void;
   stop(): Promise<void>;
 };
 
@@ -52,6 +57,7 @@ export async function startLoopbackRelay(): Promise<LoopbackRelay> {
   const server = createServer(servePhoneDist);
   const relay = new WebSocketServer({ server, path: "/ws", maxPayload: 65_536 });
   const rooms = new Map<string, Room>();
+  let held: (() => void)[] | null = null;
   const text = (socket: WebSocket, message: object) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message)); };
   const refuse = (socket: WebSocket, reason: string) => { text(socket, { type: "refused", reason }); socket.close(); };
 
@@ -65,7 +71,8 @@ export async function startLoopbackRelay(): Promise<LoopbackRelay> {
         const connection = bytes.readUInt32BE(2);
         if (role && "device" in role) {
           const phone = rooms.get(role.device)?.phones.get(connection);
-          if (phone?.readyState === WebSocket.OPEN) phone.send(bytes);
+          const pass = () => { if (phone?.readyState === WebSocket.OPEN) phone.send(bytes); };
+          if (held) held.push(pass); else pass();
         } else if (role && "phone" in role && connection === role.connection) {
           if (role.phone.device.readyState === WebSocket.OPEN) role.phone.device.send(bytes);
         } else socket.close();
@@ -120,6 +127,12 @@ export async function startLoopbackRelay(): Promise<LoopbackRelay> {
     url,
     env: { HIDE_RELAY_URL: url },
     rooms: () => rooms.size,
+    holdAnswers: () => {
+      if (held) throw new Error("the relay already holds answers");
+      const waiting: (() => void)[] = [];
+      held = waiting;
+      return () => { held = null; for (const pass of waiting) pass(); };
+    },
     stop: async () => {
       for (const socket of relay.clients) socket.terminate();
       relay.close();

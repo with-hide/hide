@@ -85,3 +85,24 @@ it("can be answered again after a refusal and folds once answered or replaced", 
   expect(replaced.querySelector("[data-desk-ask-card]")?.getAttribute("data-desk-ask-card")).toBe("replaced");
   expect(replaced.querySelectorAll("button")).toHaveLength(0);
 });
+
+/** A step Hide asks about before it makes it: the line, then everything that goes with it as it stands, and the act's own word or the operator doing it; a choice is the only answer the card takes. */
+it("draws what goes with Hide's own question apart, whole and as written, and offers its two answers alone", async () => {
+  const onAnswer = vi.fn(() => Promise.resolve(true));
+  const words = "첫 줄\n\n  둘째 줄 <b>";
+  const step: DeskBotAsk = { ...ask, session: null, screen: "s-1-a", question: `카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?\n글을 전부 읽지 못했어요.\n\n${words}`, choices: ["보내기", "직접 할게요"] };
+  const host = await render(<DeskBotAskCard item={step} onAnswer={onAnswer} />);
+  expect(host.querySelector("[data-desk-ask-question]")?.textContent).toBe("카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?");
+  expect(host.querySelector("[data-ask-note]")?.textContent).toBe("글을 전부 읽지 못했어요.");
+  expect(host.querySelector("[data-ask-words]")?.textContent).toBe(words);
+  expect([...host.querySelectorAll("button")].map((button) => button.textContent)).toEqual(["보내기", "직접 할게요"]);
+  press(host, "[data-desk-ask-choice='0']");
+  expect(onAnswer).toHaveBeenLastCalledWith("보내기", "choice");
+  // The agent's own question keeps its paragraphs where they are.
+  const own = await render(<DeskBotAskCard item={{ ...ask, question: "하나\n\n둘" }} onAnswer={onAnswer} />);
+  expect(own.querySelector("[data-desk-ask-question]")?.textContent).toBe("하나\n\n둘");
+  expect(own.querySelector("[data-ask-words]")).toBeNull();
+  // Answered, it folds to what was asked, without the words.
+  const folded = await render(<DeskBotAskCard item={{ ...step, answer: { choice: 0, text: "보내기", at_ms: 1, message: 10 } }} onAnswer={onAnswer} />);
+  expect(folded.textContent).not.toContain("둘째 줄");
+});
