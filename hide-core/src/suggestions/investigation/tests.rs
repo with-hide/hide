@@ -132,6 +132,7 @@ fn entry(id: u64, signal: Signal, tag: &str, session: &str) -> RecordEntry {
         said: None,
         line: None,
         fresh: true,
+        item: None,
     }
 }
 
@@ -636,6 +637,7 @@ fn an_investigation_that_gets_no_answer_raises_nothing_and_says_so() {
                 checkout: Some("/repo".into()),
                 at_unix_ms: START,
                 always: false,
+                item: None,
             })
             .collect(),
     });

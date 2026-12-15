@@ -36,6 +36,11 @@ export type MenuEntry<Id extends string = string> = MenuPresentation & {
   separated?: boolean;
   /** An action that removes or discards something, drawn in the destructive color. */
   destructive?: boolean;
+  /**
+   * The words a choice that ends something turns into on its first press (`빼기 확인`): the menu stays open with the item in the
+   * destructive fill, leaving it puts it back, and only a second press selects it, as a row's twice-pressed `Button` does.
+   */
+  confirm?: string;
   /** The chord that does the same, drawn at the item's end; "" or absent draws none. */
   shortcut?: string;
   /** Nested destination actions, rendered with the same menu and keyboard behavior. */
@@ -50,6 +55,8 @@ type Parts = { Item: typeof DropdownMenuItem | typeof ContextMenuItem; Separator
 
 function FlatEntryItems<Id extends string>({ items, onSelect, parts, withIcons = items.some((item) => item.icon) }: { items: MenuEntry<Id>[]; onSelect: (id: Id) => void; parts: Parts; withIcons?: boolean }) {
   const { Item, Separator } = parts;
+  // The item a first press turned into its confirm words; the menu's next opening starts with none.
+  const [confirming, setConfirming] = useState<Id | null>(null);
   return (
     <>
       {items.map((item) => (
@@ -75,10 +82,26 @@ function FlatEntryItems<Id extends string>({ items, onSelect, parts, withIcons =
               </DropdownMenuSubContent>
             </DropdownMenuSub>
           ) : (
-            <Item disabled={item.unavailable !== null} variant={item.destructive ? "destructive" : "default"} data-menu-item={item.id} textValue={item.menuLabel ?? item.label} className="flex-col items-stretch gap-none" onSelect={() => onSelect(item.id)}>
+            <Item
+              disabled={item.unavailable !== null}
+              variant={item.destructive ? "destructive" : "default"}
+              data-menu-item={item.id}
+              data-menu-confirm={item.confirm && confirming === item.id ? "true" : undefined}
+              textValue={item.menuLabel ?? item.label}
+              className={cn("flex-col items-stretch gap-none", item.confirm && confirming === item.id && "bg-destructive font-semibold text-destructive-foreground data-[highlighted]:bg-destructive/90 data-[highlighted]:text-destructive-foreground data-[variant=destructive]:text-destructive-foreground")}
+              onSelect={(event) => {
+                if (item.confirm && confirming !== item.id) {
+                  event.preventDefault();
+                  setConfirming(item.id);
+                  return;
+                }
+                onSelect(item.id);
+              }}
+              onBlur={item.confirm ? () => setConfirming((now) => (now === item.id ? null : now)) : undefined}
+            >
               <span className="flex items-center gap-sm">
-                <MenuSymbolSlot name={item.icon} reserved={withIcons} destructive={item.destructive} />
-                <span data-menu-label="">{item.menuLabel ?? item.label}</span>
+                <MenuSymbolSlot name={item.icon} reserved={withIcons} destructive={item.destructive && confirming !== item.id} />
+                <span data-menu-label="">{item.confirm && confirming === item.id ? item.confirm : (item.menuLabel ?? item.label)}</span>
                 {item.shortcut ? <ContextMenuShortcut data-menu-shortcut={item.shortcut}>{item.shortcut}</ContextMenuShortcut> : null}
               </span>
               {item.unavailable ? <span data-menu-reason="" className={cn("text-caption text-muted-foreground", withIcons && "pl-[calc(var(--size-icon)+var(--spacing-sm))]")}>{item.unavailable}</span> : null}

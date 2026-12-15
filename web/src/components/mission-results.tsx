@@ -1,10 +1,11 @@
 import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
-import { missionPulls, missionResultCounts } from "../missions";
+import { missionPulls, missionResultCounts, nodeRepo, pullKey } from "../missions";
 import { PR_LOOK } from "../prMark";
 import type { Mission } from "../snapshot";
 import { MissionPrMark } from "./mission-pr";
+import { repoName } from "../missionRepos";
 import { RowButton } from "./ui/row-button";
 
 // What a finished or cancelled mission left, first under its head (PRD
@@ -48,9 +49,9 @@ export function PullList({ mission, onSelect }: { mission: Mission; onSelect: (k
   return (
     <ul aria-label={t("mission.prs")} className="mx-md mb-sm flex min-w-0 flex-col overflow-hidden rounded-md border border-border" data-mission-pulls={pulls.map(({ pr }) => pr.number).join(" ")}>
       {pulls.map(({ node, pr }) => (
-        <li key={pr.number} className="min-w-0 border-b border-border last:border-b-0">
+        <li key={pullKey(pr.repo ?? nodeRepo(node), pr.number)} className="min-w-0 border-b border-border last:border-b-0">
           <RowButton onClick={() => onSelect(node.key)} title={node.title} className="gap-sm rounded-none px-sm text-body" data-mission-pull={pr.number}>
-            <MissionPrMark number={pr.number} reference={pr.reference} state={pr.state} stale={mission.github_stale} />
+            <MissionPrMark number={pr.number} reference={pr.reference} state={pr.state} repo={repoName(mission, pr.repo ?? nodeRepo(node))} stale={mission.github_stale} />
             <span className="min-w-0 flex-1 truncate">{node.title}</span>
             {pr.state ? <span className={cn("shrink-0 text-caption", PR_LOOK[pr.state].tone)} data-mission-pull-state={pr.state}>{t(PR_LOOK[pr.state].word)}</span> : null}
           </RowButton>

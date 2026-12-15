@@ -27,7 +27,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { TFunction } from "i18next";
 import { fileURLToPath } from "node:url";
-import type { BrowserDevicePlacement, BrowserHostEvent, BrowserPageState, BrowserPlacement, BrowserRect, BrowserSync } from "../../../web/src/host";
+import type { BrowserCommand, BrowserDevicePlacement, BrowserHostEvent, BrowserPageState, BrowserPlacement, BrowserRect, BrowserSync } from "../../../web/src/host";
 import { hostChord, isCycleCommand, keySystemOf, matchHost, releaseModifier, systemRegistry, type Command, type CommandId } from "../../../web/src/shortcuts";
 import { BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, REMOTE_BROWSER_EVENT_CHANNEL } from "../channel";
 import { appScheme, browserPartition, deviceEmulation, fileLink, IDLE_CHECK_MS, IDLE_UNLOAD_MS, idleExpired, isLocalNetworkHost, isPopup, linkedFile, loadable, localNetworkReach, localPageRequest, type LocalPageVerdict, MAX_AUTHORIZED_SCOPES, MAX_LIVE_VIEWS, MAX_POPUPS, offScreenBounds, offScreenEmulation, overCap, parseCommand, parseRemoteSync, parseSync, parseTarget, placeIn, popupBounds, PRESS_WITHIN_MS, protocolOf, REMOTE_BOUNDS, REMOTE_DEVICE_PARTITION, REMOTE_FILE_PARTITION, REMOTE_PAGE_PARTITION, remoteRequest, remoteRouteAddress, routedPageRequest, validPageProxy, routed, sameFileAddress, toBounds, viewKey, wireFileAddress } from "./browserSync";
@@ -36,7 +36,8 @@ import { nextZoomFactor, type PageZoom } from "../../../web/src/zoomSteps";
 import type { HostLog } from "./log";
 import type { CdpPage, CdpPurpose, CdpRetirement, CdpScope } from "./browserCdp";
 import { accelerator } from "./menu";
-import { errorCode, externalPartition, type ExternalFiles } from "./externalFiles";
+import { pressedPageKey } from "./pageKeys";
+import { errorCode, externalPartition, type ExternalFiles, type LetGo } from "./externalFiles";
 import { egressWords, prepareDeviceProxy, type Listener } from "./remoteEgress";
 
 
@@ -77,6 +78,8 @@ type Page = {
   /** The load stamp this page last loaded. */
   applied: number;
   visible: boolean;
+  /** How many loads its contents started, a reload's and a navigation's too, which its state reports so a load faster than a report is still told. */
+  loads: number;
   /** Placed on its slot in the front Workspace, shown or standing behind its still for an overlay. */
   placed: boolean;
   shownAt: number;
@@ -350,7 +353,8 @@ export class BrowserViews {
   private asking: symbol | null = null;
   /** Contents whose app link the operator declined; they ask again only after their next navigation. */
   private readonly declined = new Set<number>();
-  private registry: readonly Command[] = systemRegistry(keySystemOf(process.platform));
+  private readonly system = keySystemOf(process.platform);
+  private registry: readonly Command[] = systemRegistry(this.system);
   private cycleInput: { page: Page; release: string; cycleId: number } | null = null;
   private cycleSequence = 0;
   /** The page a blur cancelled a hold on, owed the keyboard once the window is back and the page shown. */
@@ -507,6 +511,7 @@ export class BrowserViews {
     private readonly externals: ExternalFiles,
     private readonly idle: IdleClock = { bound: IDLE_UNLOAD_MS, every: IDLE_CHECK_MS, now: Date.now },
   ) {
+    this.externals.onLetGo((gone) => this.letGo(gone));
     ipcMain.on(BROWSER_CYCLE_END_CHANNEL, (event, cycleId: unknown) => {
       if (!this.trusted(event)) return this.log.event("browser.ipc_refused", { channel: "cycle_end" });
       if (this.cycleInput?.cycleId === cycleId) this.cycleInput = null;
@@ -520,7 +525,7 @@ export class BrowserViews {
       // shared contract lands; older shells have no replay epoch.
       const authority = sync as typeof sync & { attachment_epoch?: string; authorized_scopes?: { workspace: string; area_id: string; incarnation?: number }[] };
       this.sync(sync.workspace, sync.displays, sync.retained, sync.inventoried === true, authority.attachment_epoch, authority.authorized_scopes);
-      if (sync.external_grants) this.keepGrants(new Set(sync.external_grants));
+      if (sync.external_grants) this.externals.keep(new Set(sync.external_grants), new Set(sync.external_shown ?? []));
     });
     ipcMain.handle(BROWSER_CAPTURE_CHANNEL, async (event, value: unknown) => {
       if (!this.trusted(event)) return null;
@@ -591,6 +596,12 @@ export class BrowserViews {
       if (!page) return this.applyRemote(source);
     }
     if (!page) return;
+    this.act(page, command);
+  }
+
+  /** What one of a page's toolbar buttons does, pressed on its toolbar or by its page key. */
+  private act(page: Page, command: BrowserCommand): void {
+    const source = page.source;
     const contents = page.view.webContents;
     const zoom = SHELL_ZOOM_COMMANDS[command];
     if (zoom) this.zoom(page, zoom);
@@ -598,6 +609,10 @@ export class BrowserViews {
       // A remote screen's page takes the keyboard only from inside that screen.
       const inside = !source.remote || source.remote.focused() || this.focused()?.source === source;
       if (page.visible && this.window?.isFocused() && inside) this.focusPage(page);
+    } else if (command === "address") {
+      // The shell's address field took the page's ⌘L: the keyboard moves only
+      // from the page that still holds it, so a late answer takes nothing.
+      if (page.view.webContents.isFocused()) this.holder(source)?.focus();
     } else if (command === "back" && contents.navigationHistory.canGoBack()) contents.navigationHistory.goBack();
     else if (command === "forward" && contents.navigationHistory.canGoForward()) contents.navigationHistory.goForward();
     else if (command === "stop") contents.stop();
@@ -1209,15 +1224,16 @@ export class BrowserViews {
   }
 
   /**
-   * Lets go of every grant no tab stands on (`ExternalFiles.keep`). A page
-   * of one is closed with it and its session's storage cleared, so the page
-   * reads nothing more from the folder (B14).
+   * Closes the page of each outside file let go and clears its session's
+   * storage, so the page reads nothing more from the folder (B14): one put
+   * to sleep unloads as a hidden page does, its tab staying, and loads again
+   * once it is shown and woken; one whose tab closed closes.
    */
-  private keepGrants(named: ReadonlySet<string>): void {
-    const gone = this.externals.keep(named);
-    if (gone.length === 0) return;
-    const ids = new Set(gone.map((released) => released.id));
-    for (const page of [...this.pages.values()]) if (page.grant && ids.has(page.grant)) this.destroy(page, "closed");
+  private letGo(gone: readonly LetGo[]): void {
+    const asleep = new Map(gone.map((file) => [file.id, file.asleep]));
+    for (const page of [...this.pages.values()]) {
+      if (page.grant && asleep.has(page.grant)) this.destroy(page, asleep.get(page.grant) ? "evicted" : "closed");
+    }
     for (const { id, slot } of gone) {
       if (slot === null) continue;
       const partition = externalPartition(slot);
@@ -1261,6 +1277,7 @@ export class BrowserViews {
       contentsId: view.webContents.id,
       applied: display.load,
       visible: false,
+      loads: 0,
       placed: false,
       shownAt: 0,
       idleSince: this.idle.now(),
@@ -1705,7 +1722,10 @@ export class BrowserViews {
       if (this.pages.get(page.key) === page) this.closedItself(page);
     });
     const history = () => ({ canGoBack: contents.navigationHistory.canGoBack(), canGoForward: contents.navigationHistory.canGoForward() });
-    contents.on("did-start-loading", () => this.update(page, { loading: true, failure: null }));
+    contents.on("did-start-loading", () => {
+      page.loads += 1;
+      this.update(page, { loading: true, failure: null });
+    });
     contents.on("did-stop-loading", () => {
       page.grab = null;
       this.update(page, { loading: false, ...history() });
@@ -1739,6 +1759,7 @@ export class BrowserViews {
     contents.on("before-input-event", (event, input) => {
       if (pressKey(input)) page.pressedAt = this.idle.now();
       if (this.routeCycleInput(event, input, page)) return;
+      if (this.answerPageKey(event, input, page)) return;
       // ⌘+ reaches no menu item (the menu's zoom in is ⌘=), so the page
       // answers it here unless the operator bound that chord to a command.
       if (input.type !== "keyDown" || input.code !== "Equal" || !input.meta || !input.shift || input.alt || input.control) return;
@@ -2052,6 +2073,24 @@ export class BrowserViews {
     }
   }
 
+  /**
+   * A page key pressed in `page` (`pressedPageKey`: ⌘R, ⌘L, ⌘[ and ⌘] on macOS) does
+   * what the page's toolbar does, before the page or the menu sees it; ⌘L
+   * goes to the shell that placed the page, whose address field takes it
+   * and asks for the keyboard with the `address` command, and an outside
+   * file's page, which has no address field, keeps it. A chord the operator
+   * bound to a command stays the command's. Answered only here, in the page,
+   * so a terminal keeps Ctrl+R and Ctrl+L on Windows and Linux.
+   */
+  private answerPageKey(event: { preventDefault(): void }, input: Input, page: Page): boolean {
+    const key = pressedPageKey(input, this.system);
+    if (!key || (key === "address" && page.grant) || matchHost({ code: input.code, metaKey: input.meta, altKey: input.alt, shiftKey: input.shift, ctrlKey: input.control }, this.registry, "electron")) return false;
+    event.preventDefault();
+    if (key === "address") this.emit(page.source, { kind: "address", workspace: page.workspace, id: page.id });
+    else this.act(page, key);
+    return true;
+  }
+
   /** One held origin and one ordered delivery route, independent of overlay coverage. */
   private routeCycleInput(event: { preventDefault(): void }, input: Input, page?: Page): boolean {
     const held = this.cycleInput;
@@ -2094,7 +2133,7 @@ export class BrowserViews {
     page.report = setTimeout(() => {
       page.report = null;
       if (this.pages.get(page.key) !== page) return;
-      this.emit(page.source, { kind: "state", workspace: page.workspace, id: page.id, load: page.applied, state: page.state, ...(page.grant ? { external: true as const } : {}) });
+      this.emit(page.source, { kind: "state", workspace: page.workspace, id: page.id, load: page.applied, state: page.state, shown: page.visible, loads: page.loads, ...(page.grant ? { external: true as const } : {}) });
       this.publishCdp();
     }, REPORT_COALESCE_MS);
   }
@@ -2172,6 +2211,9 @@ export class BrowserViews {
     const keyboard = !visible && page.view.webContents.isFocused();
     page.visible = visible;
     page.view.setVisible(visible);
+    // Its state says whether a slot shows it: a page first shown after its load
+    // has drawn only now, which a mission node's picture waits for.
+    this.update(page, {});
     this.log.event("browser.page_visible", { id: page.id, visible, owed_page: this.returnTo === page, held: this.cycleInput?.page === page });
     if (visible && this.returnTo === page) this.giveBack();
     if (!visible && (keyboard || this.cycleInput?.page === page) && this.window?.isFocused()) this.holder(page.source)?.focus();

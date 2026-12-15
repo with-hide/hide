@@ -2,7 +2,7 @@
 //! core's `desk` and `desk_threads` sections, trimmed to the bot tab's tiles,
 //! a room's thread rows and the bots' 내 차례 lines. It carries no file path,
 //! no attachment, no project, no Memory, no always-added words and no session
-//! a thread started; the bots are listed only while Settings › Labs › Hide
+//! a thread started; the bots are listed only while Settings › Bots has Hide
 //! Bot is on, so the phone draws its bot tab only then (B35). Only the
 //! structs below reach the wire, so a field the core adds to a bot or a row
 //! stays on the Mac until it is named here.
@@ -15,9 +15,11 @@ use serde::Serialize;
 
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
+use crate::agent_state::work::family::SessionPull;
 use crate::model::{
-    DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskSnapshot, DeskThreadAsk,
-    DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadPreview, DeskThreadRow,
+    DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskOutputKind,
+    DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk, DeskThreadAskKind,
+    DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview, DeskThreadRow,
     DeskThreadState, DeskThreadsSection,
 };
 use hide_desk::AdapterId;
@@ -31,6 +33,14 @@ pub struct PhoneBots {
     /// This Mac's bots in the desktop's order, the default bot first; none
     /// while Hide Bot is off (B35).
     pub bots: Vec<PhoneBot>,
+    /// The agents a bot's box picks from, each with its models, efforts and
+    /// profiles and why one cannot be picked: the desktop snapshot's own
+    /// list (`desk.agents`), so the phone's box draws the desktop's agent
+    /// bar (operator 2026-12-07, mission-135). An addition sent always,
+    /// empty while no agent is switched on, so a phone tells that box, which
+    /// asks for an agent, from a Mac before it, which sends none and whose
+    /// bar only names the bot's.
+    pub agents: Vec<DeskAgentSnapshot>,
     /// The threads the core's section lists, its newest and the live ones
     /// older than them, oldest first; a room loads a bot's older ones by
     /// `list`.
@@ -38,13 +48,16 @@ pub struct PhoneBots {
     /// Rows past the frame's budget, the oldest first, which no frame carries.
     #[serde(skip_serializing_if = "is_zero")]
     pub omitted: usize,
-    /// The threads that ask the operator, each one line of the group
-    /// `own_groups.desk_asks` names, 내 차례 (B37), oldest first, as the
-    /// desktop lists them.
+    /// The threads that ask the operator (B37), oldest first, as the
+    /// desktop lists them: the words of each line the notice list stands in
+    /// 내 차례.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub asks: Vec<PhoneBotAsk>,
-    /// The group each own line stands in, the scope's one table.
-    pub own_groups: crate::agent_state::tally::scope::OwnGroups,
+    /// The questions the operator read and left (`desk_threads.resting`):
+    /// the words of each line the notice list rests in the 에이전트 tab's 쉬는
+    /// 중, as the desktop's 태스크 list rests them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub resting: Vec<PhoneBotAsk>,
     /// The thread folder holds an index this build cannot read: nothing can
     /// be posted or read.
     #[serde(skip_serializing_if = "is_false")]
@@ -54,6 +67,8 @@ pub struct PhoneBots {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhoneBot {
     pub id: String,
+    /// Moves when any of this bot's rows moves, including those outside the frame.
+    pub rows_rev: u64,
     pub name: String,
     /// The default bot, Hide, which wears Hide's icon.
     pub default: bool,
@@ -64,6 +79,12 @@ pub struct PhoneBot {
     pub agent: Option<AdapterId>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// What its room's box has picked for the next post, by id: the
+    /// desktop's `bots[].selection`, which a post goes on and which the
+    /// phone's agent bar draws and changes (mission-135), the first agent
+    /// switched on while the bot has no pick (`desk_box_selection`). With
+    /// none here a post is refused (`no_agent`), so the box asks for one.
+    pub selection: DeskSelection,
     /// A thread of it holds a reply no window has read (B2).
     pub unread: bool,
     /// A thread of it stands in 내 차례 (B2's orange dot).
@@ -71,6 +92,12 @@ pub struct PhoneBot {
     pub counts: DeskThreadCounts,
     /// It has threads older than `rows`, which `list` with its id reads.
     pub more: bool,
+    /// Its source conversations by number (mission-156): the room's top
+    /// line opens each by its number, its row there or not, since a row the
+    /// budget dropped is read by no `list` (review S12); absent while none
+    /// and from a Mac before them.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub sources: Vec<u64>,
 }
 
 /// One thread as a room's row draws it (B36): no first-post words past its
@@ -81,15 +108,55 @@ pub struct PhoneThreadRow {
     pub bot: String,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
+    /// When it or a session of a mission it stands for last moved
+    /// (`DeskThreadRow::moved_at_unix_ms`), the time its row at work shows;
+    /// a phone before it reads `last_at_unix_ms`.
+    pub moved_at_unix_ms: u64,
+    /// When the newest mission it has to read the end of closed
+    /// (`DeskThreadRow::ended_at_unix_ms`); absent while none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ended_at_unix_ms: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_reply_at_unix_ms: Option<u64>,
     pub agent: Option<AdapterId>,
+    /// The desktop row's title: Hide AI's short title once it named the
+    /// thread (PRD bot-thread-analysis D-05, B22).
     pub title: String,
+    /// The words a room's list draws for the post (B5): its first line, the
+    /// title it had before Hide AI named it ([`post_title`]), so no more of
+    /// the post reaches the phone than its title did; a phone that predates
+    /// it draws `title`.
+    ///
+    /// [`post_title`]: crate::desk::thread_store::post_title
+    pub text: String,
+    /// The automation that posted it, by its name then (PRD bot-automation
+    /// B9, B20), which the row names as the post's author; none for the
+    /// operator's post.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub automation: Option<String>,
+    /// The outside connection that posted it, by its name then (PRD
+    /// external-connections B11, D-25), which the row names as the post's
+    /// author as it names an automation; an older phone reads past it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+    /// The place it is its bot's source conversation of
+    /// (`DeskThreadRow::source`, mission-156): the room's list leaves it out
+    /// and its top line `다른 곳에서 온 대화` opens it; an older phone reads
+    /// past it and lists it as any thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<crate::model::DeskThreadSource>,
     pub files: u32,
     /// The last reply's line: Hide AI's one line about it, else its first
     /// line of words, else the letter it handed; none for a reply that only
     /// started a session.
     pub line: Option<PhoneThreadLine>,
+    /// Hide AI's line for the turn its bot runs now, as the desktop's row
+    /// has it (`DeskThreadRow::working_line`, PRD bot-thread-analysis B22);
+    /// absent otherwise, so a phone that predates it reads nothing new.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub working_line: Option<String>,
     pub replies: u32,
     pub sessions: u32,
     pub state: DeskThreadState,
@@ -98,9 +165,76 @@ pub struct PhoneThreadRow {
     pub mark: RowMark,
     pub mark_read: bool,
     pub blocked: Option<DeskThreadBlocked>,
+    /// What the sessions it started made, which its head draws as the
+    /// desktop's does (`DeskThreadMade`, mission-135); absent while they
+    /// made nothing, and from a Mac before it, whose phone head shows the
+    /// replies alone.
+    #[serde(skip_serializing_if = "PhoneThreadMade::is_empty")]
+    pub made: PhoneThreadMade,
+    /// The missions its row stands for, each worn as its chip
+    /// (`DeskThreadRow::row_missions`, mission-147); absent while none, and
+    /// from a Mac before it, whose Conductor rows stand on the list instead.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
+    /// The work its agent started in the background that its record has not
+    /// said ended (`DeskThreadRow::work`): the 도는 중 line of the tray over
+    /// its box, the desktop's own counts and names; absent while it runs
+    /// none, so a phone that predates it reads nothing new.
+    #[serde(flatten)]
+    pub work: DeskRunningWork,
     /// Moves on every change of the thread, so a phone holding its page
     /// reads it again.
     pub rev: u64,
+}
+
+/// What a thread's sessions made as the phone is sent it: no View's file,
+/// page, checkout or device, which its 볼 것 list reads by the thread and the
+/// View's id (`thread_looks`); no project and no session's pane; each pull
+/// request as every PR list draws it, which the phone's PR list finds by its
+/// address.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PhoneThreadMade {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<PhoneMadeView>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub missions: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pulls: Vec<SessionPull>,
+}
+
+impl PhoneThreadMade {
+    fn is_empty(&self) -> bool {
+        self.outputs.is_empty() && self.missions.is_empty() && self.pulls.is_empty()
+    }
+
+    fn of(made: &DeskThreadMade) -> Self {
+        PhoneThreadMade {
+            outputs: made
+                .outputs
+                .iter()
+                .map(|one| PhoneMadeView {
+                    id: one.output.id.clone(),
+                    kind: one.output.kind,
+                    label: one.output.label.clone(),
+                    seen: one.output.seen,
+                })
+                .collect(),
+            more: made.more,
+            missions: made.missions.clone(),
+            pulls: made.pulls.iter().map(|one| one.pull.clone()).collect(),
+        }
+    }
+}
+
+/// A View a thread's sessions or its bot opened, by its id, kind and name.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneMadeView {
+    pub id: String,
+    pub kind: DeskOutputKind,
+    pub label: String,
+    pub seen: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -125,10 +259,35 @@ pub struct PhoneBotAsk {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PhoneBotAskKind {
-    Approval { card: crate::model::DeskCardKind },
-    Question { line: String },
-    Bot { line: String },
-    Session { name: String, line: String },
+    Approval {
+        card: crate::model::DeskCardKind,
+    },
+    Question {
+        line: String,
+    },
+    Bot {
+        line: String,
+    },
+    Session {
+        name: String,
+        line: String,
+        /// What stopped it on a screen only a person ends, which the phone
+        /// words in place of `line`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        subject: Option<crate::model::AskSubject>,
+        /// What it waits on (`DeskThreadAskKind::Session::asks`), which the
+        /// phone words after the name while `line` says nothing.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        asks: Option<crate::model::DeskAskKind>,
+    },
+    /// A mission the thread's session conducts asks (with-hide/hide#3802):
+    /// the phone answers it on the mission's page, which `mission` opens.
+    Mission {
+        mission: String,
+        title: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        line: Option<String>,
+    },
 }
 
 fn is_false(value: &bool) -> bool {
@@ -151,8 +310,14 @@ impl PhoneBots {
         let bots: Vec<PhoneBot> = desk
             .bots
             .iter()
-            .map(|bot| {
-                phone_bot(
+            .map(|bot| PhoneBot {
+                sources: threads
+                    .sources
+                    .iter()
+                    .filter(|row| row.bot == bot.id)
+                    .map(|row| row.number)
+                    .collect(),
+                ..phone_bot(
                     bot,
                     &desk.agents,
                     threads.bots.iter().find(|of| of.bot == bot.id),
@@ -169,15 +334,47 @@ impl PhoneBots {
             .collect();
         rows.sort_by_key(|row| row.number);
         rows.dedup_by_key(|row| row.number);
-        let asks: Vec<PhoneBotAsk> = threads
-            .asks
+        // A bot's source conversations, which its room's list leaves out and
+        // its top line opens (mission-156, frame ⑨): one a bot and place,
+        // they take the budget before the list's rows, since no list page
+        // reads them back; one past it still opens by its number, which its
+        // bot carries (`PhoneBot::sources`, review S12).
+        let mut sources: Vec<PhoneThreadRow> = threads
+            .sources
             .iter()
-            .filter(|ask| listed(&ask.bot))
-            .map(phone_ask)
+            .filter(|row| listed(&row.bot))
+            .map(PhoneThreadRow::of)
             .collect();
-        let beside = wire_len(&bots) + wire_len(&asks);
+        let lines = |asks: &[DeskThreadAsk]| -> Vec<PhoneBotAsk> {
+            asks.iter()
+                .filter(|ask| listed(&ask.bot))
+                .map(phone_ask)
+                .collect()
+        };
+        let (asks, resting) = (lines(&threads.asks), lines(&threads.resting));
+        // What an agent's state names (an install's last line, a Node
+        // version) stays on the Mac with every other path and log line.
+        let agents: Vec<DeskAgentSnapshot> = desk
+            .agents
+            .iter()
+            .map(|agent| DeskAgentSnapshot {
+                detail: None,
+                ..agent.clone()
+            })
+            .collect();
+        let beside = wire_len(&bots) + wire_len(&agents) + wire_len(&asks) + wire_len(&resting);
+        let budget = LIST_BUDGET.saturating_sub(beside);
+        let dropped_sources = fit(&mut sources, budget);
+        if dropped_sources > 0 {
+            crate::diagnostic!(serde_json::json!({
+                "component": "phone", "kind": "phone.source_rows_cut",
+                "dropped": dropped_sources,
+            }));
+        }
         let before: Vec<String> = rows.iter().map(|row| row.bot.clone()).collect();
-        let omitted = fit(&mut rows, LIST_BUDGET.saturating_sub(beside));
+        let omitted = fit(&mut rows, budget.saturating_sub(wire_len(&sources)));
+        rows.extend(sources);
+        rows.sort_by_key(|row| row.number);
         // A bot whose rows the budget dropped has older threads its room
         // reads by `list`, as one past the section's newest has.
         let mut bots = bots;
@@ -188,10 +385,11 @@ impl PhoneBots {
         }
         Self {
             bots,
+            agents,
             rows,
             omitted,
             asks,
-            own_groups: crate::agent_state::tally::scope::OWN_GROUPS,
+            resting,
             unreadable: threads.unreadable,
         }
     }
@@ -248,16 +446,19 @@ fn phone_bot(
     };
     PhoneBot {
         id: bot.id.clone(),
+        rows_rev: threads.map_or(0, |of| of.rows_rev),
         name: bot.name.clone(),
         default: bot.default,
         look: bot.look,
         agent,
         model: label(model, |agent| &agent.models),
         effort: label(effort, |agent| &agent.efforts),
+        selection: selection.clone(),
         unread: threads.is_some_and(|of| of.unread),
         turn: threads.is_some_and(|of| of.turn),
         counts: threads.map(|of| of.counts).unwrap_or_default(),
         more: threads.is_some_and(|of| of.more),
+        sources: Vec::new(),
     }
 }
 
@@ -282,11 +483,23 @@ impl PhoneThreadRow {
             bot: row.bot.clone(),
             at_unix_ms: row.at_unix_ms,
             last_at_unix_ms: row.last_at_unix_ms,
+            moved_at_unix_ms: row.moved_at_unix_ms,
+            ended_at_unix_ms: row.ended_at_unix_ms,
             last_reply_at_unix_ms: row.last_reply_at_unix_ms,
             agent: row.agent,
             title: row.title.clone(),
+            text: crate::desk::thread_store::post_title(&row.opener, &row.text),
+            automation: match &row.opener {
+                crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
+                crate::model::DeskThreadOpener::Operator { .. }
+                | crate::model::DeskThreadOpener::Connection { .. } => None,
+            },
+            from: row.opener.program().map(str::to_owned),
+            source: row.source,
+            connection: row.opener.connection_name().map(str::to_owned),
             files: row.files,
             line,
+            working_line: row.working_line.clone(),
             replies: row.replies,
             sessions: row.sessions,
             state: row.state,
@@ -295,6 +508,9 @@ impl PhoneThreadRow {
             mark: row.mark,
             mark_read: row.mark_read,
             blocked: row.blocked,
+            made: PhoneThreadMade::of(&row.made),
+            missions: row.row_missions.clone(),
+            work: row.work.clone(),
             rev: row.rev,
         }
     }
@@ -307,14 +523,38 @@ fn phone_ask(ask: &DeskThreadAsk) -> PhoneBotAsk {
         bot: ask.bot.clone(),
         title: ask.title.clone(),
         since_unix_ms: ask.since_unix_ms,
-        ask: match &ask.ask {
-            DeskThreadAskKind::Approval { card } => PhoneBotAskKind::Approval { card: *card },
-            DeskThreadAskKind::Question { line } => PhoneBotAskKind::Question { line: cut(line) },
-            DeskThreadAskKind::Bot { line } => PhoneBotAskKind::Bot { line: cut(line) },
-            DeskThreadAskKind::Session { name, line, .. } => PhoneBotAskKind::Session {
-                name: name.clone(),
-                line: cut(line),
-            },
+        ask: phone_ask_kind(&ask.ask),
+    }
+}
+
+/// What a thread asks as the phone is sent it, a 내 차례 line and a thread's
+/// page alike: its words cut to one line, the pane of a session it names left
+/// on the Mac.
+pub(super) fn phone_ask_kind(ask: &DeskThreadAskKind) -> PhoneBotAskKind {
+    match ask {
+        DeskThreadAskKind::Approval { card } => PhoneBotAskKind::Approval { card: *card },
+        DeskThreadAskKind::Question { line } => PhoneBotAskKind::Question { line: cut(line) },
+        DeskThreadAskKind::Bot { line } => PhoneBotAskKind::Bot { line: cut(line) },
+        DeskThreadAskKind::Session {
+            name,
+            line,
+            subject,
+            asks,
+            ..
+        } => PhoneBotAskKind::Session {
+            name: name.clone(),
+            line: cut(line),
+            subject: subject.clone(),
+            asks: *asks,
+        },
+        DeskThreadAskKind::Mission {
+            mission,
+            title,
+            line,
+        } => PhoneBotAskKind::Mission {
+            mission: mission.clone(),
+            title: cut(title),
+            line: line.as_deref().map(cut),
         },
     }
 }
@@ -355,6 +595,7 @@ mod tests {
             agent: Some(AdapterId::CLAUDE),
             model: Some("opus".into()),
             effort: Some("high".into()),
+            profile: None,
             selection: DeskSelection::default(),
             project: Some(DeskBotProject {
                 id: "/secret/project".into(),
@@ -382,11 +623,14 @@ mod tests {
                 models: vec![DeskChoiceSnapshot {
                     id: "opus".into(),
                     label: "Opus 5.5".into(),
+                    runs: None,
                 }],
                 efforts: vec![DeskChoiceSnapshot {
                     id: "high".into(),
                     label: "High".into(),
+                    runs: None,
                 }],
+                profiles: Some(Vec::new()),
             }],
             settings: DeskSettings {
                 enabled,
@@ -401,14 +645,18 @@ mod tests {
         DeskThreadRow {
             number,
             bot: bot.into(),
-            opener: DeskThreadOpener::Operator,
+            opener: DeskThreadOpener::default(),
+            source: None,
             at_unix_ms: number,
             last_at_unix_ms: number,
+            moved_at_unix_ms: number,
+            ended_at_unix_ms: None,
             last_reply_at_unix_ms: None,
             agent: Some(AdapterId::CLAUDE),
             title: format!("thread {number}"),
-            text: "secret first post past its title".into(),
+            text: "첫 줄\nsecret first post past its title".into(),
             text_cut: false,
+            working_line: None,
             files: 1,
             attachments: vec![DeskAttachment {
                 name: "a.png".into(),
@@ -421,16 +669,133 @@ mod tests {
             summary: None,
             replies: 2,
             projects: Vec::new(),
+            projects_cut: false,
             sessions: 1,
             running: 0,
+            ending: None,
+            work: Default::default(),
             state: DeskThreadState::Done,
             wait: None,
+            waiting_since_unix_ms: None,
             unread: false,
             mark: RowMark::Quiet,
             mark_read: false,
             blocked: None,
+            made: DeskThreadMade::default(),
+            asking_missions: Vec::new(),
+            missions: Vec::new(),
+            row_missions: Vec::new(),
+            child_work: Default::default(),
             rev: number,
         }
+    }
+
+    /// mission-135: what a thread's sessions made reaches the phone without
+    /// a View's file, page, checkout or device, and with each pull request
+    /// as every PR list draws it.
+    #[test]
+    fn a_rows_made_reaches_the_phone_without_a_path() {
+        use crate::model::{DeskJobOutput, DeskThreadOutput, DeskThreadPull, PrState};
+        let mut thread = row(1, "hide");
+        let view = |id: &str, kind: DeskOutputKind, url: Option<&str>| DeskThreadOutput {
+            output: DeskJobOutput {
+                id: id.into(),
+                kind,
+                label: format!("{id} label"),
+                thumb: None,
+                seen: false,
+                pr_state: None,
+                device_id: Some("this".into()),
+                checkout: Some("/secret/work".into()),
+                path: (kind == DeskOutputKind::Doc).then(|| "/secret/work/a.md".into()),
+                url: url.map(str::to_owned),
+            },
+            project: Some("project-1".into()),
+        };
+        thread.made = DeskThreadMade {
+            outputs: vec![
+                view("v1", DeskOutputKind::Doc, None),
+                view(
+                    "v2",
+                    DeskOutputKind::Page,
+                    Some("file:///secret/work/page.html"),
+                ),
+            ],
+            more: true,
+            missions: vec!["mission-1".into()],
+            pulls: vec![DeskThreadPull {
+                pull: SessionPull {
+                    url: "https://example.com/o/r/pull/8".into(),
+                    number: 8,
+                    title: "Fix login".into(),
+                    state: PrState::Pending,
+                    own: true,
+                    holders: vec!["agent".into()],
+                    stale: false,
+                    last_read_at_unix_ms: None,
+                    reference: None,
+                },
+                pane: "p1".into(),
+            }],
+            cut: false,
+        };
+        let wire = serde_json::to_value(PhoneThreadRow::of(&thread)).unwrap();
+        assert_eq!(
+            wire["made"],
+            serde_json::json!({
+                "outputs": [
+                    {"id": "v1", "kind": "doc", "label": "v1 label", "seen": false},
+                    {"id": "v2", "kind": "page", "label": "v2 label", "seen": false},
+                ],
+                "more": true,
+                "missions": ["mission-1"],
+                "pulls": [{"url": "https://example.com/o/r/pull/8", "number": 8, "title": "Fix login", "state": "pending", "own": true, "holders": ["agent"], "stale": false, "last_read_at_unix_ms": null, "reference": null}],
+            })
+        );
+        // A thread whose sessions made nothing sends no field, as a Mac before it.
+        let wire = serde_json::to_value(PhoneThreadRow::of(&row(2, "hide"))).unwrap();
+        assert!(wire.get("made").is_none());
+    }
+
+    /// mission-135 tray-phone: the work a thread's agent runs in the
+    /// background reaches the phone as the desktop's row counts and names it,
+    /// for the tray's 도는 중 line; a thread that runs none sends no field.
+    #[test]
+    fn a_rows_background_work_reaches_the_phone_as_the_desktops() {
+        use crate::model::{DeskRunningWork, SubagentRowSnapshot};
+        let mut thread = row(1, "hide");
+        let named = |id: &str, task: &str| -> SubagentRowSnapshot {
+            serde_json::from_value(
+                serde_json::json!({"id": id, "task": task, "started_unix_ms": 4}),
+            )
+            .unwrap()
+        };
+        thread.work = DeskRunningWork {
+            subagents: 2,
+            subagent_rows: vec![named("a1", "찾기")],
+            background: 1,
+            background_rows: vec![named("b1", "pnpm test")],
+        };
+        let wire = serde_json::to_value(PhoneThreadRow::of(&thread)).unwrap();
+        assert_eq!(
+            (
+                &wire["subagents"],
+                &wire["subagent_rows"][0]["task"],
+                &wire["background"],
+                &wire["background_rows"][0]["task"]
+            ),
+            (
+                &serde_json::json!(2),
+                &serde_json::json!("찾기"),
+                &serde_json::json!(1),
+                &serde_json::json!("pnpm test")
+            )
+        );
+        let none = serde_json::to_value(PhoneThreadRow::of(&row(2, "hide"))).unwrap();
+        assert!(
+            none.get("subagents").is_none() && none.get("background").is_none(),
+            "{none}"
+        );
     }
 
     /// B35: with Hide Bot off the phone gets no bot, so it draws no bot tab,
@@ -451,8 +816,8 @@ mod tests {
 
     /// B36, B37: the bots with their dots and counts, every listed row
     /// once, oldest first, and the 내 차례 lines, as the core decided them;
-    /// no path, project, words, first post or session pane reaches the
-    /// phone.
+    /// no path, project, words, first post past its first line or session
+    /// pane reaches the phone.
     #[test]
     fn the_phone_gets_the_bots_rows_and_asks_and_nothing_private() {
         let threads = DeskThreadsSection {
@@ -464,21 +829,28 @@ mod tests {
                 bot: "b1".into(),
                 title: "thread 2".into(),
                 since_unix_ms: 3,
+                menu: Default::default(),
+                missions: Vec::new(),
                 ask: DeskThreadAskKind::Session {
                     name: "release-check".into(),
                     pane_id: "secret-pane".into(),
                     line: "서명 키를 새로 만들까요?".into(),
+                    subject: None,
+                    asks: None,
                 },
             }],
             bots: vec![DeskBotThreads {
                 bot: "b1".into(),
+                rows_rev: 99,
                 unread: true,
                 turn: true,
                 counts: DeskThreadCounts {
                     asking: 1,
+                    reads: 1,
                     active: 2,
                 },
                 more: true,
+                ..DeskBotThreads::default()
             }],
             ..DeskThreadsSection::default()
         };
@@ -490,6 +862,7 @@ mod tests {
         assert_eq!(ids, ["hide", "b1"]);
         let made = bots.bot("b1").unwrap();
         assert!(made.unread && made.turn && made.more);
+        assert_eq!(made.rows_rev, 99);
         assert_eq!((made.counts.asking, made.counts.active), (1, 2));
         assert_eq!(
             (made.model.as_deref(), made.effort.as_deref()),
@@ -510,12 +883,53 @@ mod tests {
             PhoneBotAskKind::Session {
                 name: "release-check".into(),
                 line: "서명 키를 새로 만들까요?".into(),
+                subject: None,
+                asks: None,
             }
         );
+        // The list draws the post's first line, which Hide AI's title does
+        // not replace (PRD bot-thread-analysis B5, B22).
+        assert_eq!(bots.row(5).unwrap().text, "첫 줄");
         let wire = serde_json::to_string(&bots).unwrap();
-        for private in ["secret", "/desk/", "face.png"] {
+        for private in ["secret", "/desk/", "face.png", "\"menu\""] {
             assert!(!wire.contains(private), "{private} in {wire}");
         }
+    }
+
+    /// mission-135 phone (notice map hole 6): a question the operator read
+    /// reaches the phone with its words, as the desktop rests it, its
+    /// session's pane left on the Mac; one of a bot the phone does not list
+    /// does not.
+    #[test]
+    fn the_phone_gets_the_read_questions_words_without_their_pane() {
+        let resting = |thread: u64, bot: &str| DeskThreadAsk {
+            id: format!("desk:{thread}:1"),
+            thread,
+            bot: bot.into(),
+            title: format!("thread {thread}"),
+            since_unix_ms: 3,
+            menu: Default::default(),
+            missions: Vec::new(),
+            ask: DeskThreadAskKind::Session {
+                name: "release-check".into(),
+                pane_id: "secret-pane".into(),
+                line: "서명 키를 새로 만들까요?".into(),
+                subject: None,
+                asks: None,
+            },
+        };
+        let threads = DeskThreadsSection {
+            rows: vec![row(4, "hide")],
+            resting: vec![resting(4, "hide"), resting(9, "gone")],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads));
+        let rested: Vec<u64> = bots.resting.iter().map(|ask| ask.thread).collect();
+        assert_eq!(rested, [4]);
+        assert!(bots.asks.is_empty());
+        let wire = serde_json::to_string(&bots).unwrap();
+        assert!(wire.contains("서명 키를 새로 만들까요?"));
+        assert!(!wire.contains("secret-pane"), "{wire}");
     }
 
     /// A row's line is Hide AI's one line before the reply's words, and a
@@ -549,6 +963,31 @@ mod tests {
         assert!(without_time.get("last_reply_at_unix_ms").is_none());
     }
 
+    /// PRD bot-automation B20: an automation's post names the automation as
+    /// its author on the phone, by the name it had when it posted; the
+    /// operator's names none.
+    #[test]
+    fn an_automation_s_post_names_the_automation_on_the_phone() {
+        let mut posted = row(1, "hide");
+        posted.opener = crate::model::DeskThreadOpener::Automation {
+            id: "a1".into(),
+            name: "아침 이슈 정리".into(),
+            day: "12-04".into(),
+        };
+        let threads = DeskThreadsSection {
+            rows: vec![posted, row(2, "hide")],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads));
+        assert_eq!(
+            bots.row(1).unwrap().automation.as_deref(),
+            Some("아침 이슈 정리")
+        );
+        assert_eq!(bots.row(2).unwrap().automation, None);
+        let wire = serde_json::to_value(bots.row(2).unwrap()).unwrap();
+        assert!(wire.get("automation").is_none());
+    }
+
     /// Past the frame's budget the oldest rows go first and are counted,
     /// so the newest threads always reach the phone.
     #[test]
@@ -577,6 +1016,64 @@ mod tests {
         let numbers: Vec<u64> = bots.rows.iter().map(|row| row.number).collect();
         assert_eq!(numbers, [3, 4]);
         assert_eq!(bots.omitted, 2);
+        assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
+    }
+
+    /// Mission-156 review S12: a bot's hotkey conversation, however old its
+    /// number, reaches the phone before the list's rows take the budget,
+    /// since no list page reads it back.
+    #[test]
+    fn a_source_conversation_stays_past_the_budget() {
+        let mut long = row(2, "hide");
+        long.title = "가".repeat(LIST_BUDGET / 5);
+        let mut source = row(1, "hide");
+        source.source = Some(crate::model::DeskThreadSource::Hotkey);
+        let threads = DeskThreadsSection {
+            rows: vec![long.clone(), {
+                let mut next = long;
+                next.number = 3;
+                next
+            }],
+            sources: vec![source],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads));
+        let numbers: Vec<u64> = bots.rows.iter().map(|row| row.number).collect();
+        assert_eq!(
+            numbers,
+            [1, 3],
+            "the source row stays, the oldest list row goes"
+        );
+        assert_eq!(
+            bots.row(1).and_then(|row| row.source),
+            Some(crate::model::DeskThreadSource::Hotkey)
+        );
+        assert_eq!(bots.bot("hide").unwrap().sources, [1]);
+        assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
+    }
+
+    /// Review S12: source rows that alone pass the budget leave, newest
+    /// kept, and each still opens by the number its bot carries.
+    #[test]
+    fn source_rows_past_the_budget_still_open_by_their_number() {
+        let mut big = row(1, "hide");
+        big.source = Some(crate::model::DeskThreadSource::Hotkey);
+        // Three bytes a character: each source row is three fifths of the budget, so one fits.
+        big.title = "가".repeat(LIST_BUDGET / 5);
+        let mut next = big.clone();
+        next.number = 2;
+        next.bot = "deploy".into();
+        let threads = DeskThreadsSection {
+            sources: vec![big, next],
+            ..DeskThreadsSection::default()
+        };
+        let bots = PhoneBots::project(
+            Some(&desk(true, vec![bot("hide", true), bot("deploy", false)])),
+            Some(&threads),
+        );
+        let numbers: Vec<u64> = bots.rows.iter().map(|row| row.number).collect();
+        assert_eq!(numbers, [2]);
+        assert_eq!(bots.bot("hide").unwrap().sources, [1]);
         assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
     }
 
@@ -627,6 +1124,8 @@ mod tests {
                 bot: "hide".into(),
                 title: "t".into(),
                 since_unix_ms: 1,
+                menu: Default::default(),
+                missions: Vec::new(),
                 ask: DeskThreadAskKind::Approval {
                     card: DeskCardKind::Command,
                 },

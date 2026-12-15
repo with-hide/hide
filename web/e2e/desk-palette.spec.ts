@@ -17,10 +17,10 @@ import { openBesideHideBot } from "./hide-bot-room";
 
 test.describe.configure({ timeout: 120_000 }); // wait-ok: a daemon, a page and the engine finish their real startup before Desk shows the files
 
-/** Settings › Labs › Desk's switch turned on, as an operator does. */
+/** Settings › 봇's switch turned on, as an operator does. */
 async function switchDeskOn(page: Page) {
   await page.locator("[data-open-settings]").click();
-  await page.locator('[data-settings-tab="labs"]').click();
+  await page.locator('[data-settings-tab="bots"]').click();
   const use = page.locator("[data-desk-use]");
   if ((await use.getAttribute("data-desk-use")) !== "true") await use.click();
   await expect(use).toHaveAttribute("data-desk-use", "true");
@@ -111,7 +111,7 @@ test("⌘P with a session beside Desk searches its checkout and opens the file o
     await switchDeskOn(page);
     await page.locator('[data-sidebar-bot="hide"]').click();
     await openBesideHideBot(page, engine.panes[0]);
-    await expect(page.locator("[data-desk-room]")).toHaveAttribute("data-desk-room", "session");
+    await expect(page.locator("[data-desk-room]")).toHaveAttribute("data-desk-room", "panel");
 
     await page.keyboard.press(chord("open_file"));
     const palette = page.locator('[data-palette="Open file"]');

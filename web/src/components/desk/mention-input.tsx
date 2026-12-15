@@ -6,6 +6,7 @@ import { chipDelete, chipStep, draftChips, replaceRange, type DraftChip } from "
 import { composingKey } from "../../keys";
 import { cn } from "../../lib/utils";
 import type { DeskDraft } from "../../ui";
+import { caretRect } from "./caret-line";
 import { DeskMentionChip } from "./desk-chat";
 
 /** What the composer asks of the box: the keyboard, and the caret at a place in the draft's text. */
@@ -56,30 +57,12 @@ function offsetOf(box: HTMLElement, node: Node, offset: number): number {
 }
 
 /** The selection's start and end in the draft's text, when it is in the box. */
-function selectionIn(box: HTMLElement): { start: number; end: number } | null {
+export function selectionIn(box: HTMLElement): { start: number; end: number } | null {
   const selection = document.getSelection();
   if (!selection || selection.rangeCount === 0) return null;
   const range = selection.getRangeAt(0);
   if (!box.contains(range.startContainer) || !box.contains(range.endContainer)) return null;
   return { start: offsetOf(box, range.startContainer, range.startOffset), end: offsetOf(box, range.endContainer, range.endOffset) };
-}
-
-/** Where the caret's line is drawn. A caret on an empty line or beside a chip has no rect of its own, so the node standing after it, or else before it, is measured, whatever kind it is. */
-function caretRect(range: Range): DOMRect | undefined {
-  const own = range.getClientRects()[0];
-  if (own) return own;
-  const { startContainer: container, startOffset: offset } = range;
-  const beside = range.cloneRange();
-  if (container instanceof Text && offset < container.length) {
-    beside.setEnd(container, offset + 1);
-    return beside.getClientRects()[0];
-  }
-  const after = container instanceof Text ? container.nextSibling : container.childNodes[offset];
-  const node = after ?? (container instanceof Text ? container.previousSibling : container.childNodes[offset - 1]);
-  if (!node) return undefined;
-  beside.selectNode(node);
-  const rects = beside.getClientRects();
-  return after ? rects[0] : rects[rects.length - 1];
 }
 
 /** Scrolls the box, and nothing around it, just enough to show the caret's line: the browser does so for its own typing, never for a caret placed from code. */

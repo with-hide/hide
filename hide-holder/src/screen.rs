@@ -192,9 +192,10 @@ pub struct Frame {
     pub view: View,
 }
 
-/// Where the screen stands in its history and what the program asked of the
-/// pointer, which a receiver needs to select past the screen's edge and to
-/// route a drag (`encode::VIEW_OSC`).
+/// Where the screen stands in its history, what the program asked of the
+/// pointer and how the parser measures text, which a receiver needs to select
+/// past the screen's edge, to route a drag and to give each character the
+/// columns the parser gave it (`encode::VIEW_OSC`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct View {
     /// The history row the screen's top row is, counted from the oldest
@@ -207,6 +208,11 @@ pub struct View {
     pub mouse: bool,
     /// Whether the alternate screen shows, which keeps no history.
     pub alternate: bool,
+    /// Whether the parser measures a grapheme cluster as one character
+    /// (mode 2027, on unless the program turned it off): an emoji with
+    /// U+FE0F or a ZWJ sequence takes two columns rather than its code
+    /// points' own.
+    pub clustered: bool,
 }
 
 impl View {
@@ -218,6 +224,7 @@ impl View {
             bottom: bar.total.saturating_sub(bar.len) as u64,
             mouse: terminal.mouse_tracking_enabled()?,
             alternate: terminal.active_screen()? == hide_vt::ActiveScreen::Alternate,
+            clustered: terminal.mode_get(hide_vt::MODE_GRAPHEME_CLUSTER)?,
         })
     }
 }

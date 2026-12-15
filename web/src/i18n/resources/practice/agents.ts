@@ -14,7 +14,7 @@ const en = {
   "practice.agents.words.text": "Tell an agent to start another. It opens in a tab of its own and the list shows it. Here any words start the reviewer.",
   "practice.agents.arrives.kick": "While you wait",
   "practice.agents.arrives.title": "Only what waits on you is in Needs You",
-  "practice.agents.arrives.text": "Needs You holds something to check or an approval, a file an agent opened for you to look at, and a helper's ask its lead passes up. Work that is simply finished goes to Unread, quietly.",
+  "practice.agents.arrives.text": "Needs You holds something to check or an approval, and a helper's ask its lead passes up. Finished work goes to Unread, quietly, and so does a file an agent opened for you to look at.",
   "practice.agents.ask.quest": "Open what asks",
   "practice.agents.ask.kick": "Needs You first",
   "practice.agents.ask.title": "Answer what is in Needs You first",
@@ -44,8 +44,8 @@ const en = {
   "practice.agents.switch.text": "Hold the first key and press the second to go one further back; let go to land there.",
   "practice.agents.changes.quest": "See changed files",
   "practice.agents.changes.kick": "What the lead changed",
-  "practice.agents.changes.title": "The Explorer marks the changed files",
-  "practice.agents.changes.text": "New and changed files are marked, so the result shows at a glance.",
+  "practice.agents.changes.title": "The file list marks the changed files",
+  "practice.agents.changes.text": "The folder opens the file list at the viewer's left. New and changed files are marked, so the result shows at a glance.",
 };
 
 const ko = {
@@ -61,7 +61,7 @@ const ko = {
   "practice.agents.words.text": "에이전트에게 다른 에이전트를 띄우라고 해요. 탭 하나에 열리고 목록에도 올라와요. 연습에서는 어떤 말이든 리뷰어가 떠요.",
   "practice.agents.arrives.kick": "기다리는 동안",
   "practice.agents.arrives.title": "내 차례에는 나를 기다리는 것만 있어요",
-  "practice.agents.arrives.text": "내 차례에는 확인할 것이나 승인, 에이전트가 보라고 열어 둔 파일, 리더가 올려 보낸 도우미의 확인할 것이 모여요. 그냥 끝난 일은 조용히 읽을 것으로 가요.",
+  "practice.agents.arrives.text": "내 차례에는 확인할 것이나 승인, 리더가 올려 보낸 도우미의 확인할 것이 모여요. 끝난 일은 조용히 읽을 것으로 가고, 에이전트가 보라고 열어 둔 파일도 그리로 가요.",
   "practice.agents.ask.quest": "물어보는 곳 열기",
   "practice.agents.ask.kick": "내 차례부터",
   "practice.agents.ask.title": "내 차례에 있는 것부터 답하기",
@@ -91,8 +91,8 @@ const ko = {
   "practice.agents.switch.text": "첫 키를 누른 채 두 번째 키를 한 번 더 누르면 한 칸 더 뒤로, 손을 떼면 그곳으로 가요.",
   "practice.agents.changes.quest": "바뀐 파일 보기",
   "practice.agents.changes.kick": "리더가 바꾼 것",
-  "practice.agents.changes.title": "탐색기가 바뀐 파일을 표시해요",
-  "practice.agents.changes.text": "새 파일과 바뀐 파일에 표시가 붙어서 결과가 한눈에 보여요.",
+  "practice.agents.changes.title": "파일 목록이 바뀐 파일을 표시해요",
+  "practice.agents.changes.text": "폴더를 누르면 뷰어 왼쪽에 파일 목록이 열려요. 새 파일과 바뀐 파일에 표시가 붙어서 결과가 한눈에 보여요.",
 } satisfies Catalog<typeof en>;
 
 const zhCN = {
@@ -108,7 +108,7 @@ const zhCN = {
   "practice.agents.words.text": "让智能体再开一个智能体。它在自己的标签页里打开，列表里也会出现。练习里说什么都会开出审查者。",
   "practice.agents.arrives.kick": "等待的时候",
   "practice.agents.arrives.title": "“轮到你”里只有在等你的事",
-  "practice.agents.arrives.text": "“轮到你”里有待确认或批准、智能体打开让你查看的文件，以及主智能体转上来的助手的待确认。单纯完成的工作会安静地进“待读”。",
+  "practice.agents.arrives.text": "“轮到你”里有待确认或批准，以及主智能体转上来的助手的待确认。完成的工作会安静地进“待读”，智能体打开让你查看的文件也一样。",
   "practice.agents.ask.quest": "打开提问的那个",
   "practice.agents.ask.kick": "先看“轮到你”",
   "practice.agents.ask.title": "先回答“轮到你”里的事",
@@ -138,8 +138,8 @@ const zhCN = {
   "practice.agents.switch.text": "按住第一个键再按第二个键，再往前退一个；松手就到那里。",
   "practice.agents.changes.quest": "查看改动的文件",
   "practice.agents.changes.kick": "主智能体改了什么",
-  "practice.agents.changes.title": "资源管理器会标出改动的文件",
-  "practice.agents.changes.text": "新文件和改动的文件都有标记，结果一目了然。",
+  "practice.agents.changes.title": "文件列表会标出改动的文件",
+  "practice.agents.changes.text": "点文件夹会在查看器左侧打开文件列表。新文件和改动的文件都有标记，结果一目了然。",
 } satisfies Catalog<typeof en>;
 
 const ja = {
@@ -155,7 +155,7 @@ const ja = {
   "practice.agents.words.text": "エージェントに別のエージェントを起動させます。専用のタブで開き、一覧にも出ます。練習ではどんな言葉でもレビュアーが起動します。",
   "practice.agents.arrives.kick": "待っている間",
   "practice.agents.arrives.title": "「自分の番」にはあなたを待つものだけ",
-  "practice.agents.arrives.text": "「自分の番」には確認することや承認、エージェントが見てと開いたファイル、リードが上げてきた助っ人の確認することが集まります。ただ終わった作業は静かに「未読」へ行きます。",
+  "practice.agents.arrives.text": "「自分の番」には確認することや承認、リードが上げてきた助っ人の確認することが集まります。終わった作業は静かに「未読」へ行き、エージェントが見てと開いたファイルもそこへ行きます。",
   "practice.agents.ask.quest": "聞いている方を開く",
   "practice.agents.ask.kick": "まず「自分の番」",
   "practice.agents.ask.title": "「自分の番」にあるものから答える",
@@ -185,8 +185,8 @@ const ja = {
   "practice.agents.switch.text": "最初のキーを押したまま二つ目のキーをもう一度押すと一つ前へ。離すとそこへ着きます。",
   "practice.agents.changes.quest": "変えたファイルを見る",
   "practice.agents.changes.kick": "リードが変えたもの",
-  "practice.agents.changes.title": "エクスプローラーが変えたファイルに印を付けます",
-  "practice.agents.changes.text": "新しいファイルと変わったファイルに印が付き、結果が一目で分かります。",
+  "practice.agents.changes.title": "ファイル一覧が変えたファイルに印を付けます",
+  "practice.agents.changes.text": "フォルダを押すとビューアの左にファイル一覧が開きます。新しいファイルと変わったファイルに印が付き、結果が一目で分かります。",
 } satisfies Catalog<typeof en>;
 
 export default { en, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof en>;

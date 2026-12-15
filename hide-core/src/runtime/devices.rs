@@ -373,6 +373,8 @@ impl Runtime {
         self.device_github_read_generation
             .retain(|(device, _), _| device != device_id);
         self.device_github_over_limit.remove(device_id);
+        self.mission_folder_reads
+            .retain(|folder| folder.device != device_id);
         self.forget_device_host(device_id, why);
         if let Some(connection) = self.remote_connections.remove(device_id)
             && let Some(sync) = connection.sync
@@ -719,6 +721,7 @@ impl Runtime {
                 hosts::HostPhase::Unavailable(_)
                 | hosts::HostPhase::Unsupported(_)
                 | hosts::HostPhase::IdentityChanged(_)
+                | hosts::HostPhase::Away
                 | hosts::HostPhase::Connecting => host.failure.clone(),
                 _ => None,
             });

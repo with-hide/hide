@@ -1,7 +1,8 @@
 // Korean typed through the browser's input-method path, on an isolated
 // engine and hided: a pane's program reads the syllables before a ⇧↩ pressed
-// right after them, and an Escape the input method answers while a dialog's
-// field is composing leaves that dialog open.
+// right after them, a jamo the input method replaces after an input source
+// switch reaches it as Backspace and the syllable, and an Escape the input
+// method answers while a dialog's field is composing leaves that dialog open.
 
 import { expect, test } from "@playwright/test";
 import fs from "node:fs";
@@ -69,6 +70,54 @@ test("⇧↩ right after a Hangul syllable reaches the program after that syllab
     // ⇧↩ is ESC CR, the newline Claude Code and Codex read without sending;
     // a Unix tty hands the program the CR as LF, the Windows console as CR.
     await expect.poll(() => JSON.stringify(heard(engine.inputLogs[0], before)), { timeout: 10_000 }).toMatch(/^"한글로\\u001b\\[rn]"$/);
+  } finally {
+    daemon?.stop();
+    engine.stop();
+  }
+});
+
+// with-hide/hide issue 3788: right after an input source switch the macOS
+// Korean input method commits the first jamo on its own, then replaces it
+// with the syllable on the next key; the program read every syllable of the
+// line again after the lone jamo.
+test("a jamo the input method replaces after an input source switch reaches the program as Backspace, not the line again", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const engine = await startFixture();
+  let daemon: Daemon | null = null;
+  try {
+    daemon = await startHided(engine, "korean-switch");
+    const [agent] = engine.panes;
+    await page.goto(`${daemon.origin}/#token=${daemon.token}`);
+    await enterWorkspace(page, "fixture");
+    const view = page.locator(`[data-pane-view="${agent}"]`);
+    await expect(view).toHaveAttribute("data-focused", "true");
+    const textarea = view.locator(".xterm-helper-textarea");
+    await textarea.focus();
+    const before = fs.readFileSync(engine.inputLogs[0]).length;
+    const read = () => JSON.stringify(heard(engine.inputLogs[0], before));
+
+    await composeKorean(page, [["하", "한"], ["ㄱ", "그", "글"]]);
+    await page.keyboard.type("fable");
+    await expect.poll(read).toBe(JSON.stringify("한글fable"));
+
+    // A key the input method takes (229) with no composition open, and the
+    // text it writes over the last `replace` characters, in one task as the
+    // browser delivers them.
+    const inputMethodKey = (text: string, replace: number) => textarea.evaluate((node: HTMLTextAreaElement, [text, replace]) => {
+      const key = (type: string) => {
+        const event = new KeyboardEvent(type, { key: "Process", code: "KeyF", bubbles: true, cancelable: true });
+        Object.defineProperty(event, "keyCode", { value: 229 });
+        return event;
+      };
+      node.dispatchEvent(key("keydown"));
+      node.setSelectionRange(node.value.length - replace, node.value.length);
+      document.execCommand("insertText", false, text);
+      node.dispatchEvent(key("keyup"));
+    }, [text, replace] as const);
+    await inputMethodKey("ㄹ", 0);
+    await expect.poll(read).toBe(JSON.stringify("한글fableㄹ"));
+    await inputMethodKey("로", 1);
+    await expect.poll(read).toBe(JSON.stringify("한글fableㄹ\x7f로"));
   } finally {
     daemon?.stop();
     engine.stop();

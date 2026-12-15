@@ -3,19 +3,20 @@
 // and its runs, newest first, each with its mark, time, tags and result.
 // The rest of a run (its terminal, its conversation) stays on the desktop.
 
-import { CheckIcon, Loader2Icon, MinusIcon, SquareIcon, XIcon } from "lucide-react";
+import { CheckIcon, CircleAlertIcon, Loader2Icon, MinusIcon, SquareIcon, XIcon } from "lucide-react";
 import { lineTime, onceTaken, recordText, spendText, whenText, type RecordTone } from "../automationWords";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
-import { ScheduleLine } from "./AutomationsScreen";
+import { ScheduleLine } from "./AutomationRows";
+import { RowOverlayButton } from "../components/ui/row-button";
 import { PageHead, TwoLineRow } from "./layout";
-import { pressAutomation } from "./connection";
+import { goBack, pressAutomation } from "./connection";
 import { OfflineText } from "./OfflineText";
 import { noticeText, type PhoneAutomation, type PhoneAutomationRecord } from "./protocol";
-import { automationOf, closeAutomation, usePhone } from "./store";
+import { automationOf, closeAutomation, openThread, usePhone } from "./store";
 
 export function AutomationDetail() {
   const automation = usePhone((s) => automationOf(s.automations, s.automationOpen));
@@ -33,7 +34,7 @@ function Page({ automation }: { automation: PhoneAutomation }) {
   return (
     <main className="flex h-full flex-col" data-phone-automation-page={automation.id}>
       <PageHead
-        back={{ label: t("mobile.automations.title"), onClick: closeAutomation, tag: "automations" }}
+        back={{ label: t("common.back"), onClick: () => goBack(closeAutomation), tag: "automations" }}
         title={automation.name}
         line={<ScheduleLine automation={automation} page />}
       >
@@ -120,6 +121,7 @@ const TONE: Record<Exclude<RecordTone, "running">, { icon: typeof CheckIcon; cla
   failed: { icon: XIcon, className: "text-destructive" },
   skipped: { icon: MinusIcon, className: "text-muted-foreground" },
   stopped: { icon: SquareIcon, className: "text-muted-foreground" },
+  asking: { icon: CircleAlertIcon, className: "text-warning" },
 };
 
 /** When a record happened, in the computer's zone: a run's start, a skipped or missed line's one time; a line of several times says its own span. */
@@ -141,10 +143,14 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
   const line = recordText(record, now, zone, language, t);
   const at = recordAt(record);
   const tag = record.kind === "run" && record.trigger !== "scheduled" ? t(record.trigger === "manual" ? "mobile.automations.manual" : "mobile.automations.missedRun") : null;
-  const unseen = record.kind === "run" && !record.seen && line.tone !== "running";
+  const unseen = record.kind === "run" && record.unseen;
   const spend = record.kind === "run" && record.spend ? spendText(record.spend, language, t) : null;
+  // A bot run opens its post's thread in the room of the bot that took it, while the phone lists that bot (PRD bot-automation B13, B20).
+  const listed = usePhone((s) => (line.bot !== undefined && s.bots?.bots.some((bot) => bot.id === line.bot)) === true);
+  const thread = line.thread !== undefined && line.bot !== undefined && listed ? { number: line.thread, bot: line.bot } : null;
   return (
-    <div className="flex min-h-(--size-touch-target) items-center py-md" data-phone-automation-record={record.kind} data-phone-automation-record-tone={line.tone}>
+    <div className={cn("relative flex min-h-(--size-touch-target) items-center py-md", line.gone && "opacity-(--opacity-dimmed)")} data-phone-automation-record={record.kind} data-phone-automation-record-tone={line.tone} data-phone-automation-thread={thread?.number}>
+      {thread ? <RowOverlayButton aria-label={t("mobile.automations.openThread", { thread: thread.number })} hover={false} className="active:bg-accent" onClick={() => openThread(thread.bot, thread.number)} /> : null}
       <TwoLineRow
         lead={line.tone === "running" ? <StatusMark mark="going" /> : <ToneIcon tone={line.tone} />}
         head={
@@ -152,11 +158,11 @@ function Record({ record }: { record: PhoneAutomationRecord }) {
             {at !== null ? <span className="shrink-0 text-title text-foreground">{whenText(at, now, zone, language, t)}</span> : null}
             {unseen ? <span role="img" aria-label={t("mobile.automations.unseen")} className="size-(--size-status-mark) shrink-0 rounded-full bg-primary" /> : null}
             {tag ? <span className="shrink-0 rounded-sm bg-secondary px-xs text-caption text-subtle-foreground" data-phone-automation-tag={record.kind === "run" ? record.trigger : undefined}>{tag}</span> : null}
-            {at === null ? <span className="min-w-0 break-keep text-title text-foreground wrap-anywhere" data-phone-automation-result="true">{line.text}</span> : null}
+            {at === null ? <span className="min-w-0 break-keep text-title text-foreground" data-phone-automation-result="true">{line.text}</span> : null}
           </>
         }
         line={at !== null ? (
-          <span className={cn("min-w-0 break-keep wrap-anywhere", line.tone === "failed" ? "text-destructive" : "text-subtle-foreground")}>
+          <span className={cn("min-w-0 break-keep", line.tone === "failed" ? "text-destructive" : "text-subtle-foreground")}>
             <span data-phone-automation-result="true">{line.text}</span>
             {spend ? <> · <span className="tabular-nums" data-phone-automation-spend="true">{spend}</span></> : null}
           </span>

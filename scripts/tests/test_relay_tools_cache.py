@@ -26,7 +26,7 @@ ACTION = './.github/actions/relay-tools'
 ON_MAIN = "${{ github.ref == 'refs/heads/main' }}"
 
 # The jobs that save: the Linux shell build of a sharded lane, and a
-# single-shard lane (Windows, and the nightly's macOS) for itself. Every other
+# single-shard lane (the nightly's macOS) for itself. Every other
 # job restores, with `save: false`.
 SAVERS = {
     ('web-e2e.yml', 'build-web'): ON_MAIN,

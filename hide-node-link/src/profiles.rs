@@ -104,6 +104,13 @@ pub struct ListedProfile {
     /// start can take; protocol 92 (`crate::protocol::PROTOCOL_VERSION`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub account_key: Option<AccountKey>,
+    /// Its program starts on this node with words before the agent's own
+    /// arguments (npm's Windows launcher read as the program it runs), as
+    /// a start of it would read it: an agent that takes its program as one
+    /// file cannot run it (mission-132). A node that predates it sends none,
+    /// and the start itself still refuses such a program.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub program_words: bool,
 }
 
 /// What a node found of a profile account's sign-in.
@@ -298,6 +305,7 @@ mod tests {
             login,
             account_variables: variables,
             account_key: None,
+            program_words: false,
         }
     }
 
@@ -315,6 +323,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&read).unwrap(), older);
         let newer = ListedProfile {
             account_key: Some(AccountKey::Folder("/accounts/claude-a".into())),
+            program_words: false,
             ..listed(
                 Some(ProfileLogin::SignedOut),
                 vec![("CLAUDE_CONFIG_DIR".into(), "/accounts/claude-a".into())],

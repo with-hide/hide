@@ -10,6 +10,15 @@
 //! A node's finish lines stay whole in its run, which is what the file holds;
 //! the plan's definitions of them (its own lines' words, its reviews and
 //! verifications, its gate) are read back from those lines.
+//!
+//! A mission's repositories (PRD mission-multi-repo D-14) take one spelling
+//! rule, the same for a record of any build: a node's first repository's
+//! work is in the node's own fields (`prs`, `base_pr`, `pr_seen`, `folder`,
+//! `remote_folder`, `commit`, `in_main`, `done_head`), unnamed, and only its
+//! other repositories' work is named, in `more`; the mission's table
+//! (`repos`), a node's `repos`, `more` and `work_folder` are written only
+//! when they hold something. So a mission in its home alone, one written
+//! before repositories included, is written byte for byte as before.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -109,6 +118,8 @@ pub(crate) struct StoredNode {
     #[serde(default)]
     worker: Option<Worker>,
     #[serde(default)]
+    repos: Vec<String>,
+    #[serde(default)]
     agent_id: Option<String>,
     #[serde(default)]
     prs: Vec<u32>,
@@ -145,6 +156,8 @@ pub(crate) struct StoredNode {
     #[serde(default)]
     issues: Vec<u32>,
     #[serde(default)]
+    other_issues: Vec<crate::mission_issues::OtherIssue>,
+    #[serde(default)]
     paths: Vec<String>,
     #[serde(default)]
     started_at_unix_ms: Option<u64>,
@@ -162,6 +175,10 @@ pub(crate) struct StoredNode {
     done_head: Option<String>,
     #[serde(default)]
     in_main: Option<Landed>,
+    #[serde(default)]
+    more: Vec<crate::mission_repos::RepoWork>,
+    #[serde(default)]
+    work_folder: Option<String>,
     #[serde(default)]
     branch_ahead: Option<String>,
     #[serde(default)]
@@ -198,6 +215,8 @@ pub(crate) struct StoredNode {
     hold: Option<NodeHold>,
     #[serde(default)]
     operator_merge: Option<String>,
+    #[serde(default)]
+    given_title: Option<String>,
 }
 
 /// A mission as the file holds it; its fields are documented on `Mission`
@@ -213,6 +232,8 @@ pub(crate) struct StoredMission {
     checkout_path: String,
     #[serde(default)]
     plain_folder: bool,
+    #[serde(default)]
+    bot_folder: Option<String>,
     device_id: String,
     conductor: Conductor,
     status: MissionStatus,
@@ -233,6 +254,8 @@ pub(crate) struct StoredMission {
     #[serde(default)]
     merge_order: Vec<String>,
     #[serde(default)]
+    repos: Vec<crate::mission_repos::RepoPlan>,
+    #[serde(default)]
     check: Option<String>,
     #[serde(default)]
     github: Option<String>,
@@ -247,6 +270,8 @@ pub(crate) struct StoredMission {
     #[serde(default)]
     answer: Option<Answer>,
     #[serde(default)]
+    turn_answers: Vec<crate::missions::TurnAnswer>,
+    #[serde(default)]
     answer_failed: Option<AnswerFailure>,
     #[serde(default)]
     delay: Option<String>,
@@ -259,7 +284,11 @@ pub(crate) struct StoredMission {
     #[serde(default)]
     folder_line: Option<FolderLine>,
     #[serde(default)]
+    folder_lines: Vec<FolderLine>,
+    #[serde(default)]
     origin_report: Option<OriginReport>,
+    #[serde(default)]
+    net_parent: Option<NetParent>,
     created_at_unix_ms: u64,
     updated_at_unix_ms: u64,
     #[serde(default)]
@@ -280,6 +309,8 @@ pub(crate) struct StoredMission {
     reopened_on: Option<String>,
     #[serde(default)]
     handover: Option<Handover>,
+    #[serde(default)]
+    given_title: Option<String>,
 }
 
 /// A node written as the file holds it, borrowed from its plan and its run.
@@ -294,6 +325,8 @@ struct NodeOut<'a> {
     status: &'a NodeStatus,
     delivery: Option<&'a Delivery>,
     worker: Option<&'a Worker>,
+    #[serde(skip_serializing_if = "slice_empty")]
+    repos: &'a [String],
     agent_id: Option<&'a String>,
     #[serde(skip_serializing_if = "slice_empty")]
     prs: &'a [u32],
@@ -322,6 +355,8 @@ struct NodeOut<'a> {
     #[serde(skip_serializing_if = "is_zero")]
     reopened: u8,
     issues: &'a [u32],
+    #[serde(skip_serializing_if = "slice_empty")]
+    other_issues: &'a [crate::mission_issues::OtherIssue],
     paths: &'a [String],
     started_at_unix_ms: Option<&'a u64>,
     finished_at_unix_ms: Option<&'a u64>,
@@ -337,6 +372,10 @@ struct NodeOut<'a> {
     done_head: Option<&'a String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     in_main: Option<&'a Landed>,
+    #[serde(skip_serializing_if = "slice_empty")]
+    more: &'a [crate::mission_repos::RepoWork],
+    #[serde(skip_serializing_if = "Option::is_none")]
+    work_folder: Option<&'a String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     branch_ahead: Option<&'a String>,
     #[serde(skip_serializing_if = "is_zero_u64")]
@@ -373,6 +412,8 @@ struct NodeOut<'a> {
     hold: Option<&'a NodeHold>,
     #[serde(skip_serializing_if = "Option::is_none")]
     operator_merge: Option<&'a String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    given_title: Option<&'a String>,
 }
 
 /// A mission written as the file holds it, borrowed from its blueprint
@@ -386,6 +427,8 @@ struct MissionOut<'a> {
     checkout_path: &'a String,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     plain_folder: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bot_folder: &'a Option<String>,
     device_id: &'a String,
     conductor: &'a Conductor,
     status: &'a MissionStatus,
@@ -403,6 +446,8 @@ struct MissionOut<'a> {
     decided: &'a [Decided],
     nodes: Vec<NodeOut<'a>>,
     merge_order: &'a [String],
+    #[serde(skip_serializing_if = "slice_empty")]
+    repos: &'a [crate::mission_repos::RepoPlan],
     check: Option<&'a String>,
     github: Option<&'a String>,
     decision: Option<&'a String>,
@@ -413,6 +458,8 @@ struct MissionOut<'a> {
     conductor_views: &'a [ViewLink],
     #[serde(skip_serializing_if = "Option::is_none")]
     answer: Option<&'a Answer>,
+    #[serde(skip_serializing_if = "slice_empty")]
+    turn_answers: &'a [crate::missions::TurnAnswer],
     #[serde(skip_serializing_if = "Option::is_none")]
     answer_failed: Option<&'a AnswerFailure>,
     delay: Option<&'a String>,
@@ -423,8 +470,12 @@ struct MissionOut<'a> {
     report: Option<&'a String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     folder_line: Option<&'a FolderLine>,
+    #[serde(skip_serializing_if = "slice_empty")]
+    folder_lines: &'a [FolderLine],
     #[serde(skip_serializing_if = "Option::is_none")]
     origin_report: Option<&'a OriginReport>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    net_parent: Option<&'a NetParent>,
     created_at_unix_ms: u64,
     updated_at_unix_ms: u64,
     started_at_unix_ms: Option<&'a u64>,
@@ -442,6 +493,8 @@ struct MissionOut<'a> {
     reopened_on: Option<&'a String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     handover: Option<&'a Handover>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    given_title: Option<&'a String>,
 }
 
 impl<'a> NodeOut<'a> {
@@ -457,6 +510,7 @@ impl<'a> NodeOut<'a> {
             depends_on,
             delivery,
             worker,
+            repos,
             criteria: _,
             checks: _,
             gate: _,
@@ -464,6 +518,7 @@ impl<'a> NodeOut<'a> {
             wait_target,
             wait_until_unix_ms,
             issues,
+            other_issues,
             paths,
             change,
             operator_merge,
@@ -509,6 +564,9 @@ impl<'a> NodeOut<'a> {
             own_met_at_unix_ms,
             warnings,
             hold,
+            given_title,
+            more,
+            work_folder,
         } = state;
         Self {
             key,
@@ -519,6 +577,7 @@ impl<'a> NodeOut<'a> {
             status,
             delivery: delivery.as_ref(),
             worker: worker.as_ref(),
+            repos,
             agent_id: agent_id.as_ref(),
             prs,
             base_pr: base_pr.as_ref(),
@@ -537,6 +596,7 @@ impl<'a> NodeOut<'a> {
             wait_outcome: wait_outcome.as_ref(),
             reopened: *reopened,
             issues,
+            other_issues,
             paths,
             started_at_unix_ms: started_at_unix_ms.as_ref(),
             finished_at_unix_ms: finished_at_unix_ms.as_ref(),
@@ -546,6 +606,8 @@ impl<'a> NodeOut<'a> {
             remote_folder: remote_folder.as_ref(),
             done_head: done_head.as_ref(),
             in_main: in_main.as_ref(),
+            more,
+            work_folder: work_folder.as_ref(),
             branch_ahead: branch_ahead.as_ref(),
             outside_round: *outside_round,
             verdict: verdict.as_ref(),
@@ -564,6 +626,7 @@ impl<'a> NodeOut<'a> {
             warnings,
             hold: hold.as_ref(),
             operator_merge: operator_merge.as_ref(),
+            given_title: given_title.as_ref(),
         }
     }
 }
@@ -578,6 +641,7 @@ impl<'a> MissionOut<'a> {
             workspace_id,
             checkout_path,
             plain_folder,
+            bot_folder,
             device_id,
             conductor,
             status,
@@ -591,13 +655,16 @@ impl<'a> MissionOut<'a> {
             question_seq,
             conductor_views,
             answer,
+            turn_answers,
             answer_failed,
             delay,
             delay_until_unix_ms,
             put_away_unix_ms,
             report,
             folder_line,
+            folder_lines,
             origin_report,
+            net_parent,
             created_at_unix_ms,
             updated_at_unix_ms,
             started_at_unix_ms,
@@ -609,6 +676,7 @@ impl<'a> MissionOut<'a> {
             attention_seq,
             reopened_on,
             handover,
+            given_title,
         } = mission;
         let Blueprint {
             title,
@@ -619,6 +687,7 @@ impl<'a> MissionOut<'a> {
             github,
             check,
             merge_order,
+            repos,
             nodes: plans,
         } = blueprint;
         Self {
@@ -628,6 +697,7 @@ impl<'a> MissionOut<'a> {
             workspace_id,
             checkout_path,
             plain_folder: *plain_folder,
+            bot_folder,
             device_id,
             conductor,
             status,
@@ -644,6 +714,7 @@ impl<'a> MissionOut<'a> {
                 .map(|(plan, state)| NodeOut::new(plan, state))
                 .collect(),
             merge_order,
+            repos,
             check: check.as_ref(),
             github: github.as_ref(),
             decision: decision.as_ref(),
@@ -651,13 +722,16 @@ impl<'a> MissionOut<'a> {
             question_seq: *question_seq,
             conductor_views,
             answer: answer.as_ref(),
+            turn_answers,
             answer_failed: answer_failed.as_ref(),
             delay: delay.as_ref(),
             delay_until_unix_ms: delay_until_unix_ms.as_ref(),
             put_away_unix_ms: put_away_unix_ms.as_ref(),
             report: report.as_ref(),
             folder_line: folder_line.as_ref(),
+            folder_lines,
             origin_report: origin_report.as_ref(),
+            net_parent: net_parent.as_ref(),
             created_at_unix_ms: *created_at_unix_ms,
             updated_at_unix_ms: *updated_at_unix_ms,
             started_at_unix_ms: started_at_unix_ms.as_ref(),
@@ -669,6 +743,7 @@ impl<'a> MissionOut<'a> {
             attention_seq: *attention_seq,
             reopened_on: reopened_on.as_ref(),
             handover: handover.as_ref(),
+            given_title: given_title.as_ref(),
         }
     }
 }
@@ -684,6 +759,7 @@ impl StoredNode {
             depends_on: self.depends_on,
             delivery: self.delivery,
             worker: self.worker,
+            repos: self.repos,
             criteria: own_lines(&self.criteria),
             checks: checks(&self.criteria),
             gate: gate(&self.criteria),
@@ -691,6 +767,7 @@ impl StoredNode {
             wait_target: self.wait_target,
             wait_until_unix_ms: self.wait_until_unix_ms,
             issues: self.issues,
+            other_issues: self.other_issues,
             paths: self.paths,
             change: self.change,
             operator_merge: self.operator_merge,
@@ -736,6 +813,9 @@ impl StoredNode {
             own_met_at_unix_ms: self.own_met_at_unix_ms,
             warnings: self.warnings,
             hold: self.hold,
+            given_title: self.given_title,
+            more: self.more,
+            work_folder: self.work_folder,
         };
         (plan, state)
     }
@@ -751,6 +831,7 @@ impl From<StoredMission> for Mission {
             workspace_id: stored.workspace_id,
             checkout_path: stored.checkout_path,
             plain_folder: stored.plain_folder,
+            bot_folder: stored.bot_folder,
             device_id: stored.device_id,
             conductor: stored.conductor,
             status: stored.status,
@@ -762,13 +843,16 @@ impl From<StoredMission> for Mission {
             question_seq: stored.question_seq,
             conductor_views: stored.conductor_views,
             answer: stored.answer,
+            turn_answers: stored.turn_answers,
             answer_failed: stored.answer_failed,
             delay: stored.delay,
             delay_until_unix_ms: stored.delay_until_unix_ms,
             put_away_unix_ms: stored.put_away_unix_ms,
             report: stored.report,
             folder_line: stored.folder_line,
+            folder_lines: stored.folder_lines,
             origin_report: stored.origin_report,
+            net_parent: stored.net_parent,
             created_at_unix_ms: stored.created_at_unix_ms,
             updated_at_unix_ms: stored.updated_at_unix_ms,
             started_at_unix_ms: stored.started_at_unix_ms,
@@ -780,6 +864,7 @@ impl From<StoredMission> for Mission {
             attention_seq: stored.attention_seq,
             reopened_on: stored.reopened_on,
             handover: stored.handover,
+            given_title: stored.given_title,
             blueprint: Blueprint {
                 title: stored.title,
                 scope: stored.scope,
@@ -789,6 +874,7 @@ impl From<StoredMission> for Mission {
                 github: stored.github,
                 check: stored.check,
                 merge_order: stored.merge_order,
+                repos: stored.repos,
                 nodes: plans,
             },
             nodes,

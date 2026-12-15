@@ -40,7 +40,7 @@ fn a_turn_notifies_once_after_its_final_analysis() {
     for timeouts in [0, 1, 2] {
         let harness = Harness::new();
         let (mut worker, woken, working) = working(&harness);
-        let mut notices = push::Transitions::default();
+        let mut notices = push::Rings::default();
         assert!(notices.observe(&projection(&worker, &working)).0.is_empty());
         harness.backend.hold();
         harness.backend.time_out(timeouts);
@@ -68,15 +68,13 @@ fn a_turn_notifies_once_after_its_final_analysis() {
         }
         harness.backend.release();
         settle_with_ticks(&mut worker, &woken);
+        // The question rings once; a turn the analysis never judged ends
+        // Done, which is never a notice (operator decision 2026-12-03).
         let sent = notices.observe(&projection(&worker, &done)).0;
-        assert_eq!(sent.len(), 1);
-        assert_eq!(
-            sent[0].state,
-            if timeouts == 2 {
-                push::NoticeState::Done
-            } else {
-                push::NoticeState::NeedsYou
-            }
+        assert_eq!(sent.len(), usize::from(timeouts < 2));
+        assert!(
+            sent.iter()
+                .all(|notice| notice.state == push::NoticeState::NeedsYou)
         );
         assert!(notices.observe(&projection(&worker, &done)).0.is_empty());
     }
@@ -86,7 +84,7 @@ fn a_turn_notifies_once_after_its_final_analysis() {
 fn another_stopped_observation_keeps_the_same_turns_question() {
     let harness = Harness::new();
     let (mut worker, woken, working) = working(&harness);
-    let mut notices = push::Transitions::default();
+    let mut notices = push::Rings::default();
     notices.observe(&projection(&worker, &working));
     harness.backend.hold();
     harness
@@ -113,7 +111,7 @@ fn another_stopped_observation_keeps_the_same_turns_question() {
 fn disabling_summaries_releases_a_pending_notice_without_analysis() {
     let harness = Harness::new();
     let (mut worker, woken, working) = working(&harness);
-    let mut notices = push::Transitions::default();
+    let mut notices = push::Rings::default();
     notices.observe(&projection(&worker, &working));
     harness.backend.hold();
     let done = stop(&harness, &working);
@@ -121,9 +119,8 @@ fn disabling_summaries_releases_a_pending_notice_without_analysis() {
     drain_until(&mut worker, &woken, |_| harness.backend.calls() == 2);
     assert!(notices.observe(&projection(&worker, &done)).0.is_empty());
     assert!(worker.set_summaries(false, Instant::now()));
-    let sent = notices.observe(&projection(&worker, &done)).0;
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].state, push::NoticeState::Done);
+    // Done is never a notice.
+    assert!(notices.observe(&projection(&worker, &done)).0.is_empty());
     harness.backend.release();
     settle(&mut worker, &woken);
     assert!(notices.observe(&projection(&worker, &done)).0.is_empty());
@@ -134,6 +131,12 @@ fn disabling_summaries_releases_a_pending_notice_without_analysis() {
     settle_with_ticks(&mut worker, &woken);
     let recovered = projection(&worker, &done);
     assert_eq!(recovered.agents().next().unwrap().group, "needs_you");
+    // The question it was judged later enters 내 차례: it rings once.
+    assert_eq!(
+        notices.observe(&recovered).0.len(),
+        1,
+        "turning summaries back on cannot announce this turn twice"
+    );
     assert!(
         notices.observe(&recovered).0.is_empty(),
         "turning summaries back on cannot announce this turn twice"
@@ -149,15 +152,14 @@ fn a_recovered_session_read_cannot_announce_the_finished_turn_again() {
     let working = agent(&path, "working", 1);
     observe(&mut worker, &working);
     settle(&mut worker, &woken);
-    let mut notices = push::Transitions::default();
+    let mut notices = push::Rings::default();
     notices.observe(&projection(&worker, &working));
     source.fail.store(true, Ordering::SeqCst);
     let done = stop(&harness, &working);
     observe(&mut worker, &done);
     settle(&mut worker, &woken);
-    let sent = notices.observe(&projection(&worker, &done)).0;
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].state, push::NoticeState::Done);
+    // Done is never a notice.
+    assert!(notices.observe(&projection(&worker, &done)).0.is_empty());
     source.fail.store(false, Ordering::SeqCst);
     observe(&mut worker, &done);
     harness
@@ -168,6 +170,12 @@ fn a_recovered_session_read_cannot_announce_the_finished_turn_again() {
     settle_with_clock(&mut worker, &woken, || due);
     let recovered = projection(&worker, &done);
     assert_eq!(recovered.agents().next().unwrap().group, "needs_you");
+    // The question it was judged later enters 내 차례: it rings once.
+    assert_eq!(
+        notices.observe(&recovered).0.len(),
+        1,
+        "a later read cannot announce this turn twice"
+    );
     assert!(
         notices.observe(&recovered).0.is_empty(),
         "a later read cannot announce this turn twice"
@@ -179,7 +187,7 @@ fn provider_recovery_finishes_the_notice_but_keeps_updating_the_row() {
     let limits = Arc::new(hide_ai::UsageLimits::new());
     let harness = Harness::with_usage_gate(Some(Arc::clone(&limits)));
     let (mut worker, woken, working) = working(&harness);
-    let mut notices = push::Transitions::default();
+    let mut notices = push::Rings::default();
     notices.observe(&projection(&worker, &working));
     let reading = |used_percent| {
         std::collections::BTreeMap::from([(
@@ -202,9 +210,8 @@ fn provider_recovery_finishes_the_notice_but_keeps_updating_the_row() {
             .iter()
             .any(|entry| entry["kind"] == "notification.provider_recovery")
     );
-    let sent = notices.observe(&projection(&worker, &done)).0;
-    assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0].state, push::NoticeState::Done);
+    // Done is never a notice.
+    assert!(notices.observe(&projection(&worker, &done)).0.is_empty());
     limits.set(hide_ai::UsageLimit::Percent(90), &reading(0.0));
     harness
         .backend
@@ -214,6 +221,12 @@ fn provider_recovery_finishes_the_notice_but_keeps_updating_the_row() {
     settle_with_clock(&mut worker, &woken, || due);
     let recovered = projection(&worker, &done);
     assert_eq!(recovered.agents().next().unwrap().group, "needs_you");
+    // The question it was judged later enters 내 차례: it rings once.
+    assert_eq!(
+        notices.observe(&recovered).0.len(),
+        1,
+        "recovery cannot announce this turn twice"
+    );
     assert!(
         notices.observe(&recovered).0.is_empty(),
         "recovery cannot announce this turn twice"
@@ -263,7 +276,7 @@ fn provider_recovery_finishes_the_notice_but_keeps_updating_the_row() {
 fn a_late_analysis_cannot_release_the_next_turns_notice() {
     let harness = Harness::new();
     let (mut worker, woken, working) = working(&harness);
-    let mut notices = push::Transitions::default();
+    let mut notices = push::Rings::default();
     notices.observe(&projection(&worker, &working));
     harness.backend.hold();
     harness.backend.answer("알림 검증 작업", "done", "");
@@ -383,7 +396,7 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
     let working = agent(&path, "working", 1);
     observe(&mut worker, &working);
     settle(&mut worker, &woken);
-    let mut notices = push::Transitions::default();
+    let mut notices = push::Rings::default();
     notices.observe(&projection(&worker, &working));
 
     // The turn answers a call and replies; the engine reads it at rest
@@ -419,7 +432,10 @@ fn a_worker_on_a_new_engine_lays_nothing_read_under_the_last_one() {
     let first = laid(&worker, &done).2.unwrap();
     assert_eq!(first.record.ended(), Some(TurnEnded::Completed));
     assert!(!first.record.answered_calls().is_empty());
-    assert_eq!(notices.observe(&projection(&worker, &done)).0.len(), 1);
+    // The turn finished: Done is never a notice.
+    let shown = projection(&worker, &done);
+    assert_eq!(shown.agents().next().unwrap().group, "done");
+    assert!(notices.observe(&shown).0.is_empty());
     drop(worker);
 
     // While the link was down the agent ran another turn, interrupted in a

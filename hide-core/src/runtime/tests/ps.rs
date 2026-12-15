@@ -299,7 +299,7 @@ fn registrations_no_pane_holds_are_listed_and_ended_ones_only_with_all() {
     );
 }
 
-fn mission(
+pub(crate) fn mission(
     id: &str,
     conductor: &str,
     present: bool,
@@ -311,7 +311,9 @@ fn mission(
         asks: Vec::new(),
         id: id.into(),
         title: format!("{id} title"),
+        planned_title: None,
         tool: None,
+        bot_folder_name: None,
         workspace_id: "project".into(),
         project: "/fixture/main".into(),
         checkout_path: "/fixture/main".into(),
@@ -320,6 +322,7 @@ fn mission(
         scope: MissionScope::Pr,
         destination: None,
         cap: 2,
+        repos: Vec::new(),
         exempt: false,
         strength: None,
         checkers: None,
@@ -330,10 +333,13 @@ fn mission(
             session: None,
             present,
             takes_answers: true,
+            thread: None,
         },
         nodes: vec![NodeView {
             key: "fix".into(),
             title: "Fix it".into(),
+            planned_title: None,
+            issues: Vec::new(),
             kind: NodeKind::Change,
             preset: None,
             icon: None,
@@ -349,6 +355,7 @@ fn mission(
             machine: None,
             pr: None,
             prs: Vec::new(),
+            repos: Vec::new(),
             base_pr: None,
             base_reference: None,
             stack: None,
@@ -374,6 +381,8 @@ fn mission(
             wait_progress: None,
             wait_outcome: None,
             wait_checks: Vec::new(),
+            wait_unread: None,
+            wait_last_run: None,
             outside: None,
             unread: false,
             reopened: 0,

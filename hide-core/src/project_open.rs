@@ -6,6 +6,11 @@
 //! project dialog sends, judged by the same rules, unless a registered
 //! checkout already holds it; either way the project comes forward. The
 //! caller's machine is the credential's, never a field of the request.
+//!
+//! A folder an agent opens (the command came from a pane an agent runs in)
+//! is added as a temporary project, which opens no terminal, brings nothing
+//! forward, and leaves the list once nothing works in it
+//! (`Runtime::settle_temporary_projects`).
 
 use serde::Serialize;
 
@@ -18,12 +23,15 @@ pub enum ProjectOpenReceipt {
     /// The project is in front: `path` is the checkout that came forward,
     /// `checkout_id` its id when the catalog lists it (a device's new
     /// project is listed only once its helper confirms the folder), `added`
-    /// whether this request registered it.
+    /// whether this request registered it, `temporary` whether the project
+    /// is one an agent added and nobody has taken as theirs, which comes
+    /// forward on no screen.
     Opened {
         label: String,
         path: String,
         checkout_id: Option<String>,
         added: bool,
+        temporary: bool,
     },
     /// The registration was refused; `reason` is the core's error kind,
     /// spelled with `_` for `.` as every `hide` reason is.

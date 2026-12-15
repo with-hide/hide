@@ -134,7 +134,7 @@ pub fn device_target_from_rest(rest: &hide_core::RestSections, node: &str) -> Op
         .as_deref()
         .filter(|device| *device != node)?;
     let ui = &rest.ui_state;
-    if !ui.right_panel_visible || ui.right_panel_section != hide_core::RightPanelSection::Explorer {
+    if !ui.explorer_shown {
         return None;
     }
     if rest
@@ -752,8 +752,7 @@ pub(crate) mod tests {
         device.host.state = "ready".into();
         snapshot.navigator.devices.push(device);
         snapshot.navigator.focused_device_id = Some("mac".into());
-        snapshot.ui_state.right_panel_visible = true;
-        snapshot.ui_state.right_panel_section = hide_core::RightPanelSection::Explorer;
+        snapshot.ui_state.explorer_shown = true;
         snapshot.ui_state.device_expanded_paths.insert(
             "mac".into(),
             paths(&["/r/src", "/elsewhere/x", "/r/src/deep"]),
@@ -806,11 +805,7 @@ pub(crate) mod tests {
                 transitions.push(s);
             }};
         }
-        refusal!(
-            |s: &mut hide_core::Snapshot| s.ui_state.right_panel_section =
-                hide_core::RightPanelSection::Changes
-        );
-        refusal!(|s: &mut hide_core::Snapshot| s.ui_state.right_panel_visible = false);
+        refusal!(|s: &mut hide_core::Snapshot| s.ui_state.explorer_shown = false);
         refusal!(
             |s: &mut hide_core::Snapshot| s.navigator.devices[1].host.state = "connecting".into()
         );

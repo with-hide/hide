@@ -464,6 +464,21 @@ impl Boundary {
             .any(|known| known.device_id == device_id && known.path == root)
     }
 
+    /// Whether `path` is written under a checkout the catalog carries for any
+    /// other machine, by whole names and whatever follows them, as
+    /// [`Self::written_under_root`] reads this machine's: a path Desk names
+    /// may be a device's, which that device's own host reads or refuses.
+    pub fn written_under_device_root(&self, path: &str) -> bool {
+        self.device_roots
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .iter()
+            .any(|known| {
+                path.strip_prefix(known.path.trim_end_matches('/'))
+                    .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+            })
+    }
+
     /// Whether `path` is a checkout root the catalog carries for `device_id`
     /// or a folder under one, by spelling alone: the device's helper is what
     /// judges the path itself.

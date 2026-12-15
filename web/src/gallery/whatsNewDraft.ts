@@ -1,31 +1,31 @@
-// A draft version for the What's new gallery (`scene=whats-new&feed=draft`):
-// the window and the history drawn with a version the releases file does not
-// have yet, so a release's main features, its summary line and its scenes are
-// reviewed before the release writes them into `web/src/releases.json`. The
-// words are the draft of the version after 1.3.2, with many Hide Bots (PRD
-// Hide Bot 2) as its main feature; its changes and fixes are a few invented
-// rows, enough to draw their count and list.
+// Gallery preview for the next release. The patch number only places the
+// draft ahead of published entries. The release supplies its version and date.
+import releases from "../releases.json";
 
+const latest = releases.versions[0]!.version;
 export const DRAFT_ENTRY = {
-  version: "1.3.3",
-  date: "2026-12-03",
-  summary: null,
+  version: latest.replace(/\d+$/, (patch) => String(Number(patch) + 1)),
+  date: "2026-12-14",
   highlights: [
     {
-      drawing: "hide-bots",
-      chapter: "hide-bots",
+      drawing: "connections",
+      chapter: null,
       settings: null,
-      measure: "hide_desk_bot_created",
+      measure: "hide_bot_connected",
       text: {
-        en: { title: "Make as many Hide Bots as you need", line: "Press + beside Bots in the sidebar for a bot with its own room, face and agent. Its overview gathers the missions, sessions and files it started. Turn Hide Bot on in Settings › Labs." },
-        ko: { title: "Hide Bot을 필요한 만큼 만들어 쓰세요", line: "사이드바 봇 옆의 +로 방, 얼굴, 에이전트가 따로 있는 봇을 만들어요. 방마다 글이 따로 쌓이고, 개요에 그 봇이 띄운 미션, 세션, 파일이 모여요. 설정 › Labs에서 Hide Bot을 켜세요." },
-        "zh-CN": { title: "按需创建多个 Hide Bot", line: "点侧边栏机器人旁的 +，创建一个有独立房间、头像和智能体的机器人。每个房间的帖子各自保存，概览会汇集这个机器人启动的任务、会话和文件。请在 设置 › Labs 中打开 Hide Bot。" },
-        ja: { title: "Hide Bot を必要なだけ作れます", line: "サイドバーのボットの横の + から、部屋、顔、エージェントが別々のボットを作れます。部屋ごとに投稿がたまり、概要にそのボットが始めたミッション、セッション、ファイルが集まります。設定 › Labs で Hide Bot をオンにしてください。" },
+        en: { title: "Connect an outside tool to a bot", line: "From the bot’s overview, let a tool hand it work and answer its questions." },
+        ko: { title: "외부 도구를 봇에 연결해요", line: "봇 개요에서 연결하면 도구가 그 봇에게 일을 맡기고 질문에 답할 수 있어요." },
+        "zh-CN": { title: "把外部工具连接到机器人", line: "在机器人概览中连接后，工具可以把工作交给该机器人并回答它的问题。" },
+        ja: { title: "外部ツールをボットに接続できます", line: "ボットの概要から接続すると、そのボットに仕事を任せて質問に答えられます。" },
       },
     },
   ],
   changes: [
-    { kind: "change", text: { en: "A thread's session tabs slide sideways instead of folding away.", ko: "스레드의 세션 탭이 접히지 않고 옆으로 밀려요.", "zh-CN": "讨论串的会话标签页会横向滑动，而不是折叠起来。", ja: "スレッドのセッションタブが折りたたまれず、横にスライドします。" } },
-    { kind: "fix", text: { en: "A session chip in a thread opens a quick look that goes back to the thread.", ko: "스레드 속 세션 칩이 스레드로 돌아올 수 있는 잠깐 보기로 열려요.", "zh-CN": "讨论串中的会话标签会以快速查看打开，可以返回讨论串。", ja: "スレッド内のセッションチップが、スレッドに戻れるクイックビューで開きます。" } },
+    { kind: "change", text: {
+      en: "Programs on this computer can now use Hide without a connection. Your bot connections and past posts stay as they are.",
+      ko: "이 컴퓨터의 프로그램은 이제 연결 없이 Hide를 쓰고, 기존 봇 연결과 지난 글은 그대로 유지돼요.",
+      "zh-CN": "这台电脑上的程序现在无需连接就能使用 Hide，已有的机器人连接和过去的帖子保持不变。",
+      ja: "このコンピュータのプログラムは接続なしで Hide を使えるようになり、既存のボット接続と過去の投稿はそのまま残ります。",
+    } },
   ],
 };

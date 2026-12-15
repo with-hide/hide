@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { ChevronDownIcon, LaptopIcon, LayoutDashboardIcon, PlusIcon, RepeatIcon, SearchIcon, WaypointsIcon } from "lucide-react";
-import { BotFace } from "./bot-mark";
 import type { FrontTitle } from "../devices";
 import { cn } from "../lib/utils";
 import { DeviceLinkGlyph, type DeviceLink } from "./device-link";
@@ -38,17 +37,10 @@ function HalfWords({ words, keycap }: { words: string; keycap: ReactNode }) {
 
 export type MenuDevice = { id: string; label: string; link: DeviceLink | null; connected: boolean };
 
-/** A tool the hidden rail's menu lists, with its grey number. */
-export type MenuTool = { connection: string; name: string; turn: number };
-
 /** What the top-line name opens while the rail is hidden: the way to every device and back to the rail. */
 export type DeviceMenu = {
   devices: readonly MenuDevice[];
   frontId: string;
-  /** The tools connected at Act, listed apart under the devices (PRD hide-external-control B44), and the one in front, if any. */
-  tools: readonly MenuTool[];
-  toolFront: string | null;
-  onSelectTool: (connection: string) => void;
   onSelect: (deviceId: string) => void;
   /** Null in another machine's view, which pairs nothing and has no rail (PRD device-connect-iroh B20, B52). */
   onAddDevice: (() => void) | null;
@@ -111,7 +103,7 @@ export function SidebarHeader({
   missions?: { selected: boolean; chord: string | null; off?: readonly string[] | null; onOpen: () => void };
   /** The automation screen's row (PRD automations B1): selected while the screen shows, its count the runs not looked at. */
   automations?: { selected: boolean; count: number; off?: readonly string[] | null; onOpen: () => void };
-  /** The start panel's half of the top line, absent where no agent can be started (a tool's cell); Search then takes the line. */
+  /** The start panel's half of the top line, absent where no agent can be started; Search then takes the line. */
   start?: { chord: string | null; onOpen: () => void };
   searchChord: string | null;
   onSearch: () => void;
@@ -192,7 +184,7 @@ export function HiddenRailMenu({ title, menu }: { title: FrontTitle; menu: Devic
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" aria-label={t("sidebar.devices")} data-device-menu="true">
-        <DropdownMenuRadioGroup value={menu.toolFront === null ? menu.frontId : ""} onValueChange={menu.onSelect}>
+        <DropdownMenuRadioGroup value={menu.frontId} onValueChange={menu.onSelect}>
           {menu.devices.map((device) => {
             return (
               <DropdownMenuRadioItem key={device.id} value={device.id} data-device-menu-item={device.id}>
@@ -203,20 +195,6 @@ export function HiddenRailMenu({ title, menu }: { title: FrontTitle; menu: Devic
             );
           })}
         </DropdownMenuRadioGroup>
-        {menu.tools.length > 0 ? (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuRadioGroup value={menu.toolFront ?? ""} onValueChange={menu.onSelectTool} aria-label={t("devices.rail.tool")}>
-              {menu.tools.map((tool) => (
-                <DropdownMenuRadioItem key={tool.connection} value={tool.connection} data-device-menu-tool={tool.connection}>
-                  <BotFace name={tool.name} size="line" />
-                  <span className="min-w-0 flex-1 truncate">{tool.name}</span>
-                  <span className="shrink-0 text-caption text-muted-foreground">{tool.turn > 0 ? t("devices.rail.toolTurn", { count: tool.turn }) : t("devices.rail.tool")}</span>
-                </DropdownMenuRadioItem>
-              ))}
-            </DropdownMenuRadioGroup>
-          </>
-        ) : null}
         {menu.onAddDevice || menu.onShowRail ? <DropdownMenuSeparator /> : null}
         {menu.onAddDevice ? (
           <DropdownMenuItem data-device-menu-add="true" onSelect={menu.onAddDevice}>

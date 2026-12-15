@@ -184,7 +184,7 @@ impl Drop for Relay {
 /// folder (its nodes, a guest's node, every pane's holder), and all they
 /// started. Read from the system's process list each time, since a fault
 /// such as a restart makes new ones.
-fn processes_of(machine: &Machine) -> Vec<u32> {
+pub(super) fn processes_of(machine: &Machine) -> Vec<u32> {
     let state = machine.terminal.state.to_string_lossy().into_owned();
     let daemon: Option<u32> = std::fs::read(machine.terminal.state.join("hided.json"))
         .ok()
@@ -222,7 +222,7 @@ fn processes_of(machine: &Machine) -> Vec<u32> {
     found
 }
 
-fn signal(pids: &[u32], name: &str) {
+pub(super) fn signal(pids: &[u32], name: &str) {
     if pids.is_empty() {
         return;
     }

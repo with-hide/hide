@@ -4,7 +4,7 @@
 // mark draws it, whose parent sits in `main`, and a second agent in `main`
 // outside that lineage.
 
-import type { AgentRequest, AgentRow, GithubSearchResult, RequestVerb, SnapshotRest } from "../snapshot";
+import type { AgentRequest, AgentRow, AutomationsSection, GithubSearchResult, RequestVerb, SnapshotRest } from "../snapshot";
 import scopes from "./cmdkScopes.json";
 import { galleryAgentState } from "./agentStates";
 
@@ -66,6 +66,22 @@ export const RICH = {
     ],
   },
 } as unknown as SnapshotRest;
+
+/** A course's work the scene adds beside RICH, so `인프런` finds more agents than one kind shows, a mission and an automation. */
+export const COURSE_AGENTS = [
+  "인프런 강의 1-5 슬라이드 제작",
+  "인프런 라이브 링크드인 글 다듬기",
+  "인프런 1-4 강의 슬라이드 덱 만들기",
+  "인프런 초안 상세소개와 커리큘럼 반영",
+  "인프런 지식공유자 소개 편집",
+  "인프런 1-3 하네스란 슬라이드 덱 제작",
+  "인프런 Part 3 커리큘럼 정리 문서",
+].map((label, index): AgentRow => ({ ...OTHER, id: `a-p-course-${index}`, pane_id: `p-course-${index}`, identity_label: label }));
+export const COURSE_MISSION = { id: "mission-course", title: "인프런 Part 3 강의 정리", project: "creator", device_id: "local", nodes: [{ status: "done" }, { status: "running" }, { status: "pending" }] };
+export const COURSE_AUTOMATIONS = {
+  unseen: 0,
+  items: [{ id: "auto-reviews", name: "인프런 수강평 정리", task: "새 수강평을 모아 고칠 점을 정리해 줘", schedule: { kind: "weekly", days: ["mon"], time: "09:00" }, reads_as: { kind: "weekly", days: ["mon"], time: "09:00" }, next_run_at_unix_ms: null, agent: { kind: "claude" }, running: false, done: false, unseen: 0, records: [] }],
+} as unknown as AutomationsSection;
 
 /** What the explicit GitHub search finds for the scene: a pull request and an issue this Mac does not hold. */
 export const CMDK_RESULTS: GithubSearchResult[] = [

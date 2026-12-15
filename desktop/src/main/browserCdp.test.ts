@@ -2,7 +2,7 @@ import { EventEmitter } from "node:events";
 import { request } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
-import { BrowserCdpGateway, CdpActionUncertain, parseBrowserControlResult, type CdpAction, type CdpActionResult, type CdpPage, type CdpPurpose, type CdpRetirement, type CdpScope } from "./browserCdp";
+import { BrowserCdpGateway, CdpActionUncertain, MAX_EXTERNAL_READ_BYTES, parseBrowserControlResult, type CdpAction, type CdpActionResult, type CdpPage, type CdpPurpose, type CdpRetirement, type CdpScope } from "./browserCdp";
 
 type Json = Record<string, unknown>;
 // Electron is the platform boundary. HTTP, WS, scope policy and lifecycle
@@ -855,7 +855,12 @@ describe("scoped desktop CDP public boundary", () => {
     expect((await ask({ grant: "a1".repeat(16), file: null, limit: 3 }, "wrong".repeat(8))).status).toBe(401);
     expect((await ask({ grant: "a1".repeat(16), file: null, limit: 0 })).status).toBe(400);
     expect((await ask({ grant: "a1".repeat(16), file: null, limit: 64 * 1024 * 1024 })).status).toBe(400);
+    expect((await ask({ grant: "a1".repeat(16), file: null, limit: MAX_EXTERNAL_READ_BYTES + 1 })).status).toBe(400);
     expect(externalReads).toEqual([]);
+    // hided asks up to the contract's cap for another computer's screen, and the window takes it.
+    expect(MAX_EXTERNAL_READ_BYTES).toBe(16 * 1024 * 1024);
+    expect((await ask({ grant: "a1".repeat(16), file: null, limit: MAX_EXTERNAL_READ_BYTES })).status).toBe(200);
+    externalReads.length = 0;
     const read = await ask({ grant: "a1".repeat(16), file: "art/logo.png", limit: 3 });
     expect(read.headers.get("content-type")).toBe("application/octet-stream");
     expect(read.headers.get("x-hide-total")).toBe("9");

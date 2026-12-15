@@ -140,10 +140,11 @@ test("Command T and Command W from a native page act on its View area, and after
     await page.locator('[data-explorer-row$="/page.html"]').click({ button: "right" });
     await page.locator('[data-explorer-menu] [data-menu-item="open-browser"]').click();
     await expect(page.locator("[data-browser-slot]")).toBeVisible();
-    // The page and the Explorer are up over the agents, and the lane stays
-    // through a click on the first pane, which it leaves uncovered (PRD
-    // lane-two-columns B19; lane-desk-pair-view B16).
-    await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "overlay");
+    // The page stands beside the agents with the file tree at its left, and
+    // the lane stays through a click on the first pane, which it leaves
+    // uncovered (PRD lane-two-columns B19; lane-desk-pair-view B16, D-50;
+    // mission-152).
+    await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "docked");
 
     // Command T: the page's area gets the View strip's New tab.
     await terminal(fixture.panes[0]);

@@ -9,7 +9,7 @@ import { formatDateTime } from "./i18n/format";
 import type { InterfaceLanguage } from "./i18n/locale";
 import type { AiProvider, BackgroundAi, Device, KitAgent, MachineAgentProfiles } from "./snapshot";
 
-/** A select cannot carry an empty value, so "CLI default" (the agent asked with no `--model`) is this. */
+/** A select cannot carry an empty value, so the default, `기본` (the agent asked with no `--model`) is this. */
 export const CLI_DEFAULT = "__cli_default__";
 
 /** The select value for a stored model: an empty one is the CLI's own default. */
@@ -23,7 +23,7 @@ export function valueToModel(value: string): string {
 }
 
 /**
- * The model menu of one agent: what the CLI listed, "CLI default" first where
+ * The model menu of one agent: what the CLI listed, `기본` (its default) first where
  * the agent can be asked without a model, and the stored model even when the
  * list does not carry it (a failed refresh must never drop the current choice,
  * B36).
@@ -120,7 +120,7 @@ function builtIn(row: AiProvider): AiItem {
  */
 function profileItem(row: AiProvider, profile: string, lists: ProfileLists, missing = false): AiItem {
   const listed = missing ? undefined : lists(row.device_id ?? null)?.profiles.find((entry) => entry.id === profile && entry.kind === row.agent);
-  const quiet = { retry_at_ms: null, weekly: null, past_limit: false, message: null, selectable: false, models: [], model_labels: undefined, models_fixed: false, models_unavailable_reason: null };
+  const quiet = { retry_at_ms: null, weekly: null, past_limit: false, message: null, selectable: false, models: [], model_labels: undefined, model_runs: undefined, models_fixed: false, models_unavailable_reason: null };
   if (!listed) return { ...row, ...quiet, profile, profileName: null, missing, state: missing ? "profile_missing" : "unread" };
   const read = row.profile_models?.find((entry) => entry.profile === profile && entry.version === listed.version);
   const item = { ...row, ...quiet, profile, profileName: listed.name, missing: false };
@@ -133,6 +133,7 @@ function profileItem(row: AiProvider, profile: string, lists: ProfileLists, miss
     selectable: read.selectable === true,
     models: catalog.state === "ready" ? [...catalog.models] : [],
     model_labels: catalog.state === "ready" ? catalog.labels : undefined,
+    model_runs: catalog.state === "ready" ? catalog.runs : undefined,
     models_fixed: read.models_fixed,
     models_unavailable_reason: read.models_unavailable_reason,
     weekly: read.weekly ?? null,

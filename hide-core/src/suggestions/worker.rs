@@ -233,6 +233,16 @@ pub(crate) trait Sink: Send + 'static {
         node: &str,
         sessions: &BTreeSet<SessionRef>,
     ) -> Option<BTreeSet<SessionRef>>;
+    /// The Hide Bot thread each thread conversation of `sessions` on `node`
+    /// is, as the link record names it (PRD bot-thread-analysis D-10, B15);
+    /// none it cannot read.
+    fn thread_sources(
+        &self,
+        _node: &str,
+        _sessions: &BTreeSet<SessionRef>,
+    ) -> BTreeMap<SessionRef, crate::links::ledger::ThreadSource> {
+        BTreeMap::new()
+    }
 }
 
 pub(crate) struct Options {
@@ -1875,7 +1885,15 @@ fn evidence_sources(
         Some(location) if !sessions.is_empty() => sink.kept_sessions(&location.node, &sessions),
         _ => None,
     };
-    Ok(read::EvidenceSources { kept, pr_urls })
+    let threads = match &state.location {
+        Some(location) => sink.thread_sources(&location.node, &sessions),
+        None => BTreeMap::new(),
+    };
+    Ok(read::EvidenceSources {
+        kept,
+        pr_urls,
+        threads,
+    })
 }
 
 /// The pen a run on its own thread writes with: each edit goes to the
@@ -2252,6 +2270,7 @@ mod tests {
                         head: None,
                         improvement: None,
                         said: None,
+                        item: None,
                     })
                     .collect(),
             });
@@ -2279,6 +2298,7 @@ mod tests {
                         head: None,
                         improvement: Some(*kind),
                         said: None,
+                        item: None,
                     })
                     .collect(),
             });
@@ -2344,6 +2364,7 @@ mod tests {
                 session_started_at_unix_ms: Some(started),
                 given: None,
             }),
+            item: None,
         }
     }
 
@@ -2541,6 +2562,7 @@ mod tests {
                     head: None,
                     improvement: None,
                     said: None,
+                    item: None,
                 })
                 .collect(),
         });
@@ -3237,6 +3259,7 @@ mod tests {
                     head: None,
                     improvement: None,
                     said: None,
+                    item: None,
                 })
                 .collect(),
         };
@@ -3352,6 +3375,7 @@ mod tests {
                 head: None,
                 improvement: None,
                 said: None,
+                item: None,
             }],
         });
         client.send(Command::Wake);

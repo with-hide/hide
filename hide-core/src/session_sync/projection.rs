@@ -69,6 +69,10 @@ pub(crate) struct ProjectedAgent {
     pub(crate) agent: Option<String>,
     /// The engine's reading of the agent's screen, which only the turn reads.
     pub(crate) agent_status: crate::agent_state::agent_turn::Screen,
+    pub(crate) inferred_blocker: bool,
+    /// What the screen rule its screen matched asks
+    /// (`hide_screen_rules::Asks`), which a stopped row says.
+    pub(crate) asks: Option<hide_agent_adapter::definition::Asks>,
     pub(crate) agent_session: Option<crate::sidebar::SessionAgentSessionPayload>,
     pub(crate) spawned_from_pane_id: Option<String>,
     pub(crate) spawned_from_machine_id: Option<String>,
@@ -206,6 +210,8 @@ impl ProjectionState {
                     cwd: agent.cwd.clone(),
                     agent: agent.agent.clone(),
                     agent_status: agent.agent_status.clone(),
+                    inferred_blocker: agent.inferred_blocker,
+                    screen_asks: agent.asks,
                     agent_session: agent.agent_session.clone(),
                     spawned_from_pane_id: agent.spawned_from_pane_id.clone(),
                     spawned_from_machine_id: agent.spawned_from_machine_id.clone(),

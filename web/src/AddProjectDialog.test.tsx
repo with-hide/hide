@@ -4,6 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { AddProjectDialog } from "./AddProjectDialog";
+import type { AddProjectOpener } from "./addProject";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { useShellStore, type HomeListing } from "./store";
 import { useUiStore } from "./ui";
@@ -33,7 +34,7 @@ const state = (drives: string | null = null, focused = "local") => ({
   },
 });
 
-async function mount(next: ReturnType<typeof state>) {
+async function mount(next: ReturnType<typeof state>, opener?: AddProjectOpener) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
   const events: Sent[] = [];
@@ -44,7 +45,9 @@ async function mount(next: ReturnType<typeof state>) {
   const saved = useShellStore.getState();
   await act(async () => {
     useShellStore.setState(next as never);
-    useUiStore.getState().openOverlay("add_project");
+    // A surface that wants the project opens the dialog the way a bot overview does; every other opening names no opener.
+    if (opener) actions.openAddProject(null, opener);
+    else useUiStore.getState().openOverlay("add_project");
     root.render(<TooltipProvider><AddProjectDialog actions={actions} /></TooltipProvider>);
   });
   return {
@@ -643,5 +646,130 @@ it("shows an add the core could not take while others wait as refused, and moves
   // No longer Adding: it is checked still, and Add can send it again.
   expect(find("[data-add-project-import-add]")?.getAttribute("data-add-project-import-add")).toBe("1");
   expect(creates(events).map((payload) => payload.path)).toEqual(["/home/me/app", "/home/me/site"]);
+  await unmount();
+});
+
+it("names each view in one head line and ends it in one foot line with its primary action, the keyboard on Browse folder first and back on the way it came from", async () => {
+  window.hideHost = { kind: "electron", platform: "darwin", pickFolder: async () => null } as never;
+  const { unmount } = await mount(state(null, "ubuntu"));
+  const head = () => find("[data-add-project-head]");
+  const foot = () => find("[data-add-project-foot]");
+  // The first view: the title and the machine on one line, the ways as tiles, Enter on Browse folder.
+  expect(head()?.getAttribute("data-add-project-head")).toBe("first");
+  expect(head()?.querySelector("[data-add-project-host]")?.textContent).toContain("Ubuntu");
+  expect(document.activeElement).toBe(find("[data-add-project-browse]"));
+  expect([...document.querySelectorAll("[data-add-project-other-ways] button")].map((tile) => tile.textContent)).toEqual(["Browse folder", "Clone from URL", "Create new project"]);
+  // With nothing to import there is no foot to the first view.
+  expect(foot()).toBeNull();
+
+  // Clone: Back, its title and the machine in the head; where it lands and Clone in the foot.
+  await act(async () => find('[data-add-project-way="clone"]')!.click());
+  expect(head()?.getAttribute("data-add-project-head")).toBe("view");
+  expect(head()?.querySelector("[data-add-project-back]")).not.toBeNull();
+  expect(head()?.querySelector("h2")?.textContent).toBe("Clone from URL");
+  expect(head()?.querySelector("[data-device-chip]")?.textContent).toBe("Ubuntu");
+  expect(foot()?.querySelector("[data-clone-submit]")).not.toBeNull();
+  await act(async () => find("[data-add-project-back]")!.click());
+  expect(document.activeElement).toBe(find('[data-add-project-way="clone"]'));
+
+  // Create: the same lines, the path it would make following the name in the foot.
+  await act(async () => find('[data-add-project-way="create"]')!.click());
+  expect(head()?.querySelector("h2")?.textContent).toBe("Create a new project");
+  expect(foot()?.querySelector("[data-create-project-submit]")).not.toBeNull();
+  expect(foot()?.textContent).toContain("/home/me/project-name");
+  await act(async () => find("[data-create-project-back]")!.click());
+  expect(document.activeElement).toBe(find('[data-add-project-way="create"]'));
+
+  // The folder list: its machine in the head, the folder Add takes and Add in the foot.
+  await act(async () => find("[data-add-project-browse]")!.click());
+  await answerList("ubuntu", "~", { listing: home });
+  expect(head()?.querySelector("[data-device-chip]")?.textContent).toBe("Ubuntu");
+  expect(foot()?.getAttribute("data-folder-browser-target")).toBe("/home/me");
+  expect(foot()?.querySelector("[data-folder-browser-submit]")).not.toBeNull();
+  await act(async () => find("[data-folder-browser-back]")!.click());
+  expect(document.activeElement).toBe(find("[data-add-project-browse]"));
+  await unmount();
+});
+
+it("shows a running clone's percent and bar with Cancel in the foot, and a failed clone's own Git line apart from its sentence", async () => {
+  window.hideHost = { kind: "electron", platform: "darwin", pickFolder: async () => null } as never;
+  const running = { id: 3, device_id: "ubuntu", host: "github.com", path: "/home/me/weather", phase: "cloning", stage: "Receiving objects", percent: 42, failure: null, git_line: null };
+  const next = state(null, "ubuntu");
+  const { events, unmount } = await mount({ ...next, rest: { ...next.rest, repository_clone: running } } as never);
+  // A clone running when the dialog opens is shown where it started.
+  expect(find("[data-clone-phase]")?.getAttribute("data-clone-phase")).toBe("cloning");
+  expect(find("[data-clone-percent]")?.textContent).toBe("42%");
+  expect(find('[role="progressbar"]')?.getAttribute("aria-valuenow")).toBe("42");
+  expect(find("[data-clone-stage]")?.textContent).toBe("Receiving objects");
+  const cancel = find("[data-add-project-foot] [data-clone-cancel]") as HTMLButtonElement;
+  expect(cancel).not.toBeNull();
+  expect((find("[data-add-project-back]") as HTMLButtonElement).disabled).toBe(true);
+  await act(async () => cancel.click());
+  expect(events.filter((event) => event.kind === "cancel_repository_clone").map((event) => event.payload)).toEqual([{ id: 3 }]);
+
+  await act(async () =>
+    useShellStore.setState((current: ReturnType<typeof useShellStore.getState>) => ({
+      rest: { ...current.rest, repository_clone: { ...running, phase: "failed", stage: null, percent: null, failure: "git", git_line: "fatal: unable to access the remote" } },
+    }) as never),
+  );
+  const failed = find('[data-clone-phase="failed"]');
+  expect(failed?.getAttribute("role")).toBe("alert");
+  expect(failed?.querySelector("[data-quoted-line]")?.textContent).toBe("fatal: unable to access the remote");
+  // Clone stands where Cancel stood, in the foot.
+  expect(find("[data-add-project-foot] [data-clone-submit]")).not.toBeNull();
+  await unmount();
+});
+
+it("says under the title that a bot's start folder is what it adds, and hands the bot the project a folder adds (mission-134 add-project)", async () => {
+  window.hideHost = { kind: "electron", platform: "darwin", pickFolder: async () => null } as never;
+  const handed: unknown[] = [];
+  const { events, unmount } = await mount(state(null, "ubuntu"), { purpose: "bot_start_folder", onAdded: (project) => handed.push(project) });
+  expect(find("[data-add-project-purpose]")?.textContent).toBe("The project you add becomes this bot's start folder");
+  await act(async () => find("[data-add-project-browse]")!.click());
+  await answerList("ubuntu", "~", { listing: home });
+  await act(async () => find('[data-folder-row="app"]')!.click());
+  await act(async () => find("[data-folder-browser-submit]")!.click());
+  expect(creates(events)).toHaveLength(1);
+  expect(handed).toEqual([]);
+  await register(9, "/home/me/app", "ubuntu");
+  expect(handed).toEqual([{ id: 9, path: "/home/me/app", device_id: "ubuntu" }]);
+  // The dialog closes on the project, as it does for every opening.
+  expect(useUiStore.getState().overlay).toBe("none");
+  await unmount();
+
+  // The next opening names no opener: no line, and nothing is handed anywhere.
+  const again = await mount(state(null, "ubuntu"));
+  expect(find("[data-add-project-purpose]")).toBeNull();
+  expect(useUiStore.getState().addProjectOpener).toBeNull();
+  await again.unmount();
+});
+
+it("hands a bot the project a chosen folder already is when the dialog goes to it", async () => {
+  window.hideHost = { kind: "electron", platform: "darwin", pickFolder: async () => null } as never;
+  const handed: unknown[] = [];
+  const { unmount } = await mount(state("/mnt", "ubuntu"), { purpose: "bot_start_folder", onAdded: (project) => handed.push(project) });
+  await act(async () => find("[data-add-project-browse]")!.click());
+  await answerList("ubuntu", "~", { listing: home });
+  await act(async () => find('[data-folder-row="old"]')!.click());
+  await act(async () => find("[data-folder-browser-submit]")!.click());
+  expect(handed).toEqual([{ id: 7, path: "/home/me/old", device_id: "ubuntu" }]);
+  await unmount();
+});
+
+it("hands a bot only the first project when several imported rows land, with Select all beside Add in the foot (operator 12-05)", async () => {
+  const handed: { id: number }[] = [];
+  const { events, unmount } = await mount(state(null, "ubuntu"), { purpose: "bot_start_folder", onAdded: (project) => handed.push(project as never) });
+  await answerImport("ubuntu", found);
+  // Select all and Add N share the foot line.
+  const foot = find("[data-add-project-foot]");
+  expect(foot?.querySelector("[data-add-project-import-check-all]")).not.toBeNull();
+  expect(foot?.querySelector("[data-add-project-import-add]")).not.toBeNull();
+  await check();
+  await addChecked();
+  await added(events, 11, "/home/me/app");
+  await added(events, 12, "/home/me/site");
+  expect(handed.map((project) => project.id)).toEqual([11]);
+  // An import keeps the dialog open for the rest.
+  expect(useUiStore.getState().overlay).toBe("add_project");
   await unmount();
 });

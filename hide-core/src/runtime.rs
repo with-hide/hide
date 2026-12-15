@@ -35,18 +35,23 @@ mod checks_wait;
 mod child_ends;
 mod clone;
 mod closed_registrations;
+pub(crate) use bot_week::BotWeek;
 pub(crate) use closed_registrations::settle_reopen;
 pub(crate) use core_calls::SENDER_NOT_REGISTERED;
 pub(crate) use desk::DeskBodyRead;
+pub(crate) use desk::labels::ThreadRead;
 pub(crate) use input_queue::ThreadInterruptPayload;
 pub use session_thread::page_parts as thread_page_parts;
 pub(crate) use session_thread::{
-    ThreadInputPayload, ThreadInputReply, ThreadReference, ThreadSwitchPayload, page_sessions,
+    ThreadInputPayload, ThreadInputReply, ThreadReference, ThreadSwitchPayload, address_replies,
+    page_sessions,
 };
+mod bot_week;
 mod control_lane;
 mod core_calls;
 pub(crate) mod delivery;
 mod desk;
+pub(crate) use desk::thread_end::SessionsEnd;
 mod detail;
 mod device_analytics;
 mod device_catalog;
@@ -94,9 +99,11 @@ pub(crate) mod mission_events;
 pub(crate) mod mission_gates;
 mod mission_health;
 pub(crate) mod mission_landing;
+pub(crate) mod mission_net;
 mod mission_outside;
 mod mission_pull;
 mod mission_report;
+pub(crate) mod mission_stills;
 pub(crate) mod mission_views;
 pub(crate) mod missions;
 mod op_timing;
@@ -119,6 +126,7 @@ mod project_open;
 mod project_settings;
 mod project_tasks;
 mod projects;
+pub(crate) use projects::CheckoutKind;
 mod ps;
 mod pull_requests;
 mod read_ahead;
@@ -144,6 +152,7 @@ mod suggestion_evidence;
 mod suggestion_memory;
 pub(crate) mod suggestions;
 mod tab_focus;
+mod temporary_projects;
 mod terminal;
 mod terminal_input;
 mod tree_close;
@@ -165,6 +174,7 @@ mod view_areas;
 mod view_callers;
 mod view_feedback;
 mod view_sessions;
+pub(crate) mod wait_runs;
 mod waits;
 mod worker_resume;
 mod workspace_control;
@@ -192,8 +202,8 @@ pub(crate) use operations::{BesideRefusal, BesideTurn};
 #[cfg(test)]
 pub(crate) use terminal::NoTerminals;
 use view_areas::{
-    BrowserOpenPayload, BrowserStatePayload, ExternalGrantsPayload, ExternalOpenPayload,
-    ViewLayoutPayload,
+    BrowserOpenPayload, BrowserStatePayload, ExternalForgottenPayload, ExternalGrantsPayload,
+    ExternalOpenPayload, ViewLayoutPayload,
 };
 use workspace_view::{AreaIntent, WorkspaceViewPayload, WorkspaceViewStore};
 
@@ -712,6 +722,40 @@ pub(crate) const ATTACHED_TAB_LIMIT: usize = 5;
 /// A move the engine acknowledged holds its stamp too, until the published layout
 /// shows the child in its own tab; its events arrive after the answer.
 const RELOCATION_RETRY_INTERVAL_MS: u64 = 5_000;
+
+/// A pane move Hide asked of the engine on its own: when it asked, which is
+/// the pane's own retry interval, and for a bot thread's session the two tabs
+/// its join holds.
+#[derive(Clone, Debug)]
+pub(crate) struct Relocation {
+    asked_at: u64,
+    join: Option<JoinHold>,
+}
+
+/// A join into a bot thread's tab holds the tab it leaves and the tab it
+/// enters as one geometry operation of each (`geometry_in_flight`), from the
+/// ask until a layout shows where the pane is: in `into` it is placed, and
+/// anywhere else, read after the answer, the tabs are let go and the session
+/// waits out its retry interval. A refusal lets them go at once.
+#[derive(Clone, Debug)]
+pub(crate) struct JoinHold {
+    into: String,
+    from: String,
+    wait: JoinWait,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum JoinWait {
+    /// Its worker runs.
+    Moving,
+    /// The engine answered that it moved the pane, or its answer was lost,
+    /// at this instant, and a topology read was asked for: a layout read
+    /// before it can show the pane where it was.
+    Answered(std::time::Instant),
+    /// A topology read begun after the answer: the layout that pass brings
+    /// says where the pane is.
+    Read,
+}
 
 /// What the engine says about its tabs, kept per engine workspace.
 ///
@@ -1462,6 +1506,9 @@ pub struct Runtime {
     /// How many of each device's projects the pull-request read left out at
     /// its cap, last logged.
     device_github_over_limit: HashMap<String, usize>,
+    /// Clone identities requested by spawns, oldest first, at most
+    /// `MISSION_FOLDER_READ_LIMIT`. Unlisted folders supply their own origin.
+    mission_folder_reads: Vec<missions::SpawnFolder>,
     /// This machine's file host: the helper's dispatch, run in place.
     own_node: Arc<dyn crate::node_access::NodeLink>,
     /// Opens the transport to each registered device; the node that holds
@@ -1518,6 +1565,14 @@ pub struct Runtime {
     attachment_rejection: Option<crate::model::AsyncOperationSnapshot>,
     attachment_worker: Option<thread::JoinHandle<()>>,
     terminal_sizes: HashMap<String, (u16, u16)>,
+    /// Each measured tab's columns and rows, by tab id, as the window that
+    /// last measured one of its panes drew it then (`measure_pane_tab`): a
+    /// split made while the tab is off screen changes a pane's share, never
+    /// the tab, and a pane that moves to another tab takes no measure there.
+    tab_cells: HashMap<String, (f64, f64)>,
+    /// Until when the operation tick last looked for pane moves whose retry
+    /// interval ended (`tick_relocation_retries`).
+    relocation_retries_looked_ms: u64,
     /// What the window drawing each pane measured with its grid, which the
     /// pane floor judges by (`pane_floor`).
     floor_reports: pane_floor::FloorReports,
@@ -1536,7 +1591,7 @@ pub struct Runtime {
     /// on a later ingest; it never reaches the pane header, because the
     /// operator did not ask for the move and cannot act on its failure
     /// (PRD B2, D-45).
-    pane_relocations_in_flight: BTreeMap<String, u64>,
+    pane_relocations_in_flight: BTreeMap<String, Relocation>,
     /// What Hide's hook last reported for each pane, read out of the pane
     /// tokens the session snapshot already carries. Kept between ingests so
     /// the projection does not have to hold the whole payload alive.
@@ -2099,6 +2154,12 @@ pub struct Runtime {
     /// Each local project's seven days of spends as the ledger worker last
     /// built them; `publish_project_tasks` makes the frame's tasks from them.
     ledger_spends: Option<Arc<Vec<crate::usage_ledger::project_cost::ProjectCost>>>,
+    /// Every session's seven days as the ledger worker last built them;
+    /// `publish_bot_weeks` makes the bots' weeks from them.
+    ledger_sessions: Option<Arc<crate::usage_ledger::project_cost::SessionWeeks>>,
+    /// Desk's threads section the bots' weeks were last built with, so a new
+    /// thread or reply rebuilds them (`refresh_bot_weeks`).
+    bot_weeks_threads: Option<Arc<crate::model::DeskThreadsSection>>,
     /// The projects whose last task build crossed a cap, so the crossing is
     /// logged once (`project_tasks_capacity`).
     tasks_capped: HashSet<String>,
@@ -2394,6 +2455,10 @@ impl Runtime {
                         "ui_state.overview_graph_unknown",
                         "Some of the Overview map's stored choices were not recognized; the rest loaded",
                     ),
+                    persistence::UnrecognizedField::Waits => (
+                        "ui_state.waits_unknown",
+                        "Some of the agents' stored waits were not recognized; the rest loaded",
+                    ),
                     persistence::UnrecognizedField::ConductorSettings => (
                         "ui_state.conductor_settings_unknown",
                         "The stored Settings > Mission was not recognized; the defaults were used",
@@ -2614,6 +2679,7 @@ impl Runtime {
             device_github_reads: HashMap::new(),
             device_github_read_generation: HashMap::new(),
             device_github_over_limit: HashMap::new(),
+            mission_folder_reads: Vec::new(),
             own_node,
             devices,
             document_places: HashMap::new(),
@@ -2641,6 +2707,8 @@ impl Runtime {
             attachment_rejection: None,
             attachment_worker: None,
             terminal_sizes: pane_terminal_sizes.into_iter().collect(),
+            tab_cells: HashMap::new(),
+            relocation_retries_looked_ms: 0,
             floor_reports: pane_floor::FloorReports::default(),
             wheel_before_attach: HashMap::new(),
             pane_relocations_in_flight: BTreeMap::new(),
@@ -2864,6 +2932,8 @@ impl Runtime {
             worktree_project_generations: HashMap::new(),
             turn_working_panes: HashSet::new(),
             ledger_spends: None,
+            ledger_sessions: None,
+            bot_weeks_threads: None,
             tasks_capped: HashSet::new(),
             tasks_built: HashMap::new(),
             tasks_scope_input: 0,

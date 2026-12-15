@@ -16,7 +16,12 @@ const ARCHIVE = /([\\/])app\.asar(?=[\\/])/;
  * the archive; an unpackaged run has no archive in its path and keeps it.
  */
 export function statusPageFile(dirname: string): string {
-  return path.join(dirname, "static", "status.html").replace(ARCHIVE, "$1app.asar.unpacked");
+  return staticFile(dirname, "status.html");
+}
+
+/** A file of `dist/static` read from disk (the status page, the pick overlay, the tray icon), beside the archive when packaged, for the reason above. */
+export function staticFile(dirname: string, name: string): string {
+  return path.join(dirname, "static", name).replace(ARCHIVE, "$1app.asar.unpacked");
 }
 
 /** The reasons that name their own title (the app or the core is the one to update); `static/status.js` keeps the same list. */

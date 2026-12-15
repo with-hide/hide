@@ -48,9 +48,11 @@ const SPLIT_REQUESTS_KEPT: usize = 32;
 const BROWSER_OPEN_RECEIPTS_KEPT: usize = 8;
 const BROWSER_PAGE_REPORTS_KEPT: usize = 128;
 
-/// The most grants one `external_grants` may list. The desktop host holds far
-/// fewer at once (its own cap); a longer list is not one of its answers.
-const MAX_EXTERNAL_GRANTS_LISTED: usize = 256;
+/// The most grants one `external_grants` may list. The desktop host remembers
+/// at most 320 outside files, awake and asleep (`MAX_REMEMBERED_FILES` in
+/// `desktop/src/main/externalFiles.ts`), and its sync takes as many as this
+/// (`MAX_EXTERNAL_LISTED`); a longer list is not one of its answers.
+const MAX_EXTERNAL_GRANTS_LISTED: usize = 512;
 
 const UNLOADABLE_ADDRESS: &str = "A page opens from an http, https or file address, or about:blank";
 
@@ -130,6 +132,16 @@ pub(super) struct BrowserStatePayload {
     failure: Option<String>,
     #[serde(default)]
     present: Option<bool>,
+    /// A slot on screen shows the page now, so it has drawn (absent from an
+    /// older shell, read as not shown): a mission node's picture waits for it
+    /// (`mission_stills.rs`).
+    #[serde(default)]
+    shown: bool,
+    /// How many loads the page's contents started, a reload's and a
+    /// navigation's too, so a load that settled between two reports still
+    /// owes a picture (absent from an older shell).
+    #[serde(default)]
+    loads: Option<u64>,
 }
 
 /// The payload of `external_open` (PRD outside-path-in-hide B1, B13): a file
@@ -165,6 +177,15 @@ pub(super) struct ExternalOpenPayload {
 #[derive(Debug, Deserialize)]
 pub(super) struct ExternalGrantsPayload {
     live: Vec<String>,
+}
+
+/// The payload of `external_forgotten`: grants the desktop host forgot past
+/// the files it remembers. Only their tabs go, so an open that reached the
+/// core meanwhile keeps its tab, which a list of the grants still held,
+/// read before that open, would have closed.
+#[derive(Debug, Deserialize)]
+pub(super) struct ExternalForgottenPayload {
+    grants: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2237,20 +2258,10 @@ impl Runtime {
                 pending_save,
                 discard,
             } => {
-                // A tray tab an agent opened leaves the tray alone: the View
-                // stays in its pane's list to open again (PRD
-                // lane-desk-pair-view D-07, B11), and the last tab leaving
-                // folds the tray.
-                let agents = self
-                    .view_display(&key, &display_id)
-                    .is_some_and(|display| !display.operator && !display.openers.is_empty());
-                if agents
-                    && matches!(self.view_place(&key, &display_id), Some(Place::Tray(_)))
-                    && self.bring_view_to(&key, &display_id, &Place::Shelf)
-                {
-                    self.close_emptied_lane(&key);
-                    return true;
-                }
+                // A closed View is gone, an agent's as the operator's: it
+                // leaves its pane's list too, so focus mode never brings it
+                // back (operator decision 2026-12-05, replacing PRD
+                // lane-desk-pair-view D-07's move into the list).
                 return self.close_view_display(&key, &display_id, pending_save, discard);
             }
             ViewLayoutAction::Retry { display_id } => {
@@ -2477,11 +2488,8 @@ impl Runtime {
             None
         };
         let place = self.front_place(&key);
-        if !self.shows_external(&key, &file.grant) {
-            self.make_view_room(&key, &place);
-        }
         let (display_id, load) = self
-            .put_external(&key, &place, file)
+            .put_external_with_room(&key, &place, file)
             .map_err(LayoutRefusal::from)?;
         self.apply_area_intent_to(&key, AreaIntent::Documents);
         if let Some(context) = reveal_context {
@@ -2495,8 +2503,23 @@ impl Runtime {
         Ok((key, display_id))
     }
 
+    /// `put_external` for a press: the tab that already stands on the grant,
+    /// or a new one once `place` has room for it, the View looked at longest
+    /// ago leaving. A Workspace's and Hide Bot's desks place it alike.
+    pub(super) fn put_external_with_room(
+        &mut self,
+        key: &WorkspaceKey,
+        place: &Place,
+        file: ExternalFile,
+    ) -> Result<(String, u64), LayoutError> {
+        if !self.shows_external(key, &file.grant) {
+            self.make_view_room(key, place);
+        }
+        self.put_external(key, place, file)
+    }
+
     /// Whether a display of `key` stands on `grant`.
-    pub(super) fn shows_external(&self, key: &WorkspaceKey, grant: &str) -> bool {
+    fn shows_external(&self, key: &WorkspaceKey, grant: &str) -> bool {
         self.view_displays(key).any(|display| {
             display
                 .external
@@ -2533,7 +2556,16 @@ impl Runtime {
                 }
                 if let Some(display) = layout.display_mut(&display_id) {
                     display.load = load;
-                    display.external = Some(file.clone());
+                    // An agent's open of the file stays its mark through a
+                    // later click on it.
+                    let agent_opened = display
+                        .external
+                        .as_ref()
+                        .is_some_and(|shown| shown.agent_opened);
+                    display.external = Some(ExternalFile {
+                        agent_opened: agent_opened || file.agent_opened,
+                        ..file.clone()
+                    });
                 }
                 Ok((display_id.clone(), true))
             }),
@@ -2604,6 +2636,27 @@ impl Runtime {
             return false;
         }
         let live: HashSet<&str> = payload.live.iter().map(String::as_str).collect();
+        self.drop_external(|grant| live.contains(grant))
+    }
+
+    /// `external_forgotten`: grants the desktop host forgot. Their tabs go, in
+    /// every Workspace, and no other tab is touched.
+    pub(super) fn forget_external_grants(&mut self, payload: ExternalForgottenPayload) -> bool {
+        if payload.grants.len() > MAX_EXTERNAL_GRANTS_LISTED {
+            crate::diagnostic!(serde_json::json!({
+                "component": "view_areas",
+                "kind": "external.grants_refused",
+                "listed": payload.grants.len(),
+            }));
+            return false;
+        }
+        let forgotten: HashSet<&str> = payload.grants.iter().map(String::as_str).collect();
+        self.drop_external(|grant| !forgotten.contains(grant))
+    }
+
+    /// Closes every outside file's tab whose grant `keep` refuses, in every
+    /// Workspace, and says whether any went.
+    fn drop_external(&mut self, keep: impl Fn(&str) -> bool) -> bool {
         let stale: Vec<(WorkspaceKey, Place)> = self
             .every_view_layout()
             .filter(|(_, _, layout)| {
@@ -2612,7 +2665,7 @@ impl Runtime {
                         && !display
                             .external
                             .as_ref()
-                            .is_some_and(|file| live.contains(file.grant.as_str()))
+                            .is_some_and(|file| keep(file.grant.as_str()))
                 })
             })
             .map(|(key, place, _)| (key, place))
@@ -2620,7 +2673,7 @@ impl Runtime {
         let mut dropped = 0;
         for (key, place) in &stale {
             let _ = self.change_view_layout(key, place, |layout, _| {
-                let gone = layout.remove_external(|file| live.contains(file.grant.as_str()));
+                let gone = layout.remove_external(|file| keep(file.grant.as_str()));
                 dropped += gone;
                 Ok(((), gone > 0))
             });
@@ -2873,6 +2926,8 @@ impl Runtime {
             loading,
             failure,
             present,
+            shown,
+            loads,
         } = payload;
         let key = (workspace.device_id, workspace.path);
         if !browser_address(&url) {
@@ -2911,6 +2966,14 @@ impl Runtime {
         let same_address_and_title =
             display.url.as_deref() == Some(url.as_str()) && display.title == title;
         let current_load = display.load;
+        // A node's page asks its picture the moment it is loaded, shown and
+        // owed one (`mission_stills.rs`), not at every report.
+        let was_owed = self.page_owes_still(&key, &display_id);
+        let page_key = (key.0.clone(), key.1.clone(), display_id.clone());
+        let debt_before = self
+            .browser_pages
+            .get(&page_key)
+            .map(|page| page.still_floor);
         if let Some(load) = load {
             if load != current_load {
                 crate::diagnostic!(serde_json::json!({
@@ -2958,18 +3021,46 @@ impl Runtime {
                     return false;
                 }
             }
+            let page = (key.0.clone(), key.1.clone(), display_id.clone());
+            // A load started, or a new one, owes a picture until one is kept.
+            let known = self.browser_pages.get(&page);
+            // A load started, or one this page had not reported, is a new
+            // debt; the debt carries over until a picture of it is kept.
+            let new_debt =
+                loading || known.is_none_or(|known| known.load != load || known.loads != loads);
+            let owed = new_debt || known.is_some_and(|known| known.owed);
+            let still_floor = if new_debt {
+                self.missions.stills.floor()
+            } else {
+                known.expect("unchanged debt has an owner").still_floor
+            };
             self.browser_pages.insert(
-                (key.0.clone(), key.1.clone(), display_id.clone()),
+                page,
                 super::workspace_control::ReportedBrowserPage {
                     load,
                     present: present != Some(false),
                     loading,
                     failure: failure.map(|reason| reason.chars().take(300).collect()),
+                    shown,
+                    loads,
+                    owed,
+                    still_floor,
                 },
             );
         }
+        // Asked when it comes to owe one it can be pictured for, or owes a
+        // newer one than the picture already asked, as a reload that started
+        // and ended between two reports.
+        let debt_moved = self
+            .browser_pages
+            .get(&page_key)
+            .map(|page| page.still_floor)
+            != debt_before;
+        let asked = (!was_owed || debt_moved)
+            && self.page_owes_still(&key, &display_id)
+            && self.ask_page_stills(&key, &display_id);
         if same_address_and_title {
-            return false;
+            return asked;
         }
         if self.is_desk_key(&key) {
             return self
@@ -2981,16 +3072,17 @@ impl Runtime {
                     display.title = title;
                     Ok(((), true))
                 })
-                .is_ok();
+                .is_ok()
+                || asked;
         }
         let Some(store) = self.workspace_views.as_mut() else {
-            return false;
+            return asked;
         };
         let Some(view) = store.views.get_mut(&key.0, &key.1) else {
-            return false;
+            return asked;
         };
         let Some(display) = view.view_mut(&display_id) else {
-            return false;
+            return asked;
         };
         display.url = Some(url);
         display.title = title;
@@ -3747,8 +3839,10 @@ impl Runtime {
     pub(super) fn shown_card(&self) -> Option<&crate::model::DetailItem> {
         // While Desk's room is the place in front, the card in front of
         // Desk's desk is the one read (PRD desk-own-desk B4).
-        if self.snapshot.ui_state.recent_places.first() == Some(&crate::model::RecentPlace::Desk)
-            && let Some(card) = self.desk_front_card()
+        if matches!(
+            self.snapshot.ui_state.recent_places.first(),
+            Some(crate::model::RecentPlace::Desk { .. })
+        ) && let Some(card) = self.desk_front_card()
         {
             return Some(card);
         }

@@ -42,6 +42,16 @@ impl Runtime {
         Some((engine, pane.to_owned()))
     }
 
+    /// What the core has heard from the agent hook in `pane` on `device`,
+    /// read by the id the reports were recorded under.
+    pub(crate) fn hook_heard(&self, device: &str, pane: &str) -> crate::agent_hooks::facts::Heard {
+        let pane = crate::address::named_pane_id(self.node.as_str(), device, pane);
+        self.hook_facts
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .heard(&pane)
+    }
+
     /// Records what the hook in `caller`'s pane on `device` reported.
     pub(crate) fn ingest_hook_status(
         &mut self,

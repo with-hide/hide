@@ -1,5 +1,5 @@
 import { ExternalDisplay } from "./ExternalDisplay";
-import { outsidePageRouted, useExternalGrant } from "./externalFiles";
+import { outsideFromScreen, useExternalGrant } from "./externalFiles";
 import { Link2Icon, LoaderCircleIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Actions } from "./actions";
@@ -46,8 +46,10 @@ export function ViewAreas({ actions }: { actions: Actions }) {
   if (!layout) {
     return <AreaEmpty state="view-layout-missing" text={t("documents.view.noLayout")} />;
   }
+  // Beside the file tree the empty desk is where a file the operator picks opens, at the desk's width, so a pick moves
+  // nothing (mission-152, decision ㄱ); otherwise a desk drawn with no tab is one whose file is still on its way.
   if (layout.display_count === 0) {
-    return <AreaEmpty state="view-opening" text={t("documents.view.opening")} />;
+    return view.explorer ? <AreaEmpty state="pick" text={t("desk.room.explorerEmpty")} /> : <AreaEmpty state="view-opening" text={t("documents.view.opening")} />;
   }
   // One tree per Workspace: a front that moves to another Workspace ends a
   // drag, a divider drag or a menu begun on this one, whose ids (a1, d2, s1)
@@ -267,9 +269,9 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
   const saving = useShellStore((s) => display.tab_id !== null && s.savingTabs.has(display.tab_id));
   const tabOnly = useShellStore((s) => display.tab_id !== null && s.bufferWarnings.has(display.tab_id));
   // An outside file's tab is dimmed in a window that holds no grant for it
-  // (PRD outside-path-in-hide B19), but for an HTML file another machine's
-  // screen loads from that machine.
-  const routed = display.kind === "external" && outsidePageRouted(display.external?.kind);
+  // (PRD outside-path-in-hide B19), but for a file an agent opened, which
+  // another machine's screen shows from that machine.
+  const routed = display.kind === "external" && outsideFromScreen(display.external);
   const outside = useExternalGrant(display.external?.grant ?? "", display.kind === "external" && !routed);
   const elsewhere = display.kind === "external" && !routed && outside === null;
   const unavailable = display.state === "unavailable";

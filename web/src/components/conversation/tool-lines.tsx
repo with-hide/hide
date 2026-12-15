@@ -120,15 +120,17 @@ export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0, le
 
 /**
  * A call's head (B25): its kind's mark, its one-line name (`callName`: a command as the command itself, a search with
- * its term; its first line when `firstLine`), `+n −m` after an edit, `실행 중` with how long it has run while a command
- * runs, and `실패` after it failed.
+ * its term), `+n −m` after an edit, `실행 중` with how long it has run while a command runs (never once its turn was cut
+ * short, `cut`), and `실패` after it failed.
+ * `live`, the call under the owl, is its name's first line with no `실행 중`, since the owl's line says it runs and for
+ * how long (operator decision 2026-12-05).
  */
-export function ToolHead({ line, firstLine = false }: { line: ToolLine; firstLine?: boolean }) {
+export function ToolHead({ line, live = false }: { line: ToolLine; live?: boolean }) {
   const { t } = useInterfaceTranslation();
   const { added, removed } = diffCounts(line.diffs);
   const title = callName(line);
-  const shown = firstLine ? (title.trim().split("\n", 1)[0] ?? "") : title;
-  const running = line.status === "in_progress" || line.status === "pending";
+  const shown = live ? (title.trim().split("\n", 1)[0] ?? "") : title;
+  const running = !live && !line.cut && (line.status === "in_progress" || line.status === "pending");
   const clock = useRunningClock(running && line.toolKind === "execute" ? line.startedAtMs : null);
   return (
     <p className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
@@ -169,12 +171,14 @@ export function ThoughtLineView({ text }: { text: string }) {
 
 /**
  * The call the session runs now, one live line right under the owl (mockup v3 section 1): its head's first line,
- * never what came out, set in from the owl so it reads as what the owl does.
+ * never what came out, set in from the owl so it reads as what the owl does. A call whose input has not come yet draws
+ * nothing, so a stand-in title (`Terminal`) never shows before the command does.
  */
 export function LiveToolLine({ line }: { line: ToolLine }) {
+  if (line.awaitingInput) return null;
   return (
     <div className="min-w-0 pl-(--size-working-owl) ml-xs" data-conversation-live={line.id}>
-      <ToolHead line={line} firstLine />
+      <ToolHead line={line} live />
     </div>
   );
 }
@@ -224,7 +228,7 @@ export function BackgroundEndLine({ line, open, onToggle, lead = true }: { line:
       {opens && open ? (
         <div className="mt-xs ml-xxs flex min-w-0 flex-col gap-xs border-l border-border pl-sm" data-background-body="true">
           {end.kind === "subagent" ? (
-            <p className="min-w-0 whitespace-pre-wrap break-keep text-caption text-muted-foreground [overflow-wrap:anywhere]">{line.output}</p>
+            <p className="min-w-0 whitespace-pre-wrap break-keep text-caption text-muted-foreground">{line.output}</p>
           ) : (
             <>
               {line.command ? (

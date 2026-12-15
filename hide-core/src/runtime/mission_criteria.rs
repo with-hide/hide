@@ -13,6 +13,7 @@ use super::Runtime;
 use crate::delivery::Actor;
 use crate::mission_criteria::{CheckKind, CriterionKind, CriterionState, Recorded, Role};
 use crate::mission_events::{EventKind, MissionEvent};
+use crate::mission_repos::RepoPulls;
 use crate::missions::{
     DECIDED_LIMIT, Decided, Mission, MissionEnd, MissionStatus, Node, NodeKind, NodePatch,
     NodeState, NodeStatus, RoundWake, WakeEvent,
@@ -178,11 +179,23 @@ fn merged(pull: &PullRequestSnapshot) -> bool {
 }
 
 impl Runtime {
-    /// The pull request list of the mission's project as the last GitHub
-    /// read that was not stale has it.
-    pub(super) fn mission_pulls(&self, mission: &Mission) -> Option<&GithubProjectSnapshot> {
-        self.github_project_on(&mission.device_id, &mission.project)
-            .filter(|project| project.pulls_current())
+    /// Each pull request list of the mission's repositories as the last
+    /// code-host read of it that was not stale has it (PRD
+    /// mission-multi-repo D-9): a node's pull requests are read from the
+    /// repository it works in (`RepoPulls::of`).
+    pub(super) fn mission_pulls<'a>(&'a self, mission: &Mission) -> RepoPulls<'a> {
+        RepoPulls::new(mission, |root| {
+            self.github_project_on(&mission.device_id, root)
+                .filter(|project| project.pulls_current())
+        })
+    }
+
+    /// `mission_pulls` with the reads that went stale too, which the map
+    /// draws dimmed (B16).
+    pub(super) fn mission_reads<'a>(&'a self, mission: &Mission) -> RepoPulls<'a> {
+        RepoPulls::new(mission, |root| {
+            self.github_project_on(&mission.device_id, root)
+        })
     }
 
     /// The commit the node's work folder is on now (B7, D-16): the head the
@@ -191,7 +204,7 @@ impl Runtime {
     /// request's head, which is the work that reached main. None when Hide
     /// cannot read it, its machine not answering included, and then no
     /// check passes.
-    fn node_head(
+    pub(super) fn node_head(
         &self,
         mission: &Mission,
         node: &NodeState,
@@ -221,6 +234,14 @@ impl Runtime {
             .flat_map(|workspace| &workspace.checkouts)
             .find(|checkout| checkout.path == folder)
             .and_then(|checkout| checkout.head_sha().map(str::to_owned))
+            // A repository a mission names that no project row holds is read
+            // by its path on this machine (PRD mission-multi-repo D-3, S9).
+            .or_else(|| {
+                (device == self.node.as_str())
+                    .then(|| self.catalog_paths.place(folder))
+                    .flatten()
+                    .and_then(|place| place.head_oid.clone())
+            })
     }
 
     /// Freezes the commit a done node without a pull request finished on
@@ -235,7 +256,7 @@ impl Runtime {
     }
 
     /// The checkout whose tabs hold `pane` on `machine`.
-    fn pane_checkout(&self, machine: &str, pane: &str) -> Option<&CheckoutSnapshot> {
+    pub(super) fn pane_checkout(&self, machine: &str, pane: &str) -> Option<&CheckoutSnapshot> {
         self.catalog_workspaces()
             .filter(|workspace| workspace.device_id == machine)
             .flat_map(|workspace| &workspace.checkouts)
@@ -253,7 +274,7 @@ impl Runtime {
     /// not reported is not known to pass, so it counts as `ci` until a read
     /// says it has none.
     pub(super) fn node_unmet(&self, mission: &Mission, node: Node<'_>) -> Vec<String> {
-        self.node_unmet_in(mission, node, self.mission_pulls(mission))
+        self.node_unmet_in(mission, node, self.mission_pulls(mission).of(node))
     }
 
     /// Each node's lines as their owner shows them now, in the record's
@@ -284,8 +305,8 @@ impl Runtime {
                     return crate::missions::LinesNow::default();
                 }
                 crate::missions::LinesNow {
-                    unmet: self.node_unmet_in(mission, node, pulls),
-                    head_read: self.node_head(mission, &node, pulls).is_some(),
+                    unmet: self.node_unmet_in(mission, node, pulls.of(node)),
+                    head_read: self.node_head(mission, &node, pulls.of(node)).is_some(),
                 }
             })
             .collect()
@@ -338,25 +359,27 @@ impl Runtime {
         mission: &Mission,
         node: Node<'_>,
     ) -> Vec<crate::mission_criteria::Criterion> {
-        let pulls = self.mission_pulls(mission);
-        let head = self.node_head(mission, &node, pulls);
-        let heads = crate::mission_criteria::Heads {
-            work: head.as_deref(),
-            pull: pull_head(node, pulls),
-            landed: landed(node, pulls),
-        };
-        node.criteria
-            .iter()
-            .map(|line| {
-                let mut line = line.clone();
+        // A completed mission no longer reads its worktrees or repositories.
+        // Show the lines its close accepted. Merge wait still judges live heads.
+        let mut lines = node.criteria.clone();
+        if !node.finished_in(mission.status) {
+            let pulls = self.mission_pulls(mission).of(node);
+            let head = self.node_head(mission, &node, pulls);
+            let heads = crate::mission_criteria::Heads {
+                work: head.as_deref(),
+                pull: pull_head(node, pulls),
+                landed: landed(node, pulls),
+            };
+            for line in &mut lines {
                 line.state = line.shown(heads);
-                // The Views shown for a gate reach the screen through its
-                // question (`Question::views`); the map and `hide mission
-                // show` carry no checkout path of them.
-                line.shown.clear();
-                line
-            })
-            .collect()
+            }
+        }
+        // Gate Views reach the screen through Question::views. Neither
+        // the map nor `hide mission show` carries their checkout paths.
+        for line in &mut lines {
+            line.shown.clear();
+        }
+        lines
     }
 
     /// Whether the gate holds `node` (D-12): a mission made before criteria
@@ -385,7 +408,7 @@ impl Runtime {
     /// The lines that keep each done node of `mission` from being done
     /// now, against `pulls` (B7, B9): a new commit, a changed check command
     /// or a checker's new verdict after the node was done opens it again.
-    fn done_unmet(&self, mission: &Mission, pulls: Option<&GithubProjectSnapshot>) -> Vec<String> {
+    fn done_unmet(&self, mission: &Mission, pulls: &RepoPulls<'_>) -> Vec<String> {
         self.done_unmet_lines(mission, pulls)
             .into_iter()
             .map(|(index, unmet)| format!("{}: {}", mission.nodes[index].key, unmet.join(", ")))
@@ -396,20 +419,20 @@ impl Runtime {
     /// the keys of its open lines: what `done_unmet` words and what the
     /// operator's close of a refused mission passes.
     pub(super) fn unmet_done_nodes(&self, mission: &Mission) -> Vec<(usize, Vec<String>)> {
-        self.done_unmet_lines(mission, self.mission_pulls(mission))
+        self.done_unmet_lines(mission, &self.mission_pulls(mission))
     }
 
     fn done_unmet_lines(
         &self,
         mission: &Mission,
-        pulls: Option<&GithubProjectSnapshot>,
+        pulls: &RepoPulls<'_>,
     ) -> Vec<(usize, Vec<String>)> {
         mission
             .nodes()
             .enumerate()
             .filter(|(_, node)| node.status == NodeStatus::Done && Self::gated(mission, *node))
             .filter_map(|(index, node)| {
-                let unmet = self.node_unmet_in(mission, node, pulls);
+                let unmet = self.node_unmet_in(mission, node, pulls.of(node));
                 (!unmet.is_empty()).then_some((index, unmet))
             })
             .collect()
@@ -421,11 +444,7 @@ impl Runtime {
     /// waiting mission makes by itself, on its pull requests merged (B41) or
     /// its branches in main (B18), ask this one rule; a mission made before
     /// criteria is not held (D-19).
-    pub(super) fn close_held(
-        &self,
-        mission: &Mission,
-        pulls: Option<&GithubProjectSnapshot>,
-    ) -> Option<String> {
+    pub(super) fn close_held(&self, mission: &Mission, pulls: &RepoPulls<'_>) -> Option<String> {
         if mission.exempt {
             return None;
         }
@@ -450,7 +469,7 @@ impl Runtime {
         if end == MissionEnd::Cancelled {
             return Ok(());
         }
-        self.close_held(mission, self.mission_pulls(mission))
+        self.close_held(mission, &self.mission_pulls(mission))
             .map_or(Ok(()), Err)
     }
 
@@ -474,7 +493,7 @@ impl Runtime {
         if next.current_pr() != node.current_pr() {
             next.criteria.retain(|line| line.kind != CriterionKind::Ci);
             next.ensure_ci_line(node.plan.kind);
-            if let Some(project) = self.mission_pulls(mission) {
+            if let Some(project) = self.mission_pulls(mission).of(node) {
                 read_node_ci(&mut next, project, now);
             }
         }
@@ -633,6 +652,15 @@ impl Runtime {
             .position(|row| row.key == node)
             .ok_or("mission_node_unknown")?;
         let row = mission.node_at(index);
+        // A commit written with a repository's key is that repository's,
+        // which must be the node's (PRD mission-multi-repo D-16).
+        let commit = match commit {
+            Some(written) => {
+                let repo = super::mission_landing::node_repo_key(mission, row);
+                Some(crate::mission_repos::node_commit(&written, node, &repo)?)
+            }
+            None => None,
+        };
         let at = row
             .criteria
             .iter()
@@ -717,12 +745,36 @@ impl Runtime {
                     // The check is the folder it ran in, on the machine the
                     // worker works on: its head later is what the line is
                     // held against (D-16).
-                    let folder = self
-                        .pane_checkout(&actor.device_id, &actor.pane_id)
-                        .map(|checkout| checkout.path.clone())
-                        .ok_or("mission_checkout_unknown")?;
-                    let moved =
-                        next.set_check_folder(&mission.device_id, &actor.device_id, &folder);
+                    // A Hide Bot thread Conductor has no pane: its own check
+                    // runs in the folder its mission works in (PRD
+                    // bot-thread-conductor D-20).
+                    let folder = match actor.desk_thread_number() {
+                        Some(_) => mission.checkout_path.clone(),
+                        None => self
+                            .pane_checkout(&actor.device_id, &actor.pane_id)
+                            .map(|checkout| checkout.path.clone())
+                            .ok_or("mission_checkout_unknown")?,
+                    };
+                    // A node of another repository than the folder's is
+                    // checked in that repository: a checkout of it where the
+                    // check ran, else its main worktree on the mission's
+                    // machine (PRD mission-multi-repo D-16, review S9).
+                    let (device, folder) = match mission
+                        .node_repository(row)
+                        .filter(|repository| repository.git && repository.root != mission.project)
+                    {
+                        Some(repository)
+                            if self
+                                .catalog_project_of(&actor.device_id, &folder)
+                                .is_none_or(|project| project.root_path != repository.root)
+                                && (actor.device_id == mission.device_id
+                                    || actor.desk_thread_number().is_some()) =>
+                        {
+                            (mission.device_id.clone(), repository.root)
+                        }
+                        _ => (actor.device_id.clone(), folder),
+                    };
+                    let moved = next.set_check_folder(&mission.device_id, &device, &folder);
                     let mut effect = next.criteria[at]
                         .record(pass, evidence, summary, commit, rerun, recorder)?;
                     // A check recorded on a node already done is the proof
@@ -1126,13 +1178,14 @@ pub(super) fn note_decided(mission: &mut Mission, key: u64, node: Option<&str>) 
     }
 }
 
-/// The CI GitHub reports for each node's pull request in `project` (B8,
-/// B13): a line where the pull request has checks, none where it has none,
-/// unchanged where the read does not say. Answers the nodes whose rerun
-/// failed again, which go back to work.
+/// The CI the code host reports for each node's pull request, read in the
+/// node's repository (B8, B13, PRD mission-multi-repo D-9): a line where the
+/// pull request has checks, none where it has none, unchanged where the
+/// read does not say or the repository was not read. Answers the nodes
+/// whose rerun failed again, which go back to work.
 pub(super) fn read_mission_ci(
     mission: &mut Mission,
-    project: &crate::model::GithubProjectSnapshot,
+    reads: &RepoPulls<'_>,
     now: u64,
 ) -> (bool, Vec<usize>) {
     if mission.exempt {
@@ -1140,7 +1193,20 @@ pub(super) fn read_mission_ci(
     }
     let mut changed = false;
     let mut spent = Vec::new();
+    let plans = &mission.blueprint.nodes;
     for (at, node) in mission.nodes.iter_mut().enumerate() {
+        let Some(project) = plans.get(at).and_then(|plan| reads.of_plan(plan)) else {
+            continue;
+        };
+        // Both a merge and a close end the merge wait. Later lists can
+        // omit the pull or its checks. A reopened pull still brings news.
+        if node.finished_in(mission.status)
+            && let Some(pr) = node.current_pr()
+            && node.seen(pr).is_some_and(|seen| seen.merged || seen.closed)
+            && pull_in(Some(project), pr).is_none_or(|pull| pull.badge.is_settled())
+        {
+            continue;
+        }
         let effect = read_node_ci(node, project, now);
         changed |= effect.changed;
         if effect.spent {
@@ -1238,7 +1304,7 @@ const BRIEF_LINES: [&str; 2] = [
 /// the kind of document that owns it in the project, Hide's own as the
 /// example, since every project's worker reads it (operator decision
 /// 2026-11-28: these four were most of a week's review findings).
-/// `hided/assets/mission/help.md`, section 9, lists the same.
+/// `hided/assets/mission/worker.md`, section 9, lists the same.
 const BRIEF_SELF_CHECK: &str = "Before your first `check`, check these four yourself and fix what you find, each against the project's own guide where it has one: (1) tests: every behaviour you add or change has a test at the right layer that fails without your change (its testing guide, such as `docs/TESTING.md`); (2) docs: the guide that owns the behaviour and its references change with it (its docs index, such as `docs/README.md`); (3) every OS and every agent: nothing assumes one operating system or one agent runtime (its agent instructions, such as `AGENTS.md`); (4) the pull request body: its pull or merge request template filled from the diff, not from intent (such as `.github/pull_request_template.md`).";
 
 /// The text `brief_round_line` ends a brief with, after `line`.

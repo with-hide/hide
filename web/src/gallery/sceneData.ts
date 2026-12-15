@@ -370,7 +370,7 @@ export function sidebarScene(content: SceneContent, folds: SceneFolds, nowMs: nu
       unread: true,
       detail: "프로덕션 배포 전에 변경 내용을 확인해 주세요",
     }),
-    agent({ pane_id: "q1", identity_label: "브라우저 표시 확인", group: "needs_you", mark: "turn", status_code: "question", demand: "question", elapsed: "40m", detail: "주소 경계를 어디에 둘까요?" }),
+    agent({ pane_id: "q1", identity_label: "BeCalm 데이터 수신 점검", group: "needs_you", mark: "turn", status_code: "question", demand: "question", elapsed: "40m", detail: "녹음 붙은 통화마다 쓸데없는 확인이 생겨요. 첫 단계도 전사문 기준으로 고칠까요?" }),
     agent({ pane_id: "q2", identity_label: "검색 팔레트", group: "done", mark: "done", status_code: "done", activity: "stopped", elapsed: "1h" }),
     agent({ pane_id: "e1", identity_label: "단축키 연결", group: "working", mark: "going", status_code: "working", activity: "working", elapsed: "2h", subagents: 6,
       // Codex CLI names each by the path it gave it, without a kind; past the ones listed the rest are counted.
@@ -464,7 +464,13 @@ export function sidebarScene(content: SceneContent, folds: SceneFolds, nowMs: nu
     checking: false,
     // One sleeps on its own wait and says what it waits on under its title, with the hours left under a day (PRD core-wait B18).
     ...(id === "codex-daemon-apply-spec" ? { wait: { target: { ci: 1232 }, until_unix_ms: nowMs + 5 * 3_600_000 - 60_000, reference: { label: `#${1232}`, url: "https://github.com/with-hide/hide/pull/1232" } } } : {}),
+    // The other holds its build until the machine has free memory (mission-151).
+    ...(id === "sticky-notes" ? { wait: { target: { memory: "4GB" }, until_unix_ms: nowMs + 2 * 86_400_000 } } : {}),
   }));
+  // A second worker there waits until another branch's tests are done, a
+  // command Hide runs in its checkout every minute (mission-151).
+  const notes = sleeping.find((row) => row.sleep_id === "sleep-codex-daemon-apply-spec");
+  if (notes) sleeping.push({ ...notes, sleep_id: "sleep-codex-daemon-apply-spec-run", identity_label: "파서 브랜치 테스트 끝나면 이어서", since_unix_ms: nowMs - 2 * 3_600_000, wait: { target: { run: { command: "pnpm --dir ../feat-parser test -- --run && test -f ../feat-parser/test-results/done", every_secs: 60, timeout_secs: 300 } }, run_short: "pnpm --dir ../feat-parser test -- --run && test …", until_unix_ms: nowMs + 2 * 86_400_000, last_run: { at_unix_ms: nowMs - 2 * 60_000, ended: "exited", code: 1 } } });
 
   const world = devices !== "one" ? deviceWorld(content, workspaces, now, folds, devices === "busy") : null;
   const rest: SnapshotRest = {

@@ -36,6 +36,7 @@
   --text-title: calc(15px * var(--interface-scale, 1));
   --text-headline: calc(18px * var(--interface-scale, 1));
   --radius-reply-bar-agent: 3px;
+  --text-mobile-message-name: calc(16px * var(--interface-scale, 1));
 }
 
 @theme inline {
@@ -67,11 +68,14 @@
   --color-subtle-foreground: var(--subtle-foreground);
   --color-accent: var(--accent);
   --color-message-hover: var(--message-hover);
+  --color-wash-done: var(--wash-done);
+  --color-wash-turn: var(--wash-turn);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-border: var(--border);
   --color-input: var(--input);
+  --color-input-focus: var(--input-focus);
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
@@ -219,11 +223,13 @@
   --text-editor-heading-2: 20px;
   --text-editor-heading-3: 17px;
   --text-editor-heading-4: 15px;
-  --text-editor-heading-5: 15px;
-  --text-editor-heading-6: 15px;
+  --text-editor-heading-5: 13px;
+  --text-editor-heading-6: 13px;
   --text-editor-property: 13px;
   --code-scale: 0.9;
   --code-leading: 1.6;
+  --document-leading: 1.4;
+  --document-leading-cjk: 1.6;
   --text-preview-slant: 12;
   --proposed-conversation-measure: 640px;
   --proposed-conversation-time-rail: 64px;
@@ -234,11 +240,12 @@
   --proposed-conversation-prompt: 12px;
   --proposed-conversation-glyph: 16px;
   --opacity-subtle-fill: 0.08;
-  --opacity-selected-fill: 0.12;
+  --opacity-selected-fill: 0.09;
   --opacity-emphasis-fill: 0.16;
   --opacity-disabled: 0.45;
   --opacity-dimmed: 0.5;
   --opacity-secondary: 0.72;
+  --opacity-rail-step: 0.85;
   --opacity-read-status: 0.55;
   --opacity-read-turn: 0.25;
   --opacity-quiet-mark: 0.4;
@@ -264,7 +271,8 @@
   --size-lane-min: 360px;
   --size-lane-ideal: 520px;
   --size-lane-page: 900px;
-  --size-tree-min: 180px;
+  --size-list-min: 165px;
+  --size-list-rail: 40px;
   --size-tree-ideal: 240px;
   --size-lane-panel-min: 360px;
   --size-lane-panel-ideal: 400px;
@@ -272,9 +280,12 @@
   --size-desk-shelf-list: 336px;
   --size-desk-queue-list: 108px;
   --size-desk-attach-thumb: 56px;
+  --size-bot-week-bars: 56px;
   --size-bot-tile-min: 68px;
   --size-bot-tile: 84px;
   --size-bot-face-tile: 40px;
+  --size-bot-face-phone: 56px;
+  --size-bot-tile-phone-min: 76px;
   --size-desk-head-name: 200px;
   --size-bot-face-large: 44px;
   --size-bot-face-badge-message: 10px;
@@ -297,6 +308,7 @@
   --size-form-control: 36px;
   --size-settings-field: 28px;
   --size-settings-control-w: 200px;
+  --size-number-field-w: 64px;
   --size-agent-permission-w: 144px;
   --size-store-column: 44px;
   --size-store-shared-column: 104px;
@@ -318,7 +330,7 @@
   --size-tree-indent: 12px;
   --size-tree-mark: 16px;
   --size-lineage-rail-x: 8px;
-  --size-lineage-departure-y: 18px;
+  --size-lineage-departure-y: 16px;
   --size-kind-help-dialog: 640px;
   --size-kind-help-picture: 120px;
   --size-kind-help-lines: 40px;
@@ -342,6 +354,10 @@
   --size-editor-quote-rule: 2px;
   --size-editor-measure: 680px;
   --size-editor-property-key: 128px;
+  --size-document-measure-min: 540px;
+  --size-document-measure-max: 840px;
+  --size-document-margin: 80px;
+  --size-document-quote-rule: 4px;
   --ratio-editor-italic-skew: 0.2;
   --size-hint-gap: 4px;
   --size-hint-window-inset: 8px;
@@ -352,7 +368,7 @@
   --size-editor-inset: 12px;
   --size-hint-horizontal-padding: 4px;
   --size-pr-icon: 12px;
-  --size-lineage-elbow-y: 13px;
+  --size-lineage-elbow-y: 11px;
   --size-compact-agent-row-vpad: 5px;
   --size-hide-badge: 11px;
   --size-hide-badge-mark: 9px;
@@ -405,9 +421,13 @@
   --size-chip-track: 64px;
   --size-chip-track-h: 5px;
   --size-chip-edge-bar: 2px;
+  --size-child-progress: 34px;
+  --size-child-progress-h: 3px;
   --size-mission-card-min: 168px;
+  --size-mission-document-thumb: 96px;
   --size-mission-card-max: 280px;
   --size-flow-title: 196px;
+  --size-mission-repo-name: 80px;
   --size-flow-bar: 8px;
   --size-pr-number: 38px;
   --size-pr-review: 70px;
@@ -420,6 +440,7 @@
   --text-git-detail: 12px;
   --size-search-sheet-w: 570px;
   --size-search-sheet-h: 430px;
+  --size-search-bot-face: 18px;
   --size-gallery-scene-h: 880px;
   --size-settings-sheet-w: 880px;
   --size-settings-nav-w: 200px;
@@ -445,6 +466,7 @@
   --size-mobile-attach-thumb: 56px;
   --size-mobile-attach-chip: 200px;
   --size-mobile-sent-photo: 148px;
+  --size-mobile-step-picture: 72px;
   --size-practice-phone-w: 360px;
   --size-practice-phone-h: 560px;
   --size-status-copy: 460px;
@@ -452,6 +474,8 @@
   --size-icon-sm: 12px;
   --size-icon-lg: 20px;
   --size-onboarding-dialog-w: 640px;
+  --size-onboarding-ways-w: 960px;
+  --size-onboarding-way-shot-h: 260px;
   --size-whats-new-dialog-w: 1180px;
   --size-whats-new-stage-w: 760px;
   --size-whats-new-chrome-h: 176px;
@@ -566,6 +590,7 @@
   --slate-97: #f3f5f8;
   --slate-98-5: #f8fafd;
   --amber-83: #ffb756;
+  --yellow-84: #f3c530;
   --orange-57: #bf5200;
   --red-56: #d4212d;
   --red-69: #ff5c58;
@@ -608,11 +633,14 @@
   --subtle-foreground: var(--gray-38);
   --accent: rgba(0, 0, 0, 0.04);
   --message-hover: rgba(0, 0, 0, 0.02);
+  --wash-done: rgba(0, 129, 67, 0.05);
+  --wash-turn: rgba(243, 197, 48, 0.12);
   --accent-foreground: var(--foreground);
   --destructive: var(--red-56);
   --destructive-foreground: var(--gray-100);
   --border: var(--gray-91);
   --input: var(--gray-89);
+  --input-focus: var(--gray-70);
   --ring: var(--primary);
   --sidebar: var(--gray-98);
   --sidebar-foreground: var(--foreground);
@@ -745,11 +773,14 @@
   --subtle-foreground: var(--gray-82);
   --accent: rgba(255, 255, 255, 0.05);
   --message-hover: rgba(255, 255, 255, 0.025);
+  --wash-done: rgba(112, 227, 152, 0.045);
+  --wash-turn: rgba(255, 183, 86, 0.05);
   --accent-foreground: var(--foreground);
   --destructive: var(--red-69);
   --destructive-foreground: var(--gray-17);
   --border: var(--gray-33);
   --input: var(--gray-35);
+  --input-focus: var(--gray-53);
   --ring: var(--primary);
   --sidebar: var(--gray-20);
   --sidebar-foreground: var(--foreground);
@@ -870,6 +901,7 @@
   --subtle-foreground: var(--slate-38);
   --border: var(--slate-91-5);
   --input: var(--slate-89);
+  --input-focus: var(--slate-71);
   --sidebar: var(--slate-97);
   --pair-view-band: #e3ebfb;
   --pr-closed: var(--slate-52);
@@ -897,6 +929,7 @@
   --subtle-foreground: var(--slate-84);
   --border: var(--slate-34);
   --input: var(--slate-38);
+  --input-focus: var(--slate-52);
   --sidebar: var(--slate-23);
   --pair-view-band: #212d3f;
   --pr-closed: var(--slate-68);

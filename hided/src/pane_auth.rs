@@ -2,15 +2,11 @@
 //! kernel peer attestation and credential issuance, and the bounded hook
 //! reads; other commands use `/ws`.
 //!
-//! A caller is bound one of two ways. A process descending from the shell
-//! the pane's holder runs for the named pane gets a pane-bound capability that records
-//! the pane's terminal identity and shell birth and dies with the pane. A
-//! local process that is not such a descendant (a Codex tool shell run by
-//! the shared `codex app-server` daemon, whose parent is launchd) is bound
-//! instead to the registered, connected checkout that contains its working
-//! directory, read from the kernel for the peer pid and never from the
-//! request; that capability is rechecked only for registration and device
-//! connection. Both hold the same Workspace commands for the same checkout.
+//! A proven pane descendant is bound to the pane for its lifetime. A
+//! process using the pane bootstrap without that proof can use its
+//! registered checkout. An outside command instead runs as the local
+//! operator or as its selected bot. A guest's folder still routes the
+//! local operator through the ordinary checkout bootstrap.
 
 use std::collections::HashMap;
 use std::fs;
@@ -82,6 +78,9 @@ enum Binding {
 
 /// What a Desk command refused for an ended Desk process says to do.
 const DESK_NEXT_ACTION: &str = "Restart Hide Bot from its room in Hide";
+/// What a seat's command hears once the reference its seat gave it is gone
+/// (`workspace_cli::DESK_ENDED`): the seat ended and nothing ran.
+pub(crate) const DESK_ENDED_NEXT_ACTION: &str = "This Hide Bot thread's seat ended, and the credential it gave this process with it; nothing ran. The thread's next turn runs in a new seat and can run the command again";
 
 #[derive(Clone)]
 pub struct Capability {
@@ -98,28 +97,20 @@ pub struct Capability {
     claimed: bool,
     path: PathBuf,
     remote: Option<RemoteCapability>,
-    /// A bot's mode, as the core answered it for this command
+    /// A connection's kind, as the core answered it for this command
     /// ([`Registry::validate`]); `None` for every other caller.
     access_mode: Option<hide_core::access::Mode>,
 }
 
 impl Capability {
-    /// The mode a bot's command runs in, which the command boundary judges
-    /// it by (`server::ScopedRequest::access_need`).
-    pub(crate) fn access_mode(&self) -> Option<hide_core::access::Mode> {
-        self.access_mode
+    /// The kind a connection's command runs as, which the command boundary
+    /// judges it by (`server::ScopedRequest::access_need`).
+    pub(crate) fn access_mode(&self) -> Option<&hide_core::access::Mode> {
+        self.access_mode.as_ref()
     }
 
-    /// The mode the command boundary judges this caller's command by: a
-    /// bot's own, and the whole Hide for Desk, which works as the operator
-    /// does over every project and agent with no checkout of its own, so the
-    /// one table (`hide_core::access`) refuses it what is the operator's
-    /// alone and what means an agent in a pane.
-    pub(crate) fn reach(&self) -> Option<hide_core::access::Mode> {
-        match self.binding {
-            Binding::Desk { .. } => Some(hide_core::access::Mode::All),
-            _ => self.access_mode,
-        }
+    pub(crate) fn is_local(&self) -> bool {
+        matches!(&self.binding, Binding::Access { connection } if hide_core::access::is_local(connection))
     }
 
     /// Whether this caller drives the `file:` pages of its Workspace and the
@@ -538,6 +529,20 @@ impl Registry {
         Ok(())
     }
 
+    /// The token and reference of the Hide Bot seat a hook in `peer` runs
+    /// under: `named`, the reference its seat's process was handed
+    /// (`HIDE_CAP_REF`), names a live seat capability, and the kernel says
+    /// `peer` is that process or descends from it, as a pane's caller
+    /// descends from the pane's shell ([`caller_in_pane`]). None for any
+    /// other caller, which then proves itself as before.
+    pub(crate) fn seat_caller(&self, named: &str, peer: i32) -> Option<(String, PathBuf)> {
+        let cap = self.get(named)?;
+        let Binding::Desk { pid, .. } = cap.binding else {
+            return None;
+        };
+        (pid != 0 && descends_from(peer, pid)).then(|| (named.to_owned(), cap.path))
+    }
+
     /// Ends the Desk capability at `path`.
     pub fn revoke_desk(&self, path: &Path) {
         if let Ok(mut entries) = self.entries.lock() {
@@ -665,9 +670,12 @@ impl Registry {
                 Err("desk_not_running")
             };
         }
-        // A bot's connection is asked again for each command, so a
-        // disconnect or a mode the operator changed holds from the next one
-        // (PRD hide-external-control B12, B13).
+        // A connection is asked again for each command, so a disconnect, a
+        // deleted bot or Hide Bot switched off holds from the next one (PRD
+        // hide-external-control B12, B13; PRD external-connections B27-B30).
+        if cap.is_local() {
+            return Ok(cap);
+        }
         if let Binding::Access { connection } = &cap.binding {
             return match core.access(hide_core::access::Call::Check {
                 id: connection.clone(),
@@ -1062,16 +1070,25 @@ fn guest_install(key: &str) -> String {
 /// the tool its connection alone.
 pub(crate) fn attest_access(
     peer: i32,
-    key_sha256: String,
+    key_sha256: Option<String>,
     named: Option<&str>,
     core: &CoreHandle,
 ) -> Result<Attestation, String> {
-    let proved = core.access(hide_core::access::Call::Prove { key_sha256 })?;
-    let connection = proved["id"]
-        .as_str()
-        .filter(|id| !id.is_empty())
-        .ok_or("access_unavailable")?
-        .to_owned();
+    let connection = match key_sha256 {
+        Some(key_sha256) => core.access(hide_core::access::Call::Prove { key_sha256 })?["id"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .ok_or("access_unavailable")?
+            .to_owned(),
+        None => hide_core::access::LOCAL.to_owned(),
+    };
+    if hide_core::access::is_local(&connection)
+        && (guests_pane(peer) || folder_guest(peer, core).is_some())
+    {
+        // The regular bootstrap owns both a direct handoff and the
+        // bridge left by a moved core. Never issue a host credential.
+        return Err(install::OTHER_INSTALL.to_owned());
+    }
     let node = core.node();
     let folder = match named {
         Some(named) => hide_platform::fs::identity::canonical(Path::new(named))
@@ -1137,6 +1154,20 @@ pub fn attest_checkout(
 /// One record per checkout-bound issuance or refusal, in the core's Logs
 /// file. It names the device, checkout and peer pid, never the caller's
 /// path, pane id, or reference bytes.
+/// Whether `hook` is an agent's status report from a hook that named its
+/// pane: the one hook request logged when its pane is not proved or it is
+/// refused before the core, so each hook event adds at most one line.
+fn status_from_pane(
+    request: &PaneRequest,
+    hook: &hide_agent_hooks::hook_request::HookRequest,
+) -> bool {
+    !request.pane_id.is_empty()
+        && matches!(
+            hook.command,
+            hide_node_link::panes::HookCommand::Status { .. }
+        )
+}
+
 fn note_checkout_capability(
     kind: &str,
     stage: &str,
@@ -1466,7 +1497,7 @@ fn answer_bootstrap(
         .ok()
         .and_then(|_| serde_json::from_str::<PaneRequest>(&line).ok());
     // An external tool's ask is answered in this one exchange (PRD
-    // hide-external-control): its request, status or leave, or the one-shot
+    // hide-external-control): its join, status or leave, or the one-shot
     // credential a command of it runs on.
     if let Some(request) = &parsed
         && let Some(ask) = &request.access
@@ -1593,22 +1624,50 @@ fn answer_bootstrap(
             if request.one_shot != hook.command.one_shot() || !crate::hook_request::valid(hook) {
                 return Err("invalid_request");
             }
-            let (attestation, _) = attest_bootstrap(
-                peer,
-                request,
-                engine,
-                core,
-                registry.install.answering_as(request.install.as_deref()),
-                &guests_pane,
-            )
-            .map_err(|refused| refused.reason())?;
-            let holder = if request.one_shot {
-                Some((peer, process_start(peer).ok_or("caller_unavailable")?))
-            } else {
-                None
+            // A hook in a Hide Bot seat names no pane and runs under the
+            // seat's process, whose reference it carries: it is that seat,
+            // answered as a pane's hook is (ADR 0068). Any other caller
+            // proves its pane, else its checkout.
+            let seat = request
+                .pane_id
+                .is_empty()
+                .then_some(hook.token.as_deref())
+                .flatten()
+                .and_then(|named| registry.seat_caller(named, peer));
+            let (path, issued_new, token) = match seat {
+                // The reference is this daemon's own, already claimed and
+                // the seat's for as long as its process runs.
+                Some((token, path)) => (path, false, token),
+                None => {
+                    let (attestation, pane_reason) = attest_bootstrap(
+                        peer,
+                        request,
+                        engine,
+                        core,
+                        registry.install.answering_as(request.install.as_deref()),
+                        &guests_pane,
+                    )
+                    .map_err(|refused| refused.reason())?;
+                    // A hook that named its pane and was bound by its folder
+                    // instead reports nothing the core can take: say why the
+                    // pane was not proved, once per status report.
+                    if let Some(pane_reason) = pane_reason
+                        && status_from_pane(request, hook)
+                    {
+                        hide_core::diagnostic!(json!({
+                            "component": "pane_auth", "kind": "hook.pane_unproved",
+                            "pane_id": request.pane_id, "peer_pid": peer,
+                            "reason": pane_reason,
+                        }));
+                    }
+                    let holder = if request.one_shot {
+                        Some((peer, process_start(peer).ok_or("caller_unavailable")?))
+                    } else {
+                        None
+                    };
+                    registry.issue_with_token(&attestation, &request.nonce, port, holder)?
+                }
             };
-            let (path, issued_new, token) =
-                registry.issue_with_token(&attestation, &request.nonce, port, holder)?;
             let token = crate::hook_request::Token(registry, token, issued_new);
             let cap = registry.validate(&token.1, engine, core, None)?;
             if let Some(named) = hook.token.as_deref()
@@ -1660,10 +1719,20 @@ fn answer_bootstrap(
         })();
         let (answer, persistent) = match result {
             Ok(answer) => answer,
-            Err(reason) => (
-                json!({"ok":false,"reason":reason,"next_action":refusal_next_action(reason)}),
-                None,
-            ),
+            Err(reason) => {
+                // The hook records this on its own side; the daemon's log
+                // keeps it beside the spawn that waits for the session.
+                if status_from_pane(request, hook) {
+                    hide_core::diagnostic!(json!({
+                        "component": "pane_auth", "kind": "hook.refused",
+                        "pane_id": request.pane_id, "peer_pid": peer, "reason": reason,
+                    }));
+                }
+                (
+                    json!({"ok":false,"reason":reason,"next_action":refusal_next_action(reason)}),
+                    None,
+                )
+            }
         };
         if writeln!(stream, "{answer}").is_ok()
             && let Some(token) = persistent
@@ -2292,6 +2361,52 @@ mod tests {
         assert!(!next.parent().unwrap().exists());
     }
 
+    /// ADR 0068: a hook is a seat's only when it runs under the seat's
+    /// process, as a pane's caller runs under the pane's shell; holding the
+    /// seat's reference from anywhere else proves nothing, and neither does
+    /// a reference that is not a seat's.
+    #[test]
+    fn a_hook_is_a_seat_only_under_the_seat_s_process() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = Registry::new(directory.path(), Default::default()).unwrap();
+        let context = hide_core::desk::desk_context("local");
+        let path = registry
+            .issue_desk(4, "0123456789abcdef0123456789abcdef", 12345, context)
+            .unwrap();
+        let reference: Reference = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let token = reference.token;
+        // Issued but not bound to a process yet: no caller is the seat.
+        let own = std::process::id() as i32;
+        assert_eq!(registry.seat_caller(&token, own), None);
+        registry
+            .bind_desk(&path, own, process_start(own).unwrap())
+            .unwrap();
+        // This process stands for the seat's: it, and what it runs, are the
+        // seat; the process above it is not.
+        assert_eq!(
+            registry.seat_caller(&token, own),
+            Some((token.clone(), path.clone()))
+        );
+        let parent = hide_platform::process::parent_of(own as u32).unwrap() as i32;
+        assert_eq!(registry.seat_caller(&token, parent), None);
+        // A token no capability holds, or one of a pane, is no seat's.
+        assert_eq!(registry.seat_caller("unknown", own), None);
+        let pane = registry
+            .issue(
+                &Attestation::pane("w1:p1", hide_core::desk::desk_context("local"), own),
+                "fedcba9876543210fedcba9876543210",
+                12345,
+                None,
+            )
+            .unwrap()
+            .0;
+        let pane: Reference = serde_json::from_slice(&fs::read(&pane).unwrap()).unwrap();
+        assert_eq!(registry.seat_caller(&pane.token, own), None);
+        // Its end ends the seat.
+        registry.revoke_desk(&path);
+        assert_eq!(registry.seat_caller(&token, own), None);
+    }
+
     #[test]
     fn a_desk_capability_holds_while_its_process_runs_and_ends_when_revoked() {
         let directory = tempfile::tempdir().unwrap();
@@ -2315,7 +2430,7 @@ mod tests {
         assert!(!capability.one_shot);
         // The command boundary judges Desk as a bot of the whole Hide, with
         // no bot mode of its own (`AccessList` still needs a connection).
-        assert_eq!(capability.reach(), Some(hide_core::access::Mode::All));
+        assert!(!capability.is_local());
         assert_eq!(capability.access_mode(), None);
         assert_eq!(capability.changed_refusal().0, "desk_not_running");
         // A running process whose grant no seat holds (this core runs no
@@ -2384,8 +2499,8 @@ mod tests {
         }
     }
 
-    /// Only an operator's pane drives file pages: a bot of either mode, Desk
-    /// and a checkout-bound shell keep web pages only.
+    /// Only an operator's pane drives file pages: a connection of either
+    /// kind, Desk and a checkout-bound shell keep web pages only.
     #[test]
     fn only_an_operators_pane_drives_file_pages() {
         let pid = std::process::id() as i32;
@@ -2408,18 +2523,18 @@ mod tests {
             shell_started: 1,
         };
         assert!(capability(pane(), None).drives_file_pages());
-        // A bot, in either mode, is bound to its connection.
-        for mode in [hide_core::access::Mode::All, hide_core::access::Mode::Own] {
-            assert!(
-                !capability(
-                    Binding::Access {
-                        connection: "0123456789abcdef".into(),
-                    },
-                    Some(mode),
-                )
-                .drives_file_pages()
-            );
-        }
+        let mode = hide_core::access::Mode::Bot {
+            bot: "bot-2".into(),
+        };
+        assert!(
+            !capability(
+                Binding::Access {
+                    connection: "0123456789abcdef".into(),
+                },
+                Some(mode),
+            )
+            .drives_file_pages()
+        );
         for binding in [Binding::Checkout, Binding::Desk { pid, started: 1 }] {
             assert!(!capability(binding, None).drives_file_pages());
         }

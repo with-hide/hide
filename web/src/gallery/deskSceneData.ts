@@ -34,6 +34,23 @@ export const AGENTS: DeskAgent[] = [
   { id: "agy", label: "Antigravity", state: "ready", detail: null, signed_in: false, login_command: "agy", models: [], efforts: [] },
 ];
 
+/**
+ * The agents with profiles on this machine (mission-132): Claude's `work` a bot can take, its `personal` signed out,
+ * and Codex's `wrapped`, whose own program starts with words (npm's Windows launcher) its bot cannot pass on.
+ */
+export const AGENTS_PROFILED: DeskAgent[] = AGENTS.map((agent) =>
+  agent.id === "claude"
+    ? { ...agent, profiles: [{ id: "p-work", name: "work", refused: null }, { id: "p-personal", name: "personal", refused: "signed_out" }] }
+    : agent.id === "codex"
+      ? { ...agent, profiles: [{ id: "p-wrapped", name: "wrapped", refused: "program" }] }
+      : agent,
+);
+
+/** A profile picked with a model whose name is long, as Claude Code's session offers it: the bar gives way in a narrow column. */
+export const AGENTS_LONG_MODEL: DeskAgent[] = AGENTS_PROFILED.map((agent) =>
+  agent.id === "claude" ? { ...agent, models: [{ id: "default", label: "Default (recommended)" }, ...agent.models] } : agent,
+);
+
 /** Right after Desk is turned on: every adapter not in place downloads at once (D-80). */
 export const AGENTS_PREPARING: DeskAgent[] = AGENTS.map((agent) => (agent.id === "codex" || agent.id === "pi" ? { ...agent, state: "preparing" } : agent));
 
@@ -129,7 +146,7 @@ export function everyStateJobs(now: number): { label: string; job: DeskJob }[] {
     { label: "나도 참여 중", job: job("c-joined", "mention 버튼 정리", { location: MENTION_BRANCH, joined: true, now: "아이콘 14로 줄이는 중" }) },
     { label: "대기", job: job("c-queued", "로그 정리", { state: "queued", activity: null, queue_position: 2 }) },
     { label: "실패", job: job("c-failed", "릴스 썸네일 3안", { state: "failed", activity: null, reason: "spawn_failed", project: { workspace_id: "creator", label: "creator" }, agent_kind: "codex" }) },
-    { label: "끝까지 못 감", job: job("c-exited", "의존성 올리기", { state: "failed", activity: null, reason: "exited", location: { kind: "worktree", label: "desk/bump-deps" } }) },
+    { label: "끝남 (흐림)", job: job("c-ended", "의존성 올리기", { state: "ended", activity: null, location: { kind: "worktree", label: "desk/bump-deps" } }) },
     { label: "취소됨", job: job("c-cancelled", "아이콘 크기 맞추기", { state: "cancelled", activity: null }) },
     { label: "잠듦", job: job("c-asleep", "문서 정리", { activity: "sleeping", agent_kind: "codex" }) },
     { label: "내 탭으로 옮김 · 작업 중", job: job("c-moved-working", "파리크라상 교육 자료 구성안", { state: "moved_out", now: "Drive에서 입문반 파일 찾는 중" }) },
@@ -202,11 +219,12 @@ export function turnLineItems(now: number): DeskItem[] {
     { kind: "user", id: 84, text: "다크 캡처도 확인시켜 줘.", at_ms: at(now, 6), mentions: [] },
     letter(85, SESSIONS.recordNow, "request", "갤러리 숫자 줄인 거 다크에서도 확인해줘", true),
     {
-      kind: "reply", id: 86, agent: "claude", text: `${before}\n\n${after}`, at_ms: at(now, 5), state: "done", thought_ms: 4_000, mentions: [], missions: [],
+      kind: "reply", id: 86, agent: "claude", text: after, at_ms: at(now, 5), state: "done", thought_ms: 4_000, mentions: [], missions: [],
       lines: [
-        deskCall(utf8(before), "c5", "hide agent show record-now", "completed", "working · tests"),
-        deskCall(utf8(before), "c6", "pnpm --dir web test gallery", "failed", "1 failed: gallery numbers dark"),
-        { kind: "item", at: utf8(before), id: 85 },
+        { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: before } } },
+        deskCall(0, "c5", "hide agent show record-now", "completed", "working · tests"),
+        deskCall(0, "c6", "pnpm --dir web test gallery", "failed", "1 failed: gallery numbers dark"),
+        { kind: "item", at: 0, id: 85 },
       ],
     },
     { kind: "user", id: 87, text: "오늘 끝난 세션들 정리해 줘.", at_ms: at(now, 3), mentions: [] },
@@ -277,7 +295,7 @@ export function missionItems(now: number): DeskItem[] {
   ];
 }
 
-/** Claude's own answers to a shell command (its ACP adapter's names), as a card under 에이전트대로 shows them. */
+/** Claude's own answers to a shell command (its ACP adapter's names), as a card under 매번 물어보기 shows them. */
 export const CLAUDE_OPTIONS: DeskOption[] = [
   { id: "allow-once", kind: "allow_once", name: "Yes" },
   { id: "allow-with-updates", kind: "allow_always", name: "Yes, and don't ask again for npm run commands" },
@@ -292,7 +310,7 @@ export const PLAN_EXIT_OPTIONS: DeskOption[] = [
   { id: "reject", kind: "reject_once", name: "No" },
 ];
 
-/** A waiting card under 에이전트대로 (D-92, frame A2 가): a shell command with Claude's own answers. */
+/** A waiting card under 매번 물어보기 (D-92, frame A2 가): a shell command with Claude's own answers. */
 export const WAITING_CARD: Extract<DeskItem, { kind: "approval" }> = {
   kind: "approval", id: 55, card: "command", command: "npm run build", folder: "~/projects/herdr-ide/web", reason: null, state: "waiting",
   options: CLAUDE_OPTIONS, chosen: null, refusal: null,
@@ -333,7 +351,7 @@ export function stateItems(now: number): DeskItem[] {
     { kind: "notice", id: 72, notice: "resume_failed", agent: "claude", detail: null },
     { kind: "notice", id: 74, notice: "turn_failed", agent: "claude", detail: null },
     { kind: "notice", id: 94, notice: "turn_failed", agent: "pi", detail: "Rate limit reached for anthropic/claude-sonnet-5-5" },
-    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 75, text: "정리하고 테스트를 다시 돌렸어요. 실패 하나는", at_ms: at(now, 1), state: "stopped", thought_ms: null },
+    { kind: "reply", mentions: [], missions: [], agent: "claude", id: 75, text: "정리하고 테스트를 다시 돌렸어요. 실패 하나는", at_ms: at(now, 1), state: "stopped", thought_ms: null, end: { reason: "interrupted", worked_ms: 25_000 } },
     { kind: "user", id: 76, text: "지금 돌고 있는 일들 어디까지 왔어요?", at_ms: at(now, 0), mentions: [] },
   ];
 }

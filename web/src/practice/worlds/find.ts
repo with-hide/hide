@@ -4,7 +4,7 @@
 // ⌘K's session search, the record and the card a desk's card tab shows,
 // the record's Restore session, and the ★ that puts a task in 다시 볼 것.
 
-import type { AgentScope } from "../../agentScope";
+import type { AgentScope, TaskCardScope } from "../../agentScope";
 import type { AgentRow, AgentState, DetailItem, LinkPanel, PrCard, PullRequest, SessionRecord, SessionWorkSearch, TaskOperation, WorkSession } from "../../snapshot";
 import type { CoreEvent, PracticeWorld } from "../world";
 import { agent, applyDesk, cardDesk, closedCard, deskSnapshot, oneTabDesk, shellScreen, type DeskModel, type PracticePane, type PracticePlace } from "./kit";
@@ -217,10 +217,10 @@ function restoreOperation(requestId: string | null): TaskOperation {
 
 // --- The snapshot ---------------------------------------------------------------
 
-/** The tasks the sidebar's 태스크 list draws, in the core's order: open work first, 다시 볼 것 above the finished one. */
+/** The tasks the sidebar's 태스크 list draws, each in its group (`card.group`) and in the core's order: open work first, 다시 볼 것 above the finished one. */
 function tasksOf(model: FindModel, nowMs: number) {
   const revisit = (paneId: string) => paneId === "provider" || model.starred.includes(paneId);
-  const card = (root: string, state: string, minutesAgo: number) => ({ root, state, members: [root], checkouts: [`${PLACE.project}:${PLACE.branch}`], recency: new Date(nowMs - minutesAgo * MIN_MS).toISOString() });
+  const card = (root: string, state: "working" | "revisit" | "done" | "resting", minutesAgo: number): TaskCardScope => ({ root, state, group: state, members: [root], checkouts: [`${PLACE.project}:${PLACE.branch}`], recency: new Date(nowMs - minutesAgo * MIN_MS).toISOString() });
   return {
     cards: [
       card("lead", "working", 2), ...(model.restore ? [card(RESTORED_PANE, "resting", 0)] : []),

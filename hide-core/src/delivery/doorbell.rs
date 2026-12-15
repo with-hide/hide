@@ -115,8 +115,9 @@ pub(crate) enum Hold {
     /// read again when it can have changed (a key, a state change, a new
     /// size of the pane).
     ComposerUnreadable,
-    /// A `progress` letter, which no bell rings for (`Letter::rings`): it
-    /// rides the next handover of its recipient's letters.
+    /// A `progress` letter, which no bell rings for (`Ledger::rings`): its
+    /// recipient waits on no answer of its sender, and it rides the next
+    /// handover of its recipient's letters.
     Rides,
     /// The operator's own words wait in the pane's line: they go first, and
     /// the bell at the rest after the turn they start (PRD desk-queue D-13).
@@ -202,14 +203,22 @@ pub(crate) struct Patience {
     /// Sent with `--force` (PRD engine-bundle-1 D-14): the composer read
     /// right before the bell decides instead of the draft and quiet clocks.
     pub forced: bool,
+    /// Its recipient waits on its sender's answer (`Ledger::awaited`): a
+    /// question or plan approval of the agent's own does not hold it, since
+    /// it is the answer.
+    pub answers: bool,
 }
 
 impl Patience {
+    /// The patience of `letter` by its own fields; whether it answers what
+    /// its recipient waits on is the runtime's to read
+    /// (`Runtime::letter_patience`).
     pub(crate) fn of(letter: &Letter) -> Self {
         Self {
             arrived_at_unix_ms: letter.created_at_unix_ms,
             now: letter.immediate,
             forced: letter.forced,
+            answers: false,
         }
     }
 
@@ -303,10 +312,16 @@ fn verdict(observation: &Observation, letter: Option<Patience>, now: u64) -> Res
     if observation.actor.require_native_identity().is_err() {
         return Err(Hold::Session);
     }
-    let projected = unheld_turn(observation)?;
+    let (projected, phase) = match unheld_turn(observation) {
+        Ok(projected) => (projected, projected.phase),
+        Err(Hold::AwaitingOperator) if letter.is_some_and(|patience| patience.answers) => {
+            answered_turn(observation)?
+        }
+        Err(hold) => return Err(hold),
+    };
     // A turn that waits on work of its own (a background task, children,
     // subagents) leaves the agent's prompt free: it is not working.
-    match projected.phase {
+    match phase {
         TurnPhase::Resting | TurnPhase::Waiting => {}
         TurnPhase::Working
             if letter.is_some_and(|patience| {
@@ -356,6 +371,25 @@ pub(crate) fn unheld_turn(observation: &Observation) -> Result<&ProjectedTurn, H
         return Err(Hold::AwaitingOperator);
     }
     Ok(projected)
+}
+
+/// The turn of a pane whose agent waits on the answer a letter brings, and
+/// where it stands for that letter: the question or plan approval of its
+/// own the turn waits on is what the letter answers, so the turn works or
+/// rests as its activity says. What would take the typed keys still holds
+/// the bell: a prompt on the screen (`unheld_turn` reads it first), the
+/// engine's own blocked prompt (`takes_keys`), and a menu over the composer,
+/// which the composer read right before typing finds (`Hold::ComposerUnreadable`;
+/// docs/delivery/letters-while-working.md, A letter from the agent it waits
+/// on).
+fn answered_turn(observation: &Observation) -> Result<(&ProjectedTurn, TurnPhase), Hold> {
+    let projected = observation.projected_turn().ok_or(Hold::Unprojected)?;
+    let phase = match projected.turn.activity {
+        crate::agent_state::AgentActivity::Working => TurnPhase::Working,
+        crate::agent_state::AgentActivity::Stopped => TurnPhase::Resting,
+        crate::agent_state::AgentActivity::Unknown => TurnPhase::Unknown,
+    };
+    Ok((projected, phase))
 }
 
 /// Whether the engine lets keys into a pane whose turn allows typing: the second
@@ -478,9 +512,10 @@ struct Tried {
     delay: u64,
     /// The bell failed rather than was refused.
     failed: bool,
-    /// The try was a mission answer pressed with `지금 보내기`: the press is
-    /// never held back by an ordinary try's backoff, and once tried it, and the
-    /// answer it falls back to when the input holds text, wait like any other.
+    /// The try was a forced letter's, or a mission answer's pressed with
+    /// `지금 보내기`: forcing is never held back by an ordinary try's backoff,
+    /// and once tried it, and what it falls back to when the input holds
+    /// text, wait like any other.
     forced: bool,
     /// The pane's size when the try was held because its composer could not
     /// be read (`Hold::ComposerUnread`, `Hold::ComposerUnreadable`), and
@@ -870,19 +905,14 @@ impl Doorbell {
                 continue;
             }
             let pane = &letter.recipient.pane_id;
-            // Counted among the letters another bell names, never rung.
-            if !letter.rings() {
-                self.hold(&letter.id, pane, Hold::Rides);
-                continue;
-            }
+            // A letter that rings for none is counted among the letters
+            // another bell names, never rung (`Hold::Rides`).
             let verdict = owner
                 .lock()
-                .map(|guard| {
-                    guard.delivery_bell_verdict(&letter.recipient, Patience::of(letter), now)
-                })
+                .map(|guard| guard.delivery_letter_verdict(letter, now))
                 .unwrap_or(Err(Hold::Absent));
-            let observed = match verdict {
-                Ok(observed) => observed,
+            let (observed, answers) = match verdict {
+                Ok(judged) => judged,
                 Err(reason) => {
                     if reason == Hold::Absent {
                         self.link_lost(&letter.id);
@@ -964,8 +994,15 @@ impl Doorbell {
                 continue;
             }
             let delay = match self.tried.get(&letter.id) {
-                // Still held by its last reason, which stays logged.
-                Some(last) if last.stands(&episode, size) && now < last.retry_at => continue,
+                // Still held by its last reason, which stays logged. A letter
+                // forced since that try does not wait out its backoff.
+                Some(last)
+                    if last.stands(&episode, size)
+                        && now < last.retry_at
+                        && !(letter.forced && !last.forced) =>
+                {
+                    continue;
+                }
                 Some(last) if last.stands(&episode, size) => {
                     last.delay.saturating_mul(2).min(RETRY_LIMIT_MS)
                 }
@@ -985,6 +1022,7 @@ impl Doorbell {
                 from: crate::coordination::wire_name(&ledger, &letter.sender),
                 kind: letter.kind.clone(),
                 operator: letter.sender.operator_owned(),
+                answer: answers,
             };
             match deliver(
                 owner,
@@ -1024,7 +1062,7 @@ impl Doorbell {
                             retry_at: now.saturating_add(delay),
                             delay,
                             failed: false,
-                            forced: false,
+                            forced: letter.forced,
                             unread_at: unread_at(reason, size),
                         },
                     );
@@ -1069,7 +1107,7 @@ impl Doorbell {
                             retry_at,
                             delay,
                             failed: true,
-                            forced: false,
+                            forced: letter.forced,
                             unread_at: None,
                         },
                     );
@@ -1252,6 +1290,7 @@ impl Doorbell {
                 arrived_at_unix_ms: now,
                 now: ring.mid_turn,
                 forced: false,
+                answers: false,
             };
             if stop.load(Ordering::Acquire) || *count >= WORK_PER_PASS {
                 break;
@@ -2368,6 +2407,7 @@ fn ring_status(
                 from: STATUS_SENDER.to_owned(),
                 kind: "progress".to_owned(),
                 operator: false,
+                answer: false,
             },
         );
         guard.note_hide_typing(&observed.actor.pane_id);
@@ -2425,6 +2465,7 @@ mod tests {
         arrived_at_unix_ms: 0,
         now: false,
         forced: false,
+        answers: false,
     };
 
     /// A pane at rest: idle for a minute, last keys and submit a minute ago.
@@ -2667,6 +2708,50 @@ mod tests {
         assert_eq!(judge(&claude, WAITED, NOW), Ok(()));
     }
 
+    /// docs/delivery/letters-while-working.md, A letter from the agent it
+    /// waits on: a letter that answers what its recipient waits on is not
+    /// held by the agent's own question or plan approval, a plan approval
+    /// read with no native question being the wait a session read alone
+    /// gives, and waits as any letter while the agent works; a prompt on the
+    /// screen still holds it. A menu over the composer is the composer read's
+    /// to hold, right before typing
+    /// (`an_answer_over_a_menu_is_held_by_the_composer_read_and_typed_once_the_composer_shows`).
+    #[test]
+    fn an_answer_is_belled_over_the_agents_own_wait_but_never_into_a_prompt() {
+        let answer = Patience {
+            answers: true,
+            ..WAITED
+        };
+        for status in ["idle", "done"] {
+            for wait in [Waiting::Question, Waiting::PlanApproval] {
+                let mut pane = at_rest("codex");
+                pane.engine(status);
+                pane.reads(wait);
+                assert_eq!(
+                    judge(&pane, WAITED, NOW),
+                    Err(Hold::AwaitingOperator),
+                    "{status} {wait:?}"
+                );
+                assert_eq!(judge(&pane, answer, NOW), Ok(()), "{status} {wait:?}");
+            }
+            let mut pane = at_rest("codex");
+            pane.engine(status);
+            pane.reads(Waiting::Nothing);
+            assert_eq!(judge(&pane, answer, NOW), Ok(()), "{status}");
+        }
+        for wait in [Waiting::Question, Waiting::PlanApproval] {
+            let mut pane = at_rest("codex");
+            pane.engine("blocked");
+            pane.reads(wait);
+            assert_eq!(judge(&pane, answer, NOW), Err(Hold::Blocked), "{wait:?}");
+        }
+        let mut pane = at_rest("codex");
+        pane.engine("working");
+        pane.turn_started(NOW - 1_000);
+        pane.reads(Waiting::Question);
+        assert_eq!(judge(&pane, answer, NOW), Err(Hold::Working), "mid-turn");
+    }
+
     #[test]
     fn a_key_before_the_pane_started_working_was_consumed_but_one_after_is_a_draft() {
         // A menu answer at NOW-90s, then the agent worked from NOW-80s.
@@ -2696,11 +2781,13 @@ mod tests {
             arrived_at_unix_ms: at,
             now: false,
             forced: false,
+            answers: false,
         };
         let urgent = Patience {
             arrived_at_unix_ms: NOW - 1_000,
             now: true,
             forced: false,
+            answers: false,
         };
         let mut pane = at_rest("claude");
         pane.turn_started(NOW - MID_TURN_WAIT_MS);
@@ -3804,6 +3891,266 @@ mod tests {
             drop(guard);
             assert!(bell.typed().is_empty(), "{code}");
         }
+    }
+
+    /// `hide letter send` of the fixture's pending letter again, through the
+    /// core as its sender's pane asks it.
+    fn send_again(bell: &Bell, force: bool) -> Result<Value, String> {
+        send_through_core(bell, "recipient", "report", force)
+    }
+
+    /// `hide letter send <target> --intent <intent>` of the fixture's words,
+    /// through the core.
+    fn send_through_core(
+        bell: &Bell,
+        target: &str,
+        intent: &str,
+        force: bool,
+    ) -> Result<Value, String> {
+        prepare_through_core(bell, target, intent, force)?.run(Duration::from_secs(5))
+    }
+
+    /// The same send as the core prepared it, not run yet.
+    fn prepare_through_core(
+        bell: &Bell,
+        target: &str,
+        intent: &str,
+        force: bool,
+    ) -> Result<crate::delivery::worker::Prepared, String> {
+        use crate::delivery::Command;
+        use crate::runtime::delivery::tests::{authority, observed};
+        let sender = observed(&bell.runtime.lock().unwrap(), "sender").actor;
+        let authority = authority(&sender);
+        bell.runtime
+            .lock()
+            .unwrap()
+            .install_delivery_client(bell.client.clone());
+        bell.runtime.lock().unwrap().prepare_delivery(
+            &sender.device_id,
+            &authority.caller,
+            &authority.context,
+            None,
+            Command::Send {
+                target: target.into(),
+                intent: intent.into(),
+                body: "private".into(),
+                kind: "report".into(),
+                now: false,
+                force,
+            },
+        )
+    }
+
+    fn letters(bell: &Bell) -> usize {
+        let guard = bell.runtime.lock().unwrap();
+        guard.delivery_state().unwrap().letters.len()
+    }
+
+    /// with-hide/hide#3760: `--force` on the retry of a waiting letter reads
+    /// the composer as a new forced send does and forces that letter, which
+    /// the doorbell then types into a working agent; no second letter is made.
+    #[test]
+    fn a_forced_retry_of_a_waiting_letter_forces_that_letter_over_an_empty_composer() {
+        let bell = Bell::start(json!({}));
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.working_since(start - 1_000);
+        bell.pass(&mut doorbell, start);
+        assert!(bell.typed().is_empty(), "the ordinary letter waits");
+        let before = letters(&bell);
+
+        let plain = send_again(&bell, false).unwrap();
+        assert_eq!(plain["forced"], false, "a retry without --force");
+        assert_eq!(bell.reads(), 0);
+
+        let answer = send_again(&bell, true).unwrap();
+        assert_eq!(answer["id"], bell.letter.as_str());
+        assert_eq!(answer["forced"], true);
+        assert_eq!(bell.reads(), 1, "its composer is read first");
+        assert_eq!(letters(&bell), before);
+
+        assert_eq!(send_again(&bell, true).unwrap()["forced"], true);
+        assert_eq!(bell.reads(), 2, "every forced retry reads the composer");
+        assert_eq!(letters(&bell), before);
+
+        bell.pass(&mut doorbell, start + 250);
+        assert_eq!(bell.typed().len(), 1, "it is typed at the next pass");
+    }
+
+    /// with-hide/hide#3760: the same retry over text in the composer, or a
+    /// screen not read empty, is refused with the check's code, and the
+    /// letter keeps waiting as it was.
+    #[test]
+    fn a_forced_retry_is_refused_over_a_composer_not_read_empty() {
+        for (screen, code) in [
+            (CODEX_DRAFT, "composer_not_empty"),
+            ("$ ls\r\nREADME.md\r\n", "composer_unconfirmed"),
+        ] {
+            let bell = Bell::start(json!({}));
+            *bell.screen.lock().unwrap() = screen.into();
+            let before = letters(&bell);
+            assert_eq!(send_again(&bell, true), Err(code.to_owned()));
+            assert!(!bell.letter_forced(&bell.letter), "{code}");
+            assert_eq!(letters(&bell), before, "{code}");
+            assert!(bell.typed().is_empty(), "{code}");
+        }
+    }
+
+    /// A letter under `intent` whose recipient the store registers with it.
+    fn send_to_registered_recipient(bell: &Bell, intent: &str) -> Value {
+        use crate::delivery::Command;
+        use crate::runtime::delivery::tests::{authority, observed};
+        let (sender, recipient) = {
+            let guard = bell.runtime.lock().unwrap();
+            (
+                observed(&guard, "sender").actor,
+                observed(&guard, "recipient"),
+            )
+        };
+        let actor = recipient.actor.clone();
+        let mut authority = authority(&sender);
+        authority.registers = vec![crate::coordination::AgentRecord {
+            id: String::new(),
+            name: Some("registered".into()),
+            machine: actor.device_id.clone(),
+            host_scope: "scope".into(),
+            native_machine: "fixture-machine".into(),
+            session: "recipient-native".into(),
+            instance: actor.pane_id.clone(),
+            pane: actor.pane_id.clone(),
+            parent: None,
+            origin: None,
+            project: None,
+            actor,
+            ended: false,
+            terminal_id: None,
+            forked: false,
+            successor: None,
+            end: None,
+            said_at: None,
+            child_turn: None,
+        }];
+        bell.client
+            .submit(
+                Effect::Command {
+                    authority,
+                    actor: sender,
+                    target: Some(Box::new(recipient)),
+                    command: Box::new(Command::Send {
+                        target: "recipient".into(),
+                        intent: intent.into(),
+                        body: "private".into(),
+                        kind: "report".into(),
+                        now: false,
+                        force: false,
+                    }),
+                    language: crate::model::InterfaceLanguage::English,
+                },
+                Duration::from_secs(5),
+            )
+            .unwrap()
+    }
+
+    /// The doorbell defers a forced letter between the core's preparing a
+    /// forced retry of it and the store's applying it: the retry still reads
+    /// the composer, and is refused over the text that deferred the letter.
+    #[test]
+    fn a_forced_retry_of_a_letter_deferred_before_it_runs_does_not_force_it_unread() {
+        let bell = Bell::start(json!({}));
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.working_since(start - 1_000);
+        assert_eq!(send_again(&bell, true).unwrap()["forced"], true);
+        let retry = prepare_through_core(&bell, "recipient", "report", true).unwrap();
+        *bell.screen.lock().unwrap() = CODEX_DRAFT.into();
+        bell.pass(&mut doorbell, start);
+        assert!(
+            !bell.letter_forced(&bell.letter),
+            "the doorbell deferred it"
+        );
+        assert_eq!(
+            retry.run(Duration::from_secs(5)),
+            Err("composer_not_empty".to_owned())
+        );
+        assert!(!bell.letter_forced(&bell.letter));
+        assert!(bell.typed().is_empty());
+    }
+
+    /// A forced letter whose three bells are spent is read for again by the
+    /// same forced retry and gets no more bells from it.
+    #[test]
+    fn a_forced_retry_of_a_forced_letter_adds_no_bell() {
+        let bell = Bell::start(json!({}));
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        assert_eq!(send_again(&bell, true).unwrap()["forced"], true);
+        for round in 0..u64::from(BELLS) {
+            bell.pass(&mut doorbell, start + round * BELL_ROUND_MS);
+        }
+        assert_eq!(bell.attempts(), BELLS);
+        let typed = bell.typed().len();
+        let answer = send_again(&bell, true).unwrap();
+        assert_eq!(answer["forced"], true);
+        assert_eq!(answer["bell_attempts"], BELLS);
+        // On the real clock no next round is due yet.
+        bell.pass(&mut doorbell, now());
+        assert_eq!(bell.attempts(), BELLS);
+        assert_eq!(bell.typed().len(), typed);
+    }
+
+    /// A recipient with no running pane has no composer to read, so the
+    /// forced retry is refused as a new forced send is and the letter waits.
+    #[test]
+    fn a_forced_retry_to_a_recipient_with_no_running_pane_is_refused() {
+        let bell = Bell::start(json!({}));
+        // A letter to a registered recipient, whose registration still names
+        // it once its pane is gone.
+        let sent = send_to_registered_recipient(&bell, "asleep");
+        let recipient = sent["to"].as_str().unwrap().to_owned();
+        crate::runtime::delivery::tests::forget_pane(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+        );
+        assert_eq!(
+            send_through_core(&bell, &recipient, "asleep", true),
+            Err("force_target_asleep".to_owned())
+        );
+        assert!(!bell.letter_forced(sent["id"].as_str().unwrap()));
+        assert_eq!(bell.reads(), 0);
+    }
+
+    /// A retry of a letter its recipient already took answers it as it
+    /// stands, `--force` or not, with nothing read or typed.
+    #[test]
+    fn a_forced_retry_of_a_taken_letter_answers_it_as_it_stands() {
+        let bell = Bell::start(json!({}));
+        *bell.screen.lock().unwrap() = CODEX_DRAFT.into();
+        bell.ack(&bell.letter);
+        let answer = send_again(&bell, true).unwrap();
+        assert_eq!(answer["id"], bell.letter.as_str());
+        assert_eq!(answer["forced"], false);
+        assert_eq!(bell.reads(), 0);
+        assert!(bell.typed().is_empty());
+    }
+
+    /// A letter whose ordinary bell was just held, here over a screen with no
+    /// composer, and then forced by a retry is tried at the next pass rather
+    /// than after the ordinary try's backoff.
+    #[test]
+    fn a_forced_retry_does_not_wait_out_an_ordinary_bells_backoff() {
+        let bell = Bell::start(json!({}));
+        *bell.screen.lock().unwrap() = "$ ls\r\nREADME.md\r\n".into();
+        let mut doorbell = Doorbell::default();
+        let start = now();
+        bell.pass(&mut doorbell, start);
+        assert!(bell.typed().is_empty());
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        assert_eq!(send_again(&bell, true).unwrap()["forced"], true);
+        bell.pass(&mut doorbell, start + 250);
+        assert_eq!(bell.typed().len(), 1);
     }
 
     /// A ring whose engine call failed as the device's link went away is
@@ -5935,6 +6282,67 @@ mod tests {
         bell.pass(&mut doorbell, start + 500 + RETRY_FIRST_MS);
         assert_eq!(bell.typed().len(), 1);
     }
+
+    /// A letter that answers its recipient's wait is let past the plan
+    /// approval its recipient waits at, and yet the menu that covers the
+    /// composer is never typed into: the composer read right before the bell
+    /// finds no composer and holds it, and the bell goes once the composer
+    /// shows again (docs/delivery/letters-while-working.md, A letter from the
+    /// agent it waits on).
+    #[test]
+    fn an_answer_over_a_menu_is_held_by_the_composer_read_and_typed_once_the_composer_shows() {
+        use crate::delivery::Command;
+        use crate::runtime::delivery::tests::{authority, observed, recipient_reads};
+        let bell = Bell::start(json!({}));
+        bell.ack(&bell.letter);
+        // The recipient asks the sender, so the sender's next letter is the
+        // answer it waits on.
+        let (sender, recipient) = {
+            let guard = bell.runtime.lock().unwrap();
+            (
+                observed(&guard, "sender"),
+                observed(&guard, "recipient").actor,
+            )
+        };
+        bell.client
+            .submit(
+                Effect::Command {
+                    authority: authority(&recipient),
+                    actor: recipient,
+                    target: Some(Box::new(sender)),
+                    command: Box::new(Command::Send {
+                        target: "sender".into(),
+                        intent: "ask".into(),
+                        body: "which file?".into(),
+                        kind: "request".into(),
+                        now: false,
+                        force: false,
+                    }),
+                    language: crate::model::InterfaceLanguage::English,
+                },
+                Duration::from_secs(5),
+            )
+            .unwrap();
+        let answer = bell.send_kind("answer", "progress", false, false);
+        recipient_reads(
+            &mut bell.runtime.lock().unwrap(),
+            Some(Waiting::PlanApproval),
+        );
+        *bell.screen.lock().unwrap() = PLAN_MENU.into();
+        let start = now();
+        let mut doorbell = Doorbell::default();
+        bell.pass(&mut doorbell, start);
+        assert!(bell.typed().is_empty(), "nothing is typed into the menu");
+        assert_eq!(doorbell.held.get(&answer), Some(&Hold::ComposerUnreadable));
+        *bell.screen.lock().unwrap() = CODEX_EMPTY.into();
+        bell.pass(&mut doorbell, start + RETRY_FIRST_MS);
+        let typed = bell.typed();
+        assert_eq!(typed.len(), 1);
+        assert_eq!(typed[0]["text"], "🦉 Codex progress: private · hide inbox");
+    }
+
+    /// A plan approval's menu as it covers the composer.
+    const PLAN_MENU: &str = "  Implement this plan?\r\n\r\n  1. Yes, implement this plan\r\n  2. No, stay in Plan mode\r\n";
 
     /// One bell names every letter waiting at its recipient, so letters
     /// behind the one the bell was tried for are held for the screen that

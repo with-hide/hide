@@ -161,6 +161,21 @@ class Splitting(unittest.TestCase):
         _, smaller = shard.split(sorted(table), table, count - 1)
         self.assertGreater(finish(max(smaller)), self.WINDOWS_LANE_TARGET_SECONDS)
 
+    def test_the_nightly_deals_the_windows_lane_as_the_pull_request_does(self):
+        # The nightly's own Windows call runs the same tests on the same runner,
+        # so the count and table sized above are its own: on one shard the whole
+        # suite met one step's 20-minute cap and timed out at 119 of 121 tests
+        # (run 47996345840, 2026-12-08).
+        def inputs(workflow, job):
+            text = (ROOT / ".github/workflows" / workflow).read_text()
+            block = re.split(r"\n(?=  [a-z0-9-]+:\n)", text.split(f"\n  {job}:\n", 1)[1], maxsplit=1)[0]
+            return dict(re.findall(r"\n      ([a-z-]+): (.+)", block))
+
+        keys = ("runner", "shards", "grep", "table")
+        lane = inputs("pr.yml", "windows-e2e")
+        nightly = inputs("nightly.yml", "web-e2e-windows")
+        self.assertEqual({key: nightly.get(key) for key in keys}, {key: lane.get(key) for key in keys})
+
     def test_the_committed_tables_name_only_whole_tests_of_existing_specs(self):
         for suite, name in (("web/e2e", "shard-durations.json"),
                             ("web/e2e", "shard-durations-windows.json"),

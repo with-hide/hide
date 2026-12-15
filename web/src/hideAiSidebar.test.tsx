@@ -169,7 +169,9 @@ it("draws the Hide owl alone, with no provider logo, on a Hide AI row where it s
     expect(owl).not.toBeNull();
     expect(container.querySelector("[data-agent-mark]")).toBeNull();
     expect(status!.compareDocumentPosition(owl!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(container.querySelector("[data-agent-place]")?.textContent).toBe("herdr-ide › Promote Memory · m72");
+    // Line three names the project where a session's project stands; the whole place, the task included, is the row's hover and name.
+    expect(container.querySelector("[data-agent-place]")?.textContent).toBe("herdr-ide");
+    expect(container.querySelector("[data-agent-place]")?.getAttribute("data-agent-place")).toBe("herdr-ide › Promote Memory · m72");
     expect(container.querySelector("[data-agent-open]")?.getAttribute("aria-label")).toContain("Hide AI · Promote Memory · m72");
     expect(container.querySelector("[data-agent-open]")?.getAttribute("aria-label")).toContain("Claude Code");
     await act(async () => root.render(<Row row={operators} place="herdr-ide › main" />));
@@ -201,7 +203,9 @@ it("draws what the home waits for on a Needs You row after the agent's own ask, 
     await act(async () => root.render(rowOf(waiting({ kind: "pr_review", pr_number: 924 }))));
     expect(container.querySelector("[data-agent-home-turn]")?.textContent).toBe(`PR ${"#"}924 review`);
     expect(container.querySelector("[data-hide-mark]")).not.toBeNull();
-    expect(container.querySelector("[data-agent-place]")?.textContent).toBe("herdr-ide › Promote Memory · m72");
+    // Line three names the project where a session's project stands; the whole place, the task included, is the row's hover and name.
+    expect(container.querySelector("[data-agent-place]")?.textContent).toBe("herdr-ide");
+    expect(container.querySelector("[data-agent-place]")?.getAttribute("data-agent-place")).toBe("herdr-ide › Promote Memory · m72");
     expect(container.querySelector("[data-agent-open]")?.getAttribute("aria-label")).toContain(`Hide AI · Promote Memory · m72 · PR ${"#"}924 review`);
     await act(async () => root.render(rowOf(waiting({ kind: "ci_failed", pr_number: 924 }))));
     expect(container.querySelector("[data-agent-home-turn]")?.textContent).toBe("CI failed");

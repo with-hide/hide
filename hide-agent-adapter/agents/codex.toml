@@ -4,7 +4,7 @@
 # Version 2.0; see NOTICE at the repository root.
 # Changed by Hide: the manifest's id and aliases became this file's identity
 # and its version, engine and rules moved under [screen], unchanged but for
-# the rules marked as added by Hide.
+# the rules marked as added or changed by Hide.
 # Added by Hide: `asks = "folder_trust"` on the rule of its question whether
 # to trust a folder, and `asks = "sign_in"` on the rule of its sign-in screen,
 # which no evaluator reads (docs/agent-hooks.md, Folder trust for the folders
@@ -50,9 +50,9 @@ mcp_format = "codex"
 [account.forbid]
 vars = ["CODEX_SQLITE_HOME"]
 [screen]
-version = "2026.11.30.1"
+version = "2026.12.09.1"
 min_engine_version = 3
-updated_at = "2026-11-30T00:00:00Z"
+updated_at = "2026-12-09T00:00:00Z"
 
 [[screen.rules]]
 id = "osc_title_blocked"
@@ -62,10 +62,16 @@ region = "osc_title"
 visible_blocker = true
 contains = ["Action Required"]
 
+# Changed by Hide: below every dialog the screen draws, from 1050. Codex also
+# turns its title's spinner while it asks its model for the thread's title
+# after the first turn (0.163.0, a few seconds with a real model), when it
+# may have opened a menu of its own, such as the offer of a cheaper model
+# near the usage limit; the dialog, not the title, is what takes the keys
+# (with-hide/hide#3771).
 [[screen.rules]]
 id = "osc_title_working"
 state = "working"
-priority = 1050
+priority = 850
 region = "osc_title"
 visible_working = true
 regex = ['(?:^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏](?: |$)']
@@ -182,6 +188,25 @@ priority = 900
 region = "whole_recent"
 visible_blocker = true
 regex = ['(?m)^› [0-9]+\. [^\n]*(?:\n[^›\n][^\n]*|\n)*\z']
+
+# Added by Hide: the notice Codex prints in place of a turn when the
+# account has used up its limit (`■ You’ve hit your usage limit. ... try
+# again at <time>`, seen 2026-11-13 and 2026-11-25 in the operator's panes),
+# which stops the session until the limit resets or a person changes the
+# account; the operator chose to see it as waiting on them (2026-12-09,
+# with-hide/hide#3841). It is read as the last block above the composer, a
+# line Codex starts at column zero with its own mark, so an answer that
+# quotes it, or a turn after it, does not match. It shares no screen with
+# `numbered_choice`: the offer of a cheaper model near the limit is a menu
+# in place of the composer, and this notice sits above the composer.
+[[screen.rules]]
+id = "usage_limit_reached"
+state = "blocked"
+asks = "usage_limit"
+priority = 900
+region = "current_prompt_block_marker"
+visible_blocker = true
+regex = ['^■\s+You[’\x{27}]ve\s+hit\s+your\s+usage\s+limit\.']
 
 [[screen.rules]]
 id = "live_strong_blocker"

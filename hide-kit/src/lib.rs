@@ -524,12 +524,27 @@ pub(crate) enum Observed {
     /// Reinstall, read as out of date with the reason saying so.
     Edited(Reason),
     Missing,
+    /// Missing while another Hide installation on the account writes the
+    /// same file (`hide_agent_hooks::install::others_hold`): that Hide may
+    /// have taken it out, which [`kept`] weighs against the record.
+    Taken,
     /// Neither installed nor installable as things stand.
     Blocked(Reason),
     /// Nothing on the machine for the part to attach to.
     Absent(Reason),
     /// A hook that cannot be written on this system or for this version.
     Unsupported(Reason),
+}
+
+/// Whether a piece the record says this installation put down still counts
+/// as put down when `observed` finds it missing, which reads as the
+/// operator's removal (D-26). An entry missing beside another Hide's in the
+/// same file does not count when the record was last written by a build that
+/// did not tell an installation of a takeover (`Record::takeovers_told`):
+/// such a build took entries without a word, so it reads as taken and a pass
+/// puts it back (with-hide/hide#2741).
+pub(crate) fn kept(recorded: bool, observed: &Observed, takeovers_told: bool) -> bool {
+    recorded && (takeovers_told || !matches!(observed, Observed::Taken))
 }
 
 fn observe(id: ComponentId, target: &KitTarget) -> Observed {
@@ -644,11 +659,11 @@ fn report(
         }
         // Gone after Hide applied it: the operator turned it off or undid it
         // by hand, and either way it is theirs now (B36).
-        (None, Observed::Missing) if switched_off => (ComponentState::Off, None),
-        (None, Observed::Missing) if recorded => {
+        (None, Observed::Missing | Observed::Taken) if switched_off => (ComponentState::Off, None),
+        (None, Observed::Missing | Observed::Taken) if recorded => {
             (ComponentState::Removed, Some(Reason::taken_out()))
         }
-        (None, Observed::Missing) => (ComponentState::NotInstalled, None),
+        (None, Observed::Missing | Observed::Taken) => (ComponentState::NotInstalled, None),
         (None, Observed::Blocked(reason)) => (ComponentState::Failed, Some(reason)),
         (None, Observed::Absent(reason) | Observed::Unsupported(reason)) => {
             (ComponentState::Absent, Some(reason))
@@ -745,7 +760,8 @@ pub fn status(target: &KitTarget) -> KitReport {
     // operator chooses; nothing is written for that.
     agent_kit::hold_for_onboarding(&mut record);
     let held = record.awaiting_choice();
-    let recorded = |id| record.contains(id);
+    let recorded =
+        |id, observed: &Observed| kept(record.contains(id), observed, record.takeovers_told());
     let switched_off = |id| agent_kit::part_is_off(&record, id);
     let components: Vec<ComponentReport> = ComponentId::ALL
         .into_iter()
@@ -759,7 +775,8 @@ pub fn status(target: &KitTarget) -> KitReport {
                 && !switched_off(id))
             .then(|| codex_trust::remembered(target))
             .flatten();
-            let mut part = report(id, target, observed, recorded(id), switched_off(id), None);
+            let recorded = recorded(id, &observed);
+            let mut part = report(id, target, observed, recorded, switched_off(id), None);
             if let Some(reason) = untrusted {
                 mark_untrusted(&mut part, reason);
             }
@@ -1005,6 +1022,10 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
     let mut legacy_retirement = Retirement::default();
     let mut changed = agent_kit::hold_for_onboarding(&mut record);
     changed |= record.remember_state_route(layout::state_dir_from_process(&target.home));
+    // A record an earlier build wrote is written once by this one, which
+    // tells every takeover, so a removal by hand after this pass is the
+    // operator's again (`kept`).
+    changed |= !record.takeovers_told();
     let mut components = Vec::with_capacity(ComponentId::ALL.len());
     let mut trust_codex = false;
     for id in ComponentId::ALL {
@@ -1029,7 +1050,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
             ));
             continue;
         }
-        let recorded = record.contains(id);
+        let recorded = kept(record.contains(id), &observed, record.takeovers_told());
         // An agent's switch governs the hook part that is its hook: off, the
         // part is never installed or replaced; switched off now, it comes
         // out; switched on now, it is Reinstall's (issue #517).
@@ -1042,7 +1063,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
             && match &observed {
                 Observed::Stale(_) => true,
                 Observed::Edited(_) => restoring,
-                Observed::Missing => restoring || !recorded,
+                Observed::Missing | Observed::Taken => restoring || !recorded,
                 Observed::Current
                 | Observed::Blocked(_)
                 | Observed::Absent(_)
@@ -1083,7 +1104,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
         // A part the operator turned off is recorded too, so the next pass
         // reads it as theirs rather than as never installed.
         let applied = matches!(after, Observed::Current)
-            || (turning_off && matches!(after, Observed::Missing));
+            || (turning_off && matches!(after, Observed::Missing | Observed::Taken));
         if applied && !record.contains(id) {
             record.insert(id);
             changed = true;
@@ -1091,7 +1112,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
         if matches!(after, Observed::Current) && id == ComponentId::Cli {
             changed |= record.remember_cli(cli::wanted(target));
         }
-        let recorded_now = record.contains(id);
+        let recorded_now = kept(record.contains(id), &after, record.takeovers_told());
         let off = agent_off || agent_kit::part_is_off(&record, id);
         components.push(report(id, target, after, recorded_now, off, failure));
     }

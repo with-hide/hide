@@ -357,11 +357,13 @@ pub struct WorkspaceViewSnapshot {
     pub open: bool,
     /// The tool column's tool, or null while there is none.
     pub tool: Option<crate::workspace_views::Tool>,
+    /// Whether the viewing column's list column shows the checkout's file
+    /// tree (mission-152), at the list column's width; closed, the lane keeps
+    /// it for the next open, as `tool`.
+    pub explorer: bool,
     /// The tray's width, in CSS pixels, or null for the shell's default
     /// until it is resized (D-09).
     pub document_width: Option<u32>,
-    /// The tool column's width with the Explorer, the same way.
-    pub explorer_width: Option<u32>,
     /// The tool column's width with the Project or Changes, the same way.
     pub panel_width: Option<u32>,
     /// The last width request the core accepted for this Workspace. Runtime
@@ -411,6 +413,22 @@ pub struct WorkspaceViewSnapshot {
     /// session-files D-14); absent while there are none.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub session_drafts: Vec<SessionDraftsSnapshot>,
+}
+
+impl WorkspaceViewSnapshot {
+    /// Whether the file tree is on screen: in the open lane's viewing
+    /// column, or in the desk focus mode stands beside its pane. The one
+    /// rule the readers that gate on the tree read (the device Explorer
+    /// watch, the Explorer's Git marks), whatever the tool column shows.
+    pub fn shows_explorer(&self) -> bool {
+        // In focus mode the lane is the desk beside the pane, whatever the
+        // lane's own `open`; a pane drawn alone draws no tree.
+        self.explorer
+            && match &self.tray.pair {
+                Some(pair) => !pair.alone,
+                None => self.open,
+            }
+    }
 }
 
 /// One Agent tab's tray as the screen draws it (PRD lane-desk-pair-view
@@ -535,6 +553,25 @@ pub struct AgentGroupSnapshot {
     /// surface's own mark; absent on the operator's own groups.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<crate::agent_groups::GroupRole>,
+    /// The bot a `desk` group is kept for, by id; the screens draw the bot's
+    /// face and read its name from Desk's bot list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// A bot group's thread tabs, each drawn with its thread's number and
+    /// title; absent while it has none.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<AgentGroupThreadSnapshot>,
+}
+
+/// One thread's tab in its bot's group.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AgentGroupThreadSnapshot {
+    pub thread: u64,
+    pub tab_id: String,
+    /// The thread's title, which names the tab wherever it is drawn; none
+    /// while Hide Bot's threads are unread, or for a thread it no longer has.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -1048,6 +1085,10 @@ pub enum PaneFindRoute {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NavigatorSnapshot {
     pub agent_scope: crate::agent_state::Scope,
+    /// The one notice list every screen draws and what each device's tile
+    /// counts (`agent_state::notices`, mission-135), built from the scopes
+    /// and the sections above at every publish.
+    pub notices: crate::agent_state::Notices,
     /// How many siblings a tree draws under one parent before its "N more"
     /// (PRD agent-hierarchy-screens B12). The core holds the number once; the
     /// sidebar, its popover and the phone's list all apply it.
@@ -1066,6 +1107,11 @@ pub struct NavigatorSnapshot {
     /// machine runs its own core.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub peers: Vec<crate::peer_machines::PeerMachine>,
+    /// How this machine's own Hide takes an update and whether it keeps
+    /// itself matched, as hided last told the core (with-hide/hide#3786);
+    /// none before it told.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own_updates: Option<crate::peer_machines::OwnUpdates>,
     /// The panes other machines' work runs in on this machine, by guest, as
     /// hided last told the core (PRD device-connect-iroh D-77 (5), B10).
     /// They are not this core's panes: its engine runs none of them.
@@ -1095,11 +1141,6 @@ pub struct NavigatorSnapshot {
     /// D-09); a row whose root is live again only feeds that root's record.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub archived_sessions: Vec<crate::session_archive::ArchivedSessionSnapshot>,
-    /// One cell per external tool connected at Act, beside the devices
-    /// (PRD hide-external-control D-45, D-47): the work it keeps, which the
-    /// operator's own scopes leave out.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub tools: Vec<crate::agent_state::ToolCell>,
 }
 
 /// Hide AI started this agent, read from the coordination ledger's record of
@@ -1133,22 +1174,59 @@ pub struct HideAiSnapshot {
     pub once: bool,
 }
 
-/// An external tool's work on a row (PRD hide-external-control D-09, D-15).
+/// The outside connection that started a row's root or a mission, which
+/// names it and keeps none of it: every connection's work is the operator's
+/// (PRD external-connections D-12).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct ToolWorkSnapshot {
-    /// The tool's connection, by id (`AccessConnectionSnapshot::id`): a new
-    /// connection of the same name is another id, and takes none of this
-    /// work (D-40).
+pub struct ConnectionStarter {
+    /// The connection, by id (`AccessConnectionSnapshot::id`): a new
+    /// connection of the same name is another id (D-40).
     pub connection: String,
-    /// The name the tool connected with, which the pane head writes.
+    /// The name the connection had, which the rows write.
     pub name: String,
-    /// The bot keeps the work now: its connection stands in own mode. A bot
-    /// of the whole Hide works as the operator, so its work is the
-    /// operator's and this names it as the starter only. Read from the
-    /// connection list on every projection, never stored, so all mode, a
-    /// disconnect or a leave hands the work to the operator at once and own
-    /// mode takes it back (D-14, D-40, mission-87).
-    pub owns: bool,
+}
+
+/// A Hide Bot thread a press opens: its number and its bot, whose face and
+/// name the thing pressed wears, such as a mission's thread Conductor
+/// (`ConductorView::thread`, PRD bot-thread-conductor D-15).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotThreadRef {
+    /// The thread's bot (`ThreadLine::bot`); absent for the default bot's,
+    /// as a thread row leaves it out (`DeskThreadRow::bot`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+    /// The thread's number.
+    pub thread: u64,
+}
+
+/// The Hide Bot thread that owns a row (mission-150): the one relation every
+/// rule about a thread's sessions reads, laid by `Runtime::lay_bot_work`
+/// from the ledger's parent chain while Hide Bot is
+/// on, never from a name. Its methods are the decisions; no reader compares
+/// its parts on its own.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotOwner {
+    /// The thread's number.
+    pub thread: u64,
+    /// The thread's bot; absent for the default bot's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bot: Option<String>,
+}
+
+impl BotOwner {
+    /// Thread `thread` keeps the row: the one rule that lets that thread's
+    /// agent type into the row's prompt (D-34).
+    pub fn kept_by(&self, thread: u64) -> bool {
+        self.thread == thread
+    }
+}
+
+#[cfg(test)]
+impl BotOwner {
+    /// Work thread `thread` of the default bot keeps.
+    pub(crate) fn kept(thread: u64) -> Self {
+        Self { thread, bot: None }
+    }
 }
 
 /// The home's turn: the operator is to act on the work the agent did
@@ -1168,8 +1246,8 @@ pub enum HomeTurn {
     BranchReady,
 }
 
-/// A checkout Hide made for an agent Hide AI started, or for one an external
-/// tool started while the tool keeps its work.
+/// A checkout Hide made for an agent Hide AI started, or for one a full
+/// connection started.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct HideAiCheckoutSnapshot {
     pub device_id: String,
@@ -1481,6 +1559,12 @@ pub struct ProfileSnapshot {
     /// (`ListedProfile::account_variables`); the shell does not see them.
     #[serde(skip)]
     pub account_variables: Vec<(String, String)>,
+    /// Its program starts with words before the agent's arguments on its
+    /// machine (`ListedProfile::program_words`): a bot's agent that takes
+    /// its program as one file cannot run it (mission-132). The shell reads
+    /// the judgment, not this.
+    #[serde(skip)]
+    pub program_words: bool,
 }
 
 /// Where a profile's pieces are (`contracts/snapshot-wire-enums.json`:
@@ -1549,6 +1633,7 @@ impl ProfilesSnapshot {
                     startable: !profile.removing,
                     account_key: profile.account_key.clone(),
                     account_variables: profile.account_variables.clone(),
+                    program_words: profile.program_words,
                 })
                 .collect(),
             defaults: list
@@ -2214,6 +2299,33 @@ pub enum AskSubject {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         quote: Option<String>,
     },
+    /// The agent rests without answering the question a child it delegated
+    /// waits on, the child's title (`escalation::lay_unanswered`): who did
+    /// not do what. With its own question leading, the operator opens the
+    /// agent to have it answer; `answer_here` says the ask is the child's
+    /// raised question, which opens the child, where the operator answers.
+    ChildUnanswered {
+        child: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        answer_here: bool,
+    },
+    /// The agent stopped on a screen only a person ends, which the rule
+    /// its screen matched names (`hide_screen_rules::Asks`): another
+    /// account's session, a send it refused, a usage limit, a sign-in or the
+    /// question whether to trust its folder. It stands while that screen
+    /// holds the row, ahead of the label's sentence about the turn before.
+    Screen {
+        asks: hide_agent_adapter::definition::Asks,
+    },
+}
+
+impl AskSubject {
+    /// Whether the core laid this as a question of its own on the row. Only
+    /// `ChildUnanswered` is not: it words the agent's own question, which
+    /// stays the row's demand wherever a surface reads the demand itself.
+    pub fn is_laid(&self) -> bool {
+        !matches!(self, Self::ChildUnanswered { .. })
+    }
 }
 
 /// The questions a row's session put to the operator that still wait, as
@@ -2815,6 +2927,12 @@ pub struct SidebarAgentSnapshot {
     /// alone, and a record that cannot be compared leaves it false.
     #[serde(skip_serializing)]
     pub own_unread: bool,
+    /// Whether that unread turn answers a request the operator made after
+    /// the row was last read, not one a child's letter woke it for
+    /// (`PaneReadRecord::operator_asked`): only such a turn, finished,
+    /// stands over the work still moving under the row (`axes.rs::settle_wait`).
+    #[serde(skip_serializing)]
+    pub answer_unread: bool,
     /// The demands and completions of this row's live descendants, keyed by
     /// the descendant pane. It is what the read record compares against, so
     /// a descendant asking or finishing turns this row unread the same way
@@ -2880,21 +2998,16 @@ pub struct SidebarAgentSnapshot {
     /// for every other agent (`botStarter` in
     /// `contracts/hided-ws.schema.json`).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool: Option<ToolWorkSnapshot>,
-    /// The Hide Bot thread whose work this row is (PRD Hide Bot 2 D-26,
-    /// D-33): a session the thread started under itself, or one delegated
-    /// below it, unless it or a session above it conducts a mission (D-39).
-    /// The thread answers what the row asks first, so nothing on the row
-    /// calls the operator; the thread's own Needs You line does when it
-    /// must (`DeskThreadAskKind::Session`). Set by the runtime from the
-    /// coordination ledger, so a session read never makes it; absent for
-    /// every other row.
+    pub tool: Option<ConnectionStarter>,
+    /// The Hide Bot thread that owns this row and how (`BotOwner`); absent
+    /// for every other row, and for every row while Hide Bot is off or once
+    /// the thread left, when they are the operator's own again.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub bot_thread: Option<u64>,
+    pub bot_owner: Option<BotOwner>,
     /// The operator's own lists leave this row out
-    /// (`agent_state::listed_for_operator`): work Hide AI's home or an
-    /// external tool keeps, while it asks nothing of the operator. Written
-    /// with the group, so a wire reader (the phone) follows the core's one
+    /// (`agent_state::listed_for_operator`): work Hide AI's home, an
+    /// external tool or a Hide Bot thread keeps, while it asks nothing of
+    /// the operator. Written with the group, so a wire reader (the phone) follows the core's one
     /// decision instead of making its own; absent while the row is listed.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unlisted: bool,
@@ -3058,10 +3171,9 @@ pub struct WorkspaceSnapshot {
     /// (D-07), so an unregistered workspace is never pinned.
     #[serde(default)]
     pub pinned: bool,
-    /// The core keeps this project off every list (the sidebar, the phone,
-    /// the project picker): an automation's own folder, registered only so
-    /// its runs can start there (PRD automations D-08, B30). Absent while
-    /// false.
+    /// The sidebar, phone and project picker omit internal workspaces
+    /// for automation runs and workers in a bot's own folder. Absent
+    /// while false.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unlisted: bool,
     pub checkouts: Vec<CheckoutSnapshot>,
@@ -3513,6 +3625,9 @@ fn sidebar_tab_naming<S: serde::Serializer>(
 /// (`agent_state::agent_turn`, `docs/adr/0064-one-turn-per-agent.md`): a
 /// screen draws whether the agent works, asks, waits or rests, the time a
 /// turn counts from and what it left, from this alone.
+/// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkRow.turn`, so a change to its
+/// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+/// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AgentTurnSnapshot {
     pub phase: TurnPhase,
@@ -3552,6 +3667,17 @@ pub struct AgentTurnSnapshot {
 
 fn turn_unnumbered(number: &u64) -> bool {
     *number == 0
+}
+
+impl SidebarAgentSnapshot {
+    /// The digest (`engine::tokens::session_digest`) of the conversation the
+    /// engine reports this pane is running — the same form `Actor::session`
+    /// keeps for every agent kind, whether the engine names its session by an
+    /// id or by a file path. `None` when the engine has reported no session
+    /// for this pane yet.
+    pub(crate) fn session_digest(&self) -> Option<&str> {
+        self.lineage_session.as_deref()
+    }
 }
 
 #[cfg(test)]
@@ -3876,6 +4002,18 @@ pub struct SessionRenameSnapshot {
     pub request_id: String,
     /// `succeeded` or `failed`; the reason goes to the diagnostic log.
     pub phase: String,
+}
+
+/// The answer to the shell's last `mission_rename` (with-hide/hide#3465).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct MissionRenameSnapshot {
+    pub request_id: String,
+    /// `succeeded` or `failed`.
+    pub phase: String,
+    /// Why it failed, a refusal code the screen words
+    /// (`mission_title_invalid`, `mission_node_unknown`, `mission_unknown`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -4558,6 +4696,20 @@ pub struct FirstRunChoices {
     pub project_device: Option<String>,
     pub project_form: FirstRunProjectForm,
     pub notifications_answered: bool,
+    /// The way of working the last step's picker chose, which only decides
+    /// where the wizard takes the operator first; none until a card is
+    /// pressed, and again after Back to the picker.
+    pub way: Option<FirstRunWay>,
+}
+
+/// The two ways the last step offers (operator decision 2026-12-09, Hide Bot
+/// thread 60): working in agents' terminals, or handing work to a bot in a
+/// thread. Neither turns the other off.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FirstRunWay {
+    Terminal,
+    Bot,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize, Serialize)]
@@ -5634,6 +5786,13 @@ pub struct UiStateSnapshot {
     /// and the section has to come back the way it was left.
     #[serde(default)]
     pub right_panel_section: RightPanelSection,
+    /// Whether the front Workspace's file tree is on screen
+    /// (`WorkspaceViewSnapshot::shows_explorer`), set with the panel above
+    /// as the view publishes: what the tree's readers (the device Explorer
+    /// watch, the Explorer's Git marks) gate on, whatever the tool column
+    /// shows. Never stored or sent.
+    #[serde(skip)]
+    pub explorer_shown: bool,
     pub expanded_paths: Vec<String>,
     /// Folders expanded in each SSH device's Explorer, by device id; this
     /// machine's are `expanded_paths`. A path means something only on its
@@ -5818,10 +5977,6 @@ pub struct UiStateSnapshot {
     /// the wire.
     #[serde(skip)]
     pub product_active_days: crate::product_analytics::ActiveDays,
-    /// Done notifications are independent of Needs You; a fresh install
-    /// leaves them off. Persistence migrates the former shared switch.
-    #[serde(default)]
-    pub desktop_notifications_done: bool,
     /// The screens whose one-line introduction was shown once (B43).
     #[serde(default)]
     pub screen_intros_seen: BTreeSet<ScreenIntro>,
@@ -6002,8 +6157,16 @@ pub enum RecentPlace {
     Mission { mission_id: String },
     /// An automation whose detail the automation screen showed.
     Automation { automation_id: String },
-    /// Desk's room.
-    Desk,
+    /// A bot's room in Desk, each its own place. An order an earlier build
+    /// wrote names no bot, which is the default bot's room.
+    Desk {
+        #[serde(default = "default_place_bot")]
+        bot: String,
+    },
+}
+
+fn default_place_bot() -> String {
+    crate::desk::bots::DEFAULT_BOT.to_owned()
 }
 
 /// The most tab names the operator's Rename is remembered for; past it, the
@@ -6092,6 +6255,15 @@ pub struct PaneReadRecord {
     /// View to look at).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub views_opened: Option<u64>,
+    /// When the operator made the newest request of theirs the pane's agent
+    /// had taken when the pane was read (`RowFacts::operator_request`): a
+    /// later one makes the agent's unread turn an answer to the operator,
+    /// whose finished end stands over its children still working, while a
+    /// turn a child's letter woke does not (`axes.rs::settle_wait`). None
+    /// in a record written before it was kept, which takes any request of
+    /// the operator's as not read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub operator_asked: Option<u64>,
 }
 
 /// A pane whose last stop finished work, as Hide last saw it. A
@@ -6348,6 +6520,11 @@ pub struct BacklogOriginSnapshot {
     /// this device and never sent to GitHub (D-21).
     pub request: Option<String>,
     pub answer: Option<String>,
+    /// The Hide Bot thread the missed line came from, with its item, which
+    /// the item's source chip names in place of a session (PRD
+    /// bot-thread-analysis B11); absent for a session's line.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<crate::links::ledger::ThreadSource>,
 }
 
 impl BacklogOriginSnapshot {
@@ -6761,6 +6938,7 @@ impl Default for UiStateSnapshot {
             device_rail_visible: true,
             right_panel_visible: true,
             right_panel_section: RightPanelSection::default(),
+            explorer_shown: false,
             expanded_paths: Vec::new(),
             device_expanded_paths: BTreeMap::new(),
             add_project_folder: None,
@@ -6810,7 +6988,6 @@ impl Default for UiStateSnapshot {
             product_analytics_enabled: true,
             rail_counts_shown: true,
             product_active_days: Default::default(),
-            desktop_notifications_done: false,
             screen_intros_seen: BTreeSet::new(),
             sidebar_width: default_sidebar_width(),
             font_size: default_font_size(),
@@ -6858,6 +7035,23 @@ pub struct WorkspaceRegistration {
     /// takes the pin with it; nothing else about the pin is stored.
     #[serde(default)]
     pub pinned: bool,
+    /// Set while the project is one an agent added with `hide <path>` and
+    /// the operator has not taken as theirs: it leaves the list once nothing
+    /// works in it (`Runtime::settle_temporary_projects`). The operator's
+    /// pin, add, own `hide <path>`, new tab or agent start there clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub temporary: Option<TemporaryProject>,
+}
+
+/// What keeps a temporary project listed before an agent works in it.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+pub struct TemporaryProject {
+    /// The registration of the agent that added the project, until an agent
+    /// is first registered working there: until then the project stays
+    /// while that registration lives, and after it the project leaves once
+    /// no live (running or asleep) registration works in it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub opener: Option<String>,
 }
 
 /// A device's old Home registration (`~/hide`) whose retirement the helper has
@@ -8719,6 +8913,8 @@ pub struct StatusSnapshot {
     pub server_discovery: ServerDiscoverySnapshot,
     pub tab_rename: Option<TabRenameSnapshot>,
     pub session_rename: Option<SessionRenameSnapshot>,
+    /// The answer to the shell's last `mission_rename`.
+    pub mission_rename: Option<MissionRenameSnapshot>,
     pub engine: ProviderStatusSnapshot,
     /// What this machine's Herdr save offers to import into the core's own
     /// engine (PRD engine-bundle-4-herdr-removal); absent while there is
@@ -8791,6 +8987,21 @@ pub struct AgentDefinitionsSnapshot {
     /// The folder itself could not be listed, so only the built-in agents
     /// are known; the reason in one line.
     pub unreadable: Option<String>,
+    /// The operator's copies of built-in agents (`based_on`), which a screen
+    /// names by their own definitions.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub copies: Vec<CopiedDefinitionSnapshot>,
+}
+
+/// A copy (`based_on`) of a built-in agent, as the snapshot and the phone's
+/// `agents` frame carry it.
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+pub struct CopiedDefinitionSnapshot {
+    pub id: String,
+    pub name: String,
+    /// The built-in agent it copies, whose runtime it speaks: its mark, its
+    /// model switch and its session reader (ADR 0018).
+    pub based_on: String,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -9104,6 +9315,12 @@ pub struct BackgroundAiProviderSnapshot {
     /// B8): a start passes the model and a menu shows this name.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_labels: BTreeMap<String, String>,
+    /// The model a session started with a listed model records where it is
+    /// not the model itself (Claude Code's `resolvedModel`: `opus` runs as
+    /// `claude-opus-5-5`), so a session's bar finds the entry its records
+    /// name (with-hide/hide#3823).
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_runs: BTreeMap<String, String>,
     /// The list came from documented aliases rather than an account query,
     /// as an older peer may report, so the shell labels it (B36).
     pub models_fixed: bool,
@@ -9140,6 +9357,8 @@ pub struct BackgroundAiProfileModels {
     pub models: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub model_labels: BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub model_runs: BTreeMap<String, String>,
     pub models_fixed: bool,
     pub models_unavailable_reason: Option<String>,
     /// The profile's sign-in as its agent's row says it
@@ -9462,6 +9681,7 @@ impl Snapshot {
             plans: Default::default(),
             navigator: NavigatorSnapshot {
                 agent_scope: Default::default(),
+                notices: Default::default(),
                 siblings_shown: crate::agent_state::tally::lineage::SIBLINGS_SHOWN,
                 root_path: None,
                 changes_root_path: None,
@@ -9474,6 +9694,7 @@ impl Snapshot {
                     None,
                 )],
                 peers: Vec::new(),
+                own_updates: None,
                 guest_panes: Vec::new(),
                 peer_work: Vec::new(),
                 workspaces: Vec::new(),
@@ -9482,7 +9703,6 @@ impl Snapshot {
                 hide_ai_checkouts: Vec::new(),
                 sleeping_sessions: Vec::new(),
                 archived_sessions: Vec::new(),
-                tools: Vec::new(),
             },
             overlay: OverlaySnapshot {
                 kind: None,
@@ -9557,6 +9777,7 @@ impl Snapshot {
                 start_profiles: BTreeMap::new(),
                 tab_rename: None,
                 session_rename: None,
+                mission_rename: None,
                 // The engine's status until the session sync first answers.
                 engine: ProviderStatusSnapshot {
                     state: "unconfigured".to_owned(),
@@ -10302,6 +10523,13 @@ mod wire_enum_tests {
                 line: "line".into(),
                 quote: None,
             },
+            AskSubject::ChildUnanswered {
+                child: "verifier".into(),
+                answer_here: false,
+            },
+            AskSubject::Screen {
+                asks: hide_agent_adapter::definition::Asks::UsageLimit,
+            },
         ];
         for variant in &subjects {
             match variant {
@@ -10310,7 +10538,9 @@ mod wire_enum_tests {
                 | AskSubject::MissionAttention { .. }
                 | AskSubject::InputUnconfirmed { .. }
                 | AskSubject::HumanTurn { .. }
-                | AskSubject::OpenAsk { .. } => {}
+                | AskSubject::OpenAsk { .. }
+                | AskSubject::ChildUnanswered { .. }
+                | AskSubject::Screen { .. } => {}
             }
         }
         let causes = subjects
@@ -10319,6 +10549,27 @@ mod wire_enum_tests {
             .collect::<Vec<_>>();
         assert_wire(&contract, "ask_subject_cause", &causes);
         checked.insert("ask_subject_cause");
+
+        use hide_agent_adapter::definition::Asks;
+        let screen_asks = [
+            Asks::FolderTrust,
+            Asks::SignIn,
+            Asks::AnotherAccount,
+            Asks::RefusedSend,
+            Asks::UsageLimit,
+        ];
+        for variant in screen_asks {
+            match variant {
+                Asks::FolderTrust
+                | Asks::SignIn
+                | Asks::AnotherAccount
+                | Asks::RefusedSend
+                | Asks::UsageLimit => {}
+            }
+            assert_eq!(serde_json::to_value(variant).unwrap(), variant.name());
+        }
+        assert_wire(&contract, "screen_asks", &screen_asks);
+        checked.insert("screen_asks");
 
         use crate::coordination::human_turn::HumanKind;
         let human_kinds = [HumanKind::Auth, HumanKind::Permission, HumanKind::Install];
@@ -11399,6 +11650,28 @@ mod wire_enum_tests {
         assert_wire(&contract, "task_state", &task_states);
         checked.insert("task_state");
 
+        use crate::agent_state::tally::tasks::TaskGroup;
+        let task_groups = [
+            TaskGroup::NeedsYou,
+            TaskGroup::Done,
+            TaskGroup::Revisit,
+            TaskGroup::Working,
+            TaskGroup::Resting,
+            TaskGroup::Cleanup,
+        ];
+        for variant in task_groups {
+            match variant {
+                TaskGroup::NeedsYou
+                | TaskGroup::Done
+                | TaskGroup::Revisit
+                | TaskGroup::Working
+                | TaskGroup::Resting
+                | TaskGroup::Cleanup => {}
+            }
+        }
+        assert_wire(&contract, "task_group", &task_groups);
+        checked.insert("task_group");
+
         use crate::model::{BacklogFailure, BacklogPhase};
         let backlog_phases = [
             BacklogPhase::Waiting,
@@ -11873,6 +12146,8 @@ mod wire_enum_tests {
                 WaitOutcome::MissionCancelled,
                 WaitOutcome::NodeDone,
                 WaitOutcome::NodeDropped,
+                WaitOutcome::MemoryFree,
+                WaitOutcome::RunSucceeded,
                 WaitOutcome::Expired,
             ];
             for variant in &outcomes {
@@ -11885,12 +12160,37 @@ mod wire_enum_tests {
                     | WaitOutcome::MissionCancelled
                     | WaitOutcome::NodeDone
                     | WaitOutcome::NodeDropped
+                    | WaitOutcome::MemoryFree
+                    | WaitOutcome::RunSucceeded
                     | WaitOutcome::Expired => {}
                 }
             }
             let keys: Vec<&str> = outcomes.iter().map(WaitOutcome::key).collect();
             assert_wire(&contract, "wait_outcome", &keys);
             checked.insert("wait_outcome");
+            use crate::waits::MemoryValue;
+            let values = [MemoryValue::Level, MemoryValue::Available];
+            for variant in values {
+                match variant {
+                    MemoryValue::Level | MemoryValue::Available => {}
+                }
+            }
+            assert_wire(&contract, "wait_memory_unread", &values);
+            checked.insert("wait_memory_unread");
+            use crate::waits::RunResult;
+            let ends = [
+                RunResult::Exited { code: Some(0) },
+                RunResult::TimedOut,
+                RunResult::NotRun,
+            ];
+            for variant in &ends {
+                match variant {
+                    RunResult::Exited { .. } | RunResult::TimedOut | RunResult::NotRun => {}
+                }
+            }
+            let keys: Vec<&str> = ends.iter().map(|end| end.key()).collect();
+            assert_wire(&contract, "wait_run_ended", &keys);
+            checked.insert("wait_run_ended");
             use crate::missions::AttentionTo;
             let whom = [AttentionTo::Conductor, AttentionTo::Operator];
             for variant in whom {
@@ -11935,6 +12235,7 @@ mod wire_enum_tests {
                 OperatorAction::Attach,
                 OperatorAction::Leave,
                 OperatorAction::Resume,
+                OperatorAction::HandBack,
             ];
             for variant in chosen {
                 match variant {
@@ -11942,7 +12243,8 @@ mod wire_enum_tests {
                     | OperatorAction::Drop
                     | OperatorAction::Attach
                     | OperatorAction::Leave
-                    | OperatorAction::Resume => {}
+                    | OperatorAction::Resume
+                    | OperatorAction::HandBack => {}
                 }
             }
             assert_wire(&contract, "mission_operator_action", &chosen);
@@ -11968,6 +12270,7 @@ mod wire_enum_tests {
             let failures = [
                 AnswerFailure::ConductorGone,
                 AnswerFailure::DeviceDisconnected,
+                AnswerFailure::AnswersPending,
                 AnswerFailure::SendFailed,
                 AnswerFailure::SessionUnreadable,
             ];
@@ -11975,6 +12278,7 @@ mod wire_enum_tests {
                 match variant {
                     AnswerFailure::ConductorGone
                     | AnswerFailure::DeviceDisconnected
+                    | AnswerFailure::AnswersPending
                     | AnswerFailure::SendFailed
                     | AnswerFailure::SessionUnreadable => {}
                 }
@@ -12534,6 +12838,7 @@ mod wire_enum_tests {
         let states = [
             DeskAgentState::Checking,
             DeskAgentState::Ready,
+            DeskAgentState::NotFetched,
             DeskAgentState::Preparing,
             DeskAgentState::InstallFailed,
             DeskAgentState::NodeMissing,
@@ -12544,6 +12849,7 @@ mod wire_enum_tests {
             match state {
                 DeskAgentState::Checking
                 | DeskAgentState::Ready
+                | DeskAgentState::NotFetched
                 | DeskAgentState::Preparing
                 | DeskAgentState::InstallFailed
                 | DeskAgentState::NodeMissing
@@ -12553,6 +12859,22 @@ mod wire_enum_tests {
         }
         assert_wire(&contract, "desk_agent_state", &states);
         checked.insert("desk_agent_state");
+        let refusals = [
+            crate::model::DeskProfileRefusal::Gone,
+            crate::model::DeskProfileRefusal::Removing,
+            crate::model::DeskProfileRefusal::SignedOut,
+            crate::model::DeskProfileRefusal::Program,
+        ];
+        for refusal in refusals {
+            match refusal {
+                crate::model::DeskProfileRefusal::Gone
+                | crate::model::DeskProfileRefusal::Removing
+                | crate::model::DeskProfileRefusal::SignedOut
+                | crate::model::DeskProfileRefusal::Program => {}
+            }
+        }
+        assert_wire(&contract, "desk_profile_refusal", &refusals);
+        checked.insert("desk_profile_refusal");
         assert_wire(
             &contract,
             "desk_reply_state",
@@ -12584,12 +12906,6 @@ mod wire_enum_tests {
         checked.insert("desk_option_kind");
         assert_wire(
             &contract,
-            "desk_permission",
-            &[DeskPermission::AllowAll, DeskPermission::Agent],
-        );
-        checked.insert("desk_permission");
-        assert_wire(
-            &contract,
             "desk_approval_state",
             &[
                 DeskApprovalState::Waiting,
@@ -12617,6 +12933,7 @@ mod wire_enum_tests {
                 DeskNotice::HostStopped,
                 DeskNotice::ResumeFailed,
                 DeskNotice::LoginNeeded,
+                DeskNotice::ProfileLoginNeeded,
                 DeskNotice::InstallFailed,
                 DeskNotice::TurnFailed,
                 DeskNotice::AttachmentsGone,
@@ -12716,6 +13033,7 @@ mod wire_enum_tests {
                 DeskJobState::Queued,
                 DeskJobState::Starting,
                 DeskJobState::Open,
+                DeskJobState::Ended,
                 DeskJobState::Failed,
                 DeskJobState::Cancelled,
                 DeskJobState::Closed,
@@ -12752,7 +13070,6 @@ mod wire_enum_tests {
             "desk_job_reason",
             &[
                 DeskJobReason::SpawnFailed,
-                DeskJobReason::Exited,
                 DeskJobReason::DeviceDisconnected,
             ],
         );
@@ -12895,6 +13212,7 @@ mod wire_enum_tests {
                 body: None,
                 letter_kind: None,
                 reply_to: None,
+                intent: None,
             },
             hide_session::thread::HideCall::View {
                 view: hide_session::thread::ViewKind::File,
@@ -12973,6 +13291,7 @@ mod wire_enum_tests {
             PauseReason::FolderDetached,
             PauseReason::MachineChanged,
             PauseReason::FolderInRepository,
+            PauseReason::BotDeleted,
         ];
         for variant in pauses {
             match variant {
@@ -12982,7 +13301,8 @@ mod wire_enum_tests {
                 | PauseReason::AgentMissing
                 | PauseReason::FolderDetached
                 | PauseReason::MachineChanged
-                | PauseReason::FolderInRepository => {}
+                | PauseReason::FolderInRepository
+                | PauseReason::BotDeleted => {}
             }
         }
         assert_wire(&contract, "automation_pause_reason", &pauses);
@@ -13022,7 +13342,8 @@ mod wire_enum_tests {
 
         {
             use crate::peer_machines::{
-                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerUpdate,
+                PeerOpenedBy, PeerOpens, PeerPath, PeerReason, PeerSshBlocked, PeerTakes,
+                PeerUpdate,
             };
             let opens = [
                 PeerOpens::Confirming,
@@ -13113,6 +13434,12 @@ mod wire_enum_tests {
                 PeerUpdate::UpdateRolledBack,
                 PeerUpdate::UpdateBusy,
                 PeerUpdate::UpdateFailed,
+                PeerUpdate::UpdateNoneNewer,
+                PeerUpdate::UpdateCheckFailed,
+                PeerUpdate::UpdateDownloadFailed,
+                PeerUpdate::UpdateNotInstalled,
+                PeerUpdate::UpdateInstallFailed,
+                PeerUpdate::UpdateUnconfirmed,
             ];
             for variant in updates {
                 match variant {
@@ -13124,11 +13451,26 @@ mod wire_enum_tests {
                     | PeerUpdate::UpdateNotReached
                     | PeerUpdate::UpdateRolledBack
                     | PeerUpdate::UpdateBusy
-                    | PeerUpdate::UpdateFailed => {}
+                    | PeerUpdate::UpdateFailed
+                    | PeerUpdate::UpdateNoneNewer
+                    | PeerUpdate::UpdateCheckFailed
+                    | PeerUpdate::UpdateDownloadFailed
+                    | PeerUpdate::UpdateNotInstalled
+                    | PeerUpdate::UpdateInstallFailed
+                    | PeerUpdate::UpdateUnconfirmed => {}
                 }
             }
             assert_wire(&contract, "peer_update", &updates);
             checked.insert("peer_update");
+
+            let takes = [PeerTakes::Auto, PeerTakes::Manual, PeerTakes::Source];
+            for variant in takes {
+                match variant {
+                    PeerTakes::Auto | PeerTakes::Manual | PeerTakes::Source => {}
+                }
+            }
+            assert_wire(&contract, "peer_takes", &takes);
+            checked.insert("peer_takes");
         }
 
         {

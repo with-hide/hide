@@ -27,13 +27,13 @@ import type { AutomationCall } from "../automationCall";
 import { clientI18n } from "../i18n/translator";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PracticeChapter } from "./chapter";
-import { CHAPTERS } from "./chapters";
+import { CHAPTERS, currentProgress } from "./chapters";
 import { installStandInHost, NOW, removeStandInHost, stage, type StageInput } from "./stage";
 import type { AgentsModel } from "./worlds/agents";
 import { CONVERSATION_PANE } from "./worlds/conversation";
-import { LINK } from "./worlds/connect";
+import { HOST } from "./worlds/connect";
 import { LOGIN_SESSION, PR_NUMBER } from "./worlds/find";
-import { MADE_BOT } from "./worlds/hide-bots";
+import { INVEST } from "./worlds/hide-bots";
 import { MR_NUMBER } from "./worlds/gitlab";
 import { PIN_TARGET } from "./worlds/project";
 import { PRACTICE_COPY, type CoreEvent, type PracticeWorld } from "./world";
@@ -62,7 +62,7 @@ type StepRun = { events: CoreEvent[] };
 
 /**
  * The world after `event`, as the player takes it: an event the world has no answer for leaves the model as it was, and
- * the calls the window waits on (the automation form's, Settings' bots and Hide Bot's, `PracticePlayer`) are answered by
+ * the calls the window waits on (the automation form's, bot connections and Hide Bot's, `PracticePlayer`) are answered by
  * the world's own `call`, `access` and `desk`.
  */
 function applied(world: PracticeWorld<unknown>, model: unknown, event: CoreEvent): unknown {
@@ -108,13 +108,11 @@ const PRESSED: Record<string, CoreEvent[] | ((model: never) => CoreEvent[])> = {
   "gitlab/open": [event("pr_open", { workspace_id: "shop-api", pr_number: MR_NUMBER })],
   "conversation/open": [event("session_thread_open", { pane_id: CONVERSATION_PANE })],
   "conversation/back": [event("session_thread_close")],
-  "connect/connect": [event("pairing_join", { link: LINK, request_id: "practice-join" })],
-  "connect/same": [event("pairing_compare", { same: true })],
+  "connect/connect": [event("pairing_pair_ssh", { alias: HOST, request_id: "practice-pair" })],
   "automation/make": [event("automation_call", { call: { call: "add", name: "Morning briefing", task: "Summarize last night's merges", schedule: { kind: "daily", time: "08:00" }, agent: { kind: "claude" } } })],
-  "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "own" } } })],
+  "bots/make": [event("access_call", { call: { call: "invite", name: "nightly", mode: { kind: "bot", bot: INVEST } } })],
   "bots/copy": [event(PRACTICE_COPY, { what: "bot sentence" })],
-  "hide-bots/make": [event("desk_thread_call", { call: { bot_create: { name: "Release", intent: "practice-make" } } })],
-  "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: MADE_BOT, text: "What is left before the release?", mentions: [] } } })],
+  "hide-bots/post": [event("desk_thread_call", { call: { send: { bot: INVEST, text: clientI18n.t("practice.hide-bots.world.request" as MessageKey) as string, mentions: [] } } })],
   "answer/pick": [event("practice_phone_pick", { choice: "2" })],
   "answer/answer": [event("practice_phone_answer", { choice: "2" })],
   "attachments/attach": [event("practice_phone_attach")],
@@ -220,4 +218,11 @@ describe.each(CHAPTERS.map((chapter) => [chapter.id, chapter] as const))("practi
     // A model the player held is never changed by the events after it, so a step Back goes to is as it was.
     began.forEach((row, k) => expect(drawn(world, row.model), `a later event changed the model step ${chapter.steps[k]!.id} began with`).toBe(row.drawn));
   });
+});
+
+it("resumes a matching bot connection step and keeps completed lessons complete", () => {
+  const resume = (step: number, finished = false) => currentProgress({ bots: { version: 2, step, finished } }).bots;
+  expect(resume(6)).toEqual({ version: 3, step: 4, finished: false });
+  expect(resume(12)).toEqual({ version: 3, step: 0, finished: false });
+  expect(resume(15, true)?.finished).toBe(true);
 });

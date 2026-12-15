@@ -194,9 +194,6 @@ struct StoredUiState {
     rail_counts_shown: bool,
     #[serde(default)]
     product_active_days: crate::product_analytics::ActiveDays,
-    /// Absent in a store from before the split: keep the old shared choice.
-    #[serde(default)]
-    desktop_notifications_done: Option<bool>,
     #[serde(default)]
     screen_intros_seen: BTreeSet<crate::model::ScreenIntro>,
     #[serde(default = "default_sidebar_width")]
@@ -291,9 +288,11 @@ struct StoredUiState {
     #[serde(default)]
     session_archive: crate::session_archive::SessionArchive,
     /// The agents' waits (PRD core-wait B26); absent loads as none, and a
-    /// store no wait was ever made in is not written.
-    #[serde(default, skip_serializing_if = "crate::waits::WaitStore::is_empty")]
-    waits: crate::waits::WaitStore,
+    /// store no wait was ever made in is not written. Kept as JSON and read
+    /// wait by wait (`WaitStore::read_stored`), so a wait on a target a later
+    /// build added is left out and the rest of the store still loads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    waits: Option<serde_json::Value>,
     /// Absent in a store written before the recent list existed, which loads
     /// empty. More entries than the limit (a hand edit) are cut to it.
     #[serde(default)]
@@ -474,6 +473,9 @@ pub enum UnrecognizedField {
     Detail,
     /// Records of the Overview map's choices; the ones that read loaded.
     OverviewGraph,
+    /// An agent's wait, such as one on a target a later build added; the
+    /// waits that read loaded.
+    Waits,
     /// Settings › Mission; the defaults were used.
     ConductorSettings,
     /// An agent's 권한 in Settings › Agents; 매번 물어보기 was used for it.
@@ -749,6 +751,20 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
             }
         },
     };
+    let waits = match stored.waits {
+        None => crate::waits::WaitStore::default(),
+        Some(value) => match crate::waits::WaitStore::read_stored(value) {
+            Ok((waits, 0)) => waits,
+            Ok((waits, _)) => {
+                unrecognized.push(UnrecognizedField::Waits);
+                waits
+            }
+            Err(_) => {
+                unrecognized.push(UnrecognizedField::Waits);
+                crate::waits::WaitStore::default()
+            }
+        },
+    };
     let mut permissions_unread = false;
     let agent_permissions = stored_permissions(stored.agent_permissions, &mut permissions_unread);
     let device_agent_permissions: BTreeMap<String, crate::agent_permission::AgentPermissions> =
@@ -817,6 +833,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
             device_rail_visible: stored.device_rail_visible,
             right_panel_visible: stored.right_panel_visible,
             right_panel_section: stored.right_panel_section,
+            explorer_shown: false,
             expanded_paths: stored.expanded_paths,
             device_expanded_paths: stored.device_expanded_paths,
             add_project_folder: stored.add_project_folder,
@@ -868,9 +885,6 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
             product_analytics_enabled: stored.product_analytics_enabled,
             rail_counts_shown: stored.rail_counts_shown,
             product_active_days: stored.product_active_days,
-            desktop_notifications_done: stored
-                .desktop_notifications_done
-                .unwrap_or(stored.desktop_notifications),
             screen_intros_seen: stored.screen_intros_seen,
             sidebar_width: stored.sidebar_width,
             font_size: stored.font_size,
@@ -914,7 +928,7 @@ fn decode(bytes: &[u8]) -> (UiStateSnapshot, PaneTerminalSizes, LoadDisposition)
                 archive.after_load();
                 archive
             },
-            waits: stored.waits,
+            waits,
             recent_checkouts: {
                 let mut recent = stored.recent_checkouts;
                 recent.truncate(crate::model::RECENT_CHECKOUT_LIMIT);
@@ -1086,7 +1100,6 @@ pub fn save(
         product_analytics_enabled: state.product_analytics_enabled,
         rail_counts_shown: state.rail_counts_shown,
         product_active_days: state.product_active_days,
-        desktop_notifications_done: Some(state.desktop_notifications_done),
         screen_intros_seen: state.screen_intros_seen.clone(),
         sidebar_width: state.sidebar_width,
         font_size: state.font_size,
@@ -1122,7 +1135,8 @@ pub fn save(
         }),
         agent_sleep: state.agent_sleep.clone(),
         session_archive: state.session_archive.clone(),
-        waits: state.waits.clone(),
+        waits: (!state.waits.is_empty())
+            .then(|| serde_json::to_value(&state.waits).expect("waits serialize")),
         recent_checkouts: state.recent_checkouts.clone(),
         recent_places: state.recent_places.clone(),
         recent_pane_ids: Vec::new(),
@@ -1137,19 +1151,10 @@ pub fn save(
     )
     .map(|_| ())
     .map_err(|error| {
-        let phase = match error {
-            hide_platform::fs::atomic::DurableWriteError::BeforeReplace { .. } => "before_replace",
-            hide_platform::fs::atomic::DurableWriteError::ReplacementUncertain { .. } => {
-                "replacement_uncertain"
-            }
-            hide_platform::fs::atomic::DurableWriteError::ReplacedNotDurable { .. } => {
-                "replaced_not_durable"
-            }
-        };
         crate::diagnostic!(serde_json::json!({
             "component": "ui_state",
             "kind": "ui_state.durable_save_failed",
-            "phase": phase,
+            "phase": error.phase(),
         }));
         "UI state persistence could not be confirmed".to_owned()
     })
@@ -1473,6 +1478,7 @@ mod tests {
                         .collect(),
                 ),
                 views_opened: Some(1_788_871_000_000),
+                operator_asked: Some(1_788_870_000_000),
             },
         );
         state.pane_completions.insert(
@@ -1516,6 +1522,8 @@ mod tests {
         assert_eq!(state.pane_read_records["w1:p1"].session_id, None);
         // Nor the core's questions it read, which is judged as before.
         assert_eq!(state.pane_read_records["w1:p1"].read_asks, None);
+        // Nor the operator's request it read, which takes any as not read.
+        assert_eq!(state.pane_read_records["w1:p1"].operator_asked, None);
     }
 
     /// AC4. A store written before Hide owned the read axis still loads. Its
@@ -1866,6 +1874,7 @@ mod tests {
                 path: "/repo/alpha".to_owned(),
                 device_id: "local".to_owned(),
                 pinned: true,
+                temporary: None,
             }],
             ..UiStateSnapshot::default()
         };
@@ -1943,6 +1952,79 @@ mod tests {
             LoadDisposition::Unrecognized(vec![UnrecognizedField::OverviewGraph])
         );
         assert_eq!(unreadable.overview_graph, Default::default());
+        assert_eq!(unreadable.task_view, TaskView::Project);
+    }
+
+    /// A wait on a target a later build added (as `memory` is to a build
+    /// before it) is left out with one diagnostic, and every other wait, the
+    /// store's counts and the rest of the core state still load (mission-151).
+    #[test]
+    fn a_stored_wait_this_build_cannot_read_is_left_out_and_the_rest_loads() {
+        use crate::waits::{AgentWait, WaitTarget};
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("state.json");
+        let mut state = UiStateSnapshot {
+            task_view: TaskView::Project,
+            ..UiStateSnapshot::default()
+        };
+        for target in [
+            WaitTarget::Pr(12),
+            WaitTarget::Memory(crate::waits::MemoryAsk::default()),
+        ] {
+            let id = state.waits.allocate();
+            state.waits.waits.push(AgentWait {
+                id,
+                agent_id: "agent-1".into(),
+                actor: crate::delivery::Actor {
+                    pane_id: "w1:p1".into(),
+                    name: "a".into(),
+                    kind: "claude".into(),
+                    device_id: "here".into(),
+                    session: None,
+                },
+                device: "here".into(),
+                project: None,
+                folder: None,
+                target,
+                created_at_unix_ms: 1,
+                until_unix_ms: 2,
+                branch_ahead: None,
+                ended: None,
+            });
+        }
+        save(&path, &state, &PaneTerminalSizes::new()).expect("persist the waits");
+        let (restored, _sizes, disposition) = load(&path);
+        assert_eq!(disposition, LoadDisposition::Loaded);
+        assert_eq!(restored.waits, state.waits);
+
+        let mut stored: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        stored["waits"]["waits"][1]["target"] = serde_json::json!({"later": true});
+        let (partial, _sizes, disposition) = decode(&serde_json::to_vec(&stored).unwrap());
+        assert_eq!(
+            disposition,
+            LoadDisposition::Unrecognized(vec![UnrecognizedField::Waits])
+        );
+        let ids: Vec<&str> = partial
+            .waits
+            .waits
+            .iter()
+            .map(|wait| wait.id.as_str())
+            .collect();
+        assert_eq!(ids, ["wait-1"]);
+        assert_eq!(
+            partial.waits.next, 2,
+            "a later wait never takes the left-out id"
+        );
+        assert_eq!(partial.task_view, TaskView::Project);
+
+        stored["waits"] = serde_json::json!("not a store");
+        let (unreadable, _sizes, disposition) = decode(&serde_json::to_vec(&stored).unwrap());
+        assert_eq!(
+            disposition,
+            LoadDisposition::Unrecognized(vec![UnrecognizedField::Waits])
+        );
+        assert!(unreadable.waits.is_empty());
         assert_eq!(unreadable.task_view, TaskView::Project);
     }
 

@@ -11,11 +11,12 @@
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type { BrowserCommand, BrowserHostEvent, BrowserRect, BrowserSync, RemoteScreenState } from "../../../web/src/host";
-import type { ExternalGrant, ExternalKind, ExternalRead, FirewallAnswer, FirewallState, NotificationPermission, ProbedPath, UpdateStatus, WhatsNewState, WindowChrome } from "../../../web/src/host";
+import type { ExternalGrant, ExternalKind, ExternalRead, ExternalWake, FirewallAnswer, FirewallState, NotificationPermission, ProbedPath, UpdateStatus, WhatsNewState, WindowChrome } from "../../../web/src/host";
 import type { DisplayPreferences } from "../../../web/src/displayPreferences";
 import type { RemoteWork, RemoteWorkResult, ShownGuestPane } from "../../../web/src/remoteView";
 import type { RecordUpdate } from "../../../web/src/releases";
-import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, EDITOR_OPEN_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { withdrawBatches } from "../main/notify";
+import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, EDITOR_OPEN_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
 
 contextBridge.exposeInMainWorld("hideHost", {
   kind: "electron",
@@ -69,15 +70,36 @@ contextBridge.exposeInMainWorld("hideHost", {
     describe(grant: string): Promise<{ path: string; name: string; kind: ExternalKind } | null> {
       return ipcRenderer.invoke(EXTERNAL_DESCRIBE_CHANNEL, grant) as Promise<{ path: string; name: string; kind: ExternalKind } | null>;
     },
+    wake(grant: string): Promise<ExternalWake> {
+      return ipcRenderer.invoke(EXTERNAL_WAKE_CHANNEL, grant) as Promise<ExternalWake>;
+    },
     live(): Promise<string[]> {
       return ipcRenderer.invoke(EXTERNAL_LIVE_CHANNEL) as Promise<string[]>;
+    },
+    onForgot(listener: (grants: string[]) => void): () => void {
+      const handler = (_event: IpcRendererEvent, grants: unknown) => {
+        if (Array.isArray(grants) && grants.every((grant) => typeof grant === "string")) listener(grants);
+      };
+      ipcRenderer.on(EXTERNAL_FORGOT_CHANNEL, handler);
+      return () => ipcRenderer.off(EXTERNAL_FORGOT_CHANNEL, handler);
+    },
+    onRefused(listener: (name: string) => void): () => void {
+      const handler = (_event: IpcRendererEvent, name: unknown) => {
+        if (typeof name === "string") listener(name);
+      };
+      ipcRenderer.on(EXTERNAL_REFUSED_CHANNEL, handler);
+      return () => ipcRenderer.off(EXTERNAL_REFUSED_CHANNEL, handler);
     },
   },
   notify(id: string, title: string, body: string, options?: { unlessFocused?: boolean }): void {
     ipcRenderer.send(NOTIFY_CHANNEL, { id, title, body, unlessFocused: options?.unlessFocused ?? false });
   },
   withdrawNotifications(ids: string[]): void {
-    ipcRenderer.send(NOTIFY_WITHDRAW_CHANNEL, ids);
+    // The host refuses a request past its limit whole; however many notices leave at once, each request stays within it.
+    for (const batch of withdrawBatches(ids)) ipcRenderer.send(NOTIFY_WITHDRAW_CHANNEL, batch);
+  },
+  reconcilePeerNotices(peer: string, kept: string[]): void {
+    ipcRenderer.send(NOTIFY_PEER_STATE_CHANNEL, { peer, kept });
   },
   notificationPermission(): Promise<NotificationPermission> {
     return ipcRenderer.invoke(NOTIFY_PERMISSION_CHANNEL) as Promise<NotificationPermission>;
@@ -194,6 +216,9 @@ contextBridge.exposeInMainWorld("hideHost", {
     },
     settings(): void {
       ipcRenderer.send(REMOTE_SETTINGS_CHANNEL);
+    },
+    copyDiagnostics(device: string): void {
+      ipcRenderer.send(REMOTE_DIAGNOSTICS_CHANNEL, String(device));
     },
     onState(listener: (state: RemoteScreenState) => void): () => void {
       const handler = (_event: IpcRendererEvent, state: RemoteScreenState) => listener(state);

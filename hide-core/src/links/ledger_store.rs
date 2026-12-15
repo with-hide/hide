@@ -30,6 +30,20 @@ pub(super) const NAME_READ_SCHEMA: &str = "
 ALTER TABLE ledger_titles ADD COLUMN hide_over_read INTEGER NOT NULL DEFAULT 1;
 ";
 
+/// Each live thread's source and the folders it is placed in, each on its
+/// device, by the thread's device and number ([`LinkStore::thread_places`]).
+type ThreadPlaces = BTreeMap<(String, String), (ThreadSource, Vec<(String, String)>)>;
+
+/// Each Hide Bot thread's conversation as the record names and places it
+/// ([`LedgerUpdate::Thread`]), and when it went (`gone`, 0 while it lives):
+/// added by its table, so a store an earlier build of version 20 made takes
+/// it, and an earlier build reads past it.
+pub(super) const THREAD_SCHEMA: &str = "
+CREATE TABLE IF NOT EXISTS ledger_threads(device TEXT NOT NULL, id TEXT NOT NULL,
+ bot TEXT NOT NULL, bot_name TEXT NOT NULL, places TEXT NOT NULL DEFAULT '[]',
+ gone INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(device,id));
+";
+
 pub(super) const SCHEMA: &str = "
 ALTER TABLE session_parents ADD COLUMN parent_device TEXT NOT NULL DEFAULT '';
 UPDATE session_parents SET parent_device=device;
@@ -923,7 +937,15 @@ impl LinkStore {
                             .into_iter()
                             .find(|m| m.backlog_key.as_deref() == Some(backlog_key.as_str()))
                             .ok_or("ledger_missed_missing")?;
-                        Some(Box::new(BacklogOrigin { session, missed }))
+                        let thread = thread_source(&tx, &session)?.map(|thread| ThreadSource {
+                            item: Some(missed.turn_offset),
+                            ..thread
+                        });
+                        Some(Box::new(BacklogOrigin {
+                            session,
+                            missed,
+                            thread,
+                        }))
                     }
                 };
                 LedgerAnswer::Origin(origin)
@@ -1602,8 +1624,97 @@ impl LinkStore {
                         .map_err(failed)?;
                 }
             }
+            LedgerUpdate::Thread {
+                session,
+                bot,
+                bot_name,
+                places,
+            } => {
+                if session.conversation().thread().is_none() {
+                    return Err("ledger_thread_invalid".to_owned());
+                }
+                let places = serde_json::to_string(places).map_err(|error| error.to_string())?;
+                tx.execute(
+                    "INSERT INTO ledger_threads(device,id,bot,bot_name,places) VALUES(?1,?2,?3,?4,?5) \
+                     ON CONFLICT(device,id) DO UPDATE SET bot=excluded.bot,bot_name=excluded.bot_name,places=excluded.places",
+                    params![session.device_id, session.session_id, bot, bot_name, places],
+                )
+                .map_err(failed)?;
+            }
+            LedgerUpdate::ThreadGone { session } => {
+                if session.conversation().thread().is_none() {
+                    return Err("ledger_thread_invalid".to_owned());
+                }
+                // When it went, which the record's retention counts from.
+                tx.execute(
+                    "UPDATE ledger_threads SET gone=?3 WHERE device=?1 AND id=?2 AND gone=0",
+                    params![
+                        session.device_id,
+                        session.session_id,
+                        crate::links::now_ms().max(1) as i64
+                    ],
+                )
+                .map_err(failed)?;
+                // Its open lines leave every list; a line a backlog item, an
+                // issue or a fold took stays, naming the thread gone.
+                tx.execute(
+                    "DELETE FROM ledger_missed WHERE device=?1 AND agent=?2 AND id=?3 AND status=?4 \
+                     AND NOT EXISTS(SELECT 1 FROM ledger_issue_attempts a WHERE a.device=ledger_missed.device \
+                     AND a.agent=ledger_missed.agent AND a.id=ledger_missed.id AND a.missed=ledger_missed.missed)",
+                    params![
+                        session.device_id,
+                        session.agent,
+                        session.session_id,
+                        encoded(&MissedStatus::Open)?
+                    ],
+                )
+                .map_err(failed)?;
+            }
         }
         tx.commit().map_err(failed)
+    }
+
+    /// Every Hide Bot thread the record names and has not seen go, by its
+    /// device and number, with its places.
+    fn thread_places(&self) -> Result<ThreadPlaces, String> {
+        let mut statement = self
+            .connection
+            .prepare_cached("SELECT device,id,bot,bot_name,places FROM ledger_threads WHERE gone=0")
+            .map_err(failed)?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                    row.get::<_, String>(3)?,
+                    row.get::<_, String>(4)?,
+                ))
+            })
+            .map_err(failed)?;
+        let mut threads = BTreeMap::new();
+        for row in rows {
+            let (device, id, bot, bot_name, places) = row.map_err(failed)?;
+            let Ok(number) = id.parse() else {
+                continue;
+            };
+            let places: Vec<(String, String)> =
+                serde_json::from_str(&places).map_err(|_| "ledger_thread_places_invalid")?;
+            threads.insert(
+                (device, id),
+                (
+                    ThreadSource {
+                        bot,
+                        bot_name,
+                        number,
+                        item: None,
+                        gone: false,
+                    },
+                    places,
+                ),
+            );
+        }
+        Ok(threads)
     }
 
     /// The session's open questions its agent was not given yet, as the
@@ -2297,6 +2408,21 @@ impl LinkStore {
         pass: &ProjectPass,
     ) -> Result<Vec<SessionWorkSummary>, String> {
         let paths = &pass.paths;
+        // A Hide Bot thread's conversation has no cwd: it is in each project
+        // its record names (PRD bot-thread-analysis D-11, B16), and a gone
+        // one is in none.
+        let threads = self.thread_places()?;
+        let thread_inside = |session: &SessionRow| {
+            threads
+                .get(&(session.key.device.clone(), session.key.id.clone()))
+                .is_some_and(|(_, places)| {
+                    places.iter().any(|(device, place)| {
+                        paths
+                            .iter()
+                            .any(|(at, path)| at == device && crate::links::within(place, path))
+                    })
+                })
+        };
         // A summary never loads request bodies or record trees. A project
         // with more sessions than the limit is summarized by its newest
         // ones, a running session before an ended one: what is counted and
@@ -2305,7 +2431,13 @@ impl LinkStore {
         let mut sessions = self
             .all_sessions()?
             .into_iter()
-            .filter(|session| session.inside(paths))
+            .filter(|session| {
+                if session.key.conversation().thread().is_some() {
+                    thread_inside(session)
+                } else {
+                    session.inside(paths)
+                }
+            })
             .collect::<Vec<_>>();
         if sessions.len() > SUMMARY_SESSION_LIMIT {
             let recency = |session: &SessionRow| {
@@ -2453,6 +2585,10 @@ impl LinkStore {
             lines += asks.len();
             missed.truncate(SUMMARY_SESSION_LIMIT - lines);
             lines += missed.len();
+            let thread = threads
+                .get(&(identity.device_id.clone(), identity.session_id.clone()))
+                .filter(|_| identity.conversation().thread().is_some())
+                .map(|(source, _)| source.clone());
             summaries.push(SessionWorkSummary {
                 fallback_title: crate::sidebar::provider_name(Some(&identity.agent)),
                 title: goal
@@ -2464,6 +2600,7 @@ impl LinkStore {
                 ended_at_unix_ms: session.ended_at,
                 open_missed,
                 subtree_open_missed: subtree.get(&identity).copied().unwrap_or(0),
+                thread,
                 missed,
                 asks,
                 last_line,
@@ -2556,7 +2693,7 @@ impl LinkStore {
                 LEFT JOIN ledger_session_origins o USING(device,agent,id)
                 LEFT JOIN presence p USING(device,agent,id)
                 WHERE (?3 IS NULL OR s.device=?3) AND (?4 IS NULL OR o.project=?4)
-                  AND (?5 IS NULL OR s.agent=?5)
+                  AND (?5 IS NULL OR s.agent=?5) AND s.agent!='{THREAD_AGENT}'
                   AND (?8 IS NULL OR COALESCE(p.status,'retained')=?8
                     OR (?8='current' AND p.status IS NOT NULL AND p.status!='archived'))
             ), matched AS MATERIALIZED (
@@ -3116,6 +3253,39 @@ fn head(text: &str, max: usize) -> String {
     let mut kept: String = line.chars().take(max - 1).collect();
     kept.push('…');
     kept
+}
+
+impl LinkStore {
+    /// [`thread_source`] of the store's connection.
+    pub fn thread_source(&self, session: &SessionIdentity) -> Result<Option<ThreadSource>, String> {
+        thread_source(&self.connection, session)
+    }
+}
+
+/// The Hide Bot thread a conversation of the record is, as it named it
+/// ([`LedgerUpdate::Thread`]), gone or not; none for a session, and for a
+/// thread the record has not named yet.
+pub(in crate::links) fn thread_source(
+    connection: &rusqlite::Connection,
+    session: &SessionIdentity,
+) -> Result<Option<ThreadSource>, String> {
+    let Some(number) = session.conversation().thread() else {
+        return Ok(None);
+    };
+    connection
+        .prepare_cached("SELECT bot,bot_name,gone FROM ledger_threads WHERE device=?1 AND id=?2")
+        .map_err(failed)?
+        .query_row(params![session.device_id, session.session_id], |row| {
+            Ok(ThreadSource {
+                bot: row.get(0)?,
+                bot_name: row.get(1)?,
+                number,
+                item: None,
+                gone: row.get(2)?,
+            })
+        })
+        .optional()
+        .map_err(failed)
 }
 
 #[cfg(test)]

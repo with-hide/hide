@@ -153,6 +153,13 @@ pub struct SessionRef {
     pub id: String,
 }
 
+impl SessionRef {
+    /// What this conversation is (PRD bot-thread-analysis D-10).
+    pub fn conversation(&self) -> crate::links::ledger::Conversation<&Self> {
+        crate::links::ledger::Conversation::stored(&self.agent, &self.id, self)
+    }
+}
+
 /// A fact before the store numbered it: what a source hands the ledger.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Observation {
@@ -180,6 +187,11 @@ pub struct Observation {
     /// What the operator said, for a repeated request or an ignored card.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub said: Option<Said>,
+    /// For a Hide Bot thread's record, the thread item it rests on: the
+    /// message the turn answered, where its evidence chip opens the thread
+    /// (PRD bot-thread-analysis B15); an older Hide reads past it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
 }
 
 /// The operator's words behind a [`Signal::RepeatedRequest`] or a
@@ -304,6 +316,9 @@ pub struct RecordEntry {
     pub always: bool,
     pub improvement: Option<ImprovementKind>,
     pub said: Option<Said>,
+    /// The thread item a Hide Bot thread's record rests on
+    /// ([`Observation::item`]).
+    pub item: Option<u64>,
     /// The line it is on, if any.
     pub line: Option<super::notebook::LineId>,
     /// No run has attached or passed it yet.
@@ -348,6 +363,7 @@ mod tests {
             head: None,
             improvement: None,
             said: None,
+            item: None,
         }
     }
 
@@ -379,6 +395,7 @@ mod tests {
             head: None,
             improvement: None,
             said: None,
+            item: None,
         };
         assert_eq!(check(3).key(), check(3).key());
         assert_ne!(check(3).key(), check(4).key());

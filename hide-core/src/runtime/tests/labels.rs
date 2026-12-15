@@ -1036,12 +1036,13 @@ fn turn_end_owed_overlay(seq: u64) -> LabelOverlay {
     LabelOverlay::of_records([(&PANE.to_owned(), &record)], true, false)
 }
 
-/// status-marks D-16, B27: a turn the label read as done is announced Done
-/// once that verdict lands, though the background task it started still runs;
-/// until the read lands it is held like any other turn end.
+/// status-marks D-16, B27: a turn the label read as done stands in Done once
+/// that verdict lands, though the background task it started still runs;
+/// until the read lands it is held like any other turn end. A finished turn
+/// is never a notice (operator decision 2026-12-03).
 #[test]
-fn a_turn_read_as_done_is_announced_done_past_the_background_task_it_left() {
-    use crate::agent_state::push::{NoticeState, Transitions};
+fn a_turn_read_as_done_is_done_past_the_background_task_it_left_and_rings_nothing() {
+    use crate::agent_state::push::Rings as Transitions;
     use hide_session::turns::WakeMark;
     let mut runtime = runtime();
     let mut transitions = Transitions::default();
@@ -1077,7 +1078,7 @@ fn a_turn_read_as_done_is_announced_done_past_the_background_task_it_left() {
         crate::labels::analysis::LabelEnd::Done,
     ));
     runtime.ingest_session(Ok(claude_projection("done", 5)));
-    assert_eq!(look(&runtime), [NoticeState::Done]);
+    assert_eq!(look(&runtime), []);
     let row = row(&runtime);
     assert_eq!(
         (&row["group"], &row["mark"], &row["background_left"]),
@@ -1095,7 +1096,7 @@ fn a_turn_read_as_done_is_announced_done_past_the_background_task_it_left() {
 /// waiting ring.
 #[test]
 fn a_turn_ending_with_a_background_task_is_never_announced_done() {
-    use crate::agent_state::push::{NoticeState, Transitions};
+    use crate::agent_state::push::Rings as Transitions;
     use hide_session::turns::WakeMark;
     let mut runtime = runtime();
     let mut transitions = Transitions::default();
@@ -1135,8 +1136,8 @@ fn a_turn_ending_with_a_background_task_is_never_announced_done() {
     assert_eq!((group, notices.len()), ("working".into(), 0));
     assert_eq!(row(&runtime)["wait"], "background");
 
-    // The same turn end with no task is a finish, announced once the read says
-    // nothing will wake the agent.
+    // The same turn end with no task is a finish once the read says nothing
+    // will wake the agent, which rings nothing either.
     let mut runtime = super::runtime();
     let mut transitions = Transitions::default();
     runtime.ingest_session(Ok(claude_projection("working", 4)));
@@ -1168,13 +1169,8 @@ fn a_turn_ending_with_a_background_task_is_never_announced_done() {
             "local",
         ))
         .0;
-    assert_eq!(
-        announced
-            .iter()
-            .map(|notice| notice.state)
-            .collect::<Vec<_>>(),
-        [NoticeState::Done]
-    );
+    assert!(announced.is_empty());
+    assert_eq!(row(&runtime)["group"], "done");
 }
 
 /// D-9: Claude Code's Esc sends no Stop and, often, no `idle_prompt`. The

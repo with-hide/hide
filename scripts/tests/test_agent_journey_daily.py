@@ -288,10 +288,11 @@ class Summary(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "the daily runner uses macOS flock and signals")
 class Runner(unittest.TestCase):
-    SETTINGS = {"toolchain_bin": "/nowhere", "rustup_home": "/nowhere", "cargo_lock": "/nowhere"}
-
     def setUp(self):
         self.root = Path(tempfile.mkdtemp())
+        # A lock the run can make, as the machine's shared one must be.
+        self.settings = {"toolchain_bin": "/nowhere", "rustup_home": "/nowhere",
+                         "cargo_lock": str(self.root / "cargo.lock")}
         self.addCleanup(lambda: __import__("shutil").rmtree(self.root, ignore_errors=True))
         self.runs = self.root / "runs"
         # The run's own account home: the runner maintains folders there, so a
@@ -313,7 +314,7 @@ class Runner(unittest.TestCase):
     def run_with(self, failure):
         (self.root / "request.json").write_text(json.dumps({"commit": "b" * 40, "id": "0123abcd"}))
         with mock.patch.object(daily, "checkout", side_effect=failure):
-            code = daily.run(self.SETTINGS)
+            code = daily.run(self.settings)
         return code, json.loads((self.root / daily.RECORD).read_text())
 
     def test_cli_links_replace_atomically_and_refuse_a_linked_parent(self):
@@ -353,14 +354,14 @@ class Runner(unittest.TestCase):
                 mock.patch.object(account, "removable", REMOVABLE), \
                 mock.patch.object(daily, "checkout", side_effect=daily.Stage("checkout failed")), \
                 mock.patch.object(Path, "unlink", side_effect=AssertionError("request must not unlink")):
-            self.assertEqual(daily.run(self.SETTINGS), 1)
+            self.assertEqual(daily.run(self.settings), 1)
             archived = list(runs.glob("daily-*/request.json"))
             self.assertEqual(len(archived), 1)
             self.assertEqual(json.loads(archived[0].read_text()), asked)
             self.assertFalse(request.exists())
             request.symlink_to(archived[0])
             with self.assertRaises(RuntimeError):
-                daily.run(self.SETTINGS)
+                daily.run(self.settings)
             self.assertTrue(request.is_symlink())
             self.assertEqual(json.loads(archived[0].read_text()), asked)
 
@@ -400,7 +401,7 @@ class Runner(unittest.TestCase):
         with mock.patch.object(daily, "checkout", return_value="c" * 40), mock.patch.object(daily, "install_clis"), \
                 mock.patch.object(daily, "build"), mock.patch.object(daily, "check_outside", side_effect=outside), \
                 mock.patch.object(daily, "step", side_effect=journey):
-            code = daily.run(self.SETTINGS)
+            code = daily.run(self.settings)
         record = json.loads((self.root / daily.RECORD).read_text())
         self.assertEqual((code, record["run"]), (0, "ok"))
         selected = journeys[0][journeys[0].index("--agents") + 1].split(",")
@@ -436,7 +437,7 @@ class Runner(unittest.TestCase):
         with mock.patch.object(daily, "checkout", return_value="c" * 40), mock.patch.object(daily, "install_clis"), \
                 mock.patch.object(daily, "build"), mock.patch.object(daily, "check_outside", return_value="answers"), \
                 mock.patch.object(daily, "step", side_effect=journey):
-            code = daily.run(self.SETTINGS)
+            code = daily.run(self.settings)
         record = json.loads((self.root / daily.RECORD).read_text())
         self.assertEqual((code, record["run"], record["request"]), (0, "ok", "0123abcd"))
         self.assertEqual(len(list(self.runs.glob("daily-*/request.json"))), 1)
@@ -450,7 +451,7 @@ class Runner(unittest.TestCase):
         with mock.patch.object(daily, "checkout", return_value="c" * 40), mock.patch.object(daily, "install_clis"), \
                 mock.patch.object(daily, "build"), mock.patch.object(daily, "check_outside", return_value="answers"), \
                 mock.patch.object(daily, "step", return_value=(2, refusal)):
-            code = daily.run(self.SETTINGS)
+            code = daily.run(self.settings)
         record = json.loads((self.root / daily.RECORD).read_text())
         self.assertEqual((code, record["run"], record["exit"]), (1, "journey left no report", 2))
         kept = list(self.runs.glob("daily-*/journey-output.txt"))
@@ -459,6 +460,110 @@ class Runner(unittest.TestCase):
         self.assertEqual(kept[0].stat().st_mode & 0o077, 0)
         self.assertEqual(kept[0].parent.stat().st_mode & 0o077, 0)
         self.assertNotIn("invalid_agent_selection", "".join(p.read_text() for p in self.root.rglob("*.log")))
+
+    def run_after_build(self, code, printed, broken=()):
+        """A run whose build exits `code` after printing `printed` and leaves the journey's programs in a
+        checkout of the test's own, each one a program but those in `broken`, which are left as the run of
+        2026-12-05 left hided: a few KiB of data that cannot run. Its record, the steps it ran, and whether
+        target is still there."""
+        checkout = self.root / "hide"
+        (checkout / "contracts").mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(daily.CHECKOUT / "contracts/agent-journey.json", checkout / "contracts/agent-journey.json")
+        for program in (program for _, programs in daily.BUILDS for program in programs):
+            path = checkout / "target/debug" / program
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(os.urandom(2864) if program in broken else b"#!/bin/sh\n")
+            path.chmod(0o644 if program in broken else 0o755)
+        output = daily.Tail(daily.OUTPUT_TAIL)
+        output.data += printed
+        steps = []
+
+        def step(owner, name, argv, stream, env, seconds, cwd=None):
+            steps.append(name)
+            return (code, output) if name == "build" else (0, daily.Tail(daily.OUTPUT_TAIL))
+
+        with mock.patch.object(daily, "CHECKOUT", checkout), mock.patch.object(daily, "checkout", return_value="c" * 40), \
+                mock.patch.object(daily, "install_clis"), mock.patch.object(daily, "step", side_effect=step), \
+                mock.patch.object(daily, "check_outside", return_value="login needed"):
+            daily.run(self.settings)
+        record = json.loads((self.root / daily.RECORD).read_text())
+        logs = "".join(path.read_text() for path in (self.root / "logs").iterdir())
+        for private in PRIVATE.split():
+            self.assertNotIn(private, json.dumps(record) + logs)
+        return record, steps, (checkout / "target").exists()
+
+    def test_a_build_that_leaves_a_broken_program_stops_there_and_the_next_build_starts_clean(self):
+        # cargo counts a program whose debug-info strip failed as built, so only a target made anew makes it again.
+        record, steps, target = self.run_after_build(0, f"Finished `dev` profile in {PRIVATE}\n".encode(),
+                                                     broken=("hided",))
+        self.assertEqual((record["run"], steps, target), ("build left a broken program", ["build"], False))
+
+    def test_a_build_that_ran_out_of_room_says_so(self):
+        for code, printed, broken in (
+                # The run of 2026-12-05: rustc only warns, and the build exits 0.
+                (0, "warning: stripping debug info with `rust-objcopy` failed: exit status: 1\n"
+                    "  = note: LLVM ERROR: IO failure on output stream: No space left on device\n", ("hided",)),
+                (101, f"error: failed to write {PRIVATE}: No space left on device (os error 28)\n", ()),
+                (101, "ld: write() failed, errno=28\nclang: error: linker command failed with exit code 1\n", ())):
+            with self.subTest(printed=printed.splitlines()[-1]):
+                record, steps, target = self.run_after_build(code, printed.encode(), broken)
+                self.assertEqual((record["run"], steps, target), ("no room to build", ["build"], False))
+
+    def test_a_build_that_fails_for_its_code_keeps_target(self):
+        # A unit that failed is not counted built: the next build makes it again from what target keeps.
+        record, steps, target = self.run_after_build(101, b"error[E0425]: cannot find value `x` in this scope\n")
+        self.assertEqual((record["run"], steps, target), ("build failed", ["build"], True))
+
+    def test_a_build_that_leaves_every_program_goes_on_to_the_agents(self):
+        record, steps, target = self.run_after_build(0, b"Finished `dev` profile\n")
+        self.assertEqual((record["run"], steps, target), ("ok", ["build", "controller provider"], True))
+        self.assertEqual({row["outside"] for row in record["agents"] if "outside" in row}, {"login needed"})
+
+    def unmakeable_folder(self, *present):
+        """A folder this account cannot create files in, as the journey account cannot in another account's
+        home, holding the files named `present`."""
+        folder = self.root / "another-home"
+        folder.mkdir()
+        for name in present:
+            (folder / name).touch()
+        folder.chmod(0o555)
+        self.addCleanup(folder.chmod, 0o755)
+        return folder
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root creates files in any folder")
+    def test_the_build_runs_only_under_a_lock_the_account_can_make_again(self):
+        # The run of 2026-12-12: the lock in another account's home was gone, lockf could not make it again
+        # (exit 73), and the record said `build failed`, which reads as Hide's code.
+        folder = self.unmakeable_folder("present.lock")
+        for case, lock, run, steps in (
+                ("removed from a folder the account cannot write", folder / "removed.lock",
+                 "build lock unavailable", []),
+                ("there today, but lost for good once removed", folder / "present.lock",
+                 "build lock unavailable", []),
+                ("removed from a folder the account can write", self.root / "removed.lock",
+                 "ok", ["build", "controller provider"])):
+            with self.subTest(case):
+                self.settings["cargo_lock"] = str(lock)
+                record, ran, target = self.run_after_build(0, b"Finished `dev` profile\n")
+                self.assertEqual((record["run"], ran, target), (run, steps, True))
+        self.assertTrue((self.root / "removed.lock").is_file())
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root creates files in any folder")
+    def test_setup_refuses_a_lock_the_account_could_not_make_again_and_writes_nothing(self):
+        checkout = self.root / "hide"
+        checkout.mkdir()
+        args = SimpleNamespace(cargo_lock=self.unmakeable_folder() / "cargo.lock", toolchain_bin=self.root,
+                               rustup_home=self.root)
+        said = io.StringIO()
+        with mock.patch.object(daily, "CHECKOUT", checkout), \
+                mock.patch.object(daily.account, "administrator", return_value=False), \
+                mock.patch.object(daily, "install_clis", side_effect=AssertionError("setup went on")), \
+                contextlib.redirect_stderr(said):
+            code = daily.setup(args)
+        self.assertEqual(code, 2)
+        self.assertTrue(said.getvalue().startswith("refused: the shared cargo lock must be in a folder"))
+        self.assertFalse((self.root / "settings.json").exists())
+        self.assertFalse((Path.home() / account.MARKER).exists())
 
     def test_a_step_logs_its_exit_and_nothing_it_printed(self):
         stream = io.StringIO()
@@ -548,7 +653,7 @@ class Runner(unittest.TestCase):
                 mock.patch.object(daily, "install_clis"), mock.patch.object(daily, "build"), \
                 mock.patch.object(daily, "check_outside", return_value="answers"), \
                 mock.patch.object(daily, "step", side_effect=journey):
-            code = daily.run(self.SETTINGS)
+            code = daily.run(self.settings)
         record = json.loads((self.root / daily.RECORD).read_text())
         self.assertEqual((code, record["run"], record["exit"]), (1, "agent stores over cap", 0))
         self.assertTrue(all(row["result"] in ("pass", "excluded") for row in record["agents"]))
@@ -561,7 +666,7 @@ class Runner(unittest.TestCase):
         with mock.patch.object(daily, "STORES_CAP", 1000), mock.patch.object(daily, "checkout", work), \
                 mock.patch.object(daily, "install_clis", work), mock.patch.object(daily, "build", work), \
                 mock.patch.object(daily, "check_outside", work), mock.patch.object(daily, "step", work):
-            code = daily.run(self.SETTINGS)
+            code = daily.run(self.settings)
         record = json.loads((self.root / daily.RECORD).read_text())
         self.assertEqual((code, record["run"], record["stores_mb"]), (1, "agent stores over cap", 0))
         self.assertTrue((self.home / ".pi/agent/sessions/--probe--/e.jsonl").exists())
@@ -569,7 +674,7 @@ class Runner(unittest.TestCase):
     def test_a_run_outside_the_journey_account_makes_nothing(self):
         # The real check, whatever account runs the tests: none is the journey's here.
         with mock.patch.object(daily.account, "dedicated", DEDICATED), self.assertRaises(RuntimeError):
-            daily.run(self.SETTINGS)
+            daily.run(self.settings)
         self.assertEqual(list(self.root.iterdir()), [self.home])
 
     @unittest.skipUnless(sys.platform == "darwin", "the journey account is macOS's")

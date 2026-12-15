@@ -38,6 +38,11 @@ pub const HIDE_PANE_ID: &str = hide_agent_hooks::pane::HIDE_PANE_ID;
 pub const HIDE_INSTALL: &str = hide_agent_hooks::route::INSTALL_VARIABLE;
 pub const HIDE_INSTALL_CLI: &str = hide_agent_hooks::route::CLI_VARIABLE;
 pub const HIDE_CAP_REF: &str = "HIDE_CAP_REF";
+/// Set by Desk on a Hide Bot seat's process (optional): when its
+/// `HIDE_CAP_REF` is gone, the seat ended and the command is refused
+/// `desk_not_running`, never retried as a pane's bootstrap. Absent, a gone
+/// reference falls back to that bootstrap as before.
+pub const HIDE_DESK_SEAT: &str = hide_desk::adapter::SEAT_VARIABLE;
 /// Which bot a `hide` command runs as, when its home keeps several bots'
 /// keys (`access_cli`).
 pub const HIDE_BOT: &str = "HIDE_BOT";
@@ -296,8 +301,8 @@ pub const REGISTRY: &[EnvKey] = &[
     EnvKey {
         key: HIDE_TEST_MEMORY_PRESSURE_FILE,
         required: false,
-        format: "absolute path of a file holding `normal`, `warning` or `critical`, read at each answer; test-only, set by a runtime test or an isolated candidate",
-        absent_behavior: "This machine's node answers the memory pressure its operating system reports (`hide_platform::memory::pressure`), which agent sleep reads to put the longest-idle agent to sleep under pressure",
+        format: "absolute path of a file holding `normal`, `warning` or `critical` (bare or as `level=<word>`), optionally followed by `available_gb=<n>` and `total_gb=<n>`, read at each answer; test-only, set by a runtime test or an isolated candidate",
+        absent_behavior: "This machine's node answers the memory pressure its operating system reports (`hide_platform::memory::pressure`), which agent sleep reads to put the longest-idle agent to sleep under pressure and a wait on free memory reads to be met",
     },
     EnvKey {
         key: HOME,
@@ -618,10 +623,13 @@ fn resolve(mut read: impl FnMut(&str) -> Option<String>) -> (Env, Vec<EnvError>)
         }
         other => other,
     };
-    // A Claude Code background session carries the pane name of whichever
-    // client started its supervisor, not of a pane it runs in
-    // (`hide_agent_hooks::pane::detached`).
-    let pane_id = pane_id.filter(|_| !hide_agent_hooks::pane::detached(&mut read));
+    // A command keeps the pane its environment names, a Claude Code
+    // background session's too (`hide_agent_hooks::pane::detached`, which
+    // only keeps such a session's hook reports from speaking for a pane):
+    // the name is a claim the daemon proves by the caller's process, and a
+    // session whose supervisor runs outside that pane is bound by its folder
+    // instead (`pane_auth::attest_bootstrap`). A process that names a pane
+    // is never an outside program, so it never runs as a bot's key (B19).
     let install = read(HIDE_INSTALL).filter(|value| !value.is_empty());
     let access = bot_name(read(HIDE_BOT), read(HIDE_ACCESS), &mut errors);
     let tailscale_bin = match read(HIDE_TAILSCALE_BIN) {

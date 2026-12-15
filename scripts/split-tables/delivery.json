@@ -145,6 +145,19 @@
       ]
     },
     {
+      "name": "start-hook",
+      "title": "Whether a spawn's agent has Hide's hook",
+      "code": [
+        "hide-core/src/runtime/start_hook.rs",
+        "hide-core/src/coordination/executor.rs",
+        "hide-kit/src/lib.rs",
+        "hide-kit/src/record.rs"
+      ],
+      "sections": [
+        "Judging the hook before a start"
+      ]
+    },
+    {
       "name": "pane-commands",
       "title": "Pane commands, worktree removal and verification",
       "code": [

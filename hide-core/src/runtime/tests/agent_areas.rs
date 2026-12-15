@@ -1079,6 +1079,7 @@ pub(super) fn register_folder(runtime: &mut Runtime, name: &str) -> String {
             path: path.clone(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         });
     runtime.rebuild_catalog();
     workspace::checkout_id_for_path(&id, Path::new(&path))
@@ -2373,6 +2374,7 @@ fn checkouts_with_no_tab_get_no_saved_workspace_however_many_are_listed() {
             path: format!("/idle-{index}"),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         });
     }
     runtime.rebuild_catalog();

@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.PermissionState;
 import com.getcapacitor.Plugin;
@@ -18,6 +19,8 @@ import com.getcapacitor.annotation.Permission;
 import com.getcapacitor.annotation.PermissionCallback;
 import com.google.android.gms.tasks.Tasks;
 import com.google.firebase.messaging.FirebaseMessaging;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -33,7 +36,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * tap named, the demo's sample and the system's notification settings. There is no call that reads a private key, sends
  * an action or takes a key of the caller's own, and a frame that is not the app's main frame never reaches this class
  * ({@link BridgeGate}). The answer to {@code enable} and {@code registration} names Google's service ({@code service:
- * "fcm"}) and has no environment, since FCM has one host.
+ * "fcm"}) and has no environment, since FCM has one host. Once a computer's list has arrived the page reads what this phone
+ * shows ({@code notices}) and settles that computer's notices ({@code settle}): those whose lines left its 내 차례 close.
+ * The count the page sends with it is for the iOS app's icon number; Android has none to set (a launcher counts the
+ * notifications themselves).
  */
 @CapacitorPlugin(name = "HidePush", permissions = @Permission(strings = { Manifest.permission.POST_NOTIFICATIONS }, alias = HidePushPlugin.NOTIFICATIONS))
 public class HidePushPlugin extends Plugin {
@@ -277,6 +283,57 @@ public class HidePushPlugin extends Plugin {
     private static String word(JSObject words, String key) {
         String value = words.optString(key, "");
         return value.length() > 200 ? value.substring(0, 200) : value;
+    }
+
+    /**
+     * The notifications this phone shows of the computers whose notices it opens, each with its computer and line, and
+     * those computers: the page asks each of them for its list and closes what left it ({@code settle}).
+     */
+    @PluginMethod
+    public void notices(PluginCall call) {
+        work.execute(() -> {
+            List<String> rooms;
+            try {
+                rooms = store.rooms();
+            } catch (SealedFiles.Failure failure) {
+                fail(call, failure.code);
+                return;
+            }
+            JSArray delivered = new JSArray();
+            for (NoticeCleanup.Shown shown : Notices.shown(getContext())) {
+                if (shown.room == null || shown.tag == null || !rooms.contains(shown.room)) continue;
+                JSObject one = new JSObject();
+                one.put("room", shown.room);
+                one.put("tag", shown.tag);
+                delivered.put(one);
+            }
+            JSObject answer = new JSObject();
+            answer.put("rooms", new JSArray(rooms));
+            answer.put("delivered", delivered);
+            call.resolve(answer);
+        });
+    }
+
+    /** One computer's list has arrived: its notifications the page names ({@code close}) close, never another computer's. */
+    @PluginMethod
+    public void settle(PluginCall call) {
+        String room = room(call);
+        if (room == null) return;
+        // The count is for the iOS app's icon number, and absent when the page could not know it.
+        Integer count = call.getInt("count");
+        if (count != null && count < 0) {
+            fail(call, "invalid_count");
+            return;
+        }
+        List<String> close = new ArrayList<>();
+        JSArray tags = call.getArray("close", new JSArray());
+        for (int index = 0; index < tags.length(); index++) {
+            Object tag = tags.opt(index);
+            if (tag instanceof String && !((String) tag).isEmpty() && ((String) tag).length() <= 768) close.add((String) tag);
+        }
+        JSObject answer = new JSObject();
+        answer.put("closed", Notices.close(getContext(), room, close));
+        call.resolve(answer);
     }
 
     /** This app's notification settings, where a refused permission is turned on again. No address comes from the caller. */

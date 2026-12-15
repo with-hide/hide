@@ -14,9 +14,10 @@
 //! marker lists is there ([`placed`]): one that lost a file after it was
 //! placed is placed again.
 //!
-//! A build is up to [`build::MAX_BYTES`], and its link may be slow: the
-//! host takes each file a piece at a time into a file beside its name, so
-//! no file is held in memory and no file has a time it must arrive in.
+//! A build a host takes is up to [`build::MAX_BYTES`], and its link may be
+//! slow: the host takes each file a piece at a time into a file beside its
+//! name, so no file is held in memory and no file has a time it must arrive
+//! in.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -174,7 +175,9 @@ impl GuestBuild {
 /// build is placed there whole: its marker names it and lists its files,
 /// the list carries what a node runs with ([`runs_a_node`]), and every one
 /// of them is there at the size the list names, a program one this machine
-/// runs ([`Marker`], [`as_listed`]). Reads each file's size and mode, never
+/// runs ([`Marker`], [`as_listed`]), whatever the files come to together:
+/// [`build::MAX_BYTES`] bounds what a host takes ([`place`]), not a folder
+/// it holds ([`build::check_list`]). Reads each file's size and mode, never
 /// its bytes, so a node's start costs no read of its build; the one
 /// exception is a marker of the earlier form, read once into this one
 /// ([`adopt`]).
@@ -187,7 +190,7 @@ pub fn placed(root: &Path, id: &str, os: &str) -> Option<PathBuf> {
         Err(_) => return None,
     };
     let whole = marker.id == id
-        && build::check(id, &marker.files).is_ok()
+        && build::check_list(id, &marker.files).is_ok()
         && runs_a_node(&marker.files, os).is_ok()
         && marker.files.iter().all(|file| {
             std::fs::metadata(path_in(&folder, file)).is_ok_and(|found| as_listed(&found, file))
@@ -719,6 +722,46 @@ mod tests {
         );
         assert!(!root.path().join(&id).exists(), "nothing of it is written");
         assert_eq!(placed(root.path(), &id, std::env::consts::OS), None);
+    }
+
+    /// The cap on a build ([`build::MAX_BYTES`]) is on what a host takes:
+    /// one past it is refused before a byte is read, while a build already
+    /// in its folder counts as placed whatever its size, as a development
+    /// build a journey places for its host does (with-hide/hide#3417).
+    #[test]
+    fn a_build_past_the_cap_is_never_taken_but_counts_once_placed() {
+        let root = tempfile::tempdir().unwrap();
+        let program = device_program(HELPER_NAME, std::env::consts::OS);
+        let (mut files, _) = whole(b"node");
+        let node = files.iter_mut().find(|file| file.path == program).unwrap();
+        node.size = build::MAX_BYTES + 1;
+        let id = build::id_of(&files);
+        let folder = root.path().join(&id);
+
+        let refused = place(root.path(), &id, &files, &mut io::empty()).unwrap_err();
+        assert_eq!(refused, "the build is larger than a build may be");
+        assert!(!folder.exists(), "nothing of it is written");
+
+        // Placed by a hand: each file at its listed length, which sets the
+        // length and writes none of its bytes, then the marker.
+        for file in &files {
+            let path = path_in(&folder, file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::File::create(&path)
+                .unwrap()
+                .set_len(file.size)
+                .unwrap();
+            #[cfg(unix)]
+            if file.executable {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+            }
+        }
+        mark(&folder, &id, &files).unwrap();
+        assert_eq!(
+            placed(root.path(), &id, std::env::consts::OS),
+            Some(folder.join(&program))
+        );
     }
 
     /// A file larger than a piece is taken a piece at a time, however few

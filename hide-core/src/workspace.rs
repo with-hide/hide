@@ -145,6 +145,7 @@ pub fn registration(
         path: path::to_wire_lossy(&path),
         device_id: device_id.to_owned(),
         pinned: false,
+        temporary: None,
     })
 }
 

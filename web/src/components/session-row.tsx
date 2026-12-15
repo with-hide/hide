@@ -3,19 +3,35 @@ import { cn } from "../lib/utils";
 import { Hint } from "./ui/tooltip";
 
 /**
- * The task row's body (PRD session-docs-and-assistant D-72): the marks at the
- * left, then the title line and the lines under it. The sidebar's agent row,
- * `SessionRow` and the session record's children all draw it, so a session
- * reads the same wherever it is listed; the row around it owns the press, the
- * hover and the tree.
+ * A session as a row, in every list that names one (PRD session-docs-and-assistant D-72; mission-132 ②, the
+ * sidebar's one row): the marks at the left, then three lines, so a session reads the same wherever it is listed.
+ *
+ * 1. `head`: the title and, at its end, the PR chip, the mission chip of the mission it conducts and the time; no
+ *    other chip, so a project never pushes the title out, and the title is cut first, the chips and the time never.
+ * 2. `detail`: the question while the row asks the operator, the result while it waits to be read, nothing
+ *    otherwise (`detailLine` in `agentRow.ts` decides it from the core's line); the `도는 중` tray, which lists a
+ *    session only while it works, puts what it does now there when that leaves it empty (`SessionLine`, `thread-asks.tsx`).
+ * 3. `foot`: where the session belongs, its project, or the tool or automation that owns it, and then its
+ *    chips (branch, device, the View to look at); a bot thread's row names no bot there, its face says it. Inside the project tree the
+ *    rows above already say the project, so it is left out there and the row is indented instead.
+ *
+ * Each line under the title is drawn only when it has something, and both start under the title, line two in the
+ * muted grey of line three unless it asks for the eye (`QUIET_LINE_TONE`, `agentRow.ts`). The row around the body
+ * owns the press, the hover and the tree; the body owns the row's height, its padding of `--spacing-xs` above and
+ * below, so rows stand 8 apart and a three-line row never reads as one block with the next (operator decision 2026-12-06).
  *
  * `row` is the sidebar's shape, its marks and title on one line height.
+ * `menu` is the same inside a menu's item, which pads itself.
  * `record` is the session record's child, a medium caption title over a micro
  * line, its mark set down to the title's first line.
+ * `phone` is the phone list's row (mission-131): the same marks and lines at the phone's text sizes, the title line in
+ * `text-title` and the lines under it in `text-body`, each as tall as its own text, and the row at least a touch target tall.
  */
 export function SessionRowBody({
   mark,
   head,
+  detail,
+  foot,
   children,
   size = "row",
   markHidden = false,
@@ -24,26 +40,71 @@ export function SessionRowBody({
 }: {
   /** The status mark, and in the sidebar the agent's mark beside it. */
   mark: ReactNode;
-  /** The title line: the title, its chips and the right end. */
+  /** The title line: the title, the small marks that belong to it and the right end. */
   head: ReactNode;
-  /** The lines under the title. */
+  /** Line two: the question or the result; null draws no line. */
+  detail?: ReactNode;
+  /** Line three: the project, a bot's or a tool's name, then the chips; null draws no line. */
+  foot?: ReactNode;
+  /** What stands under the lines: the buttons a row's ask offers. */
   children?: ReactNode;
-  size?: "row" | "record";
+  size?: SessionRowSize;
   /** The row's own name already says what the marks say. */
   markHidden?: boolean;
   className?: string;
   markClassName?: string;
 }) {
-  const record = size === "record";
+  const look = SIZE[size];
   return (
-    <span className={cn("flex min-w-0 flex-1 items-start", record ? "gap-sm" : "gap-xs", className)} data-session-row-body={size}>
-      <span className={cn("flex shrink-0", record ? "mt-xs" : "min-h-(--size-sidebar-line) items-center gap-xs", markClassName)} aria-hidden={markHidden || undefined}>{mark}</span>
-      <span className={cn("min-w-0 flex-1", !record && "flex flex-col")}>
-        <span className={record ? "block min-w-0" : "flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs"}>{head}</span>
+    <span className={cn("flex min-w-0 flex-1 items-start", look.body, className)} data-session-row-body={size}>
+      <span className={cn("flex shrink-0", look.mark, markClassName)} aria-hidden={markHidden || undefined}>{mark}</span>
+      <span className={cn("min-w-0 flex-1", size !== "record" && "flex flex-col")}>
+        <span className={look.head} data-session-row-head="true">{head}</span>
+        {detail ? <span className={cn("flex min-w-0", look.detail)} data-session-row-detail="true">{detail}</span> : null}
+        {foot ? <span className={cn("flex min-w-0 items-center gap-xs text-muted-foreground", look.foot)} data-session-row-foot="true">{foot}</span> : null}
         {children}
       </span>
     </span>
   );
+}
+
+export type SessionRowSize = "row" | "menu" | "record" | "phone";
+
+/** Each size's classes for the row's parts; the lines, their order and what decides them are the same in every size. */
+const SIZE: Record<SessionRowSize, { body: string; mark: string; head: string; detail: string; foot: string }> = {
+  row: {
+    body: "gap-xs py-xs",
+    mark: "min-h-(--size-sidebar-line) items-center gap-xs",
+    head: "flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs",
+    detail: "text-caption leading-(--size-sidebar-line-detail)",
+    foot: "mt-px min-h-(--size-sidebar-line-detail) text-caption leading-(--size-sidebar-line-detail)",
+  },
+  menu: {
+    body: "gap-xs",
+    mark: "min-h-(--size-sidebar-line) items-center gap-xs",
+    head: "flex min-h-(--size-sidebar-line) min-w-0 items-center gap-xs",
+    detail: "text-caption leading-(--size-sidebar-line-detail)",
+    foot: "mt-px min-h-(--size-sidebar-line-detail) text-caption leading-(--size-sidebar-line-detail)",
+  },
+  record: {
+    body: "gap-sm",
+    mark: "mt-xs",
+    head: "block min-w-0",
+    detail: "text-caption leading-(--size-sidebar-line-detail)",
+    foot: "mt-px min-h-(--size-sidebar-line-detail) text-caption leading-(--size-sidebar-line-detail)",
+  },
+  phone: {
+    body: "min-h-(--size-touch-target) gap-xs py-md",
+    mark: "min-h-lh items-center gap-xs text-title",
+    head: "flex min-h-lh min-w-0 items-center gap-xs text-title",
+    detail: "mt-xxs text-body",
+    foot: "mt-xxs min-h-lh text-body",
+  },
+};
+
+/** A row's project, bot or tool name at the head of its third line: muted, cut first, never wider than it needs. */
+export function RowPlace({ children, ...data }: { children: ReactNode } & Record<`data-${string}`, string | undefined>) {
+  return <span aria-hidden="true" className="pointer-events-none min-w-0 shrink truncate text-muted-foreground" {...data}>{children}</span>;
 }
 
 /**
@@ -116,7 +177,7 @@ export function SessionRow({
         onPress();
       } : undefined}
       onKeyDown={onKeyDown}
-      className={cn("group/row relative flex min-w-0 items-start gap-xs rounded-sm py-xs pr-xs pl-xs text-body outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring", onPress && "cursor-pointer", className)}
+      className={cn("group/row relative flex min-w-0 items-start gap-xs rounded-sm pr-xs pl-xs text-body outline-none hover:bg-accent focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring", onPress && "cursor-pointer", className)}
       data-session-row="true"
     >
       <SessionRowBody
@@ -132,8 +193,8 @@ export function SessionRow({
             </>
           ) : right ? <span className="flex shrink-0 items-center" data-session-row-right="true">{right}</span> : null}
         </>}
+        detail={line ? <span className={cn("min-w-0", line.wrap ? "whitespace-normal break-keep" : "truncate", line.className ?? "text-muted-foreground")} data-session-row-line="true">{line.text}</span> : null}
       >
-        {line ? <span className={cn("text-caption leading-(--size-sidebar-line-detail)", line.wrap ? "whitespace-normal break-keep [overflow-wrap:anywhere]" : "truncate", line.className ?? "text-muted-foreground")} data-session-row-line="true">{line.text}</span> : null}
         {below ? <span className="flex min-w-0 flex-wrap items-center gap-xs pt-xxs">{below}</span> : null}
         {children}
       </SessionRowBody>

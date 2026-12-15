@@ -253,9 +253,10 @@ impl Runtime {
             .map(|row| (row.pane_id.as_str(), row))
             .collect();
         let row_of = |record: &crate::coordination::AgentRecord| {
-            rows.get(record.pane_on(node).as_str())
+            let pane = record.pane_on(node);
+            rows.get(pane.as_str())
                 .copied()
-                .filter(|row| !record.ended && row.lineage_session == record.actor.session)
+                .filter(|row| runs_in(record, &pane, row))
         };
         let mut busy: BTreeSet<&str> = BTreeSet::new();
         // A tool's or a thread's registration has no row and runs nothing.
@@ -322,43 +323,27 @@ impl Runtime {
                         .contains(record.id.as_str())
                 {
                     let rested_at = checkpoint.and_then(|turn| turn.rested_at);
-                    // Keep the report from the first rest pass while a
-                    // read is owed. A later report can belong to new work.
-                    let said_at = record
-                        .child_turn
-                        .filter(|turn| turn.number == row.turn.number)
-                        .and_then(|turn| turn.report_at_rest)
-                        .or(record.said_at);
-                    let unresolved_report = checkpoint
-                        .filter(|turn| turn.request.is_none())
-                        .zip(said_at)
-                        .filter(|(turn, said)| {
-                            *said < began_at
-                                && turn
-                                    .previous_rest
-                                    .max(record.end.map(|end| end.at))
-                                    .is_none_or(|previous| previous < *said)
-                        })
-                        .map(|(_, said)| said);
-                    let deadline = unresolved_report
+                    let report =
+                        turn_report(record, row.turn.number, checkpoint.as_ref(), began_at);
+                    let deadline = report
+                        .unresolved
                         .and(rested_at)
                         .map(|at| at.saturating_add(REPORT_READ_WAIT_MS))
                         .filter(|deadline| now < *deadline);
                     if let Some(deadline) = deadline {
                         recheck_at = Some(recheck_at.map_or(deadline, |at: u64| at.min(deadline)));
                         if let Some(turn) = checkpoint.as_mut() {
-                            turn.report_at_rest = said_at;
+                            turn.report_at_rest = report.said_at;
                         }
                     } else {
-                        let report_cutoff = unresolved_report.unwrap_or(began_at);
                         seen.push((
                             record.id.clone(),
                             TurnEnd {
                                 turn: row.turn.number,
-                                began_at: Some(report_cutoff),
+                                began_at: Some(report.cutoff(began_at)),
                                 end: how,
                                 at: rested_at.unwrap_or(now),
-                                spoke: said_at.is_some_and(|said| said >= report_cutoff),
+                                spoke: report.spoke_at(began_at).is_some(),
                             },
                         ));
                     }
@@ -410,6 +395,55 @@ impl Runtime {
             self.child_saw(id, end);
         }
         out
+    }
+
+    /// Whether the delegated session in `row` rests on a turn that already
+    /// reached its parent, so a question Hide reads from that turn's words
+    /// (Hide AI's end question, the session's record asks) wakes the parent
+    /// no more: the core judged the turn's end, which the parent hears by the
+    /// turn's own ringing letter or else by Hide's end line
+    /// ([`Runtime::child_ends`]), or the turn's letter reached the parent
+    /// while a question standing on the row keeps the end from being judged
+    /// (`agent_state::turn::turn_end`), counted as that judging counts it
+    /// ([`turn_report`]). Thread 13 of 2026-12-04 was woken a second time by
+    /// such a question after its session's report. A turn still going on
+    /// reached no parent: a prompt the agent shows makes its turn
+    /// `TurnPhase::Asking` (`agent_state::agent_turn::own_phase`), so a
+    /// blocked child is always news, whenever the block came.
+    pub(in crate::runtime) fn child_told_with_turn(&self, row: &SidebarAgentSnapshot) -> bool {
+        if row.turn.phase != crate::model::TurnPhase::Resting || row.turn.number == 0 {
+            return false;
+        }
+        let Ok(ledger) = self.delivery_ledger.as_ref() else {
+            return false;
+        };
+        let node = self.node.as_str();
+        let Some(record) = ledger
+            .agents
+            .iter()
+            .find(|record| record.parent.is_some() && runs_in(record, &record.pane_on(node), row))
+        else {
+            return false;
+        };
+        let turn = row.turn.number;
+        if record.end.is_some_and(|end| end.turn == turn)
+            || self
+                .child_ends
+                .seen
+                .contains_key(&(record.id.clone(), turn))
+        {
+            return true;
+        }
+        let checkpoint = self.turns.checkpoint(row);
+        let Some(began_at) = checkpoint
+            .and_then(|turn| turn.started_at)
+            .or(row.turn.rested_start_unix_ms)
+        else {
+            return false;
+        };
+        turn_report(record, turn, checkpoint.as_ref(), began_at)
+            .spoke_at(began_at)
+            .is_some()
     }
 
     /// The store is to record `end` on registration `id`.
@@ -620,6 +654,71 @@ impl Runtime {
             Ok(()) => {}
             Err(_) => self.child_ends.refused.push((actor.clone(), end.clone())),
         }
+    }
+}
+
+/// Whether `row`, the row of pane `pane`, is live registration `record`'s:
+/// the pane it runs in on this machine, in the session it registered.
+fn runs_in(
+    record: &crate::coordination::AgentRecord,
+    pane: &str,
+    row: &SidebarAgentSnapshot,
+) -> bool {
+    !record.ended && row.pane_id == pane && row.lineage_session == record.actor.session
+}
+
+/// A child's last ringing letter to its parent as the turn it rests on
+/// counts it: the one rule the end's judging ([`Runtime::child_ends`]) and
+/// [`Runtime::child_told_with_turn`] both read.
+struct TurnReport {
+    /// The letter's moment: the report seen when the end began waiting for
+    /// its native request, kept while that read is owed since a later report
+    /// can belong to new work, else the registration's last one.
+    said_at: Option<u64>,
+    /// A report sent after the previous rest but before the core saw this
+    /// turn begin, while the turn's request is unread: it may be this turn's.
+    unresolved: Option<u64>,
+}
+
+impl TurnReport {
+    /// From when a letter is this turn's.
+    fn cutoff(&self, began_at: u64) -> u64 {
+        self.unresolved.unwrap_or(began_at)
+    }
+
+    /// When the turn's letter reached the parent, if one did.
+    fn spoke_at(&self, began_at: u64) -> Option<u64> {
+        self.said_at.filter(|said| *said >= self.cutoff(began_at))
+    }
+}
+
+/// Registration `record`'s report in its turn `turn`, which the core saw
+/// begin at `began_at`.
+fn turn_report(
+    record: &crate::coordination::AgentRecord,
+    turn: u64,
+    checkpoint: Option<&TurnCheckpoint>,
+    began_at: u64,
+) -> TurnReport {
+    let said_at = record
+        .child_turn
+        .filter(|child| child.number == turn)
+        .and_then(|child| child.report_at_rest)
+        .or(record.said_at);
+    let unresolved = checkpoint
+        .filter(|turn| turn.request.is_none())
+        .zip(said_at)
+        .filter(|(turn, said)| {
+            *said < began_at
+                && turn
+                    .previous_rest
+                    .max(record.end.map(|end| end.at))
+                    .is_none_or(|previous| previous < *said)
+        })
+        .map(|(_, said)| said);
+    TurnReport {
+        said_at,
+        unresolved,
     }
 }
 

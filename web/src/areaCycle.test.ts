@@ -4,6 +4,7 @@ import { agentOrigin, areaCycle, focusedCycleScope, placeCycle, placeOrigin } fr
 import { noteAreaFrame } from "./areaFrames";
 import { adjacentDisplay, areaGeometry } from "./areaLayout";
 import { createActions } from "./actions";
+import { DESK_ROOM_CLOSED } from "./deskRoom";
 import { commitCycle, deskReturn, reconcileHeldCycle } from "./keyboard";
 import { configurePlaceVisits, expectPlace, observeEntries, observePlace, paneKey, recentPlaces, resetRecent, tabSurface } from "./recent";
 import { drawnPair, stripDisplays } from "./pairView";
@@ -334,8 +335,7 @@ describe("recent place cycle: agent panes (issue 301)", () => {
   });
 });
 
-// The devices fixture with a mission of this Mac, one of the mini, one an
-// external tool keeps, an automation with two runs not looked at, and Desk
+// The devices fixture with a mission of this Mac, one of the mini, an automation with two runs not looked at, and Desk
 // switched on.
 function places(): SnapshotRest {
   const rest = visited();
@@ -343,18 +343,17 @@ function places(): SnapshotRest {
   rest.missions = { items: [
     mission("m-here", "payments refactor", "local", "w"),
     mission("m-mini", "remote release", "mini", "remote:mini:workspace:w", { status: "merge_wait" }),
-    mission("m-tool", "tool's review", "local", "w", { tool: { connection: "conn-1", owns: true } }),
   ] } as never;
   useShellStore.setState({
     automations: { items: [{ id: "auto-1", name: "morning issues", unseen: 2 }], unseen: 2 } as never,
-    desk: { settings: { enabled: true } } as never,
+    desk: { settings: { enabled: true }, lane: {} } as never,
     deskJobs: { jobs: [] } as never,
   });
   return rest;
 }
 const mission = (id: string): RecentPlace => ({ kind: "mission", mission_id: id });
 const automation = (id: string): RecentPlace => ({ kind: "automation", automation_id: id });
-const desk: RecentPlace = { kind: "desk" };
+const desk: RecentPlace = { kind: "desk", bot: "hide" };
 const keys = (cycle: ReturnType<typeof placeCycle>) => cycle?.items.map((row) => row.key.replace("\u0000", ":"));
 
 describe("recent place cycle: missions, automations and Desk", () => {
@@ -362,6 +361,7 @@ describe("recent place cycle: missions, automations and Desk", () => {
     resetRecent();
     useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: false, cycle: null, missions: MISSION_ENTRY, automations: AUTOMATION_ENTRY });
     useShellStore.setState({ automations: null, desk: null, deskJobs: null });
+    useUiStore.setState({ deskRoom: DESK_ROOM_CLOSED });
     noteAreaFrame("agent", null);
     noteAreaFrame("view", null);
   });
@@ -391,28 +391,40 @@ describe("recent place cycle: missions, automations and Desk", () => {
     const rest = places(); draw(rest);
     for (const place of [pane("other-tab-pane"), mission("m-mini"), automation("auto-1"), desk, mission("m-here"), pane("t1-pane")]) observePlace(rest, place);
     const cycle = placeCycle(rest, owner)!;
-    expect(keys(cycle)).toEqual(["pane:t1-pane", "mission:m-here", "desk", "automation:auto-1", "mission:m-mini", "pane:other-tab-pane"]);
+    expect(keys(cycle)).toEqual(["pane:t1-pane", "mission:m-here", "desk:hide", "automation:auto-1", "mission:m-mini", "pane:other-tab-pane"]);
     expect(cycle.index).toBe(0);
     const rows = Object.fromEntries(cycle.items.map((row) => [row.key.replace("\u0000", ":"), row]));
     expect(rows["mission:m-here"]).toMatchObject({ title: "payments refactor", kind: "mission", detail: { kind: "mission", project: "fixture", status: "running" }, chip: null, target: { kind: "mission", missionId: "m-here" } });
     expect(rows["mission:m-mini"]).toMatchObject({ title: "remote release", detail: { kind: "mission", project: "api", status: "merge_wait" }, chip: { label: "mini", local: false } });
     expect(rows["automation:auto-1"]).toMatchObject({ title: "morning issues", kind: "automation", detail: { kind: "automation", unseen: 2 }, chip: null, target: { kind: "automation", automationId: "auto-1" } });
-    expect(rows["desk"]).toMatchObject({ kind: "desk", detail: { kind: "desk", unread: false }, target: { kind: "desk" } });
+    expect(rows["desk:hide"]).toMatchObject({ kind: "desk", detail: { kind: "desk", unread: false }, target: { kind: "desk", bot: "hide" } });
     // A mission or automation the core no longer lists, and Desk switched off, are no rows.
     rest.missions = { items: rest.missions!.items.filter((row) => row.id !== "m-mini") } as never;
     useShellStore.setState({ automations: { items: [], unseen: 0 } as never, desk: { settings: { enabled: false } } as never });
     expect(keys(placeCycle(rest, owner))).toEqual(["pane:t1-pane", "mission:m-here", "pane:other-tab-pane"]);
   });
 
-  // Operator 2026-12-03: a made bot's room read "Hide Bot" with Hide's face.
-  it("names Desk's row after the bot whose room it opens, with that bot's unread reply", () => {
+  // Operator 2026-12-04: all of Hide Bot was one place, so ⌃⇥ after several bots showed only one of them.
+  it("gives each bot's room a place of its own, named and faced as that bot, walked from the room in front to the one before and then the pane", () => {
     const rest = places(); draw(rest);
     const bot = (id: string, name: string) => ({ id, name, default: id === "hide", look: id === "hide" ? null : { animal: "frog", color: "teal" }, photo: null });
-    useShellStore.setState({ desk: { settings: { enabled: true }, bots: [bot("hide", "Hide"), bot("b1", "크리에이터")] } as never, deskThreads: { unread: true, bots: [{ bot: "hide", unread: true }, { bot: "b1", unread: false }] } as never });
-    useUiStore.setState({ deskRoom: { ...useUiStore.getState().deskRoom, bot: "b1" } });
-    observePlace(rest, desk);
-    const row = placeCycle(rest, owner)!.items.find((item) => item.key === "desk")!;
-    expect(row).toMatchObject({ title: "크리에이터", detail: { kind: "desk", unread: false, bot: { id: "b1" } } });
+    const section = (...bots: ReturnType<typeof bot>[]) => ({ settings: { enabled: true }, lane: {}, bots }) as never;
+    useShellStore.setState({ desk: section(bot("hide", "Hide"), bot("b1", "크리에이터")), deskThreads: { unread: true, bots: [{ bot: "hide", unread: true }, { bot: "b1", unread: false }] } as never });
+    const other: RecentPlace = { kind: "desk", bot: "b1" };
+    for (const place of [pane("t1-pane"), desk, other]) observePlace(rest, place);
+    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, bot: "b1" } });
+    const cycle = placeCycle(rest, { kind: "none" })!;
+    expect(keys(cycle)).toEqual(["desk:b1", "desk:hide", "pane:t1-pane"]);
+    expect(cycle.items[0]).toMatchObject({ title: "크리에이터", detail: { kind: "desk", unread: false, bot: { id: "b1" } } });
+    expect(cycle.items[1]).toMatchObject({ title: "Hide", detail: { kind: "desk", unread: true, bot: { id: "hide" } } });
+    // Committing the other bot's row brings its room forward, with no passing visit of the room left.
+    const actions = createActions(() => true);
+    expect(commitCycle({ ...cycle, index: 1 }, actions)).toBe(true);
+    expect(useUiStore.getState().deskRoom.bot).toBe("hide");
+    // A deleted bot leaves the order, never read as the default bot's room.
+    useShellStore.setState({ desk: section(bot("hide", "Hide")) });
+    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: DESK_ROOM_CLOSED });
+    expect(keys(placeCycle(rest, { kind: "none" }))).toEqual(["desk:hide", "pane:t1-pane"]);
   });
 
   it("from a mission's detail, starts on it and lands first on the place before it; from a list, on the most recent place", () => {
@@ -432,7 +444,7 @@ describe("recent place cycle: missions, automations and Desk", () => {
 
   it("commits a mission, an automation or Desk on the page's own screen, closing the Overview over it, with no event to the core", () => {
     const rest = places(); draw(rest);
-    for (const place of [desk, mission("m-mini"), automation("auto-1"), mission("m-tool"), pane("t1-pane")]) observePlace(rest, place);
+    for (const place of [desk, mission("m-mini"), automation("auto-1"), pane("t1-pane")]) observePlace(rest, place);
     const sent: { kind: string; payload: Record<string, unknown> }[] = [];
     const actions = createActions((event) => { sent.push(event as never); });
     const row = (key: string) => {
@@ -442,13 +454,10 @@ describe("recent place cycle: missions, automations and Desk", () => {
     useUiStore.setState({ overviewOpen: true });
     expect(commitCycle(row("mission\u0000m-mini"), actions)).toBe(true);
     expect(useUiStore.getState()).toMatchObject({ overviewOpen: false, screen: { kind: "missions" }, missions: { deviceId: "mini", selected: "m-mini" } });
-    // A tool's mission is listed only in its tool's cell, so it opens there.
-    expect(commitCycle(row("mission\u0000m-tool"), actions)).toBe(true);
-    expect(useUiStore.getState()).toMatchObject({ screen: { kind: "missions", tool: "conn-1" }, missions: { selected: "m-tool" } });
     expect(commitCycle(row("automation\u0000auto-1"), actions)).toBe(true);
     expect(useUiStore.getState()).toMatchObject({ screen: { kind: "automations" }, automations: { selected: "auto-1", form: null } });
     useUiStore.setState({ overviewOpen: true });
-    expect(commitCycle(row("desk"), actions)).toBe(true);
+    expect(commitCycle(row("desk\u0000hide"), actions)).toBe(true);
     expect(useUiStore.getState()).toMatchObject({ overviewOpen: false, screen: { kind: "desk" } });
     // Only the device move of the mini's mission reached the core.
     expect(sent.map((event) => event.kind).filter((kind) => kind !== "focus_device")).toEqual([]);
@@ -498,7 +507,7 @@ describe("recent place cycle: missions, automations and Desk", () => {
     for (const place of [pane("t2-pane"), mission("m-here"), desk]) observePlace(rest, place);
     useUiStore.setState({ screen: { kind: "desk" } });
     const cycle = placeCycle(rest, { kind: "none" })!;
-    expect(keys(cycle)).toEqual(["desk", "mission:m-here", "pane:t2-pane"]);
+    expect(keys(cycle)).toEqual(["desk:hide", "mission:m-here", "pane:t2-pane"]);
     expect(cycle.index).toBe(0);
     expect(deskReturn(rest)?.key).toBe(cycle.items[1]!.key);
     // A mission that is no row now gives way to the tab used before Desk, as it does after a pane, one running no agent too.

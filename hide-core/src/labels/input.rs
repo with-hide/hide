@@ -60,14 +60,19 @@ pub(crate) struct Letter {
     /// answer.
     #[serde(default)]
     pub(crate) operator: bool,
+    /// The doorbell rang it as the answer its recipient waited on from its
+    /// writer (`delivery::ledger::Ledger::awaited`), whatever its kind.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) answer: bool,
 }
 
 impl Letter {
     /// Whether the letter can answer what its recipient asked: a reply or a
-    /// request does, a progress, report, block or watch letter does not
-    /// (B12).
+    /// request does, and so does any letter rung as the answer its
+    /// recipient waited on from its writer; another progress, report, block
+    /// or watch letter does not (B12).
     pub(crate) fn answers(&self) -> bool {
-        matches!(self.kind.as_str(), "request" | "reply")
+        self.answer || matches!(self.kind.as_str(), "request" | "reply")
     }
 }
 

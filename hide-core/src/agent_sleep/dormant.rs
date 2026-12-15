@@ -342,7 +342,7 @@ impl DormantRecord {
             wake_available: self.closed
                 && matches!(self.phase, DormantPhase::Sleeping | DormantPhase::Failed)
                 && self.validate().is_ok()
-                && hide_agent_adapter::adapter(&self.kind)
+                && hide_agent_adapter::builtin_adapter(&self.kind)
                     .is_some_and(|adapter| adapter.resume.is_some()),
             checking: false,
             cause: self.cause,

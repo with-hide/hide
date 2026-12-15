@@ -7,6 +7,7 @@ import { pullLabel } from "../codeHost";
 import { HouseIcon } from "lucide-react";
 import { useLayoutEffect, useMemo, type ReactNode } from "react";
 import { AgentMark, ProfileBadge } from "../AgentMark";
+import { DeviceChip } from "../components/device-chip";
 import { LetterTag, PaneLetterButton, RowLetterMark } from "../components/letter-mark";
 import { LookChip } from "../components/linked-view";
 import { MentionChip } from "../components/mention-chip";
@@ -14,7 +15,7 @@ import { MissionChip } from "../components/mission-chip";
 import { MissionNodeMark } from "../components/mission-node-mark";
 import { PlanChecklist } from "../components/plan-checklist";
 import { PrMark } from "../components/pr-mark";
-import { MilestoneMark, SessionRow, SessionRowBody } from "../components/session-row";
+import { MilestoneMark, RowPlace, SessionRow, SessionRowBody } from "../components/session-row";
 import { LookButton, StatusMark } from "../components/status-mark";
 import { AutomationMark } from "../components/automation-mark";
 import { HumanTurnDone, HumanTurnLine } from "../components/human-turn";
@@ -82,6 +83,16 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
   return (
     <TooltipProvider>
       <div style={{ width }} className="flex min-h-full min-w-0 flex-col gap-md bg-background p-lg text-body text-foreground" data-gallery-scene="shared-parts">
+        <Part name="Sidebar row · SessionRowBody, three lines">
+          {/* mission-132 ②: title and time; the question in 내 차례 or the result in 읽을 것, else nothing; the project (a bot thread's bot) and chips. */}
+          <ul className="flex min-w-0 flex-col bg-sidebar p-xs">
+            <li className="flex rounded-sm pr-xs pl-xs" data-shared-part-state="내 차례"><SessionRowBody mark={marks("turn")} head={<><span className="min-w-0 flex-1 truncate text-foreground">봇 스레드 정리·hook 적용 미션</span>{time("44분")}</>} detail={<span className="min-w-0 truncate text-warning">릴리스 페이지를 확인하고 릴리스를 시작하세요</span>} foot={<><RowPlace>hide</RowPlace><DeviceChip label="mini" className="max-w-2/5" /></>} /></li>
+            <li className="flex rounded-sm pr-xs pl-xs" data-shared-part-state="읽을 것"><SessionRowBody mark={marks("done")} head={<><span className="min-w-0 flex-1 truncate text-foreground">release 노트 초안</span>{time("1시간")}</>} detail={<span className="min-w-0 truncate text-foreground">끝남 · PR #41 올림</span>} foot={<RowPlace>hide</RowPlace>} /></li>
+            <li className="flex rounded-sm pr-xs pl-xs" data-shared-part-state="작업 중"><SessionRowBody mark={marks("going")} head={<><span className="min-w-0 flex-1 truncate text-subtle-foreground">mention 버튼 정리</span>{time("12분")}</>} foot={<RowPlace>hide</RowPlace>} /></li>
+            <li className="flex rounded-sm pr-xs pl-lg" data-shared-part-state="트리 안"><SessionRowBody mark={marks("quiet")} head={<><span className="min-w-0 flex-1 truncate text-subtle-foreground">갤러리 캡처 비교</span>{time("3시간")}</>} /></li>
+            <li className="flex rounded-sm pr-xs pl-xs" data-shared-part-state="봇 스레드"><SessionRowBody mark={<StatusMark mark="turn" />} head={<><span className="min-w-0 flex-1 truncate text-foreground">먼저 볼 이슈</span>{time("16시간")}</>} detail={<span className="min-w-0 truncate text-warning">CI 플레이크 이슈를 비공개 저장소로 옮길지 결정</span>} foot={<RowPlace>Hide</RowPlace>} /></li>
+          </ul>
+        </Part>
         <Part name="Task row · SessionRow">
           <div className="flex min-w-0 flex-col gap-xs">
             <State name="Working"><ol><SessionRow mark={marks("going")} title="mention 버튼 정리" chips={<PrMark state="pending" label={pullLabel({ number: 1903 })} />} right={time("12m")} line={{ text: "desk/mention-button · 테스트 돌리는 중 · 6/14" }} /></ol></State>
@@ -103,7 +114,7 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
         </Part>
         <Part name="Status marks · StatusMark, MissionNodeMark">
           <State name="An agent's: turn, read turn, working, waiting, done, unread, quiet, asleep, unknown"><span className="flex flex-wrap items-center gap-md text-caption">{([["turn", false], ["turn", true], ["going", false], ["waiting", false], ["done", false], ["unread", false], ["quiet", false], ["asleep", false], ["unknown", false]] as const).map(([mark, read]) => <span key={`${mark}${read ? "-read" : ""}`} className="flex items-center gap-xs"><StatusMark mark={mark} read={read} /><span className="text-muted-foreground">{read ? `${mark} · read` : mark}</span></span>)}</span></State>
-          <State name="A mission node's: waiting, working, resting, stopped, done, failed, outside, cancelled, dropped"><span className="flex flex-wrap items-center gap-md text-caption">{([["waiting", null, false], ["working", "working", false], ["working", "waiting", false], ["working", "stopped", false], ["done", null, false], ["done", null, true], ["external", null, false], ["cancelled", null, false], ["dropped", null, false]] as const).map(([look, pace, failed]) => { const word = failed ? "failed" : pace && pace !== "working" ? `working · ${pace}` : look; return <span key={word} className="flex items-center gap-xs"><MissionNodeMark look={look} pace={pace} failed={failed} label={word} hint={false} /><span className="text-muted-foreground">{word}</span></span>; })}</span></State>
+          <State name="A mission node's, on its panel's head and the phone's step list (a map card has none): waiting, working, resting, stopped, done, failed, outside, cancelled, dropped"><span className="flex flex-wrap items-center gap-md text-caption">{([["waiting", null, false], ["working", "working", false], ["working", "waiting", false], ["working", "stopped", false], ["done", null, false], ["done", null, true], ["external", null, false], ["cancelled", null, false], ["dropped", null, false]] as const).map(([look, pace, failed]) => { const word = failed ? "failed" : pace && pace !== "working" ? `working · ${pace}` : look; return <span key={word} className="flex items-center gap-xs"><MissionNodeMark look={look} pace={pace} failed={failed} label={word} hint={false} /><span className="text-muted-foreground">{word}</span></span>; })}</span></State>
         </Part>
         <Part name="Profile badge · AgentMark profile, ProfileBadge">
           <State name="Default and profile tabs"><span className="flex items-center gap-md text-caption"><span className="flex items-center gap-xs"><StatusMark mark="going" /><AgentMark kind="claude" /><span>Claude</span></span><span className="flex items-center gap-xs"><StatusMark mark="going" /><AgentMark kind="claude" profile="work" /><span>Claude</span></span><span className="flex items-center gap-xs"><StatusMark mark="done" /><AgentMark kind="codex" profile="personal" /><span>Fix login redirect</span></span></span></State>
@@ -138,8 +149,8 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
           <State name="Finished, folded"><div className="w-(--size-pr-popover) rounded-md border border-border bg-popover px-xs py-sm text-caption"><PlanChecklist plan={finished} popover /></div></State>
         </Part>
         <Part name="Letter · letter-mark">
-          <State name="From a session"><span className="flex min-w-0 items-baseline gap-xs text-muted-foreground"><LetterTag who="기록 화면 조사" label="Letter from 기록 화면 조사" /><span className="truncate">조사 결과를 정리해 보냈어요</span></span></State>
-          <State name="To a mention"><span className="flex min-w-0 items-baseline gap-xs text-muted-foreground"><LetterTag who={<MentionChip kind="session" name="1a-desk-room" />} label="Letter to 1a-desk-room" /><span className="truncate">리뷰 지적 2개 반영해서 다시 올려줘</span></span></State>
+          <State name="From a session"><span className="flex min-w-0 items-baseline gap-xs text-muted-foreground"><LetterTag who="기록 화면 조사" label="Letter from 기록 화면 조사" direction="received" /><span className="truncate">조사 결과를 정리해 보냈어요</span></span></State>
+          <State name="To a mention"><span className="flex min-w-0 items-baseline gap-xs text-muted-foreground"><LetterTag who={<MentionChip kind="session" name="1a-desk-room" />} label="Letter to 1a-desk-room" direction="sent" /><span className="truncate">리뷰 지적 2개 반영해서 다시 올려줘</span></span></State>
           <State name="Sidebar row"><span className="flex items-center gap-xs text-caption text-muted-foreground"><RowLetterMark />{time("4m")}</span></State>
           <State name="Pane header"><span className="flex items-center gap-xs"><PaneLetterButton paneId="w1:p1" letters={1} onDeliver={open} /><PaneLetterButton paneId="w1:p2" letters={3} onDeliver={open} /></span></State>
           <State name="Pane header, Hide's notices"><span className="flex items-center gap-xs"><PaneLetterButton paneId="w1:p4" letters={0} notices={1} onDeliver={open} /><PaneLetterButton paneId="w1:p5" letters={2} notices={1} onDeliver={open} /></span></State>

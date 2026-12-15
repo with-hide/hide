@@ -1,5 +1,6 @@
 """Which tests `scripts/ci-repeat.py` repeats for a pull request, and how many times."""
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).parents[2]
 SCRIPT = ROOT / "scripts/ci-repeat.py"
@@ -93,6 +95,16 @@ class WebBudget(unittest.TestCase):
         self.assertEqual((plan["tests"], plan["seconds"], plan["repeat"]), (3, 60.0, 10))
         self.assertEqual(repeat.e2e_shard.weights(["a.spec.ts › new"], table), {"a.spec.ts › new": 20.0})
 
+    def test_timing_correction_cannot_cut_repeats_of_a_mixed_change(self):
+        table = repeat.e2e_shard.read_table(ROOT / repeat.WEB_TABLE)
+        tests = [name for name in table if name.startswith(("wait-memory.spec.ts › ", "wait-run.spec.ts › "))]
+        plan = self.plan(table, *tests)
+        # Both specs previously ran ten times. Charging their new combined
+        # 324 s to the repeat budget would cut both to seven.
+        self.assertEqual((plan["seconds"], plan["repeat"]), (324, 10))
+        self.assertGreater(plan["shards"], 1)
+        self.assertLessEqual(plan["shards"], repeat.WEB_MAX_SHARDS)
+
     def test_a_spec_under_600_s_of_repeats_runs_on_one_shard(self):
         plan = self.plan({"a.spec.ts › one": 6.6})
         self.assertEqual((plan["repeat"], plan["shards"], plan["parts"], plan["heaviest"]), (10, 1, 1, 66.0))
@@ -163,22 +175,39 @@ class WebBudget(unittest.TestCase):
             with self.subTest(shard=shard, shards=shards, parts=parts, times=times), self.assertRaises(ValueError):
                 repeat.shard_share(shard, shards, parts, times)
 
-    def test_the_total_is_one_count_from_every_shard(self):
+    def test_every_planned_name_must_complete_every_repeat_on_the_dealt_shards(self):
+        first, second = "a.spec.ts › one", "b.spec.ts › two"
         with tempfile.TemporaryDirectory() as directory:
-            paths = []
-            for index, count in enumerate((40, 30, 30), 1):
-                paths.append(Path(directory) / f"{index}.txt")
-                paths[-1].write_text(f"{count}\n", encoding="utf-8")
-            self.assertEqual(repeat.total_completed(paths, 3), 100)
-            for wrong in (2, 4):
-                with self.subTest(shards=wrong), self.assertRaisesRegex(ValueError, "shard counts"):
-                    repeat.total_completed(paths, wrong)
-            paths[0].write_text("0\n", encoding="utf-8")
-            with self.assertRaisesRegex(ValueError, "zero"):
-                repeat.total_completed(paths, 3)
-            paths[0].write_text("\n", encoding="utf-8")
-            with self.assertRaises(ValueError):
-                repeat.total_completed(paths, 3)
+            paths = [Path(directory) / f"{i}.json" for i in range(1, 5)]
+
+            def total(counts, files=paths):
+                for path, (a, b) in zip(paths, counts):
+                    runs = {name: {"passed": n, "skipped": 0} for name, n in [(first, a), (second, b)] if n}
+                    path.write_text(json.dumps(runs), encoding="utf-8")
+                return repeat.total_completed(files, 4, 10, 4, repeat.web_digest([second, first]))
+
+            full = [(3, 3), (3, 3), (2, 2), (2, 2)]
+            self.assertEqual(total(full), 20)
+            for counts in ([(3, 0), (3, 0), (2, 0), (2, 0)], [(4, 2), *full[1:]],
+                           [(0, 0), *full[1:]], [(3, 2), *full[1:]], [(3, 0), *full[1:]]):
+                with self.subTest(counts=counts), self.assertRaises(ValueError):
+                    total(counts)
+            for files in (paths[1:], [paths[1], *paths[1:]]):
+                with self.assertRaises(ValueError):
+                    total(full, files)
+
+    def test_the_same_count_with_a_different_test_fails_and_declared_skips_never_pass(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "1.json"
+            expected = repeat.web_digest(["a", "b"])
+            def total(name, passed, skipped):
+                path.write_text(json.dumps({"a": {"passed": 3, "skipped": 0},
+                                            name: {"passed": passed, "skipped": skipped}}))
+                return repeat.total_completed([path], 1, 3, 1, expected)
+            self.assertEqual(total("b", 0, 3), 3)
+            for args in [("c", 3, 0), ("b", 1, 2), ("b", 0, 2)]:
+                with self.assertRaises(ValueError):
+                    total(*args)
 
 
 class Detection(unittest.TestCase):
@@ -756,6 +785,216 @@ class KnownFlaky(unittest.TestCase):
         self.assertEqual(pr["plan"]["outputs"]["repeat-rust-files"], "${{ steps.plan.outputs.repeat-rust-files }}")
 
 
+def web_quarantine(number, path, title):
+    """An open `quarantine` issue as `ci-flaky-report.py` files one for a Playwright test (#3505's body)."""
+    return {
+        "number": number,
+        "body": (
+            "<!-- flaky-run:47169769231:1 -->\n"
+            "CI found this test flaky: it failed, then passed on the one retry in the same job, so the run passed.\n\n"
+            f"- Test: `{path}` \"{title}\"\n- System: Linux\n"
+            "- First seen: https://github.com/with-hide/hide/actions/runs/47169769231 "
+            "(pull request with-hide/hide#3497, commit b99695b4e4a4)\n- Expires: 2026-12-10\n\n"
+            "Fix the cause or delete the test by the expiry date; a flaky test is not left running.\n"
+        ),
+    }
+
+
+ROOMS = "web/e2e/hide-bot-rooms.spec.ts"
+MISSION_MARK = ("a thread's session that leads a mission wears the mission mark on its tab, its chip leads the replies "
+                "tab's line, and 개요's mission row opens the thread on that tab with the mission beside "
+                "(PRD Hide Bot 2 B47, B48, B50) @platform")
+# What `playwright test --list --reporter=list` printed for the spec #3505's
+# test is in, cut to three tests: the known flaky one, one before it and one
+# in a describe after it.
+ROOMS_LISTING = (
+    "Listing tests:\n"
+    "  hide-bot-rooms.spec.ts:40:1 › a room opens on its newest thread\n"
+    f"  hide-bot-rooms.spec.ts:129:1 › {MISSION_MARK}\n"
+    "  hide-bot-rooms.spec.ts:260:3 › replies › a reply lands in its thread\n"
+    "Total: 3 tests in 1 file\n"
+)
+# The lines each `test` call of that spec spans (`e2e-test-lines.mjs`).
+ROOMS_SPANS = {ROOMS: [(40, 120), (129, 250), (260, 300)]}
+WEB_ISSUES = [web_quarantine(3505, ROOMS, MISSION_MARK)]
+
+
+class KnownFlakyWeb(unittest.TestCase):
+    """A known flaky web test is left out of a pull request's repeat unless the
+    pull request changes its own lines: a web spec is selected only by a
+    change to itself, so its file says nothing (with-hide/hide#3505 failed the
+    repeat of pull requests that changed another test of its spec)."""
+
+    def decide(self, hunks, issues=WEB_ISSUES, listing=ROOMS_LISTING, spans=ROOMS_SPANS):
+        return repeat.leave_out_known_flaky_web(repeat.listed_at(listing), issues, {ROOMS: hunks}, spans)
+
+    def test_a_known_flaky_test_of_a_spec_changed_elsewhere_is_left_out(self):
+        # The pull request edits the first test and adds one at the end.
+        left_out, repeated = self.decide([(60, 3), (301, 12)])
+        self.assertEqual(left_out, [{"test": f"hide-bot-rooms.spec.ts › {MISSION_MARK}", "issue": 3505}])
+        self.assertEqual(repeated, [])
+
+    def test_a_change_to_the_known_flaky_tests_own_lines_repeats_it_with_no_retry(self):
+        known = {"test": f"hide-bot-rooms.spec.ts › {MISSION_MARK}", "issue": 3505}
+        for hunks in ([(129, 1)], [(250, 1)], [(140, 0)], [(200, 4), (60, 1)], [(100, 40)]):
+            with self.subTest(hunks=hunks):
+                self.assertEqual(self.decide(hunks), ([], [known]))
+        # Lines removed or added beside it, not inside it, leave it out: a
+        # removal after its closing line, a removal before its first, and
+        # lines added just before it.
+        for hunks in ([(250, 0)], [(128, 0)], [(125, 4)]):
+            with self.subTest(hunks=hunks):
+                self.assertEqual(self.decide(hunks), ([known], []))
+
+    def test_a_describe_title_is_matched_by_the_name_the_flaky_report_files(self):
+        # The report joins the describe and test titles by ` > `, the listing by ` › `.
+        issues = [web_quarantine(3313, ROOMS, "replies > a reply lands in its thread")]
+        left_out, _ = self.decide([(60, 1)], issues=issues)
+        self.assertEqual(left_out, [{"test": "hide-bot-rooms.spec.ts › replies › a reply lands in its thread", "issue": 3313}])
+        # A hand-written issue quotes the start of the title and names the file.
+        hand = {"number": 3451, "body": f"`{ROOMS}` \"a thread's session that leads a mission wears...\" flakes on Linux."}
+        left_out, _ = self.decide([(60, 1)], issues=[hand])
+        self.assertEqual([known["issue"] for known in left_out], [3451])
+        # The same title in another spec is not the issue's test.
+        other = [web_quarantine(3505, "web/e2e/s3.spec.ts", MISSION_MARK)]
+        self.assertEqual(self.decide([(60, 1)], issues=other), ([], []))
+
+    def test_a_test_no_call_starts_on_its_listed_line_is_repeated_and_the_summary_says_why(self):
+        left_out, repeated = self.decide([(60, 1)], spans={ROOMS: [(40, 120), (260, 300)]})
+        self.assertEqual((left_out, repeated), ([], [{"test": f"hide-bot-rooms.spec.ts › {MISSION_MARK}", "issue": 3505, "lines": False}]))
+        text = "\n".join(repeat.known_flaky_summary(left_out, repeated, WEB_ISSUES, "web"))
+        self.assertIn("no `test` call starts on the line Playwright lists it on", text)
+        self.assertIn("(with-hide/hide#3505)", text)
+
+    def plan(self, hunks, again=None, read=lambda: (WEB_ISSUES, "")):
+        asked = []
+
+        def diff(paths):
+            asked.append(("diff", paths))
+            return {ROOMS: hunks}
+
+        def measure(paths):
+            asked.append(("measure", paths))
+            return ROOMS_SPANS
+
+        def lister(specs, leave_out):
+            asked.append(("list", specs, Path(leave_out).read_text(encoding="utf-8")))
+            return again
+
+        with tempfile.TemporaryDirectory() as folder:
+            found = repeat.known_flaky_web_plan(ROOMS_LISTING, read, diff, measure, lister, Path(folder) / "leave-out.txt")
+        return found, asked
+
+    def test_the_specs_are_listed_again_without_the_tests_left_out(self):
+        kept = ("Listing tests:\n  hide-bot-rooms.spec.ts:40:1 › a room opens on its newest thread\n"
+                "  hide-bot-rooms.spec.ts:260:3 › replies › a reply lands in its thread\nTotal: 2 tests in 1 file\n")
+        (listing, left_out, lines, unread), asked = self.plan([(60, 1)], again=kept)
+        self.assertEqual((listing, len(left_out), unread), (kept, 1, ""))
+        self.assertEqual(asked, [("diff", [ROOMS]), ("measure", [ROOMS]),
+                                 ("list", [ROOMS], f"hide-bot-rooms.spec.ts › {MISSION_MARK}\n")])
+        self.assertIn(f"- `hide-bot-rooms.spec.ts › {MISSION_MARK}` (with-hide/hide#3505)", lines)
+        # A listing that still names the test, or loses another, proves Playwright did not read the list.
+        for wrong in (ROOMS_LISTING, "Listing tests:\n  hide-bot-rooms.spec.ts:40:1 › a room opens on its newest thread\nTotal: 1 test in 1 file\n"):
+            with self.subTest(wrong=wrong[-30:]), self.assertRaisesRegex(ValueError, "not the listed tests without them"):
+                self.plan([(60, 1)], again=wrong)
+
+    def test_a_spec_with_no_known_flaky_test_reads_no_diff_and_lists_nothing_again(self):
+        (listing, left_out, lines, _), asked = self.plan([(60, 1)], read=lambda: ([quarantine(3064, f"hided::it {REMOTE_VIEW}")], ""))
+        self.assertEqual((listing, left_out, asked), (ROOMS_LISTING, [], []))
+        self.assertIn("None of the selected web tests is tracked by one of the 1 open `quarantine` issues.", lines)
+        # Its own lines changed: repeated, and nothing is listed again.
+        (listing, left_out, lines, _), asked = self.plan([(130, 2)])
+        self.assertEqual((listing, left_out, [step[0] for step in asked]), (ROOMS_LISTING, [], ["diff", "measure"]))
+        self.assertIn("Repeated with no retry, because this pull request changes its own lines:", lines)
+
+    def test_when_every_web_test_is_left_out_the_web_leg_does_not_run(self):
+        only = f"Listing tests:\n  hide-bot-rooms.spec.ts:129:1 › {MISSION_MARK}\nTotal: 1 test in 1 file\n"
+        with tempfile.TemporaryDirectory() as folder:
+            listing, left_out, lines, _ = repeat.known_flaky_web_plan(
+                only, lambda: (WEB_ISSUES, ""), lambda paths: {ROOMS: [(60, 1)]}, lambda paths: ROOMS_SPANS,
+                None, Path(folder) / "leave-out.txt")
+        self.assertEqual((listing, len(left_out)), (None, 1))
+        self.assertIn("Every selected web test is a known flaky test left out, so the web leg does not run.", lines)
+        decision = repeat.choose("pull_request", [ROOMS], [], "", None, "", web_left_out="1")
+        self.assertEqual((decision["run-web"], decision["web-repeat"], decision["web-shards"]), ("false", 0, 0))
+        # With nothing left out, a spec that lists no test is still refused.
+        with self.assertRaisesRegex(ValueError, "selected web files listed no tests"):
+            repeat.choose("pull_request", [ROOMS], [], "", None, "", web_left_out="0")
+
+    def test_when_github_cannot_be_read_no_web_test_is_left_out_and_the_run_says_why(self):
+        (listing, left_out, lines, unread), asked = self.plan([(60, 1)], read=lambda: (None, "HTTP 403"))
+        self.assertEqual((listing, left_out, unread, asked), (ROOMS_LISTING, [], "HTTP 403", []))
+        self.assertIn("could not be read (HTTP 403), so no known flaky test was left out.", "\n".join(lines))
+
+    def test_the_diff_names_each_specs_new_lines_and_an_added_line_that_looks_like_a_header(self):
+        with tempfile.TemporaryDirectory() as folder:
+            git = lambda *args: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                                               cwd=folder, check=True, capture_output=True)
+            git("init", "-q")
+            spec = Path(folder) / ROOMS
+            spec.parent.mkdir(parents=True)
+            spec.write_text("".join(f"line {n}\n" for n in range(1, 21)), encoding="utf-8")
+            (Path(folder) / "web/e2e/s3.spec.ts").write_text("a\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-qm", "base")
+            base = git("rev-parse", "HEAD").stdout.decode().strip()
+            rows = [f"line {n}\n" for n in range(1, 21)]
+            rows[4] = "changed 5\n"
+            del rows[9:11]
+            rows.insert(15, "++ added after 17\n")
+            spec.write_text("".join(rows), encoding="utf-8")
+            git("commit", "-qam", "change")
+            hunks = repeat.changed_hunks(base, [ROOMS, "web/e2e/s3.spec.ts"], root=Path(folder))
+            # A clone whose git drops or renames the `a/` `b/` prefixes reads the same names.
+            git("config", "diff.noprefix", "true")
+            git("config", "diff.mnemonicPrefix", "true")
+            self.assertEqual(repeat.changed_hunks(base, [ROOMS, "web/e2e/s3.spec.ts"], root=Path(folder)), hunks)
+        # Line 5 changed, lines 10 and 11 removed after new line 9, and one
+        # line added as new line 16; the unchanged spec has no hunk.
+        self.assertEqual(hunks, {ROOMS: [(5, 1), (9, 0), (16, 1)], "web/e2e/s3.spec.ts": []})
+        # A header naming a file it was not asked for fails, rather than leave
+        # the asked spec with no hunk and its known flaky tests out.
+        misread = subprocess.CompletedProcess([], 0, b"diff --git a/x b/x\n--- x/web/e2e/s3.spec.ts\n+++ re/e2e/s3.spec.ts\n@@ -1 +1 @@\n-a\n+b\n", b"")
+        with unittest.mock.patch.object(repeat.subprocess, "run", return_value=misread), \
+                self.assertRaisesRegex(ValueError, "which is none of"):
+            repeat.changed_hunks("base", ["web/e2e/s3.spec.ts"])
+
+    def test_the_web_leg_is_handed_the_tests_left_out_and_inverts_them_out(self):
+        import yaml
+        jobs = yaml.safe_load((ROOT / ".github/workflows/repeat.yml").read_text())["jobs"]
+        steps = {step.get("id") or step.get("name") or step.get("uses"): step for step in jobs["count"]["steps"]}
+        # The merge commit and its base, for the diff.
+        self.assertEqual(steps["actions/checkout@v7"]["with"], {"fetch-depth": 2})
+        flaky = steps["web-flaky"]
+        self.assertEqual(flaky["if"], "steps.resolve.outputs.web-count-needed == 'true'")
+        self.assertEqual(flaky["env"], {"LIST": "${{ steps.web-count.outputs.web-list }}", "GH_TOKEN": "${{ github.token }}"})
+        self.assertIn("web-known-flaky --list \"$LIST\" --base HEAD^1", flaky["run"])
+        self.assertEqual(steps["repeat"]["env"]["WEB_LIST"], "${{ steps.web-flaky.outputs.web-list }}")
+        self.assertIn('--web-left-out "${WEB_LEFT_OUT:-0}"', steps["repeat"]["run"])
+        self.assertEqual(jobs["count"]["outputs"]["web-leave-out"], "${{ steps.web-flaky.outputs.web-leave-out || '[]' }}")
+        self.assertEqual(jobs["web"]["with"]["leave-out"], "${{ needs.count.outputs.web-leave-out }}")
+        lane = yaml.safe_load((ROOT / ".github/workflows/web-e2e.yml").read_text())
+        self.assertEqual(lane[True]["workflow_call"]["inputs"]["leave-out"]["default"], "[]")
+        run = next(step for step in lane["jobs"]["e2e"]["steps"] if step.get("name") == "End-to-end")
+        self.assertEqual(run["env"]["LEAVE_OUT"], "${{ inputs.leave-out }}")
+        # Inside the repeat's branch, before the shard's listing and dealing read `filters`.
+        script = run["run"]
+        self.assertLess(script.index('if [ -n "$SPECS" ]; then'), script.index("--test-list-invert"))
+        self.assertLess(script.index("--test-list-invert"), script.index("e2e-list --reporter=list ${filters"))
+
+    def test_the_test_list_the_web_leg_reads_holds_one_listed_test_a_line(self):
+        tests = [f"hide-bot-rooms.spec.ts › {MISSION_MARK}", "s3.spec.ts › group › a title"]
+        done = subprocess.run([sys.executable, str(SCRIPT), "leave-out-list", "--tests", json.dumps(tests)],
+                              capture_output=True, check=True)
+        self.assertEqual(done.stdout.decode("utf-8"), "".join(f"{name}\n" for name in tests))
+        self.assertEqual(subprocess.run([sys.executable, str(SCRIPT), "leave-out-list", "--tests", "[]"],
+                                        capture_output=True, check=True).stdout, b"")
+        for bad in (["../x.spec.ts › a"], ["s3.spec.ts"], ["s3.spec.ts › a\nb.spec.ts › c"], [3]):
+            with self.subTest(bad=bad):
+                done = subprocess.run([sys.executable, str(SCRIPT), "leave-out-list", "--tests", json.dumps(bad)], capture_output=True)
+                self.assertEqual(done.returncode, 1, done.stdout)
+
+
 class Resolve(unittest.TestCase):
     """What a pull request's call and a hand run each hand the lane."""
 
@@ -835,6 +1074,48 @@ class Command(unittest.TestCase):
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual((outputs["run-web"], outputs["run-rust"], outputs["repeat"], outputs["web-repeat"],
                                       outputs["web-shards"], outputs["web-parts"]), expected)
+
+    def test_the_filtered_plan_and_reports_must_agree_even_when_the_total_divides_evenly(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            names = ["s3.spec.ts › first", "s3.spec.ts › second"]
+            (root / "list").write_text(listing(*names), encoding="utf-8")
+            (root / "table").write_text(json.dumps(dict.fromkeys(names, 1)))
+            result, plan = self.run_script("choose", "--event", "pull_request", "--web", "web/e2e/s3.spec.ts",
+                                           "--rust", "[]", "--table", str(root / "table"), "--web-list", str(root / "list"))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            for a, b, valid in [(10, 10, True), (10, 0, False), (11, 9, False)]:
+                specs = [{"file": "s3.spec.ts", "title": name, "tests": [
+                    {"expectedStatus": "passed", "results": [{"status": "passed"}]}] * count}
+                         for name, count in [("first", a), ("second", b)] if count]
+                (root / "report").write_text(json.dumps({"suites": [{"specs": specs}]}))
+                manifest = str(root / "1.json")
+                result, _ = self.run_script("report", "--playwright", str(root / "report"), "--manifest", manifest)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                result, outputs = self.run_script("total", "--shards", plan["web-shards"], "--repeat", plan["web-repeat"],
+                                                  "--parts", plan["web-parts"], "--expected", plan["web-expected"], manifest)
+                self.assertEqual(result.returncode == 0, valid, result.stderr)
+                self.assertEqual(outputs, {"completed": "20"} if valid else {})
+
+    def test_new_title_warns_in_the_repeat_plan_without_borrowing_the_old_time(self):
+        with tempfile.TemporaryDirectory() as directory:
+            table = Path(directory) / "times.json"
+            table.write_text(json.dumps({"slow.spec.ts › old": 204, "b.spec.ts › b": 6, "c.spec.ts › c": 6}))
+            selected = Path(directory) / "selected.txt"
+            selected.write_text(listing("slow.spec.ts › new"), encoding="utf-8")
+            args = ("choose", "--event", "pull_request", "--web", "web/e2e/slow.spec.ts",
+                    "--rust", "[]", "--web-list", str(selected), "--table", str(table))
+            result, outputs = self.run_script(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("::warning::", result.stderr)
+            self.assertIn("slow.spec.ts › new", result.stderr)
+            self.assertIn("slow.spec.ts › old", result.stderr)
+            self.assertEqual((outputs["web-repeat"], outputs["web-shards"]), ("10", "1"))
+            table.write_text(json.dumps({"slow.spec.ts › new": 204}))
+            result, outputs = self.run_script(*args)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn("::warning::", result.stderr)
+            self.assertEqual((outputs["web-repeat"], outputs["web-shards"]), ("10", "4"))
 
     def test_a_pr_selection_needs_a_real_positive_count(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -932,13 +1213,19 @@ class Command(unittest.TestCase):
         self.assertEqual(result.stdout, "web\tweb/src/a.test.ts\ndesktop\tdesktop/src/main/env.test.ts\n")
 
     def test_every_line_the_jobs_read_ends_with_lf_even_on_a_windows_runner(self):
-        # Windows translates `\n` to `\r\n` on stdout, and the trailing `\r`
-        # reached nextest as unparsed input (run 43619979993).
+        # A text-mode subprocess would normalize CRLF before we could see
+        # the stray CR that Bash passes to nextest and Playwright.
         plan = json.dumps([{"package": "hided", "test": "it", "filter": "test(/^(seat)::/)", "tests": 1, "run_ignored": "ignored-only"}])
-        result, _ = self.run_script("plan-lines", "--plan", plan)
-        self.assertEqual((result.returncode, result.stderr), (0, ""))
-        self.assertEqual(result.stdout, "hided\x1fit\x1ftest(/^(seat)::/)\x1fignored-only\x1fhided-it.tar.zst\n")
-        self.assertNotIn("\r", result.stdout)
+        for args, expected in [
+            (["plan-lines", "--plan", plan], b"hided\x1fit\x1ftest(/^(seat)::/)\x1fignored-only\x1fhided-it.tar.zst\n"),
+            (["shard-share", "--shard", "1/1", "--parts", "1", "--repeat", "10"], b"1/1 10\n"),
+            (["spec-patterns", "web/e2e/s3.spec.ts"], b"web/e2e/s3\\.spec\\.ts$\n"),
+        ]:
+            with self.subTest(command=args[0]), io.TextIOWrapper(io.BytesIO(), newline="\r\n") as stdout:
+                with unittest.mock.patch.multiple(sys, stdout=stdout, argv=[str(SCRIPT), *args]):
+                    repeat.main()
+                stdout.flush()
+                self.assertEqual(stdout.buffer.getvalue(), expected)
 
     def test_the_rust_job_reads_an_empty_filterset_as_its_own_field(self):
         # A tab-separated line lost its empty filterset to `read`, which folds
@@ -1073,15 +1360,27 @@ class Reports(unittest.TestCase):
     def test_playwright_counts_passed_results_inside_nested_suites_and_repeat_copies(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "report.json"
-            for statuses, expected in ((["passed"] * 10 + ["skipped"], 10), (["skipped"], 0), ([], 0)):
-                path.write_text(json.dumps({"suites": [{"suites": [{"specs": [{"tests": [
-                    {"results": [{"status": status}]} for status in statuses
-                ]}]}]}]}), encoding="utf-8")
-                if expected:
-                    self.assertEqual(repeat.completed_runs(str(path), None), expected)
-                else:
-                    with self.assertRaisesRegex(ValueError, "zero tests"):
-                        repeat.completed_runs(str(path), None)
+            manifest = Path(directory) / "1.json"
+            planned = Path(directory) / "manual.txt"
+            planned.write_text(listing("a.spec.ts › group › one", "a.spec.ts › group › two"))
+
+            def report(status, expected="skipped", retry=0):
+                one = {"title": "one", "file": "a.spec.ts", "tests": [
+                    {"expectedStatus": "passed", "results": [{"status": "passed", "retry": 0}]}] * 3}
+                two = {"title": "two", "file": "a.spec.ts", "tests": [
+                    {"expectedStatus": expected, "results": [{"status": status, "retry": retry}]}] * 3}
+                group = {"title": "group", "specs": [one, two]}
+                path.write_text(json.dumps({"suites": [{"suites": [group]}]}), encoding="utf-8")
+                return repeat.completed_runs(path, None, manifest, planned)
+
+            self.assertEqual(report("skipped"), 3)
+            self.assertEqual(repeat.total_completed([manifest], 1, 3, 1, "manual"), 3)
+            for args in [("skipped", "passed"), ("passed", "passed", 1), ("failed", "failed")]:
+                with self.assertRaises(ValueError):
+                    report(*args)
+            planned.write_text(listing("a.spec.ts › group › one"))
+            with self.assertRaisesRegex(ValueError, "manual listing"):
+                report("skipped")
             path.write_text('{"errors":[{"message":"No tests found"}]}', encoding="utf-8")
             with self.assertRaises(ValueError):
                 repeat.completed_runs(str(path), None)
@@ -1139,6 +1438,34 @@ class StressReport(unittest.TestCase):
         )
         path.write_text(f"<testsuites>{suites}</testsuites>", encoding="utf-8")
         return path
+
+    def test_partition_evidence_requires_the_same_tests_once_in_each_round(self):
+        with tempfile.TemporaryDirectory() as directory:
+            report = Path(directory) / "junit.xml"
+            log = Path(directory) / "log"
+            log.write_text("Summary [ 1.0s] 3/3 stress run iterations: 3 passed", encoding="utf-8")
+            manifest = Path(directory) / "names"
+
+            def run(rounds):
+                manifest.unlink(missing_ok=True)
+                suites = "".join(
+                    f'<testsuite name="core@stress-{i}">{cases}</testsuite>'
+                    for i, cases in enumerate(rounds)
+                )
+                report.write_text(f"<testsuites>{suites}</testsuites>", encoding="utf-8")
+                return self.run_script("--junit", report, "--summary", log, "--repeat", "3",
+                                       "--manifest", manifest)
+
+            a, b = '<testcase name="a"/>', '<testcase name="b"/>'
+            result = run([a + b, b + a, a + b])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual([json.loads(line) for line in manifest.read_text().splitlines()],
+                             [["core", "a"], ["core", "b"]])
+            for rounds in ([a, a], [a, b, a], [a, a + a, a], ["", "", ""],
+                           [a, '<testcase name="a"><failure/></testcase>', a]):
+                with self.subTest(rounds=rounds):
+                    self.assertEqual(run(rounds).returncode, 1)
+                    self.assertFalse(manifest.exists())
 
     def test_every_iteration_passing_passes_the_check(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1507,6 +1834,7 @@ class WebLegShards(unittest.TestCase):
         web = jobs["web"]["with"]
         self.assertEqual(jobs["web"]["uses"], "./.github/workflows/web-e2e.yml")
         self.assertEqual(web["shards"], "${{ fromJSON(needs.count.outputs.web-shards) }}")
+        self.assertEqual(web["repeat-expected"], "${{ needs.count.outputs.web-expected }}")
         self.assertEqual(web["repeat-parts"], "${{ fromJSON(needs.count.outputs.web-parts) }}")
         self.assertEqual(web["repeat"], "${{ needs.count.outputs.web-repeat }}")
         choose = next(step for step in jobs["count"]["steps"] if step.get("id") == "repeat")

@@ -3,7 +3,7 @@ Hide for iPhone is the mobile companion to Hide, a free desktop app for Mac, Win
 HOW TO TRY THE APP WITHOUT A COMPUTER
 1. Tap "Try the demo" on the first screen ("체험해 보기" in Korean).
 2. A slim bar, "Demo · sample data", stays on top of every screen. Nothing goes to a computer and nothing from the demo is kept (only language, appearance and the iOS permission persist).
-3. Agents tab: the sample computer's agents, grouped Needs You, Working, Unread and Seen. Open one to read and reply; the demo answers with a sample reply. "Start agent" adds one.
+3. Agents tab: the sample computer's agents, grouped Needs You, Unread, Revisit, Working and Resting. Open one to read and reply; the demo answers with a sample reply. "Start agent" adds one.
 4. Missions tab: a mission with its steps, a pull request per step and one decision to answer.
 5. PRs tab: sample pull requests with status and reviews. "Merge" takes one off the list; "Assign to an agent" hands it to a sample agent.
 6. In the Agents tab open the second agent under Needs You, "Tidy the install guide", and its "To look at" tab: one page made by an agent ("Install guide") and one image, shown in the app.

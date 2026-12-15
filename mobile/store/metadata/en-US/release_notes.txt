@@ -1,6 +1,6 @@
-- Open known computers faster and reconnect sooner when you return to the app.
-- Switch computers on the same phone version without reloading the app.
-- See every agent group across your computers in the All tab.
-- Read tool runs, letters and questions in conversations, and tap links to open them.
-- See mission progress and review results, and tap a reviewer's mark to open their conversation.
-- Status marks match the computer: a breathing grey dot for work, an orange dot for your turn.
+- A bot thread runs its own missions, and you answer their questions in the thread.
+- A mission across several repositories names the repository by each pull request.
+- A bot thread shows its title, what it is doing, its model, and the work it opened.
+- See the threads that need you, are unread or are working in one place.
+- After you send a reply, the scroll stays put and a line shows the bot is working.
+- Bold text next to Korean, Chinese or Japanese words shows correctly.

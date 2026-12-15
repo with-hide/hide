@@ -41,7 +41,7 @@ fn a_phone_that_opens_a_finished_agent_reads_it_without_moving_the_desktop() {
     let focused = runtime.snapshot.focused.pane_id.clone();
 
     assert!(runtime.dispatch_json(&viewing(&["session"])));
-    assert_eq!(row(&runtime), (false, "seen".to_owned()), "확인함 on open");
+    assert_eq!(row(&runtime), (false, "seen".to_owned()), "쉬는 중 on open");
     assert!(
         persistence::load(&runtime.state_path)
             .0

@@ -23,7 +23,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
-use hide_agent_adapter::definition::{Asks, Catalog, Definition, Source};
+use hide_agent_adapter::definition::{Asks, Catalog, Definition, Screen, Source};
 use hide_agent_hooks::hook_request::ExecProcess;
 use hide_node_link::holders::{
     ForegroundProgram, PaneFacts, ProgramState, RuleSet, ScreenRead, ScreenRules, ScreenState,
@@ -105,11 +105,26 @@ fn recognized<'c>(catalog: &'c Catalog, program: &ForegroundProgram) -> Option<&
 pub(super) fn kind_name(definition: &Definition) -> String {
     std::iter::once(&definition.id)
         .chain(&definition.aliases)
-        .find_map(|name| hide_agent_adapter::adapter(name))
+        .find_map(|name| hide_agent_adapter::builtin_adapter(name))
         .map_or_else(
             || definition.id.clone(),
             |adapter| adapter.engine_kind.to_owned(),
         )
+}
+
+/// Whether an agent kept under `held` (its definition's id) is the one a
+/// report of the `reported` agent speaks for: that agent itself, or a copy
+/// of it (`based_on`), which runs on its hooks.
+pub(super) fn speaks_for(catalog: &Catalog, held: &str, reported: &str) -> bool {
+    held == reported || definition(catalog, held).is_some_and(|held| held.runtime_id() == reported)
+}
+
+/// The definition of the program in `facts`' foreground, when one names it.
+pub(super) fn foreground_definition<'c>(
+    catalog: &'c Catalog,
+    facts: &PaneFacts,
+) -> Option<&'c Definition> {
+    recognized(catalog, facts.foreground.as_ref()?)
 }
 
 /// The rule sets for `definition`'s screen, the operator's first and then
@@ -140,27 +155,46 @@ pub(super) fn screen_rules(definition: &Definition) -> Option<ScreenRules> {
             })),
         }
     };
-    if let Some(screen) = &definition.screen {
+    for screen in screen_definitions(definition) {
         push(&screen.rules, &screen.source);
-    }
-    // The built-in rules stand behind the operator's, for a holder whose
-    // evaluator is too old for theirs.
-    if definition
-        .screen
-        .as_ref()
-        .is_some_and(|screen| screen.source != Source::Builtin)
-    {
-        let base = definition.based_on.as_deref().unwrap_or(&definition.id);
-        if let Some(builtin) = hide_agent_adapter::definition::builtin(base)
-            && let Some(screen) = &builtin.screen
-        {
-            push(&screen.rules, &screen.source);
-        }
     }
     (!sets.is_empty()).then(|| ScreenRules {
         agent: definition.id.clone(),
         sets,
     })
+}
+
+/// The built-in rules stand behind the operator's for an older holder.
+fn screen_definitions(definition: &Definition) -> impl Iterator<Item = &Screen> {
+    let fallback = definition.screen.as_ref().and_then(|screen| {
+        if screen.source == Source::Builtin {
+            return None;
+        }
+        let base = definition.based_on.as_deref().unwrap_or(&definition.id);
+        hide_agent_adapter::definition::builtin(base)?
+            .screen
+            .as_ref()
+    });
+    definition.screen.iter().chain(fallback)
+}
+
+/// The holder names the rule it matched. Where both rule sets give that id
+/// a meaning, only infer a blocker if neither declares a visible prompt.
+fn inferred_screen_blocker(screen: &ScreenRead, definition: Option<&Definition>) -> bool {
+    let ScreenRead::Read {
+        state: ScreenState::Blocked,
+        rule: Some(id),
+    } = screen
+    else {
+        return false;
+    };
+    let mut matching = definition
+        .into_iter()
+        .flat_map(screen_definitions)
+        .flat_map(|screen| screen.rules.rules())
+        .filter(|rule| rule.id == *id && rule.state == Some(hide_screen_rules::State::Blocked));
+    matching.next().is_some_and(|rule| !rule.visible_blocker)
+        && matching.all(|rule| !rule.visible_blocker)
 }
 
 /// The words a start of `definition` types: its program, its `[start]`
@@ -232,7 +266,8 @@ pub(super) fn resume_argv(definition: &Definition, session: Option<&str>) -> Opt
 /// path (Pi's `--session <path>`), the path is the session it reports.
 pub(super) fn started_session(definition: &Definition, argv: &[String]) -> Option<String> {
     let session = resumed_in(definition, argv)?;
-    let format = hide_agent_adapter::adapter(&definition.id).and_then(|adapter| adapter.session);
+    let format = hide_agent_adapter::builtin_adapter(definition.runtime_id())
+        .and_then(|adapter| adapter.session);
     let reports_path = format.is_some_and(hide_agent_adapter::SessionFormat::reports_session_path);
     // A Windows device's path comes in its own spelling.
     let names_path = hide_platform::path::is_wire_absolute(&session.replace('\\', "/"));
@@ -353,13 +388,17 @@ pub(super) struct Live {
     /// the settle would be refused.
     pub(super) ready: StartReady,
     /// What the screen rule its screen last matched asks, as its definition
-    /// says (`[[rules]] asks`): the agent's folder trust question or its
-    /// sign-in screen; none for any other screen. Taken from the rule the
-    /// holder's read already matched, so the screen is not evaluated again,
-    /// and kept through a read the holder could not make.
+    /// says (`[[rules]] asks`): the agent's folder trust question, its
+    /// sign-in screen or another stop only a person ends; none for any other
+    /// screen. Taken from the rule the holder's read already matched, so the
+    /// screen is not evaluated again, and kept through a read the holder
+    /// could not make. The agent's projection carries it, for the row that
+    /// says why the agent stopped.
     pub(super) asks: Option<Asks>,
     pub(super) status: Status,
-    /// One more each time its status changed, from the engine's own count.
+    /// Blocked by a fallback rule without a visible prompt or a program report.
+    pub(super) inferred_blocker: bool,
+    /// One more each time its state or blocker evidence changed.
     pub(super) seq: u64,
     /// The sequence its current stop finished work at, while it rests after
     /// working.
@@ -633,6 +672,9 @@ impl PaneLive {
 pub(super) struct Applied {
     /// The session as a snapshot projects it moved.
     pub(super) changed: bool,
+    /// An agent's session was named, which is saved before anyone hears of
+    /// it ([`super::store::SaveSignal::changed_now`]).
+    pub(super) session_named: bool,
     /// The pane's holder is due another agent's rules (or none).
     pub(super) rules_for: Option<Option<String>>,
     /// A start of this agent kind settled while the holder could not say
@@ -646,6 +688,10 @@ pub(super) struct Applied {
     /// A hook report named another session from inside the pane's agent
     /// ([`runs_inside`]), which the agent keeps its own session past.
     pub(super) ran_inside: bool,
+    /// A hook report named a session from a runtime that is neither the
+    /// pane's agent nor its base; the agent of the pane, as its definition
+    /// names it. The report names no session of the pane's agent.
+    pub(super) other_runtime: Option<String>,
 }
 
 /// Whether a hook report whose sender has `lineage` comes from a program the
@@ -789,9 +835,12 @@ pub(super) fn apply(
                     .and_then(|definition| definition.screen.as_ref())
                     .and_then(|screen| screen.rules.asks_of(rule))
             });
-            // Read on request (`delivery_of`) and carried by no published
-            // projection, so a change of it alone publishes nothing.
-            current.live.asks = asks;
+            // The projection carries it, so a change of it alone publishes,
+            // as a move from one stop to another the status does not show.
+            if asks != current.live.asks {
+                current.live.asks = asks;
+                applied.changed = true;
+            }
         }
         // A start that settled on what the screen read last stays settled
         // whatever this screen reads. Facts
@@ -823,12 +872,16 @@ pub(super) fn apply(
             applied.changed |= current.live.started.is_some();
         }
         let screen_status = status_of(&facts.screen, current.live.status);
+        let reported = reported_status(facts, &current.kind, known, current.live.status);
+        let inferred_blocker = screen_status == Status::Blocked
+            && reported != Some(Status::Blocked)
+            && inferred_screen_blocker(&facts.screen, known);
         // Some visible setup and selection menus have no explicit blocked
         // report. Keep their input gate even when the program reports ready.
         let mut status = if screen_status == Status::Blocked {
             Status::Blocked
         } else {
-            reported_status(facts, &current.kind, current.live.status).unwrap_or(screen_status)
+            reported.unwrap_or(screen_status)
         };
         // A screen no rules read never says the agent rests, so once its
         // program takes input it reads idle, and its integration's turns say
@@ -849,13 +902,14 @@ pub(super) fn apply(
         {
             current.live.settles_from = Some(now);
         }
-        if status != current.live.status {
+        if status != current.live.status || inferred_blocker != current.live.inferred_blocker {
             *seq += 1;
             current.live.completion = match status {
                 Status::Done => Some(current.live.completion.unwrap_or(*seq)),
                 _ => None,
             };
             current.live.status = status;
+            current.live.inferred_blocker = inferred_blocker;
             current.live.seq = *seq;
             applied.changed = true;
         }
@@ -869,11 +923,15 @@ pub(super) fn stripped(facts: &PaneFacts) -> Option<String> {
 }
 
 /// An explicit lifecycle report for this agent, independent of screen activity.
-fn reported_status(facts: &PaneFacts, kind: &str, before: Status) -> Option<Status> {
-    let report = facts
-        .program_status
-        .as_ref()
-        .filter(|report| report.app == kind)?;
+fn reported_status(
+    facts: &PaneFacts,
+    kind: &str,
+    known: Option<&Definition>,
+    before: Status,
+) -> Option<Status> {
+    let report = facts.program_status.as_ref().filter(|report| {
+        report.app == kind || known.is_some_and(|known| known.runtime_id() == report.app)
+    })?;
     Some(match report.state {
         // Startup and other background work also report working. Only an
         // explicit done or error finishes a turn; idle cannot invent a
@@ -1303,6 +1361,55 @@ mod tests {
     }
 
     #[test]
+    fn a_visible_dialog_or_program_report_replaces_an_inferred_blocker() {
+        let catalog = catalog();
+        let definition = definition(&catalog, "claude-code").unwrap();
+        let rules = &definition.screen.as_ref().unwrap().rules;
+        let facts = |screen, program_state: Option<ProgramState>| {
+            let matched = rules
+                .evaluate(hide_screen_rules::Input::screen(screen))
+                .unwrap();
+            assert_eq!(matched.state, hide_screen_rules::State::Blocked);
+            PaneFacts {
+                foreground: program("claude"),
+                screen: ScreenRead::Read {
+                    state: ScreenState::Blocked,
+                    rule: Some(matched.rule.to_owned()),
+                },
+                program_status: program_state.map(|state| {
+                    Box::new(hide_node_link::holders::ProgramStatus {
+                        app: definition.id.clone(),
+                        state,
+                    })
+                }),
+                ..Default::default()
+            }
+        };
+        let earlier_output =
+            "The log says waiting for permission. The background lookup is still running.";
+        let dialog = concat!(
+            " Bash command\n╌╌╌╌╌╌\n ls\n╌╌╌╌╌╌\n",
+            " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n"
+        );
+        for confirmed in [
+            facts(dialog, None),
+            facts(earlier_output, Some(ProgramState::Blocked)),
+        ] {
+            let mut pane = Pane::new();
+            pane.facts(facts(earlier_output, None));
+            let agent = pane.agent.as_ref().unwrap();
+            assert!(agent.live.inferred_blocker);
+            let inferred_at = agent.live.seq;
+
+            assert!(pane.facts(confirmed).changed);
+            let agent = pane.agent.as_ref().unwrap();
+            assert!(!agent.live.inferred_blocker);
+            assert_eq!(agent.live.status, Status::Blocked);
+            assert!(agent.live.seq > inferred_at);
+        }
+    }
+
+    #[test]
     fn another_programs_report_does_not_override_the_agent() {
         let mut pane = Pane::new();
         pane.facts(PaneFacts {
@@ -1618,8 +1725,10 @@ mod tests {
 
     /// What an agent's screen asks is the `asks` of the rule the holder's
     /// read already matched, as its definition names it: Codex's folder
-    /// trust question reads as that, a read the holder could not make keeps
-    /// it, and its next screen clears it.
+    /// trust question reads as that, a move to another stop its status does
+    /// not show still publishes, since the row says which stop it is, a
+    /// read the holder could not make keeps it, and its next screen clears
+    /// it.
     #[test]
     fn a_screen_asks_what_its_matched_rule_names() {
         let at = |screen: ScreenRead| PaneFacts {
@@ -1639,12 +1748,18 @@ mod tests {
         assert_eq!(asks(&pane), None);
         pane.facts(at(trust));
         assert_eq!(asks(&pane), Some(Asks::FolderTrust));
+        let limit = pane.facts(at(ScreenRead::Read {
+            state: ScreenState::Blocked,
+            rule: Some("usage_limit_reached".to_owned()),
+        }));
+        assert_eq!(asks(&pane), Some(Asks::UsageLimit));
+        assert!(limit.changed, "another stop publishes");
         pane.facts(at(ScreenRead::Unknown {
             reason: "watch_lost".to_owned(),
         }));
         assert_eq!(
             asks(&pane),
-            Some(Asks::FolderTrust),
+            Some(Asks::UsageLimit),
             "an unread screen keeps it"
         );
         pane.facts(at(unmatched()));

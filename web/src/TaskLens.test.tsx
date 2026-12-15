@@ -6,14 +6,15 @@ import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { emptyScope } from "../test/legacyAgentScope";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { createActions } from "./actions";
-import type { AgentScope, TaskCardScope, TaskState, ToolCell } from "./agentScope";
+import type { AgentScope, TaskCardScope, TaskGroup, TaskState } from "./agentScope";
 import { formatElapsed } from "./components/elapsed";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { withMissionAsk } from "./gallery/MissionScene";
 import { clientI18n } from "./i18n/translator";
-import type { AgentRow, Automation, AutomationRecord, AutomationsSection, Checkout, SessionPull, SnapshotRest, TaskView, Workspace } from "./snapshot";
+import type { AgentRow, Automation, AutomationRecord, AutomationsSection, Checkout, DeskSection, DeskThreadRow, DeskThreadsSection, SessionPull, SnapshotRest, TaskView, Workspace } from "./snapshot";
+import { notice, noticesOf } from "../test/notices";
 import { useShellStore } from "./store";
-import { TaskLens, ToolTaskLens } from "./TaskLens";
+import { TaskLens } from "./TaskLens";
 import { useUiStore } from "./ui";
 
 // The sidebar's 태스크 list over a device scope the core already decided
@@ -34,8 +35,9 @@ function row(id: string, over: Partial<AgentRow> = {}, session: Partial<AgentRow
   return { ...base, state: { ...base.state, session: { group: "working", line: null, unfinished: false, ...session } } } as AgentRow;
 }
 
-function card(root: string, state: TaskState, checkout: string, members: string[] = [root]): TaskCardScope {
-  return { root, state, members, checkouts: [checkout], recency: "" };
+/** A card in `group`, whose state is the group's own unless a block or a wait says otherwise. */
+function card(root: string, group: TaskGroup, checkout: string, members: string[] = [root], state: TaskState = group): TaskCardScope {
+  return { root, state, group, members, checkouts: [checkout], recency: "" };
 }
 
 /** Two projects on this Mac, each with one checkout, and the device's tasks in the core's order. */
@@ -55,7 +57,7 @@ afterEach(async () => {
   cleanup = null;
 });
 
-async function render(rest: SnapshotRest, agents: AgentRow[], focused: string | null = null, tool: ToolCell | null = null) {
+async function render(rest: SnapshotRest, agents: AgentRow[], focused: string | null = null) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   await clientI18n.changeLanguage("ko");
   const shell = useShellStore.getState();
@@ -68,7 +70,7 @@ async function render(rest: SnapshotRest, agents: AgentRow[], focused: string | 
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<TooltipProvider>{tool ? <ToolTaskLens tool={tool} actions={actions} /> : <TaskLens actions={actions} />}</TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><TaskLens actions={actions} /></TooltipProvider>));
   cleanup = async () => {
     await act(async () => root.unmount());
     container.remove();
@@ -83,8 +85,9 @@ async function render(rest: SnapshotRest, agents: AgentRow[], focused: string | 
 const heads = (container: HTMLElement) => [...container.querySelectorAll("[data-task-group-head]")].map((head) => head.textContent);
 const rows = (container: HTMLElement) => [...container.querySelectorAll("[data-task-row]")].map((element) => element.getAttribute("data-task-row"));
 
-it.each(["status", "project"] as const)("in %s orders resting tasks by their displayed request age, with unknown times last", async (view) => {
-  const agents = [row("old", { last_prompt_at_unix_ms: 100, changed_at_unix_ms: 900 }), row("unknown", { last_prompt_at_unix_ms: null }), row("recent", { last_prompt_at_unix_ms: 300, changed_at_unix_ms: 1 }), row("middle", { last_prompt_at_unix_ms: 200 })];
+// The core orders 쉬는 중 by the time each row shows (`tasks::Standing`, the phone's order too); the list keeps that order.
+it.each(["status", "project"] as const)("in %s draws 쉬는 중 in the core's order, which no time a row shows moves", async (view) => {
+  const agents = [row("recent", { last_prompt_at_unix_ms: 100, changed_at_unix_ms: 1 }), row("middle", { last_prompt_at_unix_ms: 300 }), row("old", { last_prompt_at_unix_ms: 200, changed_at_unix_ms: 900 }), row("unknown", { last_prompt_at_unix_ms: null })];
   const cards = agents.map((agent) => card(agent.pane_id, "resting", "hide-main"));
   const { container } = await render(snapshot(agents, cards, view), agents);
   await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());
@@ -97,7 +100,11 @@ it.each(["status", "project"] as const)("in %s orders resting tasks by their dis
 // Operator decision 2026-11-23: a finish over a read question counts it behind its news, even with no sentence of its own
 // (Hide AI off, or its answer not in yet); a finish with nothing behind it has no line.
 it("says 외 N건 on a finished row with no sentence of its own", async () => {
-  const finished = (id: string, asks: number) => row(id, { status_code: "stopped", mark: "done", group: "done", unread: true, activity: "stopped", asks_behind: asks } as Partial<AgentRow>, { group: "done" });
+  // The core gives such a finish its empty news line (`agentRow.test.ts`), which still counts what waits behind it.
+  const finished = (id: string, asks: number) => {
+    const agent = row(id, { status_code: "stopped", mark: "done", group: "done", unread: true, activity: "stopped", asks_behind: asks } as Partial<AgentRow>, { group: "done" });
+    return { ...agent, state: { ...agent.state, line: { text: "", mode: "news" as const, tone: { kind: "news" as const, read: false } } } };
+  };
   const agents = [finished("behind", 1), finished("bare", 0)];
   const { container } = await render(snapshot(agents, [card("behind", "done", "hide-main"), card("bare", "done", "hide-main")]), agents);
   const parts = (pane: string) => [...container.querySelectorAll(`[data-task-row="${pane}"] [data-task-line] [data-line-part]`)].map((part) => part.textContent);
@@ -108,23 +115,28 @@ it("says 외 N건 on a finished row with no sentence of its own", async () => {
 it("groups the device's tasks as 내 차례 (a block included), 읽을 것 and 작업 중 (a wait included, under the working ones), drops empty groups, names each row's project, and folds the resting and cleanup ones (B4, B5, B9; status-marks B32)", async () => {
   const agents = [
     row("ask", { status_code: "question", state: undefined as never }, { group: "needs_you" }),
-    row("stuck", { status_code: "error", demand: "error", mark: "turn" }, { group: "needs_you", line: "API 서버에 닿지 못해 멈춤" }),
+    row("stuck", { status_code: "error", demand: "error", mark: "turn", detail: "API 서버에 닿지 못해 멈춤" }, { group: "needs_you", line: "API 서버에 닿지 못해 멈춤" }),
     row("waits"), row("works", {}, { line: "테스트 돌리는 중" }), row("done"), row("rest"), row("clean"),
   ];
   agents[0] = { ...agents[0]!, state: { ...agents[0]!.state, ask: { verb: "answer", what: "새 언어로 다시 쓸까요?", more: 0 } } };
-  const cards = [card("ask", "needs_you", "hide-main"), card("stuck", "blocked", "hide-main"), card("waits", "waiting", "site-main"), card("works", "working", "hide-main"), card("done", "done", "site-main"), card("rest", "resting", "hide-main"), card("clean", "cleanup", "hide-main")];
+  // The core's order (`tasks::Standing`): by state, a block after an ask and a wait after the work.
+  const cards = [card("ask", "needs_you", "hide-main"), card("stuck", "needs_you", "hide-main", ["stuck"], "blocked"), card("works", "working", "hide-main"), card("waits", "working", "site-main", ["waits"], "waiting"), card("done", "done", "site-main"), card("rest", "resting", "hide-main"), card("clean", "cleanup", "hide-main")];
   const { container } = await render(snapshot(agents, cards), agents);
   expect(heads(container)).toEqual(["내 차례2", "읽을 것1", "작업 중2"]);
-  // The core lists the waiting task first; a working agent stands above it.
+  // Each group in the core's order, cut by the group each card names.
   expect(rows(container)).toEqual(["ask", "stuck", "done", "works", "waits"]);
   expect(container.querySelector("[data-task-count]")?.textContent).toBe("태스크 5");
   const line = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-task-line]`);
-  // A question says only what it asks, as the sidebar row does: its ! and colour say whose turn it is.
-  expect(line("ask")?.textContent).toBe("herdr-ide새 언어로 다시 쓸까요?");
+  const project = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-session-row-foot] [data-task-project]`)?.textContent;
+  // A question says only what it asks, as the sidebar row does: its ! and colour say whose turn it is; the project stands on line three.
+  expect(line("ask")?.textContent).toBe("새 언어로 다시 쓸까요?");
+  expect(project("ask")).toBe("herdr-ide");
   expect(line("ask")?.querySelector(".text-warning")).not.toBeNull();
   // A block is the operator's turn: its cause in the warning colour, led by 막힘.
   expect(line("stuck")?.querySelector(".text-warning")?.textContent).toBe("막힘 · API 서버에 닿지 못해 멈춤");
-  expect(line("waits")?.textContent).toBe("site");
+  // A waiting task has no second line; its project still stands on its third (mission-132 ②).
+  expect(line("waits")).toBeNull();
+  expect(project("waits")).toBe("site");
   // The folds open in place and close with 접기.
   const folds = [...container.querySelectorAll<HTMLElement>("[data-task-fold] > button")];
   expect(folds.map((fold) => fold.textContent)).toEqual(["쉬는 중 1", "정리할 것 1"]);
@@ -156,15 +168,16 @@ it.each(["status", "project"] as const)("in %s keeps a read question's core-owne
   const line = task.querySelector('[data-task-line="resting"]')!;
   expect(line.textContent).toContain(question);
   expect(line.querySelector("[data-line-part]")?.textContent).toContain("질문");
-  expect(line.querySelector(".text-subtle-foreground")).not.toBeNull();
+  expect(line.querySelector(".text-muted-foreground")).not.toBeNull();
   expect(line.querySelector(".text-warning")).toBeNull();
 });
 
 // Operator decision 2026-11-26, replacing the read asks first of 2026-11-23: 쉬는 중 stands every row newest first by the
 // time it shows, a read ask by its ask and the rest by their latest prompt; its head stays `쉬는 중 N` and no 내 차례 counts them.
-it.each(["status", "project"] as const)("in %s rests the read asks among the rest in 쉬는 중 by the time each shows, and counts them in no 내 차례", async (view) => {
+// Where each stands among them is the core's (`resting_tasks_stand_by_the_time_each_shows` in hide-core), listed here in its order.
+it.each(["status", "project"] as const)("in %s rests the read asks among the rest in 쉬는 중, and counts them in no 내 차례", async (view) => {
   const asked = (id: string, since: number): AgentRow => row(id, { mark: "turn", group: "seen", demand: "question", activity: "idle", last_prompt_at_unix_ms: 50, revisit: { starred: false, read_ask: true, since_unix_ms: since } } as Partial<AgentRow>);
-  const agents = [row("rest_old", { last_prompt_at_unix_ms: 150 }), asked("read_old", 100), row("rest_new", { last_prompt_at_unix_ms: 400 }), asked("read_new", 200)];
+  const agents = [row("rest_new", { last_prompt_at_unix_ms: 400 }), asked("read_new", 200), row("rest_old", { last_prompt_at_unix_ms: 150 }), asked("read_old", 100)];
   const cards = agents.map((agent) => ({ ...card(agent.pane_id, "resting", "hide-main"), ...(agent.revisit ? { read: true as const } : {}) }));
   const { container } = await render(snapshot(agents, cards, view), agents);
   expect(container.querySelector('[data-task-group="needs_you"]')).toBeNull();
@@ -179,7 +192,7 @@ it("keeps a read row's View chip where the row rests (operator decision 2026-11-
   const { container } = await render(snapshot([agent], [card("report", "resting", "hide-main")]), [agent]);
   await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());
   const task = container.querySelector('[data-task-row="report"]')!;
-  expect(task.querySelector('[data-task-focus="row"] [data-mark]')?.getAttribute("data-mark")).toBe("quiet");
+  expect(task.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("quiet");
   expect(task.querySelector('[data-look-chip="v3"]')?.textContent).toContain("report.html");
 });
 
@@ -200,15 +213,15 @@ it("draws a View to look at as its chip, never the line, ahead of a question the
   // An external tool's agent opened a View for the operator while its Conductor's decision waits on the tool:
   // the core says `look`, the View rides its chip (operator decision 2026-11-23), and the line is not the tool's question.
   const look = { group: "seen", count: 1, view_id: "v1", label: "tool-report.md", workspace_id: "hide", checkout_id: "hide-main" };
-  const agent = row("tool", { mark: "look", group: "needs_you", demand: "question", look, tool: { connection: "c0ffee00c0ffee00", name: "nightly", owns: true } } as Partial<AgentRow>, { group: "needs_you", line: "Which order?" });
+  const agent = row("tool", { mark: "look", group: "needs_you", demand: "question", look, tool: { connection: "c0ffee00c0ffee00", name: "nightly" } } as Partial<AgentRow>, { group: "needs_you", line: "Which order?" });
   const withLine = { ...agent, state: { ...agent.state, asking: true, line: { text: "Which order?", mode: "request" } } } as AgentRow;
   const { container } = await render(snapshot([withLine], [card("tool", "needs_you", "hide-main")]), [withLine]);
   // The row names the tool, as the agent's pane head does (D-15).
   expect(container.querySelector('[data-task-row="tool"] [data-tool-mark="c0ffee00c0ffee00"]')?.textContent).toBe("nightly");
   expect(container.querySelector('[data-task-row="tool"] [data-look-chip="v1"]')?.textContent).toContain("tool-report.md");
-  const line = container.querySelector('[data-task-row="tool"] [data-task-line]')!;
-  expect(line.textContent).not.toContain("볼 것");
-  expect(line.textContent).not.toContain("Which order?");
+  // The View is the chip and the tool's question no line of the operator's, so the row has no second line.
+  expect(container.querySelector('[data-task-row="tool"] [data-task-line]')).toBeNull();
+  expect(container.querySelector('[data-task-row="tool"]')?.textContent).not.toContain("Which order?");
 });
 
 // Operator decision 2026-11-23: every row with a View to look at carries its chip, the row whose only call is the View
@@ -216,10 +229,10 @@ it("draws a View to look at as its chip, never the line, ahead of a question the
 // focus mode, in one event.
 it("draws a View-only row's chip under the agent's own line, sends the row to the pane only and the chip into focus mode", async () => {
   const look = { group: "done", count: 2, view_id: "v7", label: "daily.html", workspace_id: "hide", checkout_id: "hide-main" };
-  const agent = row("report", { mark: "look", group: "needs_you", status_code: "done", activity: "stopped", look } as Partial<AgentRow>, { group: "done", line: "오늘 지표와 이슈 4건 정리" });
+  const agent = row("report", { mark: "look", group: "needs_you", status_code: "done", activity: "stopped", unread: true, detail: "오늘 지표와 이슈 4건 정리", look } as Partial<AgentRow>, { group: "done", line: "오늘 지표와 이슈 4건 정리" });
   const { container, sent } = await render(snapshot([agent], [card("report", "needs_you", "hide-main")]), [agent]);
   const task = container.querySelector('[data-task-row="report"]')!;
-  expect(task.querySelector('[data-task-focus="row"] [data-mark]')?.getAttribute("data-mark")).toBe("look");
+  expect(task.querySelector("[data-mark]")?.getAttribute("data-mark")).toBe("look");
   expect(task.querySelector("[data-task-line]")?.textContent).toContain("오늘 지표와 이슈 4건 정리");
   expect(task.querySelector("[data-task-line]")?.textContent).not.toContain("daily.html");
   const chip = task.querySelector<HTMLButtonElement>('[data-look-chip="v7"]')!;
@@ -336,7 +349,7 @@ it("narrowed to a project, lists no other device's tasks", async () => {
 
 it("in 프로젝트별 draws one group per project, the asking project first, with no project name on the rows and a state label over each band (B6; status-marks B32)", async () => {
   const agents = [row("a"), row("b", {}, { group: "needs_you" }), row("c"), row("d")];
-  const cards = [card("a", "working", "hide-main"), card("b", "needs_you", "site-main"), card("c", "done", "hide-main"), card("d", "waiting", "hide-main")];
+  const cards = [card("a", "working", "hide-main"), card("b", "needs_you", "site-main"), card("c", "done", "hide-main"), card("d", "working", "hide-main", ["d"], "waiting")];
   const { container } = await render(snapshot(agents, cards, "project"), agents);
   expect([...container.querySelectorAll("[data-task-group]")].map((group) => group.getAttribute("data-task-group"))).toEqual(["site", "hide"]);
   expect(container.querySelector("[data-task-project]")).toBeNull();
@@ -422,14 +435,14 @@ it("times an ask in 내 차례 by how long it waited and a read ask in 쉬는 �
 
 it("in 프로젝트별 puts a project whose only turn is a block first, as a block is the operator's turn (status-marks B32)", async () => {
   const agents = [row("a"), row("b", { status_code: "error", demand: "error", mark: "turn" }, { group: "needs_you" })];
-  const { container } = await render(snapshot(agents, [card("a", "working", "hide-main"), card("b", "blocked", "site-main")], "project"), agents);
+  const { container } = await render(snapshot(agents, [card("a", "working", "hide-main"), card("b", "needs_you", "site-main", ["b"], "blocked")], "project"), agents);
   expect([...container.querySelectorAll("[data-task-group]")].map((group) => group.getAttribute("data-task-group"))).toEqual(["site", "hide"]);
 });
 
 it("opens a task's pane on a press, its record on Space, and resolves it from the ⋯ menu (B12, B15, B18)", async () => {
   const agents = [row("a", {}, { line: "일하는 중" })];
   const rest = snapshot(agents, [card("a", "working", "hide-main")]);
-  (rest as { workspace_view?: unknown }).workspace_view = { device_id: "local", path: "/hide", open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view" };
+  (rest as { workspace_view?: unknown }).workspace_view = { device_id: "local", path: "/hide", open: false, tray: { tab_id: "t1", shown: false, count: 0 }, tool: null, document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "view" };
   const { container, sent } = await render(rest, agents);
   const button = container.querySelector<HTMLElement>('[data-task-row="a"] [data-task-focus="row"]')!;
   await act(async () => button.click());
@@ -556,6 +569,21 @@ it("lists a connected machine's own Needs You on a computer that has no project,
   expect(asks.container.querySelector("[data-tasks-no-project]")).toBeNull();
   expect(asks.container.querySelector("[data-peer-section='needs_you'] [data-peer-row='macbook:w1:p1']")?.textContent).toContain("Fix login");
   await cleanup?.();
+  // A machine that tells only its own line, a mission's ask and no agent row, is drawn as its tile counts it (mission-135 peer),
+  // on a computer with no project and on one whose projects have no task.
+  const lineOnly = {
+    peer_work: [{ device_id: "macbook", key: KEY, needs_you: 0, done: 0, lines_needs_you: 1, lines: [{ kind: "mission", id: "mission-1", title: "Ship it" }] }],
+    notices: { items: [{ kind: "peer_own_line", place: { kind: "peer_line", device: "macbook", line: "mission", id: "mission-1" }, group: "needs_you", alerts: { dot: false, count: true, push: true } }], tiles: [] },
+  };
+  const lineNoProject = await render(hosting(lineOnly), []);
+  expect(lineNoProject.container.querySelector("[data-tasks-no-project]")).toBeNull();
+  expect(lineNoProject.container.querySelector("[data-peer-section='needs_you'] [data-peer-line='macbook:mission:mission-1']")?.textContent).toContain("Ship it");
+  await cleanup?.();
+  const bare = snapshot([], []);
+  const lineNoTask = await render({ ...bare, navigator: { ...bare.navigator, peers: [{ key: KEY, device_id: "macbook", name: "MacBook Air", connected: true }], ...lineOnly } } as unknown as SnapshotRest, []);
+  expect(lineNoTask.container.querySelector("[data-tasks-empty]")).toBeNull();
+  expect(lineNoTask.container.querySelector("[data-peer-line='macbook:mission:mission-1']")?.textContent).toContain("Ship it");
+  await cleanup?.();
   // Nothing of another machine's: the first step, as before.
   const none = await render(hosting({}), []);
   expect(none.container.querySelector("[data-tasks-no-project]")).not.toBeNull();
@@ -632,7 +660,7 @@ it("draws each task's row mark and line as the sidebar does, counts no folded ch
   waits.state = { ...waits.state, line: { text: "", mode: "waiting", tone: { kind: "subtle", read: false }, pull_request: 58 } };
   const agents = [
     waits,
-    row("left", { mark: "unread", status_code: "unfinished", activity: "stopped", unread: true }, { group: "done", line: "테스트 환경 연결 남음", unfinished: true }),
+    row("left", { mark: "unread", group: "done", status_code: "unfinished", activity: "stopped", unread: true, detail: "테스트 환경 연결 남음" }, { group: "done", line: "테스트 환경 연결 남음", unfinished: true }),
     row("read", { mark: "quiet", status_code: "unfinished", activity: "stopped" }, { group: "idle", line: "문서 정리 남음", unfinished: true }),
     row("sleep", { mark: "asleep", status_code: "sleeping", activity: "stopped" }, { line: "파서를 나눴어요" }),
     row("lost", { mark: "unknown", status_code: "unknown", activity: "unknown" }),
@@ -640,14 +668,15 @@ it("draws each task's row mark and line as the sidebar does, counts no folded ch
     row("k1", { lineage_parent_pane_id: "parent", delegated: true, mark: "waiting", status_code: "question", demand: "question" }),
     row("k2", { lineage_parent_pane_id: "parent", delegated: true, mark: "done", status_code: "done", activity: "stopped" }),
   ];
-  const cards = [card("waits", "waiting", "hide-main"), card("left", "done", "hide-main"), card("read", "resting", "hide-main"), card("sleep", "working", "hide-main"), card("lost", "working", "hide-main"), card("parent", "working", "hide-main", ["parent", "k1", "k2"])];
+  const cards = [card("waits", "working", "hide-main", ["waits"], "waiting"), card("left", "done", "hide-main"), card("read", "resting", "hide-main"), card("sleep", "working", "hide-main"), card("lost", "working", "hide-main"), card("parent", "working", "hide-main", ["parent", "k1", "k2"])];
   const { container } = await render(snapshot(agents, cards), agents);
   await act(async () => container.querySelector<HTMLElement>('[data-task-fold="rest"] > button')!.click());
   const at = (pane: string) => container.querySelector(`[data-task-row="${pane}"]`)!;
   const mark = (pane: string) => at(pane).querySelector("[data-mark]")?.getAttribute("data-mark");
   const said = (pane: string) => [...at(pane).querySelectorAll("[data-task-line] [data-line-part]")].map((part) => part.textContent).join("");
   expect(mark("waits")).toBe("waiting");
-  expect(said("waits")).toBe("CI 기다림 · PR #58");
+  // A row's second line is only a question or a result (mission-132 ②): what it waits on is its hover's.
+  expect(said("waits")).toBe("");
   // The row's name and hover say the mark as the sidebar does (B3, B33).
   const named = (pane: string) => at(pane).querySelector('[data-task-focus="row"]')!;
   expect(named("waits").getAttribute("aria-label")).toContain("진행 중 · CI 기다림");
@@ -658,7 +687,8 @@ it("draws each task's row mark and line as the sidebar does, counts no folded ch
   expect(mark("left")).toBe("unread");
   // Read, work left draws no mark and a quiet line; no warning ◐ anywhere.
   expect(mark("read")).toBe("quiet");
-  expect(said("read")).toBe("일 남음 · 문서 정리 남음");
+  expect(said("read")).toBe("");
+  expect(named("read").getAttribute("title")).toContain("문서 정리 남음");
   expect(container.textContent).not.toContain("◐");
   expect(mark("sleep")).toBe("asleep");
   expect(said("sleep")).toBe("");
@@ -740,68 +770,46 @@ it("names a profile child's agent and profile in its hover and accessible name, 
   expect(named("plain").title).not.toContain(" · ");
 });
 
-/** A running mission `pane` conducts, whose decision waits; with `tool`, the tool keeps it. */
-function decidedBy(pane: string, tool: AgentRow["tool"] | null = null) {
-  return { id: "mission-tool", title: "API", workspace_id: "hide", project: "/hide", checkout_path: "/hide", device_id: "local", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: pane, name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: "Which order?", question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null, ...(tool ? { tool } : {}) };
+/** A running mission `pane` conducts, whose decision waits. */
+function decidedBy(pane: string) {
+  return { id: "mission-tool", title: "API", workspace_id: "hide", project: "/hide", checkout_path: "/hide", device_id: "local", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: pane, name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: "Which order?", question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: 1, closed_at_unix_ms: null, running: 0, stale: false, github_stale: false, github_read_at_unix_ms: null };
 }
 
-// Operator decision 2026-11-14: outside a tool's cell a Conductor row's chip keeps the operator's colour for a decision that waits.
-it("keeps the operator's colour on a Conductor row's mission chip outside a tool's cell", async () => {
+// Operator decision 2026-11-14: a Conductor row's chip keeps the operator's colour for a decision that waits.
+it("keeps the operator's colour on a Conductor row's mission chip", async () => {
   const agents = [row("ask", { demand: "question" }, { group: "needs_you", line: "Which order?" })];
-  const { container } = await render({ ...snapshot(agents, [card("ask", "needs_you", "hide-main")]), missions: { items: [decidedBy("ask")], failed: null } } as unknown as SnapshotRest, agents);
-  const chip = container.querySelector<HTMLElement>('[data-task-row="ask"] [data-mission-chip="mission-tool"]');
+  const base = snapshot(agents, [card("ask", "needs_you", "hide-main")]);
+  const listed = { ...base, navigator: { ...base.navigator!, notices: noticesOf([notice("mission_ask", { kind: "mission", device: "local", id: "mission-tool" }, "needs_you")]) } };
+  const { container } = await render({ ...listed, missions: { items: [decidedBy("ask")], failed: null } } as unknown as SnapshotRest, agents);
+  // It stands on the row's first line, before the time (operator decision 2026-12-06).
+  const chip = container.querySelector<HTMLElement>('[data-task-row="ask"] [data-session-row-head] [data-mission-chip="mission-tool"]');
   expect([chip?.dataset.missionChipTurn, chip?.dataset.missionChipTone]).toEqual(["decision", "hold"]);
+  expect(container.querySelector('[data-task-row="ask"] [data-session-row-foot] [data-mission-chip]')).toBeNull();
 });
 
-it("draws a tool's cell as the tool's turn, 작업 중 and 끝남, never in the warning colour, names a task on another device and none by the tool, and says when it holds nothing (PRD hide-external-control B40, B42, B45)", async () => {
-  const tool = { connection: "c0ffee00c0ffee00", name: "nightly", owns: true };
-  const agents = [
-    row("ask", { tool, demand: "question" } as Partial<AgentRow>, { group: "needs_you", line: "Which order?" }),
-    row("works", { tool } as Partial<AgentRow>, { line: "테스트 돌리는 중" }),
-    row("finished", { tool } as Partial<AgentRow>),
-  ];
-  const away = row("away", { tool, device_id: "mini" } as Partial<AgentRow>);
-  const rest = snapshot(agents, []);
-  const withMini = { ...rest, navigator: { ...rest.navigator, devices: [...rest.navigator!.devices!, { id: "mini", kind: "remote", label: "mini", agent_scope: emptyScope() }] }, status: { remote: [{ target_id: "mini", state: "connected", session: { agents: [away], workspaces: [] } }] } } as unknown as SnapshotRest;
-  const cell: ToolCell = {
-    connection: tool.connection, name: "nightly", turn: 1,
-    devices: [
-      { device_id: "local", tasks: { cards: [card("ask", "needs_you", "hide-main"), card("works", "working", "hide-main"), card("finished", "done", "hide-main")], needs_you: 1, recency: "" }, members: [] },
-      { device_id: "mini", tasks: { cards: [card("away", "working", "mini-main")], needs_you: 0, recency: "" }, members: [] },
-    ],
-  };
-  // `ask` conducts a mission whose decision waits: its chip keeps its `!` in the cell's grey, not the operator's colour.
-  const decided = decidedBy("ask", tool);
-  const withMission = { ...withMini, missions: { items: [decided], failed: null } } as unknown as SnapshotRest;
-  const { container } = await render(withMission, agents, null, cell);
-  expect(heads(container)).toEqual(["봇이 답할 차례1", "끝남1", "작업 중2"]);
-  // The operator's 상태 | 프로젝트 switch, on its stored view (operator decision 2026-11-15).
-  expect(container.querySelector("[data-task-view]")?.getAttribute("data-task-view")).toBe("status");
-  const chip = container.querySelector<HTMLElement>('[data-task-row="ask"] [data-mission-chip="mission-tool"]');
-  expect([chip?.dataset.missionChipTurn, chip?.dataset.missionChipTone, chip?.className.includes("text-mission-hold")]).toEqual(["decision", "waiting", false]);
-  expect(container.querySelector('[data-task-group-head="needs_you"] button')?.className).not.toContain("text-warning");
-  expect(container.querySelector('[data-task-row="ask"] [data-task-line]')?.className).not.toContain("text-warning");
-  expect(container.querySelector("[data-tool-mark]")).toBeNull();
-  expect(container.querySelector('[data-task-row="away"]')?.textContent).toContain("mini");
-  await cleanup?.();
-  cleanup = null;
-  const empty = await render(rest, [], null, { ...cell, turn: 0, devices: [] });
-  expect(empty.container.querySelector("[data-tool-cell-empty]")?.textContent).toBe("아직 맡은 일이 없어요");
-});
-
-it("indents an automation run's line past the mark that stands in its logo's place while logos are hidden", async () => {
+it("starts an automation run's lines under its title, past the mark that stands in its logo's place, and names the automation where the project stands", async () => {
   const run = { hide_ai: { task: { kind: "automation", target: "brief" }, home: "automations" } } as Partial<AgentRow>;
-  const asking = { group: "needs_you" as const };
-  const agents = [row("run", run, asking), row("plain", {}, asking)];
-  const { container } = await render(snapshot(agents, [card("run", "needs_you", "hide-main"), card("plain", "needs_you", "hide-main")]), agents);
-  const line = (pane: string) => container.querySelector(`[data-task-row="${pane}"] [data-task-line]`)!.className;
-  expect(container.querySelector('[data-task-row="run"] [data-automation-mark="repeat"]')).not.toBeNull();
-  expect(line("run")).toContain("size-agent-badge-compact");
-  expect(line("plain")).not.toContain("size-agent-badge-compact");
+  const agents = [row("run", run, { group: "needs_you" })];
+  const { container } = await render(snapshot(agents, [card("run", "needs_you", "hide-main")]), agents);
+  const task = container.querySelector('[data-task-row="run"] [data-session-row-body]')!;
+  // The marks stand in their own column; every line under the title stands in the title's column beside them.
+  const [marks, text] = [...task.children];
+  expect(marks!.querySelector('[data-automation-mark="repeat"]')).not.toBeNull();
+  expect(text!.querySelector("[data-session-row-foot] [data-task-origin=\"automation\"]")).not.toBeNull();
+  expect(text!.querySelector("[data-task-project]")).toBeNull();
+});
+
+// A read ask and a starred task keep the mark in the logo's place beside their turn mark or ★, as every other row does (agent-rows.md, Agent logos).
+it("keeps the agent's mark beside a read ask's dimmed turn mark and a starred task's ★", async () => {
+  const run = { hide_ai: { task: { kind: "automation", target: "brief" }, home: "automations" }, mark: "quiet", group: "seen", activity: "idle" } as Partial<AgentRow>;
+  const agents = [row("asked", { ...run, demand: "question", revisit: { starred: false, read_ask: true, since_unix_ms: 1 } } as Partial<AgentRow>), row("kept", { ...run, revisit: { starred: true, read_ask: false, since_unix_ms: 1 } } as Partial<AgentRow>)];
+  const { container } = await render(snapshot(agents, [{ ...card("asked", "resting", "hide-main"), read: true }, card("kept", "revisit", "hide-main")]), agents);
+  await act(async () => container.querySelector<HTMLButtonElement>("[data-task-fold] > button")!.click());
+  for (const pane of ["asked", "kept"]) expect(container.querySelector(`[data-task-row="${pane}"] [data-automation-mark="repeat"]`)).not.toBeNull();
 });
 
 /** A finished run as the automations section lists it; `has_results` when its agent opened something for the operator. */
-function finishedRun(number: number, ended: number, over: { seen?: boolean; has_results?: boolean } = {}): AutomationRecord {
+function finishedRun(number: number, ended: number, over: { seen?: boolean; has_results?: boolean } = {}): Extract<AutomationRecord, { kind: "run" }> {
   return { kind: "run", number, trigger: "scheduled", started_at_unix_ms: ended - 60_000, ended_at_unix_ms: ended, state: "succeeded", attempt: 1, opened: false, resumable: true, conversation_missing: false, seen: true, ...over };
 }
 
@@ -810,27 +818,32 @@ function automation(id: string, records: AutomationRecord[], once = false): Auto
   return { id, name: `자동화 ${id}`, task: "할 일", schedule, reads_as: schedule, next_run_at_unix_ms: null, agent: { kind: "claude" }, folder: { path: `/auto/${id}`, default: true, worktree: false }, running: false, done: once, unseen: 0, records };
 }
 
+/** `rest` with the runs the core lists resting in 쉬는 중 (`navigator.notices`), as `[automation, run]`. */
+function resting(rest: SnapshotRest, runs: [string, number][]): SnapshotRest {
+  const items = runs.map(([id, run]) => notice("automation_rest", { kind: "automation", device: "local", id, run }, "seen"));
+  return { ...rest, navigator: { ...rest.navigator!, notices: noticesOf(items) } } as SnapshotRest;
+}
+
 /**
- * Operator decision 2026-11-26: an automation's run the operator looked at after it came to 내 차례 rests in 쉬는 중, the
- * newest one per automation, among the resting tasks by when it ended, and opens that run; a run that came to 내 차례 is
- * a once automation's or one whose agent opened something. A run not looked at yet, or an automation in 내 차례 again,
- * does not rest.
+ * Operator decision 2026-11-26: an automation's run the operator looked at after it came to 내 차례 rests in 쉬는 중
+ * among the resting tasks by when it ended, and opens that run. The core picks the run (`agent_state::notices`); an
+ * automation in 내 차례 again does not rest.
  */
-it("rests each automation's last run looked at after it came to 내 차례 in 쉬는 중, and opens that run", async () => {
+it("rests each automation's run the core lists in 쉬는 중, and opens that run", async () => {
   const runRow = row("fix-run", { hide_ai: { task: { kind: "automation", target: "fixci" }, home: "automations" } } as Partial<AgentRow>, { group: "needs_you" });
   const agents = [row("rest", { last_prompt_at_unix_ms: 2_000 }), runRow];
   const cards = [card("rest", "resting", "hide-main"), card("fix-run", "needs_you", "hide-main")];
   const section: AutomationsSection = {
     unseen: 1,
     items: [
-      // The newest run opened nothing, so the one before it, which did, is the one that rests.
+      // The core lists brief's run 2, the one that opened something, not its newest.
       automation("brief", [finishedRun(3, 5_000), finishedRun(2, 3_000, { has_results: true }), finishedRun(1, 500, { has_results: true })]),
       automation("migrate", [finishedRun(1, 1_000)], true),
       automation("triage", [finishedRun(4, 4_000, { seen: false, has_results: true })]),
       automation("fixci", [finishedRun(2, 6_000, { has_results: true })]),
     ],
   };
-  const { container } = await render(snapshot(agents, cards), agents);
+  const { container } = await render(resting(snapshot(agents, cards), [["brief", 2], ["migrate", 1], ["fixci", 2]]), agents);
   await act(async () => useShellStore.setState({ automations: section }));
   const fold = () => container.querySelector<HTMLElement>('[data-task-fold="rest"]')!;
   expect(fold().querySelector("button")?.textContent).toBe("쉬는 중 3");
@@ -846,10 +859,45 @@ it("rests each automation's last run looked at after it came to 내 차례 in �
 
 it("rests an automation's run under the group outside projects in 프로젝트별", async () => {
   const agents = [row("rest")];
-  const { container } = await render(snapshot(agents, [card("rest", "resting", "hide-main")], "project"), agents);
+  const { container } = await render(resting(snapshot(agents, [card("rest", "resting", "hide-main")], "project"), [["brief", 2]]), agents);
   await act(async () => useShellStore.setState({ automations: { unseen: 0, items: [automation("brief", [finishedRun(2, 3_000, { has_results: true })])] } }));
   const outside = container.querySelector<HTMLElement>('[data-task-group=""]');
   expect(outside?.querySelector('[data-task-group-head="project"]')?.textContent).toBe("프로젝트 밖");
   expect(outside?.querySelector('[data-task-fold="rest"] button')?.textContent).toBe("쉬는 중 1");
   expect(container.querySelector('[data-task-group="hide"] [data-task-fold="rest"] button')?.textContent).toBe("쉬는 중 1");
+});
+
+/**
+ * Operator decision 2026-12-11: a Hide Bot thread at work is one row of 작업 중, for itself and every session it started,
+ * which have no row of their own; its items stand ahead of the session rows, newest first, each with its thread's own
+ * mark (breathing while its agent thinks, held still while only its sessions work), counted in the group's number, and a
+ * press opens the thread in its bot's room, never a session's pane. Which threads work is the core's notice list's
+ * (`bot_thread_working`); the list draws each once.
+ */
+it("stands each Hide Bot thread at work in 작업 중 as its own row and opens it in its bot's room", async () => {
+  const agents = [row("works")];
+  const thread = (number: number, state: "thinking" | "working", mark: "going" | "waiting") => ({ number, bot: "hide", opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: number * 1_000, agent: "claude", title: `스레드 ${number}`, text: `스레드 ${number}`, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, running: state === "working" ? 1 : 0, state, wait: null, unread: false, mark, mark_read: false, blocked: null, rev: 1 }) as DeskThreadRow;
+  const threads = { rows: [thread(41, "thinking", "going"), thread(42, "working", "waiting")], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: 2 }, asking: [], active: [41, 42], unread: false, asks: [], unreadable: false } as unknown as DeskThreadsSection;
+  const base = snapshot(agents, [card("works", "working", "hide-main")]);
+  const at = (number: number) => notice("bot_thread_working", { kind: "bot", device: "local", bot: "hide", thread: number }, "working");
+  const { container, sent } = await render({ ...base, navigator: { ...base.navigator!, notices: noticesOf([at(41), at(42)]) } } as SnapshotRest, agents);
+  await act(async () => useShellStore.setState({ deskThreads: threads, desk: { settings: { enabled: true } } as DeskSection }));
+  expect(heads(container)).toEqual(["작업 중3"]);
+  const working = container.querySelector('[data-task-group="working"]')!;
+  expect([...working.querySelectorAll("[data-desk-work], [data-task-row]")].map((element) => element.getAttribute("data-desk-work") ?? element.getAttribute("data-task-row"))).toEqual(["42", "41", "works"]);
+  expect([42, 41].map((number) => working.querySelector(`[data-desk-work="${number}"] [data-mark]`)?.getAttribute("data-mark"))).toEqual(["waiting", "going"]);
+  expect(working.querySelector('[data-desk-work="42"] [data-desk-read-line]')).toBeNull();
+  await act(async () => container.querySelector<HTMLButtonElement>('[data-desk-work-open="42"]')!.click());
+  expect([useUiStore.getState().screen?.kind, useUiStore.getState().deskRoom.thread]).toEqual(["desk", 42]);
+  expect(sent.filter((event) => event.kind === "focus_pane")).toEqual([]);
+});
+
+it("opens the pane itself even when a former handoff row still names a thread", async () => {
+  const former = { ...row("conductor"), opens: { bot: "planner", thread: 7 } };
+  const { container, sent } = await render(snapshot([former], [card("conductor", "working", "hide-main")]), [former]);
+  const task = container.querySelector('[data-task-row="conductor"]')!;
+  sent.length = 0;
+  await act(async () => task.querySelector<HTMLButtonElement>('[data-task-focus="row"]')!.click());
+  expect(sent.map((event) => event.kind)).toEqual(["focus_pane"]);
+  expect(sent[0]?.payload.pane_id).toBe("conductor");
 });

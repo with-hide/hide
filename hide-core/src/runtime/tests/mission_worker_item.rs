@@ -55,6 +55,7 @@ fn work_listed(runtime: &mut Runtime) {
             env_keys: Vec::new(),
             empty_env_keys: Vec::new(),
             version: 1,
+            program_words: false,
             install: None,
             folder: None,
             hook: Some(installed),
@@ -89,7 +90,10 @@ fn project_picks(runtime: &mut Runtime, profile: &str) {
 /// The caller `sender` conducts a started mission, with `work` listed on
 /// this machine.
 fn conducting() -> Spawner {
-    let spawner = local_spawner();
+    conduct(local_spawner())
+}
+
+fn conduct(spawner: Spawner) -> Spawner {
     {
         let mut runtime = spawner.runtime.lock().unwrap();
         // The core's delivery path hands its spawn to this fixture's worker.
@@ -661,11 +665,12 @@ impl crate::node_access::NodeLink for RealGit {
         use crate::node_access::{LinkAnswer, LinkError};
         use hide_node_link::protocol::Call;
         match call {
-            Call::Repository { .. } | Call::Git { .. } => {
-                hide_host::serve::handle_in(call, &self.0)
-                    .map(LinkAnswer::Parsed)
-                    .map_err(LinkError::Refused)
-            }
+            Call::Repository { .. }
+            | Call::Git { .. }
+            | Call::PathFacts { .. }
+            | Call::Worktrees { .. } => hide_host::serve::handle_in(call, &self.0)
+                .map(LinkAnswer::Parsed)
+                .map_err(LinkError::Refused),
             Call::ShellIntegration => Ok(LinkAnswer::Parsed(
                 json!({"command": ["/bin/sh"], "readiness": "plain", "env": {}}),
             )),
@@ -698,6 +703,222 @@ fn repository(dir: &std::path::Path) -> String {
     git_in(dir, &["config", "commit.gpgsign", "false"]);
     git_in(dir, &["commit", "-q", "--allow-empty", "-m", "a"]);
     git_in(dir, &["rev-parse", "HEAD"])
+}
+
+#[test]
+fn a_node_worker_of_a_home_without_a_destination_refuses_an_uncatalogued_repository() {
+    let folder = tempfile::tempdir().unwrap();
+    let home = super::mission_repos::repository(&folder.path().join("home"));
+    let other = super::mission_repos::repository(&folder.path().join("other"));
+    let spawner = conducting();
+    {
+        let mut runtime = spawner.runtime.lock().unwrap();
+        let node = Arc::new(RealGit(hide_host::serve::Env::standalone(None)));
+        runtime.live.as_mut().unwrap().node = node.clone();
+        runtime.own_node = node;
+        let mission = &mut runtime.missions.book.missions[0];
+        mission.project.clone_from(&home);
+        mission.blueprint.destination = None;
+    }
+    let mut worker = node_worker(&mission_id(&spawner), None);
+    let Command::Agents {
+        command:
+            crate::coordination::Command::Spawn {
+                repo,
+                branch,
+                parent,
+                beside,
+                ..
+            },
+    } = &mut worker
+    else {
+        unreachable!()
+    };
+    *repo = Some(other.clone());
+    *branch = Some("fix".into());
+    *parent = Some("here".into());
+    *beside = false;
+    let refusal = spawner.spawn_mission(worker, |_| {}).unwrap_err();
+    assert!(
+        refusal.starts_with("mission_other_repository")
+            && refusal.contains(&home)
+            && refusal.contains(&other),
+        "{refusal}"
+    );
+    assert!(spawner.ledger().spawns.is_empty());
+    assert_eq!(spawner.count("create_worktree"), 0);
+}
+
+#[test]
+fn a_device_spawn_reads_the_new_origin_before_reusing_a_folders_host_id() {
+    use super::missions::{DEVICE, repository_read};
+    let dir = tempfile::tempdir().unwrap();
+    let root = super::mission_repos::repository(dir.path());
+    git_in(
+        dir.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/acme/project.git",
+        ],
+    );
+    let spawner = conduct(super::beside_spawn::caller_here_with_device());
+    {
+        let mut runtime = spawner.runtime.lock().unwrap();
+        runtime.device_hosts.insert(
+            DEVICE.into(),
+            hosts::DeviceHost::new(
+                hosts::HostPhase::Ready {
+                    host: Arc::new(RealGit(hide_host::serve::Env::standalone(None))),
+                    platform: "macos aarch64".into(),
+                    helper_path: Some("/fake/hided".into()),
+                    windows_drives: None,
+                },
+                1,
+            ),
+        );
+        runtime.github = repository_read(LOCAL_CHECKOUT, Some("R_3"));
+        runtime.device_worktrees.entry(DEVICE.into()).or_default();
+    }
+    let spawn = || {
+        let mut worker = node_worker(&mission_id(&spawner), None);
+        let Command::Agents {
+            command:
+                crate::coordination::Command::Spawn {
+                    machine,
+                    repo,
+                    parent,
+                    beside,
+                    ..
+                },
+        } = &mut worker
+        else {
+            unreachable!()
+        };
+        *machine = Some(DEVICE.into());
+        *repo = Some(root.clone());
+        *parent = Some("here".into());
+        *beside = false;
+        spawner.spawn_mission(worker, |_| {})
+    };
+    assert_eq!(spawn().unwrap_err(), "mission_projects_loading");
+    let request = || {
+        spawner
+            .runtime
+            .lock()
+            .unwrap()
+            .device_github_request(DEVICE, std::time::Instant::now())
+    };
+    let first = request();
+    assert_eq!(first.projects.len(), 1);
+    {
+        let mut runtime = spawner.runtime.lock().unwrap();
+        runtime.ingest_device_github(DEVICE, &first, repository_read(&root, Some("R_3")));
+        assert_eq!(
+            runtime.mission_folder_read(DEVICE, &root),
+            crate::runtime::missions::FolderRead::Id("R_3".into())
+        );
+    }
+    git_in(
+        dir.path(),
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "https://github.com/fork/project.git",
+        ],
+    );
+    assert_eq!(spawn().unwrap_err(), "mission_projects_loading");
+    let next = request();
+    assert_eq!(
+        next.projects[0]
+            .place
+            .as_place()
+            .unwrap()
+            .stored_name()
+            .as_deref(),
+        Some("fork/project")
+    );
+    {
+        let mut runtime = spawner.runtime.lock().unwrap();
+        // A late answer about the first origin cannot authorize a bind.
+        runtime.ingest_device_github(DEVICE, &first, repository_read(&root, Some("R_3")));
+        assert_eq!(
+            runtime.mission_folder_read(DEVICE, &root),
+            crate::runtime::missions::FolderRead::Unread
+        );
+        let mut fork = repository_read(&root, Some("R_9"));
+        let (host, repository) = crate::code_host::CodeHosts::STANDARD
+            .repository("fork/project")
+            .unwrap();
+        fork.projects[0].repository = Some(crate::model::RepositoryIdentity {
+            id: Some("R_9".into()),
+            ..crate::model::RepositoryIdentity::named(host.unit(), repository)
+        });
+        runtime.ingest_device_github(DEVICE, &next, fork);
+    }
+    let refusal = spawn().unwrap_err();
+    assert_eq!(
+        crate::coordination::split_refusal(&refusal).0,
+        "mission_machine_no_repository"
+    );
+    git_in(dir.path(), &["remote", "remove", "origin"]);
+    let refusal = spawn().unwrap_err();
+    assert!(refusal.contains("origin"), "{refusal}");
+    assert!(request().projects.is_empty());
+
+    // The folder can become a listed project between requests. A listed
+    // row from the previous checkout cannot vouch for a replacement either.
+    git_in(
+        dir.path(),
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://github.com/fork/project.git",
+        ],
+    );
+    for catalog_first in [false, true] {
+        let first = {
+            let mut runtime = spawner.runtime.lock().unwrap();
+            super::mission_repos::list_origin(&mut runtime, &root, "acme/project");
+            let first = runtime.device_github_request(DEVICE, std::time::Instant::now());
+            runtime.ingest_device_github(DEVICE, &first, repository_read(&root, Some("R_3")));
+            assert_eq!(
+                runtime.mission_folder_read(DEVICE, &root),
+                crate::runtime::missions::FolderRead::Id("R_3".into())
+            );
+            if catalog_first {
+                super::mission_repos::list_origin(&mut runtime, &root, "fork/project");
+            }
+            first
+        };
+        assert_eq!(spawn().unwrap_err(), "mission_projects_loading");
+        let next = request();
+        assert_eq!(
+            next.projects[0]
+                .place
+                .as_place()
+                .unwrap()
+                .stored_name()
+                .as_deref(),
+            Some("fork/project")
+        );
+        let mut runtime = spawner.runtime.lock().unwrap();
+        runtime.ingest_device_github(DEVICE, &first, repository_read(&root, Some("R_3")));
+        assert_eq!(
+            runtime.mission_folder_read(DEVICE, &root),
+            crate::runtime::missions::FolderRead::Unread
+        );
+        runtime.ingest_device_github(DEVICE, &next, repository_read(&root, Some("R_9")));
+        drop(runtime);
+        assert_eq!(
+            crate::coordination::split_refusal(&spawn().unwrap_err()).0,
+            "mission_machine_no_repository"
+        );
+    }
+    assert!(spawner.ledger().spawns.is_empty());
 }
 
 /// with-hide/hide#2634, as reported: the mission's destination is a branch
@@ -824,4 +1045,105 @@ fn a_node_worker_starts_at_its_local_only_destination_in_any_spelling_of_the_pro
         "{started:?}"
     );
     assert_eq!(git_in(&made, &["rev-parse", "HEAD"]), destination);
+}
+
+#[test]
+fn a_windowless_device_spawn_reads_listed_clones_before_admission_and_auto_selection() {
+    use super::missions::{DEVICE, DEVICE_ROOT, repository_read};
+    for named in [true, false] {
+        let spawner = conduct(super::beside_spawn::caller_here_with_device());
+        let mission = mission_id(&spawner);
+        let mut runtime = spawner.runtime.lock().unwrap();
+        runtime.github = repository_read(LOCAL_CHECKOUT, Some("R_3"));
+        runtime.device_worktrees.entry(DEVICE.into()).or_default();
+        super::mission_repos::list_origin(&mut runtime, DEVICE_ROOT, "acme/project");
+        let prepare = |runtime: &mut Runtime| {
+            let mut worker = node_worker(&mission, None);
+            let Command::Agents {
+                command:
+                    crate::coordination::Command::Spawn {
+                        machine,
+                        repo,
+                        parent,
+                        beside,
+                        ..
+                    },
+            } = &mut worker
+            else {
+                unreachable!()
+            };
+            *machine = Some(DEVICE.into());
+            *repo = named.then(|| DEVICE_ROOT.into());
+            *parent = Some("here".into());
+            *beside = false;
+            runtime
+                .prepare_delivery(
+                    crate::node::TEST_NODE,
+                    "sender",
+                    &authority(&spawner.actor).context,
+                    None,
+                    worker,
+                )
+                .map(|_| ())
+        };
+        assert_eq!(
+            prepare(&mut runtime).unwrap_err(),
+            "mission_projects_loading"
+        );
+        let now = std::time::Instant::now();
+        let request = runtime
+            .github_background_request(Some(DEVICE), now)
+            .expect("a registered clone needs a first read too");
+        assert_eq!(request.projects.len(), 1);
+        assert_eq!(request.projects[0].root, std::path::Path::new(DEVICE_ROOT));
+        runtime.ingest_device_github(DEVICE, &request, repository_read(DEVICE_ROOT, Some("R_3")));
+        if named {
+            // A later catalog refresh and a different host read displace
+            // the full project before the original command is repeated.
+            super::mission_repos::list_origin(&mut runtime, DEVICE_ROOT, "acme/project");
+            super::node_issues::fill_device_project_limit(&mut runtime, DEVICE);
+            runtime.read_spawn_folder(
+                DEVICE,
+                "/y",
+                Some("https://github.com/acme/other.git".into()),
+            );
+            let other = runtime
+                .github_background_request(Some(DEVICE), now)
+                .unwrap();
+            assert_eq!(other.projects.len(), 1);
+            runtime.ingest_device_github(DEVICE, &other, repository_read("/y", Some("R_4")));
+            assert!(runtime.github_project_on(DEVICE, DEVICE_ROOT).is_none());
+        }
+        prepare(&mut runtime).expect("the same command now passes admission");
+        assert_eq!(
+            runtime
+                .node_worker_place(&spawner.actor, Some(DEVICE), &format!("{mission}:fix"))
+                .unwrap()
+                .as_deref(),
+            Some(DEVICE_ROOT)
+        );
+        assert!(
+            runtime
+                .github_background_request(Some(DEVICE), now)
+                .is_none()
+        );
+    }
+}
+
+#[test]
+fn a_windowless_device_spawn_keeps_its_request_when_the_catalog_catches_up() {
+    use super::missions::{DEVICE, DEVICE_ROOT};
+    let spawner = conduct(super::beside_spawn::caller_here_with_device());
+    let mut runtime = spawner.runtime.lock().unwrap();
+    runtime.device_worktrees.entry(DEVICE.into()).or_default();
+    runtime.read_spawn_folder(
+        DEVICE,
+        DEVICE_ROOT,
+        Some("https://github.com/acme/project.git".into()),
+    );
+    super::mission_repos::list_origin(&mut runtime, DEVICE_ROOT, "acme/project");
+    let request = runtime
+        .github_background_request(Some(DEVICE), std::time::Instant::now())
+        .unwrap();
+    assert_eq!(request.projects[0].root, std::path::Path::new(DEVICE_ROOT));
 }

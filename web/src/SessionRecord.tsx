@@ -28,7 +28,8 @@ import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from
 import { recordDate } from "./sessionRecordTime";
 import { machineName } from "./screenMachine";
 import { localDeviceId } from "./snapshot";
-import type { AgentRow, Checkout, FlowResult, MissedWork, PlanView, PrSettlement, SessionPull, SessionRecord as RecordValue, SessionRecordSection, WorkEnd, WorkRequest, WorkSession } from "./snapshot";
+import type { AgentRow, Checkout, FlowResult, MissedWork, PlanView, PrSettlement, SessionPull, SessionRecord as RecordValue, SessionRecordSection, ThreadSource, WorkEnd, WorkRequest, WorkSession, Workspace } from "./snapshot";
+import { ThreadSourceChip } from "./PaneThreadChip";
 import { isDeskFront, KeptDrawings } from "./deskFront";
 import { PlanChecklist } from "./components/plan-checklist";
 import { OpenAskList } from "./components/open-asks";
@@ -162,7 +163,7 @@ export function SessionRecord({ actions, target, frame }: { actions: Actions; ta
       {parent ? <Button size="sm" variant="ghost" className="min-w-0 self-start px-md" onClick={up} data-record-up="true"><ArrowLeftIcon /><span className="truncate">{t("record.backTo", { parent: recordTitle(parent, summaries) })}</span></Button> : null}
     </>}
     {frame.note ? <p className="px-md pb-xs text-caption text-muted-foreground" data-record-note="true">{frame.note}</p> : null}
-    {waiting ? <p className="px-md py-sm text-caption text-muted-foreground" data-record-waiting="true">{t("detail.readInFront")}</p> : !own || own.loading ? <div className="space-y-md px-md py-sm" aria-busy="true" data-record-loading="true">{[0, 1, 2].map((key) => <div key={key} className="h-(--size-control-lg) rounded-sm bg-muted" />)}</div> : own.failure ? <div role="status" className="px-md py-sm text-caption"><p>{t("sessionWork.failed")}</p><Button size="sm" variant="ghost" onClick={frame.onRead}>{t("common.retry")}</Button></div> : shown ? <div className={cn("min-h-0 flex-1 overflow-y-auto px-lg pb-lg text-caption [word-break:keep-all]", !connected && "opacity-(--opacity-disabled)")} data-record-content="true">
+    {waiting ? <p className="px-md py-sm text-caption text-muted-foreground" data-record-waiting="true">{t("detail.readInFront")}</p> : !own || own.loading ? <div className="space-y-md px-md py-sm" aria-busy="true" data-record-loading="true">{[0, 1, 2].map((key) => <div key={key} className="h-(--size-control-lg) rounded-sm bg-muted" />)}</div> : own.failure ? <div role="status" className="px-md py-sm text-caption"><p>{t("sessionWork.failed")}</p><Button size="sm" variant="ghost" onClick={frame.onRead}>{t("common.retry")}</Button></div> : shown ? <div className={cn("min-h-0 flex-1 overflow-y-auto px-lg pb-lg text-caption break-keep", !connected && "opacity-(--opacity-disabled)")} data-record-content="true">
       <h2 className="flex min-w-0 items-center gap-xs py-sm text-subhead font-semibold"><AgentMark kind={shown.session.agent} /><span className="min-w-0 whitespace-normal [overflow-wrap:anywhere]" title={recordTitle(shown, summaries)}>{recordTitle(shown, summaries)}</span></h2>
       <RecordPlace key={workKey(shown.session)} record={shown} actions={actions} />
       <Work key={`work:${workKey(shown.session)}`} record={shown} summaries={summaries} onOpen={open} actions={actions} locator={workKey(shown.session) === workKey(target) ? frame.locator : undefined} />
@@ -616,7 +617,7 @@ function RequestRow({ request, locator }: { request: WorkRequest; locator?: Requ
     <RowButton className={cn("items-baseline gap-sm px-0 py-xxs disabled:opacity-100", !opens && "hover:bg-transparent")} aria-expanded={opens ? raw : undefined} disabled={!opens} onClick={() => setRaw(!raw)}>
       <RequestTime at={request.at_unix_ms} />
       <span className={cn("flex min-w-0 flex-1 items-baseline gap-xs", letter ? "text-muted-foreground" : "text-foreground")}>
-        {letter ? <LetterTag who={letter} label={t("record.letterFrom", { name: letter })} /> : null}
+        {letter ? <LetterTag who={letter} label={t("record.letterFrom", { name: letter })} direction="received" /> : null}
         {request.goal_command ? <span className="shrink-0 rounded-xs border border-border px-xxs font-mono text-micro text-muted-foreground" aria-label={t("record.goalCommand")} data-record-goal="true">{GOAL_MARK}</span> : null}
         {request.answers ? <span className="min-w-0 shrink truncate text-micro text-muted-foreground" aria-label={t("record.answers", { question: request.answers })} data-record-answers="true">↩ {request.answers}:</span> : null}
         <span className={cn("min-w-0 flex-1 truncate", !preview.summarized && !letter && "text-subtle-foreground")} title={preview.text}>{preview.text}</span>
@@ -730,16 +731,16 @@ function ChildRows({ parent, summaries, onOpen, actions }: { parent: RecordValue
  * A failure keeps the line with its reason and a retry that converges on one
  * item.
  */
-function MissedLine({ missed, session, cwd, actions, className }: { missed: MissedWork; session: WorkSession; cwd: string | null; actions: Actions; className?: string }) {
+function MissedLine({ missed, session, cwd, home = null, actions, className }: { missed: MissedWork; session: WorkSession; cwd: string | null; /** The project whose list holds the line, for a Hide Bot thread's, which works in no folder (PRD bot-thread-analysis D-11). */ home?: Workspace | null; actions: Actions; className?: string }) {
   const { t } = useInterfaceTranslation();
   const rest = useShellStore((state) => state.rest);
   const agents = useShellStore((state) => state.agents);
   const connected = deviceConnected(rest, session.device_id);
   const project = useMemo(() => {
-    const place = sessionPlace(boardProjects(rest, agents, session.device_id), session, cwd);
+    const project = home ?? sessionPlace(boardProjects(rest, agents, session.device_id), session, cwd)?.project ?? null;
     // A device the core dials keeps no backlog (B46).
-    return place && readsHere(place.project, rest?.navigator?.devices) && place.project.tasks?.source ? place.project : null;
-  }, [rest, agents, session, cwd]);
+    return project && readsHere(project, rest?.navigator?.devices) && project.tasks?.source ? project : null;
+  }, [rest, agents, session, cwd, home]);
   const item = useMemo(() => [...(rest?.issue_work?.backlog ?? [])].reverse().find((row) => row.missed && workKey(row.missed.session) === workKey(session) && row.missed.id === missed.id) ?? null, [rest?.issue_work?.backlog, session, missed.id]);
   const making = missed.creating || item?.phase === "waiting" || item?.phase === "creating";
   const failed = item?.phase === "failed" ? item : null;
@@ -770,11 +771,17 @@ function MissedLine({ missed, session, cwd, actions, className }: { missed: Miss
   </div>;
 }
 
-/** The Overview backlog's missed group (D-52): an open missed item with its session's name and kind, where it was found. */
-export function MissedRow({ missed, record, actions }: { missed: MissedWork; record: Pick<RecordValue, "session" | "title" | "cwd">; actions: Actions }) {
+/**
+ * The Overview backlog's missed group (D-52): an open missed item with its session's name and kind, where it was found.
+ * A Hide Bot thread's line names its thread there instead, by the thread chip (`ThreadSourceChip`), whose press opens the
+ * thread at the message its turn answered (`turn_offset`), and is added to the backlog of the project whose list holds
+ * it (`home`) (PRD bot-thread-analysis D-08, D-09, D-11, B9-B13).
+ */
+export function MissedRow({ missed, record, home = null, actions }: { missed: MissedWork; record: Pick<RecordValue, "session" | "title" | "cwd"> & { thread?: ThreadSource }; home?: Workspace | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
-  return <li className="min-w-0 py-xs">
-    <MissedLine missed={missed} session={record.session} cwd={record.cwd} actions={actions} className={LANE} />
-    <button type="button" className={cn(ROW, "mt-xxs block w-full truncate text-micro text-muted-foreground", LANE)} title={record.title} onClick={() => actions.openSessionRecord(record.session)}>{record.title} · {t(`sessionWork.kind.${missed.kind}`)}</button>
+  return <li className="min-w-0 py-xs" data-missed-source={record.thread ? "thread" : "session"}>
+    <MissedLine missed={missed} session={record.session} cwd={record.cwd} home={record.thread ? home : null} actions={actions} className={LANE} />
+    {record.thread ? <div className={cn("mt-xxs flex min-w-0", LANE)}><ThreadSourceChip source={record.thread} item={missed.turn_offset} title={record.title} actions={actions} /></div>
+      : <button type="button" className={cn(ROW, "mt-xxs block w-full truncate text-micro text-muted-foreground", LANE)} title={record.title} onClick={() => actions.openSessionRecord(record.session)}>{record.title} · {t(`sessionWork.kind.${missed.kind}`)}</button>}
   </li>;
 }

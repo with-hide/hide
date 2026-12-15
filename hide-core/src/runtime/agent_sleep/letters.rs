@@ -216,11 +216,10 @@ impl Runtime {
         if let Some(record) = store.records.get(&actor.pane_id)
             && crate::address::pane_device(&actor.pane_id).unwrap_or(self.node.as_str())
                 == actor.device_id
-            && record
-                .session_id
-                .as_deref()
-                .and_then(crate::engine::tokens::session_digest)
-                == actor.session
+            && crate::engine::tokens::session_holds(
+                record.session_digest().as_deref(),
+                actor.session.as_deref(),
+            )
         {
             return Some((Route::Pane(actor.pane_id.clone()), Stage::of_pane(record)));
         }
@@ -360,7 +359,7 @@ impl Runtime {
             .iter()
             .filter(|letter| {
                 letter.state == State::Pending
-                    && letter.wakes_a_sleeper()
+                    && ledger.wakes(letter, |recipient| self.turn_asks(recipient))
                     && !self.letter_wakes.failed.contains_key(&letter.id)
                     // A letter a prompt hook took, or that woke its
                     // recipient once, waits for it to look, as one to an
@@ -647,14 +646,14 @@ impl Runtime {
         }
     }
 
-    /// The pending letters that wake the agent asleep on `route` (`Letter::wakes_a_sleeper`).
+    /// The pending letters that wake the agent asleep on `route` (`Ledger::wakes`).
     fn route_letters(&self, ledger: &Ledger, route: &Route) -> Vec<String> {
         ledger
             .letters
             .iter()
             .filter(|letter| {
                 letter.state == State::Pending
-                    && letter.wakes_a_sleeper()
+                    && ledger.wakes(letter, |recipient| self.turn_asks(recipient))
                     && self
                         .asleep_route(&letter.recipient)
                         .is_some_and(|(sleeps, _)| sleeps == *route)

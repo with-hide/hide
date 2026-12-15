@@ -52,9 +52,6 @@ pub struct Prepared {
     /// Another core runs the command (PRD device-connect-iroh D-72): a
     /// read or a start with no parent that names another machine's core.
     forward: Option<Forwarded>,
-    /// For a bot held in one workspace, the registrations `hide agent list`
-    /// answers it with, by id (mission-87 D3); `None` answers every one.
-    listed: Option<std::collections::HashSet<String>>,
 }
 
 /// A command another core runs, with what this core records before it
@@ -78,77 +75,33 @@ pub(crate) struct Start {
 /// replace with what the step made of it before the caller reads it.
 pub(crate) type After = Box<dyn FnOnce(&mut Result<Value, String>) + Send>;
 
-/// Immutable notification receipt. Reserving it consumes the attempt before
-/// either external channel runs, so a crash or failed channels cannot resend.
+/// An observer's warning nobody read within the hour (`delivery::human`),
+/// claimed once per quiet episode: the claim is what puts the watched row in
+/// the operator's turn (`agent_state::escalation`), and that row is the only
+/// notice of it.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct HumanNotice {
     pub id: String,
     pub actor: Actor,
-    pub kind: HumanNoticeKind,
-    /// The agent that has not confirmed or received the letter; the
-    /// mission's title for a mission notice.
-    pub recipient: String,
-    /// The watched agent an unconfirmed warning is about; the node's title
-    /// for a mission notice.
-    pub about: String,
-}
-
-/// Which of the approved human causes a notice is. A phone words it in
-/// its own language from this code.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum HumanNoticeKind {
-    ObserverUnconfirmed,
-    /// A mission node waits on the operator and no Needs You row stands to
-    /// lay it on (PRD mission-node-simple B5): `id` is the mission's.
-    MissionAttention,
-}
-
-impl HumanNoticeKind {
-    /// The code a diagnostic names the notice by.
-    pub fn code(self) -> &'static str {
-        match self {
-            Self::ObserverUnconfirmed => "observer_unconfirmed",
-            Self::MissionAttention => "mission_attention",
-        }
-    }
 }
 
 pub struct PreparedHuman {
     client: Client,
-    /// Mission notices the core already claimed in its book, under its lock.
-    missions: Vec<HumanNotice>,
 }
 
 impl PreparedHuman {
-    pub(crate) fn new(client: Client, missions: Vec<HumanNotice>) -> Self {
-        Self { client, missions }
+    pub(crate) fn new(client: Client) -> Self {
+        Self { client }
     }
 
-    /// The ledger's notices, then the mission notices. A mission notice is
-    /// already consumed in the book, so a failed ledger claim still hands it
-    /// over rather than lose it.
+    /// The watches the ledger claimed this pass.
     pub fn run(self, timeout: Duration) -> Result<Vec<HumanNotice>, String> {
-        let claimed = self
-            .client
+        self.client
             .submit(Effect::HumanClaim, timeout)
             .and_then(|value| {
                 serde_json::from_value::<Vec<HumanNotice>>(value)
                     .map_err(|_| "ledger_unavailable".to_owned())
-            });
-        match claimed {
-            Ok(mut notices) => {
-                notices.extend(self.missions);
-                Ok(notices)
-            }
-            Err(code) if self.missions.is_empty() => Err(code),
-            Err(code) => {
-                crate::diagnostic!(
-                    json!({"component":"delivery","kind":"human.claim_failed","code":code})
-                );
-                Ok(self.missions)
-            }
-        }
+            })
     }
 }
 
@@ -203,7 +156,6 @@ impl Prepared {
             then: None,
             forced: None,
             forward: None,
-            listed: None,
         }
     }
 
@@ -215,12 +167,6 @@ impl Prepared {
         start: Option<Start>,
     ) -> Self {
         self.forward = Some(Forwarded { forward, start });
-        self
-    }
-
-    /// Lists only the registrations `ids` names in an agent list's answer.
-    pub(crate) fn listing_only(mut self, ids: Option<std::collections::HashSet<String>>) -> Self {
-        self.listed = ids;
         self
     }
 
@@ -299,13 +245,17 @@ impl Prepared {
             Command::Inbox { bundle: true } => Some(true),
             _ => None,
         };
-        let caller = status.map(|_| {
-            (
-                self.client.runtime.clone(),
-                self.actor.device_id.clone(),
-                self.actor.pane_id.clone(),
-            )
-        });
+        // A delayed hook from the previous session cannot take the
+        // registered session's notice in place of the missing ledger.
+        let stale_prompt = matches!(
+            &self.command,
+            Command::Pull {
+                point: hide_node_link::panes::PullPoint::Prompt,
+                session: Some(session),
+                ..
+            } if crate::engine::tokens::session_digest(session) != self.actor.session
+        );
+        let caller = status.map(|inbox| (self.client.runtime.clone(), self.actor.clone(), inbox));
         let mut result = if let Some(answer) = self.answered {
             Ok(answer)
         } else if let Some(Forwarded { forward, start }) = self.forward {
@@ -367,32 +317,64 @@ impl Prepared {
                 timeout,
             )
         };
-        if let (Some(inbox), Some((runtime, device, pane)), Ok(value)) =
-            (status, caller, result.as_mut())
+        if let Some((runtime, actor, inbox)) = caller
+            && (result.is_ok() || !stale_prompt)
             && let Some(runtime) = runtime.upgrade()
         {
-            crate::runtime::with_status(value, inbox, |room| {
-                let mut guard = runtime
-                    .lock()
-                    .unwrap_or_else(|poisoned| poisoned.into_inner());
-                let cells = guard.take_status(&device, &pane, room, tool)?;
-                let text = if cells.is_empty() {
-                    String::new()
-                } else {
-                    crate::runtime::status_text(&cells)
-                };
-                Some((text, json!(cells)))
-            });
-        }
-        if let (Some(listed), Ok(value)) = (&self.listed, result.as_mut())
-            && let Some(items) = value.get_mut("items").and_then(Value::as_array_mut)
-        {
-            items.retain(|item| item["id"].as_str().is_some_and(|id| listed.contains(id)));
+            let mut guard = runtime
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            hand_over_status(&mut guard, &actor, inbox, tool, &mut result);
         }
         if let Some(after) = self.then {
             after(&mut result);
         }
         result
+    }
+}
+
+/// A repository notice can be due before the first ledger read. Only a
+/// real handover can replace that failure, and it must still say that the
+/// letters could not be read. No letter is acknowledged by this answer.
+fn hand_over_status(
+    runtime: &mut Runtime,
+    actor: &Actor,
+    inbox: bool,
+    tool: bool,
+    result: &mut Result<Value, String>,
+) {
+    if !runtime.delivery_identity_current(actor) {
+        return;
+    }
+    let mut partial = None;
+    let value = match result {
+        Ok(value) => value,
+        Err(code) if !tool && runtime.delivery_state().as_ref().err() == Some(code) => partial
+            .insert(if inbox {
+                let mut value = json!(super::answer::Inbox::default());
+                value["letters_error"] = json!(code);
+                value
+            } else {
+                json!(mailbox::Intake {
+                    context: "Hide could not read letters. Retry `hide inbox`.".into(),
+                    ..Default::default()
+                })
+            }),
+        Err(_) => return,
+    };
+    let mut delivered = false;
+    crate::runtime::with_status(value, inbox, |room| {
+        let cells = runtime.take_status(&actor.device_id, &actor.pane_id, room, tool)?;
+        delivered = !cells.is_empty();
+        let text = if delivered {
+            crate::runtime::status_text(&cells)
+        } else {
+            String::new()
+        };
+        Some((text, json!(cells)))
+    });
+    if delivered && let Some(answer) = partial {
+        *result = Ok(answer);
     }
 }
 
@@ -1260,11 +1242,15 @@ fn apply(
                 .projected_turn()
                 .filter(|projected| projected.working())
                 .map(|projected| projected.working_since(observed));
+            let asking = observed
+                .projected_turn()
+                .is_some_and(|projected| projected.turn.operator_wait);
             let intake = mailbox::gap_pull(
                 ledger,
                 actor,
                 *point,
                 working_since,
+                asking,
                 now,
                 language,
                 mailbox::Bundling::of(command),
@@ -1371,12 +1357,11 @@ fn run(
                     guard.delivery_closed(),
                     guard.delivery_tool_connections(),
                     guard.delivery_core_machines(),
-                    guard.delivery_own_connections(),
                     guard.delivery_child_ends(),
                     guard.delivery_turn_checkpoints(),
                 ))
             });
-        let (state, gone, rebinds, successions, closed, tools, cores, own_tools, ends, checkpoints) =
+        let (state, gone, rebinds, successions, closed, tools, cores, ends, checkpoints) =
             match state {
                 Ok(state) => state,
                 Err(code) => {
@@ -1404,7 +1389,6 @@ fn run(
                 && !cores
                     .as_deref()
                     .is_some_and(|cores| crate::coordination::cores_left_behind(&state, cores))
-                && !crate::coordination::unowned_watches_left(&state, &own_tools)
                 && !state
                     .letters
                     .iter()
@@ -1422,7 +1406,6 @@ fn run(
             closed,
             tools,
             cores,
-            own_tools,
         };
         let Settled {
             ledger: candidate,
@@ -1715,9 +1698,16 @@ fn current(
                     // Only the core's code-owned callers
                     // hold this authority; neither has a pane to
                     // re-check. A Hide Bot thread that left still ends
-                    // its own registration, and nothing else.
+                    // its own registration, and the sessions its delete's
+                    // `세션도 끝내기` handed it, and nothing else.
                     if !guard.code_owned_authority_current(&authority.caller, actor)
                         && !guard.desk_left_thread_ends_itself(
+                            &authority.caller,
+                            actor,
+                            mutation,
+                            candidate,
+                        )
+                        && !guard.desk_left_thread_ends_its_session(
                             &authority.caller,
                             actor,
                             mutation,
@@ -1864,9 +1854,6 @@ struct Upkeep {
     /// was told them: what an agent of any other machine keeps ends
     /// (`coordination::end_gone_cores`).
     cores: Option<Vec<String>>,
-    /// The connections the core holds in own mode, whose watches on work not
-    /// their own end (`coordination::end_unowned_watches`).
-    own_tools: Vec<String>,
 }
 
 type Moved = Vec<(String, Actor)>;
@@ -1942,8 +1929,7 @@ impl Upkeep {
         let tools = self
             .tools
             .as_deref()
-            .is_some_and(|tools| crate::coordination::end_gone_tools(ledger, tools, now))
-            | crate::coordination::end_unowned_watches(ledger, &self.own_tools);
+            .is_some_and(|tools| crate::coordination::end_gone_tools(ledger, tools, now));
         let cores = self
             .cores
             .as_deref()
@@ -3258,48 +3244,7 @@ mod tests {
             closed: Default::default(),
             tools: None,
             cores: None,
-            own_tools: Vec::new(),
         }
-    }
-
-    /// mission-87: a bot in own mode keeps no watch on an agent it did not
-    /// start, such as one it watched while it had the whole Hide; the
-    /// upkeep ends it before the bot's next command or the watch's next
-    /// warning.
-    #[test]
-    fn the_upkeep_ends_an_own_mode_bots_watch_on_work_not_its_own() {
-        let mut ledger = Ledger::default();
-        let id = "00000000000000a1";
-        let tool = Actor::access(id, "nightly", crate::node::TEST_NODE);
-        let operators = Actor {
-            pane_id: "worker".into(),
-            name: "worker".into(),
-            kind: "codex".into(),
-            device_id: crate::node::TEST_NODE.into(),
-            session: Some("worker-session".into()),
-        };
-        watch::start(&mut ledger, &tool, &operators, 1).unwrap();
-        let whole = Upkeep {
-            tools: Some(vec![id.into()]),
-            ..upkeep()
-        };
-        assert!(
-            !whole
-                .apply(&mut ledger, 2, &crate::coordination::Held::default())
-                .tools,
-            "in all mode the bot works as the operator"
-        );
-        assert_eq!(ledger.watches.len(), 1);
-        let own = Upkeep {
-            tools: Some(vec![id.into()]),
-            own_tools: vec![id.into()],
-            ..upkeep()
-        };
-        assert!(
-            own.apply(&mut ledger, 3, &crate::coordination::Held::default())
-                .tools
-        );
-        assert!(ledger.watches.is_empty());
     }
 
     /// D-23: the upkeep ends what a tool the list no longer holds kept, and

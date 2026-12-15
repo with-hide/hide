@@ -87,7 +87,7 @@ export function PrDelegateSheet() {
         </Field>
         {read?.phase === "failed" ? (
           <p role="status" className="flex flex-wrap items-center gap-sm text-body text-warning" data-phone-pr-delegate-read-failed="true">
-            <span className="min-w-0 break-keep wrap-anywhere">{t("githubReason.feedbackReadFailed")}</span>
+            <span className="min-w-0 break-keep">{t("githubReason.feedbackReadFailed")}</span>
             <Button variant="secondary" size="sm" className="min-h-(--size-touch-target)" disabled={!connected} onClick={readFeedbackAgain}>{t("prWork.readAgain")}</Button>
           </p>
         ) : (

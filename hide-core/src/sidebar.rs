@@ -153,10 +153,12 @@ pub struct SessionLayoutSplitPayload {
 /// tooltip's.
 const MAX_LABEL_TEXT_CHARS: usize = 80;
 
-/// The longest `expected_reply` a label carries (PRD D-05). The projection
-/// cuts at the same length so a reply that outran the rule cannot push the
-/// row past one line.
-pub const MAX_EXPECTED_REPLY_CHARS: usize = 40;
+/// The longest question a row says, its `expected_reply` and every line a
+/// question is said in: a question's one sentence, the text Hide AI keeps for
+/// it (`MISSED_CHARS`, docs/status-model/questions.md, One sentence for a
+/// question). The projection cuts there, so a longer one cannot reach a row;
+/// the row's own width cuts the rest, and its hover says it whole.
+pub const MAX_EXPECTED_REPLY_CHARS: usize = crate::links::ledger::MISSED_CHARS;
 
 /// What the core's label worker says about an agent (PRD labels-in-hided
 /// D-04): set by `labels::worker::LabelWorker::apply` only while the pane's
@@ -208,6 +210,13 @@ pub struct SessionAgentPayload {
     /// only `agent_state::agent_turn` reads.
     #[serde(default)]
     pub(crate) agent_status: crate::agent_state::agent_turn::Screen,
+    /// The engine's blocked state came from a screen rule without a visible blocker.
+    #[serde(skip)]
+    pub(crate) inferred_blocker: bool,
+    /// What the screen rule the engine read last asks
+    /// (`hide_screen_rules::Asks`), as the engine's projection carries it.
+    #[serde(skip)]
+    pub(crate) screen_asks: Option<hide_agent_adapter::definition::Asks>,
     /// The engine's record of the conversation this agent is running, when it has
     /// one. `kind` says whether `value` is an id or a path; only an id can be
     /// handed to an agent's own fork command.
@@ -786,10 +795,13 @@ pub fn project_lineage_path(
 /// starts by their product names, any other kind exactly as the engine reports it.
 pub(crate) fn provider_name(kind: Option<&str>) -> String {
     match non_empty(kind) {
-        Some(kind) => hide_agent_adapter::adapter(kind)
-            .map(|row| row.sidebar_label.unwrap_or(row.engine_kind))
-            .unwrap_or(kind)
-            .to_owned(),
+        // A copy is named by its own definition, never by its base.
+        Some(kind) => hide_agent_adapter::copy_name(kind).unwrap_or_else(|| {
+            hide_agent_adapter::builtin_adapter(kind)
+                .map(|row| row.sidebar_label.unwrap_or(row.engine_kind))
+                .unwrap_or(kind)
+                .to_owned()
+        }),
         None => "Agent".to_owned(),
     }
 }
@@ -826,6 +838,9 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
     let demand = agent_demand(&agent);
     let activity = agent_activity(&agent);
     let blocked = agent_blocked(&agent);
+    // A screen only a person ends says what stopped the agent, ahead of the
+    // label's sentence about the turn before it.
+    let stop = screen_asks(&agent).map(|asks| crate::model::AskSubject::Screen { asks });
     let user_turn = crate::agent_state::native_user_turn(&agent);
     let workspace_label = non_empty(agent.workspace_label.as_deref())
         .or_else(|| {
@@ -965,7 +980,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         message,
         user_turn,
         asked: agent.hook_asked.clone(),
-        ask_subject: None,
+        ask_subject: stop,
         laid_since_unix_ms: None,
         laid_lead: None,
         blocked_since_unix_ms: None,
@@ -1023,6 +1038,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         rests_on_work: false,
         own_wait: None,
         own_unread: false,
+        answer_unread: false,
         descendant_signals: BTreeSet::new(),
         lineage_parent_pane_id: None,
         lineage_path_pane_ids: Vec::new(),
@@ -1045,7 +1061,7 @@ pub(crate) fn project_agent(agent: SessionAgentPayload) -> Result<SidebarAgentSn
         awaited_replies: Vec::new(),
         hide_ai: None,
         tool: None,
-        bot_thread: None,
+        bot_owner: None,
         unlisted: false,
         request: None,
         unseen_views: Vec::new(),
@@ -1625,6 +1641,70 @@ mod tests {
         assert_eq!(axes["blocked"], ("approval", "unknown", RowMark::Turn));
     }
 
+    /// with-hide/hide#3841: a row its screen stops on a stop only a person
+    /// ends says what stopped it, by the rule its screen matched, on its line,
+    /// in 내 차례 and on the pane's band, in place of the label's sentence
+    /// about the turn before; the same row without that rule, or once its
+    /// screen lets go, says the label's line again.
+    #[test]
+    fn a_screen_stop_says_why_ahead_of_the_turn_befores_line_until_it_lets_go() {
+        use hide_agent_adapter::definition::Asks;
+        let label = json!({"task": "작업", "progress": "이전 턴의 진행", "expected_reply": "이전 턴이 물은 것"});
+        let row = |status: &str, asks: Option<Asks>| {
+            let mut agents = payload(json!([
+                {"pane_id":"w1:p1","agent_status":status,"state_change_seq":1,"label":label}
+            ]));
+            agents.agents[0].screen_asks = asks;
+            project_agents(agents).agents.remove(0)
+        };
+        let subject = crate::model::AskSubject::Screen {
+            asks: Asks::AnotherAccount,
+        };
+
+        let stopped = row("blocked", Some(Asks::AnotherAccount));
+        assert_eq!(stopped.ask_subject.as_ref(), Some(&subject));
+        assert_eq!(stopped.detail, None, "no sentence of the turn before");
+        let line = stopped.state.line.as_ref().expect("the row says why");
+        assert_eq!((line.mode, line.text.as_str()), ("request", ""));
+        assert_eq!(line.subject.as_ref(), Some(&subject));
+        let ask = stopped.state.ask.as_ref().expect("in 내 차례");
+        assert_eq!(
+            (ask.what.as_deref(), ask.subject.as_ref()),
+            (None, Some(&subject))
+        );
+        // The runtime gives a blocked row its request verb after this
+        // projection (`turn::verb_of`), which the pane's head reads.
+        let mut headed = stopped.clone();
+        headed.state.verb = crate::agent_state::RequestVerb::Answer;
+        let band = crate::agent_state::header::of(
+            &crate::runtime::tests::pane("w1:p1", "/work"),
+            Some(&headed),
+            None,
+            None,
+        )
+        .band
+        .expect("the pane's head says it");
+        assert_eq!(band.subject.as_ref(), Some(&subject));
+
+        let unnamed = row("blocked", None);
+        assert_eq!(unnamed.ask_subject, None);
+        assert_eq!(unnamed.detail.as_deref(), Some("이전 턴이 물은 것"));
+
+        // The screen let go: the engine reads it at rest, and no rule names
+        // a stop any more.
+        let gone = row("idle", None);
+        assert_eq!(gone.ask_subject, None);
+        assert!(
+            gone.state
+                .line
+                .as_ref()
+                .is_none_or(|line| line.subject.is_none())
+        );
+        // A rule's word that outlived its screen says nothing at rest.
+        let rested = row("idle", Some(Asks::AnotherAccount));
+        assert_eq!(rested.ask_subject, None);
+    }
+
     /// The command a permission request asked to run, which the core's hook
     /// facts laid on the agent, is on its snapshot row for the phone's card,
     /// and an agent whose hook named none has no such field.
@@ -2102,6 +2182,7 @@ mod tests {
                 human_turn: None,
                 read_asks: None,
                 views_opened: None,
+                operator_asked: None,
             },
         );
         apply_read_state(
@@ -2286,11 +2367,11 @@ mod tests {
         );
     }
 
-    /// PRD D-05: the sentences are one line each and `expected_reply` is cut
-    /// at the plugin's own 40-character rule.
+    /// PRD D-05: the sentences are one line each, and `expected_reply` is
+    /// cut at the longest question sentence Hide AI writes.
     #[test]
-    fn sentences_are_collapsed_and_expected_reply_is_cut_at_forty() {
-        let long_reply = "가".repeat(60);
+    fn sentences_are_collapsed_and_expected_reply_is_cut_at_a_questions_length() {
+        let long_reply = "가".repeat(100);
         let projected = projected(json!([
             {"pane_id":"p1","id":"p1","workspace_label":"hide","tokens":{"status_working":"●","activity":"0000000000001","progress":"  hook   보고\n경로 교체 중  ","expected_reply":long_reply}}
         ]));
@@ -2303,7 +2384,7 @@ mod tests {
                 .expected_reply
                 .as_deref()
                 .map(|value| value.chars().count()),
-            Some(MAX_EXPECTED_REPLY_CHARS)
+            Some(80)
         );
     }
 
@@ -3188,6 +3269,7 @@ mod tests {
             human_turn: None,
             read_asks: None,
             views_opened: None,
+            operator_asked: None,
         };
         for (saved, unread, what) in [
             (40, false, "the same sequence is still read"),
@@ -3302,9 +3384,79 @@ mod tests {
         assert!(root.unread, "a new question from the child is news");
     }
 
+    /// A root stopped in turn `root_seq` over its two children, its label
+    /// reading the turn's end as `end`, with the operator's newest request
+    /// made at `asked` and a child's letter's at `letter`.
+    fn root_over_children(
+        end: crate::labels::analysis::LabelEnd,
+        root_seq: u64,
+        children: [(&str, &str, u64); 2],
+        asked: u64,
+        letter: Option<u64>,
+    ) -> SessionSnapshotPayload {
+        use crate::labels::facts::{Request, Requester};
+        let root_session = "a9d1c0de-0000-4000-8000-000000000001";
+        let mut rows = vec![pane("root", "done", root_seq, Some(root_seq), root_session)];
+        for (pane_id, status, seq) in children {
+            let mut row = pane(
+                pane_id,
+                status,
+                seq,
+                (status == "done").then_some(seq),
+                pane_id,
+            );
+            row["spawned_from_pane_id"] = json!("root");
+            row["declared_parent_session"] =
+                json!(crate::engine::tokens::session_digest(root_session).unwrap());
+            rows.push(row);
+        }
+        let mut payload = payload(json!(rows));
+        let request = |text: &str, at_unix_ms, requester| Request {
+            text: text.to_owned(),
+            offset: None,
+            cut: false,
+            images: 0,
+            at_unix_ms,
+            requester,
+            first: false,
+        };
+        let mut label = crate::labels::store::PaneRecord {
+            owner: hide_session::label_reference_token("claude", "id", root_session),
+            native_session_id: Some(root_session.to_owned()),
+            end: Some(end),
+            line: "질문에 답함".to_owned(),
+            ..Default::default()
+        };
+        label.facts.operator_request = Some(request("어디까지 됐어?", asked, Requester::Operator));
+        label.facts.other_request = letter.map(|at| {
+            request(
+                "🦉 c1 보고: 1단계 끝 · hide inbox",
+                at,
+                Requester::Named("c1".to_owned()),
+            )
+        });
+        crate::labels::overlay::LabelOverlay::of_records(
+            [(&"root".to_owned(), &label)],
+            true,
+            true,
+        )
+        .apply(&mut payload);
+        // The root's turn as the sync pass numbers it: each engine state
+        // the root ends in here is a turn of its own.
+        let root = &mut payload.agents[0];
+        let mut turn = crate::agent_state::agent_turn::AgentTurn::unkept(root);
+        turn.shown.number = root_seq;
+        root.turn = Some(turn);
+        payload
+    }
+
+    fn root_of(rows: Vec<SidebarAgentSnapshot>) -> SidebarAgentSnapshot {
+        rows.into_iter().find(|row| row.pane_id == "root").unwrap()
+    }
+
     /// The operator's report of 2026-11-09: a root waiting on its working
     /// children answered a request typed into it directly, and the answer
-    /// stayed hidden under 작업 중. A finished turn not read yet is not
+    /// stayed hidden under 작업 중. A finished answer not read yet is not
     /// hidden by the children: it is to read, green, announced, its line
     /// counting them; read, the root waits on them again, and a child
     /// finishing then does not bring the old answer back. Any other verdict
@@ -3314,49 +3466,11 @@ mod tests {
         use crate::agent_state::{phone, push};
         use crate::labels::analysis::LabelEnd;
         use crate::model::AgentWait;
-        let root_session = "a9d1c0de-0000-4000-8000-000000000001";
-        let labeled = |end, root_seq: u64, children: [(&str, &str, u64); 2]| {
-            let mut rows = vec![pane("root", "done", root_seq, Some(root_seq), root_session)];
-            for (pane_id, status, seq) in children {
-                let mut row = pane(
-                    pane_id,
-                    status,
-                    seq,
-                    (status == "done").then_some(seq),
-                    pane_id,
-                );
-                row["spawned_from_pane_id"] = json!("root");
-                row["declared_parent_session"] =
-                    json!(crate::engine::tokens::session_digest(root_session).unwrap());
-                rows.push(row);
-            }
-            let mut payload = payload(json!(rows));
-            let label = crate::labels::store::PaneRecord {
-                owner: hide_session::label_reference_token("claude", "id", root_session),
-                native_session_id: Some(root_session.to_owned()),
-                end: Some(end),
-                line: "질문에 답함".to_owned(),
-                ..Default::default()
-            };
-            crate::labels::overlay::LabelOverlay::of_records(
-                [(&"root".to_owned(), &label)],
-                true,
-                true,
-            )
-            .apply(&mut payload);
-            // The root's turn as the sync pass numbers it: each engine
-            // state the root ends in here is a turn of its own.
-            let root = &mut payload.agents[0];
-            let mut turn = crate::agent_state::agent_turn::AgentTurn::unkept(root);
-            turn.shown.number = root_seq;
-            root.turn = Some(turn);
-            payload
-        };
-        let root_of = |rows: Vec<SidebarAgentSnapshot>| {
-            rows.into_iter().find(|row| row.pane_id == "root").unwrap()
+        let labeled = |end, root_seq, children, asked| {
+            root_over_children(end, root_seq, children, asked, None)
         };
         let working = [("c1", "working", 3), ("c2", "working", 3)];
-        let mut notices = push::Transitions::default();
+        let mut notices = push::Rings::default();
         let mut notice = |root: &SidebarAgentSnapshot| {
             let rest = json!({"navigator": {"agents": [serde_json::to_value(root).unwrap()]}});
             notices.observe(&phone::project(&rest, crate::labels::store::LOCAL_TARGET))
@@ -3364,7 +3478,7 @@ mod tests {
         let mut connection = connection();
         let mut saved = Saved::default();
         let waiting = root_of(pass_payload(
-            labeled(LabelEnd::Unfinished, 10, working),
+            labeled(LabelEnd::Unfinished, 10, working, 1),
             &mut connection,
             &mut saved,
             Some("root"),
@@ -3373,9 +3487,10 @@ mod tests {
         assert_eq!(waiting.group, "working");
         notice(&waiting);
 
-        // Its own turn ends finished while both children work.
+        // The operator asks it directly, and its answer ends finished while
+        // both children work.
         let finished = root_of(pass_payload(
-            labeled(LabelEnd::Done, 11, working),
+            labeled(LabelEnd::Done, 11, working, 2),
             &mut connection,
             &mut saved,
             None,
@@ -3399,14 +3514,11 @@ mod tests {
             Some(crate::model::AgentActionRefusal::Working)
         );
         let (sent, _) = notice(&finished);
-        assert_eq!(
-            sent.iter().map(|notice| notice.state).collect::<Vec<_>>(),
-            [push::NoticeState::Done]
-        );
+        assert!(sent.is_empty(), "a finished turn is never a notice");
 
         // Read, it waits on them again and takes the notice back.
         let read = root_of(pass_payload(
-            labeled(LabelEnd::Done, 11, working),
+            labeled(LabelEnd::Done, 11, working, 2),
             &mut connection,
             &mut saved,
             Some("root"),
@@ -3418,7 +3530,7 @@ mod tests {
         assert!(wire_lacks(&read, "children_left"));
         let (sent, taken_back) = notice(&read);
         assert!(sent.is_empty());
-        assert_eq!(taken_back.len(), 1, "the Done notice is taken back");
+        assert!(taken_back.is_empty(), "no line of 내 차례 left");
 
         // One child finishing is news on the root, not its old answer.
         let one_done = root_of(pass_payload(
@@ -3426,6 +3538,7 @@ mod tests {
                 LabelEnd::Done,
                 11,
                 [("c1", "done", 4), ("c2", "working", 3)],
+                2,
             ),
             &mut connection,
             &mut saved,
@@ -3438,20 +3551,20 @@ mod tests {
         );
         assert!(notice(&one_done).0.is_empty());
 
-        // A next turn finished is announced again; judged again as work
-        // left, or a wait nothing proves, it waits on the children, and
-        // that is no read: the notice stays.
+        // A next answer finished is Done again, never a notice; judged
+        // again as work left, or a wait nothing proves, it waits on the
+        // children.
         let again = root_of(pass_payload(
-            labeled(LabelEnd::Done, 12, working),
+            labeled(LabelEnd::Done, 12, working, 3),
             &mut connection,
             &mut saved,
             None,
         ));
         assert_eq!(again.group, "done");
-        assert_eq!(notice(&again).0.len(), 1);
+        assert!(notice(&again).0.is_empty());
         for end in [LabelEnd::Unfinished, LabelEnd::Waiting] {
             let root = root_of(pass_payload(
-                labeled(end, 12, working),
+                labeled(end, 12, working, 3),
                 &mut connection,
                 &mut saved,
                 None,
@@ -3465,6 +3578,88 @@ mod tests {
             let (sent, taken_back) = notice(&root);
             assert!(sent.is_empty() && taken_back.is_empty(), "{end:?}");
         }
+    }
+
+    /// The operator's decision of 2026-12-13: a turn a child's letter woke
+    /// the root for answers the child, not the operator, so its finished end
+    /// does not stand over the children still working: it is news, and the
+    /// root goes on waiting on them. An answer to the operator not read yet
+    /// stays to read through such a turn after it, until the operator reads
+    /// the root (docs/status-model.md, A quiet row that waits).
+    #[test]
+    fn a_turn_a_childs_letter_woke_leaves_its_root_waiting_on_its_children() {
+        use crate::labels::analysis::LabelEnd;
+        use crate::model::AgentWait;
+        let working = [("c1", "working", 3), ("c2", "working", 3)];
+        let said = |root: &SidebarAgentSnapshot| {
+            (root.group.clone(), root.mark, root.wait, root.children_left)
+        };
+        let waiting = (
+            "working".to_owned(),
+            RowMark::Waiting,
+            Some(AgentWait::Children),
+            0,
+        );
+        let to_read = ("done".to_owned(), RowMark::Done, None, 2);
+        let mut connection = connection();
+        let mut saved = Saved::default();
+        // Read while it works on the operator's request.
+        let read = root_of(pass_payload(
+            root_over_children(LabelEnd::Unfinished, 10, working, 1, None),
+            &mut connection,
+            &mut saved,
+            Some("root"),
+        ));
+        assert_eq!(said(&read), waiting);
+
+        // A child's report wakes it; it answers the child and ends finished.
+        let woken = root_of(pass_payload(
+            root_over_children(LabelEnd::Done, 11, working, 1, Some(2)),
+            &mut connection,
+            &mut saved,
+            None,
+        ));
+        assert!(woken.unread, "the turn is news");
+        assert_eq!(
+            said(&woken),
+            waiting,
+            "it answered no one the operator reads"
+        );
+
+        // The operator asks it directly: its finished answer is to read.
+        let answered = root_of(pass_payload(
+            root_over_children(LabelEnd::Done, 12, working, 3, Some(2)),
+            &mut connection,
+            &mut saved,
+            None,
+        ));
+        assert_eq!(said(&answered), to_read);
+
+        // Before they read it, another report wakes it: the answer stands.
+        let woken_again = root_of(pass_payload(
+            root_over_children(LabelEnd::Done, 13, working, 3, Some(4)),
+            &mut connection,
+            &mut saved,
+            None,
+        ));
+        assert_eq!(said(&woken_again), to_read);
+
+        // Read, it waits on them, and the next report's turn leaves it so.
+        let read = root_of(pass_payload(
+            root_over_children(LabelEnd::Done, 13, working, 3, Some(4)),
+            &mut connection,
+            &mut saved,
+            Some("root"),
+        ));
+        assert_eq!(said(&read), waiting);
+        let woken = root_of(pass_payload(
+            root_over_children(LabelEnd::Done, 14, working, 3, Some(5)),
+            &mut connection,
+            &mut saved,
+            None,
+        ));
+        assert!(woken.unread);
+        assert_eq!(said(&woken), waiting);
     }
 
     /// A question laid on a row the operator read stays read over the
@@ -3679,7 +3874,7 @@ mod tests {
                         .find(|row| row.pane_id == "root")
                         .unwrap()
                 };
-                let mut notices = push::Transitions::default();
+                let mut notices = push::Rings::default();
                 let mut notice = |row: &SidebarAgentSnapshot| {
                     let rest =
                         json!({"navigator": {"agents": [serde_json::to_value(row).unwrap()]}});
@@ -3703,7 +3898,7 @@ mod tests {
                     // No sentence of its own: the question behind is its line.
                     let line = rested.state.line.as_ref().expect(&case);
                     assert_eq!((line.mode, line.text.as_str()), ("news", ""), "{case}");
-                    assert_eq!(sent.len(), 1, "{case}");
+                    assert!(sent.is_empty(), "a finish is never a notice: {case}");
                 } else {
                     assert_eq!(
                         (rested.group.as_str(), rested.unread),

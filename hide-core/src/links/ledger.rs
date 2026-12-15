@@ -96,6 +96,8 @@ pub struct PendingBacklog {
 pub struct BacklogOrigin {
     pub session: SessionIdentity,
     pub missed: MissedWork,
+    /// The Hide Bot thread the session is, with the line's item.
+    pub thread: Option<ThreadSource>,
 }
 
 /// The selected item's owner on the wire, across window holds and worker reads.
@@ -292,6 +294,82 @@ pub struct SessionIdentity {
     pub device_id: String,
     pub agent: String,
     pub session_id: String,
+}
+
+/// The `agent` of a Hide Bot thread's conversation in the record (PRD
+/// bot-thread-analysis D-02, D-03): the thread is one conversation, named by
+/// its number on the core that keeps it, whichever agent session its bot
+/// ran it in, so a profile switch keeps one record (B19). Only
+/// [`Conversation::stored`] reads it, and the record's session search
+/// leaves it out in its query.
+pub const THREAD_AGENT: &str = "hide-bot";
+
+/// What a conversation is (PRD bot-thread-analysis D-02): an agent's
+/// session, named by `S`, or a Hide Bot thread, by its number on the core
+/// that keeps it. The label worker judges both alike, and the record and the
+/// suggestion records store a thread as the agent [`THREAD_AGENT`] with its
+/// number for an id.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Conversation<S> {
+    Session(S),
+    Thread(u64),
+}
+
+impl<S> Conversation<S> {
+    /// The conversation stored as `agent`'s `id`, `session` when it is an
+    /// agent's: the one place a stored conversation is told a thread's.
+    pub fn stored(agent: &str, id: &str, session: S) -> Self {
+        match id.parse().ok().filter(|_| agent == THREAD_AGENT) {
+            Some(number) => Self::Thread(number),
+            None => Self::Session(session),
+        }
+    }
+
+    /// The thread it is, when it is one.
+    pub fn thread(&self) -> Option<u64> {
+        match self {
+            Self::Thread(number) => Some(*number),
+            Self::Session(_) => None,
+        }
+    }
+}
+
+impl SessionIdentity {
+    /// Thread `number`'s conversation on the core `device`.
+    pub fn thread(device: &str, number: u64) -> Self {
+        Self {
+            device_id: device.to_owned(),
+            agent: THREAD_AGENT.to_owned(),
+            session_id: number.to_string(),
+        }
+    }
+
+    /// What this conversation is.
+    pub fn conversation(&self) -> Conversation<&Self> {
+        Conversation::stored(&self.agent, &self.session_id, self)
+    }
+}
+
+/// The Hide Bot thread a record line came from (PRD bot-thread-analysis
+/// D-09, D-10, D-14): what its chip draws (the bot's face, `지킬 #75`) and
+/// where a press goes. `contracts/hided-ws.schema.json`, `threadSource`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThreadSource {
+    /// The bot's id, whose face the chip draws.
+    pub bot: String,
+    /// The bot's name as the thread's record last read it, so a bot renamed
+    /// or deleted since still names its threads.
+    pub bot_name: String,
+    pub number: u64,
+    /// The thread item the line names: the message the turn answered, whose
+    /// reply follows it. Absent on a work summary, whose missed lines name
+    /// theirs as `turn_offset`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
+    /// The thread was deleted or let go: the chip is dimmed and opens
+    /// nothing (D-14, B17).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
 }
 
 /// Conversation-owned words, separate from a pane's current execution.
@@ -711,6 +789,21 @@ pub enum LedgerUpdate {
         ids: Vec<String>,
         at_unix_ms: u64,
     },
+    /// A Hide Bot thread's conversation ([`THREAD_AGENT`]) as its record
+    /// names and places it, written with each read of it (PRD
+    /// bot-thread-analysis D-09, D-11): its bot, by id and name, and the
+    /// folders of the projects it worked in, each on its device, which put
+    /// its open work in each of those projects in place of a session's cwd.
+    Thread {
+        session: SessionIdentity,
+        bot: String,
+        bot_name: String,
+        places: Vec<(String, String)>,
+    },
+    /// The thread was deleted or let go (D-14, B17): its open missed lines
+    /// leave every list, and what a backlog item or a suggestion kept of it
+    /// names it gone.
+    ThreadGone { session: SessionIdentity },
 }
 
 /// A request that waits for its summary, with the words the ledger keeps.
@@ -833,6 +926,10 @@ pub struct SessionWorkSummary {
     pub open_missed: usize,
     pub subtree_open_missed: usize,
     pub missed: Vec<MissedWork>,
+    /// The Hide Bot thread this conversation is ([`THREAD_AGENT`]), which
+    /// its lines' chip names in place of a session's; absent for a session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadSource>,
     /// The questions to the operator that still wait, oldest first, as the
     /// record's `나를 기다리는 것` lists them; the row reads them (status-model.md,
     /// A question still waiting). Core only.
@@ -869,7 +966,9 @@ impl LedgerUpdate {
             | Self::Summaries { session, .. }
             | Self::TurnEnd { session, .. }
             | Self::MissedStatus { session, .. }
-            | Self::AsksGiven { session, .. } => session,
+            | Self::AsksGiven { session, .. }
+            | Self::Thread { session, .. }
+            | Self::ThreadGone { session } => session,
         }
     }
 }

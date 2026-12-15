@@ -1332,6 +1332,42 @@ pub fn forget(home: &Path, pane_id: &str) -> io::Result<()> {
     }
 }
 
+/// Drops the records of the Hide Bot seats whose process ended, and reports
+/// how many went. A seat's record is named by its reference
+/// (`pane::seat_record`), which the daemon removes with the seat's
+/// capability when its process ends, so a seat record whose reference is
+/// gone from `references` belongs to no live seat, and a live seat's is never
+/// dropped (ADR 0068).
+pub fn forget_ended_seats(home: &Path, references: &Path) -> io::Result<usize> {
+    let prefix = format!("{}-", crate::pane::SEAT);
+    let directory = state_directory(home)?;
+    let entries = match fs::read_dir(&directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(error) => return Err(error),
+    };
+    let mut dropped = 0;
+    for entry in entries {
+        let path = entry?.path();
+        let Some(reference) = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix(&prefix))
+            .and_then(|name| name.strip_suffix(".json"))
+        else {
+            continue;
+        };
+        if !references.join(format!("{reference}.json")).exists() {
+            match fs::remove_file(&path) {
+                Ok(()) => dropped += 1,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Ok(dropped)
+}
+
 /// Drops every record whose pane no longer exists, and reports how many went.
 ///
 /// A pane that the engine has stopped listing cannot be running a session, so its

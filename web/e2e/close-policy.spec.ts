@@ -19,7 +19,7 @@ test("close follows the keyboard and the lane never renders an empty surface", a
     await showExplorer(page);
     const panes = page.locator("[data-pane-view]");
     const screen = page.locator("[data-workspace-screen]");
-    const tree = page.locator('[data-lane="explorer"]');
+    const tree = page.locator('[data-lane="tree"]');
     const file = page.locator('[data-explorer-row$="/notes.md"]');
     await file.click();
     const editor = page.locator("[data-editor-body] .cm-content");
@@ -27,18 +27,20 @@ test("close follows the keyboard and the lane never renders an empty surface", a
     await editor.click();
     await screenshot(page, "close-view-before");
     // Browser column: Alt W; Electron uses the same command with Command W.
-    // Closing the last view closes the viewing column and leaves the Explorer in its column (PRD lane-two-columns B12).
+    // Closing the last view leaves the tree in the viewing column's list column beside the desk's empty place, the
+    // keyboard on the tree (PRD lane-two-columns B12; mission-152).
     await page.keyboard.press(chord("close_tab"));
     await expect(editor).toHaveCount(0);
     await expect(panes).toHaveCount(2);
     await expect(tree).toBeVisible();
-    await expect(screen).toHaveAttribute("data-lane-view", "none");
+    await expect(screen).toHaveAttribute("data-lane-view", "documents");
     await expect(page.locator("[data-explorer-tree]")).toBeFocused();
-    await expect(screen).toHaveAttribute("data-lane-mode", "overlay");
-    await expect(page.locator("[data-lane-frame] [data-view-area]")).toHaveCount(0);
+    await expect(screen).toHaveAttribute("data-lane-mode", "docked");
+    await expect(page.locator("[data-lane-frame] [data-view-area-id]")).toHaveCount(0);
+    await expect(page.locator('[data-lane-frame] [data-area-empty="pick"]')).toBeVisible();
     await screenshot(page, "close-view-explorer-alone");
 
-    // The tool column owns the keyboard: no View or terminal close is allowed (B16).
+    // The tree owns the keyboard as a tool does: no View or terminal close is allowed (B16).
     await file.focus();
     await page.keyboard.press(chord("close_tab"));
     await expect(panes).toHaveCount(2);

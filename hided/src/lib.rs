@@ -28,6 +28,7 @@ pub mod core_update;
 pub mod delivery_cli;
 pub mod demand;
 pub mod desk_host;
+mod desk_talk;
 mod desk_thread_call;
 pub mod desktop_notices;
 pub mod device_cli;
@@ -41,6 +42,7 @@ pub mod index;
 pub mod issue_cli;
 pub mod login_item;
 pub mod mission_cli;
+mod mission_help;
 mod mission_show;
 pub mod mobile;
 pub mod moved_core;
@@ -50,8 +52,10 @@ pub mod node_daemon;
 pub mod node_pages;
 mod node_streams;
 pub mod node_uploads;
+pub mod notifier;
 mod outside_open;
 pub mod page_forward;
+pub mod page_stills;
 pub mod pairing;
 pub mod pairing_ssh;
 pub mod pairing_wsl;
@@ -84,6 +88,7 @@ pub mod peer_dial;
 pub mod peer_host;
 pub mod peer_inbox;
 pub mod peer_ssh;
+pub mod peer_updates;
 pub mod placement;
 mod product_analytics;
 pub mod ps_cli;
@@ -640,6 +645,11 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
     .ok()
     .flatten();
     seat.starting("core.mobile");
+    // The phone reads the kept pictures through the desktop's own reader,
+    // so the folder's owner exists before either.
+    let page_stills = Arc::new(page_stills::PageStills::new(&env.state_dir));
+    // A phone's Hide Bot send with files runs under the windows' keys.
+    let desk_calls = Arc::new(desk_thread_call::KeyedCalls::default());
     let mobile = mobile::Mobile::start(mobile::Config {
         state_dir: env.state_dir.clone(),
         home: env.home.clone(),
@@ -662,6 +672,8 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         roots: Arc::clone(&roots),
         browser_control: Arc::clone(&browser_control),
         attachments: Arc::clone(&attachments),
+        desk_calls: Arc::clone(&desk_calls),
+        page_stills: Arc::clone(&page_stills),
     });
     seat.starting("core.peers");
     // How another account's `hide` is reached, over SSH or `wsl.exe`.
@@ -713,7 +725,12 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         &core,
         &peers,
         &desktop_notices,
-        mobile.subscribe_projection(),
+        peer_core::OwnList {
+            agents: mobile.subscribe_projection(),
+            bots: mobile.subscribe_bots(),
+            asks: mobile.subscribe_own_asks(),
+            missions: mobile.subscribe_missions(),
+        },
         &guests,
         shutdown.clone(),
     );
@@ -765,6 +782,12 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         });
     }
     let listeners = Arc::new(accepting::CoreListeners::default());
+    page_stills::serve(
+        Arc::clone(&page_stills),
+        Arc::clone(&core),
+        Arc::clone(&browser_control),
+        shutdown.clone(),
+    );
     let app = AppState {
         core: Arc::clone(&core),
         ssh_routes: peers.ssh().cloned(),
@@ -773,13 +796,15 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         watch: Arc::clone(&watch),
         index: Arc::clone(&index),
         attachments: Arc::clone(&attachments),
-        desk_calls: Arc::default(),
+        desk_calls,
+        desk_talk: Arc::default(),
         opener,
         token: Arc::new(token.clone()),
         pane_capabilities: Arc::clone(&pane_capabilities),
         browser_routes,
         browser_control,
         browser_comments: Arc::default(),
+        page_stills: Arc::clone(&page_stills),
         allowed_origins: Arc::new(server::allowed_origins(port, env.vite_origin.as_deref())),
         clients: Arc::new(AtomicUsize::new(0)),
         local_seats: Arc::new(AtomicUsize::new(0)),
@@ -813,6 +838,8 @@ pub async fn start_core_role(env: Env, seat: seat::SeatParts) -> Result<RunningD
         request_view_demand: Arc::new(demand::ObservationDemand::default()),
         window_focus_demand: Arc::new(demand::FocusDemand::default()),
         window_screen_demand: Arc::new(demand::ScreenDemand::default()),
+        window_thread_demand: Arc::new(demand::ThreadDemand::default()),
+        window_box_demand: Arc::new(demand::BoxDemand::default()),
         origin_holds: Arc::new(demand::OriginHolds::default()),
         thread_holds: Arc::new(demand::ThreadHolds::default()),
         daemon_info: Arc::new(serde_json::json!({

@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">
+  <rect width="1280" height="720" fill="#1c1d20"/>
+  <rect width="1280" height="48" fill="#16171a"/>
+  <line x1="0" y1="48" x2="1280" y2="48" stroke="#343539" stroke-width="2"/>
+  <text x="32" y="31" font-family="Inter, Pretendard, sans-serif" font-size="18" fill="#8b8c90">봇 타일과 답장 줄 대조</text>
+  <text x="1236" y="31" font-family="Inter, Pretendard, sans-serif" font-size="18" fill="#8b8c90">3x</text>
+  <line x1="640" y1="48" x2="640" y2="720" stroke="#343539" stroke-width="2"/>
+  <g font-family="Inter, Pretendard, sans-serif">
+    <text x="40" y="100" font-size="22" font-weight="600" fill="#c2c4c8">Doop 시안</text>
+    <rect x="40" y="124" width="560" height="112" rx="14" fill="#0e0f12" stroke="#343539" stroke-width="2"/>
+    <rect x="68" y="152" width="56" height="56" rx="12" fill="#7dd3fc"/>
+    <text x="144" y="176" font-size="26" font-weight="600" fill="#f3f3f5">코드 리뷰 봇</text>
+    <circle cx="150" cy="200" r="6" fill="#71a3ff"/>
+    <text x="164" y="207" font-size="20" fill="#8b8c90">작업 중</text>
+    <rect x="40" y="268" width="470" height="16" rx="8" fill="#2a2b2f"/>
+    <rect x="40" y="304" width="330" height="16" rx="8" fill="#2a2b2f"/>
+    <text x="680" y="100" font-size="22" font-weight="600" fill="#c2c4c8">후보 앱</text>
+    <rect x="680" y="124" width="560" height="112" rx="14" fill="#0e0f12" stroke="#343539" stroke-width="2"/>
+    <rect x="708" y="152" width="56" height="56" rx="12" fill="#7dd3fc"/>
+    <text x="784" y="176" font-size="26" font-weight="600" fill="#f3f3f5">코드 리뷰 봇</text>
+    <circle cx="790" cy="200" r="6" fill="#71a3ff"/>
+    <text x="804" y="207" font-size="20" fill="#8b8c90">작업 중</text>
+    <rect x="680" y="268" width="470" height="16" rx="8" fill="#2a2b2f"/>
+    <rect x="680" y="304" width="330" height="16" rx="8" fill="#2a2b2f"/>
+  </g>
+</svg>

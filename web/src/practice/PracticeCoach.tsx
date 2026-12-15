@@ -136,13 +136,18 @@ const LETTER_MS = 90;
  * place of what it held, each letter an input the field's own handler hears.
  */
 function typeInto(typing: PracticeTyping, pace: number): Promise<void> {
-  if ("input" in typing) return typeInField(typing.input, typing.text, pace);
+  if ("input" in typing) return typeInField(typing.input, typedText(typing), pace);
   if (!terminalFor(typing.pane)) throw new Error(`Practice step types into ${typing.pane}, which has no terminal on screen`);
-  typeText(typing.pane, `\x15${"words" in typing ? clientI18n.t(typing.words as MessageKey) as string : typing.text}`);
+  typeText(typing.pane, `\x15${typedText(typing)}`);
   return new Promise((resolve) => window.setTimeout(() => {
     typeText(typing.pane, "\r");
     resolve();
   }, READ_MS * pace));
+}
+
+/** The words a step types: its text, or its catalog key read in the learner's language. */
+function typedText(typing: PracticeTyping): string {
+  return "words" in typing ? (clientI18n.t(typing.words as MessageKey) as string) : typing.text;
 }
 
 /** The words a field holds: an input's or a textarea's value, or the text of a box written in place (Hide Bot's). */
@@ -321,7 +326,7 @@ const fieldFilled = (selector: string | null) => !!selector && !!fieldText(docum
 
 /** Whether the field `selector` marks holds all the words `step` types into it. */
 function wordsIn(selector: string, step: PracticeStep): boolean {
-  const words = step.gesture && "type" in step.gesture && "input" in step.gesture.type ? step.gesture.type.text : "";
+  const words = step.gesture && "type" in step.gesture && "input" in step.gesture.type ? typedText(step.gesture.type) : "";
   return fieldText(document.querySelector(selector)) === words;
 }
 

@@ -44,4 +44,4 @@ Moved to [Missions, pull requests, automations and push](0059-mobile-companion/f
 
 #### Push and desktop notices
 
-Moved to [Missions, pull requests, automations and push](0059-mobile-companion/frames-and-push.md#push-and-desktop-notices).
+The notice payload and standing-tag reconciliation live in [Missions, pull requests, automations and push](0059-mobile-companion/frames-and-push.md#push-and-desktop-notices).

@@ -48,6 +48,7 @@ Moved to [Install, build from source and verify](install/install-release.md#what
 ### What each system supports
 
 Moved to [Per-system support record](install/systems.md#what-each-system-supports).
+For a limitation shared by macOS, Windows and Linux, see [Pi's live bot notices](ui-behavior/hide-bot.md#pi-live-notices).
 
 ### Make the command available in a new shell
 

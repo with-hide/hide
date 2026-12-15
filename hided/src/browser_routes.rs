@@ -15,10 +15,12 @@
 //! node's connection to its core. [`PageSources`] is what each side
 //! supplies.
 //!
-//! An outside HTML file an agent of this machine opened is a page only this
-//! machine's desktop window can read, through the grant it holds; a view's
-//! route serves it and the files it declares through that window
-//! ([`PageSources::outside_read`]), never through a path.
+//! An outside file an agent of this machine opened is one only this
+//! machine's desktop window can read, through the grant it holds: a view's
+//! route serves an HTML file's page and the files it declares through that
+//! window ([`PageSources::outside_read`]), never through a path, and an
+//! image, a PDF or a text file is read whole for the view's own viewers
+//! ([`BrowserRoutes::read_outside_for_screen`]) by the same decision.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -34,7 +36,7 @@ use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use hide_core::node_access::{self, NodeLink};
-use hide_core::workspace_control::BrowserRouteSource;
+use hide_core::workspace_control::{BrowserRouteSource, ExternalKind};
 use hide_node::ssh::RemoteHost;
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
@@ -42,7 +44,7 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex, Semaphore, oneshot, watch};
 
 use crate::browser_assets::{self, Asset};
-use crate::browser_control::{BrowserControl, OutsideBytes};
+use crate::browser_control::{BrowserControl, MAX_EXTERNAL_READ_BYTES, OutsideBytes};
 use crate::core::CoreHandle;
 use crate::page_forward::{PageForward, PageLink};
 use crate::state_file::new_token;
@@ -483,6 +485,65 @@ impl BrowserRoutes {
         self.resolve_as(key, load).await
     }
 
+    /// An image, a PDF or a text file outside every checkout that an agent
+    /// of this machine opened, for another machine's view of this one: the
+    /// granted file itself and nothing beside it, whole, read now through
+    /// the window that holds its grant (`PageSources::outside_read`). It
+    /// waits for the same `MAX_OUTSIDE_READS` as a route's read, and, as a
+    /// route's read does (`serve_file`), decides only once its turn came, in
+    /// the same blocking task as the read: the view still seated and the
+    /// display, its load and the agent's open still current
+    /// (`browser_route_source`), so a tab that closed or moved to another
+    /// load while the read waited reads nothing, whatever other tab keeps
+    /// the window's grant alive. An HTML file is routed instead. Past
+    /// `MAX_EXTERNAL_READ_BYTES` it is `too_large`.
+    pub async fn read_outside_for_screen(
+        &self,
+        device: String,
+        checkout: String,
+        display: String,
+        load: u64,
+        owner: Owner,
+    ) -> Result<OutsideBytes, &'static str> {
+        // A view that already ended takes no turn.
+        if !matches!(owner, Owner::Screen { .. }) || !self.alive(&owner) {
+            return Err("view_unavailable");
+        }
+        let turn = Arc::clone(&self.outside_reads)
+            .acquire_owned()
+            .await
+            .map_err(|_| "read_failed")?;
+        let pages = Arc::clone(&self.pages);
+        let screens = self.screens.clone();
+        let read = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            if !owner_alive(screens.as_deref(), &owner) {
+                return Err("view_unavailable");
+            }
+            let source = pages
+                .source(&device, &checkout, &display, load)?
+                .ok_or("view_unavailable")?;
+            let grant = match (source.grant, source.outside_kind) {
+                (
+                    Some(grant),
+                    Some(ExternalKind::Image | ExternalKind::Pdf | ExternalKind::Text),
+                ) => grant,
+                _ => return Err("view_unavailable"),
+            };
+            pages.outside_read(&grant, None, MAX_EXTERNAL_READ_BYTES)
+        })
+        .await
+        .map_err(|_| "read_failed")??;
+        if read.total > MAX_EXTERNAL_READ_BYTES {
+            return Err("too_large");
+        }
+        // A file that grew or shrank under the read is not shown half.
+        if read.bytes.len() as u64 != read.total {
+            return Err("read_failed");
+        }
+        Ok(read)
+    }
+
     async fn resolve_as(
         self: &Arc<Self>,
         key: Key,
@@ -637,6 +698,12 @@ impl BrowserRoutes {
         }
         let (url, kind) = if hide_platform::path::is_file_url(&source.url) {
             let reader = match (&source.grant, &way) {
+                // An image, a PDF or a text file outside every checkout is
+                // read whole by the screen's own viewers
+                // (`read_outside_for_screen`) and never loaded as a page.
+                (Some(_), _) if source.outside_kind != Some(ExternalKind::Html) => {
+                    return Err("file_page_unavailable");
+                }
                 (Some(grant), Way::Own(_)) => FileReader::Outside {
                     grant: grant.clone(),
                     reads: Arc::clone(&self.outside_reads),
@@ -1343,9 +1410,9 @@ async fn serve_file(State(route): State<FileRoute>, uri: Uri) -> Response {
                 let read = check.outside_read(
                     grant,
                     (!is_entry).then_some(decoded.as_str()),
-                    MAX_FILE_BYTES,
+                    MAX_EXTERNAL_READ_BYTES,
                 )?;
-                if read.total > MAX_FILE_BYTES {
+                if read.total > MAX_EXTERNAL_READ_BYTES {
                     return Err("file_too_large");
                 }
                 read.bytes
@@ -2574,6 +2641,7 @@ mod tests {
             url: url.to_owned(),
             load,
             grant: None,
+            outside_kind: None,
         }
     }
 
@@ -3029,6 +3097,7 @@ mod tests {
             url: "file:///mock.html".into(),
             load: 3,
             grant: Some(grant.clone()),
+            outside_kind: Some(ExternalKind::Html),
         };
         let (routes, pages, _views) = registry(source, &[1]);
         pages
@@ -3085,6 +3154,146 @@ mod tests {
         assert_eq!(fetch(&resolved.url, &format!("{at}mock.html")).await.0, 403);
         pages.source.lock().unwrap().as_mut().unwrap().load = 4;
         assert_eq!(fetch(&resolved.url, &format!("{at}mock.html")).await.0, 410);
+    }
+
+    // docs/BROWSER_DISPLAYS.md, Its outside files: an image, a PDF or a text
+    // file outside every checkout that an agent of this machine opened is
+    // read whole for another machine's view, through the window here that
+    // granted it, by the View and never a path or a grant: the granted file
+    // and nothing beside it in its folder, which no page route serves. A
+    // View the core does not name to a screen (a closed tab, a file the
+    // operator clicked, a video), an old load, an HTML page (which is
+    // routed), this machine's own window and an ended view read nothing; a
+    // grant the window let go of reads nothing; past the window's cap the
+    // file is too large.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_view_reads_an_outside_file_whole_and_nothing_beside_it() {
+        let place = tempfile::tempdir().unwrap();
+        let file = place.path().join("shot.png");
+        std::fs::write(&file, b"\x89PNG picture").unwrap();
+        std::fs::write(place.path().join("secret.txt"), "SECRET=1").unwrap();
+        let grant = "e5".repeat(16);
+        let outside = |kind| BrowserRouteSource {
+            device_id: "host".into(),
+            checkout_path: "/".into(),
+            url: "file:///shot.png".into(),
+            load: 2,
+            grant: Some(grant.clone()),
+            outside_kind: Some(kind),
+        };
+        let (routes, pages, views) = registry(outside(ExternalKind::Image), &[1]);
+        pages
+            .granted
+            .lock()
+            .unwrap()
+            .insert(grant.clone(), file.clone());
+        let read = |load: u64, owner: Owner| {
+            routes.read_outside_for_screen("host".into(), "/repo".into(), "d1".into(), load, owner)
+        };
+
+        for kind in [ExternalKind::Image, ExternalKind::Pdf, ExternalKind::Text] {
+            *pages.source.lock().unwrap() = Some(outside(kind));
+            let got = read(2, screen(1, 1)).await.expect("the granted file");
+            assert_eq!(
+                (got.bytes.as_slice(), got.total),
+                (&b"\x89PNG picture"[..], 12),
+                "{kind:?}"
+            );
+            assert_eq!(
+                routes
+                    .resolve_for_screen("host".into(), "/repo".into(), "d1".into(), 2, screen(1, 1))
+                    .await
+                    .err(),
+                Some("file_page_unavailable"),
+                "{kind:?} is never a page, so no file of its folder is served"
+            );
+        }
+
+        assert_eq!(read(3, screen(1, 1)).await.err(), Some("view_unavailable"));
+        let window = Owner::Process {
+            pid: std::process::id() as i32,
+            started: process_start(std::process::id() as i32).unwrap(),
+        };
+        assert_eq!(read(2, window).await.err(), Some("view_unavailable"));
+        assert_eq!(read(2, screen(1, 2)).await.err(), Some("view_unavailable"));
+        *pages.source.lock().unwrap() = Some(outside(ExternalKind::Html));
+        assert_eq!(read(2, screen(1, 1)).await.err(), Some("view_unavailable"));
+        // What the core names to no screen: a closed tab, a clicked file.
+        *pages.source.lock().unwrap() = None;
+        assert_eq!(read(2, screen(1, 1)).await.err(), Some("view_unavailable"));
+
+        *pages.source.lock().unwrap() = Some(outside(ExternalKind::Image));
+        std::fs::write(&file, vec![0u8; MAX_EXTERNAL_READ_BYTES as usize + 1]).unwrap();
+        assert_eq!(read(2, screen(1, 1)).await.err(), Some("too_large"));
+        pages.granted.lock().unwrap().clear();
+        assert_eq!(read(2, screen(1, 1)).await.err(), Some("file_unavailable"));
+        views.0.lock().unwrap().clear();
+        pages
+            .granted
+            .lock()
+            .unwrap()
+            .insert(grant.clone(), file.clone());
+        assert_eq!(read(2, screen(1, 1)).await.err(), Some("view_unavailable"));
+    }
+
+    // A screen's read that waited for a turn among the outside reads is
+    // decided when its turn comes, not when it was asked: the tab that
+    // authorized it closed meanwhile, so it reads nothing, even though the
+    // window still holds the grant (another tab of the same file keeps it).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_screen_read_waiting_its_turn_reads_nothing_once_its_tab_closed() {
+        let place = tempfile::tempdir().unwrap();
+        let file = place.path().join("notes.txt");
+        std::fs::write(&file, b"first").unwrap();
+        let grant = "f6".repeat(16);
+        let source = BrowserRouteSource {
+            device_id: "host".into(),
+            checkout_path: "/".into(),
+            url: "file:///notes.txt".into(),
+            load: 2,
+            grant: Some(grant.clone()),
+            outside_kind: Some(ExternalKind::Text),
+        };
+        let (routes, pages, _views) = registry(source, &[1]);
+        pages
+            .granted
+            .lock()
+            .unwrap()
+            .insert(grant.clone(), file.clone());
+        let held = Arc::clone(&routes.outside_reads)
+            .acquire_many_owned(MAX_OUTSIDE_READS as u32)
+            .await
+            .unwrap();
+        // Every question the read asks the core from here on.
+        let mut asked = pages.observed.subscribe();
+        asked.mark_unchanged();
+        let waiting = {
+            let routes = Arc::clone(&routes);
+            tokio::spawn(async move {
+                routes
+                    .read_outside_for_screen(
+                        "host".into(),
+                        "/repo".into(),
+                        "d1".into(),
+                        2,
+                        screen(1, 1),
+                    )
+                    .await
+            })
+        };
+        // The read asks the core only once its turn came: its answer before
+        // then would be stale. Nothing is asked while it waits (a second is
+        // far longer than the read takes to reach the wait).
+        assert!(
+            tokio::time::timeout(Duration::from_secs(1), asked.changed())
+                .await
+                .is_err(),
+            "decided before its turn"
+        );
+        *pages.source.lock().unwrap() = None;
+        std::fs::write(&file, b"changed after the close").unwrap();
+        drop(held);
+        assert_eq!(waiting.await.unwrap().err(), Some("view_unavailable"));
     }
 
     // A view's pages: this machine's web pages load their address as its

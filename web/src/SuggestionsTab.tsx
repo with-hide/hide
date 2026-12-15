@@ -1,3 +1,4 @@
+import { ThreadSourceChip } from "./PaneThreadChip";
 import { ChevronRightIcon, FileTextIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Actions } from "./actions";
@@ -155,7 +156,7 @@ function Row({ row, project, actions }: { row: SuggestionRow; project: ProjectSu
         <SuggestionMarkIcon mark={mark} />
         <div className={cn("flex min-w-0 items-start gap-xs", working && "opacity-(--opacity-dimmed)")}>
           {row.source === "memory" ? <span className="mt-xxs shrink-0 font-mono text-caption text-subtle-foreground" data-suggestion-memory={row.id}>{row.id}</span> : null}
-          <span className={cn("min-w-0 flex-1 break-words break-keep text-body", row.group === "applied" ? "text-subtle-foreground" : "text-foreground", !open && "line-clamp-2")} title={title}>{title}</span>
+          <span className={cn("min-w-0 flex-1 break-keep text-body", row.group === "applied" ? "text-subtle-foreground" : "text-foreground", !open && "line-clamp-2")} title={title}>{title}</span>
           {row.auto ? <span className="mt-xxs shrink-0 rounded-sm bg-secondary px-xs text-micro font-medium text-subtle-foreground" data-suggestion-auto="true">{t("suggestions.auto")}</span> : null}
         </div>
         <Lines row={row} open={open} project={project} actions={actions} />
@@ -320,7 +321,7 @@ function Fix({ row, open }: { row: SuggestionRow; open: boolean }) {
   return (
     <div className="col-start-2 flex min-w-0 flex-col gap-xxs" data-suggestion-fix={row.id}>
       <span className="text-micro text-muted-foreground">{t("suggestions.fix")}</span>
-      <p className={cn("whitespace-pre-wrap break-words break-keep text-caption text-foreground", !open && "line-clamp-2")}>{text}</p>
+      <p className={cn("whitespace-pre-wrap break-keep text-caption text-foreground", !open && "line-clamp-2")}>{text}</p>
     </div>
   );
 }
@@ -358,7 +359,7 @@ function MemoryFix({ row, open }: { row: SuggestionRow; open: boolean }) {
       {open && memory.body ? (
         <>
           <span className="text-micro text-muted-foreground">{t("suggestions.memory.body")}</span>
-          <p className="whitespace-pre-wrap break-words break-keep rounded-xs bg-secondary px-xs py-xxs text-foreground" data-suggestion-memory-body="true">{memory.body}</p>
+          <p className="whitespace-pre-wrap break-keep rounded-xs bg-secondary px-xs py-xxs text-foreground" data-suggestion-memory-body="true">{memory.body}</p>
         </>
       ) : null}
       {open ? <span className="text-muted-foreground" data-suggestion-memory-where="true">{t("suggestions.memory.where")}</span> : null}
@@ -388,7 +389,7 @@ function Detail({ row, project, actions }: { row: SuggestionRow; project: Projec
       {row.fix && !row.local && !row.plan && !offered(row) ? (
         <div className="flex flex-col gap-xxs">
           <span className="text-micro text-muted-foreground">{t("suggestions.fix")}</span>
-          <p className="whitespace-pre-wrap break-words break-keep text-caption text-foreground">{row.fix}</p>
+          <p className="whitespace-pre-wrap break-keep text-caption text-foreground">{row.fix}</p>
         </div>
       ) : null}
       {row.evidence.length > 0 ? <EvidenceList row={row} project={project} actions={actions} /> : null}
@@ -483,6 +484,24 @@ function Evidence({ evidence, project, actions }: { evidence: SuggestionEvidence
   ) : evidence.unreadable ? (
     <span className="text-caption text-warning" data-suggestion-excerpt-unreadable="true">{t("suggestions.evidence.unreadable")}</span>
   ) : null;
+  if (evidence.thread) {
+    // A Hide Bot thread's words name it by the thread chip, where a session's name their session, and a press opens the
+    // thread at them (PRD bot-thread-analysis D-10, B15); a thread deleted since dims it (B17).
+    const source = evidence.gone ? { ...evidence.thread, gone: true as const } : evidence.thread;
+    return (
+      <div className="flex min-w-0 flex-col gap-xxs">
+        <div className="grid min-w-0 grid-cols-[auto_1fr_auto] items-center gap-x-sm text-caption" data-suggestion-evidence="thread" data-suggestion-evidence-gone={source.gone ? "true" : undefined}>
+          <span className="pointer-events-auto flex min-w-0"><ThreadSourceChip source={source} actions={actions} /></span>
+          <span className="flex min-w-0 items-center gap-xs">
+            {evidence.improvement ? <Badge data-suggestion-evidence-improvement={evidence.improvement}>{t(`suggestions.improvement.${evidence.improvement}`)}</Badge> : null}
+            <span className="min-w-0 truncate text-subtle-foreground">{[evidence.improvement ? null : signal, source.gone ? t("suggestions.evidence.gone") : null].filter(Boolean).join(" · ")}</span>
+          </span>
+          <span className="shrink-0 font-mono text-muted-foreground">{sourceTime(evidence.at_unix_ms, language)}</span>
+        </div>
+        {said ? <div className="ml-sm">{said}</div> : null}
+      </div>
+    );
+  }
   return (
     <div className="flex min-w-0 flex-col gap-xxs">
       <button

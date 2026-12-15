@@ -80,6 +80,16 @@ Elsewhere.
 serialize_snapshot_delta, the ChangeNotifier, idle and driven measurements.
 """
 
+ROOT_NOTES = """\
+# Notes
+
+## Runtime Architecture
+
+Before changing the runtime, read `hide-core/AGENTS.md`, Runtime Architecture.
+
+## Next Section
+"""
+
 FILES = {
     "web/src/PaneGrid.tsx": "const layout = layoutForTab(tab);\nif (!layout) return null;\n",
     "web/src/terminals.ts": "function parkingLot() { hidden = true; }\nexport const make = () => new Terminal();\n",
@@ -97,7 +107,8 @@ FILES = {
     "hide-core/src/product_analytics.rs": ANALYTICS,
     "hided/src/core.rs": "let core = Core::create(args);\n",
     "hided/src/main.rs": "// Core::create( is described here\nfn main() {}\n",
-    "AGENTS.md": NOTES,
+    "hide-core/AGENTS.md": NOTES,
+    "AGENTS.md": ROOT_NOTES,
 }
 
 
@@ -194,13 +205,22 @@ class ShellStructure(unittest.TestCase):
     def test_notes_that_lose_a_claim_fail(self):
         for phrase in ("keyboard focus pane", "once per burst", "ChangeNotifier"):
             with self.subTest(phrase=phrase):
-                self.write("AGENTS.md", NOTES)
-                self.replace("AGENTS.md", phrase, "something else")
+                self.write("hide-core/AGENTS.md", NOTES)
+                self.replace("hide-core/AGENTS.md", phrase, "something else")
                 self.assertIn(repr(phrase), "".join(self.fails(self.check.check_agent_notes)))
 
+    def test_a_performance_claim_under_a_later_section_fails(self):
+        self.replace("hide-core/AGENTS.md", "idle and driven", "measurements")
+        self.append("hide-core/AGENTS.md", "\n## Later\n\nidle and driven\n")
+        self.assertIn("'idle'", "".join(self.fails(self.check.check_agent_notes)))
+
     def test_notes_that_keep_the_stale_figure_fail(self):
-        self.append("AGENTS.md", "\nmain thread spent 47% of wall time\n")
+        self.append("hide-core/AGENTS.md", "\nmain thread spent 47% of wall time\n")
         self.assertIn("47%", self.fails(self.check.check_agent_notes)[0])
+
+    def test_a_root_that_stops_sending_runtime_changes_there_fails(self):
+        self.replace("AGENTS.md", "`hide-core/AGENTS.md`", "the guide")
+        self.assertIn("does not send", self.fails(self.check.check_agent_notes)[0])
 
     def test_a_second_core_creation_in_the_daemon_fails(self):
         self.write("hided/src/launch.rs", "let again = Core::create_with_product_analytics(a);\n")

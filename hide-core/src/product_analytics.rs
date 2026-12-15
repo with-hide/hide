@@ -49,24 +49,26 @@ pub enum Event {
     AutomationCreated {
         start: AutomationStart,
         schedule: AutomationSchedule,
+        runner: AutomationRunner,
     },
-    /// A run of an automation ended, once per run.
+    /// A run of an automation ended, once per run: a bot automation's the
+    /// moment its post was placed (PRD bot-automation D-28).
     AutomationRunEnded {
         outcome: AutomationOutcome,
         trigger: AutomationTrigger,
+        runner: AutomationRunner,
     },
     /// A main feature was used for the first time in a UTC day
     /// ([`ActiveDays`]).
     FeatureUsed {
         feature: Feature,
     },
-    /// A bot was connected: the operator made it and its AI joined with the
-    /// code, or it asked and the operator approved it; with the mode it
-    /// works in. A join run again after a lost answer adds none.
-    BotConnected {
-        way: BotWay,
-        mode: crate::access::Mode,
-    },
+    /// A bot code was joined for the first time.
+    BotConnected,
+    /// A bot connection sent a post or a reply to its bot that the thread
+    /// took (PRD external-connections D-23, B39): a count, and nothing of
+    /// the words, the connection or the bot.
+    BotConnectionPosted,
     /// Another machine's settings were copied onto this one (mission-121):
     /// how many chosen items were copied and how many failed, and nothing
     /// of what they were.
@@ -81,10 +83,13 @@ pub enum Event {
         agent: Option<hide_session::Agent>,
         bots: BotCount,
     },
-    /// A post started a Hide Bot thread, once per thread.
+    /// A post started a Hide Bot thread, once per thread: the operator's,
+    /// from the surface they posted on, or an automation's or an outside
+    /// connection's, from none (PRD bot-automation D-25).
     DeskThreadStarted {
         bot: DeskBotKind,
-        surface: ActiveSurface,
+        opener: ThreadOpener,
+        surface: Option<ActiveSurface>,
     },
     /// The operator answered a bot's question card, once per card.
     DeskAskAnswered {
@@ -92,6 +97,34 @@ pub enum Event {
         way: AnswerWay,
         surface: ActiveSurface,
     },
+}
+
+/// What an automation runs (PRD bot-automation D-25): an agent, or a post
+/// in a bot's room.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AutomationRunner {
+    Agent,
+    Bot,
+}
+
+/// Who opened a Hide Bot thread (PRD bot-automation D-25).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ThreadOpener {
+    Operator,
+    Automation,
+    /// An outside connection's post (PRD external-connections D-29).
+    Connection,
+}
+
+impl ThreadOpener {
+    /// The kind of a thread's first post's author, its name left out.
+    pub(crate) fn of(author: &crate::model::DeskThreadOpener) -> Self {
+        match author {
+            crate::model::DeskThreadOpener::Operator { .. } => Self::Operator,
+            crate::model::DeskThreadOpener::Automation { .. } => Self::Automation,
+            crate::model::DeskThreadOpener::Connection { .. } => Self::Connection,
+        }
+    }
 }
 
 /// Which bot a Hide Bot event is of: the default bot, or one the operator
@@ -134,14 +167,6 @@ pub enum AnswerWay {
 pub enum MissionFrom {
     Bot,
     Other,
-}
-
-/// How a bot came in: made in Settings › Bots and joined with its code, or
-/// asked with `hide bot request` and approved.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BotWay {
-    Made,
-    Asked,
 }
 
 /// The example an automation's form started from; `Own` for one written
@@ -197,10 +222,13 @@ pub enum Feature {
     PhoneAnswer,
     /// A reply sent from a phone with files attached to it.
     PhoneAttachments,
+    /// A mission or one of its nodes renamed by a person, from the map or
+    /// `hide mission rename` (with-hide/hide#3465).
+    MissionRename,
 }
 
 impl Feature {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::PaneConversation,
         Self::Focus,
         Self::SkillsMcp,
@@ -208,6 +236,7 @@ impl Feature {
         Self::Gitlab,
         Self::PhoneAnswer,
         Self::PhoneAttachments,
+        Self::MissionRename,
     ];
 
     fn name(self) -> &'static str {
@@ -219,6 +248,7 @@ impl Feature {
             Self::Gitlab => "gitlab",
             Self::PhoneAnswer => "phone_answer",
             Self::PhoneAttachments => "phone_attachments",
+            Self::MissionRename => "mission_rename",
         }
     }
 }
@@ -239,6 +269,7 @@ pub fn measures() -> Vec<String> {
         "hide_automation_created",
         "hide_automation_run_ended",
         "hide_bot_connected",
+        "hide_bot_connection_posted",
         "hide_desk_bot_created",
         "hide_desk_thread_started",
         "hide_desk_ask_answered",
@@ -294,6 +325,8 @@ pub struct ActiveDays {
     phone_attachments: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pane_conversation: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mission_rename: Option<u64>,
 }
 
 impl ActiveDays {
@@ -312,6 +345,7 @@ impl ActiveDays {
             Daily::Feature(Feature::PhoneAnswer) => &mut self.phone_answer,
             Daily::Feature(Feature::PhoneAttachments) => &mut self.phone_attachments,
             Daily::Feature(Feature::PaneConversation) => &mut self.pane_conversation,
+            Daily::Feature(Feature::MissionRename) => &mut self.mission_rename,
         };
         if *recorded == Some(day) {
             return false;
@@ -431,8 +465,6 @@ pub enum DeviceFailure {
     Ssh(hide_node_link::device::SshProblem),
     /// The machine is off and the attempt could not start it.
     MachineStopped,
-    /// The connection opened but the helper could not be reached on it.
-    Connect,
     /// Another machine answers the device's address.
     IdentityChanged,
     /// This build cannot serve the device, by why.
@@ -530,7 +562,8 @@ impl Event {
             Self::AutomationCreated { .. } => "hide_automation_created",
             Self::AutomationRunEnded { .. } => "hide_automation_run_ended",
             Self::FeatureUsed { .. } => "hide_feature_used",
-            Self::BotConnected { .. } => "hide_bot_connected",
+            Self::BotConnected => "hide_bot_connected",
+            Self::BotConnectionPosted => "hide_bot_connection_posted",
             Self::SettingsCopied { .. } => "hide_settings_copied",
             Self::DeskBotCreated { .. } => "hide_desk_bot_created",
             Self::DeskThreadStarted { .. } => "hide_desk_thread_started",
@@ -664,7 +697,11 @@ impl Event {
                 }
                 properties
             }
-            Self::AutomationCreated { start, schedule } => vec![
+            Self::AutomationCreated {
+                start,
+                schedule,
+                runner,
+            } => vec![
                 (
                     "start",
                     match start {
@@ -681,8 +718,13 @@ impl Event {
                         AutomationSchedule::Repeat => "repeat",
                     },
                 ),
+                ("runner", runner_name(runner)),
             ],
-            Self::AutomationRunEnded { outcome, trigger } => vec![
+            Self::AutomationRunEnded {
+                outcome,
+                trigger,
+                runner,
+            } => vec![
                 (
                     "outcome",
                     match outcome {
@@ -699,24 +741,11 @@ impl Event {
                         AutomationTrigger::Manual => "manual",
                     },
                 ),
+                ("runner", runner_name(runner)),
             ],
             Self::FeatureUsed { feature } => vec![("feature", feature.name())],
-            Self::BotConnected { way, mode } => vec![
-                (
-                    "way",
-                    match way {
-                        BotWay::Made => "made",
-                        BotWay::Asked => "asked",
-                    },
-                ),
-                (
-                    "mode",
-                    match mode {
-                        crate::access::Mode::Own => "own",
-                        crate::access::Mode::All => "all",
-                    },
-                ),
-            ],
+            Self::BotConnected => vec![("way", "made"), ("mode", "bot")],
+            Self::BotConnectionPosted => Vec::new(),
             Self::SettingsCopied { copied, failed } => {
                 vec![("copied", count(copied)), ("failed", count(failed))]
             }
@@ -735,8 +764,26 @@ impl Event {
                 ));
                 properties
             }
-            Self::DeskThreadStarted { bot, surface } => {
-                vec![("bot", bot_kind(bot)), ("surface", surface_name(surface))]
+            Self::DeskThreadStarted {
+                bot,
+                opener,
+                surface,
+            } => {
+                let mut properties = vec![
+                    ("bot", bot_kind(bot)),
+                    (
+                        "opener",
+                        match opener {
+                            ThreadOpener::Operator => "operator",
+                            ThreadOpener::Automation => "automation",
+                            ThreadOpener::Connection => "connection",
+                        },
+                    ),
+                ];
+                if let Some(surface) = surface {
+                    properties.push(("surface", surface_name(surface)));
+                }
+                properties
             }
             Self::DeskAskAnswered { bot, way, surface } => vec![
                 ("bot", bot_kind(bot)),
@@ -757,6 +804,13 @@ fn bot_kind(bot: DeskBotKind) -> &'static str {
     match bot {
         DeskBotKind::Hide => "hide",
         DeskBotKind::Made => "made",
+    }
+}
+
+fn runner_name(runner: AutomationRunner) -> &'static str {
+    match runner {
+        AutomationRunner::Agent => "agent",
+        AutomationRunner::Bot => "bot",
     }
 }
 
@@ -799,7 +853,6 @@ fn device_failure_name(failure: DeviceFailure) -> &'static str {
             SshProblem::Unclassified => "ssh_unclassified",
         },
         DeviceFailure::MachineStopped => "machine_stopped",
-        DeviceFailure::Connect => "connect",
         DeviceFailure::IdentityChanged => "identity_changed",
         DeviceFailure::Unsupported(cause) => {
             use hide_node_link::device::UnsupportedCause;
@@ -885,20 +938,15 @@ mod tests {
         assert!(days.first_of_day(desktop, midnight - 1));
     }
 
-    /// The wire spells how a bot came in and its mode, and nothing else of
-    /// the bot.
+    /// The wire spells how a connection came in and its kind, and nothing
+    /// else of it: no bot id, which is the operator's own name for a bot.
     #[test]
-    fn a_connected_bot_names_how_it_came_in_and_its_mode_only() {
-        use crate::access::Mode;
-        let event = |way, mode| Event::BotConnected { way, mode }.properties();
+    fn a_connection_names_how_it_came_in_and_its_kind_only() {
         assert_eq!(
-            event(BotWay::Made, Mode::Own),
-            [("way", "made"), ("mode", "own")]
+            Event::BotConnected.properties(),
+            [("way", "made"), ("mode", "bot")]
         );
-        assert_eq!(
-            event(BotWay::Asked, Mode::All),
-            [("way", "asked"), ("mode", "all")]
-        );
+        assert!(Event::BotConnectionPosted.properties().is_empty());
     }
 
     /// PRD Hide Bot 2 D-48: the bot events spell their closed values and

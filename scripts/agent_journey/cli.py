@@ -21,10 +21,10 @@ import traceback
 
 from agent_live_check.credential_snapshot import CredentialSnapshotUnavailable
 from agent_live_check.overlay import prepare as prepare_overlay
-from agent_live_check.processes import Cancelled, OwnedProcesses
+from agent_live_check.processes import MAX_COMMITTED_BYTES, MAX_RSS_BYTES, Cancelled, Limits, OwnedProcesses
 from agent_live_check.protection import (ConfigGuard, ProtectionError, beneath, private_directory,
                                          write_private)
-from agent_live_check.runtime import clean_env
+from agent_live_check.runtime import clean_env, runnable
 from agent_live_check.sandbox import WriteSandbox
 from agent_live_check.system import STOP_SIGNALS, WINDOWS, exe, git as git_program, launcher, tool_path
 
@@ -38,7 +38,7 @@ from .journey import STEPS, Journey, token
 from .own_runtime import OwnRuntime
 from .routes import allow_hook_records, allow_hook_route, operator_routing
 from .local import (ROUTES, TRUST, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
-                    disable_hide_ai, operator_trust, route, update_check, wrapper)
+                    disable_hide_ai, omp_set_up, operator_trust, pi_started, route, update_check, wrapper)
 from .account import WriteBack, dedicated as journey_account, write_back
 from .report import save, table_lines
 
@@ -56,6 +56,14 @@ KIT_SECONDS = 90
 SETUP_SECONDS = 5 * 60
 AGENT_SECONDS = {"keyless": 10 * 60, "provider": 15 * 60}
 SYSTEM_NAMES = {"darwin": "macOS", "linux": "Linux", "win32": "Windows"}
+# The daemon's tree holds the agent under measurement twice at most, a fork
+# beside its source (the `fork` cell; Journey.close ends every other pane
+# before the next start), each with an agent's limits (Limits). One Codex
+# 0.163.0 holds 1.3 GB on its own, so a fork and its source passed a single
+# agent's 2 GiB and ended the daemon under every later agent (with-hide/hide#3514).
+SESSIONS_AT_ONCE = 2
+DAEMON_LIMITS = Limits(rss_bytes=SESSIONS_AT_ONCE * MAX_RSS_BYTES,
+                       committed_bytes=SESSIONS_AT_ONCE * MAX_COMMITTED_BYTES)
 
 
 def run_seconds(keyless, agents):
@@ -225,7 +233,7 @@ def package(runtime):
     for name, source in (("hided", runtime.hided), ("hide", runtime.hide),
                          ("hide-agent-hooks", runtime.checkout / "target/debug" / exe("hide-agent-hooks")),
                          terminal):
-        if not source.is_file():
+        if not runnable(source):
             refuse(f"build_this_worktrees_{name.replace('-', '_')}_first")
         # On macOS an APFS clone: the probe's copy can change without touching the build.
         if sys.platform == "darwin":
@@ -299,12 +307,18 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             cells.settle_agent(table, key, f"CLI not installed: {kind} is not on PATH")
             continue
         extra = fake_lane.configure(kind, runtime.home, fake[key], root, local=True, key=fake_key) if fake else None
+        # What a signed-in agent's starts carry for the settings this run gives it.
+        settings = {}
         if extra is not None:
             agent["fake_env"] = sorted(extra)
         elif kind == "claude":
             claude_config(runtime.home, root)
         elif kind == "agy":
             agy_home(runtime.home, operator)
+        elif kind == "pi":
+            pi_started(runtime.home / entry["config"])
+        elif kind == "omp":
+            settings = omp_set_up(runtime.home)
         private = runtime.home / entry["config"] if entry["config"] else None
         if private is not None and entry["copies"] and not fake:
             # Made before the CLI's first run: any run, `--version` included,
@@ -315,6 +329,7 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             # A fake's account carries the switch already (fake_lane.configure). After the agent's own
             # files above, which a key in one of them goes into, and before the agent first runs.
             extra, left_on = update_check(kind, runtime.home, rows[key]["fake_home"]["auto_update"])
+            extra = {**extra, **settings}
             if left_on:
                 agent["update_check"] = left_on
         launch = wrapper(runtime.bin, executables[key], operator, runtime.state, kind, runtime.home, sandbox,
@@ -556,13 +571,13 @@ def main(argv=None):
                     refuse(f"fixture_bin_imitates_claude_code_and_codex_only: {key}")
                 unmeasured[key] = ci.FIXTURE_ONLY
     reader = checkout / "target/debug/examples" / exe("journey_conversation")
-    if not reader.is_file():
+    if not runnable(reader):
         refuse("build_the_reader_first: bash scripts/verify-cargo.sh build -p hide-session --example journey_conversation")
     card_writer = checkout / "target/debug/examples" / exe("journey_memory")
-    if not card_writer.is_file():
+    if not runnable(card_writer):
         refuse("build_the_memory_card_writer_first: bash scripts/verify-cargo.sh build -p hide-memory --example journey_memory")
     composer_judge = checkout / "target/debug/examples" / exe("journey_composer")
-    if not composer_judge.is_file():
+    if not runnable(composer_judge):
         refuse("build_the_composer_judge_first: bash scripts/verify-cargo.sh build -p hide-agent-adapter --example journey_composer")
     slug = ("agent-journey-" + datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%dT%H%M%S")
             + "-" + os.urandom(3).hex())
@@ -587,7 +602,7 @@ def main(argv=None):
         report["agents"].append({"id": key, "unmeasured": reason})
         cells.settle_agent(table, key, reason)
     owner = OwnedProcesses(diagnostics=run / "process-diagnostics",
-                           run_seconds=run_seconds(fake or fixture_bin, len(measured)))
+                           run_seconds=run_seconds(fake or fixture_bin, len(measured)), limits=DAEMON_LIMITS)
     previous = {signum: signal.signal(signum, lambda *_: owner.cancelled.set())
                 for signum in STOP_SIGNALS}
     runtime = guard = daemon = None

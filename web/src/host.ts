@@ -84,10 +84,18 @@ export type BrowserSync = {
    * has the core's tabs, so a reload lets go of nothing (PRD outside-path-in-hide B15).
    */
   external_grants?: string[];
+  /**
+   * The grants of the outside files this window draws now, which the host
+   * counts as seen and never puts to sleep; absent from an older shell.
+   */
+  external_shown?: string[];
 };
 
-/** `zoom_in`, `zoom_out` and `zoom_reset` step the page's zoom the way Chrome's ⌘= / ⌘- / ⌘0 do, without moving the keyboard. */
-export type BrowserCommand = "back" | "forward" | "reload" | "stop" | "focus" | "zoom_in" | "zoom_out" | "zoom_reset";
+/**
+ * `zoom_in`, `zoom_out` and `zoom_reset` step the page's zoom the way Chrome's ⌘= / ⌘- / ⌘0 do, without moving the keyboard.
+ * `address` moves the keyboard from the page, while it still holds it, to this shell, whose address field took the page's ⌘L.
+ */
+export type BrowserCommand = "back" | "forward" | "reload" | "stop" | "focus" | "address" | "zoom_in" | "zoom_out" | "zoom_reset";
 
 /** What the page itself says, which only the host can read. */
 export type BrowserPageState = {
@@ -109,7 +117,7 @@ export type BrowserPageState = {
 export type BrowserHostEvent =
   | { kind: "window-focus"; focused: boolean }
   /** `external` marks an outside file's page, whose address is a path the core never holds (PRD outside-path-in-hide). */
-  | { kind: "state"; workspace: string; id: string; load: number; state: BrowserPageState; external?: true }
+  | { kind: "state"; workspace: string; id: string; load: number; state: BrowserPageState; external?: true; /** A slot on screen shows the page now, so it has drawn; absent from an older host. */ shown?: boolean; /** How many loads its contents started, so a load faster than a report is still told; absent from an older host. */ loads?: number }
   /** Actual debugger ownership, scoped to `device_id + NUL + checkout_path`. */
   | { kind: "attached"; workspace: string; id: string; attached: boolean }
   /** The host unloaded the page (hidden and idle, or past its live-page cap); the core reports that load `unloaded` until it loads again. */
@@ -120,6 +128,8 @@ export type BrowserHostEvent =
   | { kind: "open-file"; workspace: string; id: string; root: string; path: string }
   /** The operator clicked or tabbed into the page. */
   | { kind: "focus"; workspace: string; id: string }
+  /** The operator pressed the page's address key (⌘L) in it: the page's address field takes it and asks for the keyboard with `address`; a shell with no such field leaves the page the keyboard. */
+  | { kind: "address"; workspace: string; id: string }
   | { kind: "cycle-input"; cycleId: number; workspace: string; id: string; type: "keyDown" | "keyUp"; key: string; code: string; control: boolean; alt: boolean; meta: boolean; shift: boolean }
   | { kind: "cycle-cancel"; cycleId: number; workspace: string; id: string };
 
@@ -154,11 +164,29 @@ export type ExternalBridge = {
   open(path: string, mode: "auto" | "source"): Promise<ExternalGrant | null>;
   /** The granted file's bytes, read from the disk now. */
   read(grant: string): Promise<ExternalRead>;
-  /** The granted file's path and kind for this window's badge; null when this window's host does not hold it. */
+  /** The granted file's path and kind for this window's badge, awake or asleep; null when this window's host does not hold it. */
   describe(grant: string): Promise<{ path: string; name: string; kind: ExternalKind } | null>;
-  /** Every grant the host holds now. */
+  /**
+   * The operator shows the file's tab: the host counts it seen and wakes an
+   * asleep file, judging it again as at its first open, or says why it cannot
+   * show it. Absent from an older host, whose files never sleep.
+   */
+  wake?(grant: string): Promise<ExternalWake>;
+  /** Every file the host remembers now, awake or asleep. */
   live(): Promise<string[]>;
+  /** Called with the grants of the files the host forgot, so the core closes their tabs; returns the unsubscribe. Absent from an older host. */
+  onForgot?(listener: (grants: string[]) => void): () => void;
+  /** Called with a file's name when an agent's open of it was refused because no more outside files can be open; returns the unsubscribe. Absent from an older host. */
+  onRefused?(listener: (name: string) => void): () => void;
 };
+
+/**
+ * Why a shown outside file cannot be shown (`ExternalFiles.wake` in
+ * `desktop/src/main/externalFiles.ts`): gone from its place, no longer a file
+ * its viewer shows, unreadable, no room to wake it, or not this host's.
+ */
+export type ExternalWakeFailure = "missing" | "changed" | "unreadable" | "full" | "gone";
+export type ExternalWake = { awake: true } | { failure: ExternalWakeFailure };
 
 export type HostBridge = {
   kind: "electron";
@@ -172,7 +200,7 @@ export type HostBridge = {
   reportBindings(bindings: Record<string, string>): void;
   /** Hands the host the core's explicit interface language (`ui_state.interface_language`, null for the system's) once a snapshot confirms it; the app menu and status page are drawn in it. */
   reportLanguage(language: string | null): void;
-  /** Hands the host whether Settings › Labs › Desk has Desk on (D-76): the app menu carries Desk's command only then. An app built before the switch has none, and keeps its menu as it was. */
+  /** Hands the host whether Settings › 봇 has Desk on (D-76): the app menu carries Desk's command only then. An app built before the switch has none, and keeps its menu as it was. */
   reportDesk?(on: boolean): void;
   /** Shows a file or folder of this computer, named in the wire spelling, in the OS file manager, selected in its parent folder; nothing is opened. */
   revealPath(path: string): void;
@@ -197,6 +225,7 @@ export type HostBridge = {
   onNotificationOpen(listener: (id: string) => void): () => void;
   /** Closes the shown notifications with these ids (an agent the operator has seen); at most 64. */
   withdrawNotifications(ids: string[]): void;
+  reconcilePeerNotices?(peer: string, kept: string[]): void;
   /** Whether the system lets Hide show notifications; read on each call, at most one read at a time. */
   notificationPermission(): Promise<NotificationPermission>;
   /** Opens Hide's page of the system's notification settings (macOS). */
@@ -277,6 +306,8 @@ export type UpdateStatus = {
   dismissed: string | null;
   /** Whether a release names a minimum version above this app (`<!-- hide-min-version: X.Y.Z -->`): the card stays open with no close until the restart. */
   required: boolean;
+  /** The ready version whose install failed after a restart began, until another attempt begins or another version is ready; absent from an app before issue 3786. */
+  installFailed?: string | null;
 };
 
 export type UpdatesBridge = {
@@ -338,6 +369,20 @@ export const SETUP_COMMAND = "setup_hide";
 export const CHECK_UPDATES_COMMAND = "check_updates";
 
 /**
+ * Ask with a hotkey's small window asked for Hide itself (`hideAsk.openHide`,
+ * `web/src/hostAsk.ts`): the host brings the window forward and the shell
+ * opens Hide Bot's room.
+ */
+export const OPEN_HIDE_BOT_COMMAND = "open_hide_bot";
+
+/**
+ * Copy diagnostics, handed to another machine's screen by the window that
+ * shows it, from its `?` Help (issue 3786): that screen's page puts
+ * its own machine's diagnostics on the clipboard and says so.
+ */
+export const COPY_DIAGNOSTICS_COMMAND = "copy_diagnostics";
+
+/**
  * The system's notification permission for Hide (`desktop/src/main/notificationPermission.ts`):
  * `unsupported` where the system has none to read (Windows, Linux), `no_service`
  * where it cannot show a notification at all (a Linux desktop with no
@@ -394,6 +439,13 @@ export type RemoteScreensBridge = {
    * on an older desktop app.
    */
   settings?(): void;
+  /**
+   * Copy diagnostics of `device`'s screen, from this window's `?` Help while
+   * it shows that screen (issue 3786): its page copies its own
+   * machine's (`COPY_DIAGNOSTICS_COMMAND`) once the screen shows again,
+   * since the menu stood over it. Absent on an older desktop app.
+   */
+  copyDiagnostics?(device: string): void;
   /** How the shown screen's page loaded; returns the unsubscribe. */
   onState(listener: (state: RemoteScreenState) => void): () => void;
   /** How each start handed by `go` ended, by its request id; returns the unsubscribe. Absent with `go`. */

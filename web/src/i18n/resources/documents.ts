@@ -64,7 +64,7 @@ export const documentsEnglish = {
   "documents.projectsUnavailable": "{{count}} projects could not be listed",
   "documents.searchAllProjectFiles": "Search files in every project",
   "documents.typeToSearchAll": "Type a name to search every project",
-  "documents.namedLastInDesk": "named last in Hide Bot",
+  "documents.namedLastInDesk": "named last by the bot",
   "documents.otherProjects": "Other projects",
   "documents.indexTruncated": "The index is truncated at {{limit}} files",
   "documents.filesUnavailable": "Files could not be listed: {{reason}}",
@@ -154,6 +154,10 @@ export const documentsEnglish = {
   "documents.external.identity": "Outside file: {{path}}",
   "documents.external.elsewhereTab": "Shown only in the window that opened it",
   "documents.external.elsewhere": "This file is shown only in the Hide window that opened it: {{name}}",
+  "documents.external.missing": "The file is gone. It may have been moved or deleted.",
+  "documents.external.changed": "The file has changed and can no longer be shown here.",
+  "documents.external.wakeFull": "Too many outside files are open. Close another outside file's tab to show this one.",
+  "documents.external.full": "Too many outside files are open, so {{name}} did not open. Close an outside file's tab and open it again.",
 } as const;
 
 const ko = {
@@ -220,7 +224,7 @@ const ko = {
   "documents.projectsUnavailable": "프로젝트 {{count}}개의 파일 목록을 불러오지 못했어요",
   "documents.searchAllProjectFiles": "모든 프로젝트에서 파일 찾기",
   "documents.typeToSearchAll": "이름을 입력해 모든 프로젝트에서 검색",
-  "documents.namedLastInDesk": "Hide Bot이 마지막으로 말한 프로젝트",
+  "documents.namedLastInDesk": "봇이 마지막으로 말한 프로젝트",
   "documents.otherProjects": "다른 프로젝트",
   "documents.indexTruncated": "색인에는 파일 {{limit}}개까지만 들어가요",
   "documents.filesUnavailable": "파일 목록을 불러오지 못했어요: {{reason}}",
@@ -310,6 +314,10 @@ const ko = {
   "documents.external.identity": "외부 파일: {{path}}",
   "documents.external.elsewhereTab": "연 창에서만 열림",
   "documents.external.elsewhere": "이 파일은 연 Hide 창에서만 볼 수 있어요: {{name}}",
+  "documents.external.missing": "파일이 없어요. 옮겼거나 지웠을 수 있어요.",
+  "documents.external.changed": "파일이 바뀌어 여기서 더 열 수 없어요.",
+  "documents.external.wakeFull": "외부 파일이 너무 많이 열려 있어요. 다른 외부 파일 탭을 닫으면 볼 수 있어요.",
+  "documents.external.full": "외부 파일이 너무 많이 열려 있어 {{name}} 파일을 열지 못했어요. 외부 파일 탭을 닫고 다시 열어 주세요.",
 } satisfies Catalog<typeof documentsEnglish>;
 
 const zhCN = {
@@ -376,7 +384,7 @@ const zhCN = {
   "documents.projectsUnavailable": "{{count}} 个项目无法列出文件",
   "documents.searchAllProjectFiles": "在所有项目中查找文件",
   "documents.typeToSearchAll": "输入名称,在所有项目中搜索",
-  "documents.namedLastInDesk": "Hide Bot 最近提到的项目",
+  "documents.namedLastInDesk": "机器人最近提到的项目",
   "documents.otherProjects": "其他项目",
   "documents.indexTruncated": "索引最多包含 {{limit}} 个文件",
   "documents.filesUnavailable": "未能列出文件：{{reason}}",
@@ -466,6 +474,10 @@ const zhCN = {
   "documents.external.identity": "外部文件：{{path}}",
   "documents.external.elsewhereTab": "仅在打开它的窗口中显示",
   "documents.external.elsewhere": "此文件仅在打开它的 Hide 窗口中显示：{{name}}",
+  "documents.external.missing": "文件不见了。它可能已被移动或删除。",
+  "documents.external.changed": "文件已更改，无法再在此处显示。",
+  "documents.external.wakeFull": "打开的外部文件太多。关闭另一个外部文件的标签页即可显示此文件。",
+  "documents.external.full": "打开的外部文件太多，{{name}} 未能打开。请关闭一个外部文件的标签页后再打开。",
 } satisfies Catalog<typeof documentsEnglish>;
 
 const ja = {
@@ -532,7 +544,7 @@ const ja = {
   "documents.projectsUnavailable": "{{count}} 件のプロジェクトのファイルを一覧できません",
   "documents.searchAllProjectFiles": "すべてのプロジェクトからファイルを探す",
   "documents.typeToSearchAll": "名前を入力してすべてのプロジェクトを検索",
-  "documents.namedLastInDesk": "Hide Bot が最後に話したプロジェクト",
+  "documents.namedLastInDesk": "ボットが最後に話したプロジェクト",
   "documents.otherProjects": "ほかのプロジェクト",
   "documents.indexTruncated": "インデックスは {{limit}} ファイルまでです",
   "documents.filesUnavailable": "ファイルを一覧できませんでした: {{reason}}",
@@ -622,6 +634,10 @@ const ja = {
   "documents.external.identity": "外部ファイル：{{path}}",
   "documents.external.elsewhereTab": "開いたウィンドウでのみ表示",
   "documents.external.elsewhere": "このファイルは開いた Hide ウィンドウでのみ表示されます：{{name}}",
+  "documents.external.missing": "ファイルがありません。移動または削除された可能性があります。",
+  "documents.external.changed": "ファイルが変更されたため、ここでは表示できなくなりました。",
+  "documents.external.wakeFull": "開いている外部ファイルが多すぎます。ほかの外部ファイルのタブを閉じると表示できます。",
+  "documents.external.full": "開いている外部ファイルが多すぎるため、{{name}}を開けませんでした。外部ファイルのタブを閉じてから、もう一度開いてください。",
 } satisfies Catalog<typeof documentsEnglish>;
 
 export const documentsCatalogs = { en: documentsEnglish, ko, "zh-CN": zhCN, ja } satisfies Catalogs<typeof documentsEnglish>;

@@ -7,7 +7,7 @@ import { closePane, focusPane, focusTab, newTab, splitPane, withControl } from "
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
 import { quietFor } from "./wait";
-import { chooseExpand, enterWorkspace, screenshot, showDocuments, showTool } from "./wire";
+import { chooseExpand, enterWorkspace, hideExplorer, screenshot, showDocuments, showExplorer, showTool } from "./wire";
 
 // Pair view (PRD lane-desk-pair-view B16-B29, D-45..D-47, D-53): one mode
 // for the window that draws the pane the operator is on beside its Agent tab's
@@ -142,10 +142,11 @@ test("a pane goes beside its desk and back: one owner on both sides, three marks
     const otherOnLeft = await grid(page, other!); // drawn on the left, kept out of sight until the mode ends
     await expect(paneView(page, other!).locator(".xterm-helper-textarea")).not.toBeFocused();
     // B24, D-21: a tab the operator opened belongs to nobody, so the left pane stays.
-    await showTool(page, "explorer");
+    await showExplorer(page);
     await page.locator('[data-explorer-row$="/notes.md"]').click();
     await expect(front(page)).toHaveAttribute("aria-label", /\/notes\.md/);
     await expect(page.locator(`[data-pair-pane="${other}"]`)).toBeVisible();
+    await hideExplorer(page);
     await screenshot(page, "pair-owner-less-tab");
 
     // B25: choosing the first agent in the sidebar takes it to the left with its own View on the right.
@@ -204,9 +205,10 @@ test("focus mode's desk shows the left pane's tabs and what the operator opens m
     await showDocuments(page);
     await page.locator(`[data-pane-views="${other}"]`).click();
     await page.getByRole("menuitem", { name: /b\.md/ }).click();
-    await showTool(page, "explorer");
+    await showExplorer(page);
     await page.locator('[data-explorer-row$="/notes.md"]').click();
     await expect(deskTabs(page)).toHaveCount(4);
+    await hideExplorer(page);
 
     // (1)-(3): the strip holds the left agent's tabs only; the other agent's and the operator's earlier one fold.
     await pairButton(page, left!).click();
@@ -222,10 +224,12 @@ test("focus mode's desk shows the left pane's tabs and what the operator opens m
     await expect(front(page)).toHaveAttribute("aria-label", /\/(a|c)\.md/);
     await expect(page.locator('[data-pair-others="2"]')).toBeVisible();
 
-    // (4): what the operator opens while the mode is on stands in front, on the strip.
-    await showTool(page, "explorer");
+    // (4): what the operator opens while the mode is on stands in front, on the strip; the tree it came from goes, as
+    // a tree on stands the desk beside the pane (mission-152).
+    await showExplorer(page);
     await page.locator('[data-explorer-row$="/later.md"]').click();
     await expect(front(page)).toHaveAttribute("aria-label", /\/later\.md/);
+    await hideExplorer(page);
     await expect(deskTabs(page)).toHaveCount(2);
     await expect(page.locator(`[data-pair-pane="${left}"]`)).toBeVisible();
     await screenshot(page, "pair-own-tabs");
@@ -244,6 +248,61 @@ test("focus mode's desk shows the left pane's tabs and what the operator opens m
     const alone = (await paneView(page, left!).boundingBox())!;
     expect(Math.abs(alone.width - body.width)).toBeLessThanOrEqual(1);
     await expect(paneView(page, left!).locator(".xterm-helper-textarea"), "the folded desk hands the keys to the pane").toBeFocused();
+  } finally {
+    daemon?.stop();
+    engine.stop();
+  }
+});
+
+test("the desk's list is the session in use's: its own View under its name, and pressing another pane, focus mode's sidebar row included, moves it there (operator decision 2026-12-11)", async ({ page }) => {
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const engine = await startFixture({ agents: false });
+  let daemon: Daemon | null = null;
+  try {
+    const fixture = path.join(engine.root, "fixture");
+    for (const name of ["a.md", "b.md", "notes.md"]) fs.writeFileSync(path.join(fixture, name), `# ${name}\n`);
+    daemon = await startHided(engine, "pair-view-pane-list");
+    const [left, other] = engine.panes;
+    const otherAgent = await agentPane(engine, daemon.stateDir, other!);
+    const leftAgent = await agentPane(engine, daemon.stateDir, left!);
+    await withControl(daemon, (control) => focusPane(control, left!));
+    await page.goto(`${daemon.origin}/?probe=1#token=${daemon.token}`);
+    await enterWorkspace(page, "fixture");
+    // An agent's open needs a window to show it in, so the agents open their files once the page is up.
+    for (const [agent, name] of [[leftAgent, "a.md"], [otherAgent, "b.md"]] as const) {
+      const answer = await agent(["file", "open", name]);
+      expect(answer.status, answer.out).toBe(0);
+    }
+    await showDocuments(page);
+    await showExplorer(page);
+    await page.locator('[data-explorer-row$="/notes.md"]').click();
+    // The head's list icon turns the column back from the tree to the list (mission-152).
+    await page.locator('[data-pane-list-files="true"]').click();
+    await expect(page.locator('[data-lane="tree"]')).toHaveCount(0);
+
+    // The usual screen: the list is the pane the keyboard was on, its name at the head and its one View, and the file the
+    // operator opened, which no pane owns, at the foot; the other pane's View is not in it.
+    const head = page.locator("[data-pane-list-head]");
+    const views = page.locator("[data-thread-list] [data-thread-list-view]");
+    await expect(head).toHaveAttribute("data-pane-list-head", left!);
+    await expect(views).toHaveText([/a\.md/]);
+    await expect(page.locator('[data-thread-list] [data-thread-list-group="files"]')).toContainText("notes.md");
+
+    // Pressing the other pane's terminal moves the list to it.
+    await paneView(page, other!).locator("[data-terminal-host]").click();
+    await expect(head).toHaveAttribute("data-pane-list-head", other!);
+    await expect(views).toHaveText([/b\.md/]);
+
+    // Focus mode draws the same list for its left pane, and the sidebar's row of the other agent moves both there.
+    await pairButton(page, other!).click();
+    await expect(page.locator(`[data-pair-pane="${other}"]`)).toBeVisible();
+    await expect(head).toHaveAttribute("data-pane-list-head", other!);
+    await page.locator(`nav[data-sidebar] [data-agent-open="${left}"]`).first().click();
+    await expect(page.locator(`[data-pair-pane="${left}"]`)).toBeVisible();
+    await expect(screen(page)).toHaveAttribute("data-lane-mode", "pair");
+    await expect(head).toHaveAttribute("data-pane-list-head", left!);
+    await expect(views).toHaveText([/a\.md/]);
+    await screenshot(page, "pair-pane-list");
   } finally {
     daemon?.stop();
     engine.stop();
@@ -598,14 +657,14 @@ test("the rail's desk button folds and stands focus mode's desk, counting the pa
     await page.keyboard.press(chord("toggle_lane"));
     await expect(page.locator(`[data-pair-layer="${left}"]`)).toHaveAttribute("data-pair-alone", "true");
     // D-61: a tool floating over the pane drawn alone stands under the band, so its way back is never covered.
-    await showTool(page, "explorer");
+    await showTool(page, "project");
     const leave = band(page).locator("[data-pair-leave]");
     await expect.poll(() => leave.evaluate((button) => {
       const rect = button.getBoundingClientRect();
       return button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
     })).toBe(true);
-    await page.locator('[data-lane-tool="explorer"]').click();
-    await expect(page.locator('aside[data-lane="explorer"]')).toHaveCount(0);
+    await page.locator('[data-lane-tool="project"]').click();
+    await expect(page.locator('aside[data-lane="project"]')).toHaveCount(0);
 
     // D-60, D-63: on the shell the desk holds only the agent's a.md, which its strip folds; the core says nothing can
     // stand, so ⌘E and the rail button ask for nothing, and the sidebar back to the agent leaves the keys in its terminal.

@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::build::{
     AnswerKey, BackgroundEnd, BackgroundKind, BackgroundResult, BackgroundStart, Call, FileDiff,
-    Origin, Outcome, Part, Thread,
+    Origin, Outcome, Part, Thread, TurnCut,
 };
 use super::{Lines, Session};
 
@@ -44,13 +44,21 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
             user(id, origin, content, thread);
         }
         Some("SYSTEM_MESSAGE") => {
-            thread.end_turn();
-            if !background_ends(content, thread) {
-                thread.user(id, Origin::Injected, [Part::Text(content)]);
+            if content.contains(TASK_OPEN) {
+                thread.end_turn();
+                background_ends(content, thread);
+            } else {
+                thread.skip("program_notice");
             }
         }
         Some("PLANNER_RESPONSE") => {
             thread.end_turn();
+            // Each response names the model that wrote it (agy 1.5.19 and
+            // later, `gemini-4-neon-medium`), the effort in its name.
+            match record["model"].as_str() {
+                Some(model) => thread.named_model(model),
+                None => thread.model_unnamed(),
+            }
             thread.thought(id, record["thinking"].as_str().unwrap_or_default());
             thread.agent(id, Part::Text(content));
             for (index, call) in record["tool_calls"]
@@ -62,6 +70,7 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
                 let call_id = format!("{}-{index}", id.unwrap_or("step"));
                 thread.call_awaiting_result(tool_call(call_id, call));
             }
+            response_end(record, id, thread);
         }
         Some("GENERIC") => {
             // The step is the result of the call agy moved there, which names
@@ -78,6 +87,26 @@ fn record(record: &Value, _: &Session<'_>, thread: &mut Thread) {
         }
         _ => {}
     }
+}
+
+/// Where agy says a turn ended short (agy 1.5.25): the response the operator
+/// stopped mid-text is written with `status` `CANCELED`, and a response the
+/// provider failed with `ERROR` and its `error`. The two `ERROR` responses in
+/// this Mac's history were each followed by an `ERROR_MESSAGE` retry notice
+/// and a response that went on, which a screen reads as a turn that went on;
+/// a failure agy gave up on was not seen, and may end on an `ERROR_MESSAGE`
+/// this reader does not read (docs/install/systems.md names the gap). Its
+/// `created_at` is when the step began, and nothing says when it was cut, so
+/// the cut carries no time. agy records no usage limit as its own kind: a
+/// limit reads as the error it is written as.
+fn response_end(record: &Value, id: Option<&str>, thread: &mut Thread) {
+    let cut = match record["status"].as_str() {
+        Some("CANCELED") => TurnCut::Interrupted,
+        Some("ERROR") => TurnCut::Error,
+        _ => return,
+    };
+    thread.at(None);
+    thread.turn_cut(cut, id.unwrap_or("step"));
 }
 
 /// A call agy moved to the background: its result step names the task and
@@ -102,11 +131,8 @@ const LOG: &str = "\nLog: ";
 /// The message agy hands the agent when a background task ends,
 /// `content=Task id "<id>" finished with result:` or `… was canceled with
 /// result:`, then the task's text and its log's path: one end line each.
-/// Whether the message held any.
-fn background_ends(content: &str, thread: &mut Thread) -> bool {
-    let mut any = false;
+fn background_ends(content: &str, thread: &mut Thread) {
     for rest in content.split(TASK_OPEN).skip(1) {
-        any = true;
         let Some((task, rest)) = rest.split_once('"') else {
             thread.skip("agy_background_end_unknown");
             continue;
@@ -144,7 +170,6 @@ fn background_ends(content: &str, thread: &mut Thread) -> bool {
         end.exit_code = exit_code;
         thread.background_end(end);
     }
-    any
 }
 
 /// agy wraps the operator's words in `<USER_REQUEST>` and appends its own
@@ -159,7 +184,7 @@ fn user(id: Option<&str>, origin: Origin, content: &str, thread: &mut Thread) {
     };
     thread.user(id, origin, [Part::Text(request.trim())]);
     if !rest.trim().is_empty() {
-        thread.user(id, Origin::Injected, [Part::Text(rest.trim())]);
+        thread.skip("program_notice");
     }
 }
 

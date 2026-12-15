@@ -9,6 +9,7 @@ import { heldBy } from "./components/mission-hold";
 import { hasScheme, isHtmlFile } from "./address";
 import { fileAddressPath } from "./terminalLinks";
 import type { AgentRow, MissionsSnapshot, PlansSnapshot, PlanView, SessionThreadFindSection, SessionThreadHistorySection, SessionThreadSection, ThreadPart, ThreadSession, ThreadUpdate } from "./snapshot";
+import { missionListed, type Notices } from "./notices";
 
 export type ThreadConversation = {
   /** Every update the thread holds, oldest first. */
@@ -81,7 +82,7 @@ export function threadInputHeld(thread: SessionThreadSection | null): "pane_chan
 }
 
 /** The sections a thread's parts are found in, apart from the rows: a screen redraws the thread when only these move. */
-export type ThreadHeld = { plans?: PlansSnapshot; missions?: MissionsSnapshot };
+export type ThreadHeld = { plans?: PlansSnapshot; missions?: MissionsSnapshot; notices?: Notices };
 
 /** What a thread's screen draws from the core's sections: its lines, and whether its record is still being read or could not be read. */
 export type ThreadScreen = { lines: ThreadLine[]; reading: boolean; failure: ThreadReadFailure | null };
@@ -101,13 +102,13 @@ export function threadScreen(thread: SessionThreadSection | null, history: Sessi
     const place = conversation.sessions[name];
     const row = place ? byPane.get(place.pane_id) : undefined;
     if (row) return { name: row.identity_label, mark: row.mark, agent_kind: row.agent_kind, pane_id: row.pane_id };
-    return { name, mark: null, agent_kind: null, pane_id: place?.pane_id ?? null };
+    return { name: place?.name ?? name, mark: null, agent_kind: null, pane_id: place?.pane_id || null };
   };
   const plan = thread?.pane_id ? (held.plans?.items.find((one) => one.pane_id === thread.pane_id) ?? null) : null;
   const lastPlan = [...conversation.updates].reverse().find((update) => update.sessionUpdate === "tool_call" && conversation.parts[update.toolCallId as string]?.kind === "plan")?.toolCallId as string | undefined;
   const parts: Record<string, ThreadHidePart> = {};
   for (const [id, part] of Object.entries(conversation.parts)) {
-    const drawn = hidePart(part, { session, plan: id === lastPlan ? plan : null, missions: held.missions });
+    const drawn = hidePart(part, { session, plan: id === lastPlan ? plan : null, missions: held.missions, notices: held.notices });
     if (drawn) parts[id] = drawn;
   }
   return {
@@ -117,19 +118,20 @@ export function threadScreen(thread: SessionThreadSection | null, history: Sessi
   };
 }
 
-export function hidePart(part: ThreadPart, found: { session: (name: string) => DeskSessionRef; plan: PlanView | null; missions: MissionsSnapshot | undefined }): ThreadHidePart | null {
+export function hidePart(part: ThreadPart, found: { session: (name: string) => DeskSessionRef; plan: PlanView | null; missions: MissionsSnapshot | undefined; notices?: Notices }): ThreadHidePart | null {
   switch (part.kind) {
     case "plan":
       return found.plan ? { kind: "plan", plan: found.plan, target: "plan" } : null;
     case "spawn": {
       const named = part.agent_id ?? part.name;
       if (!named) return null;
-      const placed = found.session(named);
-      // A new session Hide cannot place is called by the name it was given, not its id, and told apart by its id.
-      return { kind: "spawn", session: placed.mark === null && part.name ? { ...placed, name: part.name } : placed, target: `spawn:${placed.pane_id ?? named}` };
+      // A spawn receipt identifies the session. The requested name only labels the line until Hide places it.
+      const placed = part.agent_id ? found.session(part.agent_id) : { name: named, mark: null, agent_kind: null };
+      const session = { ...placed, name: placed.mark === null ? (part.name ?? placed.name) : placed.name, nameIsLabel: true };
+      return { kind: "spawn", session, target: `spawn:${named}` };
     }
     case "letter": {
-      // A reply's addressee is the one its answer named; one whose answer the record does not hold names no one.
+      // The core takes the addressee from the command's answer or from the exact reply's ledger entry.
       const peer = part.to === null ? null : found.session(part.to);
       return { kind: "letter", peer, body: (part.body ?? "").trim(), letterKind: letterKindOf(part.letter_kind), target: `letter:${peer?.pane_id ?? part.to ?? part.reply_to ?? ""}` };
     }
@@ -143,7 +145,7 @@ export function hidePart(part: ThreadPart, found: { session: (name: string) => D
       if (!mission) return null;
       const { done, total } = missionCounts(mission);
       const delay = heldBy(mission);
-      return { kind: "mission", target: `mission:${mission.id}`, mission: { id: mission.id, title: mission.title, status: mission.status, done, total, turn: missionTurn(mission), delay: delay?.line ?? null, delay_until_unix_ms: delay?.until ?? null } };
+      return { kind: "mission", target: `mission:${mission.id}`, mission: { id: mission.id, title: mission.title, status: mission.status, done, total, turn: missionTurn(mission, found.notices ? missionListed(found.notices, mission.id) : false), delay: delay?.line ?? null, delay_until_unix_ms: delay?.until ?? null } };
     }
   }
 }

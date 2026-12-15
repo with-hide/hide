@@ -519,6 +519,25 @@ pub fn remove_leftover(path: &Path, wait: Duration) -> io::Result<bool> {
     Ok(there)
 }
 
+/// Whether a listener lives at `endpoint`, told by its lock as
+/// [`LocalListener::bind`] tells it: held means one lives, free or not there
+/// means none does. It creates, removes and waits for nothing, and holds the
+/// lock shared for one try, which a bind or a cleaner waits out
+/// ([`Presence::claim`]), so asking never makes either fail. An error when the
+/// lock file is there but is not the account's own to open: on Windows, one a
+/// process running as administrator made, asked from one that is not.
+pub fn listener_lives(endpoint: &Path) -> io::Result<bool> {
+    use crate::fs::lock::held_exclusively;
+    use crate::fs::private::open_own_file;
+
+    let path = Presence::path(endpoint);
+    match open_own_file(&path, false) {
+        Ok(file) => held_exclusively(&file).map_err(|error| at(&path, error)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(at(&path, error)),
+    }
+}
+
 /// An exclusive lock on `<endpoint>.lock`, held by a listener from before it
 /// binds until it is dropped.
 ///
@@ -540,24 +559,30 @@ impl Presence {
     /// path without pause, which is reported rather than waited out.
     const REOPENS: usize = 8;
 
+    /// How long a claim waits out readers past its own wait: a reader
+    /// ([`listener_lives`]) holds the lock shared for one try and no longer.
+    const READERS: Duration = Duration::from_secs(5);
+
+    fn path(endpoint: &Path) -> PathBuf {
+        let mut name = endpoint.as_os_str().to_owned();
+        name.push(".lock");
+        PathBuf::from(name)
+    }
+
     /// `AddrInUse` while another listener holds the lock. The lock file is
     /// the account's own private regular file, opened as itself: a link, a
     /// file of another account or one with a second name is refused rather
     /// than followed or locked, as it may sit in a folder others can write.
     fn claim(endpoint: &Path, wait: Duration) -> io::Result<Self> {
         use crate::fs::identity::{file_id_nofollow, file_id_of};
-        use crate::fs::lock::{Mode, Waited, lock_file};
+        use crate::fs::lock::{Waited, lock_past_readers};
         use crate::fs::private::open_own_file;
 
-        let mut name = endpoint.as_os_str().to_owned();
-        name.push(".lock");
-        let path = PathBuf::from(name);
+        let path = Self::path(endpoint);
         for _ in 0..Self::REOPENS {
             let file = open_own_file(&path, true).map_err(|error| at(&path, error))?;
             let opened = file_id_of(&file).map_err(|error| at(&path, error))?;
-            match lock_file(file, Mode::Exclusive, wait, &|| false)
-                .map_err(|error| at(&path, error))?
-            {
+            match lock_past_readers(file, wait, Self::READERS).map_err(|error| at(&path, error))? {
                 Waited::Locked(lock) => {
                     // A listener that ended removed its file while it still
                     // held the lock, so a file opened just before that is no

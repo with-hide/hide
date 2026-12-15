@@ -1,10 +1,9 @@
 import { LAYOUT_NODE_LIMIT } from "./dependencyLayout";
 import { scopeAgents, type LensAgent } from "./overviewLens";
 import type { BoardProject } from "./projectBoard";
-import type { TaskState } from "./agentScope";
 import type { AgentRow, GraphProjectKey, OverviewGraphFocus, GraphScope, GraphSessionKey, OverviewGraphChoices, OverviewGraphMetadata, OverviewGraphParty } from "./snapshot";
 
-/** `activity`: the map's filter group of the session (`graphActivity`, or in a tool's cell `toolGraphActivity`). */
+/** `activity`: the map's filter group of the session (`graphActivity`). */
 export type GraphAgent = LensAgent & { id: string; projectId: string; deviceId: string; digest: string | null; launchModel: string | null; launchEffort: string | null; activity: GraphActivity };
 /** `startSlot`: the place the project's next session would take, where the map draws its start circle (issue 2514). */
 export type GraphProject = { id: string; project: BoardProject; agents: GraphAgent[]; roots: number; shown: GraphAgent[]; revealSlot: string | null; revealed: GraphAgent | null; startSlot: string };
@@ -12,8 +11,7 @@ export type GraphProject = { id: string; project: BoardProject; agents: GraphAge
 export const ADD_PROJECT = { project: "\u0000add-project", slot: "\u0000add-project:slot", nodes: 2 } as const;
 export type GraphFocus = OverviewGraphFocus;
 /** `chosen`: the session whose details are open, drawn whatever the filter says (PRD pane-open-in-overview D-05). */
-/** `tool`: the map is an external tool's cell, whose sessions stand by the tool's turn (`toolGraphActivity`). */
-export type GraphFocusOptions = { focus: GraphFocus; includeResting: boolean; pinned?: readonly string[]; selected?: string | null; chosen?: string | null; tool?: boolean };
+export type GraphFocusOptions = { focus: GraphFocus; includeResting: boolean; pinned?: readonly string[]; selected?: string | null; chosen?: string | null };
 export type GraphActivity = Exclude<GraphFocus, "all"> | "unknown" | "idle" | "resting";
 export const GRAPH_FOCUS_DEFAULTS: GraphFocusOptions = { focus: "all", includeResting: false };
 
@@ -27,7 +25,7 @@ export function graphActivity(agent: AgentRow): GraphActivity {
   const own = markActivity(agent);
   return own === "turn" ? "idle" : own;
 }
-/** The session's own mark as a filter group; a tool's cell reads it too (`toolGraphActivity`). */
+/** The session's own mark as a filter group. */
 function markActivity(agent: AgentRow): GraphActivity {
   switch (agent.mark) {
     case "turn": return "turn";
@@ -37,22 +35,6 @@ function markActivity(agent: AgentRow): GraphActivity {
     case "asleep": return "resting";
     default: return "unknown";
   }
-}
-/**
- * A session's filter group in an external tool's cell (PRD hide-external-control B40): a task's root stands
- * where the cell's sidebar puts its task, the core's card state, so the map's `도구가 답할 차례` counts and lists
- * what the sidebar's does; a session that is no task's root, and a resting task's root, keep their own group,
- * except that nothing in the cell is the operator's turn: a delegated session's ask is its task's work in
- * progress, and a resting root's View is the operator's to look at in their own cell.
- */
-export function toolGraphActivity(agent: AgentRow, card: TaskState | undefined): GraphActivity {
-  switch (card) {
-    case "needs_you": case "blocked": return "turn";
-    case "working": case "waiting": return "working";
-    case "done": return "results";
-  }
-  const own = markActivity(agent);
-  return own !== "turn" ? own : card === undefined ? "working" : "idle";
 }
 /** Whether a session's own words, its title, checkout or branch, hold a search's lowercased needle. */
 export const graphSessionMatches = (row: GraphAgent, needle: string) => [row.agent.identity_label, row.checkout.label, row.checkout.branch].some((text) => text?.toLocaleLowerCase().includes(needle));
@@ -82,7 +64,7 @@ export const graphProjectKey = (workspace: Pick<BoardProject["workspace"], "devi
 export const graphProjectIdOf = (key: GraphProjectKey) => `project:${JSON.stringify([key.device_id, key.workspace_id])}`;
 export const graphSessionKey = (row: GraphAgent): GraphSessionKey => ({ device_id: row.deviceId, pane_id: row.agent.pane_id, session: row.digest ?? row.agent.session_id ?? null });
 export const graphSessionIdOf = (key: GraphSessionKey) => graphSessionId(key.device_id, key.pane_id, key.session);
-export const sameGraphScope = (a: GraphScope, b: GraphScope) => a.kind === b.kind && a.device_id === b.device_id && (a.tool ?? null) === (b.tool ?? null) && (a.kind === "all" || b.kind === "all" || a.workspace_id === b.workspace_id);
+export const sameGraphScope = (a: GraphScope, b: GraphScope) => a.kind === b.kind && a.device_id === b.device_id && (a.kind === "all" || b.kind === "all" || a.workspace_id === b.workspace_id);
 /** What the core holds before the operator chose anything. */
 export const GRAPH_CHOICES_DEFAULTS: OverviewGraphChoices = { focus: "all", include_resting: false, hidden_projects: [], folded_projects: [], team_folds: [], project_places: [], session_places: [] };
 
@@ -145,13 +127,11 @@ export function overviewGraphTeam(row: GraphAgent, model: Pick<OverviewGraphMode
 }
 
 /** Membership is the core's scope, never a cwd prefix, registration history or a fork origin. */
-function projectSessions(projects: readonly BoardProject[], metadata: OverviewGraphMetadata | undefined, tool = false): Pick<GraphProject, "id" | "project" | "agents" | "roots">[] {
+function projectSessions(projects: readonly BoardProject[], metadata: OverviewGraphMetadata | undefined): Pick<GraphProject, "id" | "project" | "agents" | "roots">[] {
   const proof = new Map((metadata?.sessions ?? []).map((session) => [JSON.stringify([session.device_id, session.pane_id]), session]));
   const seen = new Set<string>();
   return projects.map((project) => {
     const id = graphProjectId(project);
-    const cards = new Map((project.workspace.agent_scope.tasks?.cards ?? []).map((card) => [card.root, card.state]));
-    const activityOf = (agent: AgentRow) => (tool ? toolGraphActivity(agent, cards.get(agent.pane_id)) : graphActivity(agent));
     const agents = scopeAgents([project]).flatMap((row): GraphAgent[] => {
       const deviceId = row.agent.device_id;
       const session = proof.get(JSON.stringify([deviceId, row.agent.pane_id]));
@@ -159,7 +139,7 @@ function projectSessions(projects: readonly BoardProject[], metadata: OverviewGr
       const agentId = graphSessionId(deviceId, row.agent.pane_id, digest ?? row.agent.session_id ?? null);
       if (seen.has(agentId)) return [];
       seen.add(agentId);
-      return [{ ...row, id: agentId, projectId: id, deviceId, digest, launchModel: session?.launch_model ?? null, launchEffort: session?.launch_effort ?? null, activity: activityOf(row.agent) }];
+      return [{ ...row, id: agentId, projectId: id, deviceId, digest, launchModel: session?.launch_model ?? null, launchEffort: session?.launch_effort ?? null, activity: graphActivity(row.agent) }];
     });
     agents.sort((a, b) => a.id.localeCompare(b.id));
     const parents = lineageParents(agents);
@@ -184,7 +164,7 @@ export function overviewProjectGraphCounts(projects: readonly BoardProject[], me
 
 export function overviewGraphModel(projects: readonly BoardProject[], metadata: OverviewGraphMetadata | undefined, projectId: string | null, options: GraphFocusOptions = GRAPH_FOCUS_DEFAULTS): OverviewGraphModel {
   const scoped = projects.filter((project) => projectId === null || project.workspace.id === projectId);
-  const sessions = projectSessions(scoped, metadata, options.tool);
+  const sessions = projectSessions(scoped, metadata);
   const allAgents = sessions.flatMap((group) => group.agents);
   const parentRows = lineageParents(allAgents);
   const parents = new Map([...parentRows].map(([id, parent]) => [id, parent.id]));

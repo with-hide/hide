@@ -30,6 +30,9 @@ mod record_tests;
 #[path = "notification_tests.rs"]
 mod notification_tests;
 
+#[path = "thread_tests.rs"]
+mod thread_tests;
+
 /// A provider that answers from a queue and can hold an answer back.
 struct Scripted {
     answers: Mutex<VecDeque<Value>>,
@@ -502,7 +505,13 @@ pub(crate) fn observe(worker: &mut LabelWorker, agent: &ObservedAgent) {
 
 fn observe_at(worker: &mut LabelWorker, agent: &ObservedAgent, now: Instant) {
     let live = HashSet::from([agent.pane_id.clone()]);
-    worker.observe(std::slice::from_ref(agent), Some(&live), now, 1_000);
+    // Each change of state at a time of its own, as on a wall clock.
+    worker.observe(
+        std::slice::from_ref(agent),
+        Some(&live),
+        now,
+        1_000 * (1 + agent.state_change_seq),
+    );
     worker.tick(now);
 }
 
@@ -4810,9 +4819,10 @@ fn a_native_question_is_the_second_line_until_the_label_says_what_to_reply() {
         (shown["group"].as_str(), shown["demand"].as_str()),
         (Some("needs_you"), Some("question"))
     );
-    // The first question, cut to a reply's forty characters.
-    let question = "첫 실행 마법사를 몇 단계로 나눌까요? 지금은 세 단계 안과 다섯 단계…";
-    assert_eq!(question.chars().count(), 40);
+    // The first question, whole: it is shorter than the longest question a
+    // row says (`MAX_EXPECTED_REPLY_CHARS`).
+    let question =
+        "첫 실행 마법사를 몇 단계로 나눌까요? 지금은 세 단계 안과 다섯 단계 안이 있습니다";
     assert_eq!(
         (
             shown["detail"].as_str(),
@@ -6770,7 +6780,9 @@ fn a_delegated_turn_end_keeps_only_questions_its_own_answer_asks() {
 }
 
 /// B12: a parent's reply or request letter answers what its delegated
-/// session asked; its progress letter and a sibling's reply do not. The
+/// session asked, and so does any letter the doorbell rang as the answer the
+/// session waited on from it (`Ledger::awaited`); another progress letter of
+/// the parent and a sibling's reply do not. The
 /// doorbell shows a writer on its line by the name a person knows it by,
 /// its pane's title for an agent registered without a name, while the
 /// lineage names the parent by its wire name (`coordination::wire_name`):
@@ -6811,7 +6823,7 @@ fn a_parents_reply_or_request_bell_answers_its_child_whatever_name_the_line_show
     );
     // Each bell as the doorbell types and records it: the line shows the
     // writer's title, the record keeps its wire name and the letter's kind.
-    let bell = |shown: &str, from: &str, kind: &str, body: &str, index: u64| {
+    let bell = |shown: &str, (from, kind, answer): (&str, &str, bool), body: &str, index: u64| {
         let operator = from == "operator";
         let typed = line(&Ring {
             sender: shown,
@@ -6830,6 +6842,7 @@ fn a_parents_reply_or_request_bell_answers_its_child_whatever_name_the_line_show
                 from: from.to_owned(),
                 kind: kind.to_owned(),
                 operator,
+                answer,
             },
         );
         typed
@@ -6854,25 +6867,43 @@ fn a_parents_reply_or_request_bell_answers_its_child_whatever_name_the_line_show
     let parent = Some(AsksAnswered::Parent);
     let letters = [
         // The parent's request, under a title that is not its name.
-        ("hide 앱 모바일 출시 계획", "agent-7", "request", parent),
+        (
+            "hide 앱 모바일 출시 계획",
+            ("agent-7", "request", false),
+            parent,
+        ),
         // A reviewer's reply answers the child's request to it, not what
         // the child asked the operator through its parent.
-        ("review-push-quiet", "review-push-quiet", "reply", None),
+        (
+            "review-push-quiet",
+            ("review-push-quiet", "reply", false),
+            None,
+        ),
         // The parent's progress letter, under the title its next task gave it.
-        ("모바일 앱 데스크톱 유사 UI", "agent-7", "progress", None),
+        (
+            "모바일 앱 데스크톱 유사 UI",
+            ("agent-7", "progress", false),
+            None,
+        ),
+        // The parent's progress the doorbell rang as the answer the child
+        // waited on (`Ledger::awaited`): an answer, whatever its kind.
+        (
+            "모바일 앱 데스크톱 유사 UI",
+            ("agent-7", "progress", true),
+            parent,
+        ),
         // A sender showing the parent's name on the line is not the parent.
-        ("agent-7", "agent-9", "reply", None),
+        ("agent-7", ("agent-9", "reply", false), None),
         // The operator marked a person's turn done: a report, theirs.
         (
             "operator",
-            "operator",
-            "report",
+            ("operator", "report", false),
             Some(AsksAnswered::Operator),
         ),
     ];
-    for (round, (shown, from, kind, _)) in letters.iter().enumerate() {
+    for (round, (shown, letter, _)) in letters.iter().enumerate() {
         let index = lines.len() as u64;
-        let typed = bell(shown, from, kind, "별도 PR로 하세요", index);
+        let typed = bell(shown, *letter, "별도 PR로 하세요", index);
         lines.extend([("user", typed), ("assistant", "알겠습니다".to_owned())]);
         let path = write(&lines);
         harness.backend.answer("모바일 출시 설정 PR", "waiting", "");
@@ -7581,12 +7612,70 @@ fn an_agents_session_is_read_in_the_account_its_hook_reported() {
     );
 }
 
+/// One sentence for a question (docs/status-model/questions.md): a turn that
+/// ends on a new question is said in the sentence Hide AI wrote for that
+/// question, the text the question list keeps, never in a second line Hide AI
+/// wrote for the turn: the row's line, its ask, which Desk's card reads, and
+/// the notice all say it. A question whose sentence is not in the answer is no
+/// question Hide keeps, so the turn keeps Hide AI's line.
+#[test]
+fn a_question_turn_is_said_in_its_questions_own_sentence_everywhere() {
+    use crate::agent_state::{phone, push};
+    const SENTENCE: &str =
+        "녹음 붙은 통화마다 쓸데없는 확인이 생겨요. 첫 단계도 전사문 기준으로 고칠까요?";
+    const LINE: &str = "처음 읽기 규칙을 전사문 기준으로 고칠지 정해 주세요";
+    let answer = "BeCalm 쪽 문제는 아니에요. 처음 읽기 단계가 아직 옛 규칙을 써서 녹음이 붙은 \
+                  통화마다 확인할 항목이 생기고, 그 때문에 자동 확정도 막혀요. 처음 읽기도 \
+                  전사문 기준을 쓰게 바꾸면 됩니다. 고칠까요?";
+    let shown = |quote: &str| {
+        let mut row = labeled_row(
+            json!({"pane_id": "p1", "workspace_id": "w1", "tab_id": "w1:t1", "terminal_id": "t1",
+                   "revision": 1, "focused": false, "agent_status": "done", "agent": "claude",
+                   "name": "becalm", "cwd": "/checkouts/fixture", "state_change_seq": 2}),
+            &[
+                ("user", "BeCalm 데이터 수신 상태 점검해 줘"),
+                ("assistant", answer),
+            ],
+            json!({"goal": "BeCalm 데이터 수신 점검", "goal_update": "keep", "line": LINE,
+                   "end": "question", "work": {"missed": [{"kind": "ask", "text": SENTENCE,
+                   "same_as": null, "quote": quote, "ask_type": "decision",
+                   "addressed_to": "operator"}], "resolved": []}}),
+        );
+        crate::agent_state::derive_from_axes(&mut row);
+        let mut transitions = push::Rings::default();
+        transitions.observe(&phone::project(
+            &json!({"navigator": {"agents": []}}),
+            LOCAL_TARGET,
+        ));
+        let rest = json!({"navigator": {"agents": [serde_json::to_value(&row).unwrap()]}});
+        let (notices, _) = transitions.observe(&phone::project(&rest, LOCAL_TARGET));
+        let notice = notices.first().and_then(|notice| notice.detail.clone());
+        (
+            row.group,
+            row.detail,
+            row.state.ask.and_then(|ask| ask.what),
+            notice,
+        )
+    };
+    let said = |text: &str| {
+        (
+            "needs_you".to_owned(),
+            Some(text.to_owned()),
+            Some(text.to_owned()),
+            Some(text.to_owned()),
+        )
+    };
+    assert_eq!(shown("고칠까요?"), said(SENTENCE));
+    assert_eq!(shown("이 규칙을 바꿀까요?"), said(LINE));
+}
+
 /// A question still waiting (docs/status-model.md): a turn reads as only
 /// asking an open question again when Hide AI says so itself. An answer that
 /// leaves `only_asks_again` out, says false, or lists anything new beside the
 /// repeated ask is news, so a finish misread as a question is never buried,
 /// and a question asked again is never a new demand: such a turn ends with
-/// work left, keeping Hide AI's line, unless it also asks a new one.
+/// work left, keeping Hide AI's line, unless it also asks a new one, whose
+/// own sentence the turn is then said in.
 #[test]
 fn a_turn_only_asks_again_when_the_answer_says_so_itself() {
     use super::analysis::LabelEnd;
@@ -7601,13 +7690,16 @@ fn a_turn_only_asks_again_when_the_answer_says_so_itself() {
     let finished = format!("판례 3건을 반영해서 PR #41 올렸어요. {ask}");
     let with_new = format!("{ask} {new_ask}");
     let line = "진정서 미룰지 정하기";
-    for (answer, work, line, end, expected) in [
+    // The line the record keeps: Hide AI's, but a new question's own text
+    // when the turn ended on one.
+    for (answer, work, line, end, expected, kept) in [
         (
             finished.as_str(),
             json!({"missed": [again], "resolved": []}),
             "판례 3건 반영 PR #41 올림",
             LabelEnd::Unfinished,
             &[][..],
+            "판례 3건 반영 PR #41 올림",
         ),
         (
             ask,
@@ -7615,6 +7707,7 @@ fn a_turn_only_asks_again_when_the_answer_says_so_itself() {
             line,
             LabelEnd::Unfinished,
             &[][..],
+            line,
         ),
         (
             ask,
@@ -7622,6 +7715,7 @@ fn a_turn_only_asks_again_when_the_answer_says_so_itself() {
             line,
             LabelEnd::Question,
             &[][..],
+            line,
         ),
         (
             with_new.as_str(),
@@ -7629,6 +7723,7 @@ fn a_turn_only_asks_again_when_the_answer_says_so_itself() {
             line,
             LabelEnd::Question,
             &[][..],
+            "버그 2개 같이 고칠지 정하기",
         ),
         (
             ask,
@@ -7636,6 +7731,7 @@ fn a_turn_only_asks_again_when_the_answer_says_so_itself() {
             line,
             LabelEnd::Question,
             &["m1"][..],
+            line,
         ),
     ] {
         let harness = Harness::new();
@@ -7654,7 +7750,7 @@ fn a_turn_only_asks_again_when_the_answer_says_so_itself() {
         settle(&mut worker, &woken);
         let record = &store.target(LOCAL_TARGET)["w1:p1"];
         assert_eq!(record.end, Some(end), "{work}");
-        assert_eq!(record.line, line, "only the end changes: {work}");
+        assert_eq!(record.line, kept, "{work}");
         assert_eq!(record.asks_again, expected, "{work}");
     }
 }

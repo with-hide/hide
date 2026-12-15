@@ -8,11 +8,51 @@ fn user(id: u64, text: &str, at_ms: u64) -> DeskItem {
         at_ms,
         mentions: Vec::new(),
         attachments: Vec::new(),
+        author: Default::default(),
+        intent: None,
     }
+}
+
+#[test]
+fn local_program_authors_survive_saved_posts_answers_and_queued_replies() {
+    let writer = ThreadOpener::Operator {
+        from: Some("Muse".into()),
+    };
+    let expected = serde_json::json!({"kind": "operator", "from": "Muse"});
+    let mut post = user(1, "post", 1);
+    let DeskItem::User { author, .. } = &mut post else {
+        unreachable!()
+    };
+    *author = writer.clone();
+    let mut waiting = queued(2, "reply");
+    waiting.author = writer.clone();
+    let answer = crate::model::DeskAskAnswer {
+        choice: None,
+        text: "yes".into(),
+        at_ms: 2,
+        message: 2,
+        author: writer.clone(),
+    };
+    for item in [
+        serde_json::to_value(post).unwrap(),
+        serde_json::to_value(waiting).unwrap(),
+        serde_json::to_value(answer).unwrap(),
+    ] {
+        assert_eq!(item["author"], expected);
+        assert_eq!(
+            serde_json::from_value::<ThreadOpener>(item["author"].clone()).unwrap(),
+            writer
+        );
+    }
+    let plain = serde_json::to_value(user(3, "plain", 3)).unwrap();
+    assert!(plain.get("author").is_none());
+    assert!(writer.is_operator());
+    assert!(!writer.same_writer(&ThreadOpener::default()));
 }
 
 fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
     DeskItem::Reply {
+        end: None,
         id,
         agent: AdapterId::CODEX,
         text: text.into(),
@@ -22,9 +62,12 @@ fn reply(id: u64, text: &str, lines: Vec<DeskTurnLine>) -> DeskItem {
         lines,
         lines_cut: 0,
         compactions: Vec::new(),
+        mission_wake: false,
         steps: crate::model::OldSteps,
         mentions: Vec::new(),
         missions: Vec::new(),
+        automations: Vec::new(),
+        files: Vec::new(),
     }
 }
 
@@ -37,6 +80,8 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         attachments: Vec::new(),
         once: false,
         to_agent: None,
+        author: Default::default(),
+        intent: None,
     }
 }
 
@@ -49,7 +94,7 @@ fn earlier_desk(root: &Path) -> (PathBuf, PathBuf, Vec<u8>) {
     let mut stored = Stored::default();
     stored.selection.agent = Some(AdapterId::CLAUDE);
     stored.settings.enabled = true;
-    stored.settings.cap = 3;
+    stored.settings.threads_cap = Some(3);
     for item in [
         user(1, "로그인 폴더 정리해줘", 10),
         reply(
@@ -141,7 +186,7 @@ fn an_earlier_conversation_becomes_thread_1_with_one_owner_only_copy_and_its_mar
 
     // desk.json keeps its settings and loses only what moved.
     assert!(stored.conversation.items.is_empty() && stored.queued.is_empty());
-    assert_eq!(stored.settings.cap, 3);
+    assert_eq!(stored.settings.threads_cap, Some(3));
     let written = super::super::DeskStore::new(file.clone()).restore();
     assert_eq!(written.settings, stored.settings);
     assert!(written.conversation.items.is_empty() && written.sessions.is_empty());
@@ -259,12 +304,23 @@ fn an_older_hide_reads_the_desk_json_this_build_writes() {
         dropped: u64,
         next_id: u64,
     }
+    // Its settings: both caps required, 1..8 (mission-135).
+    #[derive(Deserialize)]
+    #[allow(dead_code)]
+    struct OlderSettings {
+        #[serde(default)]
+        enabled: bool,
+        default_agent: Option<AdapterId>,
+        location: crate::model::DeskLocation,
+        cap: u8,
+        threads_cap: u8,
+    }
     #[derive(Deserialize)]
     #[allow(dead_code)]
     struct OlderStored {
         schema_version: u32,
         selection: crate::model::DeskSelection,
-        settings: crate::model::DeskSettings,
+        settings: OlderSettings,
         conversation: OlderConversation,
         sessions: Vec<(AdapterId, String)>,
         choices: Vec<serde_json::Value>,
@@ -274,7 +330,7 @@ fn an_older_hide_reads_the_desk_json_this_build_writes() {
     start(&threads, &file);
     let older: OlderStored = serde_json::from_slice(&std::fs::read(&file).unwrap())
         .expect("an older Hide reads the store and its settings");
-    assert_eq!(older.settings.cap, 3);
+    assert_eq!((older.settings.cap, older.settings.threads_cap), (8, 3));
     assert!(older.settings.enabled);
 }
 
@@ -563,6 +619,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             text: "Merge".into(),
             at_ms: 9,
             message: 99,
+            author: Default::default(),
         }),
         replaced,
     };
@@ -781,4 +838,422 @@ fn this_build_s_index_keeps_each_line_s_bot_and_says_so() {
     let read: ThreadIndex = decode(text.as_bytes()).unwrap();
     assert!(read.bots);
     assert_eq!(read.lines[1].bot.as_deref(), Some("b1"));
+}
+
+fn project(id: &str, label: &str) -> ThreadProject {
+    ThreadProject {
+        id: id.into(),
+        label: label.into(),
+    }
+}
+
+/// Operator decision 2026-12-04: a thread's projects are one record on its
+/// line, each project once in the order it came, kept across the index's
+/// write and read, and an index this build wrote with none carries no
+/// field for it.
+#[test]
+fn a_line_records_each_project_once_and_keeps_them_across_the_index() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("index.json");
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+    line.number = 1;
+    let listed = |_: &str| false;
+    assert_eq!(
+        line.record_project(project("ws-creator", "creator"), listed),
+        Recorded::Added
+    );
+    assert_eq!(
+        line.record_project(project("ws-hide-app", "hide-app"), listed),
+        Recorded::Added
+    );
+    assert_eq!(
+        line.record_project(project("ws-creator", "creator renamed"), listed),
+        Recorded::Already,
+        "a project is recorded once"
+    );
+    let mut none = ThreadLine::new(2, Some(AdapterId::CLAUDE), "글", &[]);
+    none.number = 2;
+    write(
+        &path,
+        &ThreadFile::Index(ThreadIndex {
+            next_number: 3,
+            migrated: None,
+            bots: true,
+            lines: vec![line, none],
+        }),
+    )
+    .unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(text.matches("\"projects\"").count(), 1, "{text}");
+    let read: ThreadIndex = decode(text.as_bytes()).unwrap();
+    assert_eq!(
+        read.lines[0].projects,
+        [
+            project("ws-creator", "creator"),
+            project("ws-hide-app", "hide-app")
+        ]
+    );
+    assert!(read.lines[1].projects.is_empty());
+}
+
+/// A line of `count` projects `ws-0`.. in that order.
+fn full_line(count: usize) -> ThreadLine {
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+    line.number = 1;
+    line.projects = (0..count)
+        .map(|at| project(&format!("ws-{at}"), &format!("p{at}")))
+        .collect();
+    line
+}
+
+/// Writes `line` alone as the index and reads it back.
+fn written(line: ThreadLine) -> ThreadLine {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("index.json");
+    let index = ThreadIndex {
+        next_number: 2,
+        migrated: None,
+        bots: true,
+        lines: vec![line],
+    };
+    write(&path, &ThreadFile::Index(index)).unwrap();
+    let read: ThreadIndex = decode(std::fs::read_to_string(&path).unwrap().as_bytes()).unwrap();
+    read.lines.into_iter().next().unwrap()
+}
+
+/// Review round 1, O1 (accepted by the mission lead, letter-56930): at
+/// [`MAX_THREAD_PROJECTS`] a new project takes the place of the oldest one
+/// Hide knows is gone, the ones still listed stay, and the line says from
+/// then on that its record is not whole, kept across the index and through
+/// later records.
+#[test]
+fn a_full_line_makes_room_only_in_place_of_a_project_hide_knows_is_gone() {
+    let mut line = full_line(MAX_THREAD_PROJECTS);
+    let gone = |id: &str| id == "ws-5" || id == "ws-9";
+    assert_eq!(
+        line.record_project(project("ws-new", "new"), gone),
+        Recorded::Replaced {
+            dropped: project("ws-5", "p5")
+        },
+        "the oldest gone one goes"
+    );
+    assert_eq!(line.projects.len(), MAX_THREAD_PROJECTS);
+    assert!(
+        line.holds_project("ws-new") && line.holds_project("ws-9") && line.holds_project("ws-0")
+    );
+    assert!(!line.holds_project("ws-5"));
+    assert!(line.projects_cut);
+    assert_eq!(
+        line.record_project(project("ws-new", "new"), gone),
+        Recorded::Already
+    );
+    let read = written(line);
+    assert!(read.projects_cut, "the cut is kept with the line");
+    assert_eq!(read.projects.last(), Some(&project("ws-new", "new")));
+}
+
+/// Review round 1, O1: a line full of projects not known to be gone leaves
+/// a new one out and says so once, a later one changes nothing more, and a
+/// project it holds is no loss: a full line that lost nothing stays whole.
+#[test]
+fn a_line_full_of_listed_projects_leaves_a_new_one_out_and_says_its_record_is_cut() {
+    let listed = |_: &str| false;
+    let mut whole = full_line(MAX_THREAD_PROJECTS);
+    assert_eq!(
+        whole.record_project(project("ws-3", "p3"), listed),
+        Recorded::Already
+    );
+    assert!(!whole.projects_cut, "a repeat at the cap loses nothing");
+    let mut line = full_line(MAX_THREAD_PROJECTS);
+    let before = line.projects.clone();
+    assert_eq!(
+        line.record_project(project("ws-new", "new"), listed),
+        Recorded::Full { first: true }
+    );
+    assert!(Recorded::Full { first: true }.moved() && !Recorded::Full { first: false }.moved());
+    assert_eq!(
+        line.record_project(project("ws-other", "other"), listed),
+        Recorded::Full { first: false }
+    );
+    assert_eq!(
+        line.record_project(project("ws-1", "p1"), listed),
+        Recorded::Already
+    );
+    assert_eq!(line.projects, before, "nothing recorded is dropped");
+    let read = written(line);
+    assert!(read.projects_cut);
+    assert_eq!(read.projects, before);
+    let text = serde_json::to_string(&full_line(1)).unwrap();
+    assert!(
+        !text.contains("projects_cut"),
+        "a whole line carries no mark: {text}"
+    );
+}
+
+/// Review round 1, O1: a line an uncapped build wrote with more than
+/// [`MAX_THREAD_PROJECTS`] keeps every one it holds, and takes a new one
+/// only in a gone one's place.
+#[test]
+fn a_line_read_past_the_cap_keeps_every_project_and_takes_a_new_one_only_for_a_gone_one() {
+    let mut line = written(full_line(MAX_THREAD_PROJECTS + 6));
+    assert_eq!(
+        line.projects.len(),
+        MAX_THREAD_PROJECTS + 6,
+        "nothing is cut on read"
+    );
+    assert_eq!(
+        line.record_project(project("ws-new", "new"), |_| false),
+        Recorded::Full { first: true }
+    );
+    assert_eq!(line.projects.len(), MAX_THREAD_PROJECTS + 6);
+    assert_eq!(
+        line.record_project(project("ws-new", "new"), |id| id == "ws-2"),
+        Recorded::Replaced {
+            dropped: project("ws-2", "p2")
+        }
+    );
+    assert_eq!(line.projects.len(), MAX_THREAD_PROJECTS + 6);
+}
+
+/// The index an older build wrote kept the project each started session
+/// went to on that session (`spawned[].project`): a start reads them into
+/// the line's record in the order the sessions started, each once, and the
+/// next write leaves the older field out.
+const OLDER_SPAWNED_INDEX: &str = r#"{"schema_version":1,"next_number":2,"bots":true,"lines":[
+{"number":1,"opener":{"kind":"operator"},"at_ms":1000,"last_at_ms":1000,"agent":"claude","text":"Hide's","text_cut":false,"files":0,"replies":0,"seen":0,"queued":0,"paused":false,
+ "spawned":[
+  {"intent":"i-1","at_ms":1,"project":{"id":"ws-hide-app","label":"hide-app"}},
+  {"intent":"i-2","at_ms":2},
+  {"intent":"i-3","at_ms":3,"project":{"id":"ws-creator","label":"creator"}},
+  {"intent":"i-4","at_ms":4,"project":{"id":"ws-hide-app","label":"hide-app"}}
+ ]}
+]}"#;
+
+#[test]
+fn an_older_index_s_session_projects_become_the_line_s_record_once() {
+    let root = tempfile::tempdir().unwrap();
+    let threads = root.path().join("desk/threads");
+    let file = root.path().join("desk/desk.json");
+    std::fs::create_dir_all(&threads).unwrap();
+    std::fs::write(
+        hide_kit::layout::desk_threads_index(&threads),
+        OLDER_SPAWNED_INDEX,
+    )
+    .unwrap();
+    let mut stored = Stored::default();
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let line = &restored.index.lines[0];
+    assert_eq!(
+        line.projects,
+        [
+            project("ws-hide-app", "hide-app"),
+            project("ws-creator", "creator")
+        ]
+    );
+    assert_eq!(line.spawned.len(), 4, "every session stays");
+
+    let path = root.path().join("written.json");
+    write(&path, &ThreadFile::Index(restored.index.clone())).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(
+        text.matches("\"project\"").count(),
+        0,
+        "the older field is not written again: {text}"
+    );
+    let read: ThreadIndex = decode(text.as_bytes()).unwrap();
+    assert_eq!(read.lines[0].projects, line.projects);
+}
+
+/// Review round 1, O1: an older line's sessions, at most [`MAX_SPAWNED`] of
+/// them each in its own project, fold into the record whole and uncut.
+#[test]
+fn an_older_line_with_a_project_on_each_of_its_most_sessions_folds_every_one() {
+    let spawned: Vec<String> = (0..MAX_SPAWNED)
+        .map(|at| {
+            format!(
+                r#"{{"intent":"i-{at}","at_ms":{at},"project":{{"id":"ws-{at}","label":"p{at}"}}}}"#
+            )
+        })
+        .collect();
+    let index = format!(
+        r#"{{"schema_version":1,"next_number":2,"bots":true,"lines":[{{"number":1,"opener":{{"kind":"operator"}},"at_ms":1000,"last_at_ms":1000,"agent":"claude","text":"t","text_cut":false,"files":0,"replies":0,"seen":0,"queued":0,"paused":false,"spawned":[{}]}}]}}"#,
+        spawned.join(",")
+    );
+    let root = tempfile::tempdir().unwrap();
+    let threads = root.path().join("desk/threads");
+    let file = root.path().join("desk/desk.json");
+    std::fs::create_dir_all(&threads).unwrap();
+    std::fs::write(hide_kit::layout::desk_threads_index(&threads), index).unwrap();
+    let mut stored = Stored::default();
+    let restored = restore(&threads, &file, &backup_of(&file), &mut stored, None);
+    let line = &restored.index.lines[0];
+    assert_eq!(line.projects.len(), MAX_SPAWNED);
+    assert_eq!(
+        line.projects[MAX_SPAWNED - 1],
+        project(
+            &format!("ws-{}", MAX_SPAWNED - 1),
+            &format!("p{}", MAX_SPAWNED - 1)
+        )
+    );
+    assert!(!line.projects_cut);
+}
+
+/// #3553 review round 3, 9: an older line's session projects fold through
+/// the one record ([`ThreadLine::record_project`]), so the cap holds there
+/// too: a line that already records its most projects takes none more from
+/// its sessions and says its record is no longer whole.
+#[test]
+fn an_older_line_s_session_projects_fold_through_the_one_record_and_its_cap() {
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "t", &[]);
+    line.projects = (1..MAX_THREAD_PROJECTS)
+        .map(|at| project(&format!("ws-{at}"), "p"))
+        .collect();
+    line.spawned = ["ws-1", "ws-a", "ws-b"]
+        .iter()
+        .enumerate()
+        .map(|(at, id)| ThreadSpawned {
+            intent: format!("i-{at}"),
+            at_ms: 1,
+            session: None,
+            project: Some(project(id, "s")),
+        })
+        .collect();
+    line.fold_projects();
+    assert_eq!(line.projects.len(), MAX_THREAD_PROJECTS);
+    assert_eq!(line.projects.last(), Some(&project("ws-a", "s")));
+    assert!(
+        !line.holds_project("ws-b"),
+        "past the cap with nothing gone"
+    );
+    assert!(line.projects_cut);
+    assert!(line.spawned.iter().all(|spawned| spawned.project.is_none()));
+}
+
+/// Review round 1, O3: at the cap a fold makes room by the oldest fold
+/// whose question was answered or replaced, and only while every one still
+/// stands by the oldest, whose question then comes back to be seen.
+#[test]
+fn a_fold_past_the_cap_lets_go_of_a_finished_one_first_then_the_oldest() {
+    let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
+    let every = |_: u64| true;
+    for item in 1..=FOLDED_ASKS as u64 {
+        assert!(line.fold(item, false, every));
+    }
+    assert!(!line.fold(3, false, every), "folded already");
+    assert!(line.fold(100, false, |item| item != 3 && item != 5));
+    assert!(!line.folds(3) && line.folds(5) && line.folds(1));
+    assert!(line.fold(101, false, every));
+    assert!(!line.folds(1), "every one stands: the oldest goes");
+    assert_eq!(line.folded.len(), FOLDED_ASKS);
+    assert!(line.fold(5, true, every) && !line.folds(5));
+    line.unfold(100);
+    assert!(!line.folds(100));
+}
+
+/// mission-147: a mission the line records that closed makes the thread
+/// unread, kept in the written index so a restart keeps it to read, once
+/// each; a window's read takes it away, and a mission the line does not
+/// record is none of its.
+#[test]
+fn a_closed_mission_stays_unread_across_the_index_until_read() {
+    let mut line = full_line(1);
+    line.last_reply = None;
+    line.seen = 0;
+    assert_eq!(line.record_mission("m-1", |_| false), Ok(true));
+    assert!(!line.unread());
+    assert!(!line.note_mission_ended("m-other"), "not its mission");
+    assert!(line.note_mission_ended("m-1"));
+    assert!(!line.note_mission_ended("m-1"), "once");
+    let mut read = written(line);
+    assert_eq!(read.ended_missions, ["m-1"]);
+    assert!(read.unread() && !read.reply_unread());
+    assert!(read.read_mission_ends());
+    assert!(!read.unread());
+    assert!(!read.read_mission_ends());
+}
+
+/// with-hide/hide#3802: a line records each mission its sessions conduct
+/// once and keeps them in the written index, so a thread still names its
+/// missions after Hide starts again; at [`MAX_THREAD_MISSIONS`] the oldest
+/// finished one makes room, and with none finished a new one is left out.
+#[test]
+fn a_line_keeps_its_missions_across_the_index_and_drops_the_oldest_finished_at_the_cap() {
+    let mut line = full_line(1);
+    let running = |_: &str| false;
+    assert_eq!(line.record_mission("m-1", running), Ok(true));
+    assert_eq!(line.record_mission("m-1", running), Ok(false));
+    assert_eq!(line.record_mission("m-2", running), Ok(true));
+    let read = written(line);
+    assert_eq!(read.missions, ["m-1", "m-2"]);
+
+    let mut full = read;
+    full.missions = (0..MAX_THREAD_MISSIONS).map(|n| format!("m-{n}")).collect();
+    assert_eq!(
+        full.record_mission("m-new", running),
+        Err(MAX_THREAD_MISSIONS),
+        "nothing finished, nothing dropped"
+    );
+    assert_eq!(full.missions.len(), MAX_THREAD_MISSIONS);
+    let finished = |id: &str| id == "m-4" || id == "m-9";
+    assert_eq!(full.record_mission("m-new", finished), Ok(true));
+    assert_eq!(full.missions.len(), MAX_THREAD_MISSIONS);
+    assert!(
+        !full.missions.iter().any(|id| id == "m-4"),
+        "the oldest finished goes"
+    );
+    assert!(full.missions.iter().any(|id| id == "m-9"));
+    assert_eq!(full.missions.last().map(String::as_str), Some("m-new"));
+}
+
+fn answer_to_draw(mission: &str, answer: &str, at_ms: u64) -> MissionAnswerToDraw {
+    MissionAnswerToDraw {
+        mission: mission.into(),
+        question: "어떻게 할까요?".into(),
+        answer: answer.into(),
+        option: Some(1),
+        key: 1,
+        node: None,
+        at_ms,
+    }
+}
+
+/// mission-149: an answer waiting for its body is kept with the index, the
+/// oldest going past the cap.
+#[test]
+fn a_line_holds_its_missions_answers_to_draw_with_the_index_up_to_its_cap() {
+    let mut line = full_line(1);
+    assert!(!line.hold_answer(answer_to_draw("m-1", "first", 1)));
+    let read = written(line.clone());
+    assert_eq!(read.answers_to_draw, [answer_to_draw("m-1", "first", 1)]);
+    for at in 2..=ANSWERS_TO_DRAW as u64 {
+        assert!(!line.hold_answer(answer_to_draw("m-1", "more", at)));
+    }
+    assert!(line.hold_answer(answer_to_draw("m-1", "newest", 99)));
+    assert_eq!(line.answers_to_draw.len(), ANSWERS_TO_DRAW);
+    assert_eq!(line.answers_to_draw[0].at_ms, 2, "the oldest went");
+    assert_eq!(line.answers_to_draw.last().unwrap().answer, "newest");
+}
+
+/// mission-149, transition: an index an older Hide wrote, which kept each
+/// mission's last answer on the line (`mission_answers`), still loads; those
+/// answers are read past, not folded into the conversation, and not written
+/// again.
+#[test]
+fn an_older_index_s_mission_answers_load_and_are_read_past() {
+    let older = r#"{"schema_version":1,"next_number":2,"bots":true,"lines":[
+ {"number":1,"opener":{"kind":"operator"},"at_ms":1,"last_at_ms":1,"agent":"claude","text":"글",
+  "missions":["mission-7"],
+  "mission_answers":[{"mission":"mission-7","text":"계속 진행","at_ms":5}]}
+]}"#;
+    let read: ThreadIndex = decode(older.as_bytes()).unwrap();
+    let line = &read.lines[0];
+    assert_eq!(line.missions, ["mission-7"]);
+    assert!(line.answers_to_draw.is_empty());
+    let again = written(line.clone());
+    assert!(again.answers_to_draw.is_empty());
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("index.json");
+    write(&path, &ThreadFile::Index(read)).unwrap();
+    let text = std::fs::read_to_string(&path).unwrap();
+    assert!(!text.contains("mission_answers"), "{text}");
 }

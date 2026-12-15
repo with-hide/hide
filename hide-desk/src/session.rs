@@ -8,7 +8,8 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::adapter::FailedTurnMark;
+use crate::adapter::{FailedTurnMark, OwnTurnEnd};
+use crate::context::{Usage, Windows};
 use crate::escapes::Escapes;
 use crate::rpc::{CallError, Connection, Incoming, Sink};
 
@@ -42,6 +43,9 @@ pub struct Opened {
     /// A resume was asked for and the agent could not load it.
     pub resume_failed: bool,
     pub choices: Choices,
+    /// The context window of each model the session lists, which only Grok
+    /// names ([`crate::context`]).
+    pub windows: Windows,
     /// The text the adapter said it writes on its own after the session
     /// opens (Pi's startup lines, `_meta.piAcp.startupInfo`): not a reply.
     pub prelude: Option<String>,
@@ -52,6 +56,9 @@ pub enum OpenError {
     /// The agent needs the operator signed in (B6).
     Login,
     Failed(String),
+    /// Desk would not start the agent for a reason the operator can fix;
+    /// the words are Hide's, for them to read.
+    Refused(String),
 }
 
 impl OpenError {
@@ -78,7 +85,11 @@ pub fn signs_in(error: &CallError, signed_out: bool) -> bool {
 pub fn initialize_params() -> Value {
     json!({
         "protocolVersion": 1,
-        "clientCapabilities": {"fs": {"readTextFile": false, "writeTextFile": false}, "terminal": false},
+        "clientCapabilities": {
+            "fs": {"readTextFile": false, "writeTextFile": false},
+            "terminal": false,
+            "session": {"notices": {}}
+        },
         "clientInfo": {"name": "hide-desk", "version": env!("CARGO_PKG_VERSION")},
     })
 }
@@ -136,6 +147,7 @@ pub fn open(
         resumed,
         resume_failed,
         choices: choices(&answer),
+        windows: answer.get("models").map(Windows::read).unwrap_or_default(),
         prelude: answer
             .pointer("/_meta/piAcp/startupInfo")
             .and_then(Value::as_str)
@@ -294,6 +306,9 @@ pub enum Update {
     /// The session's own facts moved (`session_info_update`): its title, or
     /// what an adapter adds in `_meta`, such as a failed turn's mark.
     Info(Value),
+    /// How full the session's context window is now (`usage_update`); each
+    /// report replaces the one before.
+    Usage(Usage),
     Other,
 }
 
@@ -301,6 +316,37 @@ pub fn read_update(params: &Value) -> Update {
     let Some(update) = params.get("update") else {
         return Update::Other;
     };
+    // Ask for typed notices at initialize so adapters that support them
+    // don't send their own words as agent_message_chunk. Older updates
+    // carrying a notice's provenance are safe to distinguish as well.
+    let notice = match update["sessionUpdate"].as_str() {
+        Some("notice") => Some("acp"),
+        Some("agent_message_chunk")
+            if update
+                .pointer("/_meta/claudeCode/kind")
+                .and_then(Value::as_str)
+                == Some("informational") =>
+        {
+            Some("informational")
+        }
+        Some("agent_message_chunk")
+            if update
+                .pointer("/_meta/piAcp/notify")
+                .is_some_and(Value::is_object) =>
+        {
+            Some("notification")
+        }
+        _ => None,
+    };
+    if let Some(source) = notice {
+        hide_platform::diagnostic!(json!({
+            "component": "desk",
+            "kind": "desk.program_notice",
+            "session_id": params["sessionId"].as_str(),
+            "source": source,
+        }));
+        return Update::Other;
+    }
     match update.get("sessionUpdate").and_then(Value::as_str) {
         Some("agent_message_chunk") => update
             .pointer("/content/text")
@@ -332,6 +378,17 @@ pub fn read_update(params: &Value) -> Update {
         Some("config_option_update") => Update::Choices(choices(update)),
         Some("available_commands_update") => Update::Commands(update.clone()),
         Some("session_info_update") => Update::Info(update.clone()),
+        Some("usage_update") => Usage::of_update(update).map_or_else(
+            || {
+                hide_platform::diagnostic!(json!({
+                    "component": "desk",
+                    "kind": "desk.usage_unread",
+                    "session_id": params["sessionId"].as_str(),
+                }));
+                Update::Other
+            },
+            Update::Usage,
+        ),
         _ => Update::Other,
     }
 }
@@ -341,7 +398,7 @@ pub fn read_update(params: &Value) -> Update {
 /// paragraph of its own. A block ends where the agent shows something else
 /// (a tool call, a thought, a plan) or starts another ACP message.
 #[derive(Debug, Default)]
-pub struct ReplyBlocks {
+struct ReplyBlocks {
     /// The message of the block still open, while one is.
     open: Option<Option<String>>,
     /// Text has been written in this turn.
@@ -351,7 +408,7 @@ pub struct ReplyBlocks {
 impl ReplyBlocks {
     /// The text `update` adds to the reply, if any; a block after an
     /// earlier one starts with a paragraph break.
-    pub fn piece(&mut self, update: &Update) -> Option<String> {
+    fn piece(&mut self, update: &Update) -> Option<String> {
         match update {
             Update::Text { text, message } => {
                 if text.is_empty() {
@@ -367,11 +424,16 @@ impl ReplyBlocks {
                 self.written = true;
                 Some(piece)
             }
-            Update::Tool { .. } | Update::Thought { .. } | Update::Break => {
+            Update::Thought { .. } | Update::Break => {
                 self.open = None;
                 None
             }
-            Update::Choices(_) | Update::Commands(_) | Update::Info(_) | Update::Other => None,
+            Update::Tool { .. }
+            | Update::Choices(_)
+            | Update::Commands(_)
+            | Update::Info(_)
+            | Update::Usage(_)
+            | Update::Other => None,
         }
     }
 }
@@ -424,10 +486,23 @@ pub struct Answered {
 /// gains from each update, and the tool calls it made. A turn owns only the
 /// arrivals numbered from its prompt on ([`Arrivals`]): what came before,
 /// such as the conversation a `session/load` replayed, is no turn's.
+///
+/// A turn is either a prompt's or one the agent started on its own: work
+/// that arrives while no turn runs, after the session opened, begins one
+/// when the adapter tells such a turn's end ([`OwnTurnEnd`]), and that end
+/// message ends it, since no prompt is answered for it.
 #[derive(Debug, Default)]
 pub struct TurnReader {
     tag: Option<u64>,
     from: u64,
+    /// The running turn is one the agent started on its own.
+    own: bool,
+    /// How the adapter tells the end of a turn the agent started on its
+    /// own; none for an adapter that sends no such turn.
+    own_end: Option<OwnTurnEnd>,
+    /// The first arrival after the session opened: what came before, a
+    /// load's replay, is no work of the agent's now.
+    opened: u64,
     /// The running turn's newest calls, at most [`MAX_TURN_CALLS`].
     calls: std::collections::VecDeque<String>,
     /// The startup text the adapter said it writes on its own (Pi's), until
@@ -452,9 +527,62 @@ impl TurnReader {
         }
     }
 
+    /// Lets the agent start turns of its own on this session, ended by
+    /// `end`; `opened`, read from [`Arrivals::next`] once the session
+    /// opened, is the first arrival that can begin one.
+    pub fn own_turns(mut self, end: Option<OwnTurnEnd>, opened: u64) -> Self {
+        self.own_end = end;
+        self.opened = opened;
+        self
+    }
+
     /// The running turn's tag.
     pub fn running(&self) -> Option<u64> {
         self.tag
+    }
+
+    /// The running turn's tag while it is one the agent started on its own.
+    pub fn own(&self) -> Option<u64> {
+        self.tag.filter(|_| self.own)
+    }
+
+    /// Whether `update`, numbered `number`, is work the agent does while no
+    /// turn runs: words, a thought or a tool call it announces, after its
+    /// session opened. A late status of an earlier call is no new work
+    /// (Codex ends a background command so), and neither is the startup
+    /// text an adapter said it writes.
+    pub fn unprompted(&self, number: u64, update: &Update) -> bool {
+        if self.tag.is_some() || number < self.opened {
+            return false;
+        }
+        match update {
+            Update::Text { text, .. } => {
+                !text.is_empty() && self.prelude.as_deref() != Some(text.as_str())
+            }
+            Update::Thought { text } => !text.is_empty(),
+            Update::Tool { call, .. } => call["sessionUpdate"] == "tool_call",
+            _ => false,
+        }
+    }
+
+    /// Whether `update` begins a turn the agent started on its own: work
+    /// while no turn runs, from an adapter that tells such a turn's end.
+    pub fn begins_own(&self, number: u64, update: &Update) -> bool {
+        self.own_end.is_some() && self.unprompted(number, update)
+    }
+
+    /// The agent started turn `tag` on its own with the arrival numbered
+    /// `from`, which it owns.
+    pub fn start_own(&mut self, tag: u64, from: u64) {
+        self.start(tag, from);
+        self.own = true;
+    }
+
+    /// The turn the agent started on its own that the message `method`
+    /// with `params` ends, if one runs.
+    pub fn ends_own(&self, method: &str, params: &Value) -> Option<u64> {
+        let end = self.own_end?;
+        self.own().filter(|_| end.ends(method, params))
     }
 
     /// The running turn's tag when the arrival numbered `number` is its.
@@ -472,6 +600,7 @@ impl TurnReader {
     pub fn start(&mut self, tag: u64, from: u64) {
         self.tag = Some(tag);
         self.from = from;
+        self.own = false;
         self.calls.clear();
         self.reply = ReplyBlocks::default();
         self.failed = None;
@@ -487,13 +616,29 @@ impl TurnReader {
             && self.prelude.as_deref() == Some(text.as_str())
         {
             self.prelude = None;
+            hide_platform::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.program_notice",
+                "source": "startup",
+                "turn": self.owner(number),
+            }));
             return None;
         }
-        if number < self.from {
+        let tag = self.owner(number)?;
+        if let Update::Tool { id, call } = update {
+            // A status update can arrive after the next prompt has gone
+            // out. Only the ACP announcement can give this turn a call.
+            if call["sessionUpdate"] == "tool_call" && !self.made(id) {
+                if self.calls.len() >= MAX_TURN_CALLS {
+                    self.calls.pop_front();
+                }
+                self.calls.push_back(id.clone());
+                self.reply.piece(&Update::Break);
+            }
             return None;
         }
         if let Update::Info(info) = update {
-            if self.tag.is_some() && self.mark.is_some_and(|mark| mark.marks(info)) {
+            if self.mark.is_some_and(|mark| mark.marks(info)) {
                 self.failed.get_or_insert_with(String::new);
             }
             return None;
@@ -513,17 +658,7 @@ impl TurnReader {
             keep_failure(words, text);
             return None;
         }
-        let piece = self.reply.piece(update);
-        if let Update::Tool { id, .. } = update {
-            if self.tag.is_some() && !self.calls.contains(id) {
-                if self.calls.len() >= MAX_TURN_CALLS {
-                    self.calls.pop_front();
-                }
-                self.calls.push_back(id.clone());
-            }
-            return None;
-        }
-        Some((self.tag?, piece?))
+        Some((tag, self.reply.piece(update)?))
     }
 
     /// The turn `tag` answered, when it was the running one; it runs no
@@ -533,6 +668,7 @@ impl TurnReader {
             return None;
         }
         self.tag = None;
+        self.own = false;
         let rest = self.escapes.finish();
         let mut failed = self.failed.take();
         let rest = match &mut failed {
@@ -633,6 +769,96 @@ mod tests {
         );
         assert_eq!(turn.running(), None);
         assert_eq!(turn.end(7), None);
+    }
+
+    /// Thread #41 (2026-12-07): Claude Code woke itself when a background
+    /// command ended, after its prompt was answered, and its answer reached
+    /// no turn. Frames as claude-agent-acp 0.99.1 sent them (Desk's
+    /// initialize, measured on 2026-12-07): the cycle's own calls and words,
+    /// then its result's `usage_update`, the one that carries `cost`. A
+    /// load's replay and an earlier call's late status begin nothing.
+    #[test]
+    fn work_the_agent_does_with_no_prompt_is_a_turn_of_its_own_until_its_end() {
+        let claude = AdapterId::CLAUDE.own_turn_end();
+        let mut turn = TurnReader::new(None, None).own_turns(claude, 4);
+        let update = |value: Value| read_update(&json!({"update": value}));
+        let replayed = update(said("지난 답"));
+        assert!(
+            !turn.begins_own(2, &replayed),
+            "a load's replay is no work of now"
+        );
+        let late = update(
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": "old",
+            "status": "completed"}),
+        );
+        assert!(!turn.begins_own(5, &late), "a late status is no new work");
+        let usage = json!({"sessionUpdate": "usage_update", "used": 48023, "size": 1_000_000});
+        assert!(!turn.begins_own(6, &update(usage.clone())));
+        let read = update(json!({"sessionUpdate": "tool_call", "toolCallId": "x4Tx",
+            "status": "pending", "title": "Read File"}));
+        assert!(turn.begins_own(7, &read));
+        turn.start_own(9, 7);
+        assert_eq!(turn.read(7, &read), None);
+        assert!(turn.made("x4Tx"));
+        assert_eq!(
+            turn.read(
+                8,
+                &update(said("백그라운드 명령이 끝났고 PROBE-DONE을 출력했습니다."))
+            ),
+            Some((
+                9,
+                "백그라운드 명령이 끝났고 PROBE-DONE을 출력했습니다.".to_owned()
+            ))
+        );
+        assert_eq!(
+            turn.ends_own("session/update", &json!({"update": usage})),
+            None
+        );
+        let result = json!({"update": {"sessionUpdate": "usage_update", "used": 48247,
+            "size": 1_000_000, "cost": {"amount": 0.43, "currency": "USD"},
+            "_meta": {"_claude/origin": {"kind": "task-notification"}}}});
+        assert_eq!(turn.ends_own("session/update", &result), Some(9));
+        assert!(turn.end(9).is_some());
+        assert_eq!(turn.own(), None);
+        // A prompt's turn is never ended by that message: its answer ends it.
+        turn.start(10, 11);
+        assert_eq!(turn.ends_own("session/update", &result), None);
+    }
+
+    /// Grok ends a turn it started on its own with its own notification;
+    /// an adapter that tells no such end (Codex, omp, Antigravity, Pi)
+    /// begins none, so its unprompted words stay out of every turn.
+    #[test]
+    fn only_an_adapter_that_tells_the_end_begins_a_turn_of_the_agent_s_own() {
+        let words = read_update(&json!({"update": said("The background command finished")}));
+        let grok = TurnReader::new(None, None).own_turns(AdapterId::GROK.own_turn_end(), 0);
+        assert!(grok.begins_own(0, &words));
+        let mut grok = grok;
+        grok.start_own(3, 0);
+        let completed = json!({"sessionId": "s", "update": {"sessionUpdate": "turn_completed",
+            "prompt_id": "task-completed-299e", "stop_reason": "end_turn"}});
+        assert_eq!(grok.ends_own("_x.ai/queue/changed", &completed), None);
+        assert_eq!(
+            grok.ends_own("_x.ai/session_notification", &completed),
+            Some(3)
+        );
+        for adapter in [
+            AdapterId::CODEX,
+            AdapterId::OMP,
+            AdapterId::ANTIGRAVITY,
+            AdapterId::PI,
+        ] {
+            let reader = TurnReader::new(None, None).own_turns(adapter.own_turn_end(), 0);
+            assert!(reader.unprompted(0, &words), "{adapter:?}");
+            assert!(!reader.begins_own(0, &words), "{adapter:?}");
+        }
+        let pi = TurnReader::new(Some("pi v1 started".into()), None)
+            .own_turns(AdapterId::CLAUDE.own_turn_end(), 0);
+        let prelude = read_update(&json!({"update": said("pi v1 started")}));
+        assert!(
+            !pi.unprompted(0, &prelude),
+            "an adapter's startup text is no work"
+        );
     }
 
     /// letter-48464 (omp's `/context`, frames from the audit): a command's
@@ -802,15 +1028,72 @@ mod tests {
     }
 
     fn reply(updates: &[Value]) -> String {
-        let mut blocks = ReplyBlocks::default();
+        let mut turn = TurnReader::default();
+        turn.start(1, 0);
         updates
             .iter()
-            .filter_map(|update| blocks.piece(&read_update(&json!({"update": update}))))
+            .enumerate()
+            .filter_map(|(number, update)| {
+                turn.read(number as u64, &read_update(&json!({"update": update})))
+                    .map(|(_, text)| text)
+            })
             .collect()
+    }
+
+    #[test]
+    fn an_earlier_turns_late_status_keeps_the_next_turns_question_whole() {
+        let tool =
+            |kind, id| json!({"sessionUpdate": kind, "toolCallId": id, "status": "completed"});
+        let (mut turn, _) = numbered(&[(3, tool("tool_call", "first"))]);
+        assert!(turn.made("first"));
+        assert!(turn.end(7).is_some());
+        turn.start(8, 4);
+        let updates = [
+            said("어느 쪽으로 "),
+            tool("tool_call_update", "first"),
+            said("할까요?"),
+            tool("tool_call_update", "first"),
+        ];
+        let mut question = String::new();
+        for (at, update) in updates.into_iter().enumerate() {
+            if let Some((8, text)) =
+                turn.read(at as u64 + 4, &read_update(&json!({"update": update})))
+            {
+                question.push_str(&text);
+            }
+            assert!(
+                !turn.made("first"),
+                "the caller must not report this tool to turn 8"
+            );
+        }
+        assert_eq!(question, "어느 쪽으로 할까요?");
     }
 
     fn said(text: &str) -> Value {
         json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": text}})
+    }
+
+    #[test]
+    fn program_notices_do_not_add_reply_text_or_split_a_message() {
+        assert!(
+            initialize_params()
+                .pointer("/clientCapabilities/session/notices")
+                .is_some_and(Value::is_object)
+        );
+        let text = reply(&[
+            said("답"),
+            json!({"sessionUpdate": "notice", "severity": "warning", "title": "Configuration warning"}),
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Program warning"},
+                "_meta": {"claudeCode": {"kind": "informational", "level": "warning"}}}),
+            json!({"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "Extension warning"},
+                "_meta": {"piAcp": {"notify": {"level": "warning"}}}}),
+            said("글"),
+        ]);
+        assert_eq!(text, "답글");
+        assert_eq!(
+            reply(&[said("**Warning:** The build failed.")]),
+            "**Warning:** The build failed."
+        );
     }
 
     #[test]

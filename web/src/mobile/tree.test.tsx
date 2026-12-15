@@ -29,7 +29,8 @@ const kids = (n: number, from = 0) => Array.from({ length: n }, (_, at) => agent
 
 async function mount(groups: AgentGroup[], devices: PhoneDevice[] = []) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  patch({ screen: "app", groups, devices });
+  // The rows stand in 작업 중, on the 에이전트 tab (mission-131).
+  patch({ screen: "app", groups, devices, tab: "agents" });
   const container = document.createElement("div");
   const root = createRoot(container);
   await act(async () => root.render(<App />));
@@ -89,7 +90,7 @@ describe("a parent's children on the list", () => {
     }
   });
 
-  it("wear the desktop pane header's chip at the head of the second line, its name spelling out every state", async () => {
+  it("wear the desktop pane header's chip at the head of the third line, its name spelling out every state", async () => {
     const first = agent("c0", { mark: "going" });
     const parent = agent("p", { children: [first, ...kids(2, 1)], descendants: { asking: 1, working: 1, done: 1 }, subagents: 3, line: { text: "Reviewing", mode: "news", tone: "subtle" } });
     const { container, unmount } = await mount([working([parent])]);
@@ -100,9 +101,9 @@ describe("a parent's children on the list", () => {
       expect(chip.querySelector("[data-tree-chip-count]")?.textContent).toBe("3");
       expect(chip.querySelector("[data-tree-chip-subagents]")?.textContent).toBe("3");
       expect(chip.getAttribute("aria-label")).toBe("Child agents 3 · 1 asking you · 1 working · 1 finished · 3 subagents working");
-      // It leads the row's second line, before the line's words.
-      const line = container.querySelector('[data-phone-row="local|p"] [data-phone-line]')!.parentElement!;
-      expect(line.firstElementChild).toBe(chip);
+      // It leads the row's third line, before the project, as the desktop row's foot leads with where the row belongs (mission-131).
+      const foot = container.querySelector('[data-phone-row="local|p"] [data-session-row-foot]')!;
+      expect(foot.firstElementChild).toBe(chip);
     } finally {
       await unmount();
     }
@@ -198,6 +199,34 @@ describe("a group's fold", () => {
       await click(container, '[data-phone-fold="group:working"]');
       expect(panes(container, '[data-phone-group="working"]')).toHaveLength(5);
       expect(container.querySelector('[data-phone-fold="group:working"]')).toBeNull();
+    } finally {
+      await unmount();
+    }
+  });
+
+  // The desktop 태스크 list's fold: 쉬는 중 (wire id `seen`) comes with every row folded behind its count.
+  it("rests 쉬는 중 behind its count, named as the desktop names it, and opens it in place", async () => {
+    const resting: AgentGroup = { group: "seen", count: 3, rows: [], more: kids(3).map(top) };
+    const { container, unmount } = await mount([working([agent("w")]), resting]);
+    try {
+      const head = container.querySelector('[data-phone-group="seen"] h2')!;
+      expect(head.textContent).toBe("Resting3");
+      expect(panes(container, '[data-phone-group="seen"]')).toEqual([]);
+      await click(container, '[data-phone-fold="group:seen"]');
+      expect(panes(container, '[data-phone-group="seen"]')).toEqual(["local|c0", "local|c1", "local|c2"]);
+    } finally {
+      await unmount();
+    }
+  });
+
+  // mission-131 list-rules: a computer from before the task rule sends its quiet rows as `seen`, the first few shown.
+  it("draws an older computer's quiet rows under 쉬는 중 as it sent them", async () => {
+    const quiet: AgentGroup = { group: "seen", count: 4, rows: kids(3).map(top), more: kids(1, 3).map(top) };
+    const { container, unmount } = await mount([quiet]);
+    try {
+      expect(container.querySelector('[data-phone-group="seen"] h2')!.textContent).toBe("Resting4");
+      expect(panes(container, '[data-phone-group="seen"]')).toEqual(["local|c0", "local|c1", "local|c2"]);
+      expect(container.querySelector('[data-phone-fold="group:seen"]')!.textContent).toContain("Show 1 more");
     } finally {
       await unmount();
     }

@@ -302,11 +302,13 @@ impl Runtime {
         {
             return Err("The source pane is unavailable or closing".into());
         }
-        if view.agent_starts.values().any(|start| {
-            start.is_pending()
-                && (start.live_tab_id.as_ref() == Some(&request.source.tab_id)
-                    || start.draft_tab_id.as_ref() == Some(&request.source.tab_id))
-        }) {
+        // Only a start a worker still carries holds its tab; any other
+        // pending start there is released once the move is accepted.
+        let carried = self
+            .carried_start(&key)
+            .and_then(|carried| view.agent_starts.get(&carried))
+            .filter(|start| start.is_pending());
+        if carried.is_some_and(|start| start.holds_tab(&request.source.tab_id)) {
             return Err("This tab is still starting".into());
         }
         let terminal = pane
@@ -345,11 +347,7 @@ impl Runtime {
             {
                 return Err("The target pane is unavailable or closing".into());
             }
-            if view.agent_starts.values().any(|start| {
-                start.is_pending()
-                    && (start.live_tab_id.as_deref() == Some(tab_id)
-                        || start.draft_tab_id.as_deref() == Some(tab_id))
-            }) {
+            if carried.is_some_and(|start| start.holds_tab(tab_id)) {
                 return Err("The target tab is still starting".into());
             }
         } else if source.panes.len() > 1
@@ -409,6 +407,22 @@ impl Runtime {
                 return true;
             }
         };
+        let target_tab = request
+            .destination
+            .target()
+            .map(|(tab, _, _)| tab.to_owned());
+        self.release_unanswered_starts(
+            &(
+                request.workspace.device_id.clone(),
+                request.workspace.checkout_path.clone(),
+            ),
+            |start| {
+                start.holds_tab(&request.source.tab_id)
+                    || target_tab
+                        .as_deref()
+                        .is_some_and(|tab| start.holds_tab(tab))
+            },
+        );
         if sole && matches!(request.destination, Destination::NewTab { .. }) {
             let key = (
                 request.workspace.device_id.clone(),

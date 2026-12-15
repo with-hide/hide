@@ -12,6 +12,14 @@ import { Component, type ReactNode, type RefObject } from "react";
  * while it moved to another list keeps the mark's change of colour and fill
  * (`status-mark-circle`), as a row that stays in its list does.
  *
+ * One change moves once (operator decision 2026-12-06): only an element
+ * whose place in the order of moving things changed slides, the row that
+ * moved and the rows it passed, or one that arrived from another list. A row
+ * that only shifted because a line came or went above it (a row's line two,
+ * a result line, a chip) keeps its place in the order and lands at once, and
+ * a slide still running is left to finish unless this update moves its
+ * element again, so an update that reorders nothing never starts one over.
+ *
  * The places are read right before React writes the change
  * (`getSnapshotBeforeUpdate`) and right after it, in the same task, so a
  * scrolled list or a stuck head reads the same in both; each moved element
@@ -19,8 +27,8 @@ import { Component, type ReactNode, type RefObject } from "react";
  * reduced-motion setting, or a host with no Web Animations, moves nothing.
  */
 
-/** What `getSnapshotBeforeUpdate` read of one key: the element and where it was drawn, its mark's paint. */
-type Before = { element: HTMLElement | null; top: number; mark: Paint | null };
+/** What `getSnapshotBeforeUpdate` read of one key: the element, its place in the order and where it was drawn, its mark's paint. */
+type Before = { element: HTMLElement | null; index: number; top: number; mark: Paint | null };
 type Paint = { className: string; fillOpacity: string };
 
 const MOTION_ID = "list-motion";
@@ -57,13 +65,13 @@ function movers(root: HTMLElement): HTMLElement[] {
 
 function readPlaces(root: HTMLElement): Map<string, Before> {
   const places = new Map<string, Before>();
-  const held: [string, number][] = [];
-  for (const element of movers(root)) {
+  const held: [string, number, number][] = [];
+  movers(root).forEach((element, index) => {
     const top = element.getBoundingClientRect().top;
-    places.set(element.dataset.motionKey!, { element, top, mark: paintOf(element) });
-    for (const key of (element.dataset.motionHolds ?? "").split(" ")) if (key) held.push([key, top]);
-  }
-  for (const [key, top] of held) if (!places.has(key)) places.set(key, { element: null, top, mark: null });
+    places.set(element.dataset.motionKey!, { element, index, top, mark: paintOf(element) });
+    for (const key of (element.dataset.motionHolds ?? "").split(" ")) if (key) held.push([key, index, top]);
+  });
+  for (const [key, index, top] of held) if (!places.has(key)) places.set(key, { element: null, index, top, mark: null });
   return places;
 }
 
@@ -81,7 +89,11 @@ function seconds(root: HTMLElement, token: string): number {
 }
 
 function play(root: HTMLElement, before: Map<string, Before>) {
-  const now = movers(root);
+  // What changed its place in the order, or arrived from another list; a shift of height alone keeps the place.
+  const now = movers(root).filter((element, index) => {
+    const was = before.get(element.dataset.motionKey!);
+    return was !== undefined && (was.element !== element || was.index !== index);
+  });
   // A slide still running is part of where `before` read the element; end it before reading where it now stands.
   for (const element of now) for (const running of element.getAnimations()) if (running.id === MOTION_ID) running.cancel();
   const tops = now.map((element) => element.getBoundingClientRect().top);

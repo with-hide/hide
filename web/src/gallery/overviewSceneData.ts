@@ -84,7 +84,8 @@ function agent(spec: AgentSpec, now: number): AgentRow {
   } as AgentRow;
 }
 
-const card = (root: string, state: TaskCardScope["state"], members: string[], checkouts: string[], recency: string, stage?: TaskCardScope["stage"]): TaskCardScope => ({ root, state, members, checkouts, recency, ...(stage ? { stage } : {}) });
+/** A card in `group`, standing in its own state: the scene has no block and no wait. */
+const card = (root: string, group: TaskCardScope["group"], members: string[], checkouts: string[], recency: string, stage?: TaskCardScope["stage"]): TaskCardScope => ({ root, state: group, group, members, checkouts, recency, ...(stage ? { stage } : {}) });
 
 function scopeWith(cards: TaskCardScope[]): AgentScope {
   const needs = cards.filter((one) => one.state === "needs_you" || one.state === "blocked").length;

@@ -31,7 +31,19 @@ type Handlers = {
   onChunks: (chunks: TerminalChunk[], full: boolean) => void;
   /** What a pane's program wrote to the clipboard, handed over once and never with the screen's output. */
   onCopy: (copy: ProgramCopy) => void;
+  /**
+   * A Hide Bot thread this machine's windows are called forward on (`window_call` `desk_thread`, the small window's
+   * ⌘Enter, mission-156); absent for a page that opens no room, the small window itself.
+   */
+  onThreadCalled?: (thread: number, bot: string | null) => void;
 };
+
+/** The thread a `window_call` names (`{"desk_thread": {"thread", "bot"}}`), or null for a project's call. */
+export function calledThread(payload: unknown): { thread: number; bot: string | null } | null {
+  const called = (payload as { desk_thread?: { thread?: unknown; bot?: unknown } } | null | undefined)?.desk_thread;
+  if (!called || typeof called.thread !== "number" || called.thread <= 0) return null;
+  return { thread: called.thread, bot: typeof called.bot === "string" ? called.bot : null };
+}
 
 function tokenFromLocation(): string | null {
   const hash = new URLSearchParams(window.location.hash.replace(/^#/, ""));
@@ -221,6 +233,14 @@ export function connectShell(handlers: Handlers): { dispatch: DispatchFn; sendBi
       // `hide <path>` brought a project in front: the core already moved
       // there, so the desktop window comes forward and the page shows it.
       if (frame.type === "window_call") {
+        const thread = calledThread(frame.payload);
+        if (thread) {
+          // Only a window that opens a room comes forward for a thread.
+          if (!handlers.onThreadCalled) return;
+          hostBridge()?.comeForward?.();
+          handlers.onThreadCalled(thread.thread, thread.bot);
+          return;
+        }
         hostBridge()?.comeForward?.();
         showProjectOpened(frame.payload as Record<string, unknown> | undefined);
         return;

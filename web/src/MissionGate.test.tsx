@@ -82,7 +82,7 @@ it("lists where the operator will look over a plan that waits for approval, each
     expect(map.q('[data-mission-node="screen"] [data-node-gate]')?.getAttribute("data-node-gate")).toBe("ahead");
     expect(map.q('[data-mission-node="screen"] [data-node-gate]')?.textContent).toBe("two screen drafts");
     expect(map.q('[data-mission-node="api"] [data-node-gate]')).toBeNull();
-    expect(map.container.querySelector("[data-node-turn], [data-node-gate-tag], [data-mission-turn]")).toBeNull();
+    expect(map.container.querySelector("[data-node-yours], [data-node-gate-tag], [data-mission-turn]")).toBeNull();
     // A row's node picks it on the map.
     await act(async () => map.q('[data-mission-gate-node="screen"]')!.click());
     expect(map.q("[data-mission-panel]")?.getAttribute("data-mission-panel")).toBe("screen");
@@ -106,10 +106,10 @@ it("marks a reached gate as the operator's turn on its card, draws no second car
   const map = await mountMap(reached);
   try {
     const card = map.q('[data-mission-node="screen"]')!;
-    expect(card.querySelector("[data-node-turn]")).not.toBeNull();
+    expect(card.hasAttribute("data-node-yours")).toBe(true);
     expect(card.querySelector("[data-node-gate]")?.getAttribute("data-node-gate")).toBe("open");
     expect(card.querySelector('[data-node-gate-tag="open"]')?.textContent).toBe("Needs you · Waiting long");
-    expect(map.q('[data-mission-node="next"] [data-node-turn]')).toBeNull();
+    expect(map.q('[data-mission-node="next"][data-node-yours]')).toBeNull();
     // The decision card says it waited long, beside its waiting time.
     expect(map.q("[data-mission-banner-long]")?.textContent).toBe("· Waiting long");
     await map.pick("screen");
@@ -149,7 +149,7 @@ it("draws a passed gate grey with a check, and its panel card says where the ans
   try {
     expect(map.q('[data-mission-node="cause"] [data-node-gate]')?.getAttribute("data-node-gate")).toBe("passed");
     expect(map.q('[data-mission-node="cause"]')?.getAttribute("aria-label")).toContain("To look at · the cause written down · Looked at");
-    expect(map.q("[data-node-turn]")).toBeNull();
+    expect(map.q("[data-node-yours]")).toBeNull();
     await map.pick("cause");
     expect(map.q("[data-panel-gate-when]")?.textContent).toBe("Looked at");
     expect(map.q('[data-panel-gate-via="pane"]')?.textContent).toBe("Answered in the window · “ㄱㄱ”");

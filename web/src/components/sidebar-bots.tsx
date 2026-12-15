@@ -1,37 +1,46 @@
 import { ChevronDownIcon, ChevronRightIcon, PlusIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import type { DeskBot } from "../snapshot";
+import { botTileDot } from "../deskBots";
 import { BotFace, BotFaceWithDot } from "./bot-mark";
 import { EntryContextMenu, type MenuEntry } from "./entry-menu";
 import { Button } from "./ui/button";
 import { Hint } from "./ui/tooltip";
+import { Badge } from "./ui/badge";
+import { Keycap } from "./ui/keycap";
+import { DIGITS } from "../shortcuts";
 
 /** One bot's tile: the bot, and what its one dot reads (B2; operator 2026-12-04), 내 차례 before unread before at work. */
-export type BotTile = { bot: DeskBot; unread: boolean; turn: boolean; working: boolean };
+export type BotTile<Bot = DeskBot> = { bot: Bot; unread: boolean; turn: boolean; working: boolean };
 
 export type BotTileAction = "open" | "settings" | "rename" | "read_all" | "delete";
 
 /**
  * The sidebar's bot section (PRD Hide Bot 2 D-07, B1-B6, B12): under the tool rows and over the 프로젝트 | 태스크 |
- * PR switch, a head that folds it to the head alone and a `+` that opens the bot settings window to make one, then a
+ * PR switch, a head that folds it to the head alone and a `+` that opens a new bot's settings at the room's right, then a
  * tile per bot, its face and its name in up to two lines, as many columns as the width holds. A tile carries no
  * state words, only its dot; the one in front is selected, and pressing it again leaves Hide Bot. `off` is why the device in front has no bots here (an
  * SSH device's sidebar), drawn dimmed with that reason. Drawn from props, so a test renders it without the stores.
  */
-export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen, onFold, onAdd, onAction }: {
+export function SidebarBots({ tiles, selected, leave = null, folded, off, numbered = false, onOpen, onFold, onAdd, onAction }: {
   tiles: readonly BotTile[];
   selected: string | null;
   /** The selected tile's hint, where pressing it again goes, with its chord (PRD desk-2-ui D-32). */
   leave?: { label: string; chord: string | null } | null;
   folded: boolean;
   off?: readonly string[] | null;
+  /** An ⌥⇧ hold shows each tile's number, the order ⌥⇧n opens them in (`numberedBots`). */
+  numbered?: boolean;
   onOpen: (bot: string) => void;
   onFold: (folded: boolean) => void;
   onAdd: () => void;
   onAction: (bot: string, action: BotTileAction) => void;
 }) {
   const { t } = useInterfaceTranslation();
+  // The fold's hint gives way while the pointer is on the Beta chip, which says its own line.
+  const [onBeta, setOnBeta] = useState(false);
   const reason = off && off.length > 0 ? off.join("\n") : null;
   const menu = (bot: DeskBot): MenuEntry<BotTileAction>[] => [
     { id: "open", label: t("deskBots.menu.open"), unavailable: null },
@@ -44,9 +53,10 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
     <section aria-label={t("deskBots.section")} data-sidebar-bots="true" data-sidebar-bots-folded={folded ? "true" : undefined} aria-disabled={reason ? true : undefined}
       className={cn("shrink-0 border-b border-border px-sm pb-xs", reason && "opacity-(--opacity-disabled)")}>
       <div className="flex h-(--size-control) items-center justify-between">
-        <Hint label={folded ? t("deskBots.unfold") : t("deskBots.fold")}>
+        <Hint label={folded ? t("deskBots.unfold") : t("deskBots.fold")} active={!onBeta}>
           <Button variant="ghost" size="sm" aria-expanded={!folded} data-sidebar-bots-fold="true" onClick={() => onFold(!folded)} className="h-(--size-control-sm) gap-xxs px-xs text-caption font-normal text-muted-foreground">
             {t("deskBots.section")}
+            <BetaChip onHover={setOnBeta} />
             {folded ? <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" />}
           </Button>
         </Hint>
@@ -57,9 +67,9 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
         </Hint>
       </div>
       {folded ? null : <div className="grid grid-cols-[repeat(auto-fill,minmax(var(--size-bot-tile-min),1fr))] gap-xxs" data-sidebar-bots-grid="true">
-        {tiles.map((tile) => {
+        {tiles.map((tile, index) => {
           const { bot } = tile;
-          const dot = tile.turn ? "turn" : tile.unread ? "unread" : tile.working ? "working" : null;
+          const dot = botTileDot(tile);
           const label = dot === "turn" ? t("deskBots.turn", { name: bot.name }) : dot === "unread" ? t("deskBots.unread", { name: bot.name }) : dot === "working" ? t("deskBots.working", { name: bot.name }) : bot.name;
           return (
             <EntryContextMenu key={bot.id} asChild label={bot.name} items={() => menu(bot)} onSelect={(action) => onAction(bot.id, action)} disabled={reason !== null}>
@@ -67,14 +77,10 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
                 <Hint label={reason ? [bot.name, reason].join(", ") : selected === bot.id && leave ? `${bot.name} · ${leave.label}` : label} shortcut={selected === bot.id && leave ? leave.chord : null}>
                   <Button variant="ghost" aria-current={selected === bot.id ? "page" : undefined} aria-label={label} aria-disabled={reason ? true : undefined}
                     data-sidebar-bot={bot.id} data-sidebar-bot-dot={dot ?? undefined} onClick={reason ? undefined : () => onOpen(bot.id)}
-                    className={cn("relative h-(--size-bot-tile) min-w-0 flex-1 flex-col items-center justify-start gap-xs whitespace-normal rounded-md px-xxs pt-sm font-normal", selected === bot.id ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground")}>
-                    {/* Every face stands at the same height a step under the tile's top, its name one step under it, however many lines the name takes (operator 2026-12-04, Doop BotTile); the dot sits on the face's upper-right corner, in a ring of the sidebar (operator 2026-12-03). */}
-                    <BotFaceWithDot face={<BotFace bot={bot} size="face" />} badge={
-                      dot === "working" ? { mark: "going", className: "bg-sidebar ring-sidebar" }
-                        : dot ? { dot, className: "ring-sidebar" }
-                          : null
-                    } />
-                    <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight [overflow-wrap:anywhere]" data-sidebar-bot-name="true">{bot.name}</span>
+                    className={botTileClass("desktop", selected === bot.id)}>
+                    <BotTileBody face={<BotFace bot={bot} size="face" />} name={bot.name} dot={dot}>
+                      {numbered && !reason && index < DIGITS.length ? <Keycap number={DIGITS[index]!} /> : null}
+                    </BotTileBody>
                   </Button>
                 </Hint>
               </span>
@@ -83,5 +89,50 @@ export function SidebarBots({ tiles, selected, leave = null, folded, off, onOpen
         })}
       </div>}
     </section>
+  );
+}
+
+/**
+ * A bot tile's press: the sidebar's, the same height whatever its name's length, and the phone's at a finger's size over
+ * its 에이전트 tab's list (operator 2026-12-07, mission-135).
+ */
+export function botTileClass(size: "desktop" | "phone", selected = false): string {
+  return cn(
+    "relative min-w-0 flex-col items-center justify-start gap-xs whitespace-normal rounded-md px-xxs pt-sm font-normal",
+    size === "phone" ? "h-auto min-w-(--size-bot-tile-phone-min) pb-xs" : "h-(--size-bot-tile) flex-1",
+    selected ? "bg-selected text-foreground hover:bg-selected" : "text-subtle-foreground",
+  );
+}
+
+/**
+ * What a bot tile shows: every face at the same height a step under the tile's top, its name one step under it in up to two
+ * lines, however many lines the name takes (operator 2026-12-04, Doop BotTile); the dot sits on the face's upper-right
+ * corner, cut out of it (operator 2026-12-05). `face` is the face at the tile's size, the sidebar's or the phone's.
+ */
+export function BotTileBody({ face, name, dot, children }: { face: ReactNode; name: string; dot: ReturnType<typeof botTileDot>; children?: ReactNode }) {
+  return (
+    <>
+      <BotFaceWithDot face={face} badge={dot ? { dot } : null} />
+      <span className="line-clamp-2 w-full break-keep text-center text-micro leading-tight" data-sidebar-bot-name="true">{name}</span>
+      {children}
+    </>
+  );
+}
+
+/**
+ * The bot section's Beta chip (PRD external-connections B45, D-44; beta-chip.html, candidate A): grey words in a thin
+ * outline right after the head's `봇`, the same word in every language, kept while the section is folded. It has no
+ * action of its own and sits inside the fold button, so a press anywhere on `봇 Beta ▾` folds the section. Hovered it says what beta means, and a screen reader hears
+ * the same line in place of the word.
+ */
+function BetaChip({ onHover }: { onHover: (on: boolean) => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Hint label={t("deskBots.beta.hint")}>
+      <Badge variant="outline" className="px-xxs font-normal text-muted-foreground" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)} data-sidebar-bots-beta="true">
+        <span aria-hidden="true">{t("deskBots.beta")}</span>
+        <span className="sr-only">{t("deskBots.beta.hint")}</span>
+      </Badge>
+    </Hint>
   );
 }

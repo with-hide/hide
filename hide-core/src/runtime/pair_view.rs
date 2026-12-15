@@ -506,8 +506,10 @@ impl Runtime {
     /// there (`pair_desk`): the one rule is that the desk holds a tab the
     /// strip beside `pane` shows (`pair_shown_count`): the pane's own, or one
     /// the operator opened during the mode, an Explorer, ⌘P or ⌘K open or
-    /// the tab the mode was entered on (D-21, D-53, D-60, D-64), unless ⌘E
-    /// or the rail's desk button folded it (`pair_desk_folded`, D-57, D-63).
+    /// the tab the mode was entered on (D-21, D-53, D-60, D-64), or that the
+    /// Workspace's file tree is on, which stands in the desk's list column
+    /// (mission-152); unless ⌘E or the rail's desk button folded it
+    /// (`pair_desk_folded`, D-57, D-63).
     /// A desk left with only folded tabs, another agent's or the operator's
     /// from before the mode, stands for nobody, so the pane is drawn alone
     /// and no folded tab comes in front.
@@ -518,7 +520,16 @@ impl Runtime {
         pane: &str,
         reads: &PairReads,
     ) -> bool {
-        !self.pair_desk_folded(key, tab, pane) && self.pair_shown_count(key, tab, pane, reads) > 0
+        !self.pair_desk_folded(key, tab, pane)
+            && (self.lane_explorer(key) || self.pair_shown_count(key, tab, pane, reads) > 0)
+    }
+
+    /// Whether `key`'s lane has the file tree on (`WorkspaceView::explorer`).
+    fn lane_explorer(&self, key: &WorkspaceKey) -> bool {
+        self.workspace_views
+            .as_ref()
+            .and_then(|store| store.views.get(&key.0, &key.1))
+            .is_some_and(|view| view.explorer)
     }
 
     /// How many of `tab`'s desk tabs the strip beside `pane` shows
@@ -621,7 +632,10 @@ impl Runtime {
         // A desk with nothing the strip shows beside the pane, empty or only
         // folded tabs, has nothing to stand for (D-60, D-64); the web reads
         // the same count (`shown` on the pair) and asks for none.
-        if payload.shown && self.pair_shown_count(&key, &tab, &pane, &reads) == 0 {
+        if payload.shown
+            && !self.lane_explorer(&key)
+            && self.pair_shown_count(&key, &tab, &pane, &reads) == 0
+        {
             crate::diagnostic!(serde_json::json!({
                 "component": "pair_view", "kind": "pair_view.desk_empty",
                 "device": key.0, "tab": tab, "pane": pane,

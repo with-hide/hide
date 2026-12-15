@@ -73,6 +73,7 @@ fn physical_groups_root_headings_and_requests_keep_the_frozen_screen_values() {
     let rows = refs(&rows);
     let value = scope(
         &rows,
+        &[],
         membership(&rows, "all"),
         &rows,
         &family(&rows),
@@ -136,6 +137,7 @@ fn physical_groups_root_headings_and_requests_keep_the_frozen_screen_values() {
         .collect::<Vec<_>>();
     let child_scope = scope(
         &child,
+        &[],
         membership(&child, "child-project"),
         &rows,
         &family(&rows),
@@ -157,6 +159,7 @@ fn defaults_publish_known_zero_request_counts_and_unknown_groups_keep_their_head
     let rows = refs(&rows);
     let value = scope(
         &rows,
+        &[],
         membership(&rows, "one"),
         &rows,
         &family(&rows),

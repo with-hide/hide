@@ -1,13 +1,12 @@
 //! The runtime's side of external tools (PRD hide-external-control): the
 //! connection list behind the runtime lock, its file saved off it, the
-//! calls hided makes for a tool (request, status, leave, a key's proof and
+//! calls hided makes (join, status, leave, a key's proof and
 //! each command's check), the operator's events from a window, and the
 //! `access` snapshot section.
 //!
 //! Every step is one diagnostic record with the connection id, this
 //! machine and the reason, never a key or a key file's path (B33).
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -15,31 +14,29 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::Runtime;
+use super::desk::DeskPosts;
 use crate::access::{Access, Call, Ended, Invite, Mode, Standing, Stored};
 use crate::latest_file::{LatestFile, read_capped};
-use crate::model::{
-    AccessConnectionSnapshot, AccessInviteSnapshot, AccessPendingSnapshot, AccessSnapshot,
-};
-use crate::product_analytics::BotWay;
+use crate::model::{AccessConnectionSnapshot, AccessInviteSnapshot, AccessSnapshot};
 
 #[derive(Default)]
 pub(crate) struct AccessRuntime {
     state: Access,
     store: Option<LatestFile<Stored>>,
-    /// Counts what moves the section: the list, the tools' starts.
+    /// The bot list revision and the last one published to screens.
     edit: u64,
-    /// The inputs the section was made from: this edit and the mission
-    /// book's, so a snapshot read whose inputs did not move makes nothing.
-    composed: Option<(u64, u64)>,
+    composed: Option<u64>,
 }
 
 /// The connection list's file, read before the runtime lock is taken. A
 /// file that cannot be read starts with no tool connected and says why;
-/// it is replaced at the next change, which an approve or a disconnect is.
+/// it is replaced at the next change, such as a join or disconnect.
 pub(crate) fn restore(path: PathBuf) -> (LatestFile<Stored>, Stored) {
-    let stored = match read_capped(&path, crate::access::READ_CAP)
-        .and_then(|bytes| bytes.map(|bytes| crate::access::decode(&bytes)).transpose())
-    {
+    let (stored, upgraded) = match read_capped(&path, crate::access::READ_CAP).and_then(|bytes| {
+        bytes
+            .map(|bytes| crate::access::decode_store(&bytes))
+            .transpose()
+    }) {
         Ok(stored) => stored.unwrap_or_default(),
         Err(message) => {
             crate::diagnostic!(json!({
@@ -47,7 +44,7 @@ pub(crate) fn restore(path: PathBuf) -> (LatestFile<Stored>, Stored) {
                 "kind": "access_store.restore_failed",
                 "message": message,
             }));
-            Stored::default()
+            (Stored::default(), false)
         }
     };
     let file = LatestFile::new(
@@ -57,38 +54,23 @@ pub(crate) fn restore(path: PathBuf) -> (LatestFile<Stored>, Stored) {
         "access_store",
         crate::access::encode,
     );
+    if upgraded {
+        file.save(stored.clone());
+    }
     (file, stored)
 }
 
-/// The operator's answer to a bot, from a window's Settings (D-31); a
-/// pane's scoped connection and the CLI cannot send one (B8).
+/// Bot overview actions accepted from the operator window.
 #[derive(Debug)]
 pub(crate) enum AccessEvent {
-    Approve {
-        id: String,
-        mode: Mode,
-    },
-    Refuse {
-        id: String,
-    },
-    Mode {
-        id: String,
-        mode: Mode,
-    },
     Revoke {
         id: String,
     },
-    /// A bot the operator made and takes back before a program joined it.
+    /// A connection the operator made and takes back before a program
+    /// joined it.
     Cancel {
         id: String,
     },
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct WithMode {
-    id: String,
-    mode: Mode,
 }
 
 #[derive(Deserialize)]
@@ -98,27 +80,10 @@ struct ById {
 }
 
 impl AccessEvent {
-    pub(super) const KINDS: [&'static str; 5] = [
-        "access_approve",
-        "access_refuse",
-        "access_mode",
-        "access_revoke",
-        "access_invite_cancel",
-    ];
+    pub(super) const KINDS: [&'static str; 2] = ["access_revoke", "access_invite_cancel"];
 
     pub(super) fn decode(kind: &str, payload: Value) -> Option<Self> {
         Some(match kind {
-            "access_approve" => {
-                let WithMode { id, mode } = serde_json::from_value(payload).ok()?;
-                Self::Approve { id, mode }
-            }
-            "access_refuse" => Self::Refuse {
-                id: serde_json::from_value::<ById>(payload).ok()?.id,
-            },
-            "access_mode" => {
-                let WithMode { id, mode } = serde_json::from_value(payload).ok()?;
-                Self::Mode { id, mode }
-            }
             "access_revoke" => Self::Revoke {
                 id: serde_json::from_value::<ById>(payload).ok()?.id,
             },
@@ -132,7 +97,7 @@ impl AccessEvent {
 
 fn standing_answer(standing: &Standing) -> Result<Value, String> {
     match standing {
-        Standing::Pending { id, name } => Ok(json!({"state": "pending", "id": id, "name": name})),
+        Standing::Converted(key) => Ok(json!({"state":"operator","name":key.name})),
         Standing::Connected(connection) => Ok(json!({
             "state": "connected",
             "id": connection.id,
@@ -157,11 +122,32 @@ fn invite_answer(invite: &Invite) -> Value {
 }
 
 impl Runtime {
+    /// The list as its file would keep it now.
+    #[cfg(test)]
+    pub(crate) fn test_access_stored(&self) -> Stored {
+        self.access.state.stored()
+    }
+
     pub(crate) fn install_access_store(&mut self, store: LatestFile<Stored>, stored: Stored) {
         self.access.store = Some(store);
         self.access.state = Access::restored(stored);
         self.access.edit += 1;
         self.refresh_access();
+        // A bot deleted with no save of this list after it, Hide stopped
+        // between the two, ends its connections now, as its delete would
+        // have (PRD external-connections B29, review round 1 m9).
+        let gone: std::collections::BTreeSet<String> = self
+            .access
+            .state
+            .connections()
+            .iter()
+            .map(|connection| connection.mode.bot())
+            .filter(|bot| self.desk_bot_gone(bot))
+            .map(str::to_owned)
+            .collect();
+        for bot in gone {
+            self.access_bot_deleted(&bot);
+        }
     }
 
     /// The ids the access list holds, which the delivery store's upkeep
@@ -180,20 +166,7 @@ impl Runtime {
         )
     }
 
-    /// The connections the core holds in own mode, whose watches on work
-    /// not their own the delivery store's upkeep ends
-    /// (`coordination::end_unowned_watches`, mission-87).
-    pub(crate) fn delivery_own_connections(&self) -> Vec<String> {
-        self.access
-            .state
-            .connections()
-            .iter()
-            .filter(|connection| connection.mode == Mode::Own)
-            .map(|connection| connection.id.clone())
-            .collect()
-    }
-
-    fn note_access(&self, kind: &str, id: Option<&str>, mode: Option<Mode>, reason: Option<&str>) {
+    fn note_access(&self, kind: &str, id: Option<&str>, mode: Option<&Mode>, reason: Option<&str>) {
         crate::diagnostic!(json!({
             "component": "access",
             "kind": kind,
@@ -224,50 +197,6 @@ impl Runtime {
     fn access_answer(&mut self, call: Call) -> Result<Value, String> {
         let now = super::unix_milliseconds();
         match call {
-            Call::Request { id, .. } if !crate::access::valid_id(&id) => {
-                Err("invalid_request".to_owned())
-            }
-            Call::Request {
-                name,
-                key_sha256,
-                program,
-                id,
-            } => match self
-                .access
-                .state
-                .request(&name, &key_sha256, program, now, id)
-            {
-                Ok(requested) => {
-                    if let Some(expired) = &requested.expired {
-                        self.note_access(
-                            "access.request_expired",
-                            Some(expired),
-                            None,
-                            Some("pending_limit"),
-                        );
-                    }
-                    match &requested.standing {
-                        Standing::Pending { id, .. } if requested.put_up => {
-                            self.note_access("access.requested", Some(id), None, None);
-                            self.access_changed(false);
-                        }
-                        Standing::Connected(connection) => {
-                            self.note_access(
-                                "access.key_issued",
-                                Some(&connection.id),
-                                Some(connection.mode),
-                                None,
-                            );
-                        }
-                        _ => {}
-                    }
-                    standing_answer(&requested.standing)
-                }
-                Err(refusal) => {
-                    self.note_access("access.request_refused", None, None, Some(refusal.reason()));
-                    Err(refusal.reason().to_owned())
-                }
-            },
             Call::Join {
                 code,
                 key_sha256,
@@ -275,18 +204,16 @@ impl Runtime {
             } => match self.access.state.join(&code, &key_sha256, program, now) {
                 Ok(joined) => {
                     if let Standing::Connected(connection) = &joined.standing {
-                        let kind = if joined.put_up {
+                        let kind = if joined.created {
                             "access.joined"
                         } else {
                             "access.key_issued"
                         };
-                        self.note_access(kind, Some(&connection.id), Some(connection.mode), None);
+                        self.note_access(kind, Some(&connection.id), Some(&connection.mode), None);
                     }
-                    if joined.put_up {
+                    if joined.created {
                         self.access_changed(true);
-                        if let Standing::Connected(connection) = &joined.standing {
-                            self.bot_connected(BotWay::Made, connection.mode);
-                        }
+                        self.capture_connection_used(crate::product_analytics::Event::BotConnected);
                     }
                     standing_answer(&joined.standing)
                 }
@@ -300,19 +227,24 @@ impl Runtime {
                 code,
                 name,
                 mode,
-            } => match self.access.state.invite(id, code, &name, mode, now) {
-                Ok(invite) => {
-                    let answer = invite_answer(invite);
-                    let id = invite.id.clone();
-                    self.note_access("access.invited", Some(&id), Some(mode), None);
-                    self.access_changed(false);
-                    Ok(answer)
+            } => {
+                let made = self
+                    .access_mode_asked(mode)
+                    .and_then(|mode| self.access.state.invite(id, code, &name, mode, now));
+                match made {
+                    Ok(invite) => {
+                        let answer = invite_answer(invite);
+                        let (id, mode) = (invite.id.clone(), invite.mode.clone());
+                        self.note_access("access.invited", Some(&id), Some(&mode), None);
+                        self.access_changed(false);
+                        Ok(answer)
+                    }
+                    Err(reason) => {
+                        self.note_access("access.invite_refused", None, None, Some(reason));
+                        Err(reason.to_owned())
+                    }
                 }
-                Err(reason) => {
-                    self.note_access("access.invite_refused", None, None, Some(reason));
-                    Err(reason.to_owned())
-                }
-            },
+            }
             Call::Renew { id, code } => match self.access.state.renew(&id, code, now) {
                 Ok(invite) => {
                     let answer = invite_answer(invite);
@@ -331,10 +263,22 @@ impl Runtime {
                 .invite_code(&id, now)
                 .map(invite_answer)
                 .map_err(str::to_owned),
+            Call::JoinStatus { code, key_sha256 } => {
+                let standing = self.access.state.standing(&key_sha256);
+                if standing == Standing::Unknown
+                    && self.access.state.live_invite(&code, now).is_some()
+                {
+                    return Ok(json!({"state":"joining"}));
+                }
+                standing_answer(&standing)
+            }
             Call::Status { key_sha256 } => {
                 standing_answer(&self.access.state.standing(&key_sha256))
             }
             Call::Prove { key_sha256 } => match self.access.state.standing(&key_sha256) {
+                Standing::Converted(key) => Ok(
+                    json!({"id":format!("{}{}",crate::access::LOCAL,key.id),"name":key.name,"state":"operator"}),
+                ),
                 Standing::Connected(connection) => Ok(json!({
                     "id": connection.id,
                     "name": connection.name,
@@ -342,7 +286,6 @@ impl Runtime {
                 })),
                 standing => {
                     let reason = match standing {
-                        Standing::Pending { .. } => "access_pending",
                         Standing::Ended(ended) => ended.reason(),
                         // A key this core never approved, or one it let go
                         // of: connections outlive a restart, so it is gone.
@@ -353,9 +296,17 @@ impl Runtime {
                 }
             },
             Call::Check { id } => {
+                // A command already running on its credential is told why it
+                // ended, as its key's next look is (B27, B29).
                 let Some(connection) = self.access.state.connection(&id).cloned() else {
-                    return Err(Ended::Revoked.reason().to_owned());
+                    let ended = self.access.state.ended_of(&id).unwrap_or(Ended::Revoked);
+                    return Err(ended.reason().to_owned());
                 };
+                // A bot connection runs nothing while Hide Bot is off, and
+                // stands to run again once it is on (D-22, B30).
+                if self.desk_posts() == DeskPosts::Off {
+                    return Err(crate::access::BOT_OFF.to_owned());
+                }
                 if self.access.state.used(&id, now) {
                     self.access_changed(true);
                 }
@@ -369,14 +320,12 @@ impl Runtime {
                         .map_err(str::to_owned)?;
                     self.note_access("access.left", Some(&connection.id), None, None);
                     self.access_changed(true);
-                    self.tool_work_moved(&connection.id);
                     Ok(json!({"state": "left", "id": connection.id}))
                 }
-                Standing::Pending { id, .. } => {
-                    self.access.state.refuse(&id).map_err(str::to_owned)?;
-                    self.note_access("access.left", Some(&id), None, Some("pending"));
-                    self.access_changed(false);
-                    Ok(json!({"state": "left", "id": id}))
+                Standing::Converted(key) => {
+                    self.access.state.forget_converted(key);
+                    self.access_changed(true);
+                    Ok(json!({"state": "left"}))
                 }
                 Standing::Ended(_) | Standing::Unknown => Ok(json!({"state": "left"})),
             },
@@ -388,24 +337,22 @@ impl Runtime {
         }
     }
 
+    /// Resolve the bot once so a rename keeps the connection.
+    fn access_mode_asked(&self, mode: Mode) -> Result<Mode, &'static str> {
+        match mode {
+            Mode::Bot { bot } => {
+                if self.desk_posts() == DeskPosts::Off {
+                    return Err(crate::access::BOT_OFF);
+                }
+                self.desk_bot_named(&bot)
+                    .map(|bot| Mode::Bot { bot })
+                    .ok_or(crate::access::BOT_UNKNOWN)
+            }
+        }
+    }
+
     pub(super) fn access_event(&mut self, event: AccessEvent) -> bool {
-        let now = super::unix_milliseconds();
         let outcome = match &event {
-            AccessEvent::Approve { id, mode } => self
-                .access
-                .state
-                .approve(id, *mode, now)
-                .map(|_| ("access.approved", id, Some(*mode), true)),
-            AccessEvent::Refuse { id } => self
-                .access
-                .state
-                .refuse(id)
-                .map(|_| ("access.refused", id, None, false)),
-            AccessEvent::Mode { id, mode } => self
-                .access
-                .state
-                .set_mode(id, *mode)
-                .map(|changed| ("access.mode", id, Some(*mode), changed)),
             AccessEvent::Revoke { id } => self
                 .access
                 .state
@@ -419,30 +366,13 @@ impl Runtime {
         };
         match outcome {
             Ok((kind, id, mode, save)) => {
-                self.note_access(kind, Some(id), mode, None);
+                self.note_access(kind, Some(id), mode.as_ref(), None);
                 self.access_changed(save);
-                if let AccessEvent::Approve { mode, .. } = &event {
-                    self.bot_connected(BotWay::Asked, *mode);
-                }
-                // Who keeps the bot's work follows the event that moved it:
-                // a bot of the whole Hide works as the operator, so all mode
-                // or a disconnect hands it to the operator at once, and own
-                // mode takes it back (mission-87).
-                if matches!(event, AccessEvent::Mode { .. } | AccessEvent::Revoke { .. }) {
-                    let id = id.clone();
-                    self.tool_work_moved(&id);
-                }
                 true
             }
             Err(reason) => {
-                // Two windows may answer one request; the second finds it
-                // gone, which nothing on the screen needs to say.
                 let id = match &event {
-                    AccessEvent::Approve { id, .. }
-                    | AccessEvent::Refuse { id }
-                    | AccessEvent::Mode { id, .. }
-                    | AccessEvent::Revoke { id }
-                    | AccessEvent::Cancel { id } => id,
+                    AccessEvent::Revoke { id } | AccessEvent::Cancel { id } => id,
                 };
                 self.note_access("access.event_refused", Some(id), None, Some(reason));
                 false
@@ -450,20 +380,47 @@ impl Runtime {
         }
     }
 
-    /// A bot was connected: the usage statistics count it with how it came
-    /// in and its mode, and nothing of its name, key or program.
-    fn bot_connected(&self, way: BotWay, mode: Mode) {
-        if let Some(sink) = &self.product_analytics {
-            sink.capture(crate::product_analytics::Event::BotConnected { way, mode });
+    /// Bot `bot` was deleted (D-22, B29): its connections end, and so do the
+    /// invitations that name it; a tool's next command
+    /// reads [`Ended::BotDeleted`], and a read that waits on its thread ends
+    /// with it.
+    pub(in crate::runtime) fn access_bot_deleted(&mut self, bot: &str) {
+        let before = (
+            self.access.state.connections().len(),
+            self.access.state.invites().len(),
+        );
+        let ended = self.access.state.bot_deleted(bot);
+        for connection in &ended {
+            self.note_access(
+                "access.bot_deleted",
+                Some(&connection.id),
+                Some(&connection.mode),
+                Some(Ended::BotDeleted.reason()),
+            );
+        }
+        let after = (
+            self.access.state.connections().len(),
+            self.access.state.invites().len(),
+        );
+        if before != after {
+            self.access_changed(true);
         }
     }
 
-    /// The connection `id` names, while it stands: the mode a command of
-    /// it runs in, and the identity it acts as.
+    /// A connection used Hide (PRD external-connections D-23, B39): the
+    /// usage statistics count it, and nothing of what it said or named.
+    pub(super) fn capture_connection_used(&self, event: crate::product_analytics::Event) {
+        if let Some(sink) = &self.product_analytics {
+            sink.capture(event);
+        }
+    }
+
+    /// The connection `id` names, while it stands: the kind a command of it
+    /// runs in, and the identity it acts as.
     pub(crate) fn access_actor(&self, id: &str) -> Option<(Mode, crate::delivery::Actor)> {
         self.access.state.connection(id).map(|connection| {
             (
-                connection.mode,
+                connection.mode.clone(),
                 crate::delivery::Actor::access(
                     &connection.id,
                     &connection.name,
@@ -473,54 +430,65 @@ impl Runtime {
         })
     }
 
-    /// The tools' starts moved in the ledger: the section's counts follow.
-    pub(super) fn access_starts_moved(&mut self) {
-        self.access.edit += 1;
+    /// Connection `id` while it stands: its name and the bot a bot
+    /// connection talks with, as Hide Bot's threads hold it to them.
+    pub(crate) fn converted_key(&self, caller: &str) -> Option<&crate::access::Converted> {
+        self.access.state.converted(caller)
     }
 
-    /// Whether the bot of `connection` keeps its work now: the connection
-    /// stands in own mode (PRD hide-external-control D-14, mission-87). A
-    /// bot of the whole Hide works as the operator, so what it starts is the
-    /// operator's and only names it as its starter; a disconnected or a left
-    /// connection keeps none, and a new connection of the same name is
-    /// another id, so it takes none of this (D-40).
-    pub(crate) fn access_keeps_work(&self, connection: &str) -> bool {
+    pub(crate) fn access_talker(&self, id: &str) -> Option<(String, String)> {
         self.access
             .state
-            .connection(connection)
-            .is_some_and(|connection| connection.mode == Mode::Own)
+            .connection(id)
+            .map(|connection| (connection.name.clone(), connection.mode.bot().to_owned()))
     }
 
-    /// The external tool `work` is, as a row or a mission names it: whether
-    /// the tool keeps it is read from its connection now (D-14, D-40).
+    /// Why connection `id` no longer stands.
+    pub(crate) fn access_gone(&self, id: &str) -> &'static str {
+        self.access
+            .state
+            .ended_of(id)
+            .unwrap_or(Ended::Revoked)
+            .reason()
+    }
+
+    /// Connection `id`'s bot took a post or a reply from it (B1): its row's
+    /// count moves, and a bot connection's post is counted (D-23, B39).
+    pub(crate) fn access_posted(&mut self, id: &str) {
+        if self.access.state.posted(id) {
+            self.access_changed(true);
+            self.capture_connection_used(crate::product_analytics::Event::BotConnectionPosted);
+        }
+    }
+
+    /// The external tool `work` is, as a row or a mission names it: the
+    /// connection that started it, which keeps none of it, since every
+    /// connection's work is the operator's (PRD external-connections D-12).
     pub(crate) fn tool_work_snapshot(
         &self,
         work: &crate::coordination::started::ToolWork,
-    ) -> crate::model::ToolWorkSnapshot {
-        crate::model::ToolWorkSnapshot {
+    ) -> crate::model::ConnectionStarter {
+        crate::model::ConnectionStarter {
             connection: work.connection.clone(),
             name: work.name.clone(),
-            owns: self.access_keeps_work(&work.connection),
         }
     }
 
     /// The external tool whose work `mission`'s Conductor is, by its
     /// registration (or, for a record that names none, by its pane and
-    /// session) (PRD hide-external-control B30, D-36). While the tool keeps
-    /// it (`owns`) the mission is in the tool's cell and off the operator's
-    /// mission screen, counts, asks and notices; once the tool lets go it is
-    /// the operator's and still names the tool. Hide AI's and the
-    /// operator's missions name none (B37).
+    /// session) (PRD hide-external-control B30, D-36): the mission is the
+    /// operator's and names the tool. Hide AI's and the operator's missions
+    /// name none (B37).
     pub(crate) fn mission_tool(
         &self,
         mission: &crate::missions::Mission,
-    ) -> Option<crate::model::ToolWorkSnapshot> {
+    ) -> Option<crate::model::ConnectionStarter> {
         self.conductor_tool(&mission.conductor)
             .map(|work| self.tool_work_snapshot(work))
     }
 
-    /// The bot's work `conductor` is, by its registration or, for a record
-    /// that names none, by its pane and session.
+    /// The connection's work `conductor` is, by its registration or, for a
+    /// record that names none, by its pane and session.
     fn conductor_tool(
         &self,
         conductor: &crate::missions::Conductor,
@@ -538,86 +506,36 @@ impl Runtime {
             })
     }
 
-    /// Who keeps connection `id`'s work moved (a mode, a disconnect, a
-    /// leave): the rows and their lists are judged again on this event, so
-    /// the work is in or out of the operator's lists at once (B16). Nothing
-    /// is read for a tool that started nothing.
-    fn tool_work_moved(&mut self, id: &str) -> bool {
-        if !self
-            .hide_started
-            .tool_work
-            .iter()
-            .any(|work| work.connection == id)
-        {
-            return false;
-        }
-        let lineage = self.refresh_agent_lineage();
-        let agents = self.snapshot.navigator.agents.clone();
-        lineage
-            | self.sync_pane_status_from_agents(&agents)
-            | self.sync_session_state()
-            | self.refresh_agent_scopes()
-    }
-
-    /// Makes the `access` section what the list, the tools' starts and the
-    /// mission book say now, when one of them moved; sent again only when
-    /// it differs.
+    /// The bot list changes only on a connection or invitation edit.
     pub(super) fn refresh_access(&mut self) {
-        let inputs = (self.access.edit, self.missions.book_edit);
-        if self.access.composed == Some(inputs) {
+        if self.access.composed == Some(self.access.edit) {
             return;
         }
-        self.access.composed = Some(inputs);
-        let started = &self.hide_started.access;
-        let missions = &self.missions.book.missions;
+        self.access.composed = Some(self.access.edit);
         let connections = self
             .access
             .state
             .connections()
             .iter()
             .map(|connection| {
-                let agents: Vec<&crate::coordination::started::StartedAgent> = started
-                    .iter()
-                    .filter(|start| start.connection == connection.id)
-                    .map(|start| &start.agent)
-                    .collect();
-                let conducted = missions
-                    .iter()
-                    .filter(|mission| {
-                        mission.status.open()
-                            && agents.iter().any(|agent| {
-                                mission.conductor.actor.pane_id == agent.pane_id
-                                    && mission.conductor.actor.session == agent.session
-                            })
-                    })
-                    .count();
                 AccessConnectionSnapshot {
                     id: connection.id.clone(),
                     name: connection.name.clone(),
-                    mode: connection.mode,
+                    mode: connection.mode.clone(),
                     program: connection.program.clone(),
                     created_ms: connection.created_ms,
                     last_used_ms: connection.last_used_ms,
-                    agent_count: agents.len(),
-                    mission_count: conducted,
+                    post_count: connection.posts,
+                    // Kept for older readers. Bot keys cannot start work.
+                    agent_count: 0,
+                    mission_count: 0,
                 }
             })
             .collect();
         let next = AccessSnapshot {
             machine: self.node.as_str().to_owned(),
             limit: crate::access::MAX_CONNECTIONS,
-            pending: self
-                .access
-                .state
-                .pending()
-                .iter()
-                .map(|pending| AccessPendingSnapshot {
-                    id: pending.id.clone(),
-                    name: pending.name.clone(),
-                    program: pending.program.clone(),
-                    requested_ms: pending.requested_ms,
-                })
-                .collect(),
+            pending: [],
             invites: self
                 .access
                 .state
@@ -626,7 +544,7 @@ impl Runtime {
                 .map(|invite| AccessInviteSnapshot {
                     id: invite.id.clone(),
                     name: invite.name.clone(),
-                    mode: invite.mode,
+                    mode: invite.mode.clone(),
                     created_ms: invite.created_ms,
                     expires_ms: invite.expires_ms,
                 })
@@ -640,206 +558,48 @@ impl Runtime {
 }
 
 impl Runtime {
-    /// The identity a bot's command acts as: its connection's, on this
-    /// machine, while the connection's mode allows `need` (B20-B23,
-    /// `crate::access::admit`), with the mode the command's own reads hold
-    /// it to (D3).
+    /// The identity a connection's command acts as: its connection's, on
+    /// this machine, while the connection's kind allows `need` (B20-B23,
+    /// `crate::access::admit`), with the kind the command's own reads hold
+    /// it to (a bot connection's bot).
     pub(super) fn access_authority(
         &self,
         device: &str,
         connection: &str,
         need: crate::access::Need,
-    ) -> Result<(crate::delivery::Actor, Mode), String> {
+    ) -> Result<crate::delivery::Actor, String> {
+        if crate::access::is_local(connection) && device == self.node.as_str() {
+            crate::access::admit_local(need)?;
+            return Ok(crate::delivery::Actor::operator(device));
+        }
         let (mode, actor) = self
             .access_actor(connection)
             .filter(|_| device == self.node.as_str())
             .ok_or(Ended::Revoked.reason())?;
-        crate::access::admit(mode, need)?;
-        Ok((actor, mode))
+        crate::access::admit(&mode, need)?;
+        Ok(actor)
     }
 }
 
 impl Runtime {
-    /// The identity a command acts as when its caller is no pane and works
-    /// over the whole Hide: a bot's connection (`access_authority`), or Desk
-    /// while its process runs, which the one table judges as a bot of the
-    /// whole Hide, so what is the operator's alone or means an agent in a
-    /// pane is refused it. Any other caller is no such caller.
+    /// An operator or a bot seat may work without a pane. Each command
+    /// checks the corresponding authority here and again at execution.
     pub(super) fn broad_authority(
         &self,
         device: &str,
         caller: crate::workspace_control::Caller<'_>,
         need: crate::access::Need,
-    ) -> Result<(crate::delivery::Actor, Mode), String> {
+    ) -> Result<crate::delivery::Actor, String> {
         use crate::workspace_control::Caller;
         match caller {
             Caller::Access { connection, .. } => self.access_authority(device, connection, need),
             Caller::Desk { grant } => {
                 let (_, actor) = self.desk_authority(device, grant)?;
-                crate::access::admit(Mode::All, need)?;
-                Ok((actor, Mode::All))
+                crate::access::admit_seat(need)?;
+                Ok(actor)
             }
             Caller::Pane(_) | Caller::Checkout { .. } => Err("broad_caller_required".into()),
         }
-    }
-}
-
-/// What an own-mode bot's command reaches, judged against its own work
-/// (mission-87): the agents its connection started and every agent started
-/// under them, as the started records hold them (`hide_started.tool_work`,
-/// the set that keeps them out of the operator's lists), and the missions
-/// those agents conduct. What none of them is, is not its own.
-impl Runtime {
-    /// The own work an own-mode bot's command is held to: `None` for a
-    /// caller that is no bot, or a bot of the whole Hide.
-    pub(super) fn own_work(&self, caller: &str) -> Option<OwnWork> {
-        match crate::workspace_control::Caller::parse(caller) {
-            crate::workspace_control::Caller::Access { connection, .. }
-                if self
-                    .access
-                    .state
-                    .connection(connection)
-                    .is_some_and(|connection| connection.mode == Mode::Own) =>
-            {
-                Some(self.own_work_of(connection))
-            }
-            _ => None,
-        }
-    }
-
-    /// Connection `id`'s own work now, read from the ledger the core holds:
-    /// the registrations `hide_started.tool_work` gives it, the spawns it or
-    /// they admitted, and the panes those run in now.
-    pub(super) fn own_work_of(&self, id: &str) -> OwnWork {
-        let agents: HashSet<String> = self
-            .hide_started
-            .tool_work
-            .iter()
-            .filter(|work| work.connection == id)
-            .map(|work| work.agent_id.clone())
-            .collect();
-        let mut own = OwnWork {
-            connection: id.to_owned(),
-            agents,
-            origins: HashSet::new(),
-            spawns: HashSet::new(),
-            panes: Vec::new(),
-        };
-        let Ok(ledger) = self.delivery_ledger.as_ref() else {
-            return own;
-        };
-        own.origins = ledger
-            .agents
-            .iter()
-            .filter(|record| record.actor.access_connection() == Some(id))
-            .map(|record| record.id.clone())
-            .collect();
-        for record in &ledger.agents {
-            if !record.ended && own.agents.contains(&record.id) {
-                own.panes.push(record.actor.pane_id.clone());
-            }
-        }
-        for spawn in &ledger.spawns {
-            if !own.origins.contains(&spawn.parent) && !own.agents.contains(&spawn.parent) {
-                continue;
-            }
-            own.spawns.insert(spawn.id.clone());
-            // A spawn still starting has no registration yet: its pane is
-            // the bot's while the pane runs the terminal the spawn recorded,
-            // never a pane that took the id over later.
-            if spawn.child.is_none()
-                && let (Some(pane), Some(terminal)) = (self.spawn_pane_id(spawn), &spawn.terminal)
-                && self.pane_runs(&pane, terminal)
-            {
-                own.panes.push(pane);
-            }
-        }
-        own
-    }
-
-    /// Whether the pane the core names `pane` runs terminal `terminal` now.
-    fn pane_runs(&self, pane: &str, terminal: &str) -> bool {
-        let node = self.node.as_str();
-        self.snapshot
-            .navigator
-            .workspaces
-            .iter()
-            .flat_map(|workspace| &workspace.checkouts)
-            .flat_map(|checkout| &checkout.tabs)
-            .flat_map(|tab| &tab.panes)
-            .any(|row| {
-                crate::address::same_pane(node, node, &row.id, pane)
-                    && row.terminal_id.as_deref() == Some(terminal)
-            })
-    }
-
-    /// The agent an own-mode bot's command names, read once by the one
-    /// resolver every command shares (`Runtime::resolve_target`), held to
-    /// `own`, and answered as the exact id the command then runs on: a
-    /// registration's, or a spawn's that has none yet (mission-87). A key
-    /// that names nothing is refused as one that is not its own, so a bot
-    /// cannot tell the two apart.
-    pub(super) fn own_target(
-        &self,
-        own: &OwnWork,
-        device: &str,
-        key: &str,
-    ) -> Result<String, String> {
-        let bot = self.access_actor(&own.connection).map(|(_, actor)| actor);
-        match self.resolve_target(bot.as_ref(), device, key)? {
-            Some(super::delivery::Target::Agent(record)) if own.agents.contains(&record.id) => {
-                Ok(record.id.clone())
-            }
-            Some(super::delivery::Target::Spawn(spawn)) if own.spawns.contains(&spawn.id) => {
-                Ok(spawn.id.clone())
-            }
-            _ => Err(crate::access::NOT_OWN_WORK.to_owned()),
-        }
-    }
-
-    /// Whether the pane `key` names, as a pane command reads it on `device`,
-    /// is one `own` runs in now: a live registration's of its own, or its
-    /// own spawn's that is still starting there.
-    pub(super) fn own_pane(&self, own: &OwnWork, device: &str, key: &str) -> bool {
-        let node = self.node.as_str();
-        let pane = crate::address::named_pane_id(node, device, key);
-        own.panes
-            .iter()
-            .any(|own| crate::address::same_pane(node, node, own, &pane))
-    }
-
-    /// Whether `conductor` conducts as `own`'s work.
-    pub(super) fn conducts_own(
-        &self,
-        own: &OwnWork,
-        conductor: &crate::missions::Conductor,
-    ) -> bool {
-        self.conductor_tool(conductor)
-            .is_some_and(|work| work.connection == own.connection)
-    }
-}
-
-/// An own-mode bot's work, by the exact identities its commands are held
-/// to.
-pub(super) struct OwnWork {
-    pub connection: String,
-    /// The registrations it started and those started under them, ended or
-    /// not, by id.
-    pub agents: HashSet<String>,
-    /// Its own origin registrations, which its spawns name as their parent.
-    pub origins: HashSet<String>,
-    /// The spawns it or its agents admitted, by id.
-    pub spawns: HashSet<String>,
-    /// The panes its work runs in now, by the id the core names them with.
-    pub panes: Vec<String>,
-}
-
-/// Holds what an own-mode bot names to its own work.
-pub(super) fn hold(own: bool) -> Result<(), String> {
-    if own {
-        Ok(())
-    } else {
-        Err(crate::access::NOT_OWN_WORK.to_owned())
     }
 }
 
@@ -851,9 +611,22 @@ mod tests {
 
     use super::AccessEvent;
     use crate::access::Mode;
-    use crate::model::{
-        AccessConnectionSnapshot, AccessInviteSnapshot, AccessPendingSnapshot, AccessSnapshot,
-    };
+    use crate::model::{AccessConnectionSnapshot, AccessInviteSnapshot, AccessSnapshot};
+
+    #[test]
+    fn restore_rewrites_previous_files_without_waiting_for_a_new_connection() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("access.json");
+        for version in [1, 2, 3] {
+            let before = json!({"schema_version": version, "pending": [{}]});
+            std::fs::write(&path, before.to_string()).unwrap();
+            let (file, _) = super::restore(path.clone());
+            drop(file); // The writer has flushed this upgrade.
+            let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved["schema_version"], 4);
+            assert!(saved.get("pending").is_none());
+        }
+    }
 
     fn schema() -> Value {
         serde_json::from_str(include_str!("../../../contracts/hided-ws.schema.json")).unwrap()
@@ -890,43 +663,64 @@ mod tests {
     }
 
     #[test]
+    fn bot_screens_read_operator_attribution_and_an_empty_request_list() {
+        use crate::model::DeskThreadOpener;
+
+        let schema = schema();
+        let defs = &schema["$defs"];
+        let writer = DeskThreadOpener::Operator {
+            from: Some("Muse".into()),
+        };
+        let writer = serde_json::to_value(writer).unwrap();
+        let operator = &defs["deskThreadOpener"]["oneOf"][0];
+        assert!(fits(operator, &writer));
+        assert_eq!(writer, json!({"kind": "operator", "from": "Muse"}));
+        assert!(fits(operator, &json!({"kind": "operator"})));
+        assert_eq!(
+            defs["accessSnapshot"]["properties"]["pending"]["maxItems"],
+            0
+        );
+        assert!(mode_fits(defs, &json!({"kind": "bot", "bot": "b1"})));
+    }
+
+    #[test]
     fn the_access_section_and_its_events_are_the_shapes_the_wire_contract_names() {
         let schema = schema();
         let defs = &schema["$defs"];
         let section = serde_json::to_value(AccessSnapshot {
             machine: "this-mac".into(),
             limit: crate::access::MAX_CONNECTIONS,
-            pending: vec![AccessPendingSnapshot {
-                id: "00000000000000a1".into(),
-                name: "orca".into(),
-                program: None,
-                requested_ms: 1,
-            }],
+            pending: [],
             invites: vec![AccessInviteSnapshot {
                 id: "00000000000000c1".into(),
                 name: "hermes".into(),
-                mode: Mode::Own,
+                mode: Mode::Bot {
+                    bot: "bot-2".into(),
+                },
                 created_ms: 1,
                 expires_ms: 600_001,
             }],
-            connections: [Mode::All, Mode::Own]
-                .into_iter()
-                .enumerate()
-                .map(|(n, mode)| AccessConnectionSnapshot {
-                    id: format!("00000000000000b{n}"),
-                    name: format!("bot-{n}"),
-                    mode,
-                    program: Some("python3".into()),
-                    created_ms: 1,
-                    last_used_ms: 2,
-                    agent_count: 0,
-                    mission_count: 0,
-                })
-                .collect(),
+            connections: [Mode::Bot {
+                bot: "bot-2".into(),
+            }]
+            .into_iter()
+            .enumerate()
+            .map(|(n, mode)| AccessConnectionSnapshot {
+                id: format!("00000000000000b{n}"),
+                name: format!("bot-{n}"),
+                mode,
+                program: Some("python3".into()),
+                created_ms: 1,
+                last_used_ms: 2,
+                post_count: 3,
+                agent_count: 0,
+                mission_count: 0,
+            })
+            .collect(),
         })
         .unwrap();
         assert!(fits(&defs["accessSnapshot"], &section), "{section}");
-        assert!(fits(&defs["accessPending"], &section["pending"][0]));
+        assert_eq!(section["pending"], json!([]));
         assert!(fits(&defs["accessInvite"], &section["invites"][0]));
         assert!(mode_fits(defs, &section["invites"][0]["mode"]));
         for connection in section["connections"].as_array().unwrap() {
@@ -934,24 +728,11 @@ mod tests {
             assert!(mode_fits(defs, &connection["mode"]), "{connection}");
         }
 
-        // Each event the contract declares decodes from its payload, and a
-        // level or a workspace, earlier wires, decodes into nothing.
-        for mode in [json!({"kind": "all"}), json!({"kind": "own"})] {
-            let payload = json!({"id": "00000000000000a1", "mode": mode});
-            assert!(fits(&defs["accessApprovePayload"], &payload));
-            assert!(fits(&defs["accessModePayload"], &payload));
-            assert!(matches!(
-                AccessEvent::decode("access_approve", payload.clone()),
-                Some(AccessEvent::Approve { .. })
-            ));
-            assert!(matches!(
-                AccessEvent::decode("access_mode", payload),
-                Some(AccessEvent::Mode { .. })
-            ));
-        }
         let by_id = json!({"id": "00000000000000a1"});
         assert!(fits(&defs["accessIdPayload"], &by_id));
-        assert!(AccessEvent::decode("access_refuse", by_id.clone()).is_some());
+        for old in ["access_approve", "access_refuse"] {
+            assert!(AccessEvent::decode(old, by_id.clone()).is_none());
+        }
         assert!(AccessEvent::decode("access_revoke", by_id.clone()).is_some());
         assert!(matches!(
             AccessEvent::decode("access_invite_cancel", by_id),
@@ -959,34 +740,28 @@ mod tests {
         ));
         for refused in [
             ("access_approve", json!({"id": "a", "level": "act"})),
-            ("access_level", json!({"id": "a", "level": "act"})),
             (
-                "access_mode",
-                json!({"id": "a", "mode": {"kind": "workspace"}}),
+                "access_approve",
+                json!({"id": "a", "mode": {"kind": "all"}}),
             ),
+            ("access_level", json!({"id": "a", "level": "act"})),
+            ("access_mode", json!({"id": "a", "mode": {"kind": "all"}})),
         ] {
             assert!(
                 AccessEvent::decode(refused.0, refused.1.clone()).is_none(),
                 "{refused:?}"
             );
         }
-        // The starter a row and a mission carry names the bot either way.
-        let starter = serde_json::to_value(crate::model::ToolWorkSnapshot {
+        // The starter a row and a mission carry names the connection.
+        let starter = serde_json::to_value(crate::model::ConnectionStarter {
             connection: "00000000000000b1".into(),
             name: "bot-1".into(),
-            owns: false,
         })
         .unwrap();
         assert!(fits(&defs["botStarter"], &starter), "{starter}");
         assert_eq!(
             AccessEvent::KINDS,
-            [
-                "access_approve",
-                "access_refuse",
-                "access_mode",
-                "access_revoke",
-                "access_invite_cancel"
-            ]
+            ["access_revoke", "access_invite_cancel"]
         );
     }
 }

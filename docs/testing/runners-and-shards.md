@@ -178,7 +178,9 @@ Nine shards plan 405 seconds each and end near 716; eight plan 455 and end near 
 The Linux web lane deals by this table, and the Windows pull request lane by its own, `web/e2e/shard-durations-windows.json`: the median per listed test from the logs of 22 successful `web e2e windows` jobs, all on 2026-11-14.
 All 88 listed tests have a passing observation, seven at least.
 That table totals 763.8 seconds, and the Windows lane is sized by when it finishes rather than by its test work: the daemon build precedes the shards and each shard adds its own setup, about 288 and 114 seconds at the median of 115 jobs, so two shards plan 383 seconds each and finish near 785, over the 720 the lane targets, while three plan 255 and finish near 657.
-The nightly's macOS and Windows web lanes still run one shard each, since a hand run is about one system's suite, not its queue time.
+The nightly's Windows web lane runs the same tests on the same runner, so it takes the same three shards from the same table, and `scripts/tests/test_e2e_shard.py` holds both calls to that count.
+On one shard it ran the whole suite against one step's 20-minute cap: 15 to 18 minutes of it from 2026-12-02 to 2026-12-07, while the suite grew from 112 to 121 tests, until run [47996345840](https://github.com/with-hide/hide/actions/runs/47996345840) (2026-12-08) reached the cap at its 119th test with none failed.
+The nightly's macOS web lane still runs one shard, since a macOS shard costs one of the five macOS runners and macOS has no table of its own.
 A change to the lane itself is measured on its branch by `gh workflow run web-e2e.yml --ref <branch> -f lane=windows -f runner=windows-latest -f shards=3 -f grep=@platform -f table=web/e2e/shard-durations-windows.json`, which is why the reusable workflow carries a `workflow_dispatch` entry beside its `workflow_call` one.
 
 The desktop table, `desktop/e2e/shard-durations.json`, is the median over 20 runs of each test on the macOS runner (2026-10-17), and 0 for a test those runs only skipped (the packaged-app, device and SSH tests, which that lane skips); it deals the whole macOS suite in two shards, in a pull request (`pr.yml`) and in the nightly, while the Linux and Windows `@platform` legs run one shard each.
@@ -190,10 +192,17 @@ With `--no-deps` the order is still the config's: the one worker runs the projec
 What `--no-deps` gives up is the skip: a background test that fails its retry too no longer skips the shard's focus tests, which still run and report, while the lane fails as before.
 
 A table is its system's and suite's: per-test costs differ by system (symlinks, process and terminal tests), so a lane on another system that runs several shards records its own.
-Refresh a table when a shard's time drifts from the others in a run, when the plan warns, after tests were added or renamed in bulk.
-Refresh it this way:
+Refresh a table when a shard drifts or the plan warns, including a single long test whose title changed.
+The web repeat plan warns about missing measurements before it chooses shards and lists up to three unselected entries in those files for comparison.
+Match the full listed name to passing runs on the same system and check the repeat count before and after the refresh.
+For example, the [ten Linux runs of the renamed memory wait](https://github.com/with-hide/hide/actions/runs/48962734611/job/150598249272) measured 204 seconds each at the reporter's precision.
+With that entry the planner deals ten repeats as 3, 3, 2 and 2 instead of putting all ten on one runner at the 6.1-second median.
+The [count cap](flaky.md#the-repeat-lane) keeps the previous 6.1 seconds for that name only when calculating repetitions.
+With the 120-second run wait in the same change, that preserves ten repeats of each where using 324 seconds for the count would give seven.
+Review any cap change separately for its effect on coverage and runner time.
+Refresh the table this way:
 
 1. Download the logs of the lane's jobs (the Linux `web e2e` shards, the macOS `desktop e2e` shards) of about twenty recent successful runs (`gh api repos/<owner>/<repo>/actions/jobs/<job id>/logs`) into a directory outside the repository.
-2. `bash scripts/verify-web.sh <web|desktop> e2e --list --reporter=list > list.txt`, then `python3 scripts/e2e-shard.py durations --list list.txt <logs>... > <web|desktop>/e2e/shard-durations.json`; it keeps only the listed tests, takes a passing retry as its test, records 0 for a test the logs only skipped, and names the listed tests no log has a passing or skipped line for (they keep the median).
+2. `bash scripts/verify-web.sh <web|desktop> e2e-list --reporter=list > list.txt`, then `python3 scripts/e2e-shard.py durations --list list.txt <logs>... > <web|desktop>/e2e/shard-durations.json`; it keeps only the listed tests, takes a passing retry as its test, records 0 for a test the logs only skipped, and names the listed tests no log has a passing or skipped line for (they keep the median).
    `durations` reads the `ok` mark of a Windows runner and the `✓` of the others, and the project a desktop run prints before each test.
 3. Commit the table.

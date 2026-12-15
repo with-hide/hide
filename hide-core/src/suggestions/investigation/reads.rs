@@ -380,6 +380,7 @@ mod tests {
                 said: None,
                 line: None,
                 fresh: true,
+                item: None,
             }],
         };
         let refusal = |read: Read, shelf: &mut Shelf| fulfil(&read, &index, shelf, usize::MAX).1;

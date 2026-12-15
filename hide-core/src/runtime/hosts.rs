@@ -82,6 +82,12 @@ pub(super) enum HostPhase {
     IdentityChanged(String),
     Unsupported(String),
     Unavailable(String),
+    /// A paired machine whose connection, the one the pairing keeps to it,
+    /// is down: it sleeps, is off or has no network, on whatever system.
+    /// Its node link rides that connection, so nothing is dialed until the
+    /// connection is back, which dials it (`peer_devices`); this is no
+    /// failure, and sends none.
+    Away,
 }
 
 /// How long a device's link waits before it is tried again after it was
@@ -484,6 +490,12 @@ impl Runtime {
             }
             _ => {}
         }
+        // Hide's own work dials a paired machine only while its connection
+        // is up; the operator's asking still dials, and is answered that
+        // the machine is away.
+        if attempt == HostAttempt::Background && self.peer_away(device_id) {
+            return self.wait_for_peer(device_id);
+        }
         let generation = self.advance_host_generation(device_id);
         // This is the attempt a waiting retry was for; a failed one
         // schedules the next.
@@ -805,6 +817,44 @@ impl Runtime {
         self.start_device_host(device_id, attempt)
     }
 
+    /// A paired machine's device while the machine is away: no attempt runs
+    /// and no retry waits, since only the machine's connection brings its
+    /// node link back, and that connection's return dials it
+    /// (`reconcile_peer_devices`). What waited for the link is answered now,
+    /// as an attempt that found the machine away answers it. Returns whether
+    /// the device row changed.
+    fn wait_for_peer(&mut self, device_id: &str) -> bool {
+        let scheduled = self
+            .device_host_retries
+            .remove(device_id)
+            .is_some_and(|retry| retry.at_unix_ms.is_some());
+        if !scheduled && self.device_host_away(device_id) {
+            return false;
+        }
+        let message = hide_node_link::device::PEER_NOT_CONNECTED;
+        self.release_held_saves(device_id, message);
+        self.device_facts
+            .entry(device_id.to_owned())
+            .or_default()
+            .unavailable = Some(message.to_owned());
+        self.set_host_phase(device_id, HostPhase::Away);
+        self.refresh_device_catalog(device_id);
+        self.clear_kit_busy(device_id);
+        // The panes read that the link comes back by itself, which no retry
+        // stands for any more.
+        self.refresh_pane_headers();
+        self.refresh_device_snapshots();
+        true
+    }
+
+    /// Whether the device waits for its paired machine to come back.
+    pub(super) fn device_host_away(&self, device_id: &str) -> bool {
+        matches!(
+            self.device_hosts.get(device_id).map(|host| &host.phase),
+            Some(HostPhase::Away)
+        )
+    }
+
     /// The link was lost or could not start: it is tried again after the
     /// device's current wait, and the wait after that doubles.
     fn schedule_host_retry(&mut self, device_id: &str, now_unix_ms: u64) {
@@ -869,6 +919,9 @@ impl Runtime {
             HostPhase::Unavailable(message)
             | HostPhase::Unsupported(message)
             | HostPhase::IdentityChanged(message) => host.failure = Some(message.clone()),
+            HostPhase::Away => {
+                host.failure = Some(hide_node_link::device::PEER_NOT_CONNECTED.to_owned());
+            }
             HostPhase::Connecting => {}
             HostPhase::NotAllowed | HostPhase::Ready { .. } => host.failure = None,
         }
@@ -898,7 +951,8 @@ impl Runtime {
             return None;
         }
         match self.device_hosts.get(device_id).map(|host| &host.phase) {
-            Some(HostPhase::Connecting) => Some(LinkWait::Returns),
+            // A paired machine that is away comes back with its connection.
+            Some(HostPhase::Connecting | HostPhase::Away) => Some(LinkWait::Returns),
             // Only a retry that is scheduled brings an unavailable link back;
             // the paths that schedule none (no SSH connection yet, the kit
             // still coming off, no worker) wait for something else.
@@ -937,7 +991,7 @@ impl Runtime {
             return false;
         }
         match self.device_hosts.get(device_id).map(|host| &host.phase) {
-            Some(HostPhase::Unavailable(_)) => {
+            Some(HostPhase::Unavailable(_) | HostPhase::Away) => {
                 retry.session_back = SessionBack::Spent;
                 crate::diagnostic!(serde_json::json!({
                     "component": "remote_host",
@@ -1320,6 +1374,11 @@ impl Runtime {
                     EstablishError::Ssh(failure) if !failure.problem.retried() => {
                         HostPhase::Unavailable(message)
                     }
+                    // A paired machine that was away for the whole wait is
+                    // dialed when its connection is back; one whose
+                    // connection came back just after the wait is tried
+                    // again on the schedule below.
+                    EstablishError::Connect(_) if self.peer_away(device_id) => HostPhase::Away,
                     _ => {
                         if self
                             .link_origin(device_id)
@@ -1352,7 +1411,7 @@ impl Runtime {
     /// unavailable, or the channel it was ready on has closed.
     pub(super) fn device_host_ended(&self, device_id: &str) -> bool {
         match self.device_hosts.get(device_id).map(|host| &host.phase) {
-            Some(HostPhase::Unavailable(_)) => true,
+            Some(HostPhase::Unavailable(_) | HostPhase::Away) => true,
             Some(HostPhase::Ready { host, .. }) => host.closed_reason().is_some(),
             _ => false,
         }
@@ -1769,6 +1828,7 @@ impl Runtime {
             (Some(_), true, Some(HostPhase::IdentityChanged(message))) => ("identity_changed", Some(message.clone())),
             (Some(_), true, Some(HostPhase::Unsupported(message))) => ("unsupported", Some(message.clone())),
             (Some(_), true, Some(HostPhase::Unavailable(message))) => ("unavailable", Some(message.clone())),
+            (Some(_), true, Some(HostPhase::Away)) => ("unavailable", Some(hide_node_link::device::PEER_NOT_CONNECTED.to_owned())),
             (Some(_), true, Some(HostPhase::NotAllowed) | None) => (
                 "unavailable",
                 Some("The device helper has not connected yet".to_owned()),
@@ -1811,6 +1871,11 @@ impl Runtime {
                 | HostPhase::IdentityChanged(message)
                 | HostPhase::Unsupported(message),
             ) => ("unavailable", Some(message.clone()), None),
+            Some(HostPhase::Away) => (
+                "unavailable",
+                Some(hide_node_link::device::PEER_NOT_CONNECTED.to_owned()),
+                None,
+            ),
             Some(HostPhase::NotAllowed) | None => (
                 "unavailable",
                 Some("The machine has not connected to this core yet".to_owned()),

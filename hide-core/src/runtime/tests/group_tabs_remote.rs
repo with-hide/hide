@@ -1306,6 +1306,7 @@ fn inbound_and_ssh_empty_checkout_groups_and_drafts_survive_stale_engine_focus_w
                 path: empty.clone(),
                 device_id: DEVICE.into(),
                 pinned: false,
+                temporary: None,
             },
         );
         runtime.ingest_remote_session(DEVICE, Ok(raw(&t.main)));

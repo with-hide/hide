@@ -1196,7 +1196,7 @@ fn a_slow_local_read_blocks_nothing_and_a_reveal_moves_only_when_it_lands() {
     );
     {
         let runtime = shared.lock().unwrap();
-        assert!(!runtime.snapshot.ui_state.right_panel_visible);
+        assert!(!runtime.snapshot.ui_state.explorer_shown);
         assert_eq!(runtime.snapshot.ui_state.selected_path, None);
         assert!(runtime.snapshot.editor.tabs.is_empty());
         assert_eq!(runtime.snapshot.editor.opening.len(), 1);
@@ -1208,7 +1208,7 @@ fn a_slow_local_read_blocks_nothing_and_a_reveal_moves_only_when_it_lands() {
     });
     let runtime = shared.lock().unwrap();
     let file_text = file.to_string_lossy().into_owned();
-    assert!(runtime.snapshot.ui_state.right_panel_visible);
+    assert!(runtime.snapshot.ui_state.explorer_shown);
     assert_eq!(
         runtime.snapshot.ui_state.selected_path.as_deref(),
         Some(file_text.as_str())

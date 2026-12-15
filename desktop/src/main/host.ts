@@ -14,10 +14,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notification, powerMonitor, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage } from "electron";
 import { DebUpdater, MacUpdater, NsisUpdater, RpmUpdater } from "electron-updater";
-import { CHECK_UPDATES_COMMAND, SETUP_COMMAND, type ExternalGrant } from "../../../web/src/host";
+import { CHECK_UPDATES_COMMAND, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND, type ExternalGrant } from "../../../web/src/host";
 import { keySystemOf, pageKeepsKeyboard, systemRegistry } from "../../../web/src/shortcuts";
 import type { MenuCommand } from "./menu";
-import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
+import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
 import { ComputerUse } from "./computerUse";
 import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { RemoteScreens, type Daemon } from "./remoteScreens";
@@ -55,7 +55,7 @@ import { ChildRunner, executableFile, type ChildResult } from "./spawn";
 import { fallbackScreen, fallbackScript, statusPageFile } from "./statusPage";
 import { MIN_SIZE, readWindowState, restoreBounds, windowStatePath, writeWindowState } from "./windowState";
 import { openRoute, probe, probeRequest } from "./localPath";
-import { ExternalFiles, agentOpen, clickedRoute } from "./externalFiles";
+import { ExternalFiles, agentOpen, clickedRoute, outsideFilesStore } from "./externalFiles";
 import { WAKE_TIMEOUT_MS, wakeRequest, type WakeCause } from "./hideAiWake";
 import { inBackground } from "./inBackground";
 import { revealTarget } from "./reveal";
@@ -175,8 +175,12 @@ export class DesktopHost {
   private registry: readonly import("../../../web/src/shortcuts").Command[] = systemRegistry(keySystemOf(process.platform));
   /** The stored set they were resolved from, which another computer's screen in this window runs (`RemoteScreens`). */
   private bindings: Readonly<Record<string, string>> = {};
-  /** Outside files this window's operator clicked open in Hide (PRD outside-path-in-hide). */
-  private readonly externals = new ExternalFiles((event, fields) => this.log.event(event, fields));
+  /**
+   * Outside files open in this window's tabs, awake or asleep, remembered in
+   * this computer's app data (PRD outside-path-in-hide); made in the
+   * constructor, since reading what it remembers logs through `log`.
+   */
+  private readonly externals: ExternalFiles;
   private browserCdp: BrowserCdpGateway | null = null;
   private browserControlAddress: { endpoint: string; token: string } | null = null;
   private browserControlRegistration: { daemon: Attached; credential: string } | null = null;
@@ -191,6 +195,8 @@ export class DesktopHost {
   private readonly permission: NotificationPermissionReader;
   /** Notification clicks, held until the shell reports its count, which it does once it holds a live snapshot to open them in. */
   private readonly clicks = new ClickGate();
+  /** Ask with a hotkey's Open Hide, held as a click is until the shell holds a live snapshot. */
+  private readonly heldCommands = new ClickGate();
   /** The app icon's count as last shown. */
   private badge = 0;
   private overlay: NativeImage | null = null;
@@ -209,6 +215,11 @@ export class DesktopHost {
     /** The language the host's own words are drawn in. */
     private readonly language: HostLanguage,
   ) {
+    this.externals = new ExternalFiles(
+      (event, fields) => log.event(event, fields),
+      outsideFilesStore(app.getPath("userData")),
+      (grants) => this.toShell(EXTERNAL_FORGOT_CHANNEL, grants),
+    );
     this.permission = new NotificationPermissionReader(process.platform, path.dirname(process.execPath), log, () => Notification.isSupported());
     this.editor = new Editor(
       log,
@@ -274,8 +285,8 @@ export class DesktopHost {
     void this.discover("launch");
   }
 
-  /** A second launch or a Dock click: bring the window back, and look again when nothing is attached. */
-  reopen(trigger: "second-instance" | "activate"): void {
+  /** A second launch, a Dock click or the tray's Open Hide: bring the window back, and look again when nothing is attached. */
+  reopen(trigger: "second-instance" | "activate" | "tray"): void {
     this.log.event("host.reopen", { trigger, state: this.state.kind, had_window: this.window !== null });
     if (!this.window) this.openWindow();
     else {
@@ -283,6 +294,14 @@ export class DesktopHost {
       this.present(this.window, true);
     }
     if (this.state.kind === "failed" || this.state.kind === "lost") void this.discover(trigger);
+  }
+
+  /** Work a quit waits for besides the host's own (Ask with a hotkey's children and their state, `ask/askHost.ts`), each bounded by its owner. */
+  private readonly quitWork: Promise<unknown>[] = [];
+
+  /** Holds the quit until `work` settles, through the same wait as the browser control's, so a second quit or an update's install waits too. */
+  holdQuitFor(work: Promise<unknown>): void {
+    this.quitWork.push(work.catch(() => undefined));
   }
 
   quit(): void {
@@ -294,10 +313,11 @@ export class DesktopHost {
     this.permission.stop();
     this.editor.stop();
     this.updates?.stop();
+    this.externals.flush();
     // Revoke sockets and debugger leases immediately; hold quit only for
     // the bounded authenticated unregister, never for the operator daemon.
     const close = this.browserCdp?.close() ?? Promise.resolve();
-    this.browserControlShutdown = Promise.all([close, this.browserControlFlight]).then(async () => {
+    this.browserControlShutdown = Promise.all([close, this.browserControlFlight, ...this.quitWork]).then(async () => {
       const registration = this.browserControlRegistration;
       this.browserControlRegistration = null;
       if (registration) await this.unregisterBrowserControl(registration);
@@ -331,7 +351,7 @@ export class DesktopHost {
   }
 
   /**
-   * Whether Settings › Labs › Desk has Desk on, which the shell reports as each
+   * Whether Settings › 봇 has Desk on, which the shell reports as each
    * snapshot moves it (D-76). Only this window's page on the daemon origin is
    * heard, and only a boolean.
    */
@@ -462,6 +482,12 @@ export class DesktopHost {
       if (remote.sendCommand("settings")) return;
       if (this.window && !this.window.isDestroyed()) this.window.webContents.send(COMMAND_CHANNEL, "settings");
     });
+    // Help's Copy diagnostics while a machine's screen is in front copies
+    // that machine's: its page does, once the menu over it closed.
+    ipcMain.on(REMOTE_DIAGNOSTICS_CHANNEL, (event: IpcMainEvent, device: unknown) => {
+      if (!this.fromShell(event) || typeof device !== "string") return;
+      remote.commandWhenShown(device, "copy_diagnostics");
+    });
   }
 
   /** This computer's daemon as the window is attached to it, whose token opens a remote screen; none while detached. */
@@ -538,12 +564,12 @@ export class DesktopHost {
       shown.show();
       if (!failed) this.log.event("notify.shown", { replaced: replaced !== null });
     });
-    ipcMain.on(NOTIFY_WITHDRAW_CHANNEL, (event: IpcMainEvent, reported: unknown) => {
+    const withdraw = (event: IpcMainEvent, select: () => ReturnType<typeof withdrawRequest>) => {
       if (!this.fromShell(event)) {
         this.log.event("notify.withdraw_refused", { reason: "sender" });
         return;
       }
-      const ids = withdrawRequest(reported);
+      const ids = select();
       if ("refused" in ids) {
         this.log.event("notify.withdraw_refused", { reason: ids.refused });
         return;
@@ -557,6 +583,12 @@ export class DesktopHost {
         closed += 1;
       }
       this.log.event("notify.withdrawn", { asked: ids.length, closed });
+    };
+    ipcMain.on(NOTIFY_WITHDRAW_CHANNEL, (event: IpcMainEvent, reported: unknown) => {
+      withdraw(event, () => withdrawRequest(reported));
+    });
+    ipcMain.on(NOTIFY_PEER_STATE_CHANNEL, (event: IpcMainEvent, reported: unknown) => {
+      withdraw(event, () => this.notifications.endedByPeerState(reported));
     });
     ipcMain.handle(FIREWALL_STATE_CHANNEL, (event: IpcMainInvokeEvent): Promise<FirewallState> | FirewallState => {
       if (!this.fromShell(event) || !this.cli) return "unknown";
@@ -566,7 +598,7 @@ export class DesktopHost {
       if (!this.fromShell(event) || !this.cli) return "failed";
       const answer = await allowFirewall(process.platform, this.cli.path, (file, args, timeoutMs) =>
         this.firewallRunner.run(file, args, timeoutMs, this.childEnvironment()).catch(
-          (error: unknown): ChildResult => ({ code: null, signal: null, stdout: "", stderr: "", timedOut: false, spawnError: String(error) }),
+          (error: unknown): ChildResult => ({ code: null, signal: null, stdout: "", stderr: "", timedOut: false, truncated: false, spawnError: String(error) }),
         ),
       );
       this.log.event("firewall.asked", { answer });
@@ -592,6 +624,8 @@ export class DesktopHost {
       if (count !== this.badge) this.showBadge(count);
       const held = this.clicks.shellLive();
       if (held !== null) event.sender.send(NOTIFY_OPEN_CHANNEL, held);
+      const command = this.heldCommands.shellLive();
+      if (command !== null) event.sender.send(COMMAND_CHANNEL, command);
     });
     ipcMain.on(NOTIFY_SETTINGS_CHANNEL, (event: IpcMainEvent) => {
       if (!this.fromShell(event)) {
@@ -604,6 +638,24 @@ export class DesktopHost {
         (error: unknown) => this.log.event("notify.settings_failed", { detail: String(error) }),
       );
     });
+  }
+
+  /**
+   * Ask with a hotkey's small window asked for Hide (`hideAsk.openHide`): the
+   * window comes forward, made again when the operator closed it, as the
+   * Dock's or the tray's Open Hide makes it, and the shell opens Hide Bot's
+   * room; a window whose shell holds no live snapshot yet (just made, or the
+   * daemon lost) gets the command at the shell's next count, as a click does.
+   */
+  openHideBot(): void {
+    this.log.event("ask.open_hide", { had_window: this.window !== null });
+    if (!this.window) this.openWindow();
+    const window = this.window;
+    if (!window || window.isDestroyed()) return;
+    if (window.isMinimized()) window.restore();
+    this.present(window, true);
+    const now = this.heldCommands.click(OPEN_HIDE_BOT_COMMAND);
+    if (now !== null) window.webContents.send(COMMAND_CHANNEL, now);
   }
 
   /**
@@ -740,7 +792,29 @@ export class DesktopHost {
     });
   }
 
-  /** The last window closed: true when a ready macOS update should be installed by quitting now. */
+  /** The daemon URL the main window loads (its token in the hash), while a core answers; a lost one gives none, so nothing opens a page on it. */
+  daemonUrl(): string | null {
+    return this.state.kind === "attached" ? this.state.url : null;
+  }
+
+  /**
+   * A notice of the host's own (Ask with a hotkey's: a chord another app
+   * holds, a macOS permission still missing), shown through the system's
+   * notifications; its click does nothing but bring the notice away. A
+   * notice that fails is a log line, as an agent's is.
+   */
+  notifyHost(id: string, title: string, body: string): void {
+    if (!Notification.isSupported()) {
+      this.log.event("notify.host_unsupported", { id });
+      return;
+    }
+    const shown = new Notification({ title, body });
+    shown.on("failed", (_event, error) => this.log.event("notify.host_failed", { id, detail: error }));
+    shown.show();
+    this.log.event("notify.host_shown", { id });
+  }
+
+  /** The last window closed: true when a ready update should be installed by quitting now. */
   installOnWindowClose(): boolean {
     return this.updates?.installOnWindowClose() ?? false;
   }
@@ -952,7 +1026,17 @@ export class DesktopHost {
         return null;
       }
     });
+    ipcMain.handle(EXTERNAL_WAKE_CHANNEL, (event: IpcMainInvokeEvent, id: unknown) => {
+      if (!this.fromShell(event) || typeof id !== "string") return { failure: "gone" };
+      return this.externals.wake(id);
+    });
     ipcMain.handle(EXTERNAL_LIVE_CHANNEL, (event: IpcMainInvokeEvent) => (this.fromShell(event) ? this.externals.live() : []));
+  }
+
+  /** Sends the shell the daemon serves a message of `channel`, while it is loaded. */
+  private toShell(channel: string, ...values: unknown[]): void {
+    const window = this.window;
+    if (window && !window.isDestroyed() && this.isDaemonUrl(window.webContents.getURL())) window.webContents.send(channel, ...values);
   }
 
   /**
@@ -968,6 +1052,9 @@ export class DesktopHost {
     }
     const opened = await agentOpen(this.externals, asked, page);
     if ("refused" in opened) this.log.event("external.agent_refused", { reason: opened.refused });
+    // Only the agent hears the others' reasons, which are its own path's; a
+    // full window is the operator's to see, by the file's name alone.
+    if ("refused" in opened && opened.refused === "outside_files_full") this.toShell(EXTERNAL_REFUSED_CHANNEL, path.basename(asked));
     return opened;
   }
 
@@ -975,7 +1062,7 @@ export class DesktopHost {
   sendCommand(id: MenuCommand): void {
     // Check for Updates… looks whatever the window shows; the shell opens About for its outcome.
     if (id === CHECK_UPDATES_COMMAND) void this.updates?.check("operator");
-    const command = id === SETUP_COMMAND || id === CHECK_UPDATES_COMMAND ? null : id;
+    const command = id === SETUP_COMMAND || id === CHECK_UPDATES_COMMAND || id === OPEN_HIDE_BOT_COMMAND ? null : id;
     // A page's popup window holding the keyboard answers the command itself,
     // whatever the shell's state.
     if (command && this.browsers?.popupCommand(command)) return;
@@ -1130,7 +1217,7 @@ export class DesktopHost {
   private runChild(file: string, args: readonly string[], timeoutMs: number, env: Record<string, string | undefined>): Promise<ChildResult> {
     const run = this.cliChain.then(() =>
       this.quitting
-        ? { code: null, signal: null, stdout: "", stderr: "", timedOut: false, spawnError: "host is quitting" }
+        ? { code: null, signal: null, stdout: "", stderr: "", timedOut: false, truncated: false, spawnError: "host is quitting" }
         : this.runner.run(file, args, timeoutMs, env),
     );
     this.cliChain = run.catch(() => undefined);
@@ -1279,6 +1366,7 @@ export class DesktopHost {
     this.state = next;
     if (next.kind === "attached") return;
     this.clicks.shellGone();
+    this.heldCommands.shellGone();
     if (this.badge !== 0) this.showBadge(0);
   }
 
@@ -1807,6 +1895,7 @@ export class DesktopHost {
     contents.on("did-start-navigation", (details) => {
       if (details.isMainFrame && !details.isSameDocument) {
         this.clicks.shellGone();
+        this.heldCommands.shellGone();
         this.statusScreen = null;
       }
     });

@@ -73,19 +73,9 @@ impl RowMark {
     pub(crate) fn awake(agent: &SidebarAgentSnapshot) -> Self {
         let ownership = ownership_of(agent);
         let (demand, activity, _) = axes_of(agent);
-        // A tool's agent calls the operator only for a person's turn, its
-        // own or raised to it; its question, its block and every other raise
-        // are the tool's to answer, so they neither outrank a View it opened
-        // nor take the mark. The View's mark is drawn in the tool's cell, as
-        // on any agent's row, and calls no one (PRD hide-external-control
-        // B28, B29, D-38).
-        let tool = ownership == Ownership::Tool;
         // A Hide Bot thread's session calls no one from its row, whatever
         // it asks: its thread answers it first (PRD Hide Bot 2 D-22).
-        let kept = tool || ownership == Ownership::Bot;
-        if tool && agent.human_turn.is_some() {
-            return Self::Turn;
-        }
+        let kept = ownership == Ownership::Bot;
         // A View to look at is the mark only when nothing else is asked:
         // a block, a question, an approval or a raise outranks it and takes
         // the mark (D-18). Once the operator read the row it waits on no
@@ -95,13 +85,12 @@ impl RowMark {
         let running = activity == AgentActivity::Working || agent.wait.is_some();
         if agent.look.is_some()
             && !running
-            && (tool
-                || (super::axes::look_unread(agent)
-                    && demand == AgentDemand::None
-                    && !agent.blocked
-                    && agent.raised.is_empty()
-                    && agent.escalation.is_none()
-                    && agent.declared_human_turn.is_none()))
+            && super::axes::look_unread(agent)
+            && demand == AgentDemand::None
+            && !agent.blocked
+            && agent.raised.is_empty()
+            && agent.escalation.is_none()
+            && agent.declared_human_turn.is_none()
         {
             return Self::Look;
         }
@@ -112,14 +101,11 @@ impl RowMark {
             return Self::Turn;
         }
         // A demand the operator has read stays theirs until it is answered;
-        // a delegated child's is its parent's (B8, B24), and a tool's agent's
-        // is the tool's (PRD hide-external-control B28), so it waits on that
-        // answer, in progress rather than at rest.
+        // a delegated child's is its parent's (B8, B24), and a thread's
+        // session's is its thread's, so it waits on that answer, in progress
+        // rather than at rest.
         if demand != AgentDemand::None {
-            return if matches!(
-                ownership,
-                Ownership::Delegated | Ownership::Tool | Ownership::Bot
-            ) {
+            return if matches!(ownership, Ownership::Delegated | Ownership::Bot) {
                 Self::Waiting
             } else {
                 Self::Turn
@@ -315,6 +301,7 @@ pub mod phone {
     mod bot_thread;
     mod bots;
     mod missions;
+    mod notices;
     mod prs;
     mod tree;
 
@@ -323,19 +310,22 @@ pub mod phone {
     };
     pub use bot_thread::{
         PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadPage,
-        rows_of_wire,
+        PhoneThreadQuestion, rows_of_wire,
     };
     pub use bots::{
         PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots, PhoneThreadLine, PhoneThreadRow,
     };
     pub use missions::{
-        MAX_CLOSED, MAX_OPEN, PhoneAnswer, PhoneAttention, PhoneConductor, PhoneEscalation,
-        PhoneMission, PhoneMissions, PhoneNode,
+        MAX_CLOSED, MAX_OPEN, PhoneAnswer, PhoneAsk, PhoneAttention, PhoneConductor,
+        PhoneEscalation, PhoneMission, PhoneMissions, PhoneNode,
     };
+    pub use notices::PhoneNotices;
     pub use prs::{
         MAX_FILES, MAX_PRS, MAX_SETTLED, PhoneCard, PhoneChangeRequest, PhoneFeedback, PhoneFile,
         PhoneMerge, PhonePr, PhoneProject, PhonePrs, PhoneReason, PhoneWrite,
     };
+    #[cfg(test)]
+    pub(crate) use tree::fixture::with_tasks;
 
     use std::borrow::Cow;
     use std::collections::HashMap;
@@ -344,7 +334,25 @@ pub mod phone {
     use serde_json::Value;
 
     pub use crate::agent_sleep::{DormantPhase, SleepId};
+    use crate::agent_state::notice_table::{self, NoticeKind};
     use crate::model::AskSubject;
+
+    /// The 내 차례 items of the core's notice list as the phone's inputs carry
+    /// it (`navigator.notices`), each by its device and kind.
+    fn phone_turns(rest: &Value) -> Vec<(&str, NoticeKind)> {
+        rest.pointer("/navigator/notices/items")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter(|item| item.get("group").and_then(Value::as_str) == Some("needs_you"))
+            .filter_map(|item| {
+                let wire = item.get("kind").and_then(Value::as_str)?;
+                let kind = NoticeKind::ALL.iter().find(|kind| kind.wire() == wire)?;
+                let device = item.pointer("/place/device").and_then(Value::as_str)?;
+                Some((device, *kind))
+            })
+            .collect()
+    }
 
     /// Whether a project of a snapshot's `workspaces` is one the phone lists:
     /// the core keeps an automation's own folder off every list (PRD
@@ -352,12 +360,6 @@ pub mod phone {
     pub fn listed_project(workspace: &Value) -> bool {
         workspace.get("unlisted").and_then(Value::as_bool) != Some(true)
     }
-
-    /// The groups in the order the phone draws them. A bundle that knows
-    /// pins draws the sessions the operator pinned before them, from each
-    /// row's `pinned_at_unix_ms` (with-hide/hide#3587), so every row keeps
-    /// its group here for the counts and the notices.
-    pub const GROUP_ORDER: [&str; 5] = ["needs_you", "done", "revisit", "working", "seen"];
 
     /// The most bytes one application message to a phone may hold: the
     /// relay's `noise::MAX_MESSAGE`, which refuses a longer one and closes the
@@ -388,6 +390,10 @@ pub mod phone {
         count.0
     }
 
+    /// A phone row's second line.
+    /// It also crosses the peer link inside `hide_peer_protocol::told`, as `WorkRow.line`, so a change to its
+    /// shape is a peer wire change: an older build on the other machine reads it, and draws the row as from a
+    /// build that told none when it cannot (`withoutToldShapes`, `web/src/guestWork.ts`).
     #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
     pub struct Line {
         pub text: String,
@@ -433,13 +439,16 @@ pub mod phone {
         pub pane_id: String,
         /// The pane id of this agent's lineage root on the same device; itself for a root.
         pub root_pane_id: String,
-        /// Where the list puts the row: the desktop's own group, so a row with
-        /// a View to look at stands in Needs You as it does there (PRD
-        /// unseen-agent-views D-05; mobile-companion-ui B24).
+        /// The group the row stands in: a top row's is its task's, the group
+        /// the list draws it under and the 태스크 list's (`tree::groups`), so
+        /// a task with a View to look at stands in 읽을 것 or 내 차례 as it does
+        /// there (PRD unseen-agent-views D-05; mobile-companion-ui B24) and a
+        /// starred one waiting in 다시 볼 것 wears its ★ in the mark's place; a
+        /// child's is its own row's.
         pub group: String,
         /// Where the row would stand with nothing to look at, which says
-        /// whether it asks something of its own. Equal to `group` for every
-        /// row without a View to look at.
+        /// whether it asks something of its own: the row's own group, or for
+        /// a task the operator put away (해결) `seen`, since it asks nothing.
         #[serde(skip)]
         pub notice_group: String,
         /// The newest View the operator has not looked at, for a row that has
@@ -447,8 +456,8 @@ pub mod phone {
         /// Used only by notice transport.
         #[serde(skip)]
         pub look: Option<String>,
-        /// An ask the operator read and has not answered: listed in the
-        /// row's own group, drawn read, and never announced (needs-you-cleanup
+        /// An ask the operator read and has not answered: its task rests in
+        /// 쉬는 중, the row is drawn read and never announced (needs-you-cleanup
         /// D-10; operator decision 2026-11-23).
         #[serde(skip_serializing_if = "std::ops::Not::not")]
         pub read: bool,
@@ -463,11 +472,9 @@ pub mod phone {
         /// pinned, so a bundle that predates it reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub pinned_at_unix_ms: Option<u64>,
-        /// The external tool whose work the row is, by its name, which the
-        /// phone leads the row's second line with as the desktop's sidebar
-        /// row does: the phone has no tool's cell, so a tool's person's turn
-        /// or View reaches its list named (PRD hide-external-control B46,
-        /// D-52). Absent on the operator's own rows, so a phone that predates
+        /// The outside connection that started the row's work, by its name,
+        /// which the phone leads the row's second line with as the desktop's
+        /// sidebar row does (PRD hide-external-control B46). Absent on the operator's own rows, so a phone that predates
         /// it reads nothing new.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub tool: Option<String>,
@@ -496,6 +503,19 @@ pub mod phone {
         /// that predates it reads nothing new.
         #[serde(skip_serializing_if = "is_zero")]
         pub asks_behind: u64,
+        /// The questions its session put to the operator that still wait
+        /// (`SidebarAgentSnapshot::open_asks`), oldest first: the 확인할 것 of
+        /// the tray over its conversation's box, the desktop's own list
+        /// (docs/ui-behavior/session-thread/thread.md). Empty while none
+        /// waits, so a phone that predates it reads nothing new.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        pub open_asks: Vec<PhoneOpenAsk>,
+        /// How many of its direct children have a turn that has not
+        /// finished (`direct_child_counts.working`), which the tray's 도는 중
+        /// counts as sessions and names from `children`; 0 otherwise, so a
+        /// phone that predates it reads nothing new.
+        #[serde(skip_serializing_if = "is_zero")]
+        pub children_working: u64,
         /// How many subagents its agent runs inside its own session
         /// (`SidebarAgentSnapshot::subagents`), which its children toggle
         /// counts beside its children; 0 for none and for a count Hide cannot
@@ -535,6 +555,22 @@ pub mod phone {
         /// When the core last saw the agent change state; the phone counts the
         /// elapsed time from it, so time passing sends nothing.
         pub changed_at_unix_ms: Option<u64>,
+        /// When the row's ask began (`RowState::request_since`), which a 내
+        /// 차례 row's time counts from on the phone as on the desktop's 태스크
+        /// row (`taskRowSince`, mission-131); absent when it asks nothing.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub request_since_unix_ms: Option<u64>,
+        /// Since when the row waits in 다시 볼 것 or its read ask rests
+        /// (`Revisit::since_unix_ms`), which a read ask's time counts from on
+        /// both screens; absent when it has none.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub revisit_since_unix_ms: Option<u64>,
+        /// Where a top row's task stands in its group, as one key that sorts
+        /// the way the 태스크 list's order does (`tasks::Standing::key`), so a
+        /// phone mixing two computers' rows stands them by it alone; absent on
+        /// a child's row.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub standing: Option<String>,
         /// The agent's turn, the desktop row's own (`AgentTurnSnapshot`): the
         /// phone's working line and its time read it as the desktop's do. A
         /// phone reading a Mac that predates it finds none and reads
@@ -542,6 +578,11 @@ pub mod phone {
         #[serde(skip_serializing_if = "Option::is_none")]
         pub turn: Option<crate::model::AgentTurnSnapshot>,
         pub line: Option<Line>,
+        /// The row's ask as the desktop's raised rows draw it on their second
+        /// line (`state.ask`, `AskLine`), which a machine tells the machines
+        /// that may open it (`peer_work::told`). Not sent to the phone.
+        #[serde(skip)]
+        pub ask: Option<Value>,
         /// The core's chosen sentence, including a raised root's detail that
         /// the compact phone row may not draw. Used only by notice transport.
         #[serde(skip)]
@@ -588,18 +629,13 @@ pub mod phone {
         /// bare shell; nothing may be typed into the pane then.
         #[serde(skip_serializing_if = "Option::is_none")]
         pub sleep: Option<PhoneSleep>,
-        /// Whether the compact title is emphasized, independent of the detail view.
+        /// Whether the compact title is emphasized, independent of the detail
+        /// view: a top row's while its task is the operator's turn or to read,
+        /// a child's while its own row is.
         pub emphasized: bool,
         /// Whether opening the phone keeps this root notification. A read root
         /// question deliberately holds it even when the server clears its push.
         pub holds_notification: bool,
-        /// The delivery notice is already responsible for this transition: a
-        /// root in Needs You only for raised causes that notice announces.
-        pub human_notice: bool,
-        #[serde(skip)]
-        pub notification_pending: bool,
-        #[serde(skip)]
-        pub notification_finalized: bool,
         /// Its live descendants by state, for the pills a parent's row wears
         /// (PRD mobile-companion-ui B2); absent for a row with none.
         #[serde(skip_serializing_if = "Descendants::is_none")]
@@ -625,9 +661,19 @@ pub mod phone {
         /// Where the row stands among its siblings (`RowState::tree_rank`).
         #[serde(skip)]
         tree_rank: u8,
-        /// The ordering key `sort_agents` orders by (`last_activity`).
-        #[serde(skip)]
-        activity: String,
+    }
+
+    /// One question a session put to the operator that still waits, as the
+    /// row carries it (`OpenAskSnapshot`): the record's id, Hide AI's one
+    /// sentence for it, when it was asked and the agent's own sentence that
+    /// asks it, which the conversation lights when the tray's row is pressed.
+    #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+    pub struct PhoneOpenAsk {
+        pub id: String,
+        pub text: String,
+        pub at_unix_ms: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub quote: Option<String>,
     }
 
     /// What a parent's descendants are doing, counted as its pills draw them.
@@ -678,13 +724,22 @@ pub mod phone {
         }
     }
 
-    #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
+    #[derive(Clone, Debug, Deserialize, Eq, Hash, Ord, PartialEq, PartialOrd, Serialize)]
     pub struct AgentKey {
         pub device_id: String,
         pub pane_id: String,
     }
 
     impl AgentKey {
+        /// The address the phone projection uses for a core pane: a connected
+        /// device's id, or this node's, with the core's pane id kept whole.
+        pub(crate) fn for_pane(node: &str, pane: &str) -> Self {
+            Self {
+                device_id: crate::address::split_pane(node, pane).0.to_owned(),
+                pane_id: pane.to_owned(),
+            }
+        }
+
         /// The notification tag: one notification per root agent, replaced in place.
         pub fn tag(&self) -> String {
             format!("{}|{}", self.device_id, self.pane_id)
@@ -715,6 +770,9 @@ pub mod phone {
         pub checking: bool,
         #[serde(rename(deserialize = "reason"), deserialize_with = "has_sleep_reason")]
         pub attention: bool,
+        /// Where it stands in 쉬는 중, as an agent row's `standing` says it.
+        #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+        pub standing: Option<String>,
     }
 
     fn has_sleep_reason<'de, D: serde::Deserializer<'de>>(
@@ -733,15 +791,6 @@ pub mod phone {
     }
 
     impl GroupRow {
-        /// The ordering key the group sorts by: an agent's `last_activity`,
-        /// a sleeping conversation's time written as thirteen digits.
-        fn activity(&self) -> Cow<'_, str> {
-            match self {
-                Self::Agent(agent) => Cow::Borrowed(&agent.activity),
-                Self::Sleeping(session) => Cow::Owned(format!("{:013}", session.since_unix_ms)),
-            }
-        }
-
         /// The agents the row stands for: an agent and its tree, or one
         /// sleeping conversation.
         fn agents(&self) -> usize {
@@ -836,6 +885,11 @@ pub mod phone {
     #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
     pub struct Projection {
         pub groups: Vec<Group>,
+        /// The rows no task of the core holds, so neither the desktop's
+        /// 태스크 list nor the phone's lists them; kept, with their children,
+        /// so a notice or a detail still finds them.
+        #[serde(skip)]
+        pub off_list: Vec<PhoneAgent>,
         pub devices: Vec<PhoneDevice>,
         /// The core's explicit interface language (`ui_state.interface_language`)
         /// as stored, or `None` when the operator follows the system. The phone
@@ -846,6 +900,10 @@ pub mod phone {
         /// the phone draws the operator's palette (hide-color-theme D-12);
         /// the phone reads anything but `neutral` as Hide.
         pub color_theme: Option<String>,
+        /// The operator's copies of built-in agents
+        /// (`status.agent_definitions.copies`), so the phone draws a copy's
+        /// row with its base's mark under its own name (ADR 0018).
+        pub agent_copies: Vec<crate::CopiedDefinitionSnapshot>,
     }
 
     impl Projection {
@@ -861,6 +919,9 @@ pub mod phone {
                 if let GroupRow::Agent(agent) = row {
                     agent.visit(&mut all);
                 }
+            }
+            for agent in &self.off_list {
+                agent.visit(&mut all);
             }
             all.into_iter()
         }
@@ -904,8 +965,10 @@ pub mod phone {
         pub fn wire(&self) -> WireGroups<'_> {
             let beside = wire_len(&self.devices)
                 + wire_len(&self.interface_language)
-                + wire_len(&self.color_theme);
-            fit_groups(&self.groups, LIST_BUDGET.saturating_sub(beside))
+                + wire_len(&self.color_theme)
+                + wire_len(&self.agent_copies);
+            let room = LIST_BUDGET.saturating_sub(beside);
+            fit_groups(&self.groups, room)
         }
     }
 
@@ -1164,23 +1227,13 @@ pub mod phone {
         }
         let roots = roots(agents);
         for agent in agents {
-            let pinned_at = agent.get("pinned_at_unix_ms").and_then(Value::as_u64);
-            // A starred task still waits in 다시 볼 것 after it resolved
-            // itself, and a pinned one stays listed.
-            if agent.get("resolved").is_some_and(|value| !value.is_null())
-                && agent.pointer("/revisit/starred").and_then(Value::as_bool) != Some(true)
-                && pinned_at.is_none()
-            {
-                continue;
-            }
             let pane_id = str_of(agent, "pane_id");
             if pane_id.is_empty() {
                 continue;
             }
             // The core's `listed_for_operator`, as the row publishes it: a row
-            // Hide AI's home or an external tool keeps is on the phone only
-            // while it is in Needs You (PRD hide-ai-work-home B4, PRD
-            // hide-external-control B26); its detail stays reachable from there.
+            // Hide AI's home keeps is on the phone only while it is in Needs
+            // You (PRD hide-ai-work-home B4); its detail stays reachable from there.
             if agent.get("unlisted").and_then(Value::as_bool) == Some(true) {
                 continue;
             }
@@ -1192,44 +1245,39 @@ pub mod phone {
             let starred = agent.pointer("/revisit/starred").and_then(Value::as_bool) == Some(true);
             let read_ask = !starred
                 && agent.pointer("/revisit/read_ask").and_then(Value::as_bool) == Some(true);
-            // A resting row the operator starred stands in 다시 볼 것 (PRD
-            // revisit-group D-10), one that works or waits keeps its group
-            // (operator decision 2026-11-11); an ask read and left unanswered
-            // rests with its group like every list's, drawn read (operator
-            // decision 2026-11-23, replacing needs-you-cleanup B11).
-            let listed = |group: &str| match group {
-                "seen" if starred => "revisit".to_owned(),
-                group => group.to_owned(),
-            };
+            // A task the operator put away (해결) asks nothing, whatever its
+            // row still says: no notice follows it and none is held for it.
+            let put_away = agent.get("resolved").is_some_and(|value| !value.is_null());
+            let key = AgentKey::for_pane(device_id, pane_id);
             out.push(PhoneAgent {
                 whose,
-                device_id: device_id.to_owned(),
-                pane_id: pane_id.to_owned(),
+                device_id: key.device_id,
+                pane_id: key.pane_id,
                 root_pane_id: roots
                     .get(pane_id)
                     .cloned()
                     .unwrap_or_else(|| pane_id.to_owned()),
-                // The list follows the desktop's group; notices tell a View
-                // to look at from the row's own ask by the group the row would
+                // The row's own group; a top row's is its task's, set where
+                // the list places it (`tree::groups`). Notices tell a View to
+                // look at from the row's own ask by the group the row would
                 // have without it (status-model.md, A View to look at).
-                group: listed(str_of(agent, "group")),
-                notice_group: listed(
+                group: str_of(agent, "group").to_owned(),
+                notice_group: if put_away {
+                    "seen".to_owned()
+                } else {
                     agent
                         .pointer("/look/group")
                         .and_then(Value::as_str)
-                        .unwrap_or_else(|| str_of(agent, "group")),
-                ),
-                // The phone has no tool's cell, where a tool's View is drawn
-                // (PRD hide-external-control D-52), so a row the tool keeps
-                // carries no View to look at.
+                        .unwrap_or_else(|| str_of(agent, "group"))
+                        .to_owned()
+                },
                 look: agent
                     .pointer("/look/label")
                     .and_then(Value::as_str)
-                    .filter(|_| agent.pointer("/tool/owns").and_then(Value::as_bool) != Some(true))
                     .and_then(crate::agent_state::first_line_cut),
                 read: read_ask,
                 starred,
-                pinned_at_unix_ms: pinned_at,
+                pinned_at_unix_ms: agent.get("pinned_at_unix_ms").and_then(Value::as_u64),
                 tool: agent
                     .pointer("/tool/name")
                     .and_then(Value::as_str)
@@ -1256,6 +1304,14 @@ pub mod phone {
                     .get("asks_behind")
                     .and_then(Value::as_u64)
                     .unwrap_or(0),
+                open_asks: agent
+                    .pointer("/open_asks/items")
+                    .and_then(|items| Vec::<PhoneOpenAsk>::deserialize(items).ok())
+                    .unwrap_or_default(),
+                children_working: agent
+                    .pointer("/direct_child_counts/working")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
                 subagents: agent.get("subagents").and_then(Value::as_u64).unwrap_or(0),
                 subagent_rows: agent
                     .get("subagent_rows")
@@ -1276,44 +1332,30 @@ pub mod phone {
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
                 emphasized: matches!(str_of(agent, "group"), "needs_you" | "done"),
-                holds_notification: matches!(str_of(agent, "group"), "needs_you" | "done")
-                    || matches!(str_of(agent, "demand"), "question" | "approval" | "error"),
-                notification_finalized: agent
-                    .get("notification_finalized")
-                    .and_then(Value::as_bool)
-                    == Some(true)
-                    && agent.get("user_turn").is_none_or(Value::is_null)
-                    && agent.get("ask_subject").is_none_or(Value::is_null)
-                    && agent
-                        .get("raised")
-                        .and_then(Value::as_array)
-                        .is_none_or(Vec::is_empty),
-                notification_pending: agent.get("notification_pending").and_then(Value::as_bool)
-                    == Some(true),
-                human_notice: str_of(agent, "demand") == "none"
-                    && !agent
-                        .get("blocked")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false)
-                    && agent
-                        .get("raised")
-                        .and_then(Value::as_array)
-                        .is_some_and(|raised| {
-                            !raised.is_empty()
-                                && raised.iter().all(|ask| {
-                                    ask.get("human_notice").and_then(Value::as_bool) == Some(true)
-                                })
-                        }),
+                holds_notification: !put_away
+                    && (matches!(str_of(agent, "group"), "needs_you" | "done")
+                        || matches!(str_of(agent, "demand"), "question" | "approval" | "error")),
                 agent_kind: str_of(agent, "agent_kind").to_owned(),
                 title: title.to_owned(),
                 place: places.get(pane_id).map(|place| place.place.clone()),
                 project: places.get(pane_id).map(|place| place.project.clone()),
                 device_label: device_label.map(str::to_owned),
                 changed_at_unix_ms: agent.get("changed_at_unix_ms").and_then(Value::as_u64),
+                request_since_unix_ms: agent
+                    .pointer("/state/request_since")
+                    .and_then(Value::as_u64),
+                revisit_since_unix_ms: agent
+                    .pointer("/revisit/since_unix_ms")
+                    .and_then(Value::as_u64),
+                standing: None,
                 turn: agent
                     .get("turn")
                     .and_then(|turn| serde_json::from_value(turn.clone()).ok()),
                 line: line(agent),
+                ask: agent
+                    .pointer("/state/ask")
+                    .filter(|ask| ask.is_object())
+                    .cloned(),
                 detail: agent
                     .get("detail")
                     .and_then(Value::as_str)
@@ -1330,6 +1372,13 @@ pub mod phone {
                         .and_then(|lead| subject_of(lead.get("subject"))),
                     None => None,
                 }
+                // The ask the row leads with, when its wording is the ask's own
+                // (a parent that did not answer its child): it leads whatever
+                // question of the core is laid on the row behind it.
+                .or_else(|| {
+                    subject_of(agent.pointer("/state/ask/subject"))
+                        .filter(|subject| matches!(subject, AskSubject::ChildUnanswered { .. }))
+                })
                 .or_else(|| subject_of(agent.get("ask_subject"))),
                 human_turn: agent
                     .get("human_turn")
@@ -1397,21 +1446,7 @@ pub mod phone {
                     .and_then(Value::as_u64)
                     .and_then(|rank| u8::try_from(rank).ok())
                     .unwrap_or(u8::MAX),
-                activity: activity_key(agent),
             });
-        }
-    }
-
-    /// The row's ordering key (`SidebarAgentSnapshot::last_activity`), or the
-    /// thirteen digits of its change time when an older core sent none.
-    fn activity_key(agent: &Value) -> String {
-        match agent.get("last_activity").and_then(Value::as_str) {
-            Some(key) if !key.is_empty() => key.to_owned(),
-            _ => agent
-                .get("changed_at_unix_ms")
-                .and_then(Value::as_u64)
-                .map(|ms| format!("{ms:013}"))
-                .unwrap_or_default(),
         }
     }
 
@@ -1509,7 +1544,7 @@ pub mod phone {
                 }
             })
             .collect();
-        let groups = tree::groups(agents, sleeping, &GROUP_ORDER);
+        let (groups, off_list) = tree::groups(agents, sleeping, &tree::Tasks::of(rest));
         for group in &groups {
             for row in group.rows.iter().chain(&group.more) {
                 let GroupRow::Agent(agent) = row else {
@@ -1521,11 +1556,22 @@ pub mod phone {
                 else {
                     continue;
                 };
-                match group.group.as_str() {
-                    "needs_you" => machine.needs_you += 1,
-                    "working" => machine.working += 1,
-                    _ => {}
+                if group.group == "working" {
+                    machine.working += 1;
                 }
+            }
+        }
+        // Each machine's 내 차례 is what the core's one notice list stands
+        // there and the phone's 알림 tab counts, its missions', automations'
+        // and Hide Bot's lines with its agents' (mission-135 peer), so the
+        // machines' numbers add up to the tab's.
+        for (device, kind) in phone_turns(rest) {
+            if let Some(machine) = machines
+                .iter_mut()
+                .find(|machine| machine.device_id == device)
+                && notice_table::row(kind).phone_tab.is_some()
+            {
+                machine.needs_you += 1;
             }
         }
         let interface_language = rest
@@ -1536,11 +1582,22 @@ pub mod phone {
             .pointer("/ui_state/color_theme")
             .and_then(Value::as_str)
             .map(str::to_owned);
+        let agent_copies = match rest.pointer("/status/agent_definitions/copies") {
+            None | Some(Value::Null) => Vec::new(),
+            Some(copies) => serde_json::from_value(copies.clone()).unwrap_or_else(|_| {
+                crate::diagnostic!(serde_json::json!({
+                    "component": "mobile_phone", "kind": "agent_copies.projection_invalid",
+                }));
+                Vec::new()
+            }),
+        };
         Projection {
             groups,
+            off_list,
             devices: machines,
             interface_language,
             color_theme,
+            agent_copies,
         }
     }
 
@@ -1656,7 +1713,7 @@ pub mod phone {
 
         #[test]
         fn a_crowded_list_fits_one_relay_message_and_counts_every_agent_it_leaves_out() {
-            let projection = project(&crowded(), "local");
+            let projection = project(&tree::fixture::with_tasks(crowded()), "local");
             let total = rows_of(&projection.groups);
             assert_eq!(total, 40 + 61 + 140 + 160 + SLEEPING);
             assert!(
@@ -1702,7 +1759,7 @@ pub mod phone {
         }
 
         #[test]
-        fn every_other_row_goes_before_a_folded_row_that_waits_on_the_operator() {
+        fn every_other_row_goes_before_a_row_that_waits_on_the_operator() {
             // 300 asking roots, short enough to fit alone, and one working
             // root whose 200 resting children push the list over.
             let mut agents: Vec<Value> = (0..300)
@@ -1723,7 +1780,10 @@ pub mod phone {
             for (at, kid) in kids.iter().enumerate() {
                 agents.push(agent(kid, "seen", 1_000 + at as u64, json!({"delegated": true, "lineage_parent_pane_id": "w1:root", "lineage_child_pane_ids": []})));
             }
-            let projection = project(&json!({"navigator": {"agents": agents}}), "local");
+            let projection = project(
+                &tree::fixture::with_tasks(json!({"navigator": {"agents": agents}})),
+                "local",
+            );
             assert!(
                 wire_len(&projection.groups) > LIST_BUDGET,
                 "the fixture must overflow"
@@ -1784,9 +1844,12 @@ pub mod phone {
         #[test]
         fn a_list_within_the_budget_is_sent_as_it_is() {
             let projection = project(
-                &json!({"navigator": {"agents": [agent("w1:p1", "working", 1, json!({}))]}}),
+                &tree::fixture::with_tasks(
+                    json!({"navigator": {"agents": [agent("w1:p1", "working", 1, json!({}))]}}),
+                ),
                 "local",
             );
+            assert_eq!(projection.groups.len(), 1);
             let wire = projection.wire();
             assert!(matches!(wire.groups, Cow::Borrowed(_)));
             assert_eq!(wire.omitted, 0);

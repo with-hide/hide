@@ -63,6 +63,18 @@ it("opens only explicitly available protocol bundles, with no newest-version fal
   for (const version of [0, 2, -1, 1.5, NaN, Infinity]) expect(bundlePath(version, [1, 3])).toBeNull();
 });
 
+// mission-135: protocol 6 moved the phone onto the core's notice list. A Mac still at 5 opens the retained bundle 5 unchanged,
+// and a Mac at 6 the bundle 6, whichever the phone last saved.
+it("opens a computer at 5 in the retained bundle 5 and one at 6 in the bundle 6", () => {
+  const supported = [1, 3, 4, 5, 6];
+  expect(PHONE_PROTOCOL).toBe(6);
+  expect([bundlePath(5, supported), bundlePath(6, supported)]).toEqual(["/p/5/", "/p/6/"]);
+  // A computer saved at 5 is asked again, so one updated since opens the bundle 6, and one still at 5 the bundle 5.
+  expect(knownProtocol({ room: host.room, protocol: 5 }, new URLSearchParams(`host=${host.room}`), supported)).toBeNull();
+  // The bundle 6 that joined a computer at 5 hands 5 back, and the start page opens the bundle 5 at once.
+  expect(knownProtocol({ room: host.room, protocol: 6 }, new URLSearchParams(`host=${host.room}&protocol=5`), supported)).toBe(5);
+});
+
 it("opens a saved computer at its saved protocol, or at the one its join handed back, without asking the relay", () => {
   const own = PHONE_PROTOCOL;
   const supported = [1, 3, own];
@@ -156,13 +168,20 @@ it("keeps answering in order after an operation was refused", async () => {
   expect(await listing).toHaveLength(MAX_HOSTS);
 });
 
-// docs/UI_BEHAVIOR.md, Mobile companion: one saved computer opens at launch; two, a refused one, or a way back to the list stay on the list.
-it("opens the computer the address names, or the only one kept unless it refused this phone or the list was asked for", () => {
+// docs/ui-behavior/phone-app.md (mission-131): one saved computer opens at launch, two or more open on 모든 기기 through the one
+// reached last that still takes this phone; a refused one alone, or a way back to the list, stays on the list.
+it("opens the computer the address names, else the one reached last that takes this phone, unless the list was asked for", () => {
   const other = { ...host, room: "c".repeat(43) };
   const open = (search: string, hosts: PairedHost[]) => hostToOpen(new URLSearchParams(search), hosts)?.room ?? null;
   expect(open("", [])).toBeNull();
   expect(open("", [host])).toBe(host.room);
-  expect(open("", [host, other])).toBeNull();
+  expect(open("", [{ ...host, lastSeen: 5 }, { ...other, lastSeen: 9 }])).toBe(other.room);
+  expect(open("", [{ ...host, lastSeen: 9 }, { ...other, lastSeen: 5 }])).toBe(host.room);
+  // One reached later that refused this phone is no door; the first kept wins a tie, never-reached ones included.
+  expect(open("", [{ ...host, lastSeen: 5 }, { ...other, lastSeen: 9, credential: null }])).toBe(host.room);
+  expect(open("", [{ ...host, lastSeen: null }, { ...other, lastSeen: null }])).toBe(host.room);
+  expect(open("", [{ ...host, credential: null }, { ...other, credential: null }])).toBeNull();
+  expect(open("?list=1", [host, other])).toBeNull();
   expect(open("", [{ ...host, credential: null }])).toBeNull();
   expect(open("?list=1", [host])).toBeNull();
   expect(open("?add=1", [host])).toBeNull();
@@ -173,16 +192,21 @@ it("opens the computer the address names, or the only one kept unless it refused
 // PRD device-connect-iroh B62, B56: a computer's last answer to whether it offers connections between two Hides, and the machine id
 // its hello named, stay with its record in both stores, so a page opened on it while it is off still offers the gathered view and
 // the phone knows which machine it already has; a record that says something else is refused.
-it("keeps each computer's last connections answer, automations answer and machine id in the browser and in the app", async () => {
+it("keeps each computer's last connections answer and machine id in the browser and in the app", async () => {
   const browser = storage();
-  await browserStore(browser).save({ ...host, deviceConnect: true, automations: true, machine: "macbook-node" });
-  expect(readHosts(browser)[0]).toMatchObject({ deviceConnect: true, automations: true, machine: "macbook-node" });
+  await browserStore(browser).save({ ...host, deviceConnect: true, machine: "macbook-node" });
+  expect(readHosts(browser)[0]).toMatchObject({ deviceConnect: true, machine: "macbook-node" });
   const app = storage();
-  await appStore(app).save({ ...host, deviceConnect: true, automations: true, machine: "macbook-node" });
-  expect((await appStore(app).list())[0]).toMatchObject({ deviceConnect: true, automations: true, machine: "macbook-node" });
-  for (const odd of [{ deviceConnect: "yes" }, { automations: "yes" }, { machine: "" }, { machine: 7 }, { machine: "a\nb" }]) {
+  await appStore(app).save({ ...host, deviceConnect: true, machine: "macbook-node" });
+  expect((await appStore(app).list())[0]).toMatchObject({ deviceConnect: true, machine: "macbook-node" });
+  for (const odd of [{ deviceConnect: "yes" }, { machine: "" }, { machine: 7 }, { machine: "a\nb" }]) {
     const stored = storage();
     stored.setItem(HOSTS_KEY, JSON.stringify([{ ...host, ...odd }]));
     expect(() => readHosts(stored)).toThrow("host_storage_invalid");
   }
+  // A record a bundle before mission-131 saved with its automations answer still reads, and the next save drops the answer.
+  const older = storage();
+  older.setItem(HOSTS_KEY, JSON.stringify([{ ...host, automations: true }]));
+  await browserStore(older).save(readHosts(older)[0]!);
+  expect(readHosts(older)[0]).not.toHaveProperty("automations");
 });

@@ -47,11 +47,15 @@ pub(super) const OUTBOUND_QUEUE: usize = 32;
 /// order (PRD mobile-companion-ui D-18). 3 adds a page View's screenshot, a
 /// `look_head` of mode `page`. 4 adds the pull request tab's `prs` frame and
 /// its requests. 5 adds the `html` kind of a View, which an older list has no
-/// icon or word for, and its `look_head` of mode `html`. An addition (a frame type, an optional field, a request sent
-/// only from what those draw) keeps the number; it is raised only for a change
-/// an older side would misread (`docs/ARCHITECTURE.md`, the phone app), and
+/// icon or word for, and its `look_head` of mode `html`. 6 places a phone's own
+/// lines and counts its 에이전트 tab from the core's notice list (the `notices`
+/// frame, mission-135): the missions, automations and bots frames no longer
+/// carry the lists and group table a bundle of 5 places them by. An addition
+/// (a frame type, an optional field, a request sent only from what those draw)
+/// keeps the number; it is raised only for a change an older side would
+/// misread (`docs/ARCHITECTURE.md`, the phone app), and
 /// `web/src/mobile/phoneVersion.ts` carries it too.
-pub const PHONE_PROTOCOL: u32 = 5;
+pub const PHONE_PROTOCOL: u32 = 6;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum State {
@@ -164,6 +168,10 @@ pub async fn supervise(mobile: Arc<Mobile>) {
             break;
         }
         if !mobile.wanted() {
+            // No link runs now. The change that wants one again comes after
+            // the `borrow_and_update` above, so it wakes this wait even when
+            // it lands before the wait begins.
+            mobile.relay_state(State::Off);
             tokio::select! {
                 _ = changes.changed() => {},
                 _ = stopping.changed() => break,
@@ -207,6 +215,12 @@ pub async fn supervise(mobile: Arc<Mobile>) {
                 _ => "link_lost",
             },
         );
+        // A link nothing wants any more shows no failure and waits for no
+        // retry: it is simply off, which the wait above says.
+        if !mobile.wanted() {
+            attempt = 0;
+            continue;
+        }
         match result {
             Err(LinkError::Refused(reason)) => mobile.relay_state(State::Refused(reason)),
             _ => mobile.relay_state(State::Retrying),
@@ -594,7 +608,7 @@ async fn serve_link(
                 _ => None,
             },
             changed = changes.changed() => {
-                if changed.is_err() || (peers.is_empty() && !mobile.wanted()) {
+                if changed.is_err() || (peers.is_empty() && mobile.release_relay()) {
                     let _ = tokio::time::timeout(DEADLINE, socket.close(None)).await;
                     return Ok(());
                 }
@@ -620,7 +634,7 @@ async fn serve_link(
         // The last phone's session ended with nothing left to carry (it was
         // revoked, say): the link ends after its routing close, so that phone
         // heard why first.
-        if peers.len() < carried && peers.is_empty() && !mobile.wanted() {
+        if peers.len() < carried && peers.is_empty() && mobile.release_relay() {
             let _ = tokio::time::timeout(DEADLINE, socket.close(None)).await;
             return Ok(());
         }

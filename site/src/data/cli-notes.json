@@ -82,6 +82,10 @@
     "line": "Tells the operator that a step needs a person, such as a sign-in or a permission; you then end your turn and wait for the letter that says it is done.",
     "example": "hide agent ask-human auth https://github.com/login"
   },
+  "agent adopt": {
+    "line": "Takes over a live agent of your project whose parent existed and has ended with no agent after it, moving its parent link, spawn receipt and watch to you.",
+    "example": "hide agent adopt agent-7"
+  },
   "agent end": {
     "line": "Ends an agent and closes its pane, keeping its conversation so the operator can resume it; with --keep-pane only the agent's registration ends, and to end yourself you need --keep-pane, since otherwise your own pane closes before the command gets its answer.",
     "example": "hide agent end agent-7"
@@ -202,28 +206,40 @@
     "line": "Starts a new attempt to connect a device, which may ask the operator; a device that is connected, connecting or waiting on the operator gets no new attempt, and only the machine that runs Hide may ask. With --wait it waits until the device connects, needs the operator, the attempt fails or five minutes pass.",
     "example": "hide device retry mini --wait"
   },
+  "bot list": {
+    "line": "Lists the bots on this computer or the newest threads of the named bot. A bot connection sees its own bot only. Use --limit for up to 100 threads, with 20 by default.",
+    "example": "hide bot list hide --limit 50"
+  },
+  "bot send": {
+    "line": "Starts a thread with up to eight local files and returns the thread and item numbers. When running directly, add --from to show the program name beside yours.",
+    "example": "hide bot send hide --from Calendar --body \"What is due today?\" --intent due-1"
+  },
+  "bot reply": {
+    "line": "Adds a message or answers a question. Use --from for the local program name and keep it and --intent unchanged on retry. Approve commands or edits in Hide.",
+    "example": "hide bot reply 12 --from Calendar --body \"Tomorrow\" --intent date-2"
+  },
+  "bot read": {
+    "line": "Reads a Hide Bot thread as hide thread read does, each item with its id and each reply file as a path on this machine; --after reads what came after an item, and --wait waits up to ten minutes for a reply, a question, a card for the operator or the thread's end, and says which in ended.",
+    "example": "hide bot read 12 --after 7 --wait --json"
+  },
   "bot join": {
-    "line": "Connects this program, outside Hide's panes, as a bot the operator made in Settings > Bots, with the one-time code from the sentence the operator sent; the code works once, within ten minutes, and the program's later hide commands then run as that bot, in the mode the operator chose. Run again after a lost answer, it finishes with the same key.",
+    "line": "Connects this home to one bot with a code from the bot overview. The code works once, within ten minutes and before a restart. Repeat the same command if the answer was lost.",
     "example": "hide bot join K7Q4-MZ2P-X3RD"
   },
   "bot request": {
-    "line": "Asks the operator to let this program, outside Hide's panes, use hide, and waits up to ten minutes for the answer in Settings > Bots (--no-wait answers at once); once approved the program's later hide commands run as this bot, in the mode the operator chose, the whole Hide or its own work, with no second request.",
-    "example": "hide bot request --name nightly-bot"
+    "line": "Prints guidance for older callers. Run hide directly on this computer, or make a connection in the bot overview and use hide bot join with its code.",
+    "example": "hide bot request --bot hide"
   },
   "bot status": {
-    "line": "Says where this program's connection stands (not connected, waiting, connected and in which mode, refused or disconnected) without asking anything new.",
-    "example": "hide bot status --json"
+    "line": "Shows the selected bot connection or an earlier key's default --from name. The operator can use --all to list bot connections.",
+    "example": "hide bot status --all --json"
   },
   "bot leave": {
-    "line": "Disconnects this bot, as the operator's Disconnect does, and removes its key; the agents it started run on as the operator's.",
+    "line": "Disconnects the selected bot and removes its key. For a converted key, clears the default program name.",
     "example": "hide bot leave"
   },
-  "bot list": {
-    "line": "Lists the connected bots with their mode, last use and the agents and missions they started, and the requests waiting for the operator; a bot of the whole Hide runs it.",
-    "example": "hide bot list --json"
-  },
   "mission help": {
-    "line": "Prints the guide for a mission's Conductor, the agent that plans a mission and starts the agents that do its work.",
+    "line": "Lists the mission guide by role and stage. Give a topic for one part or all for the full guide.",
     "example": "hide mission help"
   },
   "mission create": {
@@ -274,6 +290,10 @@
     "line": "Opens a mission that was closed as done or as waiting for merge again, so its nodes can continue; a cancelled mission cannot be reopened.",
     "example": "hide mission reopen"
   },
+  "mission rename": {
+    "line": "Gives the mission you conduct, or one of its nodes with --node, the title the operator chose, shown on every screen until the plan gives it another one; --clear goes back to the plan's title.",
+    "example": "hide mission rename \"Billing fixes\" --node api"
+  },
   "mission take": {
     "line": "Takes over a mission whose Conductor is gone, so you become the one that runs its plan.",
     "example": "hide mission take mission-3"
@@ -315,7 +335,7 @@
     "example": "hide task show"
   },
   "wait help": {
-    "line": "Prints the guide for waiting on a pull request, its CI, a branch, a mission or a mission's node: the targets, the deadline and the notice that ends a wait.",
+    "line": "Prints the guide for waiting on a pull request, its CI, a branch, a mission, a mission's node, free memory or a command's exit code: the targets, the deadline and the notice that ends a wait.",
     "example": "hide wait help"
   },
   "wait pr": {
@@ -330,6 +350,14 @@
     "line": "Waits until another mission on this machine closes as done, or with --node until one of its nodes is done.",
     "example": "hide wait mission mission-91 --node gitlab-write"
   },
+  "wait memory": {
+    "line": "Waits until your machine's memory pressure is normal, and with a size until that much memory is also available, before a heavy build or test run; several waiters on one machine go one a minute, oldest first.",
+    "example": "hide wait memory 4GB --for 2h"
+  },
+  "wait run": {
+    "line": "Runs a command in your checkout every minute, or as often as --every says, until a run exits with code 0; a run past --timeout is ended with what it started.",
+    "example": "hide wait run \"test -f build/done\" --every 30s"
+  },
   "wait list": {
     "line": "Shows your open waits with their targets and deadlines.",
     "example": "hide wait list"
@@ -343,7 +371,7 @@
     "example": "hide automation help"
   },
   "automation add": {
-    "line": "Makes an automation: at each time of its schedule Hide starts one agent on the task, in the automation's own folder under ~/hide/automations unless --repo names a project. An automation runs at most every five minutes.",
+    "line": "Makes an automation: at each time of its schedule Hide starts one agent on the task, in the automation's own folder under ~/hide/automations unless --repo names a project; with --bot it writes the task as a new post in that Hide Bot bot's room instead. An automation runs at most every five minutes.",
     "example": "hide automation add --name 'Morning issues' --brief 'Sort the new issues' --schedule 'weekdays 09:00' --kind claude"
   },
   "automation list": {
@@ -367,7 +395,7 @@
     "example": "hide automation resume 'Morning issues'"
   },
   "automation edit": {
-    "line": "Changes an automation's name, task, schedule, agent or folder from its next run on; a run going keeps what it started with.",
+    "line": "Changes an automation's name, task, schedule, agent, folder or bot from its next run on; a run going keeps what it started with.",
     "example": "hide automation edit 'Morning issues' --schedule 'weekly mon,thu 09:00'"
   },
   "automation remove": {
@@ -617,7 +645,7 @@
     "example": "hide device request mac-mini"
   },
   "device update": {
-    "line": "Asks a paired computer whose Hide is too old to connect to update itself; its app updates to the official release and connects again.",
+    "line": "Asks a paired computer this one opens to update itself, when its Hide is too old to connect or, while the two are connected, older and installed so its app updates itself; its app updates to the official release and connects again, and hide device list says how it went.",
     "example": "hide device update mac-mini"
   },
   "device address": {

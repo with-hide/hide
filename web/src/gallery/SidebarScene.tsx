@@ -108,7 +108,9 @@ export function SidebarScene({ theme, width, scale, content, devices, front, rai
     // `mission-ask`: a mission waits on the operator with no session row to carry it, so Needs You lists the mission itself.
     // `mission-close-refused`: the same, for a mission whose nodes are all done and whose close was refused.
     // `mission-gate`: the same, for a reached review gate (PRD mission-human-gate D-23).
-    const rest = state === "mission-ask" || state === "mission-close-refused" || state === "mission-gate" ? withMissionAsk(shown, "local", Date.now(), state === "mission-ask" ? "no-conductor" : state === "mission-gate" ? "gate-nocond" : "close-refused") : shown;
+    // `mission-net`, `mission-net-parent`: a Conductor's safety net with the core's `Conductor에게 다시 맡기기`, before and after its parent got it first (mission-144 E3).
+    const asked = { "mission-ask": "no-conductor", "mission-gate": "gate-nocond", "mission-close-refused": "close-refused", "mission-net": "net-hand-back", "mission-net-parent": "net-parent" }[state ?? ""];
+    const rest = asked ? withMissionAsk(shown, "local", Date.now(), asked) : shown;
     const told = withGuestWork(peers === "on" ? withPeerWork(rest, Date.now()) : rest, guests === "on");
     // This computer's own window, the only one that lists another computer's rows.
     useShellStore.setState({ rest: told, agents: scene.agents, connection: "live", pairing: peers === "on" ? NOTHING_UNDER_WAY : null, ...(axis ? { focusedPaneId: "a1" } : {}) });
@@ -236,7 +238,7 @@ function withGuestWork(rest: SnapshotRest, on: boolean): SnapshotRest {
 function withOwnTurn(scene: { rest: SnapshotRest; agents: AgentRow[] }, on: boolean): { rest: SnapshotRest; agents: AgentRow[] } {
   if (!on) return scene;
   const agents = scene.agents.map((row) => row.pane_id === "q1" ? { ...row, group: "needs_you" as const, mark: "turn" as const, status_code: "approval" as const, demand: "approval" as const, detail: null } : row);
-  const scope: AgentScope = { ...scene.rest.navigator!.agent_scope!, tasks: { cards: [{ root: "q1", state: "needs_you", members: ["q1"], checkouts: ["hide:main"], recency: "" }], needs_you: 1, recency: "" } };
+  const scope: AgentScope = { ...scene.rest.navigator!.agent_scope!, tasks: { cards: [{ root: "q1", state: "needs_you", group: "needs_you", members: ["q1"], checkouts: ["hide:main"], recency: "" }], needs_you: 1, recency: "" } };
   const navigator = scene.rest.navigator!;
   const rest = { ...scene.rest, navigator: { ...navigator, agents, agent_scope: scope, devices: navigator.devices!.map((device) => ({ ...device, agent_scope: scope })), workspaces: navigator.workspaces!.map((row) => ({ ...row, agent_scope: scope, checkouts: row.checkouts.map((c) => ({ ...c, agent_scope: scope })) })) } } as SnapshotRest;
   return { rest, agents };

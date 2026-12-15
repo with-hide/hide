@@ -1,0 +1,41 @@
+{
+  "source": "docs/ui-behavior/desk.md",
+  "folder": "docs/ui-behavior/desk",
+  "pieces": [
+    {
+      "name": "room",
+      "title": "Desk's room, its conversation, its desk and 개요",
+      "code": [
+        "web/src/DeskScreen.tsx",
+        "web/src/desk.ts",
+        "web/src/deskRoom.ts",
+        "web/src/botWeek.ts",
+        "web/src/components/desk/",
+        "hide-core/src/runtime/desk/",
+        "hide-core/src/runtime/bot_week.rs",
+        "hide-desk/"
+      ],
+      "sections": [
+        "Desk",
+        "Hide AI: the Hide AI tool"
+      ]
+    },
+    {
+      "name": "box",
+      "title": "Desk's box, its menus and what its agent asks",
+      "code": [
+        "web/src/components/desk/desk-composer.tsx",
+        "web/src/components/desk/desk-menu.tsx",
+        "web/src/components/desk/desk-command-menu.tsx",
+        "web/src/components/desk/desk-mention-menu.tsx",
+        "web/src/components/desk/mention-input.tsx",
+        "web/src/components/desk/queue-group.tsx",
+        "web/src/deskComposer.ts",
+        "hide-desk/src/permission.rs"
+      ],
+      "sections": [
+        "The box, its menus and what Desk's agent asks"
+      ]
+    }
+  ]
+}

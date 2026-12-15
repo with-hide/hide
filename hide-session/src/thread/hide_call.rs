@@ -22,10 +22,12 @@ pub enum HideCall {
     },
     /// `hide letter send <to>`: a letter, with its body when it was written
     /// on the command line, its `--kind` as typed (`request`, `report`,
-    /// `progress`, `block`; `letter_kind`, since `kind` names the part) and
-    /// the letter it answers (`--reply-to`). `hide letter reply <id>` is a
-    /// letter of kind `reply` to the letter `<id>`: the command names no
-    /// addressee (`to` is none). The answer either call printed names the
+    /// `progress`, `block`; `letter_kind`, since `kind` names the part),
+    /// and the letter it answers (`--reply-to`). `hide letter reply <id>` is
+    /// a letter of kind `reply` to `<id>`: it names no addressee (`to` is none).
+    /// The reply's intent identifies its retained envelope in the ledger
+    /// (`address_replies` in hide-core) until the addressee is known. The intent
+    /// stays in the core and never reaches a screen. The answer either call printed names the
     /// agent the letter went to (`letter_addressee`), which takes the place
     /// of the word the command was given, a pane id or a name alike.
     Letter {
@@ -35,6 +37,8 @@ pub enum HideCall {
         letter_kind: Option<String>,
         #[serde(default)]
         reply_to: Option<String>,
+        #[serde(default, skip_serializing)]
+        intent: Option<String>,
     },
     /// `hide browser|file|diff open <target>`: a View the session opened,
     /// by the target as typed, and the View id its answer named when the
@@ -123,11 +127,120 @@ pub fn letter_addressee(output: &str) -> Option<String> {
         if answer["ok"] != true {
             return None;
         }
-        answered(&answer)["to"]
+        let letter = answered(&answer);
+        letter["sent_to"]
             .as_str()
+            .or_else(|| letter["to"].as_str())
             .filter(|to| !to.is_empty())
             .map(str::to_owned)
     })
+}
+
+/// Whether a `hide letter send` or `hide letter reply` call's output printed
+/// its refusal: the letter was not sent. A refusal the shell cut short
+/// (`| head -c 20`) still starts as one: the answer's first field is `ok`.
+pub fn letter_refused(output: &str) -> bool {
+    let starts_refusal = |text: &str| {
+        text.trim_start()
+            .strip_prefix('{')
+            .and_then(|rest| rest.trim_start().strip_prefix(r#""ok""#))
+            .and_then(|rest| rest.trim_start().strip_prefix(':'))
+            .and_then(|rest| rest.trim_start().strip_prefix("false"))
+            .is_some_and(|rest| {
+                let rest = rest.trim_start();
+                rest.is_empty() || rest.starts_with([',', '}'])
+            })
+    };
+    starts_refusal(output)
+        || output.lines().any(|line| match printed(line) {
+            Some(answer) => answer["ok"] == false,
+            None => starts_refusal(line),
+        })
+}
+
+/// The part of a letter's result the thread needs to place its recipient.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LetterAnswer {
+    Addressed(String),
+    Refused,
+    Completed(Option<u64>),
+}
+
+impl LetterAnswer {
+    pub fn of(update: &Value) -> Option<Self> {
+        if update["sessionUpdate"] != "tool_call_update" {
+            return None;
+        }
+        let texts = || {
+            update["content"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|content| content["content"]["text"].as_str())
+        };
+        if let Some(to) = texts().find_map(letter_addressee) {
+            return Some(Self::Addressed(to));
+        }
+        match update["status"].as_str() {
+            Some("failed") => Some(Self::Refused),
+            _ if texts().any(letter_refused) => Some(Self::Refused),
+            Some("completed") => Some(Self::Completed(update["_meta"]["hide"]["at_ms"].as_u64())),
+            _ => None,
+        }
+    }
+
+    /// Merge the result with the command that made it. A cut result leaves
+    /// a reply's intent available so the core can find its own envelope.
+    pub fn apply(&self, part: &mut HideCall) -> bool {
+        let HideCall::Letter {
+            to,
+            reply_to,
+            intent,
+            ..
+        } = part
+        else {
+            return false;
+        };
+        match self {
+            Self::Addressed(name) if to.as_ref() != Some(name) => {
+                *to = Some(name.clone());
+                *intent = None;
+                true
+            }
+            Self::Refused => {
+                *intent = None;
+                true
+            }
+            Self::Completed(_) => to.is_none() && reply_to.is_some(),
+            _ => false,
+        }
+    }
+
+    /// Rejoin a later result to a reply the thread first reads on an older
+    /// page. Only a clipped completion asks the ledger to recover an address.
+    pub fn recover_reply(&self, id: &str, part: &mut HideCall) -> Option<Value> {
+        if !matches!(
+            part,
+            HideCall::Letter {
+                to: None,
+                reply_to: Some(_),
+                intent: Some(_),
+                ..
+            }
+        ) {
+            return None;
+        }
+        self.apply(part);
+        let Self::Completed(at_ms) = self else {
+            return None;
+        };
+        Some(serde_json::json!({
+            "sessionUpdate": "tool_call_update",
+            "status": "completed",
+            "toolCallId": id,
+            "_meta": {"hide": {"at_ms": at_ms}}
+        }))
+    }
 }
 
 /// The View a `hide browser|file|diff open` call's output names: the
@@ -179,12 +292,14 @@ fn read(args: &[String]) -> Option<HideCall> {
             body: option(tail, "--body"),
             letter_kind: option(tail, "--kind"),
             reply_to: option(tail, "--reply-to"),
+            intent: None,
         }),
         ("letter", Some("reply")) => Some(HideCall::Letter {
             to: None,
             body: option(tail, "--body"),
             letter_kind: Some("reply".to_owned()),
             reply_to: Some(positional(tail, &["--intent", "--body"])?.to_owned()),
+            intent: option(tail, "--intent"),
         }),
         ("browser" | "file" | "diff", Some("open")) => Some(HideCall::View {
             view: match verb.as_str() {
@@ -242,6 +357,7 @@ mod tests {
             body: body.map(str::to_owned),
             letter_kind: kind.map(str::to_owned),
             reply_to: None,
+            intent: None,
         }
     }
 
@@ -282,6 +398,7 @@ mod tests {
                     body: Some("ok".to_owned()),
                     letter_kind: Some("request".to_owned()),
                     reply_to: Some("letter-5".to_owned()),
+                    intent: None,
                 }),
             ),
             // A reply names the letter it answers, not its addressee.
@@ -292,6 +409,7 @@ mod tests {
                     body: Some("고쳤어요".to_owned()),
                     letter_kind: Some("reply".to_owned()),
                     reply_to: Some("letter-9".to_owned()),
+                    intent: Some("m:a".to_owned()),
                 }),
             ),
             (
@@ -415,6 +533,23 @@ mod tests {
             env!("CARGO_MANIFEST_DIR")
         );
         std::fs::read_to_string(&path).unwrap_or_else(|error| panic!("{path}: {error}"))
+    }
+
+    #[test]
+    fn a_letter_call_reads_as_refused_only_when_its_output_says_so_even_cut() {
+        assert!(letter_refused(
+            r#"{"ok":false,"error":{"code":"letter_not_found"}}"#
+        ));
+        assert!(letter_refused(r#"{"ok":false,"error":{"#));
+        assert!(letter_refused("{\n  \"ok\": false,"));
+        assert!(!letter_refused(r#"{"ok":true,"value":{"#));
+        assert!(!letter_refused("Exit code 1"));
+    }
+
+    #[test]
+    fn a_repeated_reply_receipt_names_the_original_recipient_after_a_handoff() {
+        let receipt = r#"{"ok":true,"value":{"id":"letter-7","to":"agent-8","sent_to":"agent-5"}}"#;
+        assert_eq!(letter_addressee(receipt).as_deref(), Some("agent-5"));
     }
 
     #[test]

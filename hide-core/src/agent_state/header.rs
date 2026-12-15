@@ -337,7 +337,11 @@ pub(crate) fn of(
                     .declared_human_turn
                     .as_ref()
                     .map(crate::model::DeclaredHumanTurn::subject),
-                _ => agent.ask_subject.clone().filter(|_| kind == "answer"),
+                // What stopped it on a screen only a person ends says the
+                // band's reason, whatever it asks.
+                _ => agent.ask_subject.clone().filter(|subject| {
+                    kind == "answer" || matches!(subject, crate::model::AskSubject::Screen { .. })
+                }),
             },
         }),
         ..Header::default()

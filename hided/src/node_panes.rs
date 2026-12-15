@@ -189,6 +189,8 @@ impl NodePanes {
                 &node,
                 &path,
                 &request_id,
+                // A plain shell of the device's account: a person's.
+                None,
             );
             if let Err((reason, _)) = &outcome {
                 record_refusal(&node, None, reason, "core");

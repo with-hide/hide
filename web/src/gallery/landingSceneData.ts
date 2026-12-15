@@ -236,10 +236,10 @@ export function landingSidebar(nowMs: number, expanded: string[], width: number,
 /** What each kind of agent is called when nothing better names it: the provider fallback of Task identity. */
 const PROVIDERS: Record<string, string> = { claude: "Claude Code", codex: "Codex", pi: "Pi", antigravity: "Antigravity" };
 
-/** A native question's first line, as the row shows it without Hide AI (40 characters with the ellipsis). */
+/** A native question's first line, as the row shows it without Hide AI (cut at 80 characters with an ellipsis). */
 const NATIVE_QUESTIONS: Record<string, string> = {
   a3: "Merge both into main?",
-  q1: "Which format should the export use, CS…",
+  q1: "Which format should the export use, CSV or JSON?",
   a2c1: "Should the CSV export lead the notes?",
 };
 
@@ -371,7 +371,7 @@ export function landingWorkspace(nowMs: number, width: number, expanded: string[
     pane_layouts: [{ workspace_id: project.id, tab_id: tab.id!, focused_pane_id: HERO_PANES[1], zoomed: false, root: { type: "split", direction: "right", ratio: 0.5, first: { type: "pane", pane_id: HERO_PANES[0] }, second: { type: "pane", pane_id: HERO_PANES[1] } } }],
     workspace_view: {
       agent_layout: { root: { area: { id: "g1", active: tab.id, displays: [{ id: tab.id! }] } }, active_area: "g1", canvases: {}, limits: { areas: 4, depth: 3, displays: 64 }, display_count: 1 },
-      device_id: "local", path: main.path, open: true, tray: { tab_id: "t1", shown: false, count: 0 }, tool: "project", document_width: HERO_LANE_WIDTH, explorer_width: null, panel_width: HERO_LANE_WIDTH, lane_called: 0, lane_calls: 0, lane_called_side: "view",
+      device_id: "local", path: main.path, open: true, tray: { tab_id: "t1", shown: false, count: 0 }, tool: "project", document_width: HERO_LANE_WIDTH, explorer: false, panel_width: HERO_LANE_WIDTH, lane_called: 0, lane_calls: 0, lane_called_side: "view",
       layout: { root: { area: { id: "v1", active: null, displays: [] } }, active_area: "v1", limits: { areas: 4, depth: 3, displays: 32 }, display_count: 0 },
     },
     terminal: { headers: { a1: { working: true, notice: null, band: null } } },
@@ -467,30 +467,30 @@ const HERO_STATUS = {
 const HERO_DOTS = ["clean", "changed", "changed", "unpushed", "clean", "removable"] as const;
 
 /** Which state each of the story's lineage roots is in on the 태스크 list, and how far its pull request got. */
-const TASK_STATES: Record<string, { state: TaskCardScope["state"]; stage?: TaskCardScope["stage"] }> = {
-  a3: { state: "needs_you", stage: 3 },
-  q1: { state: "needs_you", stage: 1 },
-  a1: { state: "waiting", stage: 2 },
-  q2: { state: "done", stage: 2 },
-  e1: { state: "working", stage: 1 },
-  a2: { state: "revisit" },
-  tn1: { state: "revisit" },
+const TASK_STATES: Record<string, Pick<TaskCardScope, "state" | "group" | "stage">> = {
+  a3: { state: "needs_you", group: "needs_you", stage: 3 },
+  q1: { state: "needs_you", group: "needs_you", stage: 1 },
+  a1: { state: "waiting", group: "working", stage: 2 },
+  q2: { state: "done", group: "done", stage: 2 },
+  e1: { state: "working", group: "working", stage: 1 },
+  a2: { state: "revisit", group: "revisit" },
+  tn1: { state: "revisit", group: "revisit" },
 };
 
 /** Where a root stands with Hide AI off instead: the release notes' question was only in plain text, so it is not waited on. */
-const TASK_STATES_WITHOUT_AI: typeof TASK_STATES = { a2: { state: "working" } };
+const TASK_STATES_WITHOUT_AI: typeof TASK_STATES = { a2: { state: "working", group: "working" } };
 
 /** The device's tasks as the core lists them: each of the story's lineage roots with everything it started, in the checkouts it works in. */
 export function landingTasks(agents: AgentRow[], workspaces: Workspace[], nowMs: number, ai = true): { cards: TaskCardScope[]; needs_you: number; recency: string } {
   const where = new Map(workspaces.flatMap((project) => project.checkouts.flatMap((checkout) => checkout.tabs.flatMap((tab) => tab.panes.map((pane) => [pane.id, checkout.id] as const)))));
   const descendants = (pane: string): string[] => agents.filter((row) => row.lineage_parent_pane_id === pane).flatMap((row) => [row.pane_id, ...descendants(row.pane_id)]);
   const states = ai ? TASK_STATES : { ...TASK_STATES, ...TASK_STATES_WITHOUT_AI };
-  const cards = Object.entries(states).flatMap(([root, { state, stage }], index) => {
+  const cards = Object.entries(states).flatMap(([root, { state, group, stage }], index) => {
     const checkout = where.get(root);
     if (!checkout) return [];
     const members = [root, ...descendants(root)];
     const checkouts = [...new Set(members.map((pane) => where.get(pane)).filter((id): id is string => id !== undefined))];
-    return [{ root, state, members, checkouts, recency: new Date(nowMs - index * 4 * MINUTE).toISOString(), ...(stage ? { stage } : {}) }];
+    return [{ root, state, group, members, checkouts, recency: new Date(nowMs - index * 4 * MINUTE).toISOString(), ...(stage ? { stage } : {}) }];
   });
   return { cards, needs_you: cards.filter((card) => card.state === "needs_you").length, recency: cards[0]?.recency ?? "" };
 }

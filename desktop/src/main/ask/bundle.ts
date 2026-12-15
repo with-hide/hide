@@ -1,0 +1,278 @@
+// The ask bundle (`web/src/hostAsk.ts`) built from what agent-desktop read at
+// the press: its window list entry for the picked window and its snapshot of
+// that window. Pure: the screen, the read and the picture come in, the bundle
+// goes out, so the format is pinned by a test without a screen.
+//
+// The rules are report-round3-context's 묶음 규격 and report-round4-region's
+// 영역 묶음 규격: text in reading order with roles and bounds, actionable
+// elements with bounds, whether each showed on the screen, and, past a cap,
+// a fixed drop order with every drop counted.
+
+import { ASK_BUNDLE_VERSION, ASK_LIMITS, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPickedElement, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
+import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
+import { findNodeByPath, type PickElement } from "./pick";
+import { area, intersect } from "./rect";
+import { CONTROL_ROLES, foldRole, nodeRole, repeatsInnerText, shownAtPress } from "./roles";
+
+/** agent-desktop's action names as the bundle spells them. */
+const ACTIONS: Readonly<Record<string, string>> = { Click: "click", SetValue: "set-value", TypeText: "type", Scroll: "scroll", Select: "select", Toggle: "toggle", Expand: "expand", Collapse: "collapse" };
+/** Controls a press reaches even when the app lists no action for it. */
+const PRESSABLE = new Set(["button", "link", "checkbox", "radiobutton", "tab", "menuitem", "menubutton", "switch", "option", "combobox"]);
+/** Controls whose value is what a person typed or chose. */
+const VALUED = new Set(["textfield", "textarea", "edit", "combobox", "slider", "searchfield"]);
+const KEPT_STATES = new Set(["disabled", "focused", "checked", "selected", "expanded", "readonly", "secure"]);
+/** Containers kept as a line of their own, so the reader sees the structure the words sit in. */
+const STRUCTURE = new Set(["list", "table", "grid", "outline", "toolbar", "tablist", "dialog", "alert", "heading", "row", "listitem", "article", "webarea"]);
+/** Lists whose rows an app may load as they scroll; inside web content nothing says how many there are. */
+const ROW_LISTS = new Set(["list", "table", "grid", "outline", "feed"]);
+/** An address as an address field shows one: a scheme, or a host with a dot, then anything. */
+const URL_SHAPE = /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/i;
+/** A web list shorter than this fits on the screen and is not worth a note; a longer one may have loaded only part of its rows. */
+const LOADED_LIST_ROWS = 10;
+/** Lists noted at most, the longest first; the rest are counted in `dropped.lists`. */
+const NOTED_LISTS = 10;
+/** report-round4-region's proposal: an element this much inside a region counts as picked whole. */
+const FULL_COVERAGE = 0.8;
+
+export type BundleInput = {
+  kind: "window" | "region" | "element";
+  unit: "point" | "pixel";
+  capturedAt: number;
+  /** When the window's tree was read. */
+  readAt: number;
+  /** The picked window, `bounds` being its visible frame when `frame` says so. */
+  window: AdWindow & { bounds: AdRect };
+  frame: AskBundle["window"]["frame"];
+  snapshot: AdSnapshot;
+  /** The displays' bounds, in `unit`. */
+  displays: readonly AdRect[];
+  /** The windows in front of the picked one at the press, in `unit`. */
+  inFront: readonly AdRect[];
+  /** Region picks only, on the whole screen, in `unit`. */
+  region?: AdRect;
+  /** Element picks only: the hit-tested element resolved from `snapshot.tree`. */
+  picked?: PickElement;
+  image: AskImage | null;
+  imageState: AskBundle["completeness"]["image"];
+  textState: AskBundle["completeness"]["text"];
+};
+
+const clean = (text: string | undefined): string => (text ?? "").replace(/[\u200b\ufeff]/g, "").trim();
+const rect = (b: AdRect): AskRect => [Math.round(b.x), Math.round(b.y), Math.round(b.width), Math.round(b.height)];
+
+
+/** The address a window shows: a web area's own, else an address field's inside a toolbar. */
+function addressOf(tree: AdNode): string | null {
+  const walk = (node: AdNode, inToolbar: boolean): string | null => {
+    const value = clean(node.value);
+    if (value && URL_SHAPE.test(value) && (node.role === "webarea" || (inToolbar && VALUED.has(node.role)))) return value;
+    for (const child of node.children ?? []) {
+      const found = walk(child, inToolbar || node.role === "toolbar");
+      if (found) return found;
+    }
+    return null;
+  };
+  return walk(tree, false);
+}
+
+type Drafted = AskPiece & { structural: boolean };
+
+/** Whether any ancestor along `path` in `tree` is a `webarea` (so element subtrees keep web-list semantics). */
+function ancestorInWeb(tree: AdNode, id: string): boolean {
+  if (!id) return tree.role === "webarea";
+  let current: AdNode | undefined = tree;
+  if (current.role === "webarea") return true;
+  for (const part of id.split(".")) {
+    current = current?.children?.[Number(part)];
+    if (!current) return false;
+    if (current.role === "webarea") return true;
+  }
+  return false;
+}
+
+export function buildBundle(input: BundleInput): AskBundle {
+  const win = input.window.bounds;
+  const region = input.region;
+  const picked = input.kind === "element" ? input.picked : undefined;
+  const dropped: Record<string, number> = {};
+  const drop = (reason: string, count = 1) => (dropped[reason] = (dropped[reason] ?? 0) + count);
+  const lists: AskList[] = [];
+  const pieces: Drafted[] = [];
+  const elements: AskElement[] = [];
+  let focus: AskBundle["focus"] = null;
+
+  // A text past its cap keeps its first characters and an ellipsis, within the cap, and the cut is counted.
+  const cut = (text: string, max: number): string => {
+    if (text.length <= max) return text;
+    drop("cut");
+    return `${text.slice(0, max - 1)}…`;
+  };
+  const bounds = (b: AdRect | undefined): AskBounds | null => (b ? { screen: rect(b), window: rect({ ...b, x: b.x - win.x, y: b.y - win.y }) } : null);
+
+  const visit = (node: AdNode, depth: number, labelAbove: string, inWeb: boolean) => {
+    const role = nodeRole(node);
+    const states = node.states ?? [];
+    const kids = node.children ?? [];
+    const web = inWeb || role === "webarea";
+    if (node.children_count !== undefined && node.children_count > kids.length) {
+      lists.push({ role: foldRole(role), shown: kids.length, total: node.children_count, range: "complete" });
+      drop("rows_not_loaded", node.children_count - kids.length);
+    } else if (inWeb && ROW_LISTS.has(role) && kids.length >= LOADED_LIST_ROWS) {
+      lists.push({ role: foldRole(role), shown: kids.length, total: null, range: "loaded" });
+    }
+    let coverage: Pick<AskPiece, "coverage" | "covered" | "confidence"> = {};
+    if (region && !node.bounds && role !== "window") {
+      // With no place on the screen it cannot be shown to lie in the region: a control or a leaf is left out and counted, a container walked.
+      if (kids.length === 0 || CONTROL_ROLES.has(role)) drop("unplaced");
+      else for (const child of kids) visit(child, depth, labelAbove, web);
+      return;
+    }
+    if (region && node.bounds && role !== "window") {
+      const inside = intersect(node.bounds, region);
+      if (!inside) {
+        // Nothing of it is in the region: a control or a leaf goes, a container is walked for what is.
+        if (kids.length === 0 || CONTROL_ROLES.has(role)) drop("outside");
+        else for (const child of kids) visit(child, depth, labelAbove, web);
+        return;
+      }
+      const covered = area(node.bounds) > 0 ? area(inside) / area(node.bounds) : 1;
+      const full = covered >= FULL_COVERAGE;
+      coverage = { coverage: full ? "full" : "partial", covered: Math.round(covered * 100) / 100, confidence: full ? 1 : 0.5 };
+    }
+    let text = role === "statictext" || role === "text" ? clean(node.value) || clean(node.name) : clean(node.name) || clean(node.description);
+    const control = CONTROL_ROLES.has(role) && node.ref_id !== undefined;
+    // A label inside a control that only repeats the control's name is said once.
+    if (text && labelAbove && labelAbove.includes(text) && !control) {
+      drop("duplicate");
+      text = "";
+    }
+    const visible = shownAtPress(node.bounds, states, win, input.displays, input.inFront);
+    const kept = states.filter((state) => KEPT_STATES.has(state)).sort();
+    const value = VALUED.has(role) ? clean(node.value) : "";
+    let piece: Drafted | null = null;
+    if (control) {
+      const actions = (node.available_actions ?? []).map((action) => ACTIONS[action]).filter((action): action is string => action !== undefined);
+      if (PRESSABLE.has(role) && !actions.includes("click")) actions.unshift("click");
+      const element: AskElement = { ref: node.ref_id!, role: foldRole(role), name: cut(text, ASK_LIMITS.nameChars), actions, bounds: bounds(node.bounds), visible };
+      if (value) element.value = cut(value, ASK_LIMITS.valueChars);
+      if (kept.length > 0) element.states = kept;
+      elements.push(element);
+      if (states.includes("focused")) focus = { ref: element.ref, role: element.role, name: element.name, value: element.value ?? "" };
+      piece = { role: element.role, text: cut(text, ASK_LIMITS.pieceChars), depth, ref: element.ref, bounds: element.bounds, visible, structural: false, ...coverage };
+      if (element.value) piece.value = element.value;
+      if (kept.length > 0) piece.states = kept;
+    } else if (text && role !== "window") {
+      // A container whose name only repeats the words inside it keeps its place and loses the name.
+      if (repeatsInnerText(node, text)) {
+        drop("duplicate");
+        text = "";
+      }
+      piece = { role: foldRole(role), text: cut(text, ASK_LIMITS.pieceChars), depth, bounds: bounds(node.bounds), visible, structural: text === "", ...coverage };
+      if (kept.includes("selected")) piece.states = ["selected"];
+    } else if (STRUCTURE.has(role) && kids.length > 0) {
+      piece = { role: foldRole(role), text: "", depth, bounds: bounds(node.bounds), visible, structural: true, ...coverage };
+    } else if (kids.length === 0) {
+      drop("empty");
+    }
+    if (piece) pieces.push(piece);
+    const below = piece ? depth + 1 : depth;
+    for (const child of kids) visit(child, below, control ? text : "", web);
+  };
+  const root = picked ? findNodeByPath(input.snapshot.tree, picked.id) : input.snapshot.tree;
+  // The element was found in this same snapshot, so its path always resolves; one that does not is a host bug, not a smaller pick.
+  if (!root) throw new Error("the picked element is not in the snapshot it was found in");
+  const rootInWeb = picked ? ancestorInWeb(input.snapshot.tree, picked.id) : false;
+  visit(root, 0, "", rootInWeb);
+
+  let kept = prune(pieces);
+  // Over the cap: what did not show goes first, from the top, then the oldest lines from the top, never the newest at
+  // the bottom, where a composer and the latest messages sit; a window whose text is all off screen keeps its newest.
+  const length = (piece: Drafted) => piece.text.length + (piece.value?.length ?? 0);
+  let total = kept.reduce((sum, piece) => sum + length(piece), 0);
+  if (total > ASK_LIMITS.textChars) {
+    const left = [...kept];
+    for (let index = 0; index < left.length && total > ASK_LIMITS.textChars; ) {
+      const piece = left[index]!;
+      if (piece.structural || piece.visible) {
+        index += 1;
+        continue;
+      }
+      left.splice(index, 1);
+      total -= length(piece);
+      drop("offscreen");
+    }
+    while (total > ASK_LIMITS.textChars) {
+      const oldest = left.findIndex((piece) => !piece.structural);
+      if (oldest < 0) break;
+      total -= length(left[oldest]!);
+      left.splice(oldest, 1);
+      drop("over_budget");
+    }
+    kept = prune(left);
+  }
+  // Over the element cap: what did not show goes first, from the end, then the end of the list (report-round3-context).
+  const shownElements = [...elements];
+  while (shownElements.length > ASK_LIMITS.elements) {
+    const hidden = shownElements.findLastIndex((element) => !element.visible);
+    if (hidden < 0) break;
+    shownElements.splice(hidden, 1);
+    drop("offscreen_elements");
+  }
+  if (shownElements.length > ASK_LIMITS.elements) {
+    drop("elements", shownElements.length - ASK_LIMITS.elements);
+    shownElements.length = ASK_LIMITS.elements;
+  }
+
+  // A list the app reported its total for is noted before a web list, then the longest first.
+  const noted = [...lists].sort((a, b) => Number(b.total !== null) - Number(a.total !== null) || b.shown - a.shown);
+  if (noted.length > NOTED_LISTS) drop("lists", noted.length - NOTED_LISTS);
+  const bundle: AskBundle = {
+    v: ASK_BUNDLE_VERSION,
+    kind: input.kind,
+    unit: input.unit,
+    capturedAt: input.capturedAt,
+    readAt: input.readAt,
+    app: { name: input.snapshot.app || input.window.app_name, pid: input.window.pid },
+    window: { id: input.window.id, title: cut(clean(input.window.title), ASK_LIMITS.nameChars), bounds: rect(win), frame: input.frame, url: addressOf(input.snapshot.tree) },
+    focus,
+    pieces: kept.map(published),
+    elements: shownElements,
+    image: input.image,
+    completeness: { source: "accessibility", complete: input.snapshot.complete, lists: noted.slice(0, NOTED_LISTS), dropped, text: input.textState, image: input.imageState },
+  };
+  if (region) bundle.region = { screen: rect(region), window: rect({ ...region, x: region.x - win.x, y: region.y - win.y }) };
+  if (picked) {
+    const lines = kept
+      .map((piece) => (piece.value && piece.value !== piece.text ? (piece.text ? `${piece.text}: ${piece.value}` : piece.value) : piece.text))
+      .filter((line) => line.length > 0);
+    const subtreeText = lines.length > 0 ? lines.join("\n") : picked.snippet || picked.name;
+    const pickedElement: AskPickedElement = {
+      ...(picked.ref ? { ref: picked.ref } : {}),
+      role: picked.role,
+      name: cut(picked.name, ASK_LIMITS.nameChars),
+      text: cut(subtreeText, ASK_LIMITS.textChars),
+      bounds: { screen: rect(picked.bounds), window: rect({ ...picked.bounds, x: picked.bounds.x - win.x, y: picked.bounds.y - win.y }) },
+      fullyVisible: picked.fullyVisible,
+    };
+    bundle.picked = pickedElement;
+  }
+  return bundle;
+}
+
+/** A drafted piece without the builder's own mark. */
+function published(draft: Drafted): AskPiece {
+  const piece: AskPiece & { structural?: boolean } = { ...draft };
+  delete piece.structural;
+  return piece;
+}
+
+/** Drops structural lines with nothing under them, the way an empty folder is left out of a listing. */
+function prune(pieces: readonly Drafted[]): Drafted[] {
+  const out: Drafted[] = [];
+  for (const piece of [...pieces].reverse()) {
+    const next = out[0];
+    if (piece.structural && (!next || next.depth <= piece.depth)) continue;
+    out.unshift(piece);
+  }
+  return out;
+}

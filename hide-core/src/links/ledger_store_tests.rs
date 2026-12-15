@@ -4525,3 +4525,148 @@ fn a_first_version_20_store_takes_the_read_state_of_its_names() {
     store.apply_ledger_update(&agent_title("B", true)).unwrap();
     assert_eq!(titled(&store).0.as_deref(), Some("B"));
 }
+
+/// PRD bot-thread-analysis D-09, D-11, D-14, B9, B11, B16, B17: a Hide Bot
+/// thread's conversation is in each project its record names, its lines
+/// named by the thread; one that names no project is in none; once the
+/// thread is gone its open lines leave, and a line a backlog item took stays,
+/// its origin naming the thread gone at the line's item.
+#[test]
+fn a_thread_is_in_each_project_it_worked_in_and_its_open_lines_leave_with_it() {
+    let directory = tempfile::tempdir().unwrap();
+    let (mut store, _) = LinkStore::open(&directory.path().join("links.sqlite3")).unwrap();
+    let project = origin_project("device-a", "acme/app", 0);
+    store.apply_project(&project, 500).unwrap();
+    let follow_up = |text: &str| NewMissedWork {
+        kind: MissedKind::FollowUp,
+        text: text.into(),
+        same_as: None,
+        operator_only: None,
+        to_parent: false,
+        quote: None,
+    };
+    let thread = SessionIdentity::thread("device-a", 75);
+    let elsewhere = SessionIdentity::thread("device-a", 76);
+    for (identity, places) in [
+        (&thread, vec![("device-a".to_owned(), "/repo".to_owned())]),
+        (&elsewhere, Vec::new()),
+    ] {
+        for update in [
+            LedgerUpdate::Requests {
+                session: identity.clone(),
+                cwd: String::new(),
+                path: None,
+                requests: vec![RecordedRequest {
+                    offset: 4,
+                    at_unix_ms: 4_000,
+                    text: "릴리스 준비해줘".into(),
+                    author: WorkAuthor::Operator,
+                    ..RecordedRequest::default()
+                }],
+            },
+            LedgerUpdate::Thread {
+                session: identity.clone(),
+                bot: "bot-2".into(),
+                bot_name: "지킬".into(),
+                places,
+            },
+            LedgerUpdate::TurnEnd {
+                session: identity.clone(),
+                offset: 4,
+                started_at_unix_ms: 4_000,
+                at_unix_ms: 4_500,
+                end: LabelEnd::Done,
+                work_author: true,
+                asks_answered: Some(crate::links::ledger::AsksAnswered::Operator),
+                line: "준비했어요".into(),
+                turn_witness: None,
+                judgment: TurnJudgment {
+                    missed: vec![follow_up("tray 동작 확인 못함"), follow_up("문서 갱신")],
+                    ..Default::default()
+                },
+            },
+        ] {
+            store.apply_ledger_update(&update).unwrap();
+        }
+    }
+    let summaries = store.ledger_summaries(&project.key).unwrap();
+    let sessions: Vec<_> = summaries.iter().map(|summary| &summary.session).collect();
+    assert_eq!(sessions, [&thread], "only the thread that worked here");
+    // A write to the thread reaches its projects' next summary pass.
+    let reach = store
+        .session_reach(&std::collections::BTreeSet::from([thread.clone()]))
+        .unwrap();
+    assert!(
+        reach
+            .places
+            .contains(&("device-a".to_owned(), "/repo".to_owned())),
+        "{:?}",
+        reach.places
+    );
+    let summary = &summaries[0];
+    assert_eq!(
+        summary.thread,
+        Some(ThreadSource {
+            bot: "bot-2".into(),
+            bot_name: "지킬".into(),
+            number: 75,
+            item: None,
+            gone: false,
+        })
+    );
+    assert_eq!(summary.open_missed, 2);
+    assert!(summary.missed.iter().all(|missed| missed.turn_offset == 4));
+
+    let taken = summary
+        .missed
+        .iter()
+        .find(|missed| missed.text == "문서 갱신")
+        .unwrap()
+        .id
+        .clone();
+    let key = "local:/repo#3".to_owned();
+    store
+        .ledger_call(LedgerCall::BacklogLocal {
+            source: MissedSource {
+                session: thread.clone(),
+                id: taken,
+            },
+            backlog_key: key.clone(),
+        })
+        .unwrap();
+    store
+        .apply_ledger_update(&LedgerUpdate::ThreadGone {
+            session: thread.clone(),
+        })
+        .unwrap();
+    let left: Vec<_> = store
+        .ledger_record(&thread)
+        .unwrap()
+        .missed
+        .into_iter()
+        .map(|missed| (missed.text, missed.status))
+        .collect();
+    assert_eq!(left, [("문서 갱신".to_owned(), MissedStatus::Backlog)]);
+    assert!(
+        store.ledger_summaries(&project.key).unwrap().is_empty(),
+        "a gone thread is in no project's list"
+    );
+    let LedgerAnswer::Origin(Some(origin)) = store
+        .ledger_call(LedgerCall::BacklogOrigin {
+            target: BacklogTarget::for_project("device-a", "/repo", &key).unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("expected the item's origin")
+    };
+    assert_eq!(
+        origin.thread,
+        Some(ThreadSource {
+            bot: "bot-2".into(),
+            bot_name: "지킬".into(),
+            number: 75,
+            item: Some(4),
+            gone: true,
+        })
+    );
+}

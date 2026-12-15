@@ -56,6 +56,25 @@ export function useKeyboardOwner(): KeyboardOwner {
   return useSyncExternalStore(subscribeKeyboardOwner, visibleOwner, visibleOwner);
 }
 export function keyboardCommandOwner(): KeyboardOwner { return commandOwner; }
+
+/**
+ * Whether the keyboard was put last in Hide Bot's room's left (a session, the desk's tabs, a thread's list or file
+ * tree), the one part of the room the recent chord walks on its own (`threadScope` in `areaCycle.ts`). Recorded as the
+ * owner is, so the keyboard falling to the page when what held it goes away (a session at the left giving way to a
+ * file) leaves it where it was.
+ */
+let inDeskLeft = false;
+export function keyboardInDeskLeft(): boolean { return inDeskLeft; }
+/**
+ * The shell moved the keyboard into the room's left (a thread cycle's commit on a session or a tab): it leaves the
+ * element that held it, and what the left shows takes it once it stands, a terminal or a page; a session with nothing
+ * to type into (ended, asleep) leaves it on the page, still in the left.
+ */
+export function moveKeyboardToDeskLeft(): void {
+  const held = typeof document === "undefined" ? null : document.activeElement;
+  if (held instanceof HTMLElement && held !== document.body) held.blur();
+  inDeskLeft = true;
+}
 // The shell element a native page took the keyboard from. To deliver a menu
 // command pressed in a page, the host hands the keyboard back to the shell,
 // and the browser announces focus on that element again; that is not the
@@ -84,9 +103,10 @@ function ownerOf(target: Element | null): KeyboardOwner | null {
   const workspace = target?.closest<HTMLElement>("[data-workspace-screen]")?.dataset.workspaceScreen;
   if (!target || !workspace) return { kind: "none" };
   // The viewing column holds the View areas inside the lane, so an area is
-  // asked first, a card tab's body included; the tool column (its header,
-  // the Explorer, another tool) is the tool's (PRD lane-two-columns B13,
-  // B16; PRD lane-desk-pair-view D-13).
+  // asked first, a card tab's body included; the tool column (its header, its
+  // tool) and the file tree in the viewing column's list column (`data-lane`,
+  // mission-152) are the tool's (PRD lane-two-columns B13, B16; PRD
+  // lane-desk-pair-view D-13).
   const areaId = target.closest<HTMLElement>("[data-view-area-id]")?.dataset.viewAreaId;
   if (areaId && target.closest('input, textarea, [data-browser-toolbar], [data-document-header], [data-view-feedback-row]')) return { kind: "tool", workspace };
   const lane = target.closest<HTMLElement>("[data-lane]")?.dataset.lane;
@@ -138,7 +158,10 @@ export function installKeyboardOwner(): () => void {
     if (event.type === "pointerdown" && (event as PointerEvent).button !== 0) return;
     if (!returningFocus) inputRevision++;
     handedBack = null;
-    if (!target?.closest('[data-palette], [role="menu"]')) commandOwner = commandOwnerOf(target);
+    if (!target?.closest('[data-palette], [role="menu"]')) {
+      commandOwner = commandOwnerOf(target);
+      inDeskLeft = target?.closest('[data-desk-tab-panel="left"]') != null;
+    }
     publishKeyboardOwner(ownerOf(target) ?? owner);
   };
   // Native browser pages are outside the renderer DOM. Their host reports
@@ -163,6 +186,7 @@ export function installKeyboardOwner(): () => void {
     const located = locateDisplay(view.layout.root, event.id);
     if (!located) return;
     inputRevision++;
+    inDeskLeft = onDesk;
     noteKeyboardOwner({ kind: "view", workspace: screen, areaId: located.area.id });
     commandOwner = owner;
     handedBack = document.activeElement !== document.body ? document.activeElement : null;
@@ -187,6 +211,7 @@ export function installKeyboardOwner(): () => void {
     window.removeEventListener("blur", browserWindowFocus);
     window.removeEventListener("focus", browserWindowFocus);
     windowActive = true;
+    inDeskLeft = false;
     noteKeyboardOwner({ kind: "none" });
     commandOwner = owner;
     handedBack = null;

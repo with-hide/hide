@@ -230,7 +230,9 @@ One HTTP/2 connection to `fcm.googleapis.com` is kept and reused through the sam
 
 This is the contract the iOS app's notification extension implements; the Android app receives the same `payload` as the `hide` value of the FCM data message.
 hided encrypts the same notice JSON a Web Push phone receives (`push::payload`, with the `room` of the computer that sent it) for the key the app registered, using RFC 8291 `aes128gcm` in one record: a 16-byte salt, a 4-byte record size of 4096, a 1-byte key length of 65, hided's 65-byte ephemeral P-256 public key, then the AES-128-GCM ciphertext of the JSON followed by the delimiter byte `0x02`.
-The plaintext is at most 2,897 bytes (`push::MAX_APP_PLAINTEXT`), so the body stays within 3,000 bytes; past it hided drops tags to close from the end of `clear`, and a notice that still does not fit is not sent.
+The plaintext is at most 2,897 bytes (`push::MAX_APP_PLAINTEXT`), so the body stays within 3,000 bytes; if a complete `notice_state` makes the notice too large, hided sends it as `{"tags":[],"complete":false}`.
+On older registrations hided may trim trailing legacy `clear` tags to fit.
+A notice that still exceeds the budget is refused.
 The relay sends Apple exactly:
 
 ```json
@@ -244,6 +246,8 @@ No title, state, project, badge count or tag is in plain text.
 The extension tries each computer's key in turn and shows the decrypted notice; a body no key opens keeps the fixed text.
 It shows a notice only when the `room` the notice names is the room of the key that opened it, so a key exists only for a computer the phone is still connected to, and a notice that names another room keeps the fixed text.
 In every case it does not show, it also clears the notification's own data, so a tap on the fixed text opens the app and no agent.
+A notice it shows also removes that computer's delivered notifications of lines whose thread (the extension sets it to the tag) is not in the whole set of what stands that the notice carries (`notice_state` with `complete`; a set it could not send whole removes none), or, from a computer that sends no set, whose thread its `clear` names, and, when it carries `needs_you_lines`, keeps that number as the computer's in the Keychain group the app shares (one item per computer; each write then removes the items of computers no longer paired, and each paired computer's number is read by its own item) and sets the shown notification's `badge` to every computer's number added; the badge is set inside the decrypted content, never in what Apple sees.
+Several lines that came at once (`kind` `list`, `count` lines) are worded `내 차례 N건` over `<first line> 외 N-1건` in the phone's language, as the desktop words them.
 The extension has no network and no web view: it words the notice from a small table of its own, in the language of the phone's system (the in-app language choice is not readable from the extension), and a notice whose reason has a templated sentence shows the plain sentence the computer sent (`detail`).
 The largest body is 4,079 bytes, inside Apple's 4,096.
 
@@ -263,6 +267,14 @@ DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vC
 
 Inside its encrypted session the app sends `apns_registration {token, environment, key: {p256dh, auth}}`: the device token as hex, either case (`admission::token_valid`), its environment, and a per-computer P-256 public key (65 bytes uncompressed) and 16-byte secret, base64url, the same shape as a Web Push subscription's keys.
 hided answers `push_state {notifications: "on" | "refused"}` and keeps it in the phone's record in `phones.json` (0600), where it replaces a Web Push subscription and the reverse.
+Each of the three registrations may carry `opens`, the notices the phone opens beyond an agent's line: `own` (a line of 내 차례 no agent row carries) and `list` (several lines as one notice, which opens 내 차례); hided keeps them with the registration and sends a phone that does not say `list` a batch's first line instead, and one that does not say `own` no such line ([status-model.md, Older phones and computers](status-model/row-presentation.md#older-phones-and-computers)).
+A registration with `opens: ["own", "list", "notice_state"]` also opts into the optional push field `notice_state: {tags, complete}`.
+It contains only this computer's turn-notice tags that should still stand on that phone, including the current notice when it has a standing tag.
+The authenticated phone connection also sends `{"type":"notice_state","tags":[...],"complete":true}` on connect, right after `hello` and before any list, and on change, subject to the phone frame budget.
+The app closes this computer's turn notices absent from a complete set.
+If the set does not fit, the sender sends `complete: false` with an empty list, and the receiver does not close any notice from that state.
+An older app may still receive a best-effort `clear` on a push from the pass in which a notice ended.
+The relay sees only ciphertext, as with the notification itself.
 `push_permission {state: "denied"}` removes it, unpairing removes it with the phone, and a `token_gone` answer removes it; a `token_rejected` answer does not.
 The `token_rejected` result is new with the first release that sends push, which the relay is deployed ahead of (below): no released hided has read a `push_result` before.
 The `auth` secret is part of this message, so it crosses the bridge from the page to the app's plugin (`HidePush`), as does the token the plugin hands back; the private key never does.
@@ -341,7 +353,7 @@ A phone offers files only to a computer whose `hello` carries `attachments: true
 | `attach_cancel` | `stage` | `attach_ack {stage, cancelled: true}` once the stage and its file are dropped |
 
 Every upload frame is answered exactly once; a refusal is `attach_ack {stage, failed}` with the store's reason (`too_large`, `too_many_files`, `batch_too_large`, `staging_full`, `size_mismatch`, `invalid_request` and the store's others); a frame that names no stage of the phone's shape is refused as a request is, with no `attach_ack`.
-The stages a reply attaches go in its `input` as `stages`, at most eight and each once, beside its `text` (which may be empty); hided commits them from the store when the reply is written, and answers `attachment_lost` for a stage the store no longer holds, which the phone uploads again under a new stage before it sends again.
+The stages a reply attaches go in its `input` as `stages`, at most eight and each once, beside its `text` (which may be empty), and a Hide Bot post's in its `bot_thread` `send` the same way to a computer whose `hello` carries `sent_files: true`; hided commits them from the store when the reply is written, and answers `attachment_lost` for a stage the store no longer holds, which the phone uploads again under a new stage before it sends again.
 
 Pacing keeps every hop inside its cap without a new limit:
 
@@ -398,6 +410,7 @@ The phone loader must clear the fragment after parsing and must never log or per
 The relay never receives the QR, code or encrypted phone credential in a routing control message.
 The iOS app takes the same URL in two ways and both go through the same decoder: its own camera scan (`HideScanner`), and a universal link, since `app.withhide.dev` is an associated domain of the app (the `apple-app-site-association` file the hosted phone site serves matches `/` with the fragment `pair=*`).
 The Android app takes it the same two ways: Google's code scanner, and an App Link, since its intent filter claims `https://app.withhide.dev/` with `autoVerify` and the `assetlinks.json` file the hosted phone site serves names the package and the certificate Google Play signs it with.
+`hide-relay-protocol/tests/fixtures/pairing-qr.json` is the URL a computer draws for the longest name it puts in one, made from this section without Hide's code: the encoder makes it byte for byte (`tests/it/qr.rs`), the iOS scanner gives it back whole (`QRScannerTests`), and either app's scan, a link that opened the app and the browser's camera all reach the same pairing from it (`web/src/mobile/scanInApp.test.ts`).
 A code either scanner reads that is not this URL closes the scanner and never reaches the page: native code rejects it with only which kind it is, `old_hide_qr` for the v1 QR an older Mac showed on Tailscale (`https://<host>/m/#pair=<base64url>`) and `not_hide_qr` for anything else (`PairLink.refusal`), and the page says so; the browser's own camera tells them apart by the same rule (`readScanned`).
 Each app registers no custom URL scheme, so no other app can hand it a pairing link; a link it is given is held in memory for one minute, handed to the page once, and shown to the person, who presses Connect, so it never pairs a phone without a tap.
 Whether iOS passes the fragment of a universal link to the app is a platform behavior to confirm on a device with the deployed association file; the simulator run in this repository cannot show it.

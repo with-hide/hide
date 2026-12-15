@@ -136,15 +136,22 @@ fn local_tab_creation_acknowledgement_preserves_the_created_pane_focus() {
 
 // A refused `pane.move` used to drop its request stamp, so the next
 // session update re-sent it: one refusal per tick for as long as the
-// tab stayed zoomed (2026-09-10 audit, ~2 refusals per second).
+// tab stayed zoomed (2026-09-10 audit, ~2 refusals per second). The stamp
+// stays, restarted at the refusal (`relocation_refused`), so the next try
+// waits out the retry interval from the refusal, however old the ask was.
 #[test]
-fn a_refused_relocation_keeps_its_stamp() {
+fn a_refused_relocation_stays_in_flight_from_its_refusal() {
     let mut runtime = runtime();
-    let asked_at = unix_milliseconds();
-    runtime
-        .pane_relocations_in_flight
-        .insert("w1:p2".to_owned(), asked_at);
+    let asked_at = unix_milliseconds() - 10_000;
+    runtime.pane_relocations_in_flight.insert(
+        "w1:p2".to_owned(),
+        Relocation {
+            asked_at,
+            join: None,
+        },
+    );
 
+    let refused_from = unix_milliseconds();
     runtime.ingest_pane_control_result(
         PaneControlAction::MoveToNewTab {
             pane_id: "w1:p2".to_owned(),
@@ -154,10 +161,15 @@ fn a_refused_relocation_keeps_its_stamp() {
         Err("Herdr declined the move: ZoomedTab".to_owned()),
         3,
     );
-    assert_eq!(
-        runtime.pane_relocations_in_flight.get("w1:p2"),
-        Some(&asked_at),
-        "a refusal waits out the retry interval"
+    let refused_by = unix_milliseconds();
+    let stamp = runtime
+        .pane_relocations_in_flight
+        .get("w1:p2")
+        .map(|relocation| relocation.asked_at)
+        .expect("a refusal keeps the move in flight");
+    assert!(
+        (refused_from..=refused_by).contains(&stamp),
+        "a refusal restarts the retry interval at the refusal: {stamp} is not in {refused_from}..={refused_by}"
     );
 }
 
@@ -173,9 +185,13 @@ fn an_acknowledged_relocation_stays_in_flight_until_the_layout_shows_the_move() 
     )
     .expect("split payload")));
     let asked_at = unix_milliseconds();
-    runtime
-        .pane_relocations_in_flight
-        .insert("w1:p2".to_owned(), asked_at);
+    runtime.pane_relocations_in_flight.insert(
+        "w1:p2".to_owned(),
+        Relocation {
+            asked_at,
+            join: None,
+        },
+    );
 
     runtime.ingest_pane_control_result(
         PaneControlAction::MoveToNewTab {
@@ -193,8 +209,11 @@ fn an_acknowledged_relocation_stays_in_flight_until_the_layout_shows_the_move() 
     )
     .expect("split payload")));
     assert_eq!(
-        runtime.pane_relocations_in_flight.get("w1:p2"),
-        Some(&asked_at),
+        runtime
+            .pane_relocations_in_flight
+            .get("w1:p2")
+            .map(|relocation| relocation.asked_at),
+        Some(asked_at),
         "a layout that still shares the parent's tab is the move not yet shown"
     );
 
@@ -676,6 +695,7 @@ fn pane_focus_request_moves_to_the_checkout_that_owns_the_target() {
             path: path_a.clone(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         },
         WorkspaceRegistration {
             primary_checkout_id: None,
@@ -684,6 +704,7 @@ fn pane_focus_request_moves_to_the_checkout_that_owns_the_target() {
             path: path_b.clone(),
             device_id: crate::node::TEST_NODE.to_owned(),
             pinned: false,
+            temporary: None,
         },
     ];
     runtime.rebuild_catalog();
@@ -3306,6 +3327,7 @@ fn a_plain_terminal_pane_cwd_is_reconciled_into_its_checkout() {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     }];
     runtime.rebuild_catalog();
     let checkout_id =
@@ -3438,6 +3460,7 @@ fn a_returned_pane_id_selects_its_layout_when_other_panes_share_the_cwd() {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     };
     let selected_workspace = workspace(
         &workspace_id,
@@ -3560,6 +3583,7 @@ fn a_missing_selected_pane_reports_without_falling_back_to_a_same_cwd_pane() {
         path: checkout_path.to_owned(),
         device_id: crate::node::TEST_NODE.to_owned(),
         pinned: false,
+        temporary: None,
     };
     let selected_workspace = workspace(
         &workspace_id,

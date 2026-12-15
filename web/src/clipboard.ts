@@ -7,6 +7,8 @@
 export type ClipboardContent = { kind: "image"; file: File } | { kind: "text"; text: string };
 
 export type Clipboard = {
+  /** Whether this view handles a paste chord by reading this clipboard. */
+  readonly reads: boolean;
   /** Puts `text` on the clipboard; false when it was refused, which goes to the log under `what`. */
   write(text: string, what: string): Promise<boolean>;
   /** What the clipboard holds, or null when it cannot be read, which goes to the log under `what`. */
@@ -45,6 +47,7 @@ export function takeProgramCopy(
 /** The system clipboard, through the page's Clipboard API. */
 export function browserClipboard(diagnostic: (message: string) => void): Clipboard {
   return {
+    reads: true,
     async write(text, what) {
       if (!navigator.clipboard) {
         diagnostic(`copy ${what}: the clipboard is unavailable`);

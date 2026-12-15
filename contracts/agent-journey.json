@@ -1626,7 +1626,7 @@
       "auto_update": {
         "kind": "environment",
         "name": "AGY_CLI_DISABLE_AUTO_UPDATE",
-        "value": "1"
+        "value": "true"
       },
       "reason": "The API-key environment has not been proven."
     },

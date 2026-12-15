@@ -230,6 +230,9 @@ async fn the_cli_reaches_the_pane_bootstrap_from_powershell_and_git_bash() {
                 .args(args)
                 .env("HIDE_TEST_CLI", env!("CARGO_BIN_EXE_hide"))
                 .env_remove(hided::env::HIDE_CAP_REF)
+                // Ask as a pane in both shells. A keyless terminal would
+                // run directly as the operator and skip the pane bootstrap.
+                .env(hided::env::HIDE_PANE_ID, "w1:p1")
                 .env(hided::env::HIDE_STATE_DIR, &state)
                 .stdin(Stdio::null())
                 .output()

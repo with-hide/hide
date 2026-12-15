@@ -104,6 +104,13 @@ export const ENV_REGISTRY: readonly EnvKey[] = [
     note: "Points the window after an update and the update history at another releases file, for tests and live checks of a candidate app; the host logs `whats_new.file_override` at launch whenever it is set",
   },
   {
+    key: "HIDE_AGENT_DESKTOP_PATH",
+    requirement: "optional",
+    shape: "absolute path of an executable agent-desktop",
+    fallback: "the packaged app's own `agent-desktop` beside its other programs, or, run unpackaged, the copy `desktop/scripts/agent-desktop.mjs` fetched into `desktop/vendor/agent-desktop/<platform>-<arch>/`",
+    note: "Names the screen reader Ask with a hotkey runs (`ask/agentDesktop.ts`), for a live check of a candidate against another build; contracts/agent-desktop.json pins the one the app ships",
+  },
+  {
     key: "PATH",
     requirement: "optional",
     shape: "directories separated by the system's PATH separator (`:`, `;` on Windows)",
@@ -121,6 +128,8 @@ export type DesktopEnv = {
   updateFeedUrl: string | null;
   /** Another releases file than the one built in; null on a normal launch. */
   releasesFile: string | null;
+  /** Another agent-desktop than the app's own; null on a normal launch. */
+  agentDesktopPath: string | null;
   /** The login shell; null on Windows, and where neither SHELL nor the user database names one. */
   shell: string | null;
   home: string;
@@ -184,6 +193,7 @@ export function loadEnv(source: Record<string, string | undefined>): DesktopEnv 
     systemLanguage: source.HIDE_DESKTOP_SYSTEM_LANGUAGE || null,
     updateFeedUrl: feed("HIDE_UPDATE_FEED_URL"),
     releasesFile: absolute("HIDE_RELEASES_FILE"),
+    agentDesktopPath: absolute("HIDE_AGENT_DESKTOP_PATH"),
     shell: HAS_LOGIN_SHELL ? (absolute("SHELL") ?? accountShell()) : null,
     home: (process.platform === "win32" ? absolute("USERPROFILE") : absolute("HOME")) ?? os.userInfo().homedir,
     localAppData: windows("LOCALAPPDATA"),

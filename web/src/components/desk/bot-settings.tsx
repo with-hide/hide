@@ -1,45 +1,48 @@
 import { useEffect, useRef } from "react";
 import { BOT_ANIMALS, BOT_ANIMAL_SRC, BOT_COLORS, BOT_COLOR_CLASS, botLook, type BotAnimal, type BotColor } from "../../bots";
-import type { DeskSelection } from "../../desk";
+import { keptProfile, type DeskSelection } from "../../desk";
 import { composingKey } from "../../keys";
 import type { BotDraft } from "../../deskBots";
 import { useInterfaceTranslation } from "../../i18n/client";
+import { botConnections } from "../../externalTools";
+import { useShellStore } from "../../store";
 import { cn } from "../../lib/utils";
 import type { DeskAgent, DeskAgentId, DeskBot } from "../../snapshot";
 import { BotFace } from "../bot-mark";
 import { Note } from "../settings-rows";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
-import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { Textarea } from "../ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "../ui/toggle-group";
 import { DeskAgentBar } from "./desk-composer";
+import { GlanceCrumb } from "./glance-panel";
 
 /** A bot's name, in characters (`DESK_BOT_NAME_CHARS`). */
 export const BOT_NAME_CHARS = 24;
-/** The Select's value for no default project; a project's id is never empty. */
+/** The Select's value for no working project; a project's id is never empty. */
 const NO_PROJECT = "none";
 
 /**
- * The bot settings window (PRD Hide Bot 2 D-09, B4, B6, B8, B9, B29; drawing ⑤): the name with its count, the face
+ * The bot settings (PRD Hide Bot 2 D-09, B4, B6, B8, B9, B29; drawings ⑤ and ⑪), standing at the room's right where
+ * 개요, a thread or a session does, under `‹ 개요`, which goes back (Escape does not): the name with its count, the face
  * (the animal and tile colour picked, a picture, or the ones the name gives), the agent and model a new post takes,
- * the default project, the words always added and the Memory switch, then `봇 지우기…` (dimmed with its reason for the
- * default bot) and the one primary action. A refusal is said under the fields; the window stays until the core
- * takes the save. Drawn from props: the caller owns the core calls (`BotWindows`).
+ * the project the bot works in (`일하는 프로젝트`: where it starts and what its threads belong to), the words always
+ * added and the Memory switch, then `봇 지우기…` (dimmed with its reason for the default bot) and the one primary
+ * action. A refusal is said under the fields; they stay until the core takes the save. Drawn from props: the caller
+ * owns the core calls (`BotSettingsPanel`).
  */
-export function BotSettingsDialog({ open, bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onClose, onAgentSettings }: {
-  open: boolean;
+export function BotSettings({ bot, rename = false, draft, agents, projects, busy, error, onDraft, onPhoto, onSave, onDelete, onBack }: {
   /** The bot whose settings these are; null makes a new one. */
   bot: DeskBot | null;
   /** `이름 바꾸기`: the name field takes the keyboard with its words selected. */
   rename?: boolean;
   draft: BotDraft;
   agents: readonly DeskAgent[];
-  /** The registered projects of this machine, a bot's default project among them. */
-  projects: readonly { id: string; name: string }[];
+  /** The registered projects of this machine, a bot's working project among them, each with its folder. */
+  projects: readonly { id: string; name: string; path: string }[];
   busy: boolean;
   /** The refusal's words, or null. */
   error: string | null;
@@ -47,16 +50,17 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
   onPhoto: () => void;
   onSave: () => void;
   onDelete: () => void;
-  onClose: () => void;
-  onAgentSettings: () => void;
+  /** `‹ 개요`: 개요 stands at the right again, and what was not saved is let go; absent in a window, which has its own title and ✕. */
+  onBack?: () => void;
 }) {
   const { t } = useInterfaceTranslation();
   const name = useRef<HTMLInputElement>(null);
+  // A new bot starts from its name, and `이름 바꾸기` with its name selected; `⚙` takes no keyboard of its own.
   useEffect(() => {
-    if (!open || !rename) return;
-    const frame = requestAnimationFrame(() => name.current?.select());
+    if (bot && !rename) return;
+    const frame = requestAnimationFrame(() => (rename ? name.current?.select() : name.current?.focus()));
     return () => cancelAnimationFrame(frame);
-  }, [open, rename]);
+  }, [bot === null, rename]);
   const set = (part: Partial<BotDraft>) => onDraft({ ...draft, ...part });
   const look = draft.look ?? botLook(draft.name.trim() || bot?.name || "");
   const photo = draft.photo.kind === "new" ? { url: draft.photo.url } : draft.photo.kind === "keep" && bot?.photo && draft.look === (bot.look_picked ? bot.look : null) ? { stored: bot.photo } : null;
@@ -65,15 +69,14 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
   // What keeps Memory from working, said while the switch is on: one condition for the note's words and its tone.
   const memoryProblem = draft.memory ? (bot?.memory_problem ?? null) : null;
   const chars = [...draft.name].length;
-  const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort };
+  const selection: DeskSelection = { agent: draft.agent, model: draft.model, effort: draft.effort, profile: draft.profile };
+  const usage = useShellStore((s) => s.usage);
   const pickLook = (part: { animal?: BotAnimal; color?: BotColor }) => set({ look: { ...look, ...part }, photo: draft.photo.kind === "keep" && !bot?.photo ? draft.photo : { kind: "none" } });
+  const title = bot ? t("deskBots.menu.settings") : t("deskBots.settings.createTitle");
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? undefined : onClose())}>
-      <DialogContent showCloseButton initialFocus={rename ? "container" : "first"} className="w-(--size-add-device-sheet-w)" data-bot-settings={bot ? "edit" : "create"}>
-        <DialogHeader>
-          <DialogTitle>{bot ? t("deskBots.settings.editTitle", { name: bot.name }) : t("deskBots.settings.createTitle")}</DialogTitle>
-        </DialogHeader>
-        <DialogBody className="flex flex-col gap-md">
+    <section className={cn("flex min-h-0 min-w-0 flex-1 flex-col text-body", onBack && "bg-background")} aria-label={title} data-bot-settings={bot ? "edit" : "create"}>
+      {onBack ? <GlanceCrumb title={title} onBack={onBack} /> : null}
+      <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto px-md py-md">
           <section className="flex flex-col gap-sm" aria-label={t("deskBots.settings.nameFace")}>
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.nameFace")}</span>
             <div className="flex items-center gap-sm">
@@ -117,11 +120,10 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
           <section className="flex flex-col gap-xs">
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.agent")}</span>
             <div className="flex h-(--size-form-control) items-center rounded-sm border border-border px-xs" data-bot-settings-agent="true">
-              <DeskAgentBar agents={agents} selection={selection}
-                onAgent={(agent: DeskAgentId) => set({ agent, model: null, effort: null })}
+              <DeskAgentBar agents={agents} selection={selection} usage={usage}
+                onAgent={(agent: DeskAgentId, profile: string) => set(agent === draft.agent ? { profile: keptProfile(profile) } : { agent, profile: keptProfile(profile), model: null, effort: null })}
                 onModel={(model) => set({ model })}
-                onEffort={(effort) => set({ effort })}
-                onAgentSettings={onAgentSettings} />
+                onEffort={(effort) => set({ effort })} />
             </div>
             <Note>{t("deskBots.settings.agentNote")}</Note>
           </section>
@@ -134,11 +136,16 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
               <SelectContent>
                 <SelectItem value={NO_PROJECT}>{t("deskBots.settings.projectNone")}</SelectItem>
                 <SelectSeparator />
-                {projects.map((project) => <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>)}
+                {projects.map((project) => (
+                  <SelectItem key={project.id} value={project.id}>
+                    <span className="shrink-0">{project.name}</span>
+                    <span className="min-w-0 truncate text-caption text-muted-foreground">{project.path}</span>
+                  </SelectItem>
+                ))}
                 {gone && draft.project === gone.id ? <SelectItem value={gone.id} disabled>{gone.name}</SelectItem> : null}
               </SelectContent>
             </Select>
-            {gone && draft.project === gone.id ? <Note tone="warn" data-bot-settings-project-gone="true">{t("deskBots.settings.projectGone", { name: gone.name })}</Note> : <Note>{t("deskBots.settings.projectNote")}</Note>}
+            {gone && draft.project === gone.id ? <Note tone="warn" data-bot-settings-project-gone="true">{t("deskBots.settings.projectGone")}</Note> : <Note>{t("deskBots.settings.projectNote")}</Note>}
           </section>
           <section className="flex flex-col gap-xs">
             <span className="text-caption font-medium text-subtle-foreground">{t("deskBots.settings.words")}</span>
@@ -152,17 +159,16 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
             <Switch checked={draft.memory} onCheckedChange={(memory) => set({ memory })} aria-label={t("deskBots.settings.memory")} data-bot-settings-memory="true" />
           </section>
           {error ? <Note tone="error" data-bot-settings-error="true">{error}</Note> : null}
-        </DialogBody>
-        <DialogFooter className={bot ? "justify-between" : undefined}>
+      </div>
+      <div className={cn("flex shrink-0 items-center gap-sm border-t border-border px-md py-sm", bot ? "justify-between" : "justify-end")}>
           {bot ? (
             isDefault
               ? <span className="text-caption text-muted-foreground opacity-(--opacity-disabled)" data-bot-settings-delete="unavailable">{t("deskBots.menu.defaultKept")}</span>
               : <Button variant="text" size="inline" className="text-destructive" onClick={onDelete} data-bot-settings-delete="true">{t("deskBots.settings.delete")}</Button>
           ) : null}
           <Button disabled={busy} onClick={onSave} data-bot-settings-save="true">{busy ? t("deskBots.settings.saving") : bot ? t("deskBots.settings.save") : t("deskBots.settings.create")}</Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      </div>
+    </section>
   );
 }
 
@@ -172,6 +178,10 @@ export function BotSettingsDialog({ open, bot, rename = false, draft, agents, pr
  */
 export function BotDeleteDialog({ bot, busy, error, onConfirm, onClose }: { bot: DeskBot | null; busy: boolean; error: string | null; onConfirm: () => void; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
+  // The automations that write to it stop, each until another bot is chosen (PRD bot-automation D-14).
+  const automations = useShellStore((s) => (bot ? (s.automations?.items ?? []).filter((automation) => automation.bot?.id === bot.id).length : 0));
+  // Its outside connections end with it (PRD external-connections B29); the sentence ends as the others do.
+  const connections = useShellStore((s) => (bot ? botConnections(s.access, bot.id).connections.length : 0));
   return (
     <AlertDialog open={bot !== null} onOpenChange={(next) => (next ? undefined : onClose())}>
       {bot ? (
@@ -181,6 +191,8 @@ export function BotDeleteDialog({ bot, busy, error, onConfirm, onClose }: { bot:
             <AlertDialogDescription className="break-keep">
               {t("deskBots.delete.body", { count: bot.threads })}
               {bot.running > 0 ? <> {t("deskBots.delete.running", { count: bot.running })}</> : null}
+              {automations > 0 ? <> {t("deskBots.delete.automations", { count: automations })}</> : null}
+              {connections > 0 ? <> <span data-bot-delete-connections={connections}>{t("externalTools.overview.deleteBot", { count: connections })}</span></> : null}
             </AlertDialogDescription>
           </AlertDialogHeader>
           {error ? <Note tone="error" data-bot-delete-error="true">{error}</Note> : null}

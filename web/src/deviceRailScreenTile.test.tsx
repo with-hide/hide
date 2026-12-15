@@ -14,7 +14,7 @@ afterEach(() => { document.body.innerHTML = ""; });
 
 const KEY = "ab".repeat(32);
 
-/** This Mac and the paired Mac-mini it opens, with what Mac-mini told of its own work. */
+/** This Mac and the paired Mac-mini it opens, with what Mac-mini told of its own work and the tile the core counts from it (`navigator.notices.tiles`). */
 function world(told: { needs_you: number; done: number } | null): SnapshotRest {
   return {
     navigator: {
@@ -25,6 +25,7 @@ function world(told: { needs_you: number; done: number } | null): SnapshotRest {
       ],
       peers: [{ key: KEY, device_id: "mini", name: "Mac-mini", opens: "active", opened_by: "active", connected: true, path: null, reason: null, update: null }],
       peer_work: told ? [{ device_id: "mini", key: KEY, rows: [], ...told }] : [],
+      notices: { items: [], tiles: [{ device: "local", needs_you: 0, done: 0 }, { device: "mini", ...(told ?? { needs_you: 0, done: 0 }) }] },
     },
     status: { remote: [] },
   } as unknown as SnapshotRest;

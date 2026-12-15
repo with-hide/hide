@@ -37,13 +37,15 @@ pub struct TurnEnd {
 }
 
 /// `letter`, just written, is its sender's word to its parent when it rings
-/// and goes from a registration to that registration's parent: the sender's
-/// record keeps when ([`AgentRecord::said_at`](super::AgentRecord)).
+/// (`Ledger::rings`) and goes from a registration to that registration's
+/// parent: the sender's record keeps when
+/// ([`AgentRecord::said_at`](super::AgentRecord)). A parent is no delegated
+/// child of its own child, so no turn of it is read here.
 pub(crate) fn note_said(ledger: &mut Ledger, letter: &Letter) {
     let (Some(from), Some(to)) = (letter.from.as_deref(), letter.to.as_deref()) else {
         return;
     };
-    if !letter.rings() {
+    if !ledger.rings(letter, |_| false) {
         return;
     }
     if let Some(record) = ledger
@@ -73,7 +75,11 @@ pub(crate) fn said_from_letters(ledger: &mut Ledger, ids: &std::collections::BTr
         return;
     }
     let mut last: std::collections::HashMap<(&str, &str), u64> = std::collections::HashMap::new();
-    for letter in ledger.letters.iter().filter(|letter| letter.rings()) {
+    for letter in ledger
+        .letters
+        .iter()
+        .filter(|letter| ledger.rings(letter, |_| false))
+    {
         if let (Some(from), Some(to)) = (letter.from.as_deref(), letter.to.as_deref()) {
             let at = last.entry((from, to)).or_default();
             *at = (*at).max(letter.created_at_unix_ms);

@@ -1,4 +1,4 @@
-import type { AgentScope, ToolCell } from "./agentScope";
+import type { AgentScope } from "./agentScope";
 import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // The parts of the core's `rest` section the web shell reads, typed as the
 // core serializes them (hide-core/src/model.rs), plus the pure selectors that
@@ -6,7 +6,9 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // layout. Every selector is a lookup: the snapshot carries every tab's layout,
 // so a tab switch never draws a waiting state (PRD S2 B3).
 
-import type { AgentLogoMode, LinkOpen, PaneTurnRowMode, UsagePreferences } from "./generated/hided-ws";
+import type { AgentLogoMode, DeskMentionThread, DeskThreadOpener, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
+
+export type { DeskThreadOpener, ThreadSource } from "./generated/hided-ws";
 
 /** The status codes the core sends in `status_code`; the catalogs name one word for each (agents.status.*). */
 export type AgentStatusCode = "error" | "question" | "approval" | "working" | "done" | "idle" | "unknown" | "starting" | "waiting" | "unfinished" | "stopped" | "attached" | "sleeping" | "waking" | "sleep_failed";
@@ -125,13 +127,12 @@ export type HomeTurn = { kind: "pr_review" | "ci_failed"; pr_number: number } | 
 export type HideAi = { task?: HideAiTask; home?: HideAiHome; workspace_id?: string; turn?: HomeTurn; once?: boolean };
 
 /**
- * An external tool's work (PRD hide-external-control D-09, D-15): an agent the tool started, or one started under it.
- * `owns` says the tool keeps it now (its connection stands at Act); the core decides it and the lists it leaves.
+ * The connection that started a row's root (PRD hide-external-control D-09, D-15): it names where the work came from and owns nothing, since every connection's work is the operator's (PRD external-connections D-12).
  */
-export type ToolWork = { connection: string; name: string; owns: boolean };
+export type ToolWork = { connection: string; name: string };
 
 /** A checkout Hide AI made for an agent it started, joined to a checkout by device and path. */
-/** A checkout Hide made for Hide AI's agent, or for an external tool's while the tool keeps its work (`tool`, its name). */
+/** A checkout Hide made for Hide AI's agent, or for one a connection started (`tool`, its name). */
 export type HideAiCheckout = { device_id: string; path: string; task?: HideAiTask; tool?: string };
 
 export type ThreadCapability = "none" | "pending" | "ready";
@@ -148,6 +149,9 @@ export type RowTurn = {
   ended?: "done" | "interrupted" | "never_ran";
   left: { background: number; children: number; subagents: number };
 };
+
+/** A Hide Bot thread a press opens (`BotThreadRef`): its bot, absent for the default bot's, and its number. */
+export type BotThreadRef = { bot?: string; thread: number };
 
 export type AgentRow = {
   /** Absent on older cores; the shell offers no conversation toggle then. */
@@ -287,9 +291,12 @@ export type UserTurnFact = {
   content: { text: string; choices: string[]; notes?: string[]; pick_one?: boolean; truncated: boolean } | null;
 };
 
-export const ASK_SUBJECT_CAUSES = ["plan_review", "mission_decision", "mission_attention", "input_unconfirmed", "human_turn", "open_ask"] as const;
-/** A question the core asks on a row for the agent (`AskSubject`), which every surface words in the interface language: a plan waiting for review, the decision a Conductor's mission waits on, a mission node waiting on the operator to look (its title and why), a brief or letter Hide typed that the agent never took, or a step only a person can take that the agent declared (`hide agent ask-human`, PRD ask-human): its declaration, kind, place and the device's name, absent for this machine. */
-export type AskSubject = { cause: "plan_review"; steps: number } | { cause: "mission_decision"; line: string; views?: number } | { cause: "mission_attention"; node: string; reason: MissionAttentionReason; unmet?: number } | { cause: "input_unconfirmed"; input: "brief" | "letter"; spent: boolean; held: boolean } | { cause: "human_turn"; id: string; kind: HumanKind; place: string; device?: string } | { cause: "open_ask"; id: string; line: string; quote?: string };
+export const ASK_SUBJECT_CAUSES = ["plan_review", "mission_decision", "mission_attention", "input_unconfirmed", "human_turn", "open_ask", "child_unanswered", "screen"] as const;
+/** What stopped an agent on a screen only a person ends, as the rule its screen matched names it (`hide_screen_rules::Asks`, `screen_asks` in snapshot-wire-enums.json). */
+export const SCREEN_ASKS = ["folder_trust", "sign_in", "another_account", "refused_send", "usage_limit"] as const;
+export type ScreenAsks = (typeof SCREEN_ASKS)[number];
+/** A question the core asks on a row for the agent (`AskSubject`), which every surface words in the interface language: a plan waiting for review, the decision a Conductor's mission waits on, a mission node waiting on the operator to look (its title and why), a brief or letter Hide typed that the agent never took, or a step only a person can take that the agent declared (`hide agent ask-human`, PRD ask-human): its declaration, kind, place and the device's name, absent for this machine, or what stopped the agent on a screen only a person ends (`screen`). */
+export type AskSubject = { cause: "plan_review"; steps: number } | { cause: "mission_decision"; line: string; views?: number } | { cause: "mission_attention"; node: string; reason: MissionAttentionReason; unmet?: number } | { cause: "input_unconfirmed"; input: "brief" | "letter"; spent: boolean; held: boolean } | { cause: "human_turn"; id: string; kind: HumanKind; place: string; device?: string } | { cause: "open_ask"; id: string; line: string; quote?: string } | { cause: "child_unanswered"; child: string; answer_here?: boolean } | { cause: "screen"; asks: ScreenAsks };
 /** The questions a row's session put to the operator that still wait (`OpenAsksSnapshot`). */
 export type OpenAsks = { session: WorkSession; items: OpenAsk[] };
 /** One question that still waits on the operator; `id` is the record's, which 무시하기 names; `quote` is the sentence of the agent's answer that asks it, absent on one recorded before Hide kept it. */
@@ -428,7 +435,17 @@ export type AgentSleep = {
 };
 
 /** What a sleeping agent waits on (`WaitLine`): its target, its deadline and, for a pull request or its CI, how its code host writes it. */
-export type SleepWait = { target: MissionWaitTarget; until_unix_ms: number; reference?: MissionWaitReference | null };
+export type SleepWait = {
+  target: MissionWaitTarget;
+  until_unix_ms: number;
+  reference?: MissionWaitReference | null;
+  /** The value a wait on free memory's machine cannot give now; absent while it reads. */
+  unread?: MemoryUnread;
+  /** A wait on a command's last run, while it has one (mission-151). */
+  last_run?: RunSeen;
+  /** A wait on a command's command on one short line, as the core cuts it for every list (operator decision d1). */
+  run_short?: string;
+};
 
 /** Why Hide put an agent to sleep (`contracts/snapshot-wire-enums.json`: `sleep_cause`): its machine was short of memory. */
 export type SleepCause = "memory_pressure";
@@ -843,6 +860,8 @@ export type BacklogOrigin = {
   flow_name: string | null;
   request: string | null;
   answer: string | null;
+  /** The Hide Bot thread the missed line came from, with its item, named by a thread chip in place of the session (PRD bot-thread-analysis B11). Absent for a session's line and from an older core. */
+  thread?: ThreadSource;
 };
 
 /** One pull request or issue the core found on GitHub for ⌘K's search (`GithubSearchResultSnapshot`). */
@@ -1365,6 +1384,8 @@ export type WorkspaceRegistration = {
   path: string;
   device_id: string;
   pinned: boolean;
+  /** Present while the project is one an agent added with `hide <path>` and nobody took as theirs: it leaves the list once nothing works there, and adding its folder takes it. */
+  temporary?: { opener?: string | null } | null;
 };
 
 export type PaneFind = {
@@ -1555,7 +1576,7 @@ export type MissionAttentionTo = "conductor" | "operator";
 /** The `!` a node carries (`AttentionView`): why, the pull request it is about, who looks and since when, and, waiting on the operator, whether a Needs You row carries it; without one the mission itself is the Needs You item (D-19, B14). */
 /** `item`: the mission itself is a Needs You item for it, decided by the core (waits on the operator, no row carries it, the mission still asks, the node is not dropped). */
 /** `choices`: the operator's choices for it, in the order drawn, decided by the core (`AttentionReason::choices`); the screen draws them and decides none. */
-export type MissionAttention = { reason: MissionAttentionReason; pr: number | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; to: MissionAttentionTo; since_unix_ms: number; choices: MissionOperatorAction[]; unmet_nodes?: number };
+export type MissionAttention = { reason: MissionAttentionReason; pr: number | null; /** The key of the repository `pr` is in (PRD mission-multi-repo D-7); absent with none and from an older core. */ repo?: string | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; to: MissionAttentionTo; since_unix_ms: number; choices: MissionOperatorAction[]; unmet_nodes?: number };
 /** What Hide itself did to a node (`mission_hide_action`, D-03). */
 export type MissionHideAction = "done" | "attached" | "woke";
 /** Why Hide woke a worker (`mission_fix_reason`, D-13). */
@@ -1563,16 +1584,25 @@ export type MissionFixReason = "ci_failed" | "conflict" | "changes_requested";
 /** What Hide did to a node last (`HideMark`, D-07, D-15). */
 export type MissionHideMark = { action: MissionHideAction; pr?: number; why?: MissionFixReason; at_unix_ms: number };
 /** What the operator chose for a node that waits on them (`mission_operator_action`, B15, B16). */
-export type MissionOperatorAction = "done" | "drop" | "attach" | "leave" | "resume";
+export type MissionOperatorAction = "done" | "drop" | "attach" | "leave" | "resume" | "hand_back";
 /** One of a node's pull requests (`NodePrView`), the current one last: `base` is the branch it merges into as GitHub last answered, absent until it answered and from a core before it. */
-export type MissionNodePr = { number: number; state: PrState | null; url: string | null; base?: string; reference?: ChangeRequestRef | null };
+export type MissionNodePr = { number: number; /** The key of the repository it is in (`Mission.repos`); absent from an older core. */ repo?: string; state: PrState | null; url: string | null; base?: string; reference?: ChangeRequestRef | null };
+
+/** A pull request with its repository (`RepoPr`, PRD mission-multi-repo D-7): two repositories of a mission may each have a `#12`. */
+export type RepoPr = { repo: string; number: number };
+
+/** One repository of a mission (`MissionRepoView`): its home first, then the ones its plan names (PRD mission-multi-repo D-1). `label` is its folder's name; `workspace_id` the project row its pull request cards open in, absent for one no row holds; `worked`, a node works in it. */
+export type MissionRepo = { key: string; label: string; root: string; git: boolean; destination?: string; workspace_id?: string; worked: boolean };
+
+/** One repository a node works in (`NodeRepoView`), its first first, with where its work there goes. */
+export type MissionNodeRepo = { key: string; destination?: string; landing?: MissionLanding | null; stack?: MissionNodeStack | null };
 
 /** Who merges a node's pull request (`mission_merge_by`, PRD mission-destination D-10, D-35). */
 export type MissionMergeBy = "operator" | "conductor";
 /** Where that merge stands, decided by the core (`mission_merge_step`): `due` is the operator's turn, only for a node whose own plan gives them its merge. */
 export type MissionMergeStep = "ahead" | "due" | "merged";
 /** Who merges a change delivered by pull request and where it stands (`NodeMerge`, D-45): `why` is the plan's reason when the node's own value gives the operator its merge, absent when the scope decides. */
-export type MissionNodeMerge = { by: MissionMergeBy; why?: string; state: MissionMergeStep; /** Still-open held PRs, in held order; older cores omit it. */ prs?: number[] };
+export type MissionNodeMerge = { by: MissionMergeBy; why?: string; state: MissionMergeStep; /** Still-open held PRs, in held order; older cores omit it. A summary of `pulls`. */ prs?: number[]; /** The same pull requests with their repositories, the authority (PRD mission-multi-repo D-7); older cores omit it. */ pulls?: RepoPr[] };
 
 /** A verify node's verdict (`mission_verdict`, PRD mission-plan-visibility B33). */
 export type MissionVerdict = "pass" | "fail";
@@ -1659,8 +1689,16 @@ export type MissionGate = {
 /** A waiting node's pull request or branch (`external`), the shape the branch line reads. */
 export type MissionExternal = { pr: number } | { branch: string };
 
-/** What a waiting node waits on (`WaitTarget`, PRD core-wait D-02). */
-export type MissionWaitTarget = { pr: number } | { ci: number } | { branch: string } | { mission: string } | { node: { mission: string; node: string } };
+/** What a wait on free memory asks (`MemoryAsk`, mission-151): `true`, normal pressure, or a size as written, `"4GB"`, normal pressure and that much memory available. */
+export type MemoryAsk = true | string;
+/** The value a memory wait's machine cannot give now (`wait_memory_unread` in snapshot-wire-enums.json). */
+export type MemoryUnread = "level" | "available";
+/** What a waiting node waits on (`WaitTarget`, PRD core-wait D-02); `memory` is free memory on its machine (mission-151). */
+/** What a wait on a command line runs (`RunAsk`, mission-151): the command exactly as written, how long after a run ends the next starts, and how long one run may take. */
+export type RunAsk = { command: string; every_secs: number; timeout_secs: number };
+/** How a run wait's last run ended (`wait_run_ended` in snapshot-wire-enums.json), and when (`RunSeen`). */
+export type RunSeen = { at_unix_ms: number } & ({ ended: "exited"; code: number | null } | { ended: "timed_out" } | { ended: "not_run" });
+export type MissionWaitTarget = { pr: number } | { ci: number } | { branch: string } | { mission: string } | { node: { mission: string; node: string } } | { memory: MemoryAsk } | { run: RunAsk };
 /** How a waiting node's wait failed (`wait_outcome`, D-17); met and open carry none. */
 export type MissionWaitOutcome = "closed_unmerged" | "ci_failed" | "mission_cancelled" | "node_dropped" | "expired";
 /** The change request a pull request or CI target names, as its code host writes it (`#12`, `!12`) and its page. */
@@ -1704,6 +1742,8 @@ export type LinkedView = {
   pane_id?: string;
   /** Each kept press that asked it to open again, by request id: refused when nothing will open; open again is `closed` gone. */
   reopens?: ViewReopen[];
+  /** The name of the kept picture of a node's page as it last drew (`linkedView.still` in `contracts/hided-ws.schema.json`): read as a JPEG with `requestStillBytes` (`web/src/fileBytes.ts`) on the token-gated shell socket, open or closed; a newer picture comes under a new name. Absent on a decision's row, for a file or diff, and for a page that has no picture: the row draws its name. */
+  still?: string;
 };
 
 /** What became of a press that asked a linked View to open again (`ViewReopen`). */
@@ -1714,9 +1754,9 @@ export type MissionAnswerState = "sending" | "waiting" | "unconfirmed";
 /** The operator's answer from the banner (`AnswerView`); `option` counts from 1, none for a written answer. */
 /** What a waiting answer waits for (`mission_answer_hold`, `AnswerHold`): the Conductor works, the operator's own typing is in its input, the quiet period just after either, a menu of its own waits, another wait that ends on its own, or `지금 보내기` was pressed. */
 export type MissionAnswerHold = "working" | "typing" | "recent" | "approval" | "other" | "forced";
-export type MissionAnswer = { key: number; text: string; option: number | null; state: MissionAnswerState; /** Absent from an older core and from the phone's relay. */ hold?: MissionAnswerHold };
+export type MissionAnswer = { key: number; text: string; option: number | null; /** Absent for a Hide Bot thread Conductor's answer, which its next turn takes: nothing is typed, so there is no delivery to say (PRD bot-thread-conductor D-07). */ state?: MissionAnswerState; /** Absent from an older core and from the phone's relay. */ hold?: MissionAnswerHold };
 /** Why the last answer did not reach the Conductor, or why one still waits (`session_unreadable`) (`mission_answer_failure`, B28, B39). */
-export type MissionAnswerFailure = "conductor_gone" | "device_disconnected" | "send_failed" | "session_unreadable";
+export type MissionAnswerFailure = "conductor_gone" | "device_disconnected" | "answers_pending" | "send_failed" | "session_unreadable";
 
 /** What a mission event records (`mission_event_kind`, B31). */
 export type MissionEventKind = "planned" | "replanned" | "node" | "retried" | "pr_opened" | "pr_merged" | "landed" | "asked" | "answered" | "answer_undelivered" | "answer_unconfirmed" | "reported" | "cancelled" | "skipped" | "reopened" | "strength" | "hide" | "hide_closed" | "raised" | "raised_to_operator" | "resolved";
@@ -1731,6 +1771,9 @@ export type MissionEvent = {
   options?: string[];
   count?: number;
   pr?: number;
+  /** The key of the repository `pr` is in when it is not its node's first (PRD mission-multi-repo D-14); absent for the first. */
+  repo?: string;
+  /** Where an `answered` event's answer came from; an `answered` event with none is a Hide Bot thread Conductor's question taken back (거둠). */
   source?: "banner" | "conversation";
   /** A skipped line's key, or for `reopened` the node that found the defect. */
   criterion?: string;
@@ -1757,10 +1800,22 @@ export type MissionWorker = { agent: string; profile?: string | null; model?: st
 /** The agent item, model and effort Hide started a node's worker with (`missions::NodeLaunch`): `profile` is the profile it started with, by its id on the worker's machine and its name then; none for the built-in default. */
 export type MissionNodeLaunch = { agent_id: string; agent: string; profile?: { id: string; name: string } | null; model?: string | null; effort?: string | null };
 
+/**
+ * An issue a node works on as its host's unit names it (`mission_issues::NodeIssue`, issue 3466): its label (`#12`),
+ * the path of its repository when that is not the mission project's, and its page, which none has while Hide has not read the
+ * project's repository.
+ */
+export type MissionIssue = { label: string; repository?: string | null; url?: string | null };
+
 /** One node of a mission's map, with what the map draws and nothing the shell works out (`NodeView`). */
 export type MissionNode = {
   key: string;
+  /** The title shown: the one a person gave (`hide mission rename`, the map's 이름 바꾸기, issue 3465), else the plan's. */
   title: string;
+  /** The plan's title while a person's stands instead; absent otherwise and from an older core. */
+  planned_title?: string | null;
+  /** The issues it works on, the project's own first; absent with none and from an older core. */
+  issues?: MissionIssue[];
   kind: MissionNodeKind;
   /** A general node's preset, and the icon key the core's preset table names for a general node (PRD node-presets D-02, D-08); absent on other nodes and from an older core. */
   preset?: MissionNodePreset | null;
@@ -1783,6 +1838,8 @@ export type MissionNode = {
   pr: number | null;
   /** Every pull request the node holds, the current one last (PRD mission-node-simple D-10). */
   prs: MissionNodePr[];
+  /** The repositories it works in, its first first (PRD mission-multi-repo D-1): `pr`, `base_pr`, `stack` and `landing` stay a summary of them all. Absent from an older core. */
+  repos?: MissionNodeRepo[];
   base_pr: number | null;
   /** `base_pr` as its host's unit names it (`!12` on gitlab.com); absent with none and from an older core, which reads as `#n`. */
   base_reference?: ChangeRequestRef | null;
@@ -1815,6 +1872,10 @@ export type MissionNode = {
   external: MissionExternal | null;
   /** What a waiting node waits on, when it is due and how it failed (PRD core-wait D-15-D-17); absent on every other node and from a core before waits. */
   wait_target?: MissionWaitTarget;
+  /** The value a wait on free memory's machine cannot give now, beside `unread`; absent otherwise and from a core before it. */
+  wait_unread?: MemoryUnread;
+  /** A wait on a command line's last run, while it has one; absent otherwise and from a core before it. */
+  wait_last_run?: RunSeen;
   wait_until_unix_ms?: number;
   /** The progress of the mission it waits on, `끝 2/7` (D-16). */
   wait_progress?: { done: number; total: number };
@@ -1906,7 +1967,9 @@ export type MissionWarningKind = "review_fails" | "stopped";
 export type MissionNodeWarning = { kind: MissionWarningKind; from_unix_ms: number; since_unix_ms: number; told_unix_ms?: number | null; cause?: MissionStopCause | null };
 
 /** One node the safety net holds (`HeldNodeView`): its unresolved cell (a raise's reason or a standing cell's fact) and since when it stands. */
-export type MissionHeldNode = { key: string; title: string; reason: MissionAttentionReason | MissionHeldCellReason; pr: number | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; since_unix_ms: number };
+export type MissionHeldNode = { key: string; title: string; reason: MissionAttentionReason | MissionHeldCellReason; pr: number | null; /** `pr` as its host's unit names it; absent with none and from an older core, which reads as `#n`. */ reference?: ChangeRequestRef | null; since_unix_ms: number; /** The row's one-press choices (`resume`, `drop`), each sent as `mission_attention` with this node and `since_unix_ms`; absent from an older core, which offers none. */ choices?: MissionOperatorAction[] };
+/** The Conductor's parent Hide told of the safety net first (`ParentToldView`): a pane agent by its registration name, a Hide Bot thread by `thread` (`name` is then `#<n>`). */
+export type MissionNetParent = { agent_id: string; name: string; thread?: number | null; told_at_unix_ms: number };
 /** The safety net (`SafetyNetView`): whether a Conductor holds the mission, what its minutes count from, and the held nodes oldest first. */
 /** `notice_held`: why the Conductor has not got Hide's notice about a held node, when the operator lifts it; absent otherwise. */
 /** One thing a mission asks of the operator (`MissionAskView`): its kind, the node it is about, a merge's nodes, a raised worker's cause and blocked line, a worker's person's turn, and when it was asked. */
@@ -1920,7 +1983,9 @@ export type MissionTurnAsk = {
   since_unix_ms: number;
 };
 
-export type MissionSafetyNet = { conductor_present: boolean; since_unix_ms: number; nodes: MissionHeldNode[]; notice_held?: MissionLettersHeldFor };
+/** `parent_told`: the parent told first in this episode, which did not settle it either; absent when none was and from an older core. */
+/** `choices`: the card's own one-press choices (`hand_back` while a Conductor holds the mission), sent as `mission_attention` with no node and the card's `since_unix_ms`; empty or absent from an older core, whose card offers only the Conductor's terminal. */
+export type MissionSafetyNet = { conductor_present: boolean; since_unix_ms: number; nodes: MissionHeldNode[]; notice_held?: MissionLettersHeldFor; parent_told?: MissionNetParent | null; choices?: MissionOperatorAction[] };
 /** A line the Conductor skipped on its own, with no decision of the operator's (`SkippedAloneView`); `text` is the words of a line the plan wrote. */
 export type MissionSkip = { node: string; title: string; line: string; kind: MissionCriterionKind; text?: string; reason: string; by: string; at_unix_ms: number };
 
@@ -1933,14 +1998,19 @@ export type RecentPlace =
   | { kind: "pane"; pane_id: string }
   | { kind: "mission"; mission_id: string }
   | { kind: "automation"; automation_id: string }
-  | { kind: "desk" };
+  | { kind: "desk"; bot: string };
 
 /** One mission as the map draws it (`MissionView`). */
 export type Mission = {
   id: string;
+  /** The title shown: the one a person gave, else the plan's (issue 3465). */
   title: string;
+  /** The plan's title while a person's stands instead; absent otherwise and from an older core. */
+  planned_title?: string | null;
   /** The external tool whose agent conducts it (PRD hide-external-control B30, D-15): listed and answered as any mission, its row and map head name the tool. */
   tool?: ToolWork;
+  /** The bot's name in place of a project when the mission uses its own folder. */
+  bot_folder_name?: string;
   workspace_id: string;
   project: string;
   checkout_path: string;
@@ -1950,12 +2020,18 @@ export type Mission = {
   /** The branch the mission's results go to, the one the core judges it against (`Runtime::judged_destination`): what it records, else the project's default branch; absent only while neither can be read, and from a core before destinations, so the map names no branch then. */
   destination?: string;
   cap: number;
+  /** Its repositories, its home first (PRD mission-multi-repo D-1); `project`, `workspace_id` and `destination` stay the home's. Absent from an older core. */
+  repos?: MissionRepo[];
   /** Made before node criteria: its nodes show their sentence only and nothing is gated (B23). */
   exempt: boolean;
   /** Settings › Mission's default when the mission was created, then what its plan names; null for one from before verification strength. */
   strength: MissionStrength | null;
-  /** `takes_answers`: its agent takes an answer typed from the banner, which the doorbell types only into the agents it rings (B26). */
-  conductor: { pane_id: string; name: string; agent_kind: string; session: WorkSession | null; present: boolean; takes_answers: boolean };
+  /**
+   * `takes_answers`: it takes the banner's answer, a Hide Bot thread always and a pane only when the doorbell rings its agent (B26).
+   * `thread`: the Hide Bot thread that conducts, where a press on the Conductor goes in place of its pane, whose bot's face and name and
+   * `#n` it wears (PRD bot-thread-conductor D-15, D-23); absent for a pane Conductor and from a core before it.
+   */
+  conductor: { pane_id: string; name: string; agent_kind: string; session: WorkSession | null; present: boolean; takes_answers: boolean; thread?: BotThreadRef };
   nodes: MissionNode[];
   merge_order: string[];
   /** The nodes left to merge or join, by key, in the order to take them; the core orders them (B18, B25). */
@@ -2009,7 +2085,7 @@ export type Mission = {
  * phone's trimmed one (`hided/src/mobile/missions.rs`) both carry it, so one rule groups a mission wherever it is drawn.
  */
 /** The phone's nodes carry no choices: it takes none (`attention` without `choices`). */
-export type MissionNodeBrief = Pick<MissionNode, "key" | "title" | "kind" | "preset" | "icon" | "depends_on" | "status" | "blocked" | "pr" | "pr_reference" | "pr_state" | "landing" | "agent_runtime" | "gate" | "merge" | "wait"> & { attention: Omit<MissionAttention, "choices"> | null; work?: { state: MissionNodeWork["state"] } | null };
+export type MissionNodeBrief = Pick<MissionNode, "key" | "title" | "kind" | "preset" | "icon" | "depends_on" | "status" | "blocked" | "pr" | "pr_reference" | "pr_state" | "landing" | "agent_runtime" | "gate" | "merge" | "wait"> & { attention: Omit<MissionAttention, "choices"> | null; work?: { state: MissionNodeWork["state"] } | null; repos?: readonly ({ key: string } | string)[] };
 /** What those rules read of a mission, and so what the phone receives of one. */
 export type MissionBrief<N extends MissionNodeBrief = MissionNodeBrief> = Pick<Mission, "id" | "status" | "decision" | "answer" | "answer_failed" | "landing_order" | "created_at_unix_ms" | "closed_at_unix_ms" | "conductor_letters" | "safety_net" | "skipped_alone" | "question" | "asks"> & {
   conductor: Pick<Mission["conductor"], "present">;
@@ -2091,8 +2167,7 @@ export type GraphProjectKey = { device_id: string; workspace_id: string };
 /** A session by machine, engine pane and session digest (or native id), so a reused pane is never taken for it. */
 export type GraphSessionKey = { device_id: string; pane_id: string; session: string | null };
 /** One device's map of every project, or one project's own map (PRD overview-graph-remembered D-07). */
-/** `tool`: the external tool whose map it is, by connection id, whose places are its own; absent on a device's map (PRD hide-external-control B40). */
-export type GraphScope = { kind: "all"; device_id: string; tool?: string } | { kind: "project"; device_id: string; workspace_id: string; tool?: string };
+export type GraphScope = { kind: "all"; device_id: string } | { kind: "project"; device_id: string; workspace_id: string };
 /** A dropped place in map units at interface scale one (D-08). */
 export type GraphPlace<K> = { scope: GraphScope; key: K; x: number; y: number };
 /** The Overview Work map's remembered choices (`ui_state.overview_graph`, D-05); each list keeps the most recently changed last. */
@@ -2152,8 +2227,8 @@ export type ViewDisplaySnapshot = {
   not_delivered?: number;
   /** An agent opened it and the operator has not looked at it since (PRD unseen-agent-views B10); absent once they have. */
   unseen?: boolean;
-  /** An outside file's desktop grant, name and viewer (PRD outside-path-in-hide); absent for every other kind. */
-  external?: { grant: string; name: string; kind: import("./host").ExternalKind };
+  /** An outside file's desktop grant, name and viewer (PRD outside-path-in-hide), and whether an agent's own open put it here, which another machine's screen shows; absent for every other kind. */
+  external?: { grant: string; name: string; kind: import("./host").ExternalKind; agent_opened?: boolean };
   /** A card tab's card (PRD lane-desk-pair-view D-13); absent for every other kind. */
   card?: DetailItem;
   /** The pane of the agent this desk tab belongs to (PRD lane-desk-pair-view B24, D-41): an agent's View its opener's, a card its owner's; absent for what the operator opened. */
@@ -2421,7 +2496,9 @@ export type FirstRunStep = "agents" | "devices" | "notifications" | "project" | 
 
 export type FirstRun = { version: number; step: FirstRunStep };
 export type FirstRunProjectForm = { view?: "add" | "clone" | "create" | ""; url?: string; parent?: string; name?: string };
-export type FirstRunChoices = { agents?: string[] | null; /** Null until a device row is checked or unchecked (PRD wsl-device B1). */ devices?: string[] | null; project_device?: string | null; project_form?: FirstRunProjectForm; notifications_answered?: boolean };
+/** The two ways of working the last step offers; the chosen one only decides where the wizard takes the operator first. */
+export type FirstRunWay = "terminal" | "bot";
+export type FirstRunChoices = { agents?: string[] | null; /** Null until a device row is checked or unchecked (PRD wsl-device B1). */ devices?: string[] | null; project_device?: string | null; project_form?: FirstRunProjectForm; notifications_answered?: boolean; /** Null until a way is pressed, and again after Back to the picker. */ way?: FirstRunWay | null };
 export type MachineProfileRefusal = "no_consent" | "invalid_target" | "discovery_pending" | "device_limit";
 
 /** A machine the first-run Devices step offers: an ssh config Host, or this PC's WSL. */
@@ -2943,6 +3020,8 @@ export type AiProvider = {
   models: string[];
   /** The name the agent shows for a listed model where it differs from the model a start passes (Claude Code's `displayName`); absent with none. */
   model_labels?: Record<string, string>;
+  /** The model a session started with a listed model records where it differs (Claude Code's `resolvedModel`: `opus` runs as `claude-opus-5-5`); absent with none and from an older daemon. */
+  model_runs?: Record<string, string>;
   /** The list is documented rather than queried, as an older peer may report. */
   models_fixed: boolean;
   /** "CLI default" can be chosen: the agent is asked with no `--model`. */
@@ -2966,6 +3045,7 @@ export type AiProfileModels = {
   /** Empty when the list could not be read, which `models_unavailable_reason` says; a screen then offers the agent's own list. */
   models: string[];
   model_labels?: Record<string, string>;
+  model_runs?: Record<string, string>;
   models_fixed: boolean;
   models_unavailable_reason: string | null;
   /** The profile's sign-in as its agent's row says it (`AiProvider.state`), read with the profile's own account. Absent from a peer that predates profile items. */
@@ -3039,7 +3119,12 @@ export type WslDistribution = {
 export interface AgentDefinitions {
   rejected: { file: string; reason: string }[];
   unreadable: string | null;
+  /** The operator's copies of built-in agents; absent when there is none. */
+  copies?: AgentCopy[];
 }
+
+/** A copy (`based_on`) of a built-in agent: its kind, its definition's name and the built-in agent whose runtime it speaks (ADR 0018). */
+export type AgentCopy = { id: string; name: string; based_on: string };
 
 /** `idle` before the first `ssh_hosts_list`, `loading` while one runs (the last answer stays), `ready` once it is in. */
 export type SshHosts = {
@@ -3371,6 +3456,8 @@ export type SuggestionEvidence = {
   excerpt?: string | null;
   /** They could not be read again (`근거 확인 불가`). */
   unreadable?: boolean;
+  /** The Hide Bot thread a session's evidence is, with the item of its words, named by a thread chip in place of the session (PRD bot-thread-analysis D-10, B15). Absent for a session and from an older core. */
+  thread?: ThreadSource;
   /** How an ignored memory had been given to that session, in its start list or in full (memory-self-improve B15). */
   given?: "index" | "body" | null;
 };
@@ -3482,29 +3569,35 @@ export type ProjectSuggestions = {
 /** An agent Desk talks to over ACP, by its kind name (PRD Desk 1차, D-79); `contracts/snapshot-wire-enums.json` `desk_agent`. */
 export type DeskAgentId = "claude" | "codex" | "grok" | "pi" | "omp" | "agy";
 /** `desk_agent_state`; `off` is a chosen agent Settings › Agents has since switched off. */
-export type DeskAgentState = "checking" | "ready" | "preparing" | "install_failed" | "node_missing" | "cli_missing" | "off";
+export type DeskAgentState = "checking" | "ready" | "not_fetched" | "preparing" | "install_failed" | "node_missing" | "cli_missing" | "off";
 /** `desk_answered`: what a Hide Bot thread's agent did in a session's prompt: typed words, picked with Enter, or refused with Esc or Ctrl-C; which choice it picked is never named. */
 export type DeskAnswered = "typed" | "chose" | "refused";
 /** `desk_approval_state`: how a card was answered; `chosen` on the card says which kind of the agent's options was pressed. */
 export type DeskApprovalState = "waiting" | "allowed" | "rejected" | "closed";
-/** `desk_permission` (D-92): under Desk's box, `allow_all` (the default) answers every request with the agent's allow-once option, `agent` shows each request the agent makes as a card. */
-export type DeskPermission = "allow_all" | "agent";
 /** `desk_option_kind`: the kind ACP gives one of the agent's own options. */
 export type DeskOptionKind = "allow_once" | "allow_always" | "reject_once" | "reject_always" | "other";
 /** One of the agent's own answers to a request, in the agent's order: `desk_approval` sends its `id` back. */
 export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** A message sent while a reply was being written, waiting for the turn before it whole: its words, chips and files (`attachments`, absent when it has none); `desk_queued_remove` takes it out, and none is in `items` until its turn starts. */
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
-export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean };
+export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent. */
-export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
+export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
 export type DeskLocation = "desk" | "worktree" | "checkout";
-export type DeskChoice = { id: string; label: string };
+/**
+ * A model or an effort a session offers; for a model, the one a session started with it records where that is not its id
+ * (`runs`, Claude Code's `opus` runs as `claude-opus-5-5`, from this machine's model list), absent with none and from an
+ * older core.
+ */
+export type DeskChoice = { id: string; label: string; runs?: string };
 export type DeskMention = { kind: "session" | "project" | "thread"; id: string; name: string };
 /** A session a conversation line names, drawn as a chip with its row's mark now (`null` once it has no row or the line is past the newest 64). */
 export type DeskSessionChip = { pane_id: string; name: string; agent_kind: string | null; mark: RowMark | null };
 /** A mission a reply names as `@mission(<id> <title>)`, read by the core: its id and the title the reply wrote. */
 export type DeskMissionMention = { id: string; title: string };
+
+/** An automation a reply names as `@automation(<id> <name>)` (PRD bot-automation B7), read by the core: its id and the name the reply wrote. */
+export type DeskAutomationMention = { id: string; name: string };
 
 export type DeskAgent = {
   id: DeskAgentId;
@@ -3519,31 +3612,45 @@ export type DeskAgent = {
   /** What the agent's last session offered; empty until one opened. */
   models: DeskChoice[];
   efforts: DeskChoice[];
+  /** Its profiles on this machine besides its built-in one, in the machine's order, each with why a bot cannot take it (mission-132); absent from a core before them. */
+  profiles?: DeskAgentProfile[];
 };
+
+/** Why a bot's session cannot open in a profile (`desk_profile_refusal`): gone from this machine, being removed, its account signed out, or a program of its own the agent's bot process has no place for. */
+export type DeskProfileRefusal = "gone" | "removing" | "signed_out" | "program";
+
+/** One profile of a Desk agent as a bot's box lists it (mission-132). */
+export type DeskAgentProfile = { id: string; name: string; refused: DeskProfileRefusal | null };
 
 /** A file the operator sent to Desk's agent with a message (PRD desk-2-ui B41). */
 export type DeskAttachment = { name: string; bytes: number; path: string };
 
+/** How a bot's stopped reply ended (`contracts/snapshot-wire-enums.json`: `session_end`) and how long its turn worked. */
+export type DeskReplyEnd = { reason: "interrupted" | "error" | "limit" | "exited"; worked_ms: number };
+
 /** One line of the Desk conversation. A message's text holds a mention as `@session(<id> <name>)` or `@project(<path> <name>)`. */
 export type DeskItem =
   /** `attachments` are the files sent with it, each staged at `path` on the core's machine; absent when none. */
-  | { kind: "user"; id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[] }
+  | { kind: "user"; id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; /** Absent for the operator without a source. */ author?: DeskThreadOpener }
   /**
    * `thought_ms` is how long the agent thought before its first words (`생각 1분 40초` on the turn's first gray line);
    * `lines` what it did besides its words, in order, each at its place in `text`, absent on a reply kept before them;
    * `lines_cut` how many of its oldest lines a cap dropped; `compactions` where its agent compacted, beside the lines
    * (`DeskCompaction`), absent when none; `mentions` are the sessions its text names as
-   * `@session(<pane> <name>)`.
+   * `@session(<pane> <name>)`; `end` why a `stopped` reply ended short and how long it worked, the turn's end line,
+   * absent on one that finished, failed (its notice says it), was cut at a size cap, or was kept before it.
    */
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[] }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
+  /** The thread's profile changed: its next turn opens a new session in that profile's account, carrying the conversation; `name` is null for the built-in one (mission-132). */
+  | { kind: "profile"; id: number; name: string | null }
   /**
    * A request the agent made that waits for the operator (D-92): `options`
    * are the agent's own answers in its order, `chosen` the kind of the one
    * pressed (null on a card kept from before it was sent), and `refusal` the
    * line the operator sent with 거절.
    */
-  | { kind: "approval"; id: number; card: DeskCardKind; command: string; folder: string | null; reason: string | null; options: DeskOption[]; state: DeskApprovalState; chosen: DeskOptionKind | null; /** The agent's own name for the option pressed; absent where `chosen` is null and from an older core. */ answer?: string; refusal: string | null }
+  | { kind: "approval"; id: number; card: DeskCardKind; command: string; folder: string | null; reason: string | null; options: DeskOption[]; state: DeskApprovalState; chosen: DeskOptionKind | null; /** The agent's own name for the option pressed; absent where `chosen` is null and from an older core. */ answer?: string; refusal: string | null; /** The command lines the line would have Hide run in `folder`, each whole (a `hide wait run`, a plan's run waits, mission-151); absent when none and from an older core. */ runs?: string[]; /** The command lines the plan the line reads would have Hide run in the mission's checkout, each whole; absent when none and from an older core. */ plan_runs?: string[] }
   /** `detail` is the install's last line, the sign-in command for `login_needed`, or the agent's own reason for `turn_failed` when it gave one. */
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; detail: string | null }
   /** A letter Desk sent a running session (B16): handed work when `letter_kind` is `request`; no state, no place. `line` is its first line and `body` the whole letter (cut at 4 KiB; absent on one kept before it was); `read` once its runtime took it in; `mark` is the recipient row's now, for its chip. */
@@ -3568,6 +3675,13 @@ export type DeskItem =
    * their own words.
    */
   | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean }
+  /**
+   * The operator answered a question of a mission the thread records (mission-149), written by the core where it was
+   * given: `question` the decision's own words (cut at 512 bytes), `answer` as the mission took it, `option` the one
+   * pressed from 1 (absent for words of their own), `key` the question's key, under which the mission's own answer says
+   * where it is, and `node` the plan node it is about, when it names one. It starts no turn and makes nothing unread.
+   */
+  | { kind: "mission_answer"; id: number; mission: string; question: string; answer: string; option?: number; key: number; node?: string; at_ms: number }
   /** Desk started or queued a job; its card is `jobs`' entry `job_id`. */
   | { kind: "job"; id: number; job_id: string };
 
@@ -3575,13 +3689,13 @@ export type DeskItem =
 /** The session a bot's ask is about; `agent_id` is null while that session is still being started. */
 export type DeskAskSession = { agent_id: string | null; pane_id: string; name: string };
 /** The operator's answer to a bot's ask. */
-export type DeskAskAnswer = { choice: number | null; text: string; at_ms: number; message: number };
+export type DeskAskAnswer = { choice: number | null; text: string; at_ms: number; message: number; /** Absent for the operator without a source. */ author?: DeskThreadOpener };
 
 /** `contracts/snapshot-wire-enums.json` `desk_job_state`: where a job stands for Desk; what its agent does is `DeskJobActivity`. */
 /** What an approval card asks to do. */
 export type DeskCardKind = "command" | "edit" | "read" | "other";
 
-export type DeskJobState = "queued" | "starting" | "open" | "failed" | "cancelled" | "closed" | "moved_out" | "archived";
+export type DeskJobState = "queued" | "starting" | "open" | "ended" | "failed" | "cancelled" | "closed" | "moved_out" | "archived";
 /** `desk_job_activity`: what a job's agent does, read from its session's sidebar row (`row.state`), whatever its place. */
 export type DeskJobActivity = "working" | "asking" | "done" | "sleeping";
 /** `desk_ask_kind`: the verb an asking job's line starts with. */
@@ -3596,7 +3710,7 @@ export type DeskTurnLine =
   | { kind: "thought"; at: number; text: string }
   | { kind: "item"; at: number; id: number };
 /** `desk_job_reason`. */
-export type DeskJobReason = "spawn_failed" | "exited" | "device_disconnected";
+export type DeskJobReason = "spawn_failed" | "device_disconnected";
 /** `desk_job_failure`: why a start failed, grouped by what the operator can do (`desk.jobFailure.*`). */
 export type DeskJobFailure = "device_unavailable" | "agent_not_installed" | "agent_hook_not_ready" | "branch_in_use" | "project_unavailable" | "already_started" | "busy" | "not_started" | "invalid_request" | "other";
 /** `desk_output_kind`. */
@@ -3608,12 +3722,24 @@ export type DeskOutputKind = "image" | "page" | "doc" | "pr";
  * carry `url`.
  */
 export type DeskOutput = { id: string; kind: DeskOutputKind; label: string; thumb: string | null; seen: boolean; pr_state: PrState | null; device_id: string | null; checkout: string | null; path: string | null; url: string | null };
-/** The widths of Desk's two panels as the operator last dragged them, in CSS pixels; null until dragged (PRD desk-2-ui B22, B23). */
+/**
+ * A thread, or 개요, folded (`▯|`) or not. `session` and `from` are an older window's session beside the room, which this
+ * window reads past and sends as null since a session opens at the left (operator decision 2026-12-09, thread #66).
+ */
+export type DeskBotSide = { thread?: number; session?: string; from?: number; glance_folded?: boolean };
+/** The widths of Desk's two panels and a thread's list column as the operator last dragged them, in CSS pixels; null until dragged (PRD desk-2-ui B22, B23). */
 export type DeskLane = {
   view_width: number | null;
   session_width: number | null;
-  /** 개요 folded (`▯|`); absent while unfolded. The core still keeps 한눈에's tab and group folds, which no screen reads since 개요 (PRD Hide Bot 2 D-47). */
-  glance_folded?: boolean;
+  /** A thread's list column's width, kept while it is folded to its rail; null (or absent from an older core) until dragged. */
+  list_width?: number | null;
+  /** The thread's list column folded to its icon rail; absent while unfolded. */
+  list_folded?: boolean;
+  /**
+   * Each bot room's right side, by bot id; a bot with none shows 개요, unfolded. The core still keeps 한눈에's tab and
+   * group folds, which no screen reads since 개요 (PRD Hide Bot 2 D-47).
+   */
+  bot_sides?: Record<string, DeskBotSide>;
   /** The sidebar's bot section folded to its head (PRD Hide Bot 2 B3); absent while unfolded. */
   bots_folded?: boolean;
   /** Each bot room's project filter, by bot id (B11); a bot with none shows every project. */
@@ -3644,6 +3770,8 @@ export type DeskJob = {
   now: string | null;
   plan: { done: number; total: number } | null;
   question: string | null;
+  /** What stopped it on a screen only a person ends, while `asking` (`AskSubject` `screen`), worded in place of `question`; absent otherwise and from an older core. */
+  subject?: AskSubject | null;
   summary: string | null;
   pull_requests: { number: number; state: PrState }[];
   /** Newest opened first, at most 32; `outputs_more` says older ones were left out (B27). */
@@ -3694,17 +3822,15 @@ export type DeskCommands = { lists: Partial<Record<DeskAgentId, DeskCommand[]>>;
 export type DeskMentions = {
   sessions: { id: string; name: string; agent_kind: string; mark: RowMark; detail: string | null; parent: string | null; project: string; branch: string | null; last_prompt_at_unix_ms: number | null }[];
   projects: { id: string; name: string; sessions: string[] }[];
-  /** Each bot's newest threads, at most 200 a bot, newest first, with their bot (D-14, PRD Hide Bot 2 B15). */
-  threads?: { number: number; bot?: string; title: string; state: DeskThreadState }[];
+  /**
+   * Each bot's newest threads, at most 200 a bot, newest first, with their bot (D-14, PRD Hide Bot 2 B15).
+   * The menu matches `title` and `text`, its first post (PRD bot-thread-analysis B4); `bot` and `text` are absent from a core before them.
+   */
+  threads?: (Omit<DeskMentionThread, "bot" | "text" | "state"> & { bot?: string; text?: string; state: DeskThreadState })[];
 };
 
-/**
- * The `access` section (PRD hide-external-control B2, B11, B15; mission-87):
- * the requests waiting for the operator and the approved bots on the core's
- * machine, each with its mode, the whole Hide or its own work. The shapes
- * are the contract's (`accessSnapshot` in `contracts/hided-ws.schema.json`).
- */
-export type { AccessConnection, AccessInvite, AccessMode, AccessPending, AccessSnapshot as AccessSection } from "./generated/hided-ws";
+/** Bot invitations and joined connections on this computer. Older snapshots can also contain retired modes. */
+export type { AccessConnection, AccessInvite, AccessMode, AccessSnapshot as AccessSection } from "./generated/hided-ws";
 
 /** A day of the week as a schedule names it (`contracts/snapshot-wire-enums.json` `automation_weekday`). */
 export type AutomationWeekday = "sun" | "mon" | "tue" | "wed" | "thu" | "fri" | "sat";
@@ -3729,7 +3855,18 @@ export type AutomationSchedule =
 export type AutomationAgent = { kind: string; profile?: string; model?: string; effort?: string };
 
 /** Why an automation does not run on schedule (`automation_pause_reason`): only `operator` is quiet; the rest are its own Needs You line (D-12). */
-export type AutomationPauseReason = "operator" | "login_expired" | "folder_missing" | "agent_missing" | "folder_detached" | "machine_changed" | "folder_in_repository";
+export type AutomationPauseReason = "operator" | "login_expired" | "folder_missing" | "agent_missing" | "folder_detached" | "machine_changed" | "folder_in_repository" | "bot_deleted";
+
+/**
+ * A bot automation's bot and its own picks (PRD bot-automation B1, D-04, D-15): the agent, model and effort its posts take,
+ * absent to follow the bot's settings, and a registered project's folder (the core also takes its id, and shows the id it
+ * keeps once no project has it), absent to follow the bot's default project.
+ */
+export type AutomationBot = { id: string; agent?: { agent: DeskAgentId | null; model: string | null; effort: string | null; /** The agent's profile by id, absent for its built-in one (mission-132). */ profile?: string | null }; project?: string };
+
+/** A bot automation's run's thread and its state now (PRD bot-automation B13); `state` null once the thread is gone. */
+/** A bot run's post: its thread, the bot whose room holds it (the run's own, whatever the automation writes to since), and its state now. */
+export type AutomationRunThread = { number: number; bot: string; state: DeskThreadState | null };
 
 export type AutomationRunState = "starting" | "running" | "succeeded" | "failed" | "stopped";
 
@@ -3761,6 +3898,8 @@ export type AutomationRun = {
   results?: AutomationRunResult[];
   /** Its agent opened something for the operator, which put the run in Needs You (B15); said for every run, absent when it opened nothing. */
   has_results?: boolean;
+  /** A bot automation's run: the thread its post opened, whose state is its mark (PRD bot-automation B13). */
+  thread?: AutomationRunThread;
 };
 
 /** One row of a run's 결과: the View's kind and name, and the key a press names it by (`automation_run_result_open`). */
@@ -3778,7 +3917,7 @@ export type AutomationSpend = { tokens: number; micro_usd: number; unpriced: boo
  */
 export type AutomationRecord =
   | ({ kind: "run" } & AutomationRun)
-  | { kind: "skipped"; at_unix_ms: number; last_unix_ms: number; count: number; reason: { kind: "previous_running" } | { kind: "usage_limit"; agent: string } }
+  | { kind: "skipped"; at_unix_ms: number; last_unix_ms: number; count: number; reason: { kind: "previous_running" } | { kind: "usage_limit"; agent: string } | { kind: "bot_off" } }
   | { kind: "missed"; first_unix_ms: number; last_unix_ms: number; count: number; reason: "core_off" | "asleep" };
 
 export type Automation = {
@@ -3791,9 +3930,12 @@ export type Automation = {
   reads_as: AutomationSchedule;
   /** None while it is paused, and for a once automation from the start of its run on. */
   next_run_at_unix_ms: number | null;
+  /** The agent its runs start; a bot automation's is what its next post takes, its own pick or its bot's settings (PRD bot-automation B4). */
   agent: AutomationAgent;
-  /** Its own folder (`default`) or a project's; `worktree` makes one per run. */
-  folder: { path: string; default: boolean; worktree: boolean };
+  /** An agent automation's own folder (`default`) or a project's; `worktree` makes one per run. Absent for a bot automation. */
+  folder?: { path: string; default: boolean; worktree: boolean };
+  /** A bot automation's bot (PRD bot-automation B1); absent for an agent automation. */
+  bot?: AutomationBot;
   paused?: { reason: AutomationPauseReason; at_unix_ms: number };
   /** A run goes now: [지금 실행] is refused (B19). */
   running: boolean;
@@ -3828,10 +3970,11 @@ export type AutomationsSection = {
 
 /** The `desk` section: absent until hided starts Desk. */
 export type DeskSection = {
-  selection: { agent: DeskAgentId | null; model: string | null; effort: string | null };
+  /** `profile` is the agent's profile by id, absent for its built-in one (mission-132). */
+  selection: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
   agents: DeskAgent[];
-  /** `enabled` is Settings › Labs › Desk's switch, off by default (D-76): off, no entry to Desk is drawn. */
-  settings: { enabled: boolean; default_agent: DeskAgentId | null; location: DeskLocation; cap: number; /** How many threads run at once, 1..8 (PRD hide-bot-threads D-07). */ threads_cap: number; /** How Desk answers its agent's requests, chosen under Desk's box (D-92). */ permission: DeskPermission };
+  /** `enabled` is Settings › 봇's Hide Bot switch, on by default (PRD external-connections B43): off, no entry to Desk is drawn. */
+  settings: { enabled: boolean; location: DeskLocation; /** How many threads answer at once, 1..1000, or `null` for no limit, the default (PRD hide-bot-threads D-07, mission-135). */ threads_cap: number | null; };
   /** The panels' widths the core keeps (PRD desk-2-ui B23); which session, panel and tab show is the window's. */
   lane: DeskLane;
   /** This machine's bots (PRD Hide Bot 2 D-06, D-08), the default bot `hide` first; absent from a core before many bots. */
@@ -3858,6 +4001,8 @@ export type DeskBot = {
   agent: DeskAgentId | null;
   model: string | null;
   effort: string | null;
+  /** The agent's profile by id; null for its built-in one, absent from a core before profiles (mission-132). */
+  profile?: string | null;
   /** What its room's box picked for the next post. */
   selection: DeskSection["selection"];
   /** Where a session of a post that names no project starts (D-15, B9); `gone` once no registered project has its id. */
@@ -3871,8 +4016,36 @@ export type DeskBot = {
   running: number;
 };
 
-/** One bot's threads over all of them (B2, B7): its tile's dots and its room's head. */
-export type DeskBotThreads = { bot: string; unread: boolean; turn: boolean; counts: { asking: number; active: number }; more: boolean };
+/**
+ * How many threads stand in each of the groups a session's row stands in (operator decision 2026-12-10, thread #85),
+ * each thread in one: 내 차례 (`asking`), 읽을 것 (`reads`) and 작업 중 (`active`), as the section's lists of the same
+ * names hold them. The core counts them in one place (`desk_thread_counts`, `hide-core/src/runtime/desk/threads.rs`);
+ * a screen reads them and counts nothing itself.
+ */
+export type DeskThreadCounts = { asking: number; reads: number; active: number };
+
+/**
+ * One bot's threads over all of them (B2, B7): its tile's dots, its room's head, 개요's first line and `개요 › 지금`
+ * (`counts`) and its 개요's parts, which the core composes from every thread of the bot (absent from a core before them).
+ */
+export type DeskBotThreads = { bot: string; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number };
+
+/**
+ * A project a thread worked in as every screen names it (operator 2026-12-04, drawing ⑫): the catalog's name while
+ * Hide lists it, else the name it was recorded under, and `gone` while it is one of this machine's Hide no longer lists,
+ * drawn dimmed; the core judges it (`GoneProjects`), a device's never, and a core before it sends none.
+ */
+export type DeskThreadProject = { id: string; label: string; gone?: boolean };
+
+/** A thread in a part of 개요, as its row there draws it. */
+export type DeskPartThread = { number: number; title: string; replies: number; last_at_unix_ms: number };
+
+/**
+ * One part of a bot room's 개요 as the core composes it from every thread of the bot (operator 2026-12-04, drawing
+ * `overview-by-project`): a project, null for `프로젝트 없음`, whether it is the bot's start folder, every thread that
+ * worked there, and the newest of them, at most ten, newest first.
+ */
+export type DeskBotPart = { project: DeskThreadProject | null; start: boolean; threads: number; recent: DeskPartThread[] };
 
 /** What a bot room's list shows (B11): one registered project's threads, or the threads that went to none. */
 export type DeskBotFilter = { kind: "project"; id: string } | { kind: "no_project" };
@@ -3910,11 +4083,17 @@ export type DeskGlance = {
   sessions: string[];
   /** The Views those sessions and Desk's agent opened: not looked at first, then newest first, at most 32 of each bot's. */
   files: DeskGlanceFile[];
-  /** How many more Views there are than `files` holds, every bot's together: an older core's count, all Hide's. */
-  files_more: number;
-  /** How many more of each bot's Views there are than `files` holds, by bot id; a bot with none more is not named. Absent only from an older core, whose `files_more` is all Hide's. */
+  /** How many more of each bot's Views there are than `files` holds, by bot id; 개요 lists only `files`, so no screen reads it. Absent from an older core. */
   bot_files_more?: Record<string, number>;
 };
+/**
+ * What the sessions a Hide Bot thread started made (`DeskThreadMade`, PRD Hide Bot 2 D-43, B47; mission-135), decided once in
+ * the core: the Views they and its bot opened, no pull request among them, each file or page once, those not looked at first,
+ * then the newest, at most 12 (`more` says the rest were left out), each with the project of the session that opened it; the
+ * missions they lead, by id, open first; their pull requests with their descendants', each once, worst state first, with the
+ * pane of the session whose list holds it. `cut` says a missions or pull request list past its cap, which no screen shows.
+ */
+export type DeskThreadMade = { outputs?: (DeskOutput & { project?: string | null })[]; more?: boolean; missions?: string[]; pulls?: (SessionPull & { pane: string })[]; cut?: boolean };
 /**
  * One View 한눈에 lists, with the pane of the session that opened it, null for Desk's own agent; `thread` the thread
  * whose agent opened it and `bot` that thread's or that session's bot (PRD Hide Bot 2 B47, B51).
@@ -3945,16 +4124,24 @@ export type DeskRecord = {
 /** The `desk_live` section: the reply being written, `null` between turns. */
 /** What Desk's agent does with its newest tool call, in the working line's words. */
 export type DeskStepKind = "sessions" | "files" | "letters" | "starts" | "other";
-/** Each running turn by its thread's number (PRD hide-bot-threads). */
-export type DeskLive = { threads?: Record<string, DeskLiveTurn> };
+/** Each running turn by its thread's number (PRD hide-bot-threads), and the boxes whose process opens ahead of their next message (mission-132). */
+export type DeskLive = { threads?: Record<string, DeskLiveTurn>; opening?: DeskOpening };
+
+/** The boxes written in whose seat's process the core opens ahead of the message (mission-132): a thread's by its number, a bot's new post by the bot's id; each box reads `준비 중` until it opened. Absent while none opens. */
+export type DeskOpening = { threads: number[]; bots: string[] };
+
+/** How full a Hide Bot thread's session context is, as its agent last told it: `used` tokens of its model's window, `size`. */
+export type DeskContextUsage = { used: number; size: number };
 
 /**
  * One turn being written in a thread (`desk_live.threads`): its reply so far, when it started, what its newest tool
  * call does while the agent has written nothing since, what it did so far besides its words (`lines`, as its reply
  * will keep them, and `lines_cut`), and the sessions and missions its reply names so far, each read once its token
- * closed.
+ * closed; `context`, newer than the thread page's while the turn runs, absent while unknown. `sent_at_ms` is when its
+ * message was sent, which the working line counts from (mission-132), and `loading` says its seat's process still opens;
+ * both absent from a core before them.
  */
-export type DeskLiveTurn = { text: string; started_at_ms: number; step: DeskStepKind | null; lines: DeskTurnLine[]; lines_cut: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[] };
+export type DeskLiveTurn = { text: string; started_at_ms: number; sent_at_ms?: number; loading?: boolean; step: DeskStepKind | null; lines: DeskTurnLine[]; lines_cut: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[]; context?: DeskContextUsage };
 
 /**
  * Where Desk's agent compacted its conversation during a turn, kept beside its lines so an older screen draws the turn
@@ -3973,21 +4160,41 @@ export type DeskThreadBlocked = "agent_off" | "not_installed" | "signed_out" | "
 export type DeskThreadPreview = { kind: "text"; text: string } | { kind: "job"; job_id: string } | { kind: "handed"; name: string; line: string };
 
 /** One thread's row (PRD hide-bot-threads, structure 4.2); `rev` moves on every change of the thread, so a window holding it reads it again. */
+/**
+ * What deleting a thread can end with it (`DeskThreadEnding`, issue 3784): the sessions it started itself,
+ * which `세션도 끝내기` ends as `hide agent end` ends each, with their rows' marks.
+ */
+export type DeskThreadEnding = {
+  /** `working`: its work goes on now, which ending it stops, its own turn, what it started or a background task (the core's read). */
+  sessions: { pane_id: string; title: string; mark: RowMark; project: string; working: boolean }[];
+};
+
+/** Where a bot's source conversation comes from (`DeskThreadSource`, mission-156): one thread per bot and place, off the room's list. */
+export type DeskThreadSource = "hotkey";
+
 export type DeskThreadRow = {
   number: number;
   /** The bot whose room it is in (PRD Hide Bot 2 D-06); absent from a core before many bots, which is the default bot's. */
   bot?: string;
-  opener: { kind: "operator" };
+  /** Who wrote its post: the operator, or an automation, with its name and the day it posted (PRD bot-automation D-07, D-16). */
+  opener: DeskThreadOpener;
+  /** The place it is its bot's source conversation of (mission-156, E3): it rides in the section's `sources`, never the list's rows; absent for an ordinary thread. */
+  source?: DeskThreadSource;
   at_unix_ms: number;
   last_at_unix_ms: number;
   last_reply_at_unix_ms?: number;
   /** null only for thread 1 moved from an older Desk that named no agent, until its first reply. */
   agent: DeskAgentId | null;
-  /** The first line of the first post, 120 characters. */
+  /**
+   * Hide AI's short title, renamed when the conversation's flow changes as a session's is (PRD bot-thread-analysis D-05, B1);
+   * the first line of the first post, 120 characters, before Hide AI named it, with it off, and for an automation's thread (B3).
+   */
   title: string;
-  /** The first post cut at 400 bytes. */
+  /** The first post cut at 400 bytes: the title's hover shows it and the searches match it (D-06, B2, B4). */
   text: string;
   text_cut: boolean;
+  /** Hide AI's line for the turn its bot runs now, its turn start's (D-07, B6); absent before it came, after the turn, and from an older core. */
+  working_line?: string;
   /** Every file the first post carried. */
   files: number;
   /** The first of them, at most three, which the row draws; the rest count as `+n` (D-31). */
@@ -3996,37 +4203,96 @@ export type DeskThreadRow = {
   /** Hide AI's one line about the reply `preview` shows (D-30): null before its read lands, with Hide AI off or failing, and for a reply with no words. */
   summary: string | null;
   replies: number;
-  /** The registered projects its sessions went to, each once, in the order they started (PRD Hide Bot 2 D-14, B10). */
-  projects?: { id: string; label: string }[];
+  /** The projects the thread worked in, the core's record (operator 2026-12-04): its bot's start folder at the start, where its sessions started, where its bot opened files and pages; each once, in the order recorded, at most 64. */
+  projects?: DeskThreadProject[];
+  /** `projects` lost one at the core's cap (64 a thread), so it is not every project the thread worked in; no screen shows it (design 13). Absent while whole. */
+  projects_cut?: boolean;
   sessions: number;
   /** Its sessions that still run, a mission's Conductor and workers among them, which keep running when it is deleted; absent from a core before it. */
   running?: number;
+  /** What `스레드 지우기…` can end with it and what it leaves, while something it started runs; absent otherwise and from a core before it. */
+  ending?: DeskThreadEnding;
+  /**
+   * The subagents and the background jobs its agent started and its record has not said ended, while the process that
+   * runs them lives, counted and named as a pane row counts and names its subagents (`DeskRunningWork`): each kind
+   * counted whole and named oldest first, 64 at most, the rest its `외 n개`; what the `도는 중` line over its box lists
+   * after its sessions. Absent while none, and from an older core.
+   */
+  subagents?: number;
+  subagent_rows?: SubagentRow[];
+  background?: number;
+  background_rows?: SubagentRow[];
   state: DeskThreadState;
   /** The place in the seat line while `waiting`, from 1. */
   wait: number | null;
+  /** Since when it waits for a seat, before a turn starts: what the room's working line counts from; absent from an older core. */
+  waiting_since_unix_ms?: number | null;
   unread: boolean;
-  /** Its state as the sidebar's status mark draws a task row's (D-30); unread is never in it. */
+  /** Its state as the sidebar's status mark draws a task row's (D-30), its one dot: a finished reply not read is `done`. */
   mark: RowMark;
   /** A `turn` drawn dimmed: its ask has left Needs You (a read question Hide AI read). */
   mark_read: boolean;
   blocked: DeskThreadBlocked | null;
+  /** What the sessions it started made, which its head draws as `뷰 N · 미션 · PR` on every screen (`DeskThreadMade`, mission-135); absent while they made nothing and from a core before it. */
+  made?: DeskThreadMade;
+  /** Its recorded missions that ask the operator now, the one that asked first first (with-hide/hide issue 3802): the one choice its 내 차례 line and its card read; absent while none asks. */
+  asking_missions?: string[];
+  /** Every mission its line records, oldest first, at most 64: each finished one leaves its completion card, which `made`'s chips, cut to the open and the newest, would lose; absent while it records none. */
+  missions?: string[];
+  /**
+   * The missions its row stands for on every list, each worn as its chip (mission-147): those still open, the ones that ask
+   * first, then those that closed since a window last showed the thread; absent while none and from an older core.
+   */
+  row_missions?: string[];
+  /** When it last moved, or a session of a mission it stands for did (mission-147): the time its row at work shows; absent from an older core, which says `last_at_unix_ms`. */
+  moved_at_unix_ms?: number;
+  /** When the newest mission whose end it has to read closed (mission-147), which its line to read stands by when later than its reply; absent while none. */
+  ended_at_unix_ms?: number;
+  /**
+   * What its missions and the sessions it started do now while any works or waits on the operator (`DeskThreadChildWork`,
+   * operator decision 2026-12-10): the lines under its reply bar, whatever its bot does; absent while none does and from
+   * an older core.
+   */
+  child_work?: DeskThreadChildWork;
   rev: number;
 };
 
+/**
+ * A thread's missions and sessions at work (`DeskThreadChildWork`), each list in the order its lines read it: `missions`
+ * the open ones it records, the one that asks the operator first, then the newest, each drawn from the mission's own
+ * record; `sessions` the ones it started that conduct none of them and work, newest started first, after the one its
+ * 내 차례 line calls the operator about, which comes first with its `ask`. A session that asks only its bot is not listed,
+ * so the lines and the row's dot never disagree on whose turn it is.
+ */
+export type DeskThreadChildWork = { missions?: string[]; sessions?: DeskThreadChildSession[] };
+
+/**
+ * One session a thread started at work (`DeskThreadChildSession`): its card's id, the pane a press opens (null while it
+ * waits in Desk's queue or starts), its name, agent and sidebar mark, and `ask`, what it asks the operator, while its
+ * thread's 내 차례 line calls them about it.
+ */
+export type DeskThreadChildSession = { job: string; pane_id: string | null; title: string; agent_kind: string; mark: RowMark | null; ask?: DeskAskKind; started_at_unix_ms: number };
+
 /** A Hide Bot Needs You row (D-29): a waiting card, or a reply Hide AI read as a question while the operator has not read it. `id` is `desk:<thread>:<item>`, the card's or the reply's item, so a new card or question is a new id. */
 export type DeskThreadAsk = {
+  /** `desk:<thread>:<item>`, the item being the waiting card's or the reply read as a question (`deskAskItem`). */
   id: string;
   thread: number;
   /** The bot whose thread asks, whose face its line wears (PRD Hide Bot 2 B18). */
   bot?: string;
   title: string;
   since_unix_ms: number;
+  /** The desktop menu can outlive the thread's full row in the bounded lists. */
+  menu?: { replies: number; unread: boolean; running: number; ending?: DeskThreadEnding };
   /**
    * `approval` a card in its seat waits; `question` Hide AI read its last reply as one; `bot` its agent asks with its
    * card (`hide thread ask`); `session` a session it started asks and the thread cannot or did not take it up, or the
-   * step is one only a person takes (B17, B19, B45).
+   * step is one only a person takes (B17, B19, B45); `mission` a mission a session it started conducts asks, which calls as this line
+   * alone (with-hide/hide issue 3802), `line` its decision's words, absent for a gate, a merge or a raise.
    */
-  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string };
+  ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string; /** What stopped it on a screen only a person ends (`screen`), the session row's own subject, worded in place of `line`, then empty; absent otherwise and from an older core. */ subject?: AskSubject | null; /** What it waits on (an approval, a question, a block), worded after the name while `line` says nothing (mission-147); absent for a letter and from an older core. */ asks?: DeskAskKind | null } | { kind: "mission"; mission: string; title: string; line?: string };
+  /** Every mission the thread records that asks now, first asked first; each calls as this line, not its own (with-hide/hide issue 3802). */
+  missions?: string[];
 };
 
 /**
@@ -4041,13 +4307,23 @@ export type DeskThreadsSection = {
   /** Live threads older than `rows[0]`, oldest first, at most 200; never drawn in the list. */
   live_rows: DeskThreadRow[];
   live_more: number;
+  /** Every bot's source conversations, at most one per bot and place, never in `rows`, `live_rows` or a list page (mission-156, E3); absent from a core before them. */
+  sources?: DeskThreadRow[];
   /** Moves when the sweep deletes threads: read again every thread held in neither list. */
   sweep_rev: number;
-  counts: { asking: number; active: number };
+  /** Every bot's threads in each group; each bot's own are its `bots[].counts`. */
+  counts: DeskThreadCounts;
+  /** 내 차례: the threads whose 내 차례 line asks (`asks`), when each began asking, oldest first; a line read (`resting`) is in no group. */
   asking: number[];
+  /** 작업 중: the threads thinking, waiting for a seat or with a session they started at work that stand in neither 내 차례 nor 읽을 것 (`reads`), oldest first. */
   active: number[];
   unread: boolean;
+  /** The threads' 내 차례 lines, oldest first. */
   asks: DeskThreadAsk[];
+  /** The lines the operator read, which left 내 차례 and rest in the 태스크 list's 쉬는 중 (a question Hide AI read), oldest first; absent from a core before 2026-12-04. */
+  resting?: DeskThreadAsk[];
+  /** 읽을 것: the threads with a finished reply no window has read and no 내 차례 line, each a line to read as a session's finished turn (mission-132 bot-reads), one over a session it started at work included, by when that reply came, oldest first; absent from a core before them. */
+  reads?: number[];
   /** The thread folder holds an index this build cannot read: nothing can be posted or read. */
   unreadable: boolean;
   /** Each bot's threads, in `desk.bots`'s order (PRD Hide Bot 2 B2, B7). */
@@ -4060,6 +4336,10 @@ export type DeskThreadPage = {
   agent: DeskAgentId | null;
   model: string | null;
   effort: string | null;
+  /** The profile its session opens in, by id; null for the built-in one, absent from a core before profiles (mission-132). */
+  profile?: string | null;
+  /** The model and effort its box's bar shows, each with where it came from: `model` and `effort` as picked, else what its session ran with; absent where neither says and from an older core. */
+  choice?: ThreadChoice;
   /** The first post; `item` is its id, which `다시 시도` sends as `again` (the head is never among `items`). */
   head: { item: number; text: string; mentions: DeskMention[]; attachments: DeskAttachment[]; at_unix_ms: number };
   /** Oldest first: at most 100 items or 256 KiB; `more` when older items exist, read with `before` the first item's id. */
@@ -4074,6 +4354,19 @@ export type DeskThreadPage = {
   cards: DeskJob[];
   records: DeskRecord[];
   gone_threads: number[];
+  /**
+   * What the thread asks the operator now, read or not, which stands over its input box (`확인할 것`) until answered or
+   * folded: its one 내 차례 pick, the value its state reads, so a thread that asks always shows what (with-hide/hide issue 3838):
+   * its agent's question, a reply Hide AI read as one, a card that waits, a mission's question, a session's ask or call.
+   * Absent for none.
+   */
+  question?: DeskThreadAsk;
+  /** `×` puts `question` away: only a question the thread holds folds, never a card, a session's call or a mission's question. Absent when it does not. */
+  question_folds?: boolean;
+  /** The question the thread holds while `question` is another ask before it (a card, a mission's question, a session's call): the tray lists it second, where `×` folds it. */
+  held_question?: DeskThreadAsk;
+  /** How full the thread's session context is, which its reply box draws; absent while unknown. */
+  context?: DeskContextUsage;
 };
 
 /** Older threads (`desk_thread_call` `list`), oldest first, at most 50. */
@@ -4081,6 +4374,9 @@ export type DeskThreadListPage = { rows: DeskThreadRow[]; more: boolean };
 
 /** A waiting post taken back (`desk_thread_call` `cancel`); its files are held 10 minutes for the box. */
 export type DeskThreadCancelled = { text: string; mentions: DeskMention[]; kept: DeskAttachment[] };
+
+/** ■ on a thread's turn (`desk_thread_call` `stop`): the operator's message that began it, given back when the agent had done nothing yet, its files held 10 minutes for the box; null otherwise (mission-135). */
+export type DeskThreadStopped = { back: DeskThreadCancelled | null };
 
 /** The `suggestions` section: absent until the Hide AI tool opens a Project. */
 export type SuggestionsSection = { project: ProjectSuggestions | null };
@@ -4205,7 +4501,11 @@ export type SessionRecord = {
   /** The session's own plan, kept after it ends (PRD hide-plan B9, B21); its `pane_id` is empty. */
   plan?: PlanView;
 };
-export type SessionWorkSummary = { session: WorkSession; title: string; fallback_title: string; native_title: string | null; manual_title: string | null; cwd: string | null; ended_at_unix_ms: number | null; open_missed: number; subtree_open_missed: number; missed: MissedWork[] };
+/**
+ * One conversation's open work in a project. A Hide Bot thread's conversation (`session.agent` `"hide-bot"`, `session_id` its number) carries `thread`,
+ * whose chip names its lines in place of a session's; each line's `turn_offset` is then the thread item the turn answered (PRD bot-thread-analysis D-08, D-09, B9, B10).
+ */
+export type SessionWorkSummary = { session: WorkSession; title: string; fallback_title: string; native_title: string | null; manual_title: string | null; cwd: string | null; ended_at_unix_ms: number | null; open_missed: number; subtree_open_missed: number; missed: MissedWork[]; thread?: ThreadSource };
 /** A View a record's session or a descendant opened: one tile of its 결과물 gallery (`RecordViewSnapshot`, PRD session-docs-and-assistant D-40). */
 export type RecordView = {
   device_id: string;
@@ -4242,13 +4542,13 @@ export type ThreadPart =
   | { kind: "plan" }
   | { kind: "spawn"; name: string | null; intent: string | null; agent_id: string | null }
   /** `letter_kind` is `--kind` as typed and `reply_to` the letter it answers; absent from an older reader. */
-  /** `to` is null for a reply (`hide letter reply <id>`) until the answer the call printed names its addressee, and stays null for a refused one. */
+  /** `to` is null for a reply (`hide letter reply <id>`) until the answer the call printed names its addressee, or, for an answer the shell cut, until the core reads it from the letter the call sent (`address_replies`); it stays null for a refused one and one the core cannot tell. */
   | { kind: "letter"; to: string | null; body: string | null; letter_kind?: string | null; reply_to?: string | null }
   /** `view_id`: the View the call's answer named, by which the session's View is found; null when it printed none (a refused open, an older reader). */
   | { kind: "view"; view: "browser" | "file" | "diff"; target: string; view_id?: string | null }
   | { kind: "mission"; mission: string | null };
 /** Where a session a thread names runs: its pane as the agent rows key it, on its machine. */
-export type ThreadSession = { pane_id: string; machine: string };
+export type ThreadSession = { pane_id: string; machine: string; name?: string };
 /**
  * One page: its updates in record order, the parts of its tool calls by tool
  * call id, and where each session a letter, a spawn or a letter's sender
@@ -4293,6 +4593,14 @@ export type QueueAction = "remove" | "send" | "resume" | "clear" | "restore";
 export type InputQueue = { state: "waiting" | "paused"; lines: InputQueueLine[]; max: number; full: boolean; stalled?: boolean; cleared?: InputQueueCleared };
 /** Words left in the pane's terminal input, as the strip above the box shows them; `refused` after a send the core held back for them (`docs/delivery.md`, Words left in the terminal's input). */
 export type ThreadLeftover = { text: string; refused: boolean };
+/**
+ * One field of a session's choice: `picked` in Hide (at the start or in the bar), named by the session's records and
+ * `replied` with, or named and only `recorded` so far, which no reply has shown it ran with.
+ */
+export type ThreadChoiceValue = { value: string; from: "picked" | "replied" | "recorded" };
+/** The model and effort a session runs with, each with where it came from (`ThreadChoice` in `hide-core/src/model/session_thread.rs`); absent where nothing says, which a bar shows as the agent's default (`threadChoice.ts`). */
+export type ThreadChoice = { model?: ThreadChoiceValue; effort?: ThreadChoiceValue };
+
 export type SessionThreadSection = {
   /** Advances with every open; an older page or an input answers only this one. */
   generation: number;
@@ -4316,18 +4624,21 @@ export type SessionThreadSection = {
   queue: InputQueue | null;
   /** Words the pane's terminal input holds; null while it holds none, absent from a core before the strip. */
   leftover?: ThreadLeftover | null;
-  /** The model and effort the session runs with as Hide knows them: its start's, or the last the session input changed; each absent for the CLI's own. */
-  choice: { model?: string; effort?: string };
+  /** The model and effort the session runs with, each with where it came from. */
+  choice: ThreadChoice;
 };
 /** The whole pages before the live one, oldest first. */
 export type SessionThreadHistorySection = { generation: number; pages: ThreadPage[] };
 /** Where a find's hit stands: its page, named as a page is (`record`, `start`), and its update's place there. */
 export type ThreadFindHit = { record: string; start: number; update: number };
+/** A Hide Bot conversation a find reads in place of the open session's: one thread's replies, or one bot's room of posts. */
+export type BotConversation = { thread: number } | { room: string };
 /**
- * A find over the open thread's whole record (`session_thread_find`): `index` counts from the newest hit (0 while none is shown); an empty `term` is no find.
+ * A find over the open thread's whole record (`session_thread_find`), or over a Hide Bot conversation's (`bot`): `index` counts from the newest hit (0 while none is shown); an empty `term` is no find.
  * `truncated`: the record holds more than was searched, so the count is of its newer part. `unavailable_reason` (`unavailable`, `record_changed`) says why the search stopped short.
+ * A bot conversation's hit is `item`: a thread's item id (its first post's too), or a room's thread number.
  */
-export type SessionThreadFindSection = { generation: number; term: string; index: number; total: number; truncated: boolean; searching: boolean; unavailable_reason?: "unavailable" | "record_changed"; current?: ThreadFindHit };
+export type SessionThreadFindSection = { generation: number; term: string; index: number; total: number; truncated: boolean; searching: boolean; unavailable_reason?: "unavailable" | "record_changed"; current?: ThreadFindHit; bot?: BotConversation; item?: number };
 export type SessionSearchStatus = "current" | "working" | "done" | "needs_you" | "archived" | "retained";
 export type SessionSearchCursor = { at_unix_ms: number; device_id: string; agent: string; session_id: string };
 export type SessionSearchOptions = { request_id?: string | null; device_id?: string | null; project_root?: string | null; agent?: string | null; since_unix_ms?: number | null; until_unix_ms?: number | null; status?: SessionSearchStatus | null; include_titles?: boolean; include_flows?: boolean; cursor?: SessionSearchCursor | null };
@@ -4434,15 +4745,51 @@ export type PeerWorkRow = {
   detail?: string | null;
   read?: boolean;
   changed_at_unix_ms?: number | null;
+  /**
+   * Its second line as that machine's phones receive it, and what else the shared row rules read to word it (`detailLine`,
+   * `lineText`); absent from a build before them, which is worded by `detail` and its status as before (mission-135 peer).
+   */
+  line?: { text: string; mode: LineMode; tone?: "warning" | "news" | "subtle"; pull_request?: number; pull_reference?: ChangeRequestRef | null; subject?: AskSubject } | null;
+  turn?: Pick<RowTurn, "phase" | "left"> | null;
+  /** What it asks the operator, as that machine's raised rows draw it on their second line (`AskLine`). */
+  ask?: AgentRow["state"]["ask"];
+  wait?: AgentWait | null;
+  wait_count?: number;
+  wait_subagents?: number;
+  background_left?: number;
+  children_left?: number;
+  subagents_left?: number;
+  asks_behind?: number;
 };
 
-/** What one connected machine this one opens told of its own work (hide-core `peer_work::PeerWork`): its counts and the first rows. */
+/**
+ * One of another machine's own mission, automation or Hide Bot lines in its 내 차례, as that machine told it
+ * (hide-peer-protocol `told::WorkLine`, mission-135 peer): `kind` and `id` name it there, never a line of this core's.
+ */
+export type PeerWorkLine = {
+  kind: string;
+  id: string;
+  title: string;
+  detail?: string | null;
+  changed_at_unix_ms?: number | null;
+  /** The project it works in, as its row there names it; absent when none, and from a build before it. */
+  place?: string | null;
+  /** A mission line's mission as that machine's phones receive it, which the shared mission rules word here; absent past its bytes and from a build before it. */
+  mission?: MissionBrief | null;
+};
+
+/**
+ * What one connected machine this one opens told of its own work (hide-core `peer_work::PeerWork`): its agent rows'
+ * counts and first rows, and its own lines' count and first lines, absent from a build before them.
+ */
 export type PeerWork = {
   device_id: string;
   key: string;
   needs_you: number;
   done: number;
   rows?: PeerWorkRow[];
+  lines_needs_you?: number;
+  lines?: PeerWorkLine[];
 };
 
 export type SnapshotRest = {
@@ -4462,6 +4809,8 @@ export type SnapshotRest = {
   remains?: RemainsSnapshot | null;
   navigator?: {
     agent_scope?: AgentScope;
+    /** The one notice list every screen draws and what each device's tile counts (hide-core `agent_state::notices`, mission-135). */
+    notices?: import("./notices").Notices;
     /** How many siblings a tree shows under one parent before its "N more" (PRD agent-hierarchy-screens B12), held by the core. */
     siblings_shown?: number;
     focused_workspace_id?: string | null;
@@ -4482,13 +4831,13 @@ export type SnapshotRest = {
     devices?: Device[];
     /** The Hides this machine is paired with, as its daemon settled them (`peer_machines`); absent while there are none. */
     peers?: import("./pairing").Peer[];
+    /** How this machine's own Hide takes an update and whether it keeps itself matched to the machines that open it (hide-core `OwnUpdates`, issue 3786); absent before its daemon told. */
+    own_updates?: { takes: "auto" | "manual" | "source"; auto_match: boolean };
     /** The panes other machines' work runs in on this machine, by guest (hide-core `guest_panes`); absent while there are none. */
     guest_panes?: GuestPanes[];
     /** Each connected machine this one opens, with its own Needs You and Done (hide-core `peer_work`); absent while none told any. */
     peer_work?: PeerWork[];
     focused_device_id?: string | null;
-    /** One cell per external tool connected at Act, beside the devices (PRD hide-external-control D-45). */
-    tools?: ToolCell[];
   };
   connection?: { kind: string; state: string; target_id: string | null };
   task_operation?: TaskOperation | null;
@@ -4572,7 +4921,6 @@ export type SnapshotRest = {
     product_analytics_enabled?: boolean;
     /** Settings > General's gray counts on the tool rail's Project and Hide AI icons; absent reads as on. */
     rail_counts_shown?: boolean;
-    desktop_notifications_done?: boolean;
     usage?: UsagePreferences;
     /** The screens whose one-line introduction was shown (B43). */
     screen_intros_seen?: ScreenIntro[];
@@ -4639,6 +4987,8 @@ export type SnapshotRest = {
     tab_rename?: { request_id: string; tab_id: string; label: string; phase: "pending" | "succeeded" | "failed" } | null;
     /** The answer to the last `session_rename` (`SessionNameField`). */
     session_rename?: { request_id: string; phase: "succeeded" | "failed" } | null;
+    /** The answer to the last `mission_rename` (`MissionTitleField`), with the refusal's code when it failed. */
+    mission_rename?: { request_id: string; phase: "succeeded" | "failed"; reason?: string | null } | null;
     pane_focus_request?: PaneFocusRequest | null;
     /** The answers to the latest `browser_open` events that named themselves, oldest first and bounded. */
     browser_opens?: import("./viewLayout").BrowserOpenReceipt[];
@@ -4695,6 +5045,16 @@ export function focusedCheckout(rest: SnapshotRest | null): Checkout | null {
     if (checkout) return checkout;
   }
   return null;
+}
+
+/**
+ * The Agent tabs the front Workspace's screen can stand for: the focused checkout's, and those of every connected
+ * device's session, whose pane a Workspace of that device shows (B31). Focus mode's left pane and the desk's list find
+ * their tab here.
+ */
+export function frontTabs(rest: SnapshotRest | null): Tab[] {
+  return [focusedCheckout(rest), ...(rest?.status?.remote ?? []).flatMap((row) => row.session?.workspaces.flatMap((workspace) => workspace.checkouts) ?? [])]
+    .flatMap((checkout) => checkout?.tabs ?? []);
 }
 
 /**

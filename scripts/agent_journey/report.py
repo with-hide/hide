@@ -78,6 +78,12 @@ def markdown(report):
                 for step in agent["steps"]))
         for cut in agent.get("hided_logs_cut", []):
             lines.append(f"- {text(cut['file'])} cut to its last whole lines at {text(cut['limit'])}")
+        for line in agent.get("memory_cap", []):
+            # The guardian ended this agent's process, not the daemon (processes.over_memory_cap).
+            measured = json.loads(line.split(":", 2)[2])
+            lines.append(f"- the run's memory cap ended `{text(measured['ended']['executable'])}` "
+                         f"({measured['ended']['rss_bytes']} bytes) of {measured['rss_bytes']} bytes; "
+                         "the daemon went on to the next agent")
         lines.append("")
     if report.get("hide_ai_requests"):
         lines.extend(["## Hide AI", "", "The candidate's own model requests, outside every agent's budget: "

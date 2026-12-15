@@ -52,13 +52,16 @@
       "pane",
       "settings",
       "store",
-      "usage"
+      "usage",
+      "catalog",
+      "project"
     ],
     "items": [
       "agent",
       "pane"
     ],
     "max_clear_tags": 64,
+    "max_notice_state_tags": 4096,
     "max_phone_name_chars": 64,
     "max_work_branch_bytes": 255,
     "max_work_mark_bytes": 16,
@@ -112,7 +115,8 @@
       "notice": {
         "fields": [
           "id",
-          "notice"
+          "notice",
+          "notice_state"
         ],
         "since": 1
       },
@@ -125,6 +129,13 @@
       },
       "notice_clear": {
         "fields": [
+          "tags"
+        ],
+        "since": 1
+      },
+      "notice_state": {
+        "fields": [
+          "complete",
           "tags"
         ],
         "since": 1
@@ -158,14 +169,23 @@
       }
     },
     "notice_fields": [
+      "count",
       "detail",
       "device_id",
+      "kind",
       "pane_id",
       "place",
       "state",
       "status_code",
       "subject",
       "title"
+    ],
+    "notice_kinds": [
+      "agent",
+      "mission",
+      "bot",
+      "automation",
+      "list"
     ],
     "notice_states": [
       "needs_you",
@@ -180,6 +200,61 @@
       "bytes",
       "call"
     ],
+    "told": {
+      "fields": [
+        "done",
+        "lines",
+        "lines_needs_you",
+        "needs_you",
+        "rows"
+      ],
+      "groups": [
+        "needs_you",
+        "done"
+      ],
+      "line_fields": [
+        "changed_at_unix_ms",
+        "detail",
+        "id",
+        "kind",
+        "mission",
+        "place",
+        "title"
+      ],
+      "line_kinds": [
+        "mission",
+        "automation",
+        "bot"
+      ],
+      "line_missions_budget": 393216,
+      "max_detail_chars": 400,
+      "max_line_mission_bytes": 16384,
+      "max_name_chars": 160,
+      "max_row_line_bytes": 1024,
+      "max_rows": 64,
+      "row_fields": [
+        "agent_kind",
+        "ask",
+        "asks_behind",
+        "background_left",
+        "changed_at_unix_ms",
+        "children_left",
+        "detail",
+        "group",
+        "id",
+        "line",
+        "mark",
+        "place",
+        "read",
+        "status_code",
+        "subagents_left",
+        "title",
+        "turn",
+        "wait",
+        "wait_count",
+        "wait_subagents"
+      ]
+    },
     "work_fields": [
       "agent",
       "branch",
@@ -360,7 +435,12 @@
     "capabilities": [
       "ssh_path",
       "settings_copy",
-      "usage_days"
+      "usage_days",
+      "notice_lines",
+      "notice_state",
+      "agent_catalog",
+      "project_kind",
+      "peer_update"
     ],
     "fields": [
       "build",
@@ -377,6 +457,12 @@
       "update"
     ],
     "frames": {
+      "auto_match": {
+        "fields": [
+          "on"
+        ],
+        "since": 1
+      },
       "beat": {
         "fields": [],
         "since": 1
@@ -398,6 +484,13 @@
           "started"
         ],
         "since": 1
+      },
+      "updates": {
+        "fields": [
+          "auto_match",
+          "takes"
+        ],
+        "since": 1
       }
     },
     "framing": 1,
@@ -417,7 +510,19 @@
       "oldest"
     ],
     "magic": "HIDEPEER",
-    "max_bytes": 16384
+    "max_bytes": 16384,
+    "takes": [
+      "auto",
+      "manual",
+      "source"
+    ],
+    "update_not_started": [
+      "none_newer",
+      "check_failed",
+      "download_failed",
+      "manual",
+      "install_failed"
+    ]
   },
   "key": {
     "bytes": 32,
@@ -755,11 +860,12 @@
       "paste": "0x04",
       "redraw": "0x10",
       "resize": "0x03",
+      "submit": "0x06",
       "terminate": "0x05"
     },
     "versions": [
       1,
-      2
+      3
     ]
   }
 }

@@ -5,15 +5,15 @@
 // shows as pending until the snapshot says it landed. The sheet is the shell:
 // each page is its own module under `settings/`.
 
-import { BellIcon, BlocksIcon, GaugeIcon, BotIcon, FlaskConicalIcon, FolderGit2Icon, ListTreeIcon, InfoIcon, KeyboardIcon, MonitorSmartphoneIcon, BirdIcon, SendIcon, ShieldIcon, SlidersHorizontalIcon, SparklesIcon, XIcon, type LucideIcon } from "lucide-react";
-import { useState, useSyncExternalStore } from "react";
+import { BellIcon, BlocksIcon, GaugeIcon, BotIcon, FolderGit2Icon, ListTreeIcon, InfoIcon, KeyboardIcon, MonitorSmartphoneIcon, SendIcon, ShieldIcon, SlidersHorizontalIcon, SparklesIcon, XIcon, type LucideIcon } from "lucide-react";
+import { useSyncExternalStore } from "react";
 import type { Actions } from "./actions";
+import { BotFaceGlyph } from "./components/bot-mark";
 import { Button } from "./components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "./components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "./components/ui/tabs";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
-import { ExternalToolsTab } from "./settings/ExternalToolsTab";
 import { SkillsTab } from "./settings/SkillsTab";
 import { awayDevice, coreMachineName, machineName, windowDeviceId } from "./screenMachine";
 import { SETTINGS_GROUPS, type SettingsTab } from "./settings";
@@ -25,7 +25,7 @@ import { DevicesTab } from "./settings/DevicesTab";
 import { GeneralTab } from "./settings/GeneralTab";
 import { RemoteRepositoriesTab } from "./settings/RemoteRepositoriesTab";
 import { HideAiTab } from "./settings/HideAiTab";
-import { LabsTab } from "./settings/LabsTab";
+import { BotsTab } from "./settings/BotsTab";
 import { UsageTab } from "./settings/UsageTab";
 import { NotificationsTab } from "./settings/NotificationsTab";
 import { ShortcutsTab } from "./settings/ShortcutsTab";
@@ -42,7 +42,7 @@ export function SettingsGate({ actions }: { actions: Actions }) {
 }
 
 /** Each page's mark in the list. */
-const TAB_ICONS: Record<SettingsTab, LucideIcon> = {
+const TAB_ICONS: Record<SettingsTab, LucideIcon | typeof BotFaceGlyph> = {
   general: SlidersHorizontalIcon,
   notifications: BellIcon,
   usage: GaugeIcon,
@@ -53,9 +53,8 @@ const TAB_ICONS: Record<SettingsTab, LucideIcon> = {
   skills: BlocksIcon,
   hideAi: SparklesIcon,
   conductor: ListTreeIcon,
-  externalTools: BirdIcon,
+  bots: BotFaceGlyph,
   github: FolderGit2Icon,
-  labs: FlaskConicalIcon,
   about: InfoIcon,
   privacy: ShieldIcon,
 };
@@ -63,7 +62,9 @@ const TAB_ICONS: Record<SettingsTab, LucideIcon> = {
 function SettingsSheet({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const close = () => useUiStore.getState().closeOverlay("settings");
-  const [tab, setTab] = useState<SettingsTab>(() => useUiStore.getState().settingsTab);
+  // The page shown is the shell's one `settingsTab`, so a link inside a page (Mission's 용도별 모델 열기) moves the open sheet as a way in from outside does.
+  const tab = useUiStore((s) => s.settingsTab);
+  const setTab = (next: SettingsTab) => useUiStore.getState().openSettings(next);
   // On a screen another machine shows of this one, the names below are what that window calls this machine (`ownMachineName`), which can arrive while the sheet is open.
   useSyncExternalStore(subscribeViewer, readViewer, () => null);
   // The device in front when this window does not run on it, the core's machine included on a node's window.
@@ -150,9 +151,8 @@ function SettingsSheet({ actions }: { actions: Actions }) {
               {tab === "skills" ? <SkillsTab actions={actions} /> : null}
               {tab === "hideAi" ? <HideAiTab actions={actions} /> : null}
               {tab === "conductor" ? <ConductorTab actions={actions} /> : null}
-              {tab === "externalTools" ? <ExternalToolsTab actions={actions} /> : null}
               {tab === "github" ? <RemoteRepositoriesTab actions={actions} /> : null}
-              {tab === "labs" ? <LabsTab actions={actions} /> : null}
+              {tab === "bots" ? <BotsTab actions={actions} /> : null}
               {tab === "about" ? <AboutTab actions={actions} /> : null}
               {tab === "privacy" ? <PrivacyTab actions={actions} /> : null}
             </TabsContent>

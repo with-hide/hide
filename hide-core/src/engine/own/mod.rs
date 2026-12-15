@@ -32,6 +32,7 @@ use hide_node_link::holders::{
     HolderError, HolderKey, HolderRenewal, HolderScroll, HolderStart, PaneFacts, PaneHolders,
     PaneInput, RENEWAL_LOST, RENEWAL_UNSETTLED, StyledRead, UNSUPPORTED_HOLDER,
 };
+use hide_node_link::prompt::{PROMPT_SUBMIT_DELAY, prompt_text};
 
 use super::keys::PaneKey;
 use super::{
@@ -153,6 +154,9 @@ struct Shared {
     /// The resumes typed since the core last took them
     /// ([`Engine::take_resumed`]), one per pane, so bounded by the panes.
     resumed: Mutex<Vec<crate::engine::ResumedPane>>,
+    /// The write of the session each pane's last hook named, until the core
+    /// takes it to answer that hook ([`Engine::saved_wait`]); one per pane.
+    named: Mutex<BTreeMap<String, store::SaveTicket>>,
 }
 
 /// A prompt file as long as a node's may name it, for the bound a start line
@@ -211,6 +215,18 @@ impl Restored {
     pub(super) fn finish(&self, result: Result<(), EngineError>) {
         *self.done.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
         self.finished.notify_all();
+    }
+}
+
+/// Tells the engine's watcher the session changed.
+fn wake_watcher(shared: &Shared) {
+    let wake = shared
+        .wake
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if let Some(wake) = wake {
+        wake();
     }
 }
 
@@ -320,14 +336,24 @@ impl OwnEngine<'static> {
         let saved = topology.panes().map(|(id, _)| id.to_owned()).collect();
         let mut engine = Self::with(topology, holders, Some(place), false)?;
         let session = Arc::clone(&engine.shared.topology);
-        let saver = store::Saver::start(path, move || {
-            Some(
-                session
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .to_saved(),
-            )
-        })?;
+        // The watcher hears of a session an agent named once it is saved.
+        let told = Arc::downgrade(&engine.shared);
+        let saver = store::Saver::start(
+            path,
+            move || {
+                Some(
+                    session
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .to_saved(),
+                )
+            },
+            move || {
+                if let Some(shared) = told.upgrade() {
+                    wake_watcher(&shared);
+                }
+            },
+        )?;
         let _ = engine.shared.saving.set(saver.signal());
         engine.saver = Some(saver);
         // A pane whose program exits on its own closes.
@@ -389,6 +415,7 @@ impl OwnEngine<'static> {
                 early: Mutex::default(),
                 healed: Mutex::default(),
                 resumed: Mutex::default(),
+                named: Mutex::default(),
             }),
             gates: Vec::new(),
             saver: None,
@@ -653,18 +680,33 @@ impl OwnEngine<'_> {
     /// Tells the watcher the session changed, once per change, and has it
     /// saved.
     fn changed(&self) {
-        self.settle_early();
-        if let Some(saving) = self.shared.saving.get() {
+        self.announce(false);
+    }
+
+    /// [`Self::changed`] for a change that names an agent's session: it is
+    /// written at once, and the save thread tells the watcher after the
+    /// write, so what the core learns of an agent's session a next daemon
+    /// restores, however this one ends. Nothing here waits for the disk.
+    fn session_named(&self) {
+        self.announce(true);
+    }
+
+    fn announce(&self, session_named: bool) {
+        let early_named = self.settle_early();
+        let Some(saving) = self.shared.saving.get() else {
+            // An engine that saves nothing tells at once.
+            wake_watcher(&self.shared);
+            return;
+        };
+        if session_named || early_named {
+            saving.changed_now();
+        } else {
             saving.changed();
         }
-        let wake = self
-            .shared
-            .wake
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
-        if let Some(wake) = wake {
-            wake();
+        // A change that named a session is told of after its write; facts
+        // laid with it are its own.
+        if !session_named {
+            wake_watcher(&self.shared);
         }
     }
 
@@ -683,7 +725,9 @@ impl OwnEngine<'_> {
                 if applied.rules_for.is_some() {
                     self.give_rules(pane);
                 }
-                if applied.changed {
+                if applied.session_named {
+                    self.session_named();
+                } else if applied.changed {
                     self.changed();
                 }
             }
@@ -707,10 +751,10 @@ impl OwnEngine<'_> {
         }
     }
 
-    /// Lays the facts kept for panes that have entered the topology since.
-    /// A pane that never enters (its start failed) is dropped once
-    /// [`EARLY_FACTS_CAP`] newer ones wait.
-    fn settle_early(&self) {
+    /// Lays the facts kept for panes that have entered the topology since:
+    /// whether they named an agent's session. A pane that never enters (its
+    /// start failed) is dropped once [`EARLY_FACTS_CAP`] newer ones wait.
+    fn settle_early(&self) -> bool {
         let entered = {
             let mut early = self
                 .shared
@@ -718,7 +762,7 @@ impl OwnEngine<'_> {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
             if early.is_empty() {
-                return;
+                return false;
             }
             let topology = self.topology();
             let (entered, waiting): (Vec<_>, Vec<_>) = early
@@ -728,6 +772,7 @@ impl OwnEngine<'_> {
             entered
         };
         let catalog = self.shared.definitions.get();
+        let mut named = false;
         for (pane, facts) in entered {
             let applied = self.topology().apply_facts(&pane, &facts, &catalog);
             if let Ok(applied) = applied {
@@ -738,8 +783,10 @@ impl OwnEngine<'_> {
                 if applied.rules_for.is_some() {
                     self.give_rules(&pane);
                 }
+                named |= applied.session_named;
             }
         }
+        named
     }
 
     /// Queues the pane's current decision in topology order. A caller that
@@ -1023,7 +1070,7 @@ impl OwnEngine<'_> {
         select: impl FnOnce(&Topology) -> Result<Vec<String>, EngineError>,
         remove: impl FnOnce(&mut Topology) -> R,
     ) -> Result<R, EngineError> {
-        self.resolve_unpublished()?;
+        self.resolve_unpublished();
         let panes = {
             let mut topology = self.topology();
             let panes = select(&topology)?;
@@ -1065,7 +1112,7 @@ impl OwnEngine<'_> {
         program: Option<&[String]>,
     ) -> Answer<(String, String)> {
         self.restored()?;
-        self.resolve_unpublished()?;
+        self.resolve_unpublished();
         let reserved = {
             let mut topology = self.topology();
             if let Some(replace) = replace
@@ -1123,7 +1170,7 @@ impl OwnEngine<'_> {
         focus: bool,
     ) -> Answer<String> {
         self.restored()?;
-        self.resolve_unpublished()?;
+        self.resolve_unpublished();
         let (pane, cwd) = {
             let mut topology = self.topology();
             let cwd = match cwd.filter(|cwd| !cwd.trim().is_empty()) {
@@ -1175,7 +1222,7 @@ impl OwnEngine<'_> {
         root: &ClosedLayoutNode,
     ) -> Answer<ClosedLayout> {
         self.restored()?;
-        self.resolve_unpublished()?;
+        self.resolve_unpublished();
         let planned = self
             .topology()
             .plan_layout(workspace, replace, label, root)?;
@@ -1222,7 +1269,14 @@ impl OwnEngine<'_> {
     fn program_exited(&self, pane: &str) {
         // A pane the engine closed first, or never held, is left alone.
         let removed = self.topology().remove_pane(pane);
-        if removed.is_ok() {
+        if let Ok(closed) = removed {
+            crate::diagnostic!(serde_json::json!({
+                "component": "own_engine",
+                "kind": "pane.program_exited",
+                "pane_id": pane,
+                "closed_tab": closed.tab,
+                "closed_workspace": closed.workspace,
+            }));
             self.changed();
         }
     }
@@ -1595,38 +1649,6 @@ fn pane_scroll(scroll: HolderScroll) -> crate::find::pane::PaneScroll {
     }
 }
 
-/// How long a prompt waits before its Enter.
-const PROMPT_SUBMIT_DELAY: std::time::Duration = std::time::Duration::from_millis(300);
-
-/// What the engine types as a prompt's text for an agent of `kind` on a
-/// machine that runs Windows or not, before the gap and its Enter, as
-/// Herdr's `agent.prompt` types it (src/app/api/agents.rs at 2ecf19a).
-/// Copilot ignores a typed Enter after it lost focus until it is told focus
-/// came back, so a focus report goes first. Codex's Windows input reader
-/// does not surface bracketed paste: it reads the text as a paste burst
-/// and, while the burst is buffered, takes an Enter for a newline; a
-/// non-character key flushes the burst at once, so an arrow right after the
-/// text, ahead of the gap, makes the submit's boundary certain however late
-/// the console delivers the text. At the end of the composer the arrow
-/// moves nothing. Only the engine's own text gets either: the operator's
-/// keys are never changed.
-fn prompt_text(kind: &str, windows: bool, body: PaneInput) -> Vec<PaneInput> {
-    let kind = hide_agent_adapter::canonical_kind(kind);
-    let mut text = Vec::with_capacity(3);
-    if kind == "copilot" {
-        text.push(PaneInput::Bytes(FOCUS_GAINED.to_vec()));
-    }
-    text.push(body);
-    if windows && kind == "codex" {
-        text.push(PaneInput::Keys(vec![HolderKey::Right]));
-    }
-    text
-}
-
-/// A terminal's focus report that focus came back (`CSI I`), as Ghostty's
-/// encoder writes it.
-const FOCUS_GAINED: &[u8] = b"\x1b[I";
-
 /// The agent kind a pane runs, in the name the engine reports it by.
 fn shown_kind(catalog: &hide_agent_adapter::definition::Catalog, kind: &str) -> String {
     agents::definition(catalog, kind).map_or_else(|| kind.to_owned(), agents::kind_name)
@@ -1808,10 +1830,31 @@ impl<'g> Engine for OwnEngine<'g> {
             }));
             return Ok(false);
         }
+        if let Some(held) = &applied.other_runtime {
+            // A report of a runtime the pane's agent does not run on (another
+            // agent's hook firing from the pane) names no session of it; the
+            // report is not dropped unseen.
+            crate::diagnostic!(serde_json::json!({
+                "component": "agent_hooks", "kind": "hook_session.other_runtime",
+                "pane": pane, "reported": definition.id, "held": held,
+            }));
+            return Ok(false);
+        }
         if applied.rules_for.is_some() {
             self.give_rules(pane);
         }
-        if applied.changed {
+        if applied.session_named {
+            self.session_named();
+            // The hook is answered once this session is written; a report
+            // that names the session the pane has already waits for nothing.
+            if let Some(saving) = self.shared.saving.get() {
+                self.shared
+                    .named
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .insert(pane.to_owned(), saving.ticket());
+            }
+        } else if applied.changed {
             self.changed();
         }
         // The first session the resumed agent names is the conversation it
@@ -1821,7 +1864,10 @@ impl<'g> Engine for OwnEngine<'g> {
             .healed
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let healed = healed.get(pane) == Some(&definition.id) && healed.remove(pane).is_some();
+        let healed = healed
+            .get(pane)
+            .is_some_and(|kept| agents::speaks_for(&catalog, kept, &definition.id))
+            && healed.remove(pane).is_some();
         if healed {
             // The pane is no longer named healing: the next read says so.
             self.changed();
@@ -1956,7 +2002,7 @@ impl<'g> Engine for OwnEngine<'g> {
     ) -> Answer<(String, String, String)> {
         self.check()?;
         self.restored()?;
-        self.resolve_unpublished()?;
+        self.resolve_unpublished();
         let reserved = self.topology().reserve_workspace();
         self.start_placed(&reserved.pane, None, cwd, env.clone())?;
         self.topology().add_workspace(
@@ -2292,8 +2338,7 @@ impl<'g> Engine for OwnEngine<'g> {
             .filter(|agent| agent.listed(std::time::Instant::now()))
             .and_then(|agent| {
                 Some(PaneSession {
-                    agent: agents::definition(&catalog, &agent.kind)
-                        .map_or_else(|| agent.kind.clone(), agents::kind_name),
+                    agent: shown_kind(&catalog, &agent.kind),
                     kind: agents::session_kind(agent.session.as_deref()?),
                     value: agent.session.clone()?,
                 })
@@ -2385,11 +2430,11 @@ impl<'g> Engine for OwnEngine<'g> {
                 code: "unknown_agent".to_owned(),
                 message: format!("no agent definition names {kind}"),
             })?;
-        if self
+        let named = self
             .topology()
-            .set_agent_session(pane, &definition.id, session)?
-        {
-            self.changed();
+            .set_agent_session(pane, &definition.id, session, &catalog)?;
+        if named {
+            self.session_named();
         }
         Ok(())
     }
@@ -2527,11 +2572,9 @@ impl<'g> Engine for OwnEngine<'g> {
     }
 
     /// The text as it is, then Enter encoded for the program's keyboard
-    /// modes.
-    fn submit_text(&self, _wait: Wait, pane: &str, text: &str) -> Answer<()> {
-        self.check()?;
-        self.type_bytes(pane, text.as_bytes().to_vec())?;
-        self.type_input(pane, PaneInput::Keys(vec![HolderKey::Enter]))
+    /// modes once the prompt's gap has passed, one submission.
+    fn submit_text(&self, wait: Wait, pane: &str, text: &str) -> Answer<()> {
+        self.send_text_then_keys(wait, pane, text, false, &[PaneKey::Enter])
     }
 
     fn press_key(&self, _wait: Wait, pane: &str, key: &str) -> Answer<()> {
@@ -2551,8 +2594,59 @@ impl<'g> Engine for OwnEngine<'g> {
         self.type_input(pane, PaneInput::Paste(text.as_bytes().to_vec()))
     }
 
+    fn send_text_then_keys(
+        &self,
+        _wait: Wait,
+        pane: &str,
+        text: &str,
+        paste: bool,
+        keys: &[PaneKey],
+    ) -> Answer<()> {
+        self.check()?;
+        let body = if paste {
+            PaneInput::Paste(text.as_bytes().to_vec())
+        } else {
+            PaneInput::Bytes(text.as_bytes().to_vec())
+        };
+        // The agent's kind, where the pane runs one, picks what goes with
+        // the text (`prompt_text`); a pane with none takes the text alone.
+        let kind = self
+            .topology()
+            .agent(pane)
+            .map(|(_, _, agent)| agent.kind.clone())
+            .unwrap_or_default();
+        self.known(pane)?;
+        self.shared
+            .holders
+            .letter(
+                pane,
+                prompt_text(&kind, self.shared.windows, body),
+                PaneInput::Keys(keys.iter().copied().map(holder_key).collect()),
+                PROMPT_SUBMIT_DELAY,
+            )
+            .map_err(holder_error)
+    }
+
     fn wait_restored(&self, within: std::time::Duration) -> Answer<()> {
         self.restored_within(within)
+    }
+
+    fn save_now(&self, within: std::time::Duration) {
+        if let Some(saving) = self.shared.saving.get() {
+            saving.flush(within);
+        }
+    }
+
+    fn saved_wait(&self, pane: &str) -> Option<super::SavedWait> {
+        let ticket = self
+            .shared
+            .named
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(pane)?;
+        Some(super::SavedWait(Box::new(move |within| {
+            ticket.wait(within)
+        })))
     }
 
     fn pane_processes(&self, _wait: Wait, pane: &str) -> Answer<PaneProcessGroup> {
@@ -3024,6 +3118,16 @@ mod tests {
             )>,
         >,
         lose_cancel: AtomicBool,
+        /// A pane whose every reserve is lost before it reaches the pane's
+        /// record, as a 1.3.2 node answered one it refused `Uncertain`
+        /// before writing; its cancel is refused `pane_conflict`, as that
+        /// node refused it while the record was still the earlier start's.
+        unlanded: Mutex<Option<String>>,
+        /// While set, every start runs and its answer is lost; the cancel of
+        /// a pane started so cannot confirm its end, as a node answers while
+        /// a process its holder's end left still runs.
+        lose_starts: AtomicBool,
+        left_running: Mutex<BTreeSet<String>>,
         cancel_notice: Mutex<Option<std::sync::mpsc::Sender<String>>>,
         terminate_hold: Mutex<Option<TerminateHold>>,
         lose_retire: AtomicBool,
@@ -3037,6 +3141,8 @@ mod tests {
         rules: (Mutex<Given>, Condvar),
         rules_hold: Mutex<Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>>,
         typed: (Mutex<Typed>, Condvar),
+        /// The gap each submission asked for, in order.
+        gaps: Mutex<Vec<Duration>>,
         /// The next input announces admission and waits for its outcome.
         input_hold: Mutex<Option<InputHold>>,
         /// The next holder reports facts before its pane is published.
@@ -3205,6 +3311,11 @@ mod tests {
             previous: Option<u64>,
             _: hide_node_link::holders::HolderRequest,
         ) -> Result<hide_node_link::holders::HolderReservation, HolderError> {
+            if self.unlanded.lock().unwrap().as_deref() == Some(start.pane.as_str()) {
+                return Err(HolderError::Unreachable {
+                    message: format!("the pane's outcome is unknown: pane {}", start.pane),
+                });
+            }
             if previous.is_some() {
                 self.ended
                     .lock()
@@ -3248,6 +3359,12 @@ mod tests {
                     .any(|reserved| reserved == start),
                 "a start must have its original reservation"
             );
+            if self.lose_starts.load(Ordering::Acquire) {
+                self.left_running.lock().unwrap().insert(start.pane.clone());
+                return Err(HolderError::Unreachable {
+                    message: "start answer lost".to_owned(),
+                });
+            }
             self.counted_start(start)
         }
 
@@ -3256,6 +3373,22 @@ mod tests {
             intent: &hide_node_link::holders::HolderIntent,
             _: hide_node_link::holders::HolderRequest,
         ) -> Result<(), HolderError> {
+            if self.unlanded.lock().unwrap().as_deref() == Some(intent.pane.as_str()) {
+                return Err(HolderError::Refused {
+                    code: "pane_conflict".to_owned(),
+                    message: format!(
+                        "pane {} is already started with another command",
+                        intent.pane
+                    ),
+                });
+            }
+            if self.left_running.lock().unwrap().contains(&intent.pane) {
+                return Err(HolderError::Unreachable {
+                    message:
+                        "the pane's outcome is unknown: its holder is gone and left [4242] running"
+                            .to_owned(),
+                });
+            }
             self.terminate(&intent.pane)?;
             if let Some(notice) = self.cancel_notice.lock().unwrap().take() {
                 notice.send(intent.pane.clone()).unwrap();
@@ -3410,8 +3543,9 @@ mod tests {
             pane: &str,
             text: Vec<PaneInput>,
             submit: PaneInput,
-            _gap: Duration,
+            gap: Duration,
         ) -> Result<(), HolderError> {
+            self.gaps.lock().unwrap().push(gap);
             let mut letter = b"<letter>".to_vec();
             letter.extend(text.into_iter().flat_map(shown));
             letter.extend(shown(submit));
@@ -3657,11 +3791,11 @@ mod tests {
             "unknown does not withdraw a placement"
         );
         holders.lose_cancel.store(true, Ordering::Release);
-        assert!(engine.resolve_unpublished().unwrap_err().reply_unknown());
+        engine.resolve_unpublished();
         assert_eq!(seen.lock().unwrap().len(), 1);
         assert!(engine.shared.pending.lock().unwrap().contains_key(&pane));
         holders.lose_retire.store(true, Ordering::Release);
-        assert!(engine.resolve_unpublished().unwrap_err().reply_unknown());
+        engine.resolve_unpublished();
         assert_eq!(
             seen.lock().unwrap().len(),
             2,
@@ -3669,7 +3803,7 @@ mod tests {
         );
         assert!(engine.shared.pending.lock().unwrap().contains_key(&pane));
         let retired = *holders.retired.lock().unwrap().last().unwrap();
-        engine.resolve_unpublished().unwrap();
+        engine.resolve_unpublished();
         assert!(engine.shared.pending.lock().unwrap().is_empty());
         assert_eq!(*holders.retired.lock().unwrap().last().unwrap(), retired);
         assert_eq!(seen.lock().unwrap().len(), 2);
@@ -4200,6 +4334,305 @@ mod tests {
         );
     }
 
+    /// with-hide/hide#3615: a pane whose restart's reserve answered unknown
+    /// before it reached the pane's record left its creation pending, the
+    /// node refused its cancel `pane_conflict` because the record was still
+    /// the earlier start's, and every new tab and every close tried that
+    /// cancel first and failed with it until the daemon ended. The pane
+    /// whose restart failed stays failed and closes; nothing else waits on it.
+    #[test]
+    fn a_restart_whose_reserve_never_landed_holds_back_no_new_tab_and_no_close() {
+        let root = tempfile::tempdir().unwrap();
+        let place = place(root.path());
+        let folder = root.path().join("repo");
+        for dir in [&home(&place), &folder] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let first_holders = Holders::found(HolderRecovery::default());
+        let first = OwnEngine::open(
+            Arc::clone(&first_holders) as Arc<dyn PaneHolders>,
+            place.clone(),
+        )
+        .unwrap();
+        let (workspace, stuck_tab, stuck) = first
+            .create_workspace(WAIT, &wire(&folder), "w", true, Env::new())
+            .unwrap();
+        let (_, kept) = first
+            .create_tab(WAIT, &workspace, &wire(&folder), "t", false, Env::new())
+            .unwrap();
+        drop(first);
+
+        // After the restart the stuck pane's reserve never lands.
+        let holders = Arc::new(Holders::default());
+        *holders.unlanded.lock().unwrap() = Some(stuck.clone());
+        let next =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        holders.hand(HolderRecovery {
+            owner: 1,
+            ended: vec![stuck.clone(), kept.clone()],
+            ..HolderRecovery::default()
+        });
+        next.restored().unwrap();
+        assert!(
+            holders.started().iter().all(|start| start.pane != stuck),
+            "the pane whose reserve never landed does not start"
+        );
+
+        let (_, opened) = next
+            .create_tab(WAIT, &workspace, &wire(&folder), "new", true, Env::new())
+            .expect("a new tab opens beside the pane whose restart never landed");
+        next.close_tab(WAIT, &stuck_tab)
+            .expect("the tab of the pane whose restart failed closes");
+        let mut panes = listed(&next);
+        panes.sort();
+        let mut expected = vec![kept.clone(), opened.clone()];
+        expected.sort();
+        assert_eq!(panes, expected);
+        // The new tab's holder starts after its answer.
+        settles("every creation settled", || {
+            next.shared.pending.lock().unwrap().is_empty()
+        });
+    }
+
+    /// with-hide/hide#3615: a creation whose start answer was lost and whose
+    /// cleanup cannot confirm its end, while a process of it still runs,
+    /// stays unresolved for as long as that process runs. It says why once,
+    /// every other create and close goes on, and when such creations fill
+    /// the start admission the refusal names them, while why stays the log's.
+    #[test]
+    fn a_creation_whose_cleanup_cannot_end_holds_back_only_its_own_pane() {
+        let holders = Arc::new(Holders::default());
+        let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+        let (workspace, _, _) = engine
+            .create_workspace(WAIT, "/w", "w", true, Env::new())
+            .unwrap();
+        let stuck_workspace = |engine: &OwnEngine| {
+            holders.lose_starts.store(true, Ordering::Release);
+            assert!(
+                engine
+                    .create_workspace(WAIT, "/s", "s", false, Env::new())
+                    .unwrap_err()
+                    .reply_unknown()
+            );
+            holders.lose_starts.store(false, Ordering::Release);
+        };
+        stuck_workspace(&engine);
+        let stuck = engine
+            .shared
+            .pending
+            .lock()
+            .unwrap()
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+
+        let ((), logged) = crate::diagnostics::capture(|| {
+            let (opened, _) = engine
+                .create_tab(WAIT, &workspace, "/w", "t", true, Env::new())
+                .expect("a new tab opens beside the creation that cannot end");
+            engine
+                .close_tab(WAIT, &opened)
+                .expect("an unrelated tab closes");
+            engine
+                .create_tab(WAIT, &workspace, "/w", "u", true, Env::new())
+                .unwrap();
+        });
+        let unresolved: Vec<&serde_json::Value> = logged
+            .iter()
+            .filter(|record| record["kind"] == "engine.creation_unresolved")
+            .collect();
+        assert_eq!(
+            unresolved.len(),
+            1,
+            "said once, not at every create and close: {logged:?}"
+        );
+        assert_eq!(unresolved[0]["pane_id"], stuck.as_str());
+        // The new tabs' holders start after their answers.
+        settles("only the creation that cannot end is left", || {
+            engine.shared.pending.lock().unwrap().len() == 1
+        });
+        assert!(engine.shared.pending.lock().unwrap().contains_key(&stuck));
+
+        // Such creations fill the starts that run at once, then the line.
+        let (refused, filling) = crate::diagnostics::capture(|| {
+            for _ in 1..starts::STARTS_AT_ONCE {
+                stuck_workspace(&engine);
+            }
+            let mut waiting = Vec::new();
+            while let Ok(turn) = engine.shared.starts.reserve() {
+                waiting.push(turn);
+            }
+            let refused = engine.create_tab(WAIT, &workspace, "/w", "v", true, Env::new());
+            drop(waiting);
+            refused
+        });
+        let held: Vec<String> = engine
+            .shared
+            .pending
+            .lock()
+            .unwrap()
+            .keys()
+            .cloned()
+            .collect();
+        assert_eq!(held.len(), starts::STARTS_AT_ONCE);
+        match refused {
+            Err(EngineError::Refused { code, message }) => {
+                assert_eq!(code, "holder_start_queue_full");
+                for pane in &held {
+                    assert!(
+                        message.contains(pane.as_str()),
+                        "the refusal names {pane}: {message}"
+                    );
+                }
+                // What the node said of each is the log's, not the refusal's.
+                assert!(
+                    !message.contains("[4242]"),
+                    "the refusal keeps a short reason: {message}"
+                );
+            }
+            other => panic!("expected the admission's refusal, got {other:?}"),
+        }
+        for pane in &held {
+            assert!(
+                logged.iter().chain(&filling).any(|record| {
+                    record["kind"] == "engine.creation_unresolved"
+                        && record["pane_id"] == pane.as_str()
+                        && record["message"]
+                            .as_str()
+                            .is_some_and(|why| why.contains("left [4242] running"))
+                }),
+                "why {pane} holds its place is logged: {filling:?}"
+            );
+        }
+    }
+
+    /// 2026-12-04 (#3505): Windows' `hide stop` ends the daemon at once, and
+    /// an agent whose session was reported within the saver's settle came
+    /// back with none, so the next daemon refused every `hide` command from
+    /// it. When the engine tells its watcher of an agent's session (named by
+    /// the agent's hook, by the core, or by a hook report that waited for
+    /// its program to show), that session is already in the saved file, the
+    /// file a daemon ended at that moment leaves for the next.
+    #[test]
+    fn an_agent_session_is_saved_before_the_engine_tells_of_it() {
+        use hide_node_link::holders::ScreenState;
+        let root = tempfile::tempdir().unwrap();
+        let place = place(root.path());
+        let folder = root.path().join("repo");
+        for dir in [&home(&place), &folder] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let holders = Holders::found(HolderRecovery::default());
+        holders.idle_shell(41, "zsh");
+        let engine =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        let (_, _, hooked) = engine
+            .create_workspace(WAIT, &wire(&folder), "w", true, Env::new())
+            .unwrap();
+        let split = |at: &str| {
+            engine
+                .split_pane_at(
+                    WAIT,
+                    at,
+                    ClosedSplitDirection::Right,
+                    &wire(&folder),
+                    0.5,
+                    Env::new(),
+                )
+                .unwrap()
+        };
+        let reported = split(&hooked);
+        let waited = split(&reported);
+        holders.say(&hooked, &running("2.1.318", ScreenState::Working));
+        let (tell, told) = std::sync::mpsc::channel();
+        let tell = Mutex::new(tell);
+        engine.changes(Arc::new(move || {
+            let _ = tell.lock().unwrap().send(());
+        }));
+        let saved_on_telling = |pane: &str| {
+            told.recv_timeout(Duration::from_secs(10))
+                .expect("the engine tells of the session");
+            let saved = restore::read(
+                &hide_kit::layout::engine_session_in(&place.engine_dir),
+                &hide_kit::layout::engine_backups_in(&place.engine_dir),
+            )
+            .to_saved();
+            let session = saved
+                .workspaces
+                .into_iter()
+                .flat_map(|workspace| workspace.tabs)
+                .flat_map(|tab| tab.panes)
+                .find(|saved| saved.id == pane)
+                .and_then(|saved| saved.agent?.session);
+            while told.try_recv().is_ok() {}
+            session
+        };
+
+        engine
+            .hook_session(&hooked, "claude-code", "s-1", None)
+            .unwrap();
+        assert_eq!(saved_on_telling(&hooked).as_deref(), Some("s-1"));
+
+        engine
+            .report_agent_session(WAIT, &reported, "claude", "s-2", 1)
+            .unwrap();
+        assert_eq!(saved_on_telling(&reported).as_deref(), Some("s-2"));
+
+        // The hook speaks while the shell still holds the terminal: its
+        // session is laid on when the agent's program shows.
+        engine
+            .hook_session(&waited, "claude-code", "s-3", None)
+            .unwrap();
+        while told.try_recv().is_ok() {}
+        holders.say(&waited, &running("2.1.318", ScreenState::Working));
+        assert_eq!(saved_on_telling(&waited).as_deref(), Some("s-3"));
+    }
+
+    /// Every turn report of an agent carries its session: only the report
+    /// that names a new one waits for its write, so a turn report does not
+    /// wait behind another pane's change settling (#3505).
+    #[test]
+    fn only_a_hook_that_names_a_new_session_waits_for_its_write() {
+        use hide_node_link::holders::ScreenState;
+        let root = tempfile::tempdir().unwrap();
+        let place = place(root.path());
+        let folder = root.path().join("repo");
+        for dir in [&home(&place), &folder] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let holders = Holders::found(HolderRecovery::default());
+        holders.idle_shell(41, "zsh");
+        let engine =
+            OwnEngine::open(Arc::clone(&holders) as Arc<dyn PaneHolders>, place.clone()).unwrap();
+        let (_, _, pane) = engine
+            .create_workspace(WAIT, &wire(&folder), "w", true, Env::new())
+            .unwrap();
+        holders.say(&pane, &running("2.1.318", ScreenState::Working));
+        engine
+            .hook_session(&pane, "claude-code", "s-1", None)
+            .unwrap();
+        let named = engine
+            .saved_wait(&pane)
+            .expect("a new session is waited for");
+        assert!(named.wait(Duration::from_secs(10)));
+        // Another change settling, and the same session reported again.
+        engine.rename_pane(WAIT, &pane, Some("renamed")).unwrap();
+        engine
+            .hook_session(&pane, "claude-code", "s-1", None)
+            .unwrap();
+        assert!(
+            engine.saved_wait(&pane).is_none(),
+            "a turn report waits for nothing"
+        );
+        // A ticket is given once.
+        engine
+            .hook_session(&pane, "claude-code", "s-2", None)
+            .unwrap();
+        assert!(engine.saved_wait(&pane).is_some());
+        assert!(engine.saved_wait(&pane).is_none());
+    }
+
     fn restore_error(engine: &OwnEngine<'_>, pane: &str) -> Option<String> {
         engine
             .session(WAIT)
@@ -4575,6 +5008,7 @@ mod tests {
         );
         holders.hand(HolderRecovery {
             owner: 1,
+            last_request: 0,
             closed: vec![exited.clone()],
             ended: vec![ended.clone()],
             present: vec![running.clone(), shown, unplaced.clone()],
@@ -4659,6 +5093,7 @@ mod tests {
 
         let holders = Holders::found(HolderRecovery {
             owner: 1,
+            last_request: 0,
             closed: Vec::new(),
             ended: Vec::new(),
             present: vec!["w2:p1".to_owned(), "w2:p3".to_owned()],
@@ -4858,6 +5293,82 @@ mod tests {
                 .all(|workspace| workspace.workspace_id != made.workspace_id)
         );
         assert!(earlier_place.exists(), "Herdr's checkout stays where it is");
+    }
+
+    /// A copy is its base for hook reports: the session Claude Code's hook
+    /// names is the session of the copy's pane, whether the hook speaks
+    /// before or after the copy's program shows; the pane's kind stays the
+    /// copy's own and resolves to Claude Code's adapter (#3616).
+    #[test]
+    fn a_copy_of_claude_takes_the_session_its_bases_hook_reports() {
+        use hide_node_link::holders::ScreenState;
+        let holders = Arc::new(Holders::default());
+        holders.idle_shell(41, "zsh");
+        let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+        engine.set_agent_definitions(crate::test_copies::install());
+        let (_, _, shown) = engine
+            .create_workspace(WAIT, "/w", "w", true, Env::new())
+            .unwrap();
+        let (_, _, early) = engine
+            .create_workspace(WAIT, "/other", "other", false, Env::new())
+            .unwrap();
+
+        holders.say(&shown, &running("myclaude", ScreenState::Working));
+        engine
+            .hook_session(&shown, "claude-code", "s-shown", None)
+            .unwrap();
+        // The hook speaks while the shell still holds the terminal.
+        engine
+            .hook_session(&early, "claude-code", "s-early", None)
+            .unwrap();
+        holders.say(&early, &running("myclaude", ScreenState::Working));
+
+        let agents = engine.agents(WAIT).unwrap();
+        for (pane, session) in [(&shown, "s-shown"), (&early, "s-early")] {
+            let agent = agents.iter().find(|agent| &agent.pane_id == pane).unwrap();
+            assert_eq!(agent.agent_session.as_ref().unwrap().value, session);
+            let kind = agent.agent.as_deref().unwrap();
+            assert_eq!(kind, "myclaude", "its own name");
+            assert_eq!(hide_agent_adapter::canonical_kind(kind), "myclaude");
+            assert_eq!(
+                hide_agent_adapter::adapter(kind).unwrap().engine_kind,
+                "claude",
+                "its runtime's adapter"
+            );
+        }
+    }
+
+    /// A report of a runtime that is neither the pane's agent nor its base
+    /// names no session for it, and is logged with the pane and both kinds.
+    #[test]
+    fn a_report_of_another_runtime_names_no_session_for_a_copy() {
+        use hide_node_link::holders::ScreenState;
+        let holders = Arc::new(Holders::default());
+        holders.idle_shell(41, "zsh");
+        let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+        engine.set_agent_definitions(crate::test_copies::install());
+        let (_, _, pane) = engine
+            .create_workspace(WAIT, "/w", "w", true, Env::new())
+            .unwrap();
+        holders.say(&pane, &running("myclaude", ScreenState::Working));
+        let (reported, logged) =
+            crate::diagnostics::capture(|| engine.hook_session(&pane, "codex", "other", None));
+        reported.unwrap();
+        let agents = engine.agents(WAIT).unwrap();
+        assert!(agents[0].agent_session.is_none());
+        let other: Vec<&serde_json::Value> = logged
+            .iter()
+            .filter(|record| record["kind"] == "hook_session.other_runtime")
+            .collect();
+        assert_eq!(other.len(), 1, "{logged:?}");
+        assert_eq!(
+            (&other[0]["pane"], &other[0]["reported"], &other[0]["held"]),
+            (
+                &serde_json::json!(pane),
+                &serde_json::json!("codex"),
+                &serde_json::json!("myclaude")
+            )
+        );
     }
 
     fn launch(pane: &str, name: &str, kind: &str, args: &[&str]) -> AgentLaunch {
@@ -7039,21 +7550,37 @@ mod tests {
         );
     }
 
-    /// Herdr's `agent.prompt` at 2ecf19a (src/app/api/agents.rs): a focus
-    /// report before a Copilot prompt, an arrow after a Windows Codex one's
-    /// text, before the gap.
+    /// `hide pane send`'s keys after its text go with it as one submission
+    /// whose keys wait the prompt's gap at the holder, as a letter's Enter
+    /// does: an agent that reads fast keys as a paste, as Codex 0.174.0 and
+    /// later do, takes an Enter right behind the text as a line break
+    /// (with-hide/hide#3899). A pane with no agent takes the text alone.
     #[test]
-    fn a_prompt_to_copilot_reports_focus_and_one_to_codex_on_windows_ends_its_paste_burst() {
-        let body = || PaneInput::Paste(b"brief".to_vec());
+    fn a_texts_keys_go_after_it_as_one_submission_with_the_prompts_gap() {
+        let holders = Arc::new(Holders::default());
+        let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
+        let (_, _, pane) = engine
+            .create_workspace(WAIT, "/w", "w", true, Env::new())
+            .unwrap();
+        engine
+            .send_text_then_keys(
+                WAIT,
+                &pane,
+                "/status",
+                false,
+                &[PaneKey::Down, PaneKey::Enter],
+            )
+            .unwrap();
+        engine
+            .send_text_then_keys(WAIT, &pane, "a\rb", true, &[PaneKey::Enter])
+            .unwrap();
         assert_eq!(
-            prompt_text("codex", true, body()),
-            vec![body(), PaneInput::Keys(vec![HolderKey::Right])]
+            holders.typed(&pane),
+            "<letter>/status<Down><Enter></letter><letter><paste>a\rb</paste><Enter></letter>"
         );
-        assert_eq!(prompt_text("codex", false, body()), vec![body()]);
-        assert_eq!(prompt_text("claude-code", true, body()), vec![body()]);
         assert_eq!(
-            prompt_text("copilot", false, body()),
-            vec![PaneInput::Bytes(b"\x1b[I".to_vec()), body()]
+            *holders.gaps.lock().unwrap(),
+            [PROMPT_SUBMIT_DELAY, PROMPT_SUBMIT_DELAY]
         );
     }
 

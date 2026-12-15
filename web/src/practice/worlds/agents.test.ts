@@ -55,6 +55,9 @@ describe("the several-agents flow's script (UI_BEHAVIOR, Practice window)", () =
     const model = looking();
     expect(doneAt("finishes", model)).toBe(true);
     expect(row(model, REV).mark).toBe("look");
+    // Something to read in Unread, never Needs You (operator decision 2026-12-03).
+    expect(row(model, REV).group).toBe("done");
+    expect(cards(model).find((card) => card.root === REV)?.state).toBe("done");
     const look = row(model, REV).look!;
     expect(look.label).toBe("review-notes.md");
     // The row goes to the agent only and leaves the View unseen (operator decision 2026-11-23).
@@ -75,9 +78,14 @@ describe("the several-agents flow's script (UI_BEHAVIOR, Practice window)", () =
     expect(doneAt("switch", apply(back, focus(LEAD)))).toBe(true);
   });
 
-  it("marks the files the lead changed in the Explorer", () => {
+  it("marks the files the lead changed in the file tree, which opens in the viewing column's list column", () => {
     const frames = AGENTS_WORLD.snapshot(AGENTS_WORLD.initial(), Date.now()).frames!;
     expect(frames.changes!.entries.map((entry) => entry.relative_path)).toContain("src/payment/timeout.ts");
-    expect(doneAt("changes", apply(AGENTS_WORLD.initial(), { kind: "workspace_view", payload: { tool: "explorer" } }))).toBe(true);
+    const shown = apply(AGENTS_WORLD.initial(), { kind: "workspace_view", payload: { explorer: true } });
+    expect(doneAt("changes", shown)).toBe(true);
+    const lane = AGENTS_WORLD.snapshot(shown!, Date.now()).rest.workspace_view!;
+    expect([lane.open, lane.explorer, lane.tool]).toEqual([true, true, null]);
+    // The rail's folder pressed again takes it away, as the core does.
+    expect(doneAt("changes", apply(shown!, { kind: "workspace_view", payload: { explorer: false } }))).toBe(false);
   });
 });

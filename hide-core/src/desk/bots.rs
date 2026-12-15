@@ -64,6 +64,24 @@ pub(crate) struct BotMemory {
     pub root: String,
 }
 
+impl BotMemory {
+    /// The Memory project it is, on this machine's node `node`: the one it
+    /// was turned on as, never its folder's path read again.
+    pub(crate) fn identity(
+        &self,
+        node: &crate::node::NodeId,
+    ) -> Result<hide_project::ProjectIdentity, String> {
+        let root = hide_platform::path::from_wire(&self.root).map_err(|error| error.to_string())?;
+        Ok(hide_project::ProjectIdentity {
+            id: self.id.clone(),
+            checkout_root: root.clone(),
+            root,
+            device_id: node.as_str().to_owned(),
+            kind: hide_project::ProjectKind::Folder,
+        })
+    }
+}
+
 /// A bot's default project (D-15): the registered Project's id, with the
 /// name and folder it had when it was picked, so a Project that is gone
 /// still says which it was.
@@ -94,6 +112,9 @@ pub(crate) struct Bot {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub effort: Option<String>,
+    /// The agent's profile by id; none for its built-in one (mission-132).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
     /// What its room's box has picked for the next post; the default bot's
     /// is `desk.json`'s `selection`, and its own stays empty.
     #[serde(default)]
@@ -124,6 +145,12 @@ pub(crate) struct Bot {
 }
 
 impl Bot {
+    /// Its own Memory while that is on: what its new sessions are given and
+    /// its seat's `<bot>:m<n>` cards are read from.
+    pub(crate) fn own_memory(&self) -> Option<&BotMemory> {
+        self.memory_project.as_ref().filter(|_| self.memory)
+    }
+
     pub(crate) fn is_default(&self) -> bool {
         self.id == DEFAULT_BOT
     }
@@ -142,8 +169,10 @@ impl Bot {
             Some(self.words.as_str()),
             self.model.as_deref(),
             self.effort.as_deref(),
+            self.profile.as_deref(),
             self.selection.model.as_deref(),
             self.selection.effort.as_deref(),
+            self.selection.profile.as_deref(),
             self.intent.as_deref(),
         ];
         let project = self.project.as_ref().map_or(0, |project| {
@@ -165,13 +194,14 @@ impl Bot {
             + NUMBER * self.threads.len()
     }
 
-    /// The selection a post leaves behind: the bot's own agent, model and
-    /// effort again (D-10, B8).
+    /// The selection a post leaves behind: the bot's own agent, its
+    /// profile, model and effort again (D-10, B8).
     pub(crate) fn own_selection(&self) -> DeskSelection {
         DeskSelection {
             agent: self.agent,
             model: self.model.clone(),
             effort: self.effort.clone(),
+            profile: self.profile.clone(),
         }
     }
 }
@@ -212,13 +242,55 @@ pub(crate) fn bot_folder(
     owned_folder(desk, &folder_names(bot)?, make)
 }
 
-/// The folder a bot's Memory uses. Hide uses the existing Desk work path.
-pub(crate) fn memory_folder(desk: &Path, bot: &str) -> Result<Option<PathBuf>, FolderRefused> {
-    if bot == DEFAULT_BOT {
-        owned_folder(desk, &[hide_desk::adapter::WORK_FOLDER], true)
-    } else {
-        bot_folder(desk, bot, true)
+/// The seat's working folder, named under the runtime lock and checked
+/// on the spawn worker before a pane is opened there.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct WorkFolder {
+    desk: PathBuf,
+    pub(crate) bot: String,
+}
+
+impl WorkFolder {
+    pub(crate) fn new(desk: PathBuf, bot: String) -> Self {
+        Self { desk, bot }
     }
+
+    pub(crate) fn path(&self) -> Option<PathBuf> {
+        let mut path = self.desk.clone();
+        path.extend(work_names(&self.bot).ok()?);
+        Some(path)
+    }
+
+    pub(crate) fn check(&self) -> Result<(), String> {
+        match work_names(&self.bot).and_then(|names| owned_folder(&self.desk, &names, false)) {
+            Ok(Some(_)) => Ok(()),
+            failure => {
+                let reason = match failure {
+                    Err(FolderRefused::NotOwn(_)) => "not_owned",
+                    Err(FolderRefused::Failed(_)) => "unreadable",
+                    _ => "missing",
+                };
+                crate::diagnostic!(serde_json::json!({
+                    "component": "desk", "kind": "desk.work_folder_refused",
+                    "bot": self.bot, "reason": reason,
+                }));
+                Err(crate::coordination::FOLDER_GONE.into())
+            }
+        }
+    }
+}
+
+/// The seat, its Memory and its mission workers use the same folder.
+fn work_names(bot: &str) -> Result<Vec<&str>, FolderRefused> {
+    if bot == DEFAULT_BOT {
+        Ok(vec![hide_desk::adapter::WORK_FOLDER])
+    } else {
+        Ok(folder_names(bot)?.into())
+    }
+}
+
+pub(crate) fn memory_folder(desk: &Path, bot: &str) -> Result<Option<PathBuf>, FolderRefused> {
+    owned_folder(desk, &work_names(bot)?, true)
 }
 
 /// Every name below Desk must belong to this account and be a folder with
@@ -373,6 +445,7 @@ impl BotList {
                 agent,
                 model,
                 effort,
+                profile: None,
                 selection: DeskSelection::default(),
                 project: None,
                 words: String::new(),

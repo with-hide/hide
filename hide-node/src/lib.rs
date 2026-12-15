@@ -37,6 +37,10 @@ pub const MAX_IN_FLIGHT: usize = 64;
 pub struct Local {
     env: Env,
     in_flight: Arc<AtomicUsize>,
+    /// Runs of a command line a wait names (`Call::is_run`) going at once,
+    /// on a lane of their own of `hide_node_link::run::RUN_LANE`, as on a
+    /// device's helper.
+    runs_in_flight: Arc<AtomicUsize>,
     pending: Arc<Mutex<PendingCalls>>,
 }
 
@@ -70,6 +74,7 @@ impl Local {
         Self {
             env: Env::standalone(home),
             in_flight: Arc::default(),
+            runs_in_flight: Arc::default(),
             pending: Arc::default(),
         }
     }
@@ -132,6 +137,7 @@ impl Local {
         Self {
             env,
             in_flight: Arc::default(),
+            runs_in_flight: Arc::default(),
             pending: Arc::default(),
         }
     }
@@ -180,17 +186,27 @@ impl NodeLink for Local {
         }
         hide_node_link::link::check_reader_call(self, &call)?;
         let op = op_name(&call);
-        if self.in_flight.fetch_add(1, Ordering::AcqRel) >= MAX_IN_FLIGHT {
-            self.in_flight.fetch_sub(1, Ordering::AcqRel);
+        let (lane, cap) = if call.is_run() {
+            (&self.runs_in_flight, hide_node_link::run::RUN_LANE)
+        } else {
+            (&self.in_flight, MAX_IN_FLIGHT)
+        };
+        if lane.fetch_add(1, Ordering::AcqRel) >= cap {
+            lane.fetch_sub(1, Ordering::AcqRel);
             crate::diagnostic!(serde_json::json!({
                 "component": "node",
                 "kind": "node.busy",
                 "op": op,
-                "in_flight": MAX_IN_FLIGHT,
+                "in_flight": cap,
             }));
             return Err(LinkError::Busy);
         }
-        let admitted = Admitted(Arc::clone(&self.in_flight));
+        let admitted = Admitted(Arc::clone(lane));
+        // A run waits as queued until its thread holds it, so that a stop
+        // that comes first keeps it from starting (`Call::RunStop`).
+        if let Call::RunLine { run, .. } = &call {
+            self.env.runs.queue(run);
+        }
         let env = self.env.clone();
         let (answered, answer) = mpsc::sync_channel(1);
         let answered = Arc::new(answered);
@@ -303,6 +319,7 @@ impl NodeLink for Local {
         self.env.stop.store(true, Ordering::Release);
         self.env.panes.close();
         self.env.label_locks.close();
+        self.env.runs.close();
         for answered in answers.into_iter().filter_map(|sender| sender.upgrade()) {
             let _ = answered.try_send(Err(LinkError::Unknown(reason.to_owned())));
         }
@@ -375,6 +392,65 @@ mod tests {
             "{late:?}"
         );
         assert!(node.call(Call::Hello, Duration::from_secs(5)).is_ok());
+    }
+
+    /// Runs of a wait's command line go on a lane of their own of
+    /// `RUN_LANE` (4): a fifth is refused as busy, nothing started, while the
+    /// general cap is untouched; a run's place is held until its process
+    /// ended; and the node's close ends every run going.
+    #[test]
+    #[allow(
+        clippy::disallowed_methods,
+        reason = "a bounded poll for the runs' places"
+    )]
+    fn runs_take_a_lane_of_four_held_until_they_ended_and_end_with_the_node() {
+        let folder = tempfile::tempdir().unwrap();
+        let node = Local::new(None);
+        let line = if cfg!(windows) {
+            "Start-Sleep 60"
+        } else {
+            "sleep 60"
+        };
+        let call = |name: &str| Call::RunLine {
+            line: line.to_owned(),
+            folder: folder.path().to_string_lossy().into_owned(),
+            timeout_ms: 120_000,
+            subject: "test".to_owned(),
+            run: name.to_owned(),
+        };
+        let lane = hide_node_link::run::RUN_LANE;
+        let going: Vec<_> = (0..lane)
+            .map(|index| {
+                let (node, call) = (node.clone(), call(&format!("run#{index}")));
+                std::thread::spawn(move || node.call(call, Duration::from_secs(150)))
+            })
+            .collect();
+        let until = Instant::now() + Duration::from_secs(20);
+        while node.runs_in_flight.load(Ordering::Acquire) < lane {
+            assert!(Instant::now() < until, "the runs never took their places");
+            std::thread::sleep(Duration::from_millis(20)); // wait-ok: the four runs' places, at most 20 s
+        }
+        assert!(matches!(
+            node.call(call("run#4"), Duration::from_secs(5)),
+            Err(LinkError::Busy)
+        ));
+        assert_eq!(
+            node.in_flight.load(Ordering::Acquire),
+            0,
+            "the general lane is untouched"
+        );
+        node.close("the test ended");
+        for run in going {
+            assert!(
+                run.join().unwrap().is_err(),
+                "a run going ends with the node"
+            );
+        }
+        let until = Instant::now() + Duration::from_secs(20);
+        while node.runs_in_flight.load(Ordering::Acquire) > 0 {
+            assert!(Instant::now() < until, "a run's place outlived its process");
+            std::thread::sleep(Duration::from_millis(20)); // wait-ok: the runs' processes ended, at most 20 s
+        }
     }
 
     /// A daemon started with a private home must never answer from the

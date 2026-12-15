@@ -9,7 +9,8 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const isArgument = (word) => /^[<\[(-]/.test(word) || word === "…";
+// A placeholder in quotes (`"<command>"`) is an argument the shell takes as one word.
+const isArgument = (word) => /^["']?[<\[(-]/.test(word) || word === "…";
 
 /** Splits a syntax line at the ` | ` that stand between whole commands, not at one inside `[...]`, `(...)` or `<...>`. */
 function splitCommands(syntax) {

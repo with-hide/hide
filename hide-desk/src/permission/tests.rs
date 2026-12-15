@@ -1,6 +1,6 @@
 //! How Hide reads what Desk's agent asks: the agents' own request shapes,
 //! the card they become, and the `hide` line Hide answers itself under
-//! 에이전트대로 (PRD Desk D-92).
+//! 매번 물어보기 (PRD Desk D-92).
 
 use super::*;
 use serde_json::json;
@@ -318,7 +318,7 @@ fn a_request_hide_can_tell_little_of_is_still_a_card_named_as_the_agent_named_it
         None,
     );
     assert_eq!(card(&untitled.action, &place()).command, "fetch");
-    // No allowance for this one call: under 다 허용 the operator chooses.
+    // No allowance for this one call: under 전부 허용 the operator chooses.
     assert_eq!(allow_once(&untitled.choices), None);
 }
 
@@ -425,4 +425,110 @@ fn a_request_keeps_at_most_its_first_options_each_named_within_its_cap() {
             .all(|choice| choice.name.len() <= MAX_OPTION_NAME_BYTES)
     );
     assert!(request.choices[0].name.chars().all(|c| c == 'é'));
+}
+
+fn command(line: &str, folder: Option<&str>) -> Action {
+    Action::Command {
+        command: line.to_owned(),
+        folder: folder.map(str::to_owned),
+        reason: None,
+    }
+}
+
+/// D2: a `hide wait run` line is the agent's card under 매번 물어보기, with
+/// its command whole; any other `hide` line Hide still answers itself.
+#[test]
+fn a_hide_wait_run_line_is_asked_with_its_command_whole() {
+    let (card, answered) = ask(
+        &command(
+            "hide wait run 'test -f done && make check' --every 30s",
+            None,
+        ),
+        &place(),
+    );
+    assert!(!answered);
+    assert_eq!(card.runs, ["test -f done && make check"]);
+    assert_eq!(
+        card.command,
+        "hide wait run 'test -f done && make check' --every 30s"
+    );
+    assert_eq!(card.folder.as_deref(), Some(WORK));
+    let (card, answered) = ask(
+        &command("hide wait list; hide wait memory 4GB", None),
+        &place(),
+    );
+    assert!(answered && card.runs.is_empty() && card.plan_runs.is_empty());
+    // Beside another `hide` command it is asked too.
+    let (_, answered) = ask(&command("hide ps && hide wait run \"ls\"", None), &place());
+    assert!(!answered);
+}
+
+/// D3: a `hide mission plan` whose plan holds a run wait is asked, with each
+/// run command whole, whether the plan is inline or a file read from the
+/// line's folder; a plan with no run wait is answered; a plan that cannot be
+/// read or parsed is asked.
+#[test]
+fn a_plan_with_a_run_wait_is_asked_and_one_it_cannot_read_too() {
+    let plan = r#"{"nodes":[{"key":"a","title":"A","kind":"code"},{"key":"w","title":"W","kind":"wait","wait":{"run":"curl -sf http://localhost:8080/health","every":"30s"}},{"key":"x","title":"X","kind":"wait","wait":{"run":"test -f /tmp/x"}}]}"#;
+    let (card, answered) = ask(
+        &command(&format!("hide mission plan --inline '{plan}'"), None),
+        &place(),
+    );
+    assert!(!answered);
+    // A plan's runs run in the mission's checkout, which the line does not name.
+    assert_eq!(
+        card.plan_runs,
+        ["curl -sf http://localhost:8080/health", "test -f /tmp/x"]
+    );
+    assert!(card.runs.is_empty());
+
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::write(folder.path().join("plan.json"), plan).unwrap();
+    let wire = hide_platform::path::to_wire_lossy(folder.path());
+    let (card, answered) = ask(
+        &command("hide mission plan --file plan.json", Some(&wire)),
+        &place(),
+    );
+    assert!(!answered);
+    assert_eq!(card.plan_runs.len(), 2, "{card:?}");
+
+    let quiet = r#"{"nodes":[{"key":"w","title":"W","kind":"wait","wait":{"pr":12}}]}"#;
+    std::fs::write(folder.path().join("quiet.json"), quiet).unwrap();
+    for line in [
+        format!("hide mission plan --inline '{quiet}'"),
+        "hide mission plan --file quiet.json".to_owned(),
+    ] {
+        let (card, answered) = ask(&command(&line, Some(&wire)), &place());
+        assert!(answered && card.plan_runs.is_empty(), "{line}");
+    }
+
+    std::fs::write(folder.path().join("broken.json"), "{nodes").unwrap();
+    for line in [
+        "hide mission plan --file missing.json",
+        "hide mission plan --file broken.json",
+        "hide mission plan --inline '{not json'",
+    ] {
+        let (card, answered) = ask(&command(line, Some(&wire)), &place());
+        assert!(!answered && card.plan_runs.is_empty(), "{line}");
+    }
+
+    // A plan "file" that is not a regular file is asked at once, never
+    // opened: a FIFO with no writer would hold the card back for ever.
+    #[cfg(unix)]
+    {
+        let made = std::process::Command::new("mkfifo")
+            .arg(folder.path().join("plan.fifo"))
+            .status()
+            .unwrap();
+        assert!(made.success());
+        let (answered_in, answer) = std::sync::mpsc::channel();
+        let line = command("hide mission plan --file plan.fifo", Some(&wire));
+        std::thread::spawn(move || {
+            let _ = answered_in.send(ask(&line, &place()));
+        });
+        let (card, answered) = answer
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the card is not held by the FIFO");
+        assert!(!answered && card.plan_runs.is_empty());
+    }
 }

@@ -198,6 +198,14 @@ pub struct ExternalFile {
     pub grant: String,
     pub name: String,
     pub kind: ExternalKind,
+    /// An agent's own `hide file open` or `hide browser open` put it here,
+    /// by the core's opener rule (an agent whose sessions it reads,
+    /// `stamp_control_opener`), not only a link pressed in a terminal or a
+    /// plain shell's open. Only such a file of this machine another
+    /// machine's screen of it shows (`browser_route_source`); a later click
+    /// on the same file keeps it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub agent_opened: bool,
 }
 
 impl ExternalFile {
@@ -221,6 +229,7 @@ impl ExternalFile {
             grant: grant.to_owned(),
             name,
             kind,
+            agent_opened: false,
         })
     }
 

@@ -30,11 +30,11 @@ describe("where a pressed link opens", () => {
     for (const what of pressed) expect(linkWhere(what, false, at({ kind: "workspace" }))).toEqual({ to: "workspace", workspace: front });
   });
 
-  it("opens a page or a checkout's file on Hide Bot's desk in a bot's room, and gives the system what that desk cannot hold", () => {
+  it("opens a page, a checkout's file or a file outside every checkout on Hide Bot's desk in a bot's room, and gives the system a folder, which that desk cannot hold", () => {
     expect(linkWhere("page", false, at({ kind: "desk" }))).toEqual({ to: "desk", workspace: desk });
     expect(linkWhere("file", false, at({ kind: "desk" }))).toEqual({ to: "desk", workspace: desk });
+    expect(linkWhere("outside", false, at({ kind: "desk" }))).toEqual({ to: "desk", workspace: desk });
     expect(linkWhere("folder", false, at({ kind: "desk" }))).toEqual({ to: "system" });
-    expect(linkWhere("outside", false, at({ kind: "desk" }))).toEqual({ to: "system" });
   });
 
   it("leaves a screen with no Views, or Hide Bot switched off, to the terminal's rule for no Workspace in front", () => {
@@ -78,7 +78,7 @@ describe("a link pressed in a conversation or a chip opens as a terminal's does"
   const actions = createActions((event) => (sent.push(event), true));
   const host = () => {
     const openPath = vi.fn();
-    const external = { open: vi.fn(async () => null), read: vi.fn(), describe: vi.fn(), live: vi.fn() };
+    const external = { open: vi.fn(async (): Promise<{ id: string; name: string; kind: string } | null> => null), read: vi.fn(), describe: vi.fn(), live: vi.fn() };
     Object.assign(window, { hideHost: { kind: "electron", platform: "darwin", probePaths: async (paths: string[]) => paths.map((path) => ({ real: path, kind: path === "/repo" ? "directory" : "file" })), openPath, external } });
     return { openPath, external };
   };
@@ -162,15 +162,23 @@ describe("a link pressed in a conversation or a chip opens as a terminal's does"
     expect(kinds()).toEqual(["desk_view_open"]);
   });
 
-  it("hands a file outside every checkout to the system in a bot's room, and opens it in Hide in a Workspace", async () => {
+  it("opens a file outside every checkout on the thread's own desk in a bot's room by its grant alone, as in the Workspace in front there, and a folder in the system", async () => {
     const { openPath, external } = host();
-    useUiStore.setState({ screen: { kind: "desk" } });
+    const grant = { id: "0123456789abcdef0123456789abcdef", name: "shot.png", kind: "image" };
+    external.open.mockResolvedValue(grant);
+    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: { ...DESK_ROOM_CLOSED, thread: 12 } });
     actions.openFileLink({ kind: "outside", path: "/tmp/shot.png", folder: false }, false);
-    expect(openPath).toHaveBeenCalledWith("/tmp/shot.png");
-    expect(external.open).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(kinds()).toEqual(["desk_view_open"]));
+    expect(sent[0]?.payload).toEqual(expect.objectContaining({ kind: "outside", grant: grant.id, name: "shot.png", file_kind: "image", thread: 12, request_id: expect.any(String) }));
+    expect(JSON.stringify(sent)).not.toContain("/tmp/shot.png");
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
     useUiStore.setState({ screen: { kind: "workspace" } });
     actions.openFileLink({ kind: "outside", path: "/tmp/shot.png", folder: false }, false, "w1:p1");
-    await vi.waitFor(() => expect(external.open).toHaveBeenCalledWith("/tmp/shot.png", "auto"));
+    await vi.waitFor(() => expect(kinds()).toEqual(["desk_view_open", "external_open"]));
+    expect(external.open).toHaveBeenCalledTimes(2);
+    useUiStore.setState({ screen: { kind: "desk" } });
+    actions.openFileLink({ kind: "outside", path: "/tmp/shots", folder: true }, false);
+    expect(openPath).toHaveBeenCalledWith("/tmp/shots");
     expect(openPath).toHaveBeenCalledTimes(1);
   });
 

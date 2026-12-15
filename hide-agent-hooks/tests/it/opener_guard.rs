@@ -193,3 +193,44 @@ fn a_grok_opener_is_refused_in_the_envelope_grok_reads() {
     );
     assert!(machine.guard_log().contains("\"runtime\":\"grok\""));
 }
+
+/// ADR 0068: a Hide Bot seat's agent names no pane but carries the seat's
+/// reference, and its shell call is refused as a pane agent's is, for every
+/// agent whose hook file Hide writes; with neither, the call runs and asks
+/// nothing.
+#[test]
+fn a_hide_bot_seat_s_opener_is_refused_as_a_pane_s() {
+    const SEAT: (&str, &str) = ("HIDE_CAP_REF", "/state/pane-capabilities/seat.json");
+    for (runtime, grok) in [("claude-code", false), ("codex", false), ("grok", true)] {
+        let machine = Machine::new("registered");
+        let payload = if grok {
+            grok_shell(&machine, "open report.pdf")
+        } else {
+            claude_shell(&machine, "open report.pdf")
+        };
+        let mut env = vec![SEAT];
+        if grok {
+            env.extend_from_slice(GROK);
+        }
+        let run = machine.run_event(runtime, "PreToolUse", &payload, None, &env);
+        let reason = machine.reason(&run);
+        assert!(
+            reason.contains(&format!("{} file open report.pdf", hide(&machine))),
+            "{runtime}: {reason}"
+        );
+        assert_eq!(machine.calls(), ["workspace bootstrap"], "{runtime}");
+        let log = machine.guard_log();
+        let line: serde_json::Value = serde_json::from_str(log.trim()).expect(&log);
+        assert_eq!(line["pane"], "hide-bot-seat", "{runtime}");
+
+        let machine = Machine::new("registered");
+        let outside = if grok { GROK } else { &[] };
+        let run = machine.run_event(runtime, "PreToolUse", &payload, None, outside);
+        assert!(
+            run.status_ok && run.stdout.trim().is_empty(),
+            "{runtime}: {}",
+            run.stdout
+        );
+        assert!(machine.calls().is_empty(), "{runtime}");
+    }
+}

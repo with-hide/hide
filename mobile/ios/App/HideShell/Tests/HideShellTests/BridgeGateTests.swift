@@ -52,6 +52,7 @@ final class BridgeGateTests: XCTestCase {
 
     /// Loads the page with `bridge` handled by `attach` and returns what reached the recorder once the page is done.
     private func run(attach: (WKUserContentController, Recorder) -> Void) throws -> [String] {
+        WebKitStart.once()
         let recorder = Recorder()
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(AppScheme(), forURLScheme: "capacitor")

@@ -42,7 +42,7 @@ export const PALETTE_HIDE = 'palette-hide';
 
 /** The interface text sizes Settings > Appearance > Interface text scales; terminal and editor text do not. */
 
-export const INTERFACE_TEXT = ['--text-micro', '--text-caption', '--text-body', '--text-subhead', '--text-title', '--text-headline'];
+export const INTERFACE_TEXT = ['--text-micro', '--text-caption', '--text-body', '--text-subhead', '--text-title', '--text-headline', '--text-mobile-message-name'];
 
 /** The line boxes that hold one line of interface text at a fixed height, so they grow with it. */
 export const INTERFACE_LINES = ['--size-sidebar-line', '--size-sidebar-line-detail', '--size-sidebar-section-header'];

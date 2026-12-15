@@ -1,7 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { BotTileView, RailTileView, type Tile } from "./components/device-rail";
-import { botLook } from "./bots";
+import { RailTileView, type Tile } from "./components/device-rail";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { sidebarBody, type TileCounts } from "./devices";
 import type { SnapshotRest } from "./snapshot";
@@ -123,40 +122,5 @@ describe("a rail tile (quick device-rail-slack)", () => {
     expect(html).not.toContain("data-rail-badge");
     expect(html).toMatch(/opacity-\(--opacity-dimmed\)[^>]*data-rail-glyph|data-rail-glyph[^>]*opacity-\(--opacity-dimmed\)/);
     expect(tile(html)).toContain('aria-label="연구실 빌드 서버 자동화 장비, Not connected"');
-  });
-});
-
-describe("a bot's tile (PRD hide-external-control D-50, B39, B41)", () => {
-  const bot = (turn: number, { selected = false } = {}) => renderToStaticMarkup(
-    <TooltipProvider>
-      <BotTileView name="nightly" turn={turn} connection="c0ffee00c0ffee00" selected={selected} onSelect={() => undefined} />
-    </TooltipProvider>,
-  );
-  const button = (html: string) => html.match(/<button[^>]*data-rail-tool[^>]*>/)?.[0] ?? "";
-
-  it("draws the owl its name chooses, names it a bot and its mode, and carries what waits on it in a grey number", () => {
-    const html = bot(3);
-    const look = botLook("nightly");
-    expect(html).toContain(`data-bot-face="${look.animal}:${look.color}"`);
-    expect(button(html)).toContain('aria-label="nightly, Bot, Own space, Bot&#x27;s turn 3"');
-    expect(marks(html)).toEqual([["tool_turn", "3"]]);
-    expect(html).toContain("bg-muted-foreground");
-    expect(html).not.toContain("bg-warning");
-  });
-
-  it("reads 9+ from ten and draws no number when nothing waits on the bot", () => {
-    expect(marks(bot(10))).toEqual([["tool_turn", "9+"]]);
-    expect(marks(bot(0))).toEqual([]);
-    expect(button(bot(0))).toContain('aria-label="nightly, Bot, Own space"');
-  });
-
-  it("marks no mode on the owl: only a bot in its own space has a tile", () => {
-    expect(bot(0)).not.toContain("data-bot-full");
-    expect(bot(0)).not.toContain("ring-primary");
-  });
-
-  it("rings as selected while its cell is in front", () => {
-    expect(button(bot(0, { selected: true }))).toContain('aria-pressed="true"');
-    expect(button(bot(0, { selected: true }))).toContain("ring-2");
   });
 });

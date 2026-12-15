@@ -2,7 +2,7 @@
 // Hide AI and the AgentMark on each pane, tab and row. Every file is listed in
 // `assets/agents/manifest.json` with its source and licence note, and an
 // agent with none draws a monogram (`scripts/check-agent-logos.mjs`).
-import { agentAdapter } from "./agentAdapters";
+import { agentAdapter, agentProductName } from "./agentAdapters";
 import claudeMark from "./assets/agent-claude.png";
 import codexMark from "./assets/agent-codex.png";
 import manifest from "./assets/agents/manifest.json";
@@ -35,7 +35,7 @@ export function agentMarkOf(kind: string | null | undefined): { id: string; logo
   const adapter = agentAdapter(kind ?? "");
   if (!adapter) return null;
   const logo = LOGOS[adapter.logo_id] ?? null;
-  return { id: adapter.agent_cli, logo, label: adapter.label, plated: logo !== null && PLATED.has(adapter.logo_id) };
+  return { id: adapter.agent_cli, logo, label: agentProductName(kind ?? ""), plated: logo !== null && PLATED.has(adapter.logo_id) };
 }
 
 /** Up to two letters of a name: the monogram of an agent with no logo. */

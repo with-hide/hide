@@ -74,7 +74,7 @@ function FallbackRow({ index, item, model, actions, onChange }: { index: number;
         <SelectContent>
           {choices.map((choice) => (
             <SelectItem key={choice} value={choice}>
-              {choice === CLI_DEFAULT ? t("hideAi.cliDefault") : (item.model_labels?.[choice] ?? choice)}
+              {choice === CLI_DEFAULT ? t("desk.bar.default") : (item.model_labels?.[choice] ?? choice)}
             </SelectItem>
           ))}
         </SelectContent>

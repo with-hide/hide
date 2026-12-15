@@ -19,9 +19,15 @@ export function readJsonFile(file: string): unknown {
   }
 }
 
-/** Written to a temporary file and renamed, so a crash mid-write leaves the last good file. */
-export function writeJsonFile(file: string, value: unknown): void {
+/**
+ * Written to a temporary file and renamed, so a crash mid-write leaves the
+ * last good file. `mode` sets who may read it where the system keeps file
+ * modes (not Windows, whose profile folder is its user's alone).
+ */
+export function writeJsonFile(file: string, value: unknown, mode?: number): void {
   const staging = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(staging, JSON.stringify(value));
+  fs.writeFileSync(staging, JSON.stringify(value), mode === undefined ? undefined : { mode });
+  // A file left from a crash keeps the mode it was made with; the one renamed into place has `mode`.
+  if (mode !== undefined) fs.chmodSync(staging, mode);
   fs.renameSync(staging, file);
 }

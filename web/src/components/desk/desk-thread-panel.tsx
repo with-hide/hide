@@ -1,29 +1,32 @@
 // A Hide Bot thread at the room's right (PRD hide-bot-threads D-15, B11-B16,
-// B21, B31, B52; Doop page `봇 스레드 위쪽 정리 (12-04)`, frame ⑦): a tab strip
-// of its replies and of each session it started, in the order they started,
-// the session tabs sliding past the panel's width and its `✕` at the strip's
-// end, and under it the replies with the thread's own box or the session
-// tab's panel. The thread's body is read by
+// B21, B31, B52; final.html ⑥⑦, operator 2026-12-05; operator decision
+// 2026-12-09, thread #66): its head, one row in the window, which opens the
+// left with the thread's list and leads to the Workspace where its sessions
+// live, and under it the replies with
+// the thread's own box. The thread's body is read by
 // `desk_thread_call` `read`, again whenever its row's `rev` moves; the reply
 // being written comes through `desk_live`.
 
-import { EntryContextMenu, type MenuEntry } from "../entry-menu";
-import { commandLabel } from "../../shortcutLabels";
-import { FolderIcon, WaypointsIcon, XIcon } from "lucide-react";
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { TabMark } from "../../TabMark";
+import { ThreadPostHint } from "./thread-post-hint";
+import { ArrowUpRightIcon, ChevronLeftIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { ENDED_JOB_STATES, textMentions } from "../../desk";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
-import { revealedScroll } from "../../areaLayout";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskItem, DeskJob, DeskThreadPage } from "../../snapshot";
 import { useShellStore } from "../../store";
+import { useUiStore } from "../../ui";
 import { StatusMark } from "../status-mark";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { FilesButton } from "./desk-session";
-import { Tabs, TabsList, TabsTrigger } from "../ui/tabs";
-import { Hint } from "../ui/tooltip";
+import { UnseenMark } from "./desk-job-card";
+import { MarkWithCornerDot } from "../bot-mark";
+import { RowButton } from "../ui/row-button";
+import { Hint, Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
+import { Elapsed } from "../elapsed";
+import { threadTabName } from "../../threadTabs";
 
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
 export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed" };
@@ -47,7 +50,8 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * `sweep` moves (threads were swept), keeping the earlier replies `earlier`
  * loaded in front of the newest page; a thread no longer kept answers
  * `thread_not_found` (B45). A read, newest or earlier, that answers after
- * the thread changed is dropped. Each read names the threads its page's
+ * the thread changed is dropped; `reach` reads every reply back to an older
+ * one, a find's hit, in one read. Each read names the threads its page's
  * chips point to that are gone (`gone_threads`), and a thread once gone
  * stays gone, so the held page keeps every read's.
  *
@@ -62,7 +66,7 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * another thread drops it. An earlier read asked before a sweep
  * is dropped when it answers after it, and the next scroll up asks again.
  */
-export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void } {
+export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void; reach: (through: number) => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
   // Once earlier replies were loaded, a re-read keeps every item older than the new page, the ones that slid off the
   // newest page between two reads too.
@@ -122,20 +126,26 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
     void callDeskThreads({ read: { thread } }).then((answer) => {
       if (call !== asked.current) return;
       if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed" }));
-      const first = answer.value.items[0]?.id ?? Infinity;
+      const first = answer.value.items[0]?.id;
+      const carried = new Set(answer.value.items.map((item) => item.id));
       setHeld((now) => {
-        const kept = earlierLoaded.current && now.page ? now.page.items.filter((item) => item.id < first) : [];
+        // The earlier items kept are those held before the newest page's first, by where they stand: a message keeps the number it was taken with, so the order of the numbers is not the thread's.
+        const shown = now.page?.items ?? [];
+        const at = shown.findIndex((item) => item.id === first);
+        const kept = earlierLoaded.current ? (at >= 0 ? shown.slice(0, at) : shown.filter((item) => !carried.has(item.id))) : [];
         return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more, gone_threads: goneOf(now.page, answer.value) } : answer.value, state: "ready" };
       });
     });
     // The held earlier replies' chips, checked once a sweep whatever the newest reads do.
     resume();
   }, [thread, rev, sweep]);
-  const earlier = useCallback(() => {
+  // The replies before the held ones, or every reply back to `through` (a find's hit on an older page) in one read.
+  const readEarlier = useCallback((through?: number) => {
     const before = held.page?.items[0]?.id;
-    if (before === undefined) return;
+    // A find's hit already held needs no read: by the item, since a number does not say where it stands.
+    if (before === undefined || (through !== undefined && (held.page?.items ?? []).some((item) => item.id === through))) return;
     const round = sweeps.current;
-    void callDeskThreads({ read: { thread, before } }).then((answer) => {
+    void callDeskThreads({ read: through === undefined ? { thread, before } : { thread, before, through } }).then((answer) => {
       // Asked before a sweep, it may name a thread the sweep took as kept: the next scroll up asks again.
       if (!answer.ok || current.current !== thread || round !== sweeps.current) return;
       setHeld((now) => {
@@ -149,13 +159,14 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
       resume();
     });
   }, [held.page, thread]);
+  const earlier = useCallback(() => readEarlier(), [readEarlier]);
   useEffect(() => {
     // The first post is the page's head, not an item; it names projects as a reply does.
     const head = held.page ? ({ kind: "user", id: 0, text: held.page.head.text, at_ms: held.page.head.at_unix_ms, mentions: held.page.head.mentions } as DeskItem) : null;
     noteShownThread(thread, held.page && head ? [head, ...held.page.items] : null);
     return () => noteShownThread(thread, null);
   }, [thread, held.page]);
-  return { ...held, earlier };
+  return { ...held, earlier, reach: readEarlier };
 }
 
 /** The threads the chips of a held page name, each once, less the ones it already knows are gone. */
@@ -169,7 +180,11 @@ function namedThreads(page: DeskThreadPage): number[] {
     }
   };
   take(page.head.mentions);
-  for (const item of page.items) if (item.kind === "user") take(item.mentions);
+  for (const item of page.items) {
+    if (item.kind === "user") take(item.mentions);
+    // A reply names threads in its words alone (`@thread(<n> <title>)`, mission-132).
+    else if (item.kind === "reply") take(textMentions(item.text, []));
+  }
   for (const message of page.queued) take(message.mentions);
   return [...named];
 }
@@ -179,202 +194,263 @@ function goneOf(held: { gone_threads: readonly number[] }, read: { gone_threads:
   return [...new Set([...held.gone_threads, ...read.gone_threads])];
 }
 
-/** A session tab of the thread (B13): its card, its pane once it has one, ended or not. */
-export type ThreadSessionTab = { job: string; pane: string | null; card: DeskJob | null };
-
-const ENDED: ReadonlySet<string> = new Set(["failed", "cancelled", "closed", "archived", "moved_out"]);
+/** A session the thread started (D-15, D-28): its card, its pane once it has one, ended or not. */
+export type ThreadSession = { job: string; pane: string | null; card: DeskJob | null };
 
 /** Every session the thread started, in the order it started them (D-15, D-28). */
-export function sessionTabs(page: DeskThreadPage | null, cards: Readonly<Record<string, DeskJob>>): ThreadSessionTab[] {
+export function threadSessions(page: DeskThreadPage | null, cards: Readonly<Record<string, DeskJob>>): ThreadSession[] {
   return (page?.spawned ?? []).map((one) => ({ job: one.job_id, pane: cards[one.job_id]?.pane_id ?? one.pane_id, card: cards[one.job_id] ?? one.card }));
 }
 
-/** What a session tab's right-click offers (PRD Hide Bot 2 D-13, B12, drawing ⑥). */
-export type SessionTabAction = "go" | "terminal" | "mention" | "copy_name";
-
-function sessionTabMenu(tab: ThreadSessionTab, t: ReturnType<typeof useInterfaceTranslation>["t"]): MenuEntry<SessionTabAction>[] {
-  const gone = tab.pane === null ? t("deskBots.tab.gone") : null;
-  return [
-    { id: "go", label: t("deskBots.tab.go"), unavailable: gone },
-    { id: "terminal", label: t("deskBots.tab.terminal"), unavailable: gone, shortcut: commandLabel("desk_terminal") || undefined },
-    { id: "mention", label: t("deskBots.row.mention"), unavailable: gone },
-    { id: "copy_name", label: t("deskBots.tab.copyName"), unavailable: null },
-  ];
+/** The sessions of the thread still standing somewhere, awake or asleep, each of which `작업공간 ↗` wears a status mark for. */
+export function standingSessions(sessions: readonly ThreadSession[]): ThreadSession[] {
+  return sessions.filter((one) => one.pane !== null && one.card !== null && !ENDED_JOB_STATES.has(one.card.state));
 }
 
-/**
- * A session tab's face: its agent, or the mission mark for a Conductor (PRD Hide Bot 2 D-44, B48), its name, its mark,
- * and a dot while its card is unread (B14).
- */
-function SessionTabFace({ tab }: { tab: ThreadSessionTab }) {
-  const card = tab.card;
-  return (
-    <>
-      {/* The unread dot first, as a thread row's at its left edge; then a Workspace tab's mark (`TabMark`), its status and the
-          mission mark or the agent's, then the title, with nothing after it (operator 2026-12-04). */}
-      {card && !card.read && !ENDED.has(card.state) ? <span aria-hidden="true" className="size-(--size-tab-status-dot) rounded-full bg-primary" data-desk-thread-tab-new="true" /> : null}
-      {card ? (
-        <TabMark
-          status={card.mark ? <StatusMark mark={card.mark} read={card.mark_read} /> : null}
-          kind={card.agent_kind}
-          lead={card.mission ? <WaypointsIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" data-desk-thread-tab-mission={card.mission.id} /> : null}
-        />
-      ) : null}
-      <span className="max-w-(--size-tab-preferred) truncate">{card?.title ?? tab.job}</span>
-    </>
-  );
-}
-
-/** The session tabs' edges faded where a tab is hidden past them, as a code block's are. */
-const SLIDE_FADE: Record<string, string | undefined> = {
-  "true-false": "[mask-image:linear-gradient(to_right,transparent,currentColor_var(--spacing-xl))]",
-  "false-true": "[mask-image:linear-gradient(to_left,transparent,currentColor_var(--spacing-xl))]",
-  "true-true": "[mask-image:linear-gradient(to_right,transparent,currentColor_var(--spacing-xl),currentColor_calc(100%-var(--spacing-xl)),transparent)]",
-};
-
-/** How far one wheel notch slides the session tabs, past which the browser's own wheel step would jump a whole page. */
-const WHEEL_LINE = 40;
+/** A session in the list under the workspace marks: its mark, its name and its state in the task list's words. */
+export type ThreadSessionLine = { session: ThreadSession; name: string; words: string };
 
 /** A project the thread's sessions went to, as the replies tab's `파일` lists it: its name and its home checkout's folder. */
 export type ThreadFolder = { id: string; label: string; path: string };
 
 /**
- * ⇧⌘E on a thread's replies tab (`deskFilesRequest`), pressed as its `파일` is: one project's folder toggles and several
- * open the pick (`picking`); with no project listed there is no `파일`, so the chord leaves a diagnostic, as
- * `deskToggleExplorer` does where it cannot act. Only a request made while the tab stands counts, not the count it
- * found when it came. The caller holds it above its own early return, so a row drawn empty still hears the chord.
+ * ⇧⌘E on a thread's replies tab (`deskFilesRequest`), pressed as its `파일` is (`onPress`, `threadFilesPress`): a project
+ * opens or closes at once, and several with none remembered open the pick (`picking`); with no project listed there is
+ * no `파일`, so the chord leaves a diagnostic, as `deskToggleExplorer` does where it cannot act. Only a request made while
+ * the tab stands counts, not the count it found when it came. The caller holds it above its own early return, so a row
+ * drawn empty still hears the chord.
  */
-export function useThreadFilesRequest(request: number, folders: readonly ThreadFolder[], onToggle: (project: string) => void): { picking: boolean; onPicking: (open: boolean) => void } {
+export function useThreadFilesRequest(request: number, onPress: () => boolean): { picking: boolean; onPicking: (open: boolean) => void } {
   const [picking, onPicking] = useState(false);
   const seen = useRef(request);
-  const one = folders.length === 1 ? folders[0]!.id : null;
-  const none = folders.length === 0;
   useEffect(() => {
     if (request === seen.current) return;
     seen.current = request;
-    if (none) return useShellStore.getState().noteDiagnostic("desk files: the thread's replies list no project's folder");
-    if (one) onToggle(one);
-    else onPicking(true);
-  }, [request, one, none, onToggle]);
+    if (onPress()) onPicking(true);
+  }, [request, onPress]);
   return { picking, onPicking };
 }
 
 /**
- * The replies tab's `파일` at its row's right end (Doop 12-04 ⑨, 3): the Explorer of the project the thread worked in on
- * Desk's desk, toggled by a press; with several projects a press first opens `파일 트리 열기`, one row per project, its
- * name and folder, `picking` saying it is open (`useThreadFilesRequest`, which ⇧⌘E opens too). `shown` is the project
- * whose folder the column lists now. The caller draws none for a thread with no listed project.
+ * A thread's `파일` (Doop 12-04 ⑨, 3; operator decision 2026-12-12, mission-152), on its head row and at the right end
+ * of its list column's head (`back`, `ListHead`): the file tree of the project the thread worked in, in the left's
+ * column. A press is the thread's one rule (`onPress`, `threadFilesPress`), true when it asks for the pick: with several
+ * projects and none remembered the press opens `파일 트리 열기`, one row per project, its name and folder, `picking`
+ * saying it is open (`useThreadFilesRequest`, which ⇧⌘E opens too), and a row opens that project (`onPick`). Its hint
+ * names the project a press opens, `파일` alone while none is decided. `shown` is the project whose folder the column
+ * lists now; `back` draws it as the list column head's button, the list icon while the tree stands there, and dimmed,
+ * pressing nothing, for a thread with no project listed (the head row draws none then).
  */
-export function ThreadFilesButton({ folders, shown, chord, picking, onPicking, onToggle }: { folders: readonly ThreadFolder[]; shown: string | null; chord: string | null; picking: boolean; onPicking: (open: boolean) => void; onToggle: (project: string) => void }) {
+export function ThreadFilesButton({ folders, shown, remembered = null, chord, picking, onPicking, onPress, onPick, back = false, ...data }: { folders: readonly ThreadFolder[]; shown: string | null; /** The project this thread remembers opening, still listed. */ remembered?: string | null; chord: string | null; picking: boolean; onPicking: (open: boolean) => void; onPress: () => boolean; onPick: (project: string) => void; back?: boolean } & { [mark: `data-${string}`]: string | undefined }) {
   const { t } = useInterfaceTranslation();
-  const one = folders.length === 1 ? folders[0]! : null;
-  if (one) {
+  const target = folders.length === 1 ? folders[0]! : folders.find((folder) => folder.id === remembered) ?? null;
+  const hint = back && shown !== null ? t("panes.lane.toList") : target ? `${t("desk.room.files")} · ${target.label}` : t("desk.room.files");
+  const marks = { "data-desk-thread-files": String(folders.length), ...data };
+  if (folders.length <= 1) {
     return (
-      <Hint label={t("desk.room.files")} shortcut={chord ?? undefined}>
-        <FilesButton open={shown === one.id} className="shrink-0" data-desk-thread-files="1" onClick={() => onToggle(one.id)} />
+      <Hint label={hint} shortcut={chord ?? undefined}>
+        <FilesButton open={shown !== null} back={back} disabled={folders.length === 0} size="icon" className="shrink-0" onClick={() => onPress()} {...marks} />
       </Hint>
     );
   }
   return (
-    <DropdownMenu open={picking} onOpenChange={onPicking}>
-      <Hint label={t("desk.room.files")} shortcut={chord ?? undefined}>
+    <DropdownMenu open={picking} onOpenChange={(open) => (open ? onPress() && onPicking(true) : onPicking(false))}>
+      <Hint label={hint} shortcut={chord ?? undefined}>
         <DropdownMenuTrigger asChild>
-          <FilesButton open={shown !== null} menu className="shrink-0" data-desk-thread-files={String(folders.length)} />
+          <FilesButton open={shown !== null} back={back} menu size="icon" className="shrink-0" {...marks} />
         </DropdownMenuTrigger>
       </Hint>
-      <DropdownMenuContent align="end" className="w-(--size-pr-popover)" data-desk-thread-folders={folders.length}>
-        <DropdownMenuLabel>{t("desk.room.filesPick")}</DropdownMenuLabel>
-        {folders.map((folder) => (
-          <DropdownMenuItem key={folder.id} data-desk-thread-folder={folder.id} data-shown={shown === folder.id ? "true" : undefined} onSelect={() => onToggle(folder.id)}>
-            <FolderIcon aria-hidden="true" />
-            <span className="max-w-[50%] shrink-0 truncate text-foreground">{folder.label}</span>
-            <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground" title={folder.path}>{folder.path}</span>
-          </DropdownMenuItem>
-        ))}
-      </DropdownMenuContent>
+      <ThreadFolderPick folders={folders} shown={shown} onPick={onPick} />
     </DropdownMenu>
   );
 }
 
-/**
- * The thread's top (Doop ThreadTab; PRD Hide Bot 2 D-37, B39, drawing tabs.html; Doop page `봇 스레드 위쪽 정리 (12-04)`,
- * frame ⑦): one tab strip, `답글 n` at the left and a tab per session the thread started after it, and the thread's `✕`,
- * which goes back to 개요, at its right end. No line above it names the bot, its agent or its model: the reply box's agent
- * bar and a session's own name them. Past the strip's width the session tabs slide under `답글 n`, by two fingers or
- * the wheel, with no scrollbar, a fade at the edge that hides more, and the chosen tab sliding into sight by itself
- * (`revealedScroll`, as a work area's tab strip does). An ended session's tab stays, dimmed, and opens its record.
- */
-export function ThreadTabStrip({ thread, replies, tabs, active, onReplies, onSession, onAction, onClose }: {
-  /** The thread's number. */
-  thread: number;
-  replies: number;
-  tabs: readonly ThreadSessionTab[];
-  active: string | null;
-  onReplies: () => void;
-  onSession: (tab: ThreadSessionTab) => void;
-  /** A session tab's right-click (PRD Hide Bot 2 B12, drawing ⑥ `세션 탭`); absent, a tab has no menu. */
-  onAction?: (tab: ThreadSessionTab, action: SessionTabAction) => void;
-  onClose: () => void;
-}) {
+/** `파일 트리 열기`: one row per project the thread worked in, its name and folder, the one shown marked; a row opens it. */
+export function ThreadFolderPick({ folders, shown, onPick }: { folders: readonly ThreadFolder[]; shown: string | null; onPick: (project: string) => void }) {
   const { t } = useInterfaceTranslation();
-  const slide = useRef<HTMLDivElement>(null);
-  // Which ends hide a tab, each faded where it does.
-  const [hidden, setHidden] = useState({ start: false, end: false });
-  const edges = useCallback(() => {
-    const box = slide.current;
-    if (!box) return;
-    const start = box.scrollLeft > 0;
-    const end = box.scrollLeft + box.clientWidth < box.scrollWidth - 1;
-    setHidden((now) => (now.start === start && now.end === end ? now : { start, end }));
-  }, []);
-  useLayoutEffect(() => {
-    const box = slide.current;
-    if (!box) return;
-    const reveal = () => {
-      const tab = active === null ? null : [...box.querySelectorAll<HTMLElement>("[data-desk-thread-tab]")].find((one) => one.dataset.deskThreadTab === active);
-      if (tab) box.scrollLeft = revealedScroll(box.scrollLeft, box.clientWidth, tab.getBoundingClientRect().left - box.getBoundingClientRect().left + box.scrollLeft, tab.offsetWidth);
-      edges();
-    };
-    reveal();
-    const resized = new ResizeObserver(reveal);
-    resized.observe(box);
-    return () => resized.disconnect();
-  }, [active, tabs.length, edges]);
-  useEffect(() => {
-    const box = slide.current;
-    if (!box) return;
-    // A wheel turned up or down slides the tabs sideways while they overflow; React's own wheel cannot keep the panel from scrolling too.
-    const wheel = (event: WheelEvent) => {
-      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || box.scrollWidth <= box.clientWidth) return;
-      event.preventDefault();
-      box.scrollLeft += event.deltaMode === 0 ? event.deltaY : Math.sign(event.deltaY) * WHEEL_LINE;
-    };
-    box.addEventListener("wheel", wheel, { passive: false });
-    return () => box.removeEventListener("wheel", wheel);
-  }, []);
   return (
-    <Tabs value={active ?? "replies"} className="min-w-0 shrink-0 flex-row items-center gap-xs border-b border-border bg-sidebar px-sm" data-desk-thread-top={thread} data-desk-thread-tabs={tabs.length}>
-      <TabsList variant="folder" className="min-w-0 flex-1 self-end" aria-label={t("desk.panel.title")}>
-        <TabsTrigger value="replies" data-desk-thread-tab="replies" onClick={onReplies}>{t("desk.panel.replies", { count: replies })}</TabsTrigger>
-        <div ref={slide} className={cn("flex min-w-0 flex-1 items-end gap-xxs overflow-x-auto scroll-smooth [scrollbar-width:none] motion-reduce:scroll-auto [&::-webkit-scrollbar]:hidden", SLIDE_FADE[`${hidden.start}-${hidden.end}`])} data-desk-thread-slide={hidden.start || hidden.end ? "overflow" : "fits"} onScroll={edges}>
-          {tabs.map((tab) => {
-            const ended = tab.card === null || ENDED.has(tab.card.state);
-            const trigger = (
-              <TabsTrigger key={tab.job} value={tab.job} disabled={tab.pane === null} className={cn("shrink-0", ended && "opacity-(--opacity-secondary)")} data-desk-thread-tab={tab.job} data-desk-thread-tab-ended={ended ? "true" : undefined} onClick={() => onSession(tab)}>
-                <SessionTabFace tab={tab} />
-              </TabsTrigger>
-            );
-            return onAction ? (
-              <EntryContextMenu key={tab.job} label={t("deskBots.tab.menu")} title={tab.card?.title ?? undefined} items={() => sessionTabMenu(tab, t)} onSelect={(action) => onAction(tab, action)} data-desk-tab-menu={tab.job}>
-                {trigger}
-              </EntryContextMenu>
-            ) : trigger;
-          })}
+    <DropdownMenuContent align="end" className="w-(--size-pr-popover)" data-desk-thread-folders={folders.length}>
+      <DropdownMenuLabel>{t("desk.room.filesPick")}</DropdownMenuLabel>
+      {folders.map((folder) => (
+        <DropdownMenuItem key={folder.id} data-desk-thread-folder={folder.id} data-shown={shown === folder.id ? "true" : undefined} onSelect={() => onPick(folder.id)}>
+          <FolderIcon aria-hidden="true" />
+          <span className="max-w-[50%] shrink-0 truncate text-foreground">{folder.label}</span>
+          <span className="min-w-0 flex-1 truncate text-caption text-muted-foreground" title={folder.path}>{folder.path}</span>
+        </DropdownMenuItem>
+      ))}
+    </DropdownMenuContent>
+  );
+}
+
+/** What both sizes of the head carry. */
+type HeadBase = {
+  thread: number;
+  /** Its title: Hide AI's, else its first post's first line (PRD bot-thread-analysis D-05, B1, B3). */
+  title: string;
+  /** `작업공간 ↗` and the sessions it marks; null while the thread has no session standing anywhere and no tab. */
+  workspace: WorkspaceChipProps | null;
+  /** `파일`; null for a thread with no project listed. */
+  files: ReactNode;
+  onClose: () => void;
+};
+
+/** The window's head: one row (operator decision 2026-12-09, thread #66, frame 1). */
+type DesktopHead = HeadBase & {
+  size?: "desktop";
+  /** Its first post as the title's hover shows it (`threadPost`, B2); null for none. */
+  post?: string | null;
+  /** The panel toggle at its left end (`ThreadPanelToggle`). */
+  panel: ReactNode;
+  /** The mission chips and the PR chip, each opening the left's list at its item. */
+  chips: ReactNode;
+};
+
+/**
+ * The phone's page head (operator 2026-12-07): two rows at its text size under the notch, `‹` leading the first row
+ * where the window's ✕ ends it, since a phone page goes back rather than closes, and each press a finger's height.
+ */
+type PhoneHead = HeadBase & {
+  size: "phone";
+  face: ReactNode;
+  replies: number;
+  /** When its newest reply came, else its post; the time the second row ends with. */
+  at: number;
+  /** `뷰 N`, the missions and the pull requests its sessions made; null when they made none. */
+  made: ReactNode;
+};
+
+/**
+ * The thread's head. In the window it is one row (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
+ * rDxwRPDU0I, frame 1): at its left end the panel toggle, which opens and folds the left with the thread's list, and
+ * `파일`, which turns that list's column into the file tree and back, both at the edge the left opens at; then
+ * `#n <its title>`, its first post on hover; then the mission and PR chips, which open the left at their line of the list; then
+ * `작업공간 ↗` and `✕`, which goes back to 개요. On the phone it keeps its two rows: `‹`, the bot's face, the title and
+ * `파일`, then `작업공간 ↗`, what the sessions made and `답글 n · <time>`. A session's pane head starts its second row
+ * with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
+ */
+export function ThreadHead(props: DesktopHead | PhoneHead) {
+  const { t } = useInterfaceTranslation();
+  const { thread, title, workspace, files, onClose } = props;
+  const name = threadTabName(thread, title);
+  if (props.size === "phone") {
+    return (
+      <header className="phone-safe-top flex shrink-0 flex-col border-b border-border bg-background pb-sm" data-desk-thread-top={thread} data-desk-thread-size="phone">
+        <div className="flex min-w-0 items-center gap-xs pt-sm pr-lg pl-xs" data-desk-thread-head-row="1">
+          <Button variant="ghost" size="icon" aria-label={t("common.back")} className="size-(--size-touch-target) shrink-0 text-foreground" data-desk-thread-close="back" onClick={onClose}>
+            <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
+          </Button>
+          {props.face}
+          <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground" title={name} data-desk-thread-title={thread}>{name}</h1>
+          {files}
         </div>
-      </TabsList>
+        <div className="flex min-w-0 items-center gap-sm pr-lg pl-[calc(var(--size-touch-target)+var(--spacing-xs))] text-body text-muted-foreground" data-desk-thread-head-row="2">
+          {workspace ? <WorkspaceChip {...workspace} /> : null}
+          {/* A narrow phone wraps what the sessions made, as an agent's detail wraps its chips, rather than cut one. */}
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-xs gap-y-xxs" data-desk-shelf-made="true">{props.made}</div>
+          <span className="flex shrink-0 items-center gap-xxs whitespace-nowrap" data-desk-thread-replies-at={props.replies}>
+            {t("desk.panel.replies", { count: props.replies })}
+            <span aria-hidden="true">·</span>
+            <Elapsed since={props.at} />
+          </span>
+        </div>
+      </header>
+    );
+  }
+  return (
+    <header className="@container/pane flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border bg-sidebar pl-xs pr-xs text-caption" data-desk-thread-top={thread} data-desk-thread-head-row="1">
+      {props.panel}
+      {files}
+      <ThreadPostHint post={props.post ?? null} label={name} reveals>
+        <h2 className="min-w-0 flex-1 truncate pl-xxs text-body font-semibold text-foreground" data-desk-thread-title={thread}>{name}</h2>
+      </ThreadPostHint>
+      {/* The chips give way before the title: past their share a mission chip's name is cut short, its whole in its hint. */}
+      <div className="flex min-w-0 max-w-[45%] shrink items-center gap-xs overflow-hidden text-muted-foreground" data-desk-thread-chips="true">{props.chips}</div>
+      {workspace ? <WorkspaceChip {...workspace} /> : null}
       <Hint label={t("desk.panel.close")}>
-        <Button variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
+        <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
       </Hint>
-    </Tabs>
+    </header>
+  );
+}
+
+/**
+ * The head's panel toggle (operator decision 2026-12-09, thread #66, frame 1): `PanelLeftOpen` while the left is folded,
+ * `PanelLeftClose` while it shows, and how many lines the thread's list holds; an orange dot while the thread waits on
+ * the operator (its row's mark, as its line in 내 차례 reads it), else a green one while a View it opened is not looked at.
+ * Its hint ends in ⌘E as this system writes it (`chord`), which does what the press does (operator, thread #94,
+ * 2026-12-11).
+ */
+export function ThreadPanelToggle({ open, count, asks, unseen, chord, onToggle }: { open: boolean; count: number; asks: boolean; unseen: boolean; chord: string | null; onToggle: () => void }) {
+  const { t } = useInterfaceTranslation();
+  const Icon = open ? PanelLeftCloseIcon : PanelLeftOpenIcon;
+  const label = [t(open ? "desk.opened.shut" : "desk.opened.open"), asks ? t("desk.opened.waits") : unseen ? t("desk.outputs.unseen") : null].filter(Boolean).join(" · ");
+  return (
+    <Hint label={label} shortcut={chord ?? undefined}>
+      <Button variant={open ? "tint" : "ghost"} size="sm" className="relative h-(--size-control) shrink-0 gap-xxs px-xs font-mono text-body tabular-nums" aria-label={`${label} · ${count}`} aria-expanded={open} onClick={onToggle} data-desk-thread-toggle={open ? "open" : "closed"} data-desk-thread-toggle-dot={asks ? "turn" : unseen ? "look" : undefined}>
+        <MarkWithCornerDot dot={asks ? <StatusMark mark="turn" /> : unseen ? <UnseenMark /> : null}>
+          <Icon aria-hidden="true" className="size-(--size-icon)" />
+        </MarkWithCornerDot>
+        {count}
+      </Button>
+    </Hint>
+  );
+}
+
+type WorkspaceChipProps = {
+  /** The sessions standing somewhere, in the order the thread started them, each with its name and state. */
+  lines: readonly ThreadSessionLine[];
+  /** `작업공간 ↗`: the thread's tab in front, else its first session's pane. */
+  onOpen: () => void;
+  /** A session's mark or its line pressed: that session's pane. */
+  onSession: (session: ThreadSession) => void;
+};
+
+/**
+ * `작업공간 ↗`, led by one status mark per session of the thread standing somewhere (final.html ⑦), the mark its sidebar
+ * row wears (`StatusMark`), so how many run and whose move is next read at a glance. The marks under the pointer list
+ * each session's name and state in the task list's words (쉬는 중, 내 차례, 잠듦), a line pressed going to that session's pane, and a press
+ * on the marks themselves goes to the one session there is, or opens that list. The words go to the Workspace.
+ */
+function WorkspaceChip({ lines, onOpen, onSession }: WorkspaceChipProps) {
+  const { t } = useInterfaceTranslation();
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!open) return;
+    return useUiStore.getState().pushTooltip(() => setOpen(false));
+  }, [open]);
+  const working = lines.filter((line) => line.session.card?.mark === "going").length;
+  const names = lines.map((line) => (line.words ? `${line.name} · ${line.words}` : line.name)).join(", ");
+  return (
+    <span className="flex h-(--size-sidebar-line) shrink-0 items-center rounded-sm bg-secondary" data-desk-thread-workspace="true">
+      {lines.length > 0 ? (
+        <Tooltip open={open} onOpenChange={setOpen} disableHoverableContent={false}>
+          <TooltipTrigger asChild>
+            <Button
+              variant="text"
+              size="inline"
+              aria-label={`${t("desk.panel.workspaceSessions", { count: lines.length, working })}: ${names}`}
+              className="h-full shrink-0 gap-xxs rounded-none rounded-l-sm pl-xs hover:fill-hovered"
+              data-desk-thread-workspace-marks={lines.length}
+              onClick={() => (lines.length === 1 ? onSession(lines[0]!.session) : setOpen(true))}
+            >
+              {lines.map((line) => <StatusMark key={line.session.job} mark={line.session.card?.mark ?? null} read={line.session.card?.mark_read ?? false} className="size-(--size-status-mark)" data-desk-thread-workspace-mark={line.session.job} />)}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" align="start" className="pointer-events-auto w-(--size-pr-popover) max-w-(--size-pr-popover) p-xxs text-left" data-desk-thread-sessions={lines.length}>
+            {lines.map((line) => (
+              <RowButton key={line.session.job} className="gap-sm text-caption" data-desk-thread-session={line.session.job} onClick={() => { setOpen(false); onSession(line.session); }}>
+                <StatusMark mark={line.session.card?.mark ?? null} read={line.session.card?.mark_read ?? false} />
+                <span className="min-w-0 flex-1 truncate text-foreground">{line.name}</span>
+                {line.words ? <span className="shrink-0 text-muted-foreground">{line.words}</span> : null}
+              </RowButton>
+            ))}
+          </TooltipContent>
+        </Tooltip>
+      ) : null}
+      <Button variant="text" size="inline" className={cn("h-full gap-xxs pr-xs text-caption text-foreground", lines.length > 0 ? "pl-xxs" : "pl-xs")} data-desk-thread-workspace-open="true" onClick={onOpen}>
+        {t("desk.panel.workspace")}
+        <ArrowUpRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+      </Button>
+    </span>
   );
 }

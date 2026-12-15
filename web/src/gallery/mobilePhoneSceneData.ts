@@ -3,10 +3,12 @@
 // Names, places and counts are fixtures, never operator data.
 
 import { ADD_HINTS_KEY } from "../mobile/addHint";
+import { noticeItem } from "../noticeStandIn";
 import { HOSTS_KEY } from "../mobile/hosts";
 import type { LookContent } from "../mobile/lookContent";
 import { messageUpdates, type AgentGroup, type AgentKey, type ConversationMessage, type GroupRow, type LookFile, type LookRow, type PhoneAgent, type PhoneDevice, type PhoneSleepingSession, type PhoneThreadUpdate } from "../mobile/protocol";
 import type { Presence } from "../mobile/presence";
+import { noticeConversation, railConversation } from "./railConversationData";
 import type { Detail } from "../mobile/store";
 
 export const PHONE_ROOM = "a".repeat(43);
@@ -18,7 +20,10 @@ function agent(pane: string, title: string, ago: number, over: Partial<PhoneAgen
   return {
     device_id: "local", pane_id: pane, root_pane_id: pane, group: "working", mark: "going", wait: null, descendants_working: 0,
     agent_kind: "claude", title, place: null, device_label: null, changed_at_unix_ms: Date.now() - ago * MINUTE,
-    line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false, ...over,
+    line: null, status_code: "working", demand: "none", emphasized: false, holds_notification: false,
+    // A row of 내 차례 waits since its ask, which a line with no agent row stands among the rows by (`groupLines`).
+    ...(over.group === "needs_you" ? { request_since_unix_ms: Date.now() - ago * MINUTE } : {}),
+    ...over,
   };
 }
 
@@ -40,7 +45,7 @@ function sleeping(index: number): PhoneSleepingSession {
 
 const FOLDED_TITLES = ["강의 영상 자막 점검", "주간 회고 정리", "카톡 수집기 로그 확인", "뉴스레터 초안", "테스트 서버 정리", "릴리스 체크리스트"];
 
-/** The five groups the board shows, with the folds the caps make: 내 차례 3, 작업 중 6 (5 listed), 확인함 24 (3 listed, 9 asleep among the rest). */
+/** The groups the board shows, with the 태스크 list's folds: 내 차례 3 and 작업 중 6 listed whole, 쉬는 중 24 folded (9 asleep among them). */
 export function phoneGroups(): AgentGroup[] {
   const parent = agent("a1", "리뷰 코멘트 반영하기", 3, {
     group: "needs_you", mark: "turn", status_code: "idle", demand: "question", emphasized: true, holds_notification: true, place: "herdr-ide · prd/review",
@@ -87,8 +92,8 @@ export function phoneGroups(): AgentGroup[] {
   ];
   return [
     { group: "needs_you", count: 3, rows: needsYou },
-    { group: "working", count: 6, rows: working, more: [row(agent("w6", "벤치마크 결과 정리", 40, { place: "herdr-ide · perf" }))] },
-    { group: "seen", count: 24, rows: seen, more: seenMore, more_asleep: 9 },
+    { group: "working", count: 6, rows: [...working, row(agent("w6", "벤치마크 결과 정리", 40, { place: "herdr-ide · perf" }))] },
+    { group: "seen", count: 24, rows: [], more: [...seen, ...seenMore], more_asleep: 9 },
   ];
 }
 
@@ -138,7 +143,17 @@ export function gatheredWatch(host: { room: string }, changed: (presence: Presen
       { group: "done", count: 1, rows: [row(agent("i2", "테스트 고치기", 12, { device_id: "imac", group: "done", mark: "done", status_code: "idle", emphasized: true, place: "shop-api · fix/tests", line: { text: "완료 · 바뀐 파일 4개", mode: "news", tone: "news" } }))] },
     ],
     // An automation of that computer stopped for a person, and its list left agents out to fit one relay message.
-    asks: [{ id: "morning-report", name: "아침 리포트", once: false, reason: "login_expired" }],
+    frames: { missions: null, bots: null, automations: [
+      { id: "morning-report", name: "아침 리포트", schedule: { kind: "daily", time: "08:00" }, next_run_at_unix_ms: null, unseen: 0, running: false, records: [], paused: { reason: "login_expired", at_unix_ms: Date.now() - 120 * MINUTE } },
+    ] },
+    notices: { omitted: 0, needs_you: 2, items: [
+      noticeItem("automation_paused", { kind: "automation", device: "imac", id: "morning-report" }, "needs_you"),
+    ] },
+    // Its own Hide bot and one more, which the 에이전트 tab's bot section lists after this computer's (mission-131).
+    bots: [
+      { id: "hide", name: "Hide", default: true, look: null, unread: false, turn: false },
+      { id: "research", name: "리서치", default: false, look: { animal: "otter", color: "teal" }, unread: false, turn: true },
+    ],
     omitted: 3 });
   }
   if (host.room === box.room) changed({ online: false, lastSeen: Date.now() - 90 * MINUTE });
@@ -242,7 +257,7 @@ const VIEWED: Record<Exclude<PhoneLookScene, "phone-looks">, { id: string; conte
  * A conversation the phone draws with the desktop's parts, in the scene's language: the agent's words led by ●, a run's
  * gray line and a background failure, so each leading mark's place on its first line can be looked at and measured.
  */
-export function phoneConversationDetail(language: string): Detail {
+export function phoneConversationDetail(language: string, rail: boolean | "notices" = false): Detail {
   const at = Date.now() - 4 * MINUTE;
   const ko = language === "ko";
   const meta = (offset: number) => ({ hide: { at_ms: at + offset } });
@@ -257,6 +272,8 @@ export function phoneConversationDetail(language: string): Detail {
     words(6, ko ? "고쳤고 테스트도 통과했어요. PR을 열게요." : "Fixed, and the tests pass. Opening the PR now.", 9000),
   ] as PhoneThreadUpdate[];
   const base = phoneLookDetail("phone-looks");
+  if (rail === "notices") return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: noticeConversation(Date.now()) };
+  if (rail) return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: railConversation(Date.now()) };
   return { ...base, tab: "conversation", looks: { rows: [], omitted: 0 }, conversation: { messages: [], updates, parts: {}, sessions: {}, before: null } };
 }
 

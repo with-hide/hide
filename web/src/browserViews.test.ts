@@ -107,11 +107,13 @@ describe("placing pages", () => {
     expect(browserDisplays(outside)).toEqual([{ id: "e1", area_id: "a1", url: "", load: 2, grant }]);
   });
 
-  it("names an outside HTML file's page in another machine's screen by its route's address, as the core spells it, and never its grant", () => {
+  it("names an outside HTML file's page an agent opened in another machine's screen by its route's address, as the core spells it, and never its grant", () => {
     const outside = {
       root: { area: { id: "a1", active: "e1", displays: [
-        { id: "e1", kind: "external", path: "", load: 2, external: { grant: "0".repeat(32), name: "room names.html", kind: "html" } },
-        { id: "e2", kind: "external", path: "", load: 1, external: { grant: "f".repeat(32), name: "shot.png", kind: "image" } },
+        { id: "e1", kind: "external", path: "", load: 2, external: { grant: "0".repeat(32), name: "room names.html", kind: "html", agent_opened: true } },
+        { id: "e2", kind: "external", path: "", load: 1, external: { grant: "f".repeat(32), name: "shot.png", kind: "image", agent_opened: true } },
+        // One the operator clicked in a terminal there is that window's alone.
+        { id: "e3", kind: "external", path: "", load: 1, external: { grant: "e".repeat(32), name: "clicked.html", kind: "html" } },
       ] } },
     } as unknown as ViewLayoutSnapshot;
     // hide-core's `an_outside_page_is_routed_by_its_grant_and_its_name_alone` holds the same spelling.

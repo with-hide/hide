@@ -6,12 +6,17 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
+import { missionsAsking } from "../test/notices";
 import { createActions } from "./actions";
 import { TooltipProvider } from "./components/ui/tooltip";
+import { CardOnDesk } from "./deskFront";
+import { DESK_ROOM_CLOSED, openThread } from "./deskRoom";
+import { configureFileBytes, receiveBytes, receiveBytesError } from "./fileBytes";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import { PRESSED_MS } from "./missionAnswer";
 import { MissionMap } from "./MissionMap";
-import type { AgentRow, Mission, MissionCriterion, MissionEvent, MissionNode, SnapshotRest } from "./snapshot";
+import { useFailedStills } from "./pageStills";
+import type { AgentRow, LinkedView, Mission, MissionCriterion, MissionEvent, MissionNode, SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import type { DispatchFn } from "./ws";
@@ -35,24 +40,25 @@ function mission(extra: Partial<Mission> = {}): Mission {
   return { id: "mission-1", title: "Fix the bug", workspace_id: "w", project: "/repo", checkout_path: "/repo", device_id: "mac", status: "running", scope: "pr", cap: 4, exempt: false, strength: null, conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: true, takes_answers: true }, nodes: [], merge_order: [], landing_order: [], stack_waiting: 0, check: null, github: null, decision: null, question: null, answer: null, answer_failed: null, delay: null, report: null, created_at_unix_ms: 1, started_at_unix_ms: Date.now() - 180_000, closed_at_unix_ms: null, running: 2, stale: false, github_stale: false, github_read_at_unix_ms: null, ...extra };
 }
 
-async function mount(missions: { items: Mission[]; failed?: string }, remote: unknown[] = [], sessions: unknown[] = [], more: Partial<SnapshotRest> = {}, agents: AgentRow[] = []) {
+/** Mounts mission-1's map; the core's notice list holds each mission in 내 차례 unless `notices` says otherwise. */
+async function mount(missions: { items: Mission[]; failed?: string }, remote: unknown[] = [], sessions: unknown[] = [], more: Partial<SnapshotRest> = {}, agents: AgentRow[] = [], notices = missionsAsking(missions.items.map((one) => one.id)), onDesk = false) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal("CSS", { escape: (value: string) => value });
   initializeInterfaceI18n("en");
   useShellStore.setState({
     agents,
-    rest: { ...more, missions, navigator: { devices: [{ id: "mac", kind: "local", label: "This Mac" }, { id: "mini", kind: "remote", label: "mini" }], workspaces: [] }, status: { remote }, overview_graph: { sessions } } as unknown as SnapshotRest,
+    rest: { ...more, missions, navigator: { devices: [{ id: "mac", kind: "local", label: "This Mac" }, { id: "mini", kind: "remote", label: "mini" }], workspaces: [], notices }, status: { remote }, overview_graph: { sessions } } as unknown as SnapshotRest,
   });
   const events: Parameters<DispatchFn>[0][] = [];
   const actions = createActions((event) => { events.push(event); return true; });
   const container = document.createElement("div");
   document.body.append(container);
   const root = createRoot(container);
-  await act(async () => root.render(<TooltipProvider><MissionMap missionId="mission-1" actions={actions} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider><CardOnDesk.Provider value={onDesk}><MissionMap missionId="mission-1" actions={actions} /></CardOnDesk.Provider></TooltipProvider>));
   const q = (selector: string) => container.querySelector<HTMLElement>(selector);
   const rerender = async (next: Mission) => { await act(async () => useShellStore.setState((state) => ({ rest: { ...state.rest!, missions: { items: [next] } } }))); };
-  return { container, events, q, rerender, unmount: async () => { await act(async () => root.unmount()); } };
+  return { container, events, actions, q, rerender, unmount: async () => { await act(async () => root.unmount()); } };
 }
 
 /** Types into a field as a person does, through React's own value tracking. */
@@ -139,6 +145,28 @@ const asked = (extra: Partial<Mission> = {}): Mission => mission({
   ...extra,
 });
 
+// PRD mission-multi-repo B-5, D-18; PRD mission-destination B60: a change landed directly in be-b names be-b's branch, and one in a
+// repository whose branch Hide does not know names none rather than `main`.
+it("names the branch a landed change went into by its repository's destination, and none while it is not known", async () => {
+  const landed = (repo: string) => ({ delivery: "direct" as const, status: "done" as const, repos: [{ key: repo }], landing: { state: "landed" as const, proof: { by: "in_main" as const, commit: "abc1234def" } } });
+  const nodes = [node("pay", { title: "결제 API", ...landed("be-b") }), node("docs", { title: "문서", ...landed("fe-a") })];
+  const repos = [
+    { key: "shop", label: "shop", root: "/shop", git: false, worked: false },
+    { key: "be-b", label: "be-b", root: "/shop/be-b", git: true, destination: "develop", worked: true },
+    { key: "fe-a", label: "fe-a", root: "/shop/fe-a", git: true, worked: true },
+  ];
+  const map = await mount({ items: [mission({ destination: "main", nodes, repos })] });
+  try {
+    const row = async (key: string) => {
+      await act(async () => card(map, key).click());
+      const commit = map.q(`[data-mission-detail="${key}"] [data-panel-commit]`)!;
+      return [commit.closest("dd")?.previousElementSibling?.textContent, commit.textContent];
+    };
+    expect(await row("pay")).toEqual(["develop", "→ develop abc1234"]);
+    expect(await row("docs")).toEqual(["Goes into", "→ abc1234"]);
+  } finally { map.unmount(); }
+});
+
 it("shows the decision with why, the node it stopped, its wait and the choices as radio rows, and sends a marked choice once on 답하기 (B25, B26, B30; PRD mission-human-gate B19)", async () => {
   const map = await mount({ items: [asked()] });
   try {
@@ -194,10 +222,32 @@ it("shows the decision with why, the node it stopped, its wait and the choices a
     expect(map.q("[data-mission-banner-sent]")).toBeNull();
     expect(map.q("[data-mission-question]")?.textContent).toBe("Merge order?");
     expect(map.q("[data-mission-option]")).toBeNull();
-    expect(map.q("[data-mission-write]")).not.toBeNull();
+    expect(map.q("[data-mission-answer-input]")).not.toBeNull();
     // A cleared decision takes the banner away.
     await map.rerender(asked({ decision: null, question: null }));
     expect(map.q("[data-mission-banner]")).toBeNull();
+  } finally { await map.unmount(); }
+});
+
+it("keeps a put-away mission's decision to answer with no 내 차례 head, as the notice list leaves it out (notice map hole 3, mission-135)", async () => {
+  const map = await mount({ items: [asked()] }, [], [], {}, [], missionsAsking([]));
+  try {
+    expect(map.q('[data-mission-banner="decision"] [data-mission-question]')?.textContent).toBe("Which base for the screen PR?");
+    expect(map.q("[data-mission-option]")).not.toBeNull();
+    expect(map.q("[data-mission-turn-head]")).toBeNull();
+  } finally { await map.unmount(); }
+});
+
+it.each(["resend", "now"] as const)("keeps the pane answer and explains a refused %s on its banner", async (action) => {
+  const delivery = action === "resend" ? { state: "unconfirmed" as const } : { state: "waiting" as const, hold: "typing" as const };
+  const map = await mount({ items: [asked({ answer: { key: 3, text: "Stack it", option: 1, ...delivery } })] });
+  try {
+    vi.spyOn(map.actions, "answerMission").mockReturnValueOnce(false);
+    await act(async () => map.q(`[data-mission-${action}]`)!.click());
+    expect(map.q("[data-mission-banner-sent]")?.textContent).toContain("Stack it");
+    expect(map.q("[data-mission-banner-reason]")?.textContent).toContain("Could not send");
+    await map.rerender(asked({ answer: { key: 3, text: "Stack it", option: 1, state: "sending" } }));
+    expect(map.q("[data-mission-banner-reason]")).toBeNull();
   } finally { await map.unmount(); }
 });
 
@@ -323,7 +373,8 @@ it("keeps an answer Herdr may have typed as unconfirmed and types it again only 
 it("ends an open mission from its head's menu: asks a present Conductor once, cancels one no Conductor holds, after a confirm either way (UI_BEHAVIOR, A mission's map)", async () => {
   const openMenu = async (map: Awaited<ReturnType<typeof mount>>) => {
     await act(async () => map.q("[data-mission-more]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
-    return document.querySelector<HTMLElement>('[role="menuitem"]')!;
+    // Rename comes first; ending stands last, apart from it.
+    return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].at(-1)!;
   };
   const held = await mount({ items: [mission()] });
   try {
@@ -353,11 +404,41 @@ it("ends an open mission from its head's menu: asks a present Conductor once, ca
     await act(async () => document.querySelector<HTMLElement>("[data-mission-end-keep]")!.click());
     expect(gone.events.some((event) => event.kind === "mission_end")).toBe(false);
   } finally { await gone.unmount(); }
-  // A closed mission has nothing to end.
+  // A closed mission has nothing to end: its menu only renames it.
   const closed = await mount({ items: [mission({ status: "cancelled", closed_at_unix_ms: 2 })] });
   try {
-    expect(closed.q("[data-mission-more]")).toBeNull();
+    await act(async () => closed.q("[data-mission-more]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect([...document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Rename…"]);
   } finally { await closed.unmount(); }
+});
+
+it("renames the mission from its head's menu and a node from its card's right-click, each in its title's place, and shows a node's issues under its title (issues 3465 and 3466)", async () => {
+  const issues = [{ label: "#87", url: "https://github.com/acme/app/issues/87" }, { label: "#12", repository: "with-hide/ui", url: "https://github.com/with-hide/ui/issues/12" }];
+  const map = await mount({ items: [mission({ title: "Lens filter", planned_title: "Fix the bug", nodes: [node("fix", { issues }), node("docs")] })] });
+  try {
+    // The card names its issues under its title, another repository's after its last name, and reads them out.
+    expect([...card(map, "fix").querySelectorAll("[data-node-issue]")].map((one) => one.textContent)).toEqual(["#87", "ui#12"]);
+    expect(card(map, "fix").getAttribute("aria-label")).toContain("Issues #87 with-hide/ui#12");
+    expect(card(map, "docs").querySelector("[data-node-issues]")).toBeNull();
+    // The head's ⋯ turns the mission's title, which the screen around the map draws, into its field.
+    await act(async () => map.q("[data-mission-more]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await act(async () => document.querySelector<HTMLElement>('[role="menuitem"]')!.click());
+    expect(useUiStore.getState().missionRenaming).toEqual({ mission: "mission-1", node: null });
+    await act(async () => useUiStore.getState().setMissionRenaming(null));
+    // A card's right-click opens the node's menu where the pointer is; its rename opens the node's panel with the field in its title.
+    await act(async () => card(map, "fix").dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 40, clientY: 60 })));
+    const item = document.querySelector<HTMLElement>('[data-node-context-menu="fix"] [role="menuitem"]')!;
+    expect(item.textContent).toBe("Rename…");
+    await act(async () => item.click());
+    await act(async () => new Promise((done) => setTimeout(done, 20)));
+    const field = map.q('[data-mission-renaming="mission-1:fix"]') as HTMLInputElement;
+    expect(field.value).toBe("Node fix");
+    await type(field, "");
+    await press(field, "Enter");
+    expect(map.events.filter((event) => event.kind === "mission_rename").at(-1)?.payload).toMatchObject({ mission: "mission-1", node: "fix", title: null });
+    // The panel opens each issue's page.
+    expect([...map.container.querySelectorAll("[data-panel-issue]")].map((one) => one.textContent)).toEqual(["#87", "with-hide/ui#12"]);
+  } finally { await map.unmount(); }
 });
 
 it("turns the choices off with a reason when no Conductor or no device can read the answer, and says why an answer did not arrive (B28, B39)", async () => {
@@ -385,6 +466,11 @@ it("turns the choices off with a reason when no Conductor or no device can read 
     expect(unsupported.q("[data-mission-conductor-terminal]")).not.toBeNull();
     expect(unsupported.q("[data-mission-banner-reason]")?.getAttribute("data-mission-banner-reason")).toBe("unsupported");
   } finally { await unsupported.unmount(); }
+  const full = await mount({ items: [asked({ answer_failed: "answers_pending" })] });
+  try {
+    expect(full.q("[data-mission-banner-reason]")?.textContent).toBe("The thread has too many pending answers. Try again after its next turn.");
+    expect(full.q("[data-mission-option]")?.hasAttribute("disabled")).toBe(true);
+  } finally { await full.unmount(); }
   const failed = await mount({ items: [asked({ answer_failed: "send_failed" })] });
   try {
     // A failed send goes back to before it was sent, with what to do.
@@ -405,7 +491,7 @@ it("answers a decision without choices by writing, as one from before choices is
   try {
     expect(map.q("[data-mission-option]")).toBeNull();
     expect(map.q("[data-mission-banner-node]")).toBeNull();
-    await act(async () => map.q("[data-mission-write]")!.click());
+    expect(map.q("[data-mission-write]")).toBeNull();
     const field = map.q("[data-mission-answer-input]") as HTMLInputElement;
     await type(field, "Stack it");
     await press(field, "Enter");
@@ -499,7 +585,7 @@ const line = (key: string, kind: MissionCriterion["kind"], extra: Partial<Missio
 const checker = (agent: string, state: MissionCriterion["state"] = "open", agent_id?: string) => ({ worker: { agent, model: null, effort: "high" }, state, ...(agent_id ? { agent_id } : {}) });
 const card = (map: { q: (selector: string) => HTMLElement | null }, key: string) => map.q(`[data-mission-node="${key}"]`)!;
 
-it("draws each card as its mark and title, Hide's mark when Hide changed it, its worker's mark, model and time on their own row, and under a hairline its branch line and `!` with who looks, and nothing else the panel carries (PRD mission-node-simple B1-B3, D-07; PRD mission-destination D-51, D-52, B54, B55, B60)", async () => {
+it("draws each card as its border and title, Hide's mark when Hide changed it, its worker's mark, model and time on their own row, and under a hairline its branch line and `!` with who looks, and nothing else the panel carries (PRD mission-node-simple B1-B3, D-07; PRD mission-destination D-51, D-52, B54, B55, B60)", async () => {
   const nodes = [
     node("core", { title: "제안 core: 기록·공책·점수·반영", status: "working", pr: 1704, prs: [{ number: 1703, state: "merged", url: null }, { number: 1704, state: "mergeable", url: null }], criteria: [line("c1", "own", { state: "pass" }), line("ci", "ci")], criteria_met: 1, criteria_skipped: 0, worker: { agent: "claude", model: "opus", effort: "high", effort_auto: false }, line: "replay 19/31", reopened: 1, change: "split in two" }),
     node("raised", { status: "working", pr: 1840, pr_state: "merged", merge: { by: "conductor", state: "merged", prs: [] }, attention: { reason: "merged_unproven", pr: 1840, to: "operator", since_unix_ms: 1, choices: ["leave", "done"] } }),
@@ -525,13 +611,11 @@ it("draws each card as its mark and title, Hide's mark when Hide changed it, its
   const map = await mount({ items: [mission({ nodes, destination: "main" })] }, [], launches);
   try {
     expect(Object.fromEntries(nodes.map((n) => [n.key, card(map, n.key).dataset.nodeLook]))).toEqual({ core: "working", raised: "working", asked: "working", api: "done", branch: "done", outside: "external", "closed-out": "external", "merged-out": "done", "branch-out": "external", next: "waiting", sleeping: "working", ran: "done", bound: "working", "ran-unknown": "done", launched: "working", "on-branch": "working", away: "working" });
-    // One of three shapes, its word on hover and first in the card's name.
-    expect(["next", "core", "api"].map((key) => card(map, key).querySelector("[data-node-mark]")?.getAttribute("aria-label"))).toEqual(["Waiting", "In progress", "Done"]);
-    // A worker Hide put to sleep leaves its node in progress; its words name the sleep (B1), and its mark is the working grey's ring, still, since the dot breathes only while someone works the node (operator decisions 2026-11-13, 2026-12-02, 2026-12-03).
-    expect([card(map, "sleeping").dataset.nodeLook, card(map, "sleeping").querySelector("[data-node-mark]")?.getAttribute("aria-label")]).toEqual(["working", "In progress · Worker asleep"]);
-    expect(card(map, "sleeping").querySelector("[data-node-mark]")?.getAttribute("data-node-mark-pace")).toBe("waiting");
-    expect(card(map, "sleeping").querySelector("[data-node-mark] svg")?.innerHTML).not.toContain("animate-working-pulse");
-    expect(card(map, "core").querySelector("[data-node-mark] svg")?.innerHTML).toContain("animate-working-pulse");
+    // The border says the state, so no card draws a dot before its title, and nothing on the map breathes (operator decision 2026-12-04); its word comes right after the title in the card's name.
+    expect(map.q("[data-mission-node] [data-node-mark]")).toBeNull();
+    expect(["next", "core", "api"].map((key) => card(map, key).getAttribute("aria-label")?.split(" · ")[1])).toEqual(["Waiting", "In progress", "Done"]);
+    // A worker Hide put to sleep leaves its node in progress, its frame the resting one (B1).
+    expect([card(map, "sleeping").dataset.nodeLook, card(map, "sleeping").dataset.nodePace]).toEqual(["working", "waiting"]);
     // The worker has its own row under the title: its agent mark and model, the plan's marked planned, the launch's once kept (codex here, where the plan said claude); effort is the hover's (D-51).
     const worker = (key: string) => {
       const run = card(map, key).querySelector<HTMLElement>("[data-node-run]");
@@ -544,9 +628,9 @@ it("draws each card as its mark and title, Hide's mark when Hide changed it, its
       ["plan", "claude", "opus", "(planned)"],
       ["plan", "claude", "opus", "(planned)"],
     ]);
-    // The title row holds the mark and the title alone (D-51).
-    const titleRow = card(map, "core").querySelector("[data-node-mark]")!.parentElement!;
-    expect([...titleRow.children].map((one) => (one as HTMLElement).dataset.nodeMark !== undefined ? "mark" : (one as HTMLElement).dataset.nodeTitle ? "title" : "other")).toEqual(["mark", "title"]);
+    // The title row holds the title alone, a waiting node's mark before it (D-51; operator decision 2026-12-04).
+    const titleRow = card(map, "core").querySelector("[data-node-head]")!;
+    expect([...titleRow.children].map((one) => (one as HTMLElement).dataset.nodeTitle ? "title" : "other")).toEqual(["title"]);
     expect(card(map, "core").querySelector("[data-node-run]")?.parentElement).toBe(card(map, "core"));
     // A worker on another machine names it on a tab standing on the card's top edge at its right, never inside its worker row, beside the band at the card's left; a worker here has no corner (operator decision 2026-11-13).
     expect([card(map, "away").querySelector("[data-node-tab] [data-device-chip]")?.getAttribute("data-device-chip"), card(map, "away").querySelector("[data-node-run] [data-device-chip]"), card(map, "away").querySelector("[data-node-remote]") !== null, card(map, "core").querySelector("[data-node-tab]")]).toEqual(["mini", null, true, null]);
@@ -603,9 +687,11 @@ it("draws each card as its mark and title, Hide's mark when Hide changed it, its
     expect([card(map, "raised").querySelector("[data-node-attention-tag]")?.textContent, card(map, "asked").querySelector("[data-node-attention-tag]")?.textContent]).toEqual(["Needs you", "Conductor's turn"]);
     expect(card(map, "raised").dataset.nodeAttention).toBe("operator");
     expect(card(map, "raised").className).toContain("border-mission-hold");
-    expect(card(map, "raised").querySelector("[data-node-turn]")).not.toBeNull();
+    expect(card(map, "raised").hasAttribute("data-node-yours")).toBe(true);
+    // Its thick border says the turn alone: no dot of the hold colour stands on its corner, or anywhere on it (operator decision 2026-12-04).
+    expect(card(map, "raised").querySelector('[class~="bg-mission-hold"], [class~="-top-xs"]')).toBeNull();
     expect(card(map, "asked").className).not.toContain("border-mission-hold");
-    expect(card(map, "asked").querySelector("[data-node-turn]")).toBeNull();
+    expect(card(map, "asked").hasAttribute("data-node-yours")).toBe(false);
     expect(card(map, "raised").getAttribute("aria-label")).toBe(`Node raised · In progress · PR ${"#"}1840 · Where it goes: ${"#"}1840 → main · Merged · Needs a look · You · PR ${"#"}1840 merged with a finish line not passed`);
     // Hide's mark on the card it changed last, what it did and why in the name (B3).
     expect(card(map, "api").querySelector("[data-node-hide]")).not.toBeNull();
@@ -642,7 +728,7 @@ it("draws what the operator does right under the title: the gate's strip, `머�
     // Due, the destination is yellow and bold, the band says it, and the card is the operator's turn, its border and dot; ahead or merged none of it (B56).
     expect(card(map, "due").querySelector("[data-line-to]")?.className).toContain("text-mission-hold");
     expect(card(map, "ahead").querySelector("[data-line-to]")?.className).not.toContain("text-mission-hold");
-    expect(["due", "ahead", "merged", "conductor"].map((key) => [card(map, key).querySelector("[data-node-merge-turn]")?.textContent ?? null, card(map, key).querySelector("[data-node-turn]") !== null, card(map, key).className.includes("border-mission-hold")])).toEqual([["Yours to merge", true, true], [null, false, false], [null, false, false], [null, false, false]]);
+    expect(["due", "ahead", "merged", "conductor"].map((key) => [card(map, key).querySelector("[data-node-merge-turn]")?.textContent ?? null, card(map, key).hasAttribute("data-node-yours"), card(map, key).className.includes("border-mission-hold")])).toEqual([["Yours to merge", true, true], [null, false, false], [null, false, false], [null, false, false]]);
     // After the merge, the PR list's merged mark.
     expect(card(map, "merged").querySelector<HTMLElement>("[data-node-line]")?.dataset.lineMark).toBe("merged");
     // The five rows in order: title, band, worker, steps, bottom line (B54).
@@ -662,7 +748,8 @@ it("draws what the operator does right under the title: the gate's strip, `머�
   // A scope `pr` mission leaves every merge to the operator: the faint orange person on each, no band and no turn (D-35).
   const scoped = await mount({ items: [mission({ scope: "pr", destination: "main", nodes: [node("pr", { status: "working", pr: 36, pr_state: "mergeable", merge: { by: "operator", state: "ahead", prs: [36] } })] })] });
   try {
-    expect(card(scoped, "pr").querySelector("[data-node-merge-turn], [data-node-band], [data-node-turn]")).toBeNull();
+    expect(card(scoped, "pr").querySelector("[data-node-merge-turn], [data-node-band]")).toBeNull();
+    expect(card(scoped, "pr").hasAttribute("data-node-yours")).toBe(false);
     expect(card(scoped, "pr").querySelector<HTMLElement>("[data-line-person-mark]")?.dataset.linePersonMark).toBe("ahead");
   } finally { await scoped.unmount(); }
 });
@@ -702,10 +789,13 @@ it("ends every general node in its preset's icon and name until it is done, then
       ["verify", "working", "kind", "Verify"],
       ["general", "planned", "kind", "General"],
     ]);
-    // Only a failed verdict turns the done mark red (PRD node-presets D-08).
-    expect(["fail", "pass", "cause"].map((key) => card(map, key).querySelector("[data-node-mark-failed]") !== null)).toEqual([true, false, false]);
+    // Only a failed verdict marks the done card failed (PRD node-presets D-08).
+    expect(["fail", "pass", "cause"].map((key) => card(map, key).hasAttribute("data-node-failed"))).toEqual([true, false, false]);
+    // With no dot, the failed card says it by its faint failed surface, done's faint green for the others (operator decision 2026-12-04).
+    expect(["fail", "pass"].map((key) => ["bg-mission-failed/10", "bg-mission-done/10"].filter((surface) => card(map, key).className.includes(surface)))).toEqual([["bg-mission-failed/10"], ["bg-mission-done/10"]]);
     await act(async () => card(map, "fail").focus());
-    expect(document.querySelector('[data-node-hover="fail"] [data-node-mark-failed]')).not.toBeNull();
+    expect(document.querySelector('[data-node-hover="fail"] [data-node-mark]')).toBeNull();
+    expect(document.querySelector('[data-node-hover="fail"] [data-node-hover-failed]')?.className).toContain("text-mission-failed");
     // A start gate once passed leaves the card to the panel; a gate at the end stays grey with its check (D-09).
     expect(["gated", "checked"].map((key) => card(map, key).querySelector<HTMLElement>("[data-node-gate]")?.dataset.nodeGate ?? null)).toEqual([null, "passed"]);
     // So does its 👤 pin; the end gate's stands after the bar's last cell, on the card and in its hover, and the card's name says where.
@@ -794,6 +884,53 @@ it("shows on a card's hover its title row and one row per fact under a grey labe
     expect(hover.querySelector('[data-node-hover-part="result"]')?.textContent).toContain("the cause is the reopen order");
     expect(card(plain, "research").querySelector<HTMLElement>("[data-node-line]")?.dataset.nodeLine).toBe("result");
   } finally { await plain.unmount(); }
+});
+
+it("puts a done node's newest page picture under 문서 at the bottom of its hover, named with `외 N` for its other Views, read by name over the socket; a node with no picture to read has no such row (mission-136)", async () => {
+  const still = (n: number) => n.toString(16).padStart(32, "0");
+  const asked: unknown[] = [];
+  // The daemon keeps the first two pictures and refuses every other name, as one it no longer keeps.
+  configureFileBytes((event) => {
+    const read = event.payload as Record<string, unknown>;
+    asked.push({ path: read.path, still: read.still });
+    queueMicrotask(() => {
+      if (read.path !== still(1) && read.path !== still(2)) return receiveBytesError({ request_id: read.request_id as string, reason: "not_found" });
+      const header = new TextEncoder().encode(JSON.stringify({ type: "file_bytes", request_id: read.request_id, path: read.path, offset: 0, total: 1, eof: true }));
+      const frame = new Uint8Array(4 + header.length + 1);
+      new DataView(frame.buffer).setUint32(0, header.length, false);
+      frame.set(header, 4);
+      receiveBytes(frame.buffer);
+    });
+  });
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: () => "blob:still", revokeObjectURL: () => {} }));
+  useFailedStills.setState({ failed: new Set() });
+  const page = (at: number, label: string, extra: Partial<LinkedView> = {}): LinkedView => ({ device_id: "mac", checkout_path: "/repo", display_id: `d${at}`, view: `v${at}`, kind: "browser", label, by: "worker", ...extra });
+  const nodes = [
+    node("made", { status: "done", views: [page(1, "index.html", { still: still(1) }), { ...page(2, "notes.md"), kind: "file" }, page(3, "Bot tile compare", { still: still(2) })] }),
+    node("gone", { status: "done", views: [page(4, "old.html", { still: still(3) })] }),
+    node("files", { status: "done", views: [{ ...page(5, "report.md"), kind: "file" }] }),
+    node("going", { status: "working", views: [page(6, "draft.html", { still: still(1) })] }),
+  ];
+  const map = await mount({ items: [mission({ nodes })] });
+  await act(async () => useShellStore.setState({ connection: "live" }));
+  const hoverOf = async (key: string) => {
+    await act(async () => card(map, key).focus());
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+    return document.querySelector<HTMLElement>(`[data-node-hover="${key}"]`)!;
+  };
+  try {
+    const hover = await hoverOf("made");
+    const documents = hover.querySelector<HTMLElement>('[data-node-hover-part="documents"]')!;
+    expect([...hover.querySelectorAll("dt")].at(-1)?.textContent).toBe("Documents");
+    expect(documents.querySelector("[data-linked-view-picture]")?.getAttribute("data-linked-view-picture")).toBe(still(2));
+    expect(documents.querySelector("img")?.getAttribute("src")).toBe("blob:still");
+    expect([documents.querySelector("[data-node-hover-document]")?.textContent, documents.querySelector("[data-node-hover-documents-more]")?.textContent]).toEqual(["Bot tile compare", "+2 more"]);
+    // Nothing on it takes a press.
+    expect(documents.querySelector("button, a")).toBeNull();
+    expect(asked).toContainEqual({ path: still(2), still: true });
+    // A picture the daemon no longer keeps, a node of files only and a node still at work have no 문서 row.
+    for (const key of ["gone", "files", "going"]) expect((await hoverOf(key)).querySelector('[data-node-hover-part="documents"]')).toBeNull();
+  } finally { await map.unmount(); }
 });
 
 it("opens the options line's detail on focus: each value, where it comes from and why when the core kept a reason, and how to change it (PRD mission-destination D-50, B53)", async () => {
@@ -951,6 +1088,8 @@ it("lights a picked card and the cards one edge away and dims the rest, and the 
     expect(card(map, "b").getAttribute("aria-pressed")).toBe("true");
     expect(dimmed()).toEqual(["d"]);
     expect(map.q('[data-mission-report][class*="opacity-(--opacity-dimmed)"]')).not.toBeNull();
+    // The report card's border says the mission's state; it draws no dot (operator decision 2026-12-04).
+    expect(map.q("[data-mission-report] [data-node-mark]")).toBeNull();
     expect(map.q("[data-mission-panel]")?.getAttribute("data-mission-panel")).toBe("b");
     // Edges not touching the pick dim with the cards.
     expect([...map.container.querySelectorAll<SVGPathElement>("[data-edge-dimmed]")].map((edge) => edge.dataset.dependencyEdge).sort()).toEqual(["a>d", "c>#report", "d>#report"]);
@@ -1233,6 +1372,89 @@ it("draws the cells its Conductor has not resolved as one safety net card in 내
     expect(net.querySelector("[data-mission-takeover]")?.textContent).toBe("Resume command");
     expect(gone.q("[data-mission-conductor]")).toBeNull();
     expect(gone.container.querySelectorAll("[data-mission-takeover]")).toHaveLength(1);
+  } finally { await gone.unmount(); }
+});
+
+// mission-144 E1, E2, E5: the card's one way out is `Conductor에게 다시 맡기기` once the core lists it, each held row's `⋯` offers what
+// the core lists for it, `이 단계 빼기` only on a second press, and every press is the one `mission_attention` event the core takes.
+it("settles the safety net in one press: the card hands it back, a row's ⋯ resumes or drops it on a second press, each one event", async () => {
+  const now = Date.now();
+  const held = [
+    { key: "a", title: "Node a", reason: "warning_stopped" as const, pr: null, since_unix_ms: now - 43 * 60_000, choices: ["resume" as const, "drop" as const] },
+    { key: "b", title: "Node b", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 30 * 60_000, choices: ["resume" as const] },
+    { key: "c", title: "Node c", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000 },
+  ];
+  const nodes = held.map((one) => node(one.key, { status: "working" }));
+  const net = { conductor_present: true, since_unix_ms: now - 43 * 60_000, nodes: held, choices: ["hand_back" as const], parent_told: { agent_id: "agent-86", name: "#86", thread: 86, told_at_unix_ms: now - 23 * 60_000 } };
+  const map = await mount({ items: [mission({ nodes, safety_net: net })] });
+  try {
+    const card = map.q('[data-mission-turn-item="safety_net"]')!;
+    // The Conductor's parent got it first, so the lower line names it rather than the Conductor; no terminal is offered.
+    expect(card.querySelector("[data-mission-safety-net-parent]")?.textContent).toBe("Bot thread #86 heard first but it is still stuck");
+    expect(card.querySelector("[data-mission-conversation]")).toBeNull();
+    // Each row draws only what the core lists: a and b a ⋯, c none.
+    expect([...card.querySelectorAll<HTMLElement>("[data-mission-held-more]")].map((more) => more.dataset.missionHeldMore)).toEqual(["a", "b"]);
+    const open = async (key: string) => {
+      await act(async () => card.querySelector(`[data-mission-held-more="${key}"]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+      return [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    };
+    expect((await open("b")).map((item) => item.textContent)).toEqual(["Resume"]);
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    const items = await open("a");
+    expect(items.map((item) => item.textContent)).toEqual(["Resume", "Remove this step"]);
+    // The first press on 이 단계 빼기 sends nothing and turns it into its confirm words, the menu still open.
+    await act(async () => items[1]!.click());
+    expect(map.events.filter((event) => event.kind === "mission_attention")).toEqual([]);
+    const confirm = document.querySelector<HTMLElement>('[data-menu-item="drop"]')!;
+    expect(confirm.textContent).toBe("Confirm removal");
+    expect(confirm.dataset.menuConfirm).toBe("true");
+    // Closing the menu puts it back: opened again, the first press asks again.
+    await act(async () => document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
+    const again = await open("a");
+    expect(again.map((item) => item.textContent)).toEqual(["Resume", "Remove this step"]);
+    await act(async () => again[1]!.click());
+    await act(async () => document.querySelector<HTMLElement>('[data-menu-item="drop"]')!.click());
+    expect(map.events.filter((event) => event.kind === "mission_attention").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "a", action: "drop", since_unix_ms: held[0]!.since_unix_ms }]);
+    // One press is one event: every choice on the card is off until the core's next card.
+    const handBack = card.querySelector<HTMLButtonElement>('[data-mission-net-choice="hand_back"]')!;
+    expect(handBack.textContent).toBe("Hand back to the Conductor");
+    expect(handBack.disabled).toBe(true);
+  } finally { await map.unmount(); }
+  // The card's own choice is `hand_back` with no node and the card's since.
+  const fresh = await mount({ items: [mission({ nodes, safety_net: { ...net, parent_told: null } })] });
+  try {
+    const card = fresh.q('[data-mission-turn-item="safety_net"]')!;
+    expect(card.textContent).toContain("The Conductor has not settled them yet");
+    await act(async () => card.querySelector<HTMLButtonElement>('[data-mission-net-choice="hand_back"]')!.click());
+    await act(async () => card.querySelector<HTMLButtonElement>('[data-mission-net-choice="hand_back"]')!.click());
+    expect(fresh.events.filter((event) => event.kind === "mission_attention").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "", action: "hand_back", since_unix_ms: net.since_unix_ms }]);
+  } finally { await fresh.unmount(); }
+  // An agent told first is named by its name; an older core lists no choice and keeps today's card, the Conductor's terminal and no ⋯.
+  const older = await mount({ items: [mission({ nodes, safety_net: { conductor_present: true, since_unix_ms: net.since_unix_ms, nodes: held.map((one) => ({ ...one, choices: undefined })), parent_told: { agent_id: "agent-lead", name: "release-lead", told_at_unix_ms: now } } })] });
+  try {
+    const card = older.q('[data-mission-turn-item="safety_net"]')!;
+    expect(card.querySelector("[data-mission-safety-net-parent]")?.textContent).toBe("release-lead heard first but it is still stuck");
+    expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
+    expect(card.querySelector("[data-mission-held-more]")).toBeNull();
+    expect(card.querySelector("[data-mission-conversation]")?.textContent).toBe("Go to terminal");
+  } finally { await older.unmount(); }
+});
+
+// mission-144 E6 with E2 (the Conductor's ruling on the verifier's letter-62247): with no Conductor the card's primary stays 지휘 다시
+// 열기, and each held row still offers the choices the core lists, whose press is the one `mission_attention` event.
+it("keeps 지휘 다시 열기 with no Conductor and still offers each held row's listed choices", async () => {
+  const now = Date.now();
+  const held = [{ key: "a", title: "Node a", reason: "worker_ended" as const, pr: null, since_unix_ms: now - 25 * 60_000, choices: ["resume" as const, "drop" as const] }];
+  const gone = await mount({ items: [mission({ nodes: [node("a", { status: "working" })], conductor: { pane_id: "p1", name: "conductor", agent_kind: "claude", session: null, present: false, takes_answers: false }, safety_net: { conductor_present: false, since_unix_ms: now - 25 * 60_000, nodes: held, choices: [] } })] });
+  try {
+    const card = gone.q('[data-mission-turn-item="safety_net"]')!;
+    expect(card.querySelector("[data-mission-takeover]")?.textContent).toBe("Resume command");
+    expect(card.querySelector("[data-mission-net-choice]")).toBeNull();
+    await act(async () => card.querySelector('[data-mission-held-more="a"]')!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    const items = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items.map((item) => item.textContent)).toEqual(["Resume", "Remove this step"]);
+    await act(async () => items[0]!.click());
+    expect(gone.events.filter((event) => event.kind === "mission_attention").map((event) => event.payload)).toEqual([{ mission: "mission-1", node: "a", action: "resume", since_unix_ms: held[0]!.since_unix_ms }]);
   } finally { await gone.unmount(); }
 });
 
@@ -1568,6 +1790,28 @@ it("lights a device worker's Terminal and opens its pane there by the address it
     expect(terminal.disabled).toBe(false);
     await act(async () => terminal.click());
     expect(map.events.find((event) => event.kind === "focus_pane")?.payload).toMatchObject({ pane_id: pane });
+    // Off Hide Bot's desk the summary has no 대화: its worker's conversation is its own pane's.
+    expect(map.q('[data-mission-detail="cpu"] [data-node-conversation]')).toBeNull();
+  } finally { await map.unmount(); }
+});
+
+// Operator decision 2026-12-09 (thread #66): on Hide Bot's desk a node pressed on the map opens only its summary; its
+// 대화 and 터미널 open the worker at the room's left, the thread staying at the right, never its pane in the Workspace.
+it("opens only a node's summary on Hide Bot's desk, and its worker at the room's left from the summary's 대화 and 터미널", async () => {
+  const nodes = [node("cpu", { status: "working", agent_id: "agent-1", pane_id: "w1:p7", work: { state: "working" } })];
+  const map = await mount({ items: [mission({ nodes })] }, [], [], {}, [], undefined, true);
+  try {
+    useShellStore.setState({ desk: { settings: { enabled: true }, lane: {} } as never });
+    useUiStore.setState({ screen: { kind: "desk" }, deskRoom: openThread(DESK_ROOM_CLOSED, 12) });
+    await act(async () => card(map, "cpu").click());
+    expect(map.q('[data-mission-detail="cpu"]')).not.toBeNull();
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: null });
+    await act(async () => (map.q('[data-mission-detail="cpu"] [data-node-conversation]') as HTMLButtonElement).click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: { session: { pane: "w1:p7", terminal: false } } });
+    await act(async () => (map.q('[data-mission-detail="cpu"] [data-node-terminal]') as HTMLButtonElement).click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 12, left: { session: { pane: "w1:p7", terminal: true } } });
+    expect(useUiStore.getState().screen).toEqual({ kind: "desk" });
+    expect(map.events.filter((event) => event.kind === "focus_pane")).toEqual([]);
   } finally { await map.unmount(); }
 });
 
@@ -1592,15 +1836,13 @@ it("tells a node being worked from one whose worker rests on someone and one no 
       return {
         line: one.querySelector("[data-node-work]")?.textContent ?? null,
         pace: one.getAttribute("data-node-pace"),
-        ring: one.querySelector("[data-node-mark]")?.getAttribute("data-node-mark-pace") ?? null,
-        label: one.querySelector("[data-node-mark]")?.getAttribute("aria-label") ?? null,
         time: one.querySelector("[data-node-took]")?.textContent ?? null,
       };
     };
-    expect(look("busy")).toEqual({ line: null, pace: "working", ring: "working", label: "Working", time: null });
-    expect(look("rests")).toEqual({ line: "Waiting · review", pace: "waiting", ring: "waiting", label: "Waiting · review", time: null });
+    expect(look("busy")).toEqual({ line: null, pace: "working", time: null });
+    expect(look("rests")).toEqual({ line: "Waiting · review", pace: "waiting", time: null });
     // No worker reads as a stop, timed from when the core first saw it, never as work in progress or the operator's colour.
-    expect(look("gone")).toEqual({ line: "Stopped · no worker", pace: "stopped", ring: "stopped", label: "Stopped · no worker", time: "stopped 48m ago" });
+    expect(look("gone")).toEqual({ line: "Stopped · no worker", pace: "stopped", time: "stopped 48m ago" });
     expect(card(map, "gone").querySelector("[data-node-work]")?.className).toContain("text-mission-stopped");
     expect(card(map, "gone").className).toContain("border-mission-stopped");
     expect(card(map, "gone").className).not.toContain("ring-mission-working");
@@ -1608,16 +1850,12 @@ it("tells a node being worked from one whose worker rests on someone and one no 
     // Before the core timed it, it says no time rather than how long the node ran.
     expect(look("untimed")).toMatchObject({ line: "Stopped · no worker", pace: "stopped", time: null });
     // A worker stopped with nothing to wait on says why on its line and how long ago on its worker row (mission-56).
-    expect(look("stopped")).toEqual({ line: "Stopped · usage limit · You've hit your limit · resets 4pm", pace: "stopped", ring: "stopped", label: "Stopped · usage limit · You've hit your limit · resets 4pm", time: "stopped 3m ago" });
+    expect(look("stopped")).toEqual({ line: "Stopped · usage limit · You've hit your limit · resets 4pm", pace: "stopped", time: "stopped 3m ago" });
     expect(card(map, "stopped").querySelector("[data-node-work]")?.getAttribute("title")).toBe("Stopped 3m ago · usage limit · You've hit your limit · resets 4pm");
-    // A stopped node's mark is the faint resting ring, since a grey dot is the working one (operator decision 2026-12-03).
-    const stoppedRing = card(map, "stopped").querySelector("[data-node-mark] circle");
-    expect([stoppedRing?.getAttribute("fill-opacity"), stoppedRing?.getAttribute("class")?.includes("opacity-(--opacity-quiet-mark)")]).toEqual(["0", true]);
-    // Only a resting node is still; a worked one, or one whose row Hide cannot read, breathes.
-    const pulses = (key: string) => card(map, key).querySelector("[data-node-mark] svg")?.innerHTML.includes("animate-working-pulse") ?? null;
-    expect(["busy", "rests", "unseen"].map(pulses)).toEqual([true, false, true]);
+    // No card draws a mark, so nothing on a card breathes, whether worked, resting or unread (operator decision 2026-12-04).
+    expect(["busy", "rests", "stopped", "unseen"].map((key) => card(map, key).querySelector("[data-node-mark], .animate-working-pulse"))).toEqual([null, null, null, null]);
     // Hide cannot see the worker's row: the card stays as it was, in progress with its light.
-    expect(look("unseen")).toEqual({ line: null, pace: "working", ring: "working", label: "In progress", time: null });
+    expect(look("unseen")).toEqual({ line: null, pace: "working", time: null });
     expect(card(map, "rests").getAttribute("aria-label")).toContain("Waiting · review");
     // The map's head draws the stopped nodes in their colour.
     expect(map.q("[data-progress-cells]")?.getAttribute("data-progress-cells")).toBe("working working stopped stopped stopped working");
@@ -1755,16 +1993,21 @@ it("lists the Views linked to the decision, seen or not, each bringing its View 
   } finally { await none.unmount(); }
 });
 
+const requestRef = (host: "gitlab" | "github", number: number) => host === "gitlab"
+  ? { repository: { host, authority: "gitlab.com", path: "acme/app" }, number, key: `gitlab.com/acme/app#${number}`, label: `!${number}`, url: `https://gitlab.com/acme/app/-/merge_requests/${number}`, checks_url: "", files_url: "" }
+  : { repository: { host, authority: "github.com", path: "acme/app" }, number, key: `github.com/acme/app#${number}`, label: `#${number}`, url: `https://github.com/acme/app/pull/${number}`, checks_url: "", files_url: "" };
+
 // F1: the last held PR may be settled while an earlier one still needs a merge.
-it("names the latest open PR and the additional open count in the merge turn", async () => {
+it.each(["#", "!"])("names the latest open %s request and the additional open count in the merge turn", async (prefix) => {
+  const pr_reference = prefix === "!" ? requestRef("gitlab", 37) : null;
   for (const open of [[31, 33], [31]]) {
     const map = await mount({ items: [mission({ status: "running", landing_order: ["db"], nodes: [node("db", {
-      title: "DB", status: "done", pr: 37, pr_state: "merged", prs: [{ number: 31, state: "mergeable", url: null }, { number: 33, state: "mergeable", url: null }, { number: 37, state: "merged", url: null }],
+      title: "DB", status: "done", pr: 37, pr_reference, pr_state: "merged", prs: [{ number: 31, state: "mergeable", url: null }, { number: 33, state: "mergeable", url: null }, { number: 37, state: "merged", url: null }],
       landing: { state: "left", action: "merge" }, merge: { by: "operator", state: "due", why: "DB review", prs: open },
     })] })] });
     try {
       const chip = map.q('[data-mission-turn-item="merge"] [data-mission-turn-node="db"]')!;
-      expect(chip.textContent).toBe(open.length === 2 ? "DB#33+1" : "DB#31");
+      expect(chip.textContent).toBe(open.length === 2 ? `DB${prefix}33+1` : `DB${prefix}31`);
       expect(chip.querySelector('[data-pr-mark]')?.getAttribute("data-pr-mark")).toBe("mergeable");
     } finally { await map.unmount(); }
   }
@@ -1772,15 +2015,12 @@ it("names the latest open PR and the additional open count in the merge turn", a
 
 it("writes each change request a mission names as its host does: `!n` on gitlab.com, `#n` on GitHub and from a core that sent no reference (D1)", async () => {
   // The references a core's host unit makes; the expected labels are written by hand below.
-  const ref = (host: "gitlab" | "github", number: number) => host === "gitlab"
-    ? { repository: { host, authority: "gitlab.com", path: "acme/app" }, number, key: `gitlab.com/acme/app#${number}`, label: `!${number}`, url: `https://gitlab.com/acme/app/-/merge_requests/${number}`, checks_url: "", files_url: "" }
-    : { repository: { host, authority: "github.com", path: "acme/app" }, number, key: `github.com/acme/app#${number}`, label: `#${number}`, url: `https://github.com/acme/app/pull/${number}`, checks_url: "", files_url: "" };
   const nodes = (host: "gitlab" | "github" | null) => {
-    const at = (number: number) => (host ? ref(host, number) : null);
+    const at = (number: number) => (host ? requestRef(host, number) : null);
     return [
       node("guard", { status: "working", pr: 45, pr_state: "pending", pr_reference: at(45), prs: [{ number: 45, state: "pending", url: null, base: "main", reference: at(45) }], base_pr: 40, ...(host ? { base_reference: at(40) } : {}) }),
-      node("moved", { kind: "wait", delivery: null, status: "working", wait_target: { pr: 44 }, external: { pr: 44 }, outside: { base: "main", state: "pending", ...(host ? { reference: ref(host, 44) } : {}) } }),
-      node("checks", { kind: "wait", delivery: null, status: "working", wait_target: { ci: 46 }, ...(host ? { outside: { reference: ref(host, 46) } } : {}) }),
+      node("moved", { kind: "wait", delivery: null, status: "working", wait_target: { pr: 44 }, external: { pr: 44 }, outside: { base: "main", state: "pending", ...(host ? { reference: requestRef(host, 44) } : {}) } }),
+      node("checks", { kind: "wait", delivery: null, status: "working", wait_target: { ci: 46 }, ...(host ? { outside: { reference: requestRef(host, 46) } } : {}) }),
     ];
   };
   for (const [host, own, waited, checked, base, stack] of [
@@ -1804,4 +2044,31 @@ it("writes each change request a mission names as its host does: `!n` on gitlab.
       expect(map.q("[data-panel-prs]")?.textContent, `${host}`).toBe(waited);
     } finally { await map.unmount(); }
   }
+});
+
+it("opens the conducting thread in its own room from the map, even without a pane or a visible thread row", async () => {
+  useShellStore.setState({ desk: { settings: { enabled: true }, lane: {}, bots: [{ id: "b3", name: "지킬", look: { animal: "fox", color: "teal" } }] } as never });
+  const one = mission({ conductor: { ...mission().conductor, pane_id: "hide:thread:109", thread: { bot: "b3", thread: 109 } } });
+  const map = await mount({ items: [one] });
+  try {
+    const row = map.q("[data-mission-conductor]")!;
+    expect(row.querySelector("[data-bot-face='fox:teal']")).not.toBeNull();
+    expect(row.textContent).toContain("지킬");
+    expect(row.textContent).toContain(`Thread #${one.conductor.thread!.thread}`);
+    expect(map.q("[data-mission-conductor-terminal]")).toBeNull();
+    await act(async () => row.querySelector("button")!.click());
+    expect(useUiStore.getState()).toMatchObject({ screen: { kind: "desk" }, deskRoom: { bot: "b3", thread: 109 } });
+    await map.rerender({ ...one, conductor: { ...one.conductor, thread: { thread: 5 } } });
+    await act(async () => map.q("[data-mission-conductor] button")!.click());
+    expect(useUiStore.getState().deskRoom).toMatchObject({ bot: "hide", thread: 5 });
+  } finally { await map.unmount(); }
+});
+
+it("shows the thread's answer in the map without a delivery message", async () => {
+  const one = asked();
+  const map = await mount({ items: [{ ...one, conductor: { ...one.conductor, thread: { thread: 7 } }, answer: { key: 3, text: "Use blue", option: null } }] });
+  try {
+    expect(map.q("[data-mission-banner-sent]")?.textContent).toBe("Use blue");
+    expect(map.q("[data-mission-write], [data-mission-answer-input], [data-mission-resend], [data-mission-now]")).toBeNull();
+  } finally { await map.unmount(); }
 });

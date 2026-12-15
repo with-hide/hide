@@ -35,7 +35,7 @@
 // lists the whole table on both systems.
 
 import type { HostKind } from "./host";
-import { TOOLS, type Tool } from "./laneTools";
+import { RAIL_ITEMS, type RailItem } from "./laneTools";
 
 export type Chord = {
   code: string;
@@ -179,18 +179,19 @@ export type AreaCommandId = (typeof AREA_COMMANDS)[number];
 /**
  * One command per rail icon (PRD lane-last-tool-chords; PRD sidebar-task-lens
  * D-19, D-29): the lane opens on that tool, or closes when it already shows
- * it, as pressing the icon does. The checkout's tools take a letter of their
- * name (⇧⌘E Explorer, ⇧⌘G Changes), Alt+Shift with the same letter elsewhere
+ * it, as pressing the icon does; the folder's opens or takes away the file
+ * tree in the viewing column's list column (mission-152). The checkout's take
+ * a letter of their name (⇧⌘E Explorer, ⇧⌘G Changes), Alt+Shift with the same letter elsewhere
  * (PRD lane-two-columns D-08); the Project and Memory tools have no chord
  * until one is bound, because ⇧⌘L opens Memory without closing it
  * (`open_project_memory`) and ⇧⌘R the sidebar's PR list (`open_sidebar_prs`, B25).
  */
-export type LaneToolCommandId = `toggle_lane_${Tool}`;
-export const LANE_TOOL_COMMANDS: readonly LaneToolCommandId[] = TOOLS.map((tool): LaneToolCommandId => `toggle_lane_${tool}`);
+export type LaneToolCommandId = `toggle_lane_${RailItem}`;
+export const LANE_TOOL_COMMANDS: readonly LaneToolCommandId[] = RAIL_ITEMS.map((tool): LaneToolCommandId => `toggle_lane_${tool}`);
 const LANE_TOOL_TITLES: Record<LaneToolCommandId, string> = {
   toggle_lane_project: "Toggle Project tool",
   toggle_lane_memory: "Toggle Hide AI tool",
-  toggle_lane_explorer: "Toggle Explorer tool",
+  toggle_lane_explorer: "Show or hide files",
   toggle_lane_changes: "Toggle Changes tool",
 };
 const LANE_TOOL_CHORDS: Record<LaneToolCommandId, { browser: Chord | null; electron: Chord | null; moved: boolean }> = {
@@ -203,13 +204,13 @@ const LANE_TOOL_CHORDS: Record<LaneToolCommandId, { browser: Chord | null; elect
 export type Digit = 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 export const DIGITS: readonly Digit[] = [1, 2, 3, 4, 5, 6, 7, 8, 9];
 
-/** What a numbered chord selects: a tab of the Agent area in use, a row of the Agents list, or a tile of the device rail. */
-export type NumberedFamily = "tabs" | "agents" | "devices";
-export type NumberedCommandId = `select_tab_${Digit}` | `select_agent_${Digit}` | `select_device_${Digit}`;
+/** What a numbered chord selects: a tab of the Agent area in use, a row of the Agents list, a tile of the device rail, or a bot of the sidebar's bot section. */
+export type NumberedFamily = "tabs" | "agents" | "devices" | "bots";
+export type NumberedCommandId = `select_tab_${Digit}` | `select_agent_${Digit}` | `select_device_${Digit}` | `select_bot_${Digit}`;
 
 type NumberedFamilySpec = {
   family: NumberedFamily;
-  prefix: "select_tab" | "select_agent" | "select_device";
+  prefix: "select_tab" | "select_agent" | "select_device" | "select_bot";
   title: string;
   group: Command["group"];
   /** The modifiers every chord of the family shares on the desktop host; the hold hint reveals the family on exactly these. */
@@ -220,10 +221,15 @@ type NumberedFamilySpec = {
 // the device's. ⇧⌘ is not the device's: macOS keeps ⇧⌘3, ⇧⌘4 and ⇧⌘5 for
 // screenshots, so three of its numbers would never reach the app. Off macOS
 // the rule makes ⌥⌘ Alt+Shift, the same keys ⇧⌘ would have been.
+// ⌥⇧ is the sidebar's bots' (mission-132): the next layer of the Agents list's
+// ⌥, and no macOS app or shell keeps ⌥⇧digit. A chord without ⌘ is the same
+// keys on every system, so off macOS it would be Alt+Shift, the device's;
+// `PC_KEYS` moves it to Ctrl+Alt+Shift there (see its entry).
 export const NUMBERED_FAMILIES: readonly NumberedFamilySpec[] = [
   { family: "tabs", prefix: "select_tab", title: "Select tab", group: "Navigate", modifiers: { meta: true } },
   { family: "agents", prefix: "select_agent", title: "Select agent", group: "Navigate", modifiers: { alt: true } },
   { family: "devices", prefix: "select_device", title: "Select device", group: "Navigate", modifiers: { meta: true, alt: true } },
+  { family: "bots", prefix: "select_bot", title: "Select bot", group: "Navigate", modifiers: { alt: true, shift: true } },
 ];
 
 function numberedEntries(spec: NumberedFamilySpec): Command[] {
@@ -239,7 +245,7 @@ function numberedEntries(spec: NumberedFamilySpec): Command[] {
 
 /** The family and number a command id names, or null for every other command. */
 export function numberedCommand(id: CommandId): { family: NumberedFamily; number: Digit } | null {
-  const match = /^(select_tab|select_agent|select_device)_([1-9])$/.exec(id);
+  const match = /^(select_tab|select_agent|select_device|select_bot)_([1-9])$/.exec(id);
   if (!match) return null;
   const spec = NUMBERED_FAMILIES.find((row) => row.prefix === match[1]);
   return spec ? { family: spec.family, number: Number(match[2]) as Digit } : null;
@@ -397,6 +403,13 @@ export const PC_KEYS: Readonly<Partial<Record<CommandId, { chord?: Chord; browse
   explorer_cut: { chord: { code: "KeyX", ctrl: true }, passthrough: "explorer" },
   explorer_copy: { chord: { code: "KeyC", ctrl: true }, passthrough: "explorer" },
   explorer_paste: { chord: { code: "KeyV", ctrl: true }, passthrough: "explorer" },
+  // The bots' ⌥⇧digit is Alt+Shift+digit by the rule, the devices' ⌥⌘digit
+  // there, so the bots take Ctrl+Alt+Shift+digit: Ctrl+Shift+digit is the
+  // tabs' and Alt+digit the agent rows', Windows Terminal switches its tabs
+  // with Ctrl+Alt+digit and Ctrl+digit is a shell's and Chrome's, while no
+  // system, shell, agent CLI or browser keeps the four-key layer, which the
+  // recent-projects cycle already uses for its step back.
+  ...Object.fromEntries(DIGITS.map((digit) => [`select_bot_${digit}`, { chord: { code: `Digit${digit}`, ctrl: true, alt: true, shift: true } }])),
 };
 
 /** Chords Chrome or the system keeps for itself, per system; a browser chord using one is a registry error. */

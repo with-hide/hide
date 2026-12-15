@@ -32,7 +32,7 @@ const made = () => {
 };
 /** The night begun and its first beat played: the run goes. */
 const running = () => beat(apply(made(), event(NIGHT)));
-/** The run finished, with its briefing waiting in Needs You. */
+/** The run finished, with its briefing waiting in Unread. */
 const finished = () => beat(running());
 
 describe("the automation flow's script (UI_BEHAVIOR, Practice window)", () => {
@@ -100,7 +100,7 @@ describe("the automation flow's script (UI_BEHAVIOR, Practice window)", () => {
     expect(cards(model).map((card) => card.root)).toEqual([LEAD]);
   });
 
-  it("ends the run with a briefing: the sidebar counts one, and the run stands in Needs You marked To look at", () => {
+  it("ends the run with a briefing: the sidebar counts one, and the run stands in Unread marked To look at", () => {
     const model = finished();
     expect(doneAt("morning", model)).toBe(true);
     expect(section(model).unseen).toBe(1);
@@ -112,7 +112,9 @@ describe("the automation flow's script (UI_BEHAVIOR, Practice window)", () => {
     expect(row.look?.label).toBe("morning-briefing.md");
     // The row says whose it is, and the screen that owns it.
     expect(row.hide_ai).toEqual({ task: { kind: "automation", target: AUTOMATION_ID }, home: "automations" });
-    expect(cards(model).map((card) => [card.root, card.state])).toEqual([[RUN_PANE, "needs_you"], [LEAD, "working"]]);
+    // Something to read, never the operator's turn (operator decision 2026-12-03).
+    expect(row.group).toBe("done");
+    expect(cards(model).map((card) => [card.root, card.state])).toEqual([[RUN_PANE, "done"], [LEAD, "working"]]);
     expect(AUTOMATION_WORLD.screen(model, RUN_PANE, 80)).toContain("hide file open morning-briefing.md");
   });
 
@@ -130,7 +132,7 @@ describe("the automation flow's script (UI_BEHAVIOR, Practice window)", () => {
     expect(section(model).items[0]!.records[0]).toMatchObject({ seen: true });
   });
 
-  it("brings the briefing onto the run's desk when the screen shows the run, and takes the row out of Needs You", () => {
+  it("brings the briefing onto the run's desk when the screen shows the run, and takes the row out of Unread", () => {
     const model = finished();
     // Before the screen shows the run, its desk is not the one in front and holds nothing.
     const before = AUTOMATION_WORLD.snapshot(model, Date.now());

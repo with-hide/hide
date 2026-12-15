@@ -1,8 +1,12 @@
 import { describe, expect, it } from "vitest";
+import { missionEntry } from "../../missionList";
+import { awaitsOperator, paneChipWords, turnItems } from "../../missions";
+import { missionListed, noticesOf } from "../../notices";
 import { frontCard, type WorkspaceView } from "../../workspace";
 import "../chapters";
 import chapter from "../chapters/mission";
 import type { CoreEvent } from "../world";
+import { withNotices } from "../../noticeStandIn";
 import { BEATS, CONDUCTOR, MISSION_WORLD, type MissionModel } from "./mission";
 
 const doneAt = (id: string, model: MissionModel) => chapter.steps.find((step) => step.id === id)!.done!(model);
@@ -61,6 +65,21 @@ describe("the mission flow's question, from 내 차례 to the map's banner (UI_B
     const question = missionIn(asking())!.question!;
     expect(doneAt("running", asking())).toBe(true);
     expect(question.options![question.recommend! - 1]).toBeDefined();
+  });
+
+  it("stands in the Missions screen's 내 차례 with the pane chip's ! while it waits, from the notice list the player lays (mission-135)", () => {
+    const drawn = (model: MissionModel) => {
+      const snapshot = MISSION_WORLD.snapshot(model, Date.now());
+      return { mission: snapshot.rest.missions!.items[0] ?? null, notices: noticesOf(withNotices(snapshot.rest, snapshot.notices)) };
+    };
+    const waiting = drawn(asking());
+    expect(missionEntry(waiting.mission!, () => null, waiting.notices).group).toBe("turn");
+    expect(paneChipWords(waiting.mission!, missionListed(waiting.notices, waiting.mission!.id)).state).toBe("turn");
+    // Nothing in the practice is put away or asks after its close, so the list stands the mission in 내 차례 exactly while it asks.
+    for (const model of [planning(), planned(), running(), asking(), answered(), finish(answered())]) {
+      const { mission, notices } = drawn(model);
+      if (mission) expect(missionEntry(mission, () => null, notices).group === "turn").toBe(turnItems(mission, () => null).some(awaitsOperator));
+    }
   });
 
   it("is looked at when the Conductor is opened while it asks, by its 내 차례 row's answered open as by a click, and not before it asks", () => {

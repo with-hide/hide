@@ -146,7 +146,7 @@ it("marks a fixed list, keeps the current model when the list failed, and offers
   await failed.unmount();
 
   const cli = await mount(snapshot({ providers: [provider("claude", "Claude Code", { models: ["a"], model: "", cli_default: true })] }));
-  expect(cli.q("[data-ai-model]")?.textContent).toBe("CLI default");
+  expect(cli.q("[data-ai-model]")?.textContent).toBe("Default");
   await cli.unmount();
 });
 

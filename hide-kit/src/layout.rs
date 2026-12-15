@@ -212,6 +212,16 @@ pub fn missions_dir(state_dir: &Path) -> PathBuf {
     state_dir.join(MISSIONS_DIR)
 }
 
+/// The pictures of the pages mission nodes' workers opened (mission-136),
+/// one JPEG per kept picture named by its 32 hex digit name; the core's
+/// mission links keep the names and hided's page stills worker owns the
+/// files (`hided/src/page_stills.rs`), deleting any no link keeps.
+pub const PAGE_STILLS_DIR: &str = "page-stills";
+
+pub fn page_stills_dir(state_dir: &Path) -> PathBuf {
+    state_dir.join(PAGE_STILLS_DIR)
+}
+
 /// The mission folder's index: the next mission id and one line per
 /// mission, written last when the folder is first filled, so a folder
 /// without it is a move that did not finish.
@@ -437,6 +447,13 @@ pub const PRODUCT_ANALYTICS_ID: &str = "product-analytics-id";
 
 pub fn product_analytics_id(state_dir: &Path) -> PathBuf {
     state_dir.join(PRODUCT_ANALYTICS_ID)
+}
+
+/// The asks of 내 차례 the daemon's notifier already rang, oldest first and
+/// capped, so a line never rings twice for one ask across a restart
+/// (mission-126); its owner is `hided::notifier::Rung`.
+pub fn notices_rung(state_dir: &Path) -> PathBuf {
+    state_dir.join("notices-rung.json")
 }
 
 pub fn usage_store(state_dir: &Path) -> PathBuf {

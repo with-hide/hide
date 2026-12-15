@@ -11,6 +11,7 @@ import { pruneDrafts, settleDraft } from "./editor/draft";
 import { ConnectionBadge } from "./badge";
 import { configureFileBytes } from "./fileBytes";
 import { installKeyboard, observeRecent, reconcileHeldCycle } from "./keyboard";
+import { observeThreadRoom, observeThreadVisit } from "./areaCycle";
 import { installWindowScreen } from "./windowScreen";
 import { noteOperatorPointer, observeInputRequests } from "./keyTarget";
 import { OverviewModal, OverviewPage } from "./Overview";
@@ -23,7 +24,7 @@ import { QuickAdd } from "./QuickAdd";
 import { Palette } from "./Palette";
 import { usePracticeChannel } from "./practice/channel";
 import { installProbe, probeEnabled } from "./probe";
-import { configurePlaceVisits, expectPlace, expectSurface, focusSignature } from "./recent";
+import { configurePlaceVisits, expectPlace, expectSurface, focusSignature, observePaletteVisit } from "./recent";
 import { FirstRunWizard } from "./FirstRunWizard";
 import { WhatsNewHost } from "./components/whats-new";
 import { useAgentNotifications } from "./agentNotices";
@@ -129,6 +130,7 @@ export function App() {
         feedChunks(chunks);
       },
       onCopy: (copy) => void takeProgramCopy(copy, { inFront: document.hasFocus(), shows: terminalShown }, actions.copyText, (message) => useShellStore.getState().noteDiagnostic(message)),
+      onThreadCalled: (thread, bot) => actions.openDeskThread(thread, bot ?? undefined),
     });
     dispatchRef.current = session.dispatch;
     socketOpenRef.current = session.open;
@@ -159,8 +161,11 @@ export function App() {
     // state. The operator's next press or click ends a commit's wait.
     // Focus that lands outside both areas (the sidebar, a palette) is not a
     // move between surfaces.
+    // In a Hide Bot thread's left, the keyboard going into one of its items (the session there, a tab of its desk) is
+    // that item's visit in the thread's order; its list and file tree are where one is picked, never one.
     const observeFocus = (event: FocusEvent) => {
       if (event.target instanceof Element && event.target.closest("[data-agent-area], [data-view-area]")) observeRecent(useShellStore.getState().rest, true);
+      if (event.target instanceof Element && !event.target.closest("[data-desk-tool-column]")) observeThreadVisit(useShellStore.getState().rest);
     };
     // A chord the shell answered (the next cycle) and a bare modifier are
     // not the operator acting on the surface a commit is bringing forward.
@@ -183,11 +188,19 @@ export function App() {
     // state, so the page's screen and where it stands are watched here.
     const unsubscribeScreen = useUiStore.subscribe((state, previous) => {
       const moved = state.screen !== previous.screen
+        // Each bot's room is a place of its own; a move to another one while Desk is in front is a visit.
+        || (state.screen?.kind === "desk" && state.deskRoom.bot !== previous.deskRoom.bot)
         || state.missions.selected !== previous.missions.selected
         || state.automations.selected !== previous.automations.selected
         || state.automations.form !== previous.automations.form
         || state.automations.arriving !== previous.automations.arriving;
       if (moved) observeRecent(useShellStore.getState().rest, true);
+      if (state.deskRoom !== previous.deskRoom) observeThreadRoom(useShellStore.getState().rest, state.deskRoom, previous.deskRoom);
+      // A held thread cycle ends with its thread at the right, and a session it holds leaves with its line.
+      if (state.cycle?.kind === "thread" && (state.deskRoom !== previous.deskRoom || state.screen !== previous.screen)) state.setCycle(reconcileHeldCycle(state.cycle, useShellStore.getState().rest));
+      if (state.screen !== previous.screen || state.deskRoom.thread !== previous.deskRoom.thread || state.deskRoom.left?.session?.pane !== previous.deskRoom.left?.session?.pane) {
+        observePaletteVisit(useShellStore.getState().rest, state.screen, state.deskRoom);
+      }
     });
     // A failure the operator can act on is a notice rather than only a diagnostic (design 13); it is raised
     // before the rest of this subscriber runs, as it always was.
@@ -218,8 +231,16 @@ export function App() {
         expectSurface(null);
         expectPlace(null);
       }
+      // A tab that leaves the desk of the thread a held cycle walks leaves its candidates too.
+      const held = useUiStore.getState().cycle;
+      if (held?.kind === "thread" && state.rest?.desk_view !== previous.rest?.desk_view) useUiStore.getState().setCycle(reconcileHeldCycle(held, state.rest));
       if (state.rest?.navigator === previous.rest?.navigator && state.rest?.workspace_view === previous.rest?.workspace_view && state.rest?.focused === previous.rest?.focused) return;
-      observeRecent(state.rest, focusSignature(state.rest) !== focusSignature(previous.rest));
+      const moved = focusSignature(state.rest) !== focusSignature(previous.rest);
+      if (moved) {
+        const { screen, deskRoom } = useUiStore.getState();
+        observePaletteVisit(state.rest, screen, deskRoom);
+      }
+      observeRecent(state.rest, moved);
       const cycle = useUiStore.getState().cycle;
       if (cycle) useUiStore.getState().setCycle(reconcileHeldCycle(cycle, state.rest));
     });

@@ -3,11 +3,12 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { threadLines, type AcpSessionUpdate } from "../../desk";
-import { LetterBand } from "./letter-band";
+import { LetterTag } from "../letter-mark";
 import { QuestionLineView } from "./question-line";
 import { SessionEndLine } from "./session-end-line";
 import { CompactionLine } from "./compaction-line";
-import { conversationTurns, type BackgroundLine, type Letter, type QuestionLine, type ToolRun } from "./rows";
+import { conversationTurns, type BackgroundLine, type Notice, type QuestionLine, type ToolRun } from "./rows";
+import { HideNotices } from "./hide-notice";
 import { BackgroundEndLine, ToolRunLine } from "./tool-lines";
 
 let mounted: ReturnType<typeof createRoot>[] = [];
@@ -71,35 +72,6 @@ it("draws a run that cannot open, as the phone draws it, as its mark and words a
   expect(host.querySelectorAll("svg")).toHaveLength(1);
 });
 
-const letter: Letter = { key: "l1", direction: "received", peer: { name: "m110-mini-journey", mark: "going", agent_kind: "claude", pane_id: "w1:p2" }, kind: "reply", first: "1) 지웠어요", text: "1) 지웠어요\n2) 다시 돌렸어요", command: null };
-
-it("draws a letter's band by its arrow, name, kind and first line, opens the whole letter on a press, and leaves the name to open its session", async () => {
-  const toggle = vi.fn();
-  const visit = vi.fn();
-  const name = <button type="button" data-name onClick={visit}>m110-mini-journey</button>;
-  const folded = await render(<LetterBand letter={letter} open={false} onToggle={toggle} name={name} />);
-  const band = folded.querySelector<HTMLElement>("[data-conversation-letter]")!;
-  expect(band.getAttribute("data-conversation-letter")).toBe("received");
-  expect(band.textContent).toBe("←m110-mini-journeyReply1) 지웠어요");
-  expect(folded.querySelector("[data-letter-text]")).toBeNull();
-  await act(async () => folded.querySelector<HTMLElement>("[data-name]")!.click());
-  expect(visit).toHaveBeenCalledTimes(1);
-  expect(toggle).not.toHaveBeenCalled();
-  await act(async () => band.querySelector<HTMLElement>("button[aria-expanded]")!.click());
-  expect(toggle).toHaveBeenCalledTimes(1);
-  // Open, the whole letter stands in the band and the first line leaves the head.
-  const open = await render(<LetterBand letter={{ ...letter, direction: "sent", kind: null }} open onToggle={toggle} />);
-  expect(open.querySelector("[data-letter-text]")?.textContent).toBe("1) 지웠어요\n2) 다시 돌렸어요");
-  expect(open.querySelector("[data-conversation-letter] > div")?.textContent).toBe("→m110-mini-journeyLetter");
-  // A screen's own word stands at the band's end, before the chevron.
-  const read = await render(<LetterBand letter={letter} open={false} onToggle={toggle} trail="Read" />);
-  expect(read.querySelector("[data-letter-trail]")?.textContent).toBe("Read");
-  // A reply whose letter the record does not hold names no one.
-  const nameless = await render(<LetterBand letter={{ ...letter, direction: "sent", kind: "reply", peer: null }} open={false} onToggle={toggle} />);
-  expect(nameless.querySelector("[data-letter-peer]")).toBeNull();
-  expect(nameless.querySelector("[data-conversation-letter] > div")?.textContent).toBe("→Reply1) 지웠어요");
-});
-
 it("draws each question with its answer under it, or that it waits while asked and was not answered once it ended", async () => {
   const line = (status: QuestionLine["status"], answer: string | null): QuestionLine => ({ kind: "question", id: "q", at: "uq", status, questions: [{ text: "어느 폴더에 둘까요?", choices: ["새 폴더", "기존 폴더"], answer }] });
   const answer = async (status: QuestionLine["status"], given: string | null) => (await render(<QuestionLineView line={line(status, given)} />)).querySelector("[data-question-answer]")?.textContent;
@@ -149,21 +121,37 @@ it("is the phone's failure line by its kind and result alone, with no chevron", 
   expect(line.textContent).toBe("Background command failed");
 });
 
-// The screen's chip stands for the session's name when it hands one in.
-it("draws a session's end as its mark, the session, how it ended and when", async () => {
+// The screen's chip stands for the session's name when it hands one in. Only a program that ended is red; a turn cut
+// short, by the operator's stop or an error, is a grey dot of a session that lives on (operator 2026-12-05).
+it("draws a session's end as its mark, the session, how it ended and when, red only for a program that ended", async () => {
   const session = { name: "fix-login", mark: null, agent_kind: null, pane_id: "w1:p2" };
   const host = await render(
     <>
       <SessionEndLine end={{ session, stopped: false, reason: null, atMs: Date.UTC(2026, 11, 3, 12, 27) }} />
+      <SessionEndLine end={{ session, stopped: true, reason: "interrupted", atMs: null }} />
       <SessionEndLine end={{ session, stopped: true, reason: "error", atMs: null }} name={<b>deploy</b>} />
       <SessionEndLine end={{ session, stopped: true, reason: "exited", atMs: null }} />
     </>,
   );
   const lines = Array.from(host.querySelectorAll<HTMLElement>("[data-conversation-end]"));
-  expect(lines.map((line) => line.dataset.conversationEnd)).toEqual(["done", "stopped", "exited"]);
+  expect(lines.map((line) => line.dataset.conversationEnd)).toEqual(["done", "cut", "cut", "exited"]);
   expect(lines[0]?.textContent).toMatch(/^✓fix-loginEnded · \d\d:\d\d$/);
-  expect(lines[1]?.textContent).toBe("■deployStopped · error");
-  expect(lines[2]?.textContent).toBe("■fix-loginExited");
+  // The operator's stop reads as a turn's end line says it (operator 2026-12-06).
+  expect(lines[1]?.textContent).toBe("•fix-loginInterrupted");
+  expect(lines[2]?.textContent).toBe("•deployTurn cut off · error");
+  expect(lines[3]?.textContent).toBe("■fix-loginExited");
+  const tones = lines.map((line) => line.querySelector("[aria-hidden].text-center")?.className ?? "");
+  expect(tones.map((tone) => tone.includes("text-destructive"))).toEqual([false, false, false, true]);
+  expect(tones[1]).toContain("text-muted-foreground");
+});
+
+// Every letter line draws the other session after its direction's arrow (operator 2026-12-04), the session record's
+// line too; a run of letters names no single session and has none.
+it("puts ← before a letter's sender and → before its addressee on the session record's tag, and no arrow on a run", async () => {
+  const tag = async (direction?: "sent" | "received") => (await render(<LetterTag who="release-check" label="letter" direction={direction} />)).querySelector("[data-letter-tag]")!.textContent;
+  expect(await tag("received")).toBe("←release-check");
+  expect(await tag("sent")).toBe("→release-check");
+  expect(await tag()).toBe("release-check");
 });
 
 // Where the agent compacted: the words alone between two rules, no count, no summary and nothing to press.
@@ -172,4 +160,46 @@ it("draws where the agent compacted as one divider that says so and nothing more
   const line = host.querySelector<HTMLElement>("[data-conversation-compaction]")!;
   expect(line.textContent).toBe("Conversation summarized");
   expect(line.querySelector("button")).toBeNull();
+});
+
+// Operator 2026-12-06 (mission-135 hide-notice, Doop frames ⑥ E, ⑦ F and ⑫ K): Hide's own notice is its log line in a
+// dashed box, no face, no name head and no envelope; a run of them folds into one line that a press unfolds and folds.
+const notice = (key: string, kind: Notice["kind"], first: string, at: number, open = false): Notice => ({ key, kind, first, text: first, at, open });
+
+it("draws one Hide notice as its log line in a dashed box: its kind's dot, Hide and the kind, its line and its time", async () => {
+  const toggle = vi.fn();
+  const host = await render(<HideNotices notices={[notice("n1", "request", "release-check 기다림 끝", Date.UTC(2026, 11, 6, 9, 57))]} open={false} onToggle={toggle} onToggleRun={vi.fn()} />);
+  expect(host.querySelector("[data-notice-box]")?.className).toContain("border-dashed");
+  const line = host.querySelector<HTMLElement>("[data-conversation-notice]")!;
+  expect(line.querySelector("[data-notice-dot]")?.className).toContain("bg-warning");
+  expect(line.querySelector("[data-notice-from]")?.textContent).toBe("Hide Request");
+  expect(line.querySelector('[data-notice-text="line"]')?.className).toContain("truncate");
+  expect(line.querySelector("time")).not.toBeNull();
+  expect(host.querySelector("[data-bot-face], [data-letter-tag], [data-rail-mark], [data-desk-message-head]")).toBeNull();
+  await act(async () => line.querySelector("button")!.click());
+  expect(toggle).toHaveBeenCalledExactlyOnceWith("n1");
+  // Pressed, the whole text stands in place, wrapped and selectable.
+  const opened = await render(<HideNotices notices={[{ ...notice("n1", "progress", "PR 4120 is in main", 0, true), text: "PR 4120 is in main\n둘째 줄" }]} open={false} onToggle={vi.fn()} onToggleRun={vi.fn()} />);
+  expect(opened.querySelector('[data-notice-text="whole"]')?.textContent).toBe("PR 4120 is in main\n둘째 줄");
+  expect(opened.querySelector("[data-notice-dot]")?.className).toContain("bg-status-working");
+});
+
+it("folds a run of Hide notices into one line with their count, their lines and their time span, and unfolds it into theirs", async () => {
+  const at = Date.UTC(2026, 11, 6, 9, 56);
+  const run = [notice("n2", "progress", "PR 4121 is in main", at), notice("n3", "request", "release-check 기다림 끝", at + 60_000), notice("n4", "report", "CI passed", at + 120_000)];
+  const toggleRun = vi.fn();
+  const folded = await render(<HideNotices notices={run} open={false} onToggle={vi.fn()} onToggleRun={toggleRun} />);
+  const head = folded.querySelector<HTMLElement>("[data-notices-head]")!;
+  expect(head.querySelector("[data-notice-from]")?.textContent).toBe("3 Hide notices");
+  expect(head.querySelector("[data-notices-texts]")?.textContent).toBe("PR 4121 is in main · release-check 기다림 끝 · CI passed");
+  expect(head.querySelector("[data-notice-span]")?.textContent).toMatch(/^\S+–\S+$/);
+  expect(folded.querySelectorAll("[data-conversation-notice]")).toHaveLength(0);
+  expect(head.querySelector("button")?.getAttribute("aria-expanded")).toBe("false");
+  await act(async () => head.querySelector("button")!.click());
+  expect(toggleRun).toHaveBeenCalledTimes(1);
+  // Unfolded, each notice is its own line under the head, in the same one box.
+  const unfolded = await render(<HideNotices notices={run} open onToggle={vi.fn()} onToggleRun={vi.fn()} />);
+  expect(unfolded.querySelectorAll("[data-notice-box]")).toHaveLength(1);
+  expect(Array.from(unfolded.querySelectorAll<HTMLElement>("[data-conversation-notice]"), (line) => line.dataset.conversationNotice)).toEqual(["progress", "request", "report"]);
+  expect(unfolded.querySelector("[data-notices-head] button")?.getAttribute("aria-expanded")).toBe("true");
 });

@@ -233,10 +233,10 @@ class TwoSplitsMerge(unittest.TestCase):
             shutil.copy(SCRIPTS.parent / name, self.root / name)
         check_docs = self.root / 'scripts' / 'check-docs.py'
         text = check_docs.read_text()
-        start = text.index('EXCEPTIONS = {\n')
-        end = text.index('\n}\n', start) + 3
-        # The real layout, with two neighbouring entries.
-        check_docs.write_text(text[:start] + 'EXCEPTIONS = {\n' + '\n'.join(f"    '{doc}',\n" for doc in self.DOCS) + '}\n' + text[end:])
+        # Recreate the two neighbouring exemptions that existed before the last split.
+        self.assertIn('EXCEPTIONS = set()', text)
+        entries = '\n'.join(f"    '{doc}',\n" for doc in self.DOCS)
+        check_docs.write_text(text.replace('EXCEPTIONS = set()', 'EXCEPTIONS = {\n' + entries + '}'))
         (self.root / '.gitignore').write_text('__pycache__/\n')
         (self.root / 'src').mkdir()
         (self.root / 'src' / 'a.rs').write_text('')

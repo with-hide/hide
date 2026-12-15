@@ -61,10 +61,10 @@ export const mobileRelayEnglish = {
   "mobile.scanner.browserDeniedBody": "Allow the camera for this page in your browser, or paste the QR link instead.",
   "mobile.scanner.openSettings": "Open Settings",
   "mobile.gather.computers": "Computers",
-  "mobile.gather.all": "All",
-  "mobile.gather.empty": "Nothing waits on you",
+  "mobile.gather.all": "All devices",
   "mobile.gather.update": "{{name}} needs an update",
-  "mobile.gather.omitted": "{{count}} more agents on {{name}} are not shown here · see them on that computer"
+  "mobile.gather.omitted": "{{count}} more agents on {{name}} are not shown here · see them on that computer",
+  "mobile.gather.turnBeyond": "{{count}} more on {{name}}"
 } as const;
 export const mobileRelayCatalogs = {
   en: mobileRelayEnglish,
@@ -130,10 +130,10 @@ export const mobileRelayCatalogs = {
     "mobile.scanner.browserDeniedBody": "브라우저에서 이 페이지의 카메라를 허용하거나, QR 링크를 붙여넣으세요.",
     "mobile.scanner.openSettings": "설정 열기",
     "mobile.gather.computers": "컴퓨터",
-    "mobile.gather.all": "모두",
-    "mobile.gather.empty": "지금 볼 것이 없어요",
+    "mobile.gather.all": "모든 기기",
     "mobile.gather.update": "{{name}} 업데이트 필요",
-    "mobile.gather.omitted": "{{name}}의 에이전트 {{count}}개는 여기 담지 못했어요 · 그 컴퓨터에서 보세요"
+    "mobile.gather.omitted": "{{name}}의 에이전트 {{count}}개는 여기 담지 못했어요 · 그 컴퓨터에서 보세요",
+    "mobile.gather.turnBeyond": "{{name}}에 {{count}}개 더"
   },
   "ja": {
     "mobile.relay.devices": "デバイス",
@@ -197,10 +197,10 @@ export const mobileRelayCatalogs = {
     "mobile.scanner.browserDeniedBody": "ブラウザでこのページのカメラを許可するか、QRリンクを貼り付けてください。",
     "mobile.scanner.openSettings": "設定を開く",
     "mobile.gather.computers": "コンピューター",
-    "mobile.gather.all": "すべて",
-    "mobile.gather.empty": "いま見るものはありません",
+    "mobile.gather.all": "すべてのデバイス",
     "mobile.gather.update": "{{name}} の更新が必要",
-    "mobile.gather.omitted": "{{name}} のほかのエージェント{{count}}件はここに表示されません · そのコンピューターで確認してください"
+    "mobile.gather.omitted": "{{name}} のほかのエージェント{{count}}件はここに表示されません · そのコンピューターで確認してください",
+    "mobile.gather.turnBeyond": "{{name}} にあと {{count}} 件"
   },
   "zh-CN": {
     "mobile.relay.devices": "设备",
@@ -264,9 +264,9 @@ export const mobileRelayCatalogs = {
     "mobile.scanner.browserDeniedBody": "请在浏览器中允许此页面使用相机，或粘贴二维码链接。",
     "mobile.scanner.openSettings": "打开设置",
     "mobile.gather.computers": "电脑",
-    "mobile.gather.all": "全部",
-    "mobile.gather.empty": "现在没有需要查看的内容",
+    "mobile.gather.all": "所有设备",
     "mobile.gather.update": "{{name}} 需要更新",
-    "mobile.gather.omitted": "{{name}} 另有 {{count}} 个智能体未在此显示 · 请在那台电脑上查看"
+    "mobile.gather.omitted": "{{name}} 另有 {{count}} 个智能体未在此显示 · 请在那台电脑上查看",
+    "mobile.gather.turnBeyond": "{{name}} 上还有 {{count}} 个"
   }
 } satisfies Catalogs<typeof mobileRelayEnglish>;

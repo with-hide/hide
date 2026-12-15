@@ -14,6 +14,8 @@ pub use account::{
     default_folder, resolve, resolve_rule,
 };
 pub mod composer;
+mod copies;
+pub use copies::{Copies, copy_name, replace_copies, runtime_kind};
 mod declarations;
 pub mod definition;
 pub use definition::{AccountPath, McpFormat, TrustFormat};
@@ -21,7 +23,7 @@ mod journey;
 pub mod scene;
 mod scene_declarations;
 pub mod usage;
-pub use declarations::ADAPTERS;
+pub use declarations::{ADAPTERS, ANTIGRAVITY_UPDATE_OFF};
 pub use journey::{
     JourneyAdapter, JourneyCells, JourneyLetter, JourneyScene, JourneyWake, journey_contract,
 };
@@ -206,8 +208,10 @@ pub struct ThreadReading {
     pub absent: &'static [(ThreadPart, CapabilityAbsence)],
 }
 
-/// The parts of a thread every agent's same-scenario sample is checked for
-/// (`hide-session/tests/it/thread.rs`).
+/// The parts of a thread every agent's samples are checked for
+/// (`hide-session/tests/it/thread.rs`): the first three in the sample of the
+/// same task, the model and the effort in the sample of the same one-word
+/// reply (docs/adr/0026-session-threads.md, What a reply ran with).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub enum ThreadPart {
     /// An image the operator attached or the agent read.
@@ -216,10 +220,27 @@ pub enum ThreadPart {
     FileChange,
     /// A command with its output and how it ended.
     CommandOutput,
+    /// The model a reply ran with, named by a record the reply follows.
+    Model,
+    /// The effort a reply ran with, named by a record the reply follows.
+    Effort,
 }
 
 impl ThreadPart {
-    pub const ALL: [Self; 3] = [Self::Image, Self::FileChange, Self::CommandOutput];
+    pub const ALL: [Self; 5] = [
+        Self::Image,
+        Self::FileChange,
+        Self::CommandOutput,
+        Self::Model,
+        Self::Effort,
+    ];
+}
+
+impl ThreadReading {
+    /// Whether the agent's records show `part`: it is not declared absent.
+    pub fn shows(&self, part: ThreadPart) -> bool {
+        !self.absent.iter().any(|(absent, _)| *absent == part)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1026,8 +1047,17 @@ impl AgentAdapter {
     }
 }
 
-/// Kind spellings, canonical ids and case variants share this one boundary.
+/// The adapter whose hooks, session reader and behavior an agent of `kind`
+/// runs on: a copy's (`based_on`) is its base's ([`runtime_kind`]). What
+/// starts a program or names an agent asks [`builtin_adapter`] instead.
 pub fn adapter(value: &str) -> Option<&'static AgentAdapter> {
+    builtin_adapter(runtime_kind(value))
+}
+
+/// The built-in agent `value` names itself, never a copy's base: what starts
+/// a program, or names or keys the agent, asks this. Kind spellings,
+/// canonical ids and case variants share this one boundary.
+pub fn builtin_adapter(value: &str) -> Option<&'static AgentAdapter> {
     let value = value.trim();
     ADAPTERS.iter().find(|row| {
         row.id.eq_ignore_ascii_case(value)
@@ -1054,11 +1084,11 @@ pub fn folder_trust_format(kind: &str) -> Option<TrustFormat> {
 /// Known identities use the kind's spelling; an unknown captured kind stays
 /// byte-for-byte intact, without granting it any adapter capability.
 pub fn canonical_kind(value: &str) -> &str {
-    adapter(value).map_or(value, |row| row.engine_kind)
+    builtin_adapter(value).map_or(value, |row| row.engine_kind)
 }
 
 pub fn start_kind(value: &str) -> Option<&'static str> {
-    let row = adapter(value)?;
+    let row = builtin_adapter(value)?;
     row.start.map(|_| row.engine_kind)
 }
 

@@ -592,6 +592,8 @@ mod tests {
             cwd: Some("/checkouts/fixture".into()),
             agent: Some("codex".into()),
             agent_status: "idle".into(),
+            inferred_blocker: false,
+            asks: None,
             agent_session: session.map(|value| SessionAgentSessionPayload {
                 kind: "id".into(),
                 value: value.into(),

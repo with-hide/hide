@@ -14,7 +14,7 @@ import { toPage } from "../../desktop/src/main/wirePath";
 import { openProject, withControl } from "./daemon-actions";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
-import { countSent, enterWorkspace, screenshot, showDocuments, showExplorer, showProjectRow } from "./wire";
+import { countSent, enterWorkspace, hideExplorer, screenshot, showDocuments, showExplorer, showProjectRow } from "./wire";
 import { chord, mod } from "./chords";
 import { draftId, seedDraft, storedDrafts } from "./drafts";
 import { dumpOnFailure } from "./failure-dump";
@@ -151,7 +151,7 @@ async function openCheckout(
     await row.click();
     await expect(row).toHaveAttribute("aria-current", "true");
     await showExplorer(page);
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
     await expect(page.locator(`[data-explorer-row="${repo}/src"]`)).toBeVisible();
 
     // Expand src and open the file into the preview tab.
@@ -556,11 +556,12 @@ test("editing a document marks it dirty, saves it, and a disk change asks how to
     expect(sent.get("file_conflict.reload")).toBe(1);
 
     // A tab with nothing of the operator's follows the file when something
-    // else writes it, as an agent does (file_changed).
-    const follows = sent.get("file_conflict.follow") ?? 0;
+    // else writes it, as an agent does (file_changed). The text on screen is
+    // the proof: a follow asked for an earlier change may be the one that
+    // reads this write, so the count of follow requests at that moment says
+    // nothing about it (with-hide/hide#3313).
     fs.writeFileSync(file, "export const answer = 7;\n");
     await expect(content).toContainText("export const answer = 7;");
-    expect(sent.get("file_conflict.follow")).toBeGreaterThan(follows);
     await expect(page.locator('[data-editor-dirty="true"]')).toHaveCount(0);
     await expect(page.locator("[data-editor-conflict]")).toHaveCount(0);
   } finally {
@@ -572,26 +573,28 @@ test("a refused save keeps the tab dirty and takes the saving mark off", async (
   const fixture = await openCheckout(page);
   const { file, sent } = fixture;
   try {
+    // The file stops being writable while its tab is open and holds nothing
+    // of its own yet. It is made so before the edit and before any save: a
+    // write Hide made to the shown file is announced (`file_changed`) and
+    // followed, and a follow that read the file after this change made the
+    // clean document read-only before the edit reached it, so no save was
+    // ever sent (with-hide/hide#3289). A permission change alone moves no
+    // file stamp, so nothing is followed here.
+    fs.chmodSync(file, 0o444);
     const content = page.locator('[data-editor-codemirror] .cm-content');
     await content.click();
     await page.keyboard.press("ControlOrMeta+KeyA");
-    await page.keyboard.type("export const answer = 42;\n");
-    await expect.poll(() => sent.get("file_save"), { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
-    await expect.poll(() => onDisk(file)).toBe("export const answer = 42;\n");
-
-    // A file the process can no longer write: the next autosave is refused, so
-    // the tab stops saying it is saving and stays dirty, with the detail in
-    // the diagnostic log (B5, D-10).
-    fs.chmodSync(file, 0o444);
-    const savesBefore = sent.get("file_save") ?? 0;
-    await content.click();
-    await page.keyboard.press("ControlOrMeta+KeyA");
     await page.keyboard.type("export const answer = 43;\n");
-    await expect.poll(() => sent.get("file_save"), { timeout: 5_000 }).toBeGreaterThan(savesBefore);
-    const tab = page.locator('[data-tab-kind="file"]');
-    await expect(tab).toHaveAttribute("data-saving", "false", { timeout: 10_000 });
+
+    // The autosave is refused where the save is shown, so the tab stops
+    // saying it is saving and stays dirty, the edit stays in the editor and
+    // the file keeps what it held (B5, D-10, S5.5 B15).
+    await expect.poll(() => sent.get("file_save"), { timeout: 5_000 }).toBeGreaterThanOrEqual(1);
+    await expect(page.locator('[data-editor-save-state="refused"]')).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('[data-tab-kind="file"]')).toHaveAttribute("data-saving", "false");
     await expect(page.locator('[data-editor-dirty="true"]')).toBeVisible();
-    await expect.poll(() => onDisk(file)).toBe("export const answer = 42;\n");
+    await expect(content).toContainText("export const answer = 43;");
+    expect(onDisk(file)).toBe(SOURCE);
   } finally {
     fs.chmodSync(file, 0o644);
     close(fixture);
@@ -817,6 +820,8 @@ test("a conflicted background tab is not closed away with its draft", async ({ p
     await page.locator(`[data-explorer-row="${repo}/README.md"]`).click();
     await page.locator('[data-editor-body] .cm-content').click();
     await page.keyboard.type("edit");
+    // The tree goes, so the tab strip has the desk's width and the background tab its close button (mission-152).
+    await hideExplorer(page);
 
     // Closing the conflicted tab from the strip must not discard its draft:
     // the close-save is refused, so the tab stays with the conflict showing.
@@ -954,12 +959,12 @@ test("Markdown opens in Live and toggles to source", async ({ page }) => {
     await page.keyboard.press("ControlOrMeta+End");
 
     // Live draws the heading and hides its hashes, draws the list bullets and
-    // the task checkbox, styles the link text and the fenced code (B6): the
+    // the task checkbox in its item's bullet place, styles the link text and the fenced code (B6): the
     // opening fence is the block's head row with its language and 복사, the
     // closing fence a hidden line (Doop N 1 나).
     await expect(page.locator(".cm-md-heading-1")).toHaveCount(1, { timeout: 20_000 });
     await expect(page.locator(".cm-md-heading-1")).toHaveText("Title");
-    await expect(page.locator(".cm-md-bullet")).toHaveCount(3);
+    await expect(page.locator(".cm-md-bullet")).toHaveCount(2);
     await expect(page.locator(".cm-md-checkbox")).toHaveCount(1);
     await expect(page.locator(".cm-md-link")).toHaveText("text");
     await expect(page.locator(".cm-md-code")).toHaveCount(1);
@@ -1284,9 +1289,9 @@ test("⌘P opens a file by name and ⌘K switches checkout", { tag: "@platform" 
     await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "closed");
 
     // ⌘P: hided indexes the checkout, ranks the typed name and opens it in the
-    // preview tab (B12). The open brings the lane back on the documents
-    // alone, and the Explorer opened beside them shows the row revealed (PRD
-    // lane-two-columns B7, B15; operator decision 2026-10-23).
+    // preview tab (B12). The open brings the lane back on the viewing column,
+    // its tree with it, which shows the row revealed (PRD lane-two-columns
+    // B7, B15; mission-152).
     await page.keyboard.press(chord("open_file"));
     const input = page.locator('[data-palette="Open file"] [data-palette-input]');
     await expect(input).toBeVisible();
@@ -1297,9 +1302,7 @@ test("⌘P opens a file by name and ⌘K switches checkout", { tag: "@platform" 
     await row.click();
     await expect(page.locator("[data-palette-input]")).toHaveCount(0);
     await expect(page.locator('[data-tab-kind="file"]').filter({ hasText: "main.ts" })).toHaveCount(1);
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toHaveCount(0);
-    await page.keyboard.press(chord("toggle_lane_explorer"));
-    await expect(page.locator('[data-lane="explorer"] [data-explorer]')).toBeVisible();
+    await expect(page.locator('[data-lane="tree"] [data-explorer]')).toBeVisible();
     await expect(page.locator(`[data-explorer-row="${repo}/src/main.ts"]`)).toHaveAttribute("data-selected", "true", { timeout: 10_000 });
     expect(sent.get("file_index") ?? 0).toBeGreaterThanOrEqual(1);
 

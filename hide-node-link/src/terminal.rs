@@ -437,6 +437,17 @@ pub trait TerminalNode: Send + Sync {
     /// reported, never written elsewhere.
     fn type_into(&self, target: KeyTarget, input: ScreenInput, typed_at_unix_ms: u64);
 
+    /// Hands `text` to the node of a guest's `pane` on this machine to type
+    /// as a prompt for its `agent` (the agent's kind, empty when none is
+    /// known), then Enter once the prompt's gap has passed, as one
+    /// submission ([`crate::prompt`]): a `hide pane send` with text and
+    /// Enter into a pane no engine of this machine's core holds. False when
+    /// nothing here took it: only a guest's tap does, since a pane of an
+    /// engine is typed into through it.
+    fn type_prompt(&self, _pane: &str, _agent: &str, _text: Vec<u8>) -> bool {
+        false
+    }
+
     /// The grid the screen draws the pane at; `new_view` is a view that has
     /// nothing drawn yet and needs a full frame.
     fn view(&self, pane: &str, size: GridSize, new_view: bool);

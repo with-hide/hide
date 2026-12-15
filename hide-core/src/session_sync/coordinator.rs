@@ -121,6 +121,16 @@ fn run_coordinator(
             ))
         }
     };
+    // A wait's command runs on its machine (mission-151), asked of that
+    // machine's node on workers, as its memory pressure is.
+    let mut run_workers = match &context.target {
+        SessionSyncTarget::Local { .. } => context
+            .node()
+            .map(|node| crate::wait_runner::RunWorkers::new(Arc::clone(node))),
+        SessionSyncTarget::Remote { target_id, .. } => Some(crate::wait_runner::RunWorkers::new(
+            crate::runtime::InboundLink::for_device(target_id, context.runtime.clone()),
+        )),
+    };
     // A listening port is its machine's: the local coordinator looks at this
     // machine's, and a node that dials this core is asked for its own.
     let mut ports_reader = context
@@ -273,9 +283,16 @@ fn run_coordinator(
                 .map(|duration| duration.as_millis().min(u64::MAX as u128) as u64)
                 .unwrap_or(0);
             if let Some(runtime) = context.runtime.upgrade() {
+                let mut runs = crate::runtime::wait_runs::RunWork::default();
                 let changed = match runtime.lock() {
                     Ok(mut guard) => {
                         let changed = guard.tick_async_operations(now_unix_ms);
+                        // The runs due on this machine start on its workers,
+                        // and the runs let go of are stopped, once the lock
+                        // is let go (mission-151).
+                        if run_workers.is_some() {
+                            runs = guard.take_wait_runs(context.read_target(), now_unix_ms);
+                        }
                         // Each machine decides its own agents' sleep: this
                         // core's, or a node's that dials it.
                         changed
@@ -284,8 +301,13 @@ fn run_coordinator(
                                 // (PRD automations D-21).
                                 SessionSyncTarget::Local { .. } => {
                                     guard.tick_agent_sleep(now_unix_ms)
+                                        | guard.tick_desk_mission_inputs()
                                         | guard.tick_automations(now_unix_ms)
                                         | guard.tick_pane_viewing(now_unix_ms)
+                                        // A pane move asked again once its
+                                        // interval ends, on a quiet machine
+                                        // too.
+                                        | guard.tick_relocation_retries(now_unix_ms)
                                         // Every machine's waits are this
                                         // core's (PRD core-wait D-10).
                                         | guard.tick_waits(now_unix_ms)
@@ -298,11 +320,16 @@ fn run_coordinator(
                     Err(_) => false,
                 };
                 drop(runtime);
+                if let Some(workers) = run_workers.as_mut() {
+                    workers.stop(runs.stop);
+                    workers.start(runs.start);
+                }
                 if changed {
                     context.notifier.notify();
                 }
             }
             if labels.as_mut().is_some_and(|worker| {
+                exchange_threads(&context, worker);
                 take_label_switch(&context, worker)
                     | take_session_rereads(&context, worker)
                     | worker.tick(Instant::now())
@@ -319,14 +346,12 @@ fn run_coordinator(
             }
         }
 
-        // With no window attached only label work runs; these readers feed
-        // nothing else (PRD labels-in-hided B29). The usage reader also runs
-        // while background Memory analysis needs the weekly figure (PRD
-        // project-memory-v2 D-10 b).
+        // Only readers with a consumer in the daemon keep running without
+        // a window, including code-host reads for missions and open waits.
         let window_attached = window_reads(&context, worktree_reader.as_mut());
         let connected = pulled.is_some();
         let run_background_reads = connected && !defer_background_reads && window_attached;
-        // The worktree catalog is the one reader below that runs with no
+        // The worktree catalog also runs with no
         // window: a mission is made in a checkout the catalog lists, on a
         // machine nobody has a window open on too (PRD device-connect-iroh
         // D-72). Its Git watch still rests then (`window_reads`).
@@ -353,6 +378,12 @@ fn run_coordinator(
             && let Some(reader) = device_agents_reader.as_mut()
             && let Some(Some(diagnosis)) = reader.read_if_due()
             && !publish_device_agents(&context, diagnosis)
+        {
+            return;
+        }
+        // A wait's run answers with no window attached too.
+        if let Some(workers) = run_workers.as_mut()
+            && !publish_wait_runs(&context, workers.finished())
         {
             return;
         }
@@ -415,17 +446,6 @@ fn run_coordinator(
                 }
             }
 
-            if let Some(reader) = github_reader.as_mut() {
-                let Some(request) = read_github_request(&context) else {
-                    return;
-                };
-                if let Some(github) = reader.read_if_due(request)
-                    && !publish_github(&context, github)
-                {
-                    return;
-                }
-            }
-
             for (host, reader) in &mut watch_readers {
                 let Some(request) = read_github_poll_request(&context, *host) else {
                     return;
@@ -460,19 +480,13 @@ fn run_coordinator(
             }
         }
 
-        // With no window, the projects an open wait reads are read on their
-        // host's read clock, and only they (PRD core-wait D-12).
-        if read_worktrees
-            && !window_attached
-            && matches!(context.target, SessionSyncTarget::Local { .. })
-            && let Some(reader) = github_reader.as_mut()
-        {
-            let Some(request) = read_github_wait_request(&context) else {
+        if read_worktrees && let Some(reader) = github_reader.as_mut() {
+            let Some(request) = read_github_request(&context, window_attached) else {
                 return;
             };
             if let Some(request) = request
                 && let Some(github) = reader.read_if_due(request)
-                && !publish_github_part(&context, github)
+                && !publish_github(&context, github, window_attached)
             {
                 return;
             }
@@ -630,6 +644,7 @@ fn run_coordinator(
                     let changed = worker.drain(Instant::now(), unix_now_ms())
                         | exchange_pull_requests(&context, worker);
                     hand_memory_receipts(&context, worker);
+                    exchange_threads(&context, worker);
                     changed
                 }) && let Some(current) = pulled.as_ref()
                     && !publish_session(
@@ -1103,6 +1118,35 @@ fn take_label_switch(context: &SessionSyncContext, worker: &mut LabelWorker) -> 
     })
 }
 
+/// Hands the desk what this machine's worker judged of the Hide Bot
+/// threads, and the worker the threads' turn news, under one brief lock
+/// (PRD bot-thread-analysis D-01, D-03):
+/// the desk keeps the threads, and a device's worker reads none. A thread's
+/// row is the desk's section, so the notifier is told when one moved; the
+/// panes' projection does not change.
+fn exchange_threads(context: &SessionSyncContext, worker: &mut LabelWorker) {
+    if !context.is_local() {
+        return;
+    }
+    let labels = worker.take_thread_labels();
+    let Some(runtime) = context.runtime.upgrade() else {
+        return;
+    };
+    let Ok(mut guard) = runtime.lock() else {
+        return;
+    };
+    let moved = !labels.is_empty() && guard.desk_thread_labels(labels);
+    let news = guard.take_thread_news();
+    drop(guard);
+    drop(runtime);
+    if moved {
+        context.notifier.notify();
+    }
+    if !news.turns.is_empty() || !news.gone.is_empty() {
+        worker.observe_threads(news, Instant::now(), unix_now_ms());
+    }
+}
+
 /// Hands this machine's worker the panes whose sessions typed input waits
 /// to see recorded (`Runtime::take_session_rereads`), under one brief lock.
 /// A device's worker reads on its own machine and is handed none.
@@ -1178,6 +1222,7 @@ fn begin_read_connection(context: &SessionSyncContext, snapshot_started_at: Inst
         return false;
     };
     guard.begin_read_connection(context.read_target());
+    guard.release_join_barriers(context.read_target(), snapshot_started_at);
     let changed =
         guard.release_pane_move_publication_barriers(context.read_target(), snapshot_started_at);
     drop(guard);
@@ -1361,59 +1406,28 @@ fn read_worktrees_request(
     Some(request)
 }
 
-/// The GitHub read due now.
+/// The code-host read due now. Without a window there may be no work
+/// for this machine. The outer none is a core that is gone.
 fn read_github_request(
     context: &SessionSyncContext,
-) -> Option<crate::code_host::read::GithubRequest> {
-    let runtime = context.runtime.upgrade()?;
-    let request = {
-        let mut guard = runtime.lock().ok()?;
-        let now = Instant::now();
-        match &context.target {
-            SessionSyncTarget::Local { .. } => {
-                guard.reread_pending_checks(now);
-                guard.reread_stale_github(now);
-                guard.ask_polled_changes(now);
-                guard.github_request()
-            }
-            SessionSyncTarget::Remote { target_id, .. } => {
-                guard.device_github_request(target_id, now)
-            }
-        }
-    };
-    drop(runtime);
-    Some(request)
-}
-
-/// The GitHub read due now with no window attached: the projects an open
-/// wait reads, or none. The outer none is a core that is gone.
-fn read_github_wait_request(
-    context: &SessionSyncContext,
+    window_attached: bool,
 ) -> Option<Option<crate::code_host::read::GithubRequest>> {
     let runtime = context.runtime.upgrade()?;
-    let request = runtime.lock().ok()?.github_wait_request(Instant::now());
-    drop(runtime);
-    Some(request)
-}
-
-/// Takes the answer to a read of some projects (`read_github_wait_request`).
-/// False when the core is gone.
-fn publish_github_part(
-    context: &SessionSyncContext,
-    answer: crate::code_host::read::GithubAnswer,
-) -> bool {
-    let Some(runtime) = context.runtime.upgrade() else {
-        return false;
-    };
-    let changed = match runtime.lock() {
-        Ok(mut guard) => guard.ingest_github_part(answer.snapshot, &answer.request),
-        Err(_) => return false,
-    };
-    drop(runtime);
-    if changed {
-        context.notifier.notify();
+    let mut guard = runtime.lock().ok()?;
+    let now = Instant::now();
+    let target = context.read_target();
+    if !window_attached {
+        return Some(guard.github_background_request(target, now));
     }
-    true
+    Some(Some(match target {
+        None => {
+            guard.reread_pending_checks(now);
+            guard.reread_stale_github(now);
+            guard.ask_polled_changes(now);
+            guard.github_request()
+        }
+        Some(device) => guard.device_github_request(device, now),
+    }))
 }
 
 /// What `host`'s watch reads now: this machine's projects on it with open
@@ -1633,12 +1647,16 @@ fn publish_worktrees(
 fn publish_github(
     context: &SessionSyncContext,
     answer: crate::code_host::read::GithubAnswer,
+    window_attached: bool,
 ) -> bool {
     let Some(runtime) = context.runtime.upgrade() else {
         return false;
     };
     let changed = match runtime.lock() {
         Ok(mut guard) => match &context.target {
+            SessionSyncTarget::Local { .. } if !window_attached => {
+                guard.ingest_github_part(answer.snapshot, &answer.request)
+            }
             SessionSyncTarget::Local { .. } => {
                 let current = guard.github_request() == answer.request;
                 guard.ingest_github_answer(answer.snapshot, current)
@@ -1740,6 +1758,34 @@ fn publish_ports(
     true
 }
 
+/// Hands each finished run's answer, and each stop's, in to be judged under
+/// the lock; false when the runtime is gone.
+fn publish_wait_runs(context: &SessionSyncContext, ended: crate::wait_runner::Ended) -> bool {
+    if ended.is_empty() {
+        return true;
+    }
+    let Some(runtime) = context.runtime.upgrade() else {
+        return false;
+    };
+    let Ok(mut guard) = runtime.lock() else {
+        return false;
+    };
+    let now = crate::runtime::unix_milliseconds();
+    for (token, answer) in ended.stops {
+        guard.ingest_wait_run_stop(token, answer, now);
+    }
+    let mut moved = false;
+    for (owner, token, result) in ended.runs {
+        moved |= guard.ingest_wait_run(&owner, token, result, now);
+    }
+    drop(guard);
+    drop(runtime);
+    if moved {
+        context.notifier.notify();
+    }
+    true
+}
+
 fn publish_memory_pressure(
     context: &SessionSyncContext,
     reading: crate::memory_pressure::PressureReading,
@@ -1750,7 +1796,12 @@ fn publish_memory_pressure(
     let Ok(mut guard) = runtime.lock() else {
         return false;
     };
-    guard.ingest_memory_pressure(context.read_target(), reading);
+    let moved = guard.ingest_memory_pressure(context.read_target(), reading);
+    drop(guard);
+    drop(runtime);
+    if moved {
+        context.notifier.notify();
+    }
     true
 }
 

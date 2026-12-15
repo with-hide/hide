@@ -47,7 +47,7 @@ export function PrsScreen() {
       <ScreenHead
         title={t("mobile.prs.title")}
         line={prs && count > 0 ? (
-          <p className="break-keep wrap-anywhere" data-phone-prs-open={count}>
+          <p className="break-keep" data-phone-prs-open={count}>
             {[names, t("mobile.prs.count", { count })].filter(Boolean).join(" · ")}
           </p>
         ) : null}
@@ -127,7 +127,7 @@ function Row({ entry, showProject }: { entry: PrEntry; showProject: boolean }) {
           reason={pr.reason}
           group={pr.group}
           approvals={review && approvalCount(review) ? <ApprovalCount review={review} /> : null}
-          className="whitespace-normal break-keep text-body wrap-anywhere"
+          className="whitespace-normal break-keep text-body"
           data-phone-pr-line="true"
         />
         {showProject ? <span className="min-w-0 truncate text-muted-foreground">{project.label}</span> : null}

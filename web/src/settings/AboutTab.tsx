@@ -31,6 +31,7 @@ export function AboutTab({ actions }: { actions: Actions }) {
         <Value>{daemon ? daemon.version : t("settings.unavailable")}</Value>
       </Row>
       <UpdateRows />
+      <AutoMatchRow actions={actions} />
       <Disclosure title={t("settings.details")} data-settings-details="true">
         <Row label={t("settings.process")}>
           <Value>{daemon ? t("settings.processValue", { pid: String(daemon.pid), schema: String(daemon.schema_version) }) : t("settings.unavailable")}</Value>
@@ -129,6 +130,38 @@ export function UpdateRows() {
         />
       </Row>
     </>
+  );
+}
+
+/**
+ * This computer's choice to keep itself matched to the computers that open
+ * it (issue 3786): while it is on, a computer that opens this one and runs
+ * a newer release has this one update itself at once. It is this computer's
+ * own, as its daemon tells its core, so a computer that opens this one turns
+ * it on or off here through this computer's screen, as from its own Help.
+ * A build from source never updates and has no row; nor does a core before
+ * the choice, which tells nothing.
+ */
+export function AutoMatchRow({ actions }: { actions: Pick<Actions, "pairing"> }) {
+  const { t } = useInterfaceTranslation();
+  const own = useShellStore((s) => s.rest?.navigator?.own_updates ?? null);
+  if (!own || own.takes === "source") return null;
+  return (
+    <Row
+      label={
+        <span className="flex min-w-0 flex-col gap-xxs">
+          <span>{t("settings.update.autoMatch")}</span>
+          <span className="text-body text-muted-foreground">{t("settings.update.autoMatchNote")}</span>
+        </span>
+      }
+    >
+      <Switch
+        checked={own.auto_match}
+        onCheckedChange={(on) => actions.pairing("auto_match_here", { on })}
+        aria-label={t("settings.update.autoMatch")}
+        data-update-auto-match={String(own.auto_match)}
+      />
+    </Row>
   );
 }
 

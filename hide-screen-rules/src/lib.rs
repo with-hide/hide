@@ -181,10 +181,12 @@ pub struct Manifest {
     pub rules: Vec<Rule>,
 }
 
-/// What the screen a rule matches asks the operator, when it is a question
-/// Hide answers before it starts the agent: a key of Hide's own, not of
-/// the copied grammar, and a value it does not know is refused.
-#[derive(Debug, Deserialize, Clone, Copy, PartialEq, Eq)]
+/// What the screen a rule matches asks of a person, when it is a stop only
+/// a person ends: a key of Hide's own, not of the copied grammar, read by
+/// Hide alone, and a value it does not know is refused. A start that has
+/// not registered names the folder trust question and the sign-in screen,
+/// and a row stopped on any of them says which, in the operator's language.
+#[derive(Debug, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Asks {
     /// The agent's question whether to trust the folder it starts in, which
@@ -195,6 +197,29 @@ pub enum Asks {
     /// The agent's screen that asks a person to sign in before it does
     /// anything, which only someone at the pane answers.
     SignIn,
+    /// The agent's menu for a session begun under another account than the
+    /// one signed in now, which only someone at the pane answers by picking
+    /// the account.
+    AnotherAccount,
+    /// The agent refused a send and waits for a person to fix what it names
+    /// (an account, a login, a model) and send again.
+    RefusedSend,
+    /// The account reached its usage limit, which a reset or another account
+    /// ends.
+    UsageLimit,
+}
+
+impl Asks {
+    /// The value's name as a definition writes it.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::FolderTrust => "folder_trust",
+            Self::SignIn => "sign_in",
+            Self::AnotherAccount => "another_account",
+            Self::RefusedSend => "refused_send",
+            Self::UsageLimit => "usage_limit",
+        }
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize, Clone)]

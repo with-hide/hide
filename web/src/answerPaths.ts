@@ -27,7 +27,7 @@ import { hostBridge } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import type { DeskOutput } from "./desk";
 import { projectPlace } from "./projects";
-import { catalogWorkspaces, checkoutAtRoot, localDeviceId, type SnapshotRest } from "./snapshot";
+import { catalogWorkspaces, checkoutAtRoot, localDeviceId, type CheckoutPlace, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { pathLookups, probePaths, terminalPathOwner } from "./terminalLinkProvider";
 import { absolutePathRoot, longestRoot, normalize, parseToken, pathBelow, underFolder } from "./terminalLinks";
@@ -141,33 +141,41 @@ function lexicalOwner(rest: SnapshotRest | null, device: string, path: string): 
 export const MAX_THREAD_FOLDERS = 8;
 
 /**
- * Where a Hide Bot thread's own words read a relative path, and the projects its replies tab's `파일` lists (operator
- * 2026-12-04): first each file the bot itself opened in the thread (`opened`, the thread's own Views), its own folder and
- * each above it up to the checkout that holds it, nearest first, since the bot's relative path is relative to where it
- * worked; then the projects its sessions went to, at their home checkouts. Every checkout root is kept before any folder
- * between a file and its root (`MAX_THREAD_FOLDERS` counts both), so a file opened deep inside a checkout never pushes a
- * root out; a file no listed checkout holds, or one not written as an absolute path, adds nothing.
+ * The registered checkout a file a thread opened lies in, null for a web address, a relative path, or a file outside
+ * every listed checkout. A View's `checkout` is the key of the list that holds it, a checkout's folder or, for one on
+ * Hide Bot's desk, the desk's key (`hide:desk`, `DESK_CALLER`), which names no folder: the file's own checkout is then
+ * read from its path.
  */
-export function threadPlaces(rest: SnapshotRest | null, projects: readonly ThreadProject[], opened: readonly DeskOutput[]): { projects: ThreadProject[]; folders: AnswerFolder[] } {
-  const listed: ThreadProject[] = [...projects];
+export function fileCheckout(rest: SnapshotRest | null, file: Pick<DeskOutput, "path" | "device_id" | "checkout">): CheckoutPlace | null {
+  if (file.path === null || !absolutePathRoot(file.path)) return null;
+  const device = file.device_id ?? localDeviceId(rest);
+  const listedRoot = file.checkout ? checkoutAtRoot(rest, device, file.checkout) : null;
+  if (listedRoot) return listedRoot;
+  const owner = lexicalOwner(rest, device, normalize(file.path));
+  return owner ? checkoutAtRoot(rest, device, owner) : null;
+}
+
+/**
+ * The folders a Hide Bot thread's own words read a relative path under (operator 2026-12-04): first each file the bot
+ * itself opened in the thread (`opened`, the thread's own Views), its own folder and each above it up to the checkout
+ * that holds it, nearest first, since the bot's relative path is relative to where it worked; then the projects the
+ * thread worked in (`DeskThreadRow.projects`, the core's record, which holds those files' projects too), at their home
+ * checkouts. Every checkout root is kept before any folder between a file and its root (`MAX_THREAD_FOLDERS` counts
+ * both), so a file opened deep inside a checkout never pushes a root out; a file no listed checkout holds, or one not
+ * written as an absolute path, adds nothing, and a project Hide no longer lists has no home to read under.
+ */
+export function threadFolders(rest: SnapshotRest | null, projects: readonly ThreadProject[], opened: readonly DeskOutput[]): AnswerFolder[] {
   const chains: { device: string; between: string[]; root: string }[] = [];
   for (const file of opened) {
-    if (file.path === null || !absolutePathRoot(file.path)) continue;
-    const device = file.device_id ?? localDeviceId(rest);
+    const place = fileCheckout(rest, file);
+    if (!place || file.path === null) continue;
+    const device = place.device;
     const path = normalize(file.path);
-    // A View's `checkout` is the key of the list that holds it, a checkout's folder or, for one on Hide Bot's desk, the
-    // desk's key (`hide:desk`, `DESK_CALLER`), which names no folder: the file's own checkout is then read from its path.
-    const listedRoot = file.checkout ? checkoutAtRoot(rest, device, file.checkout) : null;
-    const owner = listedRoot ? null : lexicalOwner(rest, device, path);
-    const place = listedRoot ?? (owner ? checkoutAtRoot(rest, device, owner) : null);
-    if (!place) continue;
     const top = place.checkout.path.replace(/\/+$/u, "");
     // The folders between the file and its root, by the rule that found the root (`pathBelow`), so a Windows path
     // written in another case than its checkout still gives them; each is spelled from the root as registered.
     const below = pathBelow(path, top);
     if (below === null) continue;
-    const workspace = catalogWorkspaces(rest).find((one) => one.id === place.workspace);
-    if (workspace && !listed.some((one) => one.id === workspace.id)) listed.push({ id: workspace.id, label: workspace.label });
     const steps = below.split("/").slice(0, -1);
     const between = steps.map((_, at) => `${top}/${steps.slice(0, steps.length - at).join("/")}`);
     chains.push({ device, between, root: top });
@@ -194,12 +202,12 @@ export function threadPlaces(rest: SnapshotRest | null, projects: readonly Threa
     add({ device: chain.device, cwd: chain.root });
   }
   for (const home of homes) add(home);
-  return { projects: listed, folders: folders.slice(0, Math.max(MAX_THREAD_FOLDERS, 0)) };
+  return folders.slice(0, Math.max(MAX_THREAD_FOLDERS, 0));
 }
 
-/** The places' content as one string, so a caller keeps one value while a new snapshot leaves them as they were. */
-export function threadPlacesKey(places: { projects: readonly ThreadProject[]; folders: readonly AnswerFolder[] }): string {
-  return [...places.projects.map((project) => `p\t${project.id}\t${project.label}`), ...places.folders.map((folder) => `f\t${folder.device}\t${folder.cwd}`)].join("\n");
+/** The folders' content as one string, so a caller keeps one value while a new snapshot leaves them as they were. */
+export function threadFoldersKey(folders: readonly AnswerFolder[]): string {
+  return folders.map((folder) => `${folder.device}\t${folder.cwd}`).join("\n");
 }
 
 type Check = { exists: boolean; at: number };

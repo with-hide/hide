@@ -281,7 +281,12 @@ final class QRScannerViewController: UIViewController, AVCaptureMetadataOutputOb
         super.viewWillAppear(animated)
         if mode == .scanning, preview != nil {
             let session = session
-            queue.async { if !session.isRunning { session.startRunning() } }
+            queue.async { [weak self] in
+                if !session.isRunning { session.startRunning() }
+                // The preview converts the frame into the read area by the camera's picture, and the first layout ran
+                // before the camera started: convert it again now that it runs, so the area never rests on that order.
+                DispatchQueue.main.async { self?.view.setNeedsLayout() }
+            }
         }
     }
 

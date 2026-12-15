@@ -105,6 +105,8 @@ impl Runtime {
         let changed =
             self.expire_dormant_confirmation(now_unix_ms) | self.fail_unstarted_wakes(now_unix_ms);
         let changed = self.decide_agent_sleep(None, now_unix_ms) | changed | woke;
+        // Hide Bot's seats rest by the same setting (mission-132).
+        let changed = self.desk_sleep_seats(now_unix_ms) | changed;
         // A node at work long enough with no push warns its Conductor
         // (with-hide/hide-private#552).
         let changed = self.warn_missions(now_unix_ms) | changed;
@@ -213,7 +215,7 @@ impl Runtime {
             &self.delivery_ledger,
         ) {
             (Some(_), Ok(ledger)) => (
-                PaneSessions::letters(ledger),
+                PaneSessions::letters(ledger, |actor| self.turn_asks(actor)),
                 PaneSessions::conductors(ledger, &self.missions.book),
             ),
             _ => (PaneSessions::default(), PaneSessions::default()),
@@ -324,14 +326,15 @@ impl Runtime {
     /// Nothing on screen changes and no idle clock moves; a failed read is
     /// logged when it first fails, or fails anew. An answer that lands after
     /// its device was removed is dropped, as its stored one went with it
-    /// (`forget_device_sleep`).
+    /// (`forget_device_sleep`). Whether what a wait on free memory shows as
+    /// unread moved, which the caller announces (mission-151).
     pub(crate) fn ingest_memory_pressure(
         &mut self,
         device: Option<&str>,
         reading: crate::memory_pressure::PressureReading,
-    ) {
+    ) -> bool {
         if device.is_some_and(|device| !self.device_registration_exists(device)) {
-            return;
+            return false;
         }
         let machine = device.unwrap_or(self.node.as_str()).to_owned();
         if let Err(error) = &reading.answer
@@ -347,7 +350,16 @@ impl Runtime {
                 "message": error,
             }));
         }
-        self.memory_pressure.insert(machine, reading);
+        let shape = reading.shape();
+        let before = self
+            .memory_pressure
+            .insert(machine, reading)
+            .map(|before| before.shape());
+        let moved = before != Some(shape) && self.has_memory_waits();
+        if moved {
+            self.wait_rows_moved();
+        }
+        moved
     }
 
     /// Reconciles the records with a fresh local session before it is
@@ -923,13 +935,18 @@ impl Runtime {
         session: &str,
         except: &str,
     ) -> Option<String> {
-        let kind = hide_agent_adapter::canonical_kind(kind);
+        // One conversation has one writer, whichever of the runtime's copies
+        // holds it, so the kinds are compared as runtimes.
+        let runtime = |kind: &str| {
+            hide_agent_adapter::canonical_kind(hide_agent_adapter::runtime_kind(kind)).to_owned()
+        };
+        let kind = runtime(kind);
         self.machine_agents(device)
             .iter()
             .find(|agent| {
                 agent.pane_id != except
                     && agent.sleep.is_none()
-                    && hide_agent_adapter::canonical_kind(&agent.agent_kind) == kind
+                    && runtime(&agent.agent_kind) == kind
                     && agent.session_id.as_deref() == Some(session)
             })
             .map(|agent| agent.pane_id.clone())
@@ -1356,6 +1373,7 @@ impl Runtime {
         self.node_sleep_next_decision_unix_ms.remove(device);
         self.node_sleep_shown_tabs.remove(device);
         self.memory_pressure.remove(device);
+        self.missions.memory_released.remove(device);
     }
 
     fn agent_sleep_tab_panes(&self, tab_id: &str) -> Vec<String> {

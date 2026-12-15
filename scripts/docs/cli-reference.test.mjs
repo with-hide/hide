@@ -39,6 +39,8 @@ test("alternatives inside one word are one command each, and a `|` inside bracke
   // A `|` between whole commands is one command each, with its own arguments.
   assert.deepEqual(expand("hide memory show <card> | search <words> | add <text>"), ["memory show", "memory search", "memory add"]);
   assert.deepEqual(expand("hide <path>, hide ."), []);
+  // A quoted placeholder is an argument, not part of the command's name.
+  assert.deepEqual(expand('hide wait run "<command>" [--every <1m>] [--timeout <5m>] [--for <2h|3d>]'), ["wait run"]);
 });
 
 test("the first screen's rows are its topics, under the group named on a group's first row, and a topic its last lines name", () => {

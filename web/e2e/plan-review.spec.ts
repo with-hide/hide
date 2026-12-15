@@ -68,10 +68,10 @@ test("a plan put up for review asks on the pane, the agent's approval clears it,
     // The review is the agent's question: the pane's ask band says it, in
     // the interface language, from the subject the core sent (B14).
     await expect(page.locator('[data-pane-header-band="answer"]')).toContainText("Task steps review · 4 steps");
-    // The visible pane has read the core's question: the project tree is quiet,
-    // while the header and the read task card keep the request until answered.
+    // The visible pane has read the core's question: it stays the row's second line until answered, in the project tree
+    // as on the header and the read task card (mission-132 ②, ④).
     const sidebar = page.locator("[data-sidebar-content]").first();
-    await expect(sidebar.locator(`[data-pane="${pane}"] [data-agent-line]`)).toHaveCount(0);
+    await expect(sidebar.locator(`[data-pane="${pane}"] [data-agent-line="request"]`)).toContainText("Task steps review · 4 steps");
     const tasks = await showTasks(page);
     const task = tasks.locator(`[data-task-row="${pane}"]`);
     await expect(task).toHaveAttribute("data-task-read", "true");

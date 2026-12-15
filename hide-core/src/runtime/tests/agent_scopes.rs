@@ -224,8 +224,8 @@ fn revisit_tasks_stand_oldest_first_and_the_current_state_wins() {
 fn a_read_ask_leaves_needs_you_and_rests_with_its_ask_kept() {
     // Operator decision 2026-11-23: 내 차례 is the group, so an ask the
     // operator already read rests, drawn read, and counts in no 내 차례; the
-    // newest unread ask stands on top (2026-11-14), and where the read ones
-    // stand in 쉬는 중 is the shell's (`restingOrder` in web/src/taskList.ts).
+    // newest unread ask stands on top (2026-11-14), and a read ask rests by
+    // when it was asked, the newest first (`tasks::Standing`).
     use crate::agent_state::sessions::Revisit;
     let mut runtime = runtime();
     let mut base = rows().remove(1);
@@ -281,17 +281,79 @@ fn a_read_ask_leaves_needs_you_and_rests_with_its_ask_kept() {
         [
             ("unread_new", TaskState::NeedsYou, false),
             ("unread_old", TaskState::NeedsYou, false),
-            ("read_old", TaskState::Resting, true),
             ("read_new", TaskState::Resting, true),
+            ("read_old", TaskState::Resting, true),
         ]
     );
     assert_eq!(tasks.needs_you, 2);
 }
 
 #[test]
+fn resting_tasks_stand_by_the_time_each_shows() {
+    // Operator decision 2026-11-26: 쉬는 중 stands newest first by the time
+    // each row shows, a read ask's since it was asked and every other its
+    // latest prompt, so a read ask stands among the rest; an unknown time
+    // stands last. The desktop's 태스크 list and the phone's both keep it.
+    use crate::agent_state::sessions::Revisit;
+    let mut runtime = runtime();
+    let mut base = rows().remove(1);
+    base.lineage_parent_pane_id = None;
+    base.group = "seen".into();
+    base.set_activity("stopped");
+    let rest = |id: &str, prompted: Option<u64>, activity: &str| {
+        let mut agent = base.clone();
+        agent.pane_id = id.into();
+        agent.last_prompt_at_unix_ms = prompted;
+        agent.last_activity = activity.into();
+        agent
+    };
+    let asked = |id: &str, since: u64| {
+        let mut agent = rest(id, Some(50), "9");
+        agent.revisit = Some(Revisit {
+            starred: false,
+            read_ask: true,
+            since_unix_ms: since,
+        });
+        agent
+    };
+    runtime.snapshot.navigator.agents = vec![
+        rest("unknown", None, "8"),
+        rest("rest_old", Some(150), "9"),
+        asked("read_old", 100),
+        rest("rest_new", Some(400), "1"),
+        asked("read_new", 200),
+    ];
+    let names = ["unknown", "rest_old", "read_old", "rest_new", "read_new"];
+    let checkouts: Vec<_> = names
+        .iter()
+        .map(|name| {
+            checkout(
+                "project",
+                name,
+                &format!("/{name}"),
+                Some(pane(name, &format!("/{name}"))),
+            )
+        })
+        .collect();
+    runtime.snapshot.navigator.workspaces =
+        vec![workspace("project", "Project", "/fixture", checkouts)];
+    assert!(runtime.refresh_agent_scopes());
+    let tasks = &runtime.snapshot.navigator.workspaces[0].agent_scope.tasks;
+    assert_eq!(
+        tasks
+            .cards
+            .iter()
+            .map(|c| c.root.as_str())
+            .collect::<Vec<_>>(),
+        ["rest_new", "read_new", "rest_old", "read_old", "unknown"]
+    );
+}
+
+#[test]
 fn tasks_stand_by_state_and_fold_a_merged_worktree_as_cleanup() {
-    // B7, B9: Needs You, blocked, working, waiting, done, then resting and
-    // the cleanup fold; the stage bar follows the task's PRs and worktrees.
+    // B7, B9: Needs You, blocked, 작업 중 by the latest request (working
+    // and waiting alike, operator decision 2026-12-06), done, then resting
+    // and the cleanup fold; the stage bar follows the task's PRs and worktrees.
     let mut runtime = runtime();
     let mut base = rows().remove(1);
     base.lineage_parent_pane_id = None;
@@ -305,12 +367,15 @@ fn tasks_stand_by_state_and_fold_a_merged_worktree_as_cleanup() {
     };
     let mut waiting = agent("waiting", "working", "none", "stopped");
     waiting.wait = Some(crate::model::AgentWait::Children);
+    waiting.last_prompt_at_unix_ms = Some(100);
+    let mut working = agent("working", "working", "none", "working");
+    working.last_prompt_at_unix_ms = Some(200);
     runtime.snapshot.navigator.agents = vec![
         agent("resting", "seen", "none", "stopped"),
         agent("merged", "seen", "none", "stopped"),
         agent("done", "done", "none", "stopped"),
         waiting,
-        agent("working", "working", "none", "working"),
+        working,
         agent("blocked", "needs_you", "error", "stopped"),
         agent("asks", "needs_you", "question", "stopped"),
     ];

@@ -43,7 +43,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use hide_core::agent_state::phone::Projection;
+use hide_core::agent_state::phone::{PhoneBots, PhoneMissions, Projection};
+use hide_core::agent_state::push::OwnAsks;
 use hide_core::core_calls::{self, Agent, Asked, CoreItem, CoreLink, Letter, Outcome, Party};
 use hide_core::notice_place::Seat;
 use hide_peer::PeerEvent;
@@ -175,6 +176,12 @@ pub trait Cores: Send + Sync + 'static {
     /// machine `key` to count beside its own: the core hands them only to a
     /// machine that holds an active grant to open this one.
     fn usage(&self, key: &str, ask: Value) -> Result<Value, String>;
+    /// This machine's own agent catalog, for machine `key` that opens it
+    /// (with-hide/hide#3747), once its own wait for a model read is over.
+    fn catalog(&self, key: &str) -> Result<Value, String>;
+    /// What the path `command` names is among this machine's projects, for
+    /// machine `key`, which starts an agent here (with-hide/hide#3755).
+    fn project(&self, key: &str, command: Value) -> Result<Value, String>;
     /// Hands the core what machine `key` told of its own work, whole, or
     /// that it tells no more: its stream ended. The core lists it only for
     /// a connected machine this one opens.
@@ -217,6 +224,14 @@ impl Cores for CoreHandle {
         self.core_usage(key, ask)
     }
 
+    fn catalog(&self, key: &str) -> Result<Value, String> {
+        self.core_catalog(key)
+    }
+
+    fn project(&self, key: &str, command: Value) -> Result<Value, String> {
+        self.core_project(key, command)
+    }
+
     fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
         let event = json!({
             "schema_version": hide_core::SCHEMA_VERSION,
@@ -242,6 +257,43 @@ impl WorkNamed for crate::guests::Guests {
 
     fn away(&self, guest: &PeerKey) {
         self.guest_away(guest);
+    }
+}
+
+/// This machine's own list as the phone follower last read it
+/// (`mobile::Mobile`): its agents, its Hide Bot questions and its own
+/// missions' and automations' asks, which together are 내 차례 as its
+/// notifier rings it (`push::TurnList`), so what it tells the machines that
+/// open it is what rings (mission-135 peer).
+pub struct OwnList {
+    pub agents: watch::Receiver<Arc<Projection>>,
+    pub bots: watch::Receiver<Arc<PhoneBots>>,
+    pub asks: watch::Receiver<Arc<OwnAsks>>,
+    /// The missions as this machine's phones receive them, which a mission
+    /// line carries for the reader to word what it asks.
+    pub missions: watch::Receiver<Arc<PhoneMissions>>,
+}
+
+impl OwnList {
+    /// What this machine tells of its own work, as the list reads now.
+    fn told(&mut self) -> hide_core::peer_work::Told {
+        hide_core::peer_work::told(
+            &self.agents.borrow_and_update(),
+            &self.bots.borrow_and_update(),
+            &self.asks.borrow_and_update(),
+            &self.missions.borrow_and_update(),
+        )
+    }
+
+    /// Waits until a part of the list moves: false once the follower that
+    /// writes it is gone.
+    async fn changed(&mut self) -> bool {
+        tokio::select! {
+            moved = self.agents.changed() => moved.is_ok(),
+            moved = self.bots.changed() => moved.is_ok(),
+            moved = self.asks.changed() => moved.is_ok(),
+            moved = self.missions.changed() => moved.is_ok(),
+        }
     }
 }
 
@@ -428,7 +480,7 @@ impl PeerCore {
         core: &Arc<CoreHandle>,
         host: &Arc<PeerHost>,
         desktop: &Arc<DesktopNotices>,
-        list: watch::Receiver<Arc<Projection>>,
+        list: OwnList,
         guests: &Arc<crate::guests::Guests>,
         shutdown: Ending,
     ) -> Arc<Self> {
@@ -455,7 +507,7 @@ impl PeerCore {
         core: Arc<dyn Cores>,
         host: &Arc<PeerHost>,
         desktop: &Arc<DesktopNotices>,
-        list: watch::Receiver<Arc<Projection>>,
+        list: OwnList,
         names: Names,
         shutdown: Ending,
         resend_after: Duration,
@@ -572,10 +624,11 @@ impl PeerCore {
     }
 
     /// Tells the machines that may open this one its own Needs You and
-    /// Done, whole, whenever the list reads differently (D-50).
-    async fn tell_work(self: Arc<Self>, mut list: watch::Receiver<Arc<Projection>>) {
+    /// Done, and its own lines in Needs You, whole, whenever the list reads
+    /// differently (D-50, mission-135 peer).
+    async fn tell_work(self: Arc<Self>, mut list: OwnList) {
         loop {
-            let told = hide_core::peer_work::told(&list.borrow_and_update());
+            let told = list.told();
             match serde_json::to_value(&told) {
                 Ok(work) => {
                     let moved = {
@@ -599,7 +652,7 @@ impl PeerCore {
             }
             tokio::select! {
                 () = self.shutdown.ended() => return,
-                moved = list.changed() => if moved.is_err() { return },
+                moved = list.changed() => if !moved { return },
             }
         }
     }
@@ -735,6 +788,13 @@ impl PeerCore {
         if mine {
             standing.tell(&standing.names);
         }
+        let hex = key.to_hex();
+        let mut notice_states = (!mine && self.reads_state(&hex)).then(|| {
+            let mut states = self.desktop.peer_notices().subscribe();
+            states.mark_changed();
+            states
+        });
+        let mut told_notices = None;
         let ended = 'stream: loop {
             tokio::select! {
                 () = self.shutdown.ended() => break None,
@@ -761,10 +821,25 @@ impl PeerCore {
                         }
                     }
                 }
+                () = async {
+                    match notice_states.as_mut() {
+                        Some(states) => { let _ = states.changed().await; }
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let state = bounded_notice_state(self.notice_tags(&hex));
+                    if told_notices.as_ref() != Some(&state) {
+                        let message = CoreMessage::NoticeState { state: state.clone() };
+                        if let Err(error) = write_message(&mut send, &message).await {
+                            break 'stream Some(error.to_string());
+                        }
+                        told_notices = Some(state);
+                    }
+                }
                 message = reader.next() => match message {
                     Ok(Some(body)) => match CoreMessage::parse(&body) {
                         Ok(Some(message)) => {
-                            let Some(answer) = self.take(key, message, &out).await else {
+                            let Some(answer) = self.take(key, message, &out, mine).await else {
                                 continue;
                             };
                             if let Err(error) = write_message(&mut send, &answer).await {
@@ -778,7 +853,18 @@ impl PeerCore {
                     Ok(None) => break None,
                     Err(error) => break Some(error.to_string()),
                 },
-                Some(message) = outbound.recv() => {
+                Some(mut message) = outbound.recv() => {
+                    if let CoreMessage::Notice { id, notice, notice_state } = &mut message
+                        && notice_states.is_some()
+                    {
+                        let tags = self.notice_tags(&hex);
+                        if !self.desktop.awaits_notice(&hex, *id) || !tags.contains(&notice.tag()) {
+                            continue;
+                        }
+                        let state = bounded_notice_state(tags);
+                        told_notices = Some(state.clone());
+                        *notice_state = Some(state);
+                    }
                     if let Err(error) = write_message(&mut send, &message).await {
                         break Some(error.to_string());
                     }
@@ -787,6 +873,15 @@ impl PeerCore {
         };
         self.closed(&key, id);
         record("peer_core.closed", &key, json!({"reason": ended}));
+    }
+
+    fn notice_tags(&self, peer: &str) -> Vec<String> {
+        self.desktop
+            .peer_notices()
+            .borrow()
+            .get(peer)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Forgets stream `id` of `key`. With its last stream gone, the
@@ -808,6 +903,9 @@ impl PeerCore {
                 open.remove(key);
             }
             self.want_names(&open);
+            if !opened {
+                self.desktop.stop_peer_state(&key.to_hex());
+            }
             // A machine this one opens no longer tells nothing of its work.
             let tells_no_more = !opened && {
                 let mut heard = lock(&self.heard);
@@ -894,6 +992,7 @@ impl PeerCore {
         key: PeerKey,
         message: CoreMessage,
         out: &mpsc::Sender<CoreMessage>,
+        mine: bool,
     ) -> Option<CoreMessage> {
         let hex = key.to_hex();
         match message {
@@ -1011,6 +1110,10 @@ impl PeerCore {
                             (Ask::Settings, _) => return core.settings(&hex),
                             // No agent asks it; its command names a day.
                             (Ask::Usage, _) => return core.usage(&hex, command),
+                            // No agent asks it, and it takes no command.
+                            (Ask::Catalog, _) => return core.catalog(&hex),
+                            // No agent asks it; its command names a path.
+                            (Ask::Project, _) => return core.project(&hex, command),
                             // Answered on a stream of its own, above.
                             (Ask::Store, _) => return Err("invalid_request".to_owned()),
                             // An agent's command names who asks it.
@@ -1116,16 +1219,36 @@ impl PeerCore {
                 None
             }
             // A notice of its work, from a machine this one may open.
-            CoreMessage::Notice { id, notice } => Some(CoreMessage::NoticeAnswer {
+            CoreMessage::Notice {
                 id,
-                taken: self.has(&key, true) && self.desktop.show(&hex, &notice),
-            }),
+                notice,
+                notice_state,
+            } => {
+                let allowed = self.has(&key, true);
+                if allowed
+                    && mine
+                    && self.reads_state(&hex)
+                    && let Some(state) = notice_state
+                {
+                    self.desktop.sync_peer_notices(&hex, &state);
+                }
+                Some(CoreMessage::NoticeAnswer {
+                    id,
+                    taken: allowed && self.desktop.show(&hex, &notice),
+                })
+            }
+            CoreMessage::NoticeState { state } => {
+                if mine && self.has(&key, true) && self.reads_state(&hex) {
+                    self.desktop.sync_peer_notices(&hex, &state);
+                }
+                None
+            }
             CoreMessage::NoticeAnswer { id, taken } => {
                 self.desktop.answered(&hex, id, taken);
                 None
             }
             CoreMessage::NoticeClear { tags } => {
-                if self.has(&key, true) {
+                if self.has(&key, true) && !self.reads_state(&hex) {
                     self.desktop.withdraw(&hex, &tags);
                 }
                 None
@@ -1399,12 +1522,40 @@ async fn hand_store(
     Ok(())
 }
 
+fn bounded_notice_state(tags: Vec<String>) -> hide_peer::protocol::core::NoticeState {
+    // Leave room for the notice itself and the outer message.
+    crate::notifier::notice_state(tags, hide_peer::protocol::core::MAX_NOTICE_STATE_BYTES)
+}
+
 impl Computers for PeerCore {
     fn tell(&self, key: &str, message: CoreMessage) -> bool {
         PeerKey::from_hex(key)
             .ok()
-            .and_then(|key| self.out(&key))
+            .and_then(|key| {
+                if !matches!(message, CoreMessage::Notice { .. }) {
+                    return self.out(&key);
+                }
+                lock(&self.open)
+                    .get(&key)?
+                    .iter()
+                    .find(|stream| !stream.mine)
+                    .map(|stream| stream.out.clone())
+            })
             .is_some_and(|out| out.try_send(message).is_ok())
+    }
+
+    fn reads_state(&self, key: &str) -> bool {
+        PeerKey::from_hex(key)
+            .ok()
+            .and_then(|key| self.host.peers().and_then(|peers| peers.link(&key)))
+            .is_some_and(|link| link.agreed().has(hide_peer::protocol::hello::NOTICE_STATE))
+    }
+
+    fn reads_lines(&self, key: &str) -> bool {
+        PeerKey::from_hex(key)
+            .ok()
+            .and_then(|key| self.host.peers().and_then(|peers| peers.link(&key)))
+            .is_some_and(|link| link.agreed().has(hide_peer::protocol::hello::NOTICE_LINES))
     }
 }
 
@@ -1458,6 +1609,18 @@ impl CoreLink for PeerCore {
     fn usage(&self, key: &str, ask: Value, within: Duration) -> Result<Value, String> {
         let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
         self.ask(key, None, Ask::Usage, ask, within)?.value()
+    }
+
+    fn catalog(&self, key: &str, within: Duration) -> Result<Value, String> {
+        let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
+        self.ask(key, None, Ask::Catalog, json!({}), within)?
+            .value()
+    }
+
+    fn project(&self, key: &str, path: &str, within: Duration) -> Result<Value, String> {
+        let key = PeerKey::from_hex(key).map_err(|_| "machine_unavailable".to_owned())?;
+        self.ask(key, None, Ask::Project, json!({ "path": path }), within)?
+            .value()
     }
 
     fn outbox_moved(&self) {
@@ -1543,6 +1706,9 @@ mod tests {
         /// What this core hands as its store to the next asks, by key.
         stores: Mutex<VecDeque<Result<Vec<u8>, String>>>,
         stores_asked: Mutex<Vec<String>>,
+        /// The machines that asked for this core's agent catalog, by key.
+        catalogs_asked: Mutex<Vec<String>>,
+        projects_asked: Mutex<Vec<(String, Value)>>,
         /// The answers to the next calls; a call past them waits for the
         /// test to let it go, by dropping the other end of `held`.
         calls: Mutex<VecDeque<Result<Value, String>>>,
@@ -1633,6 +1799,18 @@ mod tests {
             lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
         }
 
+        fn catalog(&self, key: &str) -> Result<Value, String> {
+            lock(&self.catalogs_asked).push(key.to_owned());
+            self.moved();
+            lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
+        }
+
+        fn project(&self, key: &str, command: Value) -> Result<Value, String> {
+            lock(&self.projects_asked).push((key.to_owned(), command));
+            self.moved();
+            lock(&self.calls).pop_front().unwrap_or(Err("held".into()))
+        }
+
         fn work(&self, key: &str, work: Option<Value>) -> Result<(), String> {
             lock(&self.works).push((key.to_owned(), work));
             self.moved();
@@ -1679,8 +1857,14 @@ mod tests {
         pc_service: Arc<PeerCore>,
         mac_desktop: Arc<DesktopNotices>,
         pc_desktop: Arc<DesktopNotices>,
-        /// The PC's own list, as its follower would read it.
+        /// The PC's own list, as its follower would read it: its agents,
+        /// its Hide Bot questions and its missions' and automations' asks.
         pc_list: watch::Sender<Arc<Projection>>,
+        /// Held so the PC's list stays open: no test moves its bots or
+        /// its phones' missions.
+        _pc_bots: watch::Sender<Arc<PhoneBots>>,
+        _pc_missions: watch::Sender<Arc<PhoneMissions>>,
+        pc_asks: watch::Sender<Arc<OwnAsks>>,
         /// The names the Mac's core shows its work on other machines by.
         mac_names: watch::Sender<crate::work_names::Told>,
         /// Whether each side reads its names, and what each side kept of
@@ -1735,6 +1919,9 @@ mod tests {
             let (mac_core, pc_core) = (Arc::new(Core::default()), Arc::new(Core::default()));
             let pc_desktop = Arc::new(DesktopNotices::new());
             let (pc_list, _) = watch::channel(Arc::<Projection>::default());
+            let (pc_bots, _) = watch::channel(Arc::<PhoneBots>::default());
+            let (pc_missions, _) = watch::channel(Arc::<PhoneMissions>::default());
+            let (pc_asks, _) = watch::channel(Arc::<OwnAsks>::default());
             let (mac_names, _) = watch::channel(crate::work_names::Told::default());
             let (mac_kept, pc_kept) = (Arc::new(Kept::default()), Arc::new(Kept::default()));
             let names = |told: watch::Receiver<crate::work_names::Told>, kept: &Arc<Kept>| {
@@ -1751,7 +1938,7 @@ mod tests {
             let serve = |machine: &Machine,
                          core: &Arc<Core>,
                          desktop: &Arc<DesktopNotices>,
-                         list: watch::Receiver<Arc<Projection>>,
+                         list: OwnList,
                          names: Names| {
                 PeerCore::over(
                     Arc::clone(core) as Arc<dyn Cores>,
@@ -1763,14 +1950,20 @@ mod tests {
                     resend_after,
                 )
             };
-            let mac_service = serve(
-                &mac,
-                &mac_core,
-                &mac_desktop,
-                watch::channel(Arc::default()).1,
-                mac_naming,
-            );
-            let pc_service = serve(&pc, &pc_core, &pc_desktop, pc_list.subscribe(), pc_naming);
+            let mac_list = OwnList {
+                agents: watch::channel(Arc::default()).1,
+                bots: watch::channel(Arc::default()).1,
+                asks: watch::channel(Arc::default()).1,
+                missions: watch::channel(Arc::default()).1,
+            };
+            let mac_service = serve(&mac, &mac_core, &mac_desktop, mac_list, mac_naming);
+            let pc_list_now = OwnList {
+                agents: pc_list.subscribe(),
+                bots: pc_bots.subscribe(),
+                asks: pc_asks.subscribe(),
+                missions: pc_missions.subscribe(),
+            };
+            let pc_service = serve(&pc, &pc_core, &pc_desktop, pc_list_now, pc_naming);
             let link = paired(&pc, &mac).await;
             let pc_key = link.key().to_hex();
             let mac_key = mac.host.peers().unwrap().key().to_hex();
@@ -1784,6 +1977,9 @@ mod tests {
                 mac_desktop,
                 pc_desktop,
                 pc_list,
+                _pc_bots: pc_bots,
+                _pc_missions: pc_missions,
+                pc_asks,
                 mac_names,
                 mac_wants,
                 pc_wants,
@@ -1795,6 +1991,7 @@ mod tests {
         }
     }
 
+    /// The list of one task in `group`, which its root row stands in too.
     fn list(group: &str, demand: &str) -> Arc<Projection> {
         Arc::new(hide_core::agent_state::phone::project(
             &json!({
@@ -1808,7 +2005,9 @@ mod tests {
                     "workspaces": [{"label": "shop-api", "is_git": true, "checkouts": [
                         {"label": "main", "branch": "main", "tabs": [{"panes": [{"id": "w1:p1"}]}]},
                     ]}],
-                    "devices": [{"id": "node", "label": null}],
+                    "devices": [{"id": "node", "label": null, "agent_scope": {"tasks": {"cards": [
+                        {"root": "w1:p1", "state": group, "group": group, "members": ["w1:p1"], "checkouts": [], "recency": ""},
+                    ]}}}],
                 },
             }),
             "node",
@@ -1852,7 +2051,13 @@ mod tests {
 
         // The PC's list changes once while nothing more can be queued.
         let latest = list("needs_you", "question");
-        let told = serde_json::to_value(hide_core::peer_work::told(&latest)).unwrap();
+        let told = serde_json::to_value(hide_core::peer_work::told(
+            &latest,
+            &PhoneBots::default(),
+            &OwnAsks::default(),
+            &PhoneMissions::default(),
+        ))
+        .unwrap();
         pair.pc_list.send_replace(latest);
         within("the PC's changed list held to be told", async {
             while lock(&pair.pc_service.told).as_ref() != Some(&told) {
@@ -1874,6 +2079,36 @@ mod tests {
             .await;
     }
 
+    /// mission-135 peer: the machine that may open another is told that
+    /// machine's own mission asking, with its words, beside its agent rows,
+    /// as the line its notifier rings.
+    #[tokio::test]
+    async fn the_machine_that_opens_another_gets_its_own_lines() {
+        let pair = Pair::new(Duration::from_secs(30)).await;
+        let rest = json!({
+            "navigator": {"agent_scope": {"mission_asks": ["mission-1"]}},
+            "missions": {"items": [{"id": "mission-1", "title": "Ship the release"}]},
+        });
+        pair.pc_asks
+            .send_replace(Arc::new(OwnAsks::read(&rest, None)));
+        pair.mac_core
+            .until("the PC's mission line on the Mac", |core| {
+                lock(&core.works).last().is_some_and(|(_, work)| {
+                    work.as_ref()
+                        .is_some_and(|work| work["lines_needs_you"] == 1)
+                })
+            })
+            .await;
+        let (from, work) = lock(&pair.mac_core.works).last().cloned().unwrap();
+        assert_eq!(from, pair.pc_key);
+        let work = work.unwrap();
+        assert_eq!(work["needs_you"], 0, "a line is no agent row");
+        assert_eq!(
+            work["lines"],
+            json!([{"kind": "mission", "id": "mission-1", "title": "Ship the release"}])
+        );
+    }
+
     /// PRD device-connect-iroh D-50, D-60, B71: the machine that may open
     /// another is told that machine's own Needs You, tells it its seat, and
     /// while someone is at it shows that machine's notice and closes it;
@@ -1883,7 +2118,6 @@ mod tests {
         // Someone is at the Mac, whose window shows notifications.
         let mac_desktop = Arc::new(DesktopNotices::new());
         mac_desktop.set(1, true);
-        mac_desktop.set_waiting(1, true);
         mac_desktop.activity(1, true);
         let mut windows = mac_desktop.subscribe();
         let pair = Pair::with(Duration::from_secs(30), mac_desktop).await;
@@ -1894,7 +2128,6 @@ mod tests {
         // whose agent asks.
         let at = Instant::now();
         pair.pc_list.send_replace(list("working", "none"));
-        pair.pc_desktop.observe(&list("working", "none"), at);
         pair.pc_list.send_replace(list("needs_you", "question"));
         pair.mac_core
             .until("the PC's Needs You on the Mac", |core| {
@@ -1907,30 +2140,100 @@ mod tests {
         assert_eq!(from, pair.pc_key);
         assert_eq!(work.unwrap()["rows"][0]["title"], "Fix login");
 
-        assert_eq!(
-            pair.pc_desktop.observe(&list("needs_you", "question"), at),
-            [],
-            "the Mac is the place, not the phones"
+        // The PC's notifier rings the line: the Mac is its place.
+        let asking = list("needs_you", "question");
+        let agent = asking.agents().next().unwrap();
+        let key = hide_core::agent_state::phone::AgentKey {
+            device_id: agent.device_id.clone(),
+            pane_id: agent.pane_id.clone(),
+        };
+        let notice = hide_core::agent_state::push::agent_notice(&key, agent);
+        let own_tag = notice.key.tag();
+        DesktopNotices::publish_peers(
+            &pair.pc_desktop.peer_notices(),
+            &[(
+                crate::notifier::Recipient::Peer(pair.mac_key.clone()),
+                vec![own_tag],
+            )]
+            .into_iter()
+            .collect(),
         );
-        let frame: Value = serde_json::from_str(
-            &within("the notice on the Mac", windows.recv())
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+        assert_eq!(
+            pair.pc_desktop
+                .ring(&crate::notifier::ringing(&notice, &notice), at),
+            crate::desktop_notices::Placed::Computer {
+                key: pair.mac_key.clone(),
+                tag: notice.key.tag(),
+                reads_state: true,
+            },
+        );
+        let frame = within("the notice on the Mac", async {
+            loop {
+                let frame: Value = serde_json::from_str(&windows.recv().await.unwrap()).unwrap();
+                if !frame["payload"]["notices"].as_array().unwrap().is_empty() {
+                    break frame;
+                }
+            }
+        })
+        .await;
         let tag = format!("peer:{}|node|w1:p1", pair.pc_key);
         assert_eq!(frame["payload"]["notices"][0]["tag"], tag);
         assert_eq!(frame["payload"]["notices"][0]["peer"], pair.pc_key);
         assert_eq!(frame["payload"]["notices"][0]["place"], "shop-api");
 
-        pair.pc_desktop.observe(&list("seen", "none"), at);
-        let frame: Value = serde_json::from_str(
-            &within("the close on the Mac", windows.recv())
-                .await
-                .unwrap(),
+        let peers = pair.mac.host.peers().unwrap();
+        let pc = pair.pc.host.peers().unwrap().key();
+        let old_link = peers.link(&pc).unwrap();
+        old_link.close(hide_peer::protocol::close::CloseCode::Shutdown);
+        within("the Mac loses the PC's core stream", async {
+            while pair.mac_service.has(&pc, true)
+                || pair.pc_service.has(&peers.key(), false)
+                || lock(&pair.mac_service.opening).contains(&pc)
+            {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await;
+        while windows.try_recv().is_ok() {}
+        let remaining = "node|w1:p2";
+        pair.pc_desktop
+            .withdraw_notices(std::slice::from_ref(&notice.key));
+        DesktopNotices::publish_peers(
+            &pair.pc_desktop.peer_notices(),
+            &[(
+                crate::notifier::Recipient::Peer(pair.mac_key.clone()),
+                vec![remaining.to_owned()],
+            )]
+            .into_iter()
+            .collect(),
+        );
+        assert!(
+            windows.try_recv().is_err(),
+            "nothing sent to an offline receiver"
+        );
+        within("the Mac reconnects", peers.dial(&pair.pc.addr()))
+            .await
+            .unwrap();
+        within(
+            "the current standing set on the Mac after reconnect",
+            async {
+                loop {
+                    let frame: Value =
+                        serde_json::from_str(&windows.recv().await.unwrap()).unwrap();
+                    let state = &frame["payload"]["peer_notice_state"];
+                    if state.is_object() {
+                        assert_eq!(state["peer"], pair.pc_key);
+                        assert_eq!(
+                            state["kept"],
+                            json!([format!("peer:{}|{remaining}", pair.pc_key)])
+                        );
+                        assert_eq!(frame["payload"]["clear"], json!([]));
+                        break;
+                    }
+                }
+            },
         )
-        .unwrap();
-        assert_eq!(frame["payload"]["clear"], json!([tag]));
+        .await;
 
         // The PC may not open the Mac: its seat is not kept there, and
         // the Mac's work is not kept on the PC. Each is followed on the
@@ -2272,12 +2575,16 @@ mod tests {
         within("the Mac's seat on the PC", pair.pc_desktop.judge_wanted()).await;
 
         assert_eq!(pair.pc_desktop.phone_paired("Pixel"), 1);
-        let frame: Value = serde_json::from_str(
-            &within("the new phone on the Mac", mac_windows.recv())
-                .await
-                .unwrap(),
-        )
-        .unwrap();
+        let frame = within("the new phone on the Mac", async {
+            loop {
+                let frame: Value =
+                    serde_json::from_str(&mac_windows.recv().await.unwrap()).unwrap();
+                if frame["payload"]["phones"].is_array() {
+                    break frame;
+                }
+            }
+        })
+        .await;
         assert_eq!(
             frame["payload"]["phones"],
             json!([{
@@ -2412,10 +2719,15 @@ mod tests {
         // more.
         let (first, answers) = mpsc::channel(OUTBOUND);
         for n in 0..at_once {
-            assert_eq!(pair.pc_service.take(mac, call(n), &first).await, None);
+            assert_eq!(
+                pair.pc_service.take(mac, call(n), &first, false).await,
+                None
+            );
         }
         assert_eq!(
-            pair.pc_service.take(mac, call(at_once), &first).await,
+            pair.pc_service
+                .take(mac, call(at_once), &first, false)
+                .await,
             refused(at_once)
         );
         pair.pc_core
@@ -2430,7 +2742,10 @@ mod tests {
         for stream in 1..=3 {
             let (again, _answers) = mpsc::channel(OUTBOUND);
             let n = at_once + stream;
-            assert_eq!(pair.pc_service.take(mac, call(n), &again).await, refused(n));
+            assert_eq!(
+                pair.pc_service.take(mac, call(n), &again, false).await,
+                refused(n)
+            );
         }
         assert_eq!(lock(&pair.pc_core.asked).len(), CALLS_AT_ONCE);
         let room = Arc::clone(&lock(&pair.pc_service.rooms)[&mac]);
@@ -2448,7 +2763,10 @@ mod tests {
         drop(free);
         lock(&pair.pc_core.calls).push_back(Ok(json!({"agents": []})));
         let (last, mut answers) = mpsc::channel(OUTBOUND);
-        assert_eq!(pair.pc_service.take(mac, call(99), &last).await, None);
+        assert_eq!(
+            pair.pc_service.take(mac, call(99), &last, false).await,
+            None
+        );
         assert_eq!(
             within("the answer to the call taken", answers.recv()).await,
             Some(CoreMessage::CallAnswer {
@@ -2561,6 +2879,61 @@ mod tests {
         assert_eq!(ask().await.unwrap(), Err("machine_not_permitted".into()));
     }
 
+    /// A paired machine's catalog is asked of its own core by the asking
+    /// machine's key, names no agent, and brings the answer or the refusal
+    /// back (with-hide/hide#3747).
+    #[tokio::test]
+    async fn a_catalog_ask_reaches_the_other_core_and_brings_its_answer() {
+        let pair = Pair::new(RESEND_AFTER).await;
+        lock(&pair.mac_core.waiting).push((pair.pc_key.clone(), letter("letter-1")));
+        pair.mac_service.outbox_moved();
+        pair.mac_core
+            .until("the stream between the cores", |core| {
+                !lock(&core.answers).is_empty()
+            })
+            .await;
+        lock(&pair.pc_core.calls).extend([
+            Ok(json!({"items": []})),
+            Err("machine_not_permitted".to_owned()),
+        ]);
+        let ask = || {
+            let (service, to) = (Arc::clone(&pair.mac_service), pair.pc_key.clone());
+            tokio::task::spawn_blocking(move || service.catalog(&to, Duration::from_secs(30)))
+        };
+        assert_eq!(ask().await.unwrap(), Ok(json!({"items": []})));
+        assert_eq!(
+            *lock(&pair.pc_core.catalogs_asked),
+            std::slice::from_ref(&pair.mac_key)
+        );
+        assert!(lock(&pair.pc_core.asked).is_empty());
+        assert_eq!(ask().await.unwrap(), Err("machine_not_permitted".into()));
+    }
+
+    /// What a path is among a paired machine's projects is asked of its own
+    /// core with the asking machine's key and the path, and brings its
+    /// answer back (with-hide/hide#3755).
+    #[tokio::test]
+    async fn a_project_ask_reaches_the_other_core_with_its_path() {
+        let pair = Pair::new(RESEND_AFTER).await;
+        lock(&pair.mac_core.waiting).push((pair.pc_key.clone(), letter("letter-1")));
+        pair.mac_service.outbox_moved();
+        pair.mac_core
+            .until("the stream between the cores", |core| {
+                !lock(&core.answers).is_empty()
+            })
+            .await;
+        lock(&pair.pc_core.calls).push_back(Ok(json!({"kind": "folder"})));
+        let (service, to) = (Arc::clone(&pair.mac_service), pair.pc_key.clone());
+        let answer = tokio::task::spawn_blocking(move || {
+            service.project(&to, "/srv/notes", Duration::from_secs(30))
+        });
+        assert_eq!(answer.await.unwrap(), Ok(json!({"kind": "folder"})));
+        assert_eq!(
+            *lock(&pair.pc_core.projects_asked),
+            [(pair.mac_key.clone(), json!({"path": "/srv/notes"}))]
+        );
+    }
+
     /// A store is answered on a `store` stream of its own, well past what
     /// one message of the `core` stream holds, and a refusal on the `core`
     /// stream; a store stream that answers no store call is read no further.
@@ -2629,7 +3002,10 @@ mod tests {
                 ask,
                 command,
             };
-            assert_eq!(pair.pc_service.take(mac, unnamed, &stream).await, None);
+            assert_eq!(
+                pair.pc_service.take(mac, unnamed, &stream, false).await,
+                None
+            );
             assert_eq!(
                 within("the refusal", answers.recv()).await,
                 Some(CoreMessage::CallAnswer {

@@ -17,7 +17,7 @@
 import type { TFunction } from "i18next";
 import type { MessageKey } from "./i18n/catalogs";
 import { PR_LOOK } from "./prMark";
-import type { ChangeRequestRef, MissionDelivery, MissionExternal, MissionMergeStep, MissionNode, MissionNodeBrief, MissionNodePreset, MissionOutside, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrState } from "./snapshot";
+import type { ChangeRequestRef, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionDelivery, MissionExternal, MissionMergeStep, MissionNode, MissionNodeBrief, MissionNodePreset, MissionOutside, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrState } from "./snapshot";
 import type { NodeLook } from "./missions";
 import { pullHost, pullLabel } from "./codeHost";
 
@@ -51,6 +51,10 @@ export type LineNode = Pick<MissionNodeBrief, "kind" | "preset" | "status" | "pr
   wait_checks?: readonly string[] | null;
   /** A waiting node Hide could not read this time (`확인 못 함`); absent where the frame carries none. */
   unread?: boolean;
+  /** Which value a memory wait's machine cannot give, beside `unread`; absent otherwise. */
+  wait_unread?: MemoryUnread | null;
+  /** A wait on a command's last run, while it has one; absent otherwise. */
+  wait_last_run?: RunSeen | null;
   /** Whom a raised reason waits on and the pull request it is about, with its reference; absent where the frame carries none. */
   attention?: { to: "operator" | "conductor"; pr?: number | null; reference?: ChangeRequestRef | null } | null;
 };
@@ -77,10 +81,17 @@ export function nodeKindWord(node: Pick<MissionNode, "kind" | "preset">): Messag
   return node.kind === "general" && node.preset ? (PRESET_WORD[node.preset] ?? KIND_WORD.general) : KIND_WORD[node.kind];
 }
 
-/** The desktop's node as the line reads it: the base and count from its pull request list, the current one last, and the state of the pull request it is stacked on from whichever of the mission's nodes holds it. */
-export function lineNode(node: MissionNode, nodes: readonly Pick<MissionNode, "prs">[] = []): LineNode {
+/** The key of the repository a node works in, its first (`NodeView.repos`, the phone's `repos`); `""` from an older core. */
+export function nodeRepo(node: { repos?: readonly ({ key: string } | string)[] }): string {
+  const first = node.repos?.[0];
+  return (typeof first === "string" ? first : first?.key) ?? "";
+}
+
+/** The desktop's node as the line reads it: the base and count from its pull request list, the current one last, and the state of the pull request it is stacked on from whichever of the mission's nodes holds it in the node's own repository (a stack never crosses one, PRD mission-multi-repo D-8). */
+export function lineNode(node: MissionNode, nodes: readonly Pick<MissionNode, "prs" | "repos">[] = []): LineNode {
   const current = node.prs.at(-1);
-  const base = node.base_pr == null ? null : nodes.flatMap((one) => one.prs).find((pr) => pr.number === node.base_pr);
+  const repo = nodeRepo(node);
+  const base = node.base_pr == null ? null : nodes.flatMap((one) => one.prs.map((pr) => ({ ...pr, repo: pr.repo ?? nodeRepo(one) }))).find((pr) => pr.number === node.base_pr && pr.repo === repo);
   return { ...node, pr_base: current?.base ?? null, pr_more: Math.max(node.prs.length - 1, 0), base_state: base?.state ?? null };
 }
 
@@ -101,6 +112,8 @@ export type LineMark = PrState | "pull" | "branch" | "plan_pr" | "plan_direct";
 export type LineTo = { kind: "branch"; name: string; elsewhere: boolean } | { kind: "stack"; pr: number; reference: ChangeRequestRef | null; state: PrState | null };
 
 export type BranchLine = {
+  /** The name of the repository the line is in, drawn first, while the mission names repositories (PRD mission-multi-repo D-18); null otherwise. */
+  repo: string | null;
   mark: LineMark;
   /** `#n` as its host writes it (`reference`, the one the node carries), and `+N` for the others the node holds. */
   pr: { number: number; reference?: ChangeRequestRef | null; more: number } | null;
@@ -118,14 +131,16 @@ export type BranchLine = {
 
 /**
  * A code node's branch line, or null for a node that changes no code.
- * `destination` is the mission's destination branch as the core sends it,
- * null when it could not be read.
+ * `destination` is the destination branch of the node's repository as the
+ * core sends it (`repoDestination`), null when it could not be read; `repo`
+ * the repository's name the line leads with, null while the mission names
+ * none (`nodeRepoName`).
  */
-export function branchLine(node: LineNode, destination: string | null): BranchLine | null {
-  return changesCode(node) ? ownLine(node, destination) : null;
+export function branchLine(node: LineNode, destination: string | null, repo: string | null = null): BranchLine | null {
+  return changesCode(node) ? { repo, ...ownLine(node, destination) } : null;
 }
 
-function ownLine(node: LineNode, destination: string | null): BranchLine {
+function ownLine(node: LineNode, destination: string | null): Omit<BranchLine, "repo"> {
   const byPr = node.delivery !== "direct" || node.pr != null;
   const person = node.merge?.by === "operator" ? node.merge.state : null;
   const to = node.base_pr != null ? { kind: "stack" as const, pr: node.base_pr, reference: node.base_reference ?? null, state: node.base_state ?? null } : branchTo(byPr ? (node.pr_base ?? destination) : destination, destination);
@@ -149,7 +164,10 @@ export type WaitAim =
   | { kind: "pr" | "ci"; pr: string; mark: LineMark }
   | { kind: "branch"; branch: string; to: string | null }
   | { kind: "mission"; mission: string }
-  | { kind: "node"; mission: string; node: string };
+  | { kind: "node"; mission: string; node: string }
+  | { kind: "memory"; ask: MemoryAsk }
+  /** A command line, whole, with its last run and how long ago it ended (mission-151). */
+  | { kind: "run"; ask: RunAsk; last: { seen: RunSeen; agoMs: number } | null };
 
 /** Where a waiting node's wait stands, its head's icon and its border: waiting (dotted), read again after a read that failed (`확인 못 함`), met (solid) or failed. */
 export type WaitState = "waiting" | "unread" | "met" | "failed";
@@ -168,6 +186,8 @@ export type WaitCard = {
   left: number | null;
   failure: { reason: MissionWaitOutcome; checks: readonly string[] } | null;
   turn: "operator" | "conductor" | null;
+  /** While unread, the value a memory wait's machine cannot give; null for a read that could not say anything. */
+  unreadValue: MemoryUnread | null;
 };
 
 /** The day a waiting node's deadline shows from (D-15): under it the foot says the hours left. */
@@ -181,10 +201,12 @@ const HOUR_MS = 60 * 60 * 1000;
  * that card is its look's, struck or cancelled, with no live state. Past that
  * line its raise is open (`openAttention`'s rule), so its turn is the raise's.
  */
-export function waitCard(node: LineNode, look: NodeLook, now: number): WaitCard | null {
+export function waitCard(node: LineNode, look: NodeLook, now: number, repo: string | null = null): WaitCard | null {
   if (node.kind !== "wait" || look === "dropped" || look === "cancelled") return null;
-  const aim = waitAim(node);
-  if (!aim) return null;
+  const found = waitAim(node, repo);
+  if (!found) return null;
+  const seen = node.wait_last_run ?? null;
+  const aim: WaitAim = found.kind === "run" && seen ? { ...found, last: { seen, agoMs: Math.max(0, now - seen.at_unix_ms) } } : found;
   const outcome = node.wait_outcome ?? null;
   const state: WaitState = outcome ? "failed" : node.status === "done" ? "met" : node.unread ? "unread" : "waiting";
   const open = state === "waiting" || state === "unread";
@@ -197,23 +219,31 @@ export function waitCard(node: LineNode, look: NodeLook, now: number): WaitCard 
     left,
     failure: outcome ? { reason: outcome, checks: node.wait_checks ?? [] } : null,
     turn: outcome ? (node.attention?.to ?? null) : null,
+    unreadValue: state === "unread" ? (node.wait_unread ?? null) : null,
   };
 }
 
-/** What it waits on; a waiting node from a core before waits names only its pull request or branch (`external`). */
-function waitAim(node: LineNode): WaitAim | null {
+/**
+ * What it waits on; a waiting node from a core before waits names only its pull request or branch (`external`), and a target
+ * this build does not know names nothing. A pull request is named by its repository too (`be-a #12`) where `repo`, the
+ * name of the node's repository while the mission names repositories, says one (PRD mission-multi-repo D-18).
+ */
+function waitAim(node: LineNode, repo: string | null): WaitAim | null {
   const target = node.wait_target ?? node.external ?? null;
   if (!target) return null;
-  const pr = (number: number) => pullLabel({ number, reference: node.outside?.reference ?? null });
+  const pr = (number: number) => [repo, pullLabel({ number, reference: node.outside?.reference ?? null })].filter(Boolean).join(" ");
   const mark: LineMark = node.status === "done" ? "merged" : (node.outside?.state ?? "pull");
   if ("pr" in target) return { kind: "pr", pr: pr(target.pr), mark };
   if ("ci" in target) return { kind: "ci", pr: pr(target.ci), mark };
   if ("branch" in target) return { kind: "branch", branch: target.branch, to: node.outside?.base ?? null };
   if ("mission" in target) return { kind: "mission", mission: target.mission };
-  return { kind: "node", mission: target.node.mission, node: target.node.node };
+  if ("memory" in target) return { kind: "memory", ask: target.memory };
+  if ("run" in target) return { kind: "run", ask: target.run, last: null };
+  if ("node" in target) return { kind: "node", mission: target.node.mission, node: target.node.node };
+  return null;
 }
 
-/** The condition in one sentence: `PR 머지되면`, `PR CI 통과하면`, `main에 release/1.3 들어오면`, `mission-91 끝나면`, `mission-91 · gitlab-write 끝나면`. */
+/** The condition in one sentence: `PR 머지되면`, `PR CI 통과하면`, `main에 release/1.3 들어오면`, `mission-91 끝나면`, `mission-91 · gitlab-write 끝나면`, `메모리 여유 생기면`. */
 export function waitConditionWords(aim: WaitAim, t: TFunction<"translation">): string {
   switch (aim.kind) {
     case "pr":
@@ -226,7 +256,49 @@ export function waitConditionWords(aim: WaitAim, t: TFunction<"translation">): s
       return t("mission.wait.if.mission", { mission: aim.mission });
     case "node":
       return t("mission.wait.if.node", { mission: aim.mission, node: aim.node });
+    case "memory":
+      return aim.ask === true ? t("mission.wait.if.memory") : t("mission.wait.if.memorySize", { size: aim.ask });
+    case "run":
+      return `${t("mission.wait.if.run")} · ${t("mission.wait.run.every", { span: runSpanWords(aim.ask.every_secs, t) })}`;
   }
+}
+
+/** A run's span in its largest whole unit, as the operator wrote it: `30초`, `1분`, `1시간`. */
+export function runSpanWords(secs: number, t: TFunction<"translation">): string {
+  if (secs > 0 && secs % 3600 === 0) return t("mission.wait.span.h", { count: secs / 3600 });
+  if (secs > 0 && secs % 60 === 0) return t("mission.wait.span.m", { count: secs / 60 });
+  return t("mission.wait.span.s", { count: secs });
+}
+
+/** How a run ended in words: `종료 코드 1`, `시간 초과(5분)`, `실행 못 함`. */
+export function runResultWords(seen: RunSeen, ask: RunAsk, t: TFunction<"translation">): string {
+  switch (seen.ended) {
+    case "exited":
+      return seen.code == null ? t("mission.wait.run.signal") : t("mission.wait.run.exit", { code: String(seen.code) });
+    case "timed_out":
+      return t("mission.wait.run.timedOut", { timeout: runSpanWords(ask.timeout_secs, t) });
+    case "not_run":
+      return t("mission.wait.run.notRun");
+  }
+}
+
+/** How long ago a run ended: `방금`, `2분 전`, `3시간 전`, `2일 전`. */
+function runAgoWords(ms: number, t: TFunction<"translation">): string {
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 1) return t("mission.wait.run.ago.now");
+  if (minutes < 60) return t("mission.wait.run.ago.minutes", { count: minutes });
+  if (minutes < 24 * 60) return t("mission.wait.run.ago.hours", { count: Math.floor(minutes / 60) });
+  return t("mission.wait.run.ago.days", { count: Math.floor(minutes / (24 * 60)) });
+}
+
+/** A run wait's last run in words, `마지막 실행 2분 전 · 종료 코드 1`, or `아직 실행 전` before its first. */
+export function lastRunWords(ask: RunAsk, last: { seen: RunSeen; agoMs: number } | null, t: TFunction<"translation">): string {
+  return last ? t("mission.wait.run.last", { ago: runAgoWords(last.agoMs, t), result: runResultWords(last.seen, ask, t) }) : t("mission.wait.run.notYet");
+}
+
+/** What a read could not say, in words: the value a memory wait's machine cannot give, or `확인 못 함 · 다시 읽는 중`. */
+export function waitUnreadWords(value: MemoryUnread | null | undefined, t: TFunction<"translation">): string {
+  return value ? t(`mission.wait.unreadValue.${value}`) : t("mission.wait.unread");
 }
 
 /** How a wait failed in words: `머지 없이 닫힘`, `CI 실패 · build 외 1`, `기다리던 미션이 취소됨`, `노드가 계획에서 빠짐`, `기한 지남`. */
@@ -254,13 +326,14 @@ export function waitFootWords(card: WaitCard, t: TFunction<"translation">): stri
     case "waiting":
       return [
         card.progress ? t("mission.wait.progress", { done: String(card.progress.done), total: String(card.progress.total) }) : null,
-        card.state === "unread" ? t("mission.wait.unread") : null,
+        card.state === "unread" ? waitUnreadWords(card.unreadValue, t) : null,
+        card.aim.kind === "run" ? lastRunWords(card.aim.ask, card.aim.last, t) : null,
         card.left != null ? t("mission.wait.left", { hours: String(card.left) }) : null,
       ].filter((word): word is string => word != null);
   }
 }
 
-/** The whole card in words: the condition, then its foot. */
+/** The whole card in words: the condition, then its foot. A run's command is its panel's (operator decision d1, mission-151). */
 export function waitCardWords(card: WaitCard, t: TFunction<"translation">): string {
   return [waitConditionWords(card.aim, t), ...waitFootWords(card, t)].join(" · ");
 }
@@ -318,7 +391,7 @@ export function linePrLabel(pr: NonNullable<BranchLine["pr"]>): string {
  */
 export function branchLineWords(line: BranchLine, t: TFunction<"translation">): string {
   const head = line.plan ? [t(line.plan === "pr" ? "mission.foot.planPr" : "mission.foot.planDirect")] : [line.pr ? linePrLabel(line.pr) : null, line.branch ? line.branch.name : null];
-  const path = [...head, line.to ? `→ ${lineToWords(line.to, t)}` : null].filter(Boolean).join(" ");
+  const path = [line.repo, ...head, line.to ? `→ ${lineToWords(line.to, t)}` : null].filter(Boolean).join(" ");
   const state = line.mark in PR_LOOK ? t(PR_LOOK[line.mark as PrState].word) : null;
   const person = line.person ? [t("mission.merge.mine"), line.person === "due" ? t("mission.merge.turn") : line.person === "merged" ? t("mission.merge.merged") : null] : [];
   return [path, line.direct ? t("mission.foot.planDirect") : null, state, ...person].filter(Boolean).join(" · ");

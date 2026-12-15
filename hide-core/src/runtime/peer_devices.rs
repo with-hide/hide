@@ -32,6 +32,27 @@ fn active(machine: &PeerMachine) -> bool {
 }
 
 impl Runtime {
+    /// The updates this machine asked of a paired machine's app that did
+    /// not happen, as 내 차례 lines on the core's own machine
+    /// (with-hide/hide#3786): the one way an update of another machine
+    /// reaches it. True when they moved.
+    pub(super) fn note_peer_update_failures(&mut self) -> bool {
+        let failed = self
+            .snapshot
+            .navigator
+            .peers
+            .iter()
+            .filter_map(|peer| {
+                let update = peer.update.filter(|update| update.app_failed())?;
+                Some((peer.device_id.clone(), peer.name.clone(), update))
+            })
+            .collect();
+        let now = super::unix_milliseconds();
+        self.agent_scope_cache
+            .note_peer_updates(self.node.as_str(), now, failed)
+            && self.refresh_agent_scopes()
+    }
+
     /// Takes what the machine under `key` told of its own work, or forgets
     /// it: the machine tells no more, since its stream ended (D-50). The
     /// daemon hands on a list only from a machine it opened a stream to,
@@ -144,6 +165,25 @@ impl Runtime {
                 .filter(|_| machine.opens.is_some() && machine.opened_by.is_none());
             machine.helper_device = helper.map(|registration| registration.id.clone());
         }
+    }
+
+    /// Whether `device_id` is a paired machine's device while the connection
+    /// the pairing keeps to that machine is down. That fact alone says the
+    /// machine is away, whatever its system and whatever took it away: a
+    /// sleep, a shutdown, a lost network or its Hide stopped.
+    pub(super) fn peer_away(&self, device_id: &str) -> bool {
+        let Some(key) = self
+            .device_registration(device_id)
+            .and_then(|registration| registration.origin.peer_key())
+        else {
+            return false;
+        };
+        !self
+            .snapshot
+            .navigator
+            .peers
+            .iter()
+            .any(|machine| machine.key == key && machine.connected)
     }
 
     /// Whether the paired machine under `key` may be opened now.
@@ -311,16 +351,25 @@ impl Runtime {
                 };
                 continue;
             }
-            // Its connection came back: a link that failed while it was
-            // away is dialed now, not at the end of a wait that grew
-            // meanwhile, once per outage as an engine session's return.
+            let device = self.snapshot.ui_state.device_registrations[index]
+                .id
+                .clone();
+            // Its connection is up: a device that waited for it while the
+            // machine was away is dialed now, each time the connection
+            // comes back.
+            if machine.connected && self.device_host_away(&device) {
+                changed |=
+                    self.retry_device_host_now(&device, super::hosts::HostAttempt::Background);
+                continue;
+            }
+            // A link that failed while the connection was still up, and
+            // waits out a retry, is dialed now, not at the end of a wait
+            // that grew meanwhile, once per outage as an engine session's
+            // return.
             let was_connected = before
                 .iter()
                 .any(|earlier| earlier.key == machine.key && earlier.connected);
             if machine.connected && !was_connected {
-                let device = self.snapshot.ui_state.device_registrations[index]
-                    .id
-                    .clone();
                 changed |= self.device_reachable_again(&device);
             }
         }

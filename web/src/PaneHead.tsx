@@ -1,0 +1,69 @@
+import { MessageCircleMoreIcon } from "lucide-react";
+import type { ComponentProps, ReactNode } from "react";
+import { Button } from "./components/ui/button";
+import { Hint } from "./components/ui/tooltip";
+import { useInterfaceTranslation } from "./i18n/client";
+import { cn } from "./lib/utils";
+
+/**
+ * The head of a session's pane, one row (docs/ui-behavior/agent-panes.md), wherever the session is drawn: a pane's
+ * head in the Workspace and the head of the session beside a Hide Bot thread draw through this, so the two read
+ * alike. On its left the session, its state and what it made, one row that gives up its width first and clips at its
+ * end; then its tools (`children`), which stay whole at any width. It is the container of its own width, so a chip
+ * folds below the pane head breakpoints (`pane-head-narrow`, `pane-head-tight`) by the room this head has. `focused`
+ * is the pane that holds the keyboard, its head in the accent's selected fill.
+ */
+export function PaneHeadBar({ left, focused = false, className, children, ...props }: Omit<ComponentProps<"header">, "children"> & { left: ReactNode; children: ReactNode; focused?: boolean }) {
+  return (
+    <>
+      <header
+        className={cn(
+          "group/header @container/pane relative flex h-(--size-pane-header) shrink-0 items-center gap-sm pl-sm pr-[calc((var(--size-tab-overflow-control)-var(--size-control-sm))/2)] text-caption",
+          focused ? "bg-primary/[var(--opacity-selected-fill)] text-foreground" : "bg-card text-muted-foreground",
+          className,
+        )}
+        {...props}
+      >
+        {/* A Workspace pane's head moves the pane from a press on this row (`paneMoveStartTarget`); elsewhere nothing reads it. */}
+        <div data-pane-move-row="true" className="flex min-w-0 flex-1 items-center gap-sm self-stretch overflow-hidden">{left}</div>
+        {children}
+      </header>
+      <div className="h-(--size-hairline) shrink-0 bg-border" />
+    </>
+  );
+}
+
+/**
+ * The head's switch between a session's terminal and its conversation (`⌘J`, `desk_terminal`): one icon, drawn in the
+ * accent's `tint` while the conversation shows, the terminal showing otherwise. `pending` is a session whose
+ * conversation is still being found, `blocked` a pane that cannot change now (it is moving); either leaves the press
+ * inert, dimmed.
+ */
+export function ConversationToggle({ shown, pending = false, blocked = false, chord, onToggle, className, ...props }: Omit<ComponentProps<typeof Button>, "onClick" | "children"> & {
+  shown: boolean;
+  pending?: boolean;
+  blocked?: boolean;
+  chord: string | null;
+  onToggle: () => void;
+}) {
+  const { t } = useInterfaceTranslation();
+  const inert = pending || blocked;
+  return (
+    <Hint label={t(pending ? "panes.conversation.pending" : "panes.conversation.show")} shortcut={chord || undefined}>
+      <Button
+        variant={shown ? "tint" : "ghost"}
+        size="icon-sm"
+        className={cn("shrink-0 aria-disabled:opacity-(--opacity-disabled)", className)}
+        aria-label={t("panes.conversation.show")}
+        aria-pressed={shown}
+        aria-disabled={inert}
+        onClick={() => {
+          if (!inert) onToggle();
+        }}
+        {...props}
+      >
+        <MessageCircleMoreIcon aria-hidden="true" />
+      </Button>
+    </Hint>
+  );
+}

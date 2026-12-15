@@ -166,24 +166,6 @@ async fn an_automation_that_is_on_keeps_an_idle_daemon_until_none_is_on() {
     }
 }
 
-/// `hide automation …` run as an approved bot in `mode`: the `hide` binary
-/// itself against this daemon, with no pane.
-async fn acting_tool(
-    root: &Path,
-    window: &mut crate::access::Window,
-    name: &str,
-    mode: Value,
-) -> crate::access::Tool {
-    let tool = crate::access::Tool::new(root, &format!("{name}-home"));
-    let id = tool.put_up(name);
-    window
-        .send("access_approve", json!({"id": id, "mode": mode}))
-        .await;
-    let connected = tool.request_until_answered(name).await;
-    assert!(connected.ok, "{}", connected.out);
-    tool
-}
-
 /// A refusal with `code`, and the sentence it gives, which names what to
 /// change.
 fn refused(ran: &crate::access::Ran, code: &str) -> String {
@@ -233,13 +215,7 @@ async fn the_cli_makes_changes_and_removes_an_automation_the_screen_shows() {
     .unwrap();
     let running = hided::start_daemon(env).await.unwrap();
     let mut settings = crate::access::Window::open(&running).await;
-    let tool = acting_tool(
-        dir.path(),
-        &mut settings,
-        "scheduler",
-        json!({"kind": "all"}),
-    )
-    .await;
+    let tool = crate::access::Tool::new(dir.path(), "scheduler-home");
     let mut screen = window(&running).await;
 
     let made = tool.run(&[
@@ -425,13 +401,19 @@ async fn the_cli_makes_changes_and_removes_an_automation_the_screen_shows() {
         "18:30"
     ));
 
-    // The automations are no one bot's work: a bot of its own work neither
-    // reads nor changes them (mission-87).
-    let held = acting_tool(dir.path(), &mut settings, "watcher", json!({"kind": "own"})).await;
+    // A bot connection talks with its bot alone: it neither reads nor
+    // changes the automations (PRD external-connections D-10).
+    let (held, _) = crate::access::joined(
+        dir.path(),
+        &mut settings,
+        "watcher",
+        json!({"kind": "bot", "bot": "hide"}),
+    )
+    .await;
     for args in [&["automation", "list"][..], &["automation", "pause", &id]] {
         let ran = held.run(args);
         assert!(
-            !ran.ok && ran.out.contains("bot_not_own_work"),
+            !ran.ok && ran.out.contains("bot_talk_only"),
             "{args:?}: {}",
             ran.out
         );
@@ -460,8 +442,7 @@ async fn a_run_the_moved_core_stopped_prints_its_new_code_where_the_edge_renames
     env.keep_alive = true;
     env.idle_secs = 600;
     let running = hided::start_daemon(env.clone()).await.unwrap();
-    let mut settings = crate::access::Window::open(&running).await;
-    let tool = acting_tool(dir.path(), &mut settings, "mover", json!({"kind": "all"})).await;
+    let tool = crate::access::Tool::new(dir.path(), "mover-home");
     let made = tool.run(&[
         "automation",
         "add",
@@ -479,7 +460,6 @@ async fn a_run_the_moved_core_stopped_prints_its_new_code_where_the_edge_renames
         .as_str()
         .unwrap()
         .to_owned();
-    drop(settings);
     // Dropped, not only stopped: the drop saves the core's state, the
     // automations' book among it, and lets go of the state folder.
     drop(running);

@@ -98,6 +98,11 @@ for name in ('relay.js', 'relay.d.ts', 'relay_bg.wasm'):
         program = '''#!/usr/bin/env python3
 import json, os, pathlib, shlex, subprocess, sys
 name, args = pathlib.Path(sys.argv[0]).name, sys.argv[1:]
+# A script that gives tsc a heap runs it through node; that call is tsc's.
+if name == 'node':
+    tsc = [i for i, arg in enumerate(args) if arg.replace('\\\\', '/').endswith('typescript/bin/tsc')]
+    if tsc:
+        name, args = 'tsc', args[tsc[0] + 1:]
 with open(os.environ['RECORD'], 'a') as record:
     record.write(json.dumps({'argv': [name, *args], 'cwd': os.getcwd()}) + '\\n')
 if name == os.environ.get('FAIL_PROGRAM'):
@@ -169,14 +174,16 @@ if name == 'playwright' and '--list' in args:
         # The Windows lane's `web` job (`windows-check.yml`); its other jobs run no web step.
         lane = yaml.safe_load((ROOT / ".github/workflows/windows-check.yml").read_text())["jobs"]
         steps = [step for job in lane.values() for step in job["steps"]]
-        for package, name in (("web", "Web shell unit suite"), ("desktop", "Desktop app unit suite")):
+        # The web shell suite is dealt over the job's two shards (issue #3458).
+        for package, name, args in (("web", "Web shell unit suite", ["run", "--shard=1/2"]),
+                                    ("desktop", "Desktop app unit suite", ["run"])):
             with self.subTest(package=package):
                 self.record.unlink(missing_ok=True)
-                result = self.workflow_step("windows-check.yml", "web", name)
+                result = self.workflow_step("windows-check.yml", "web", name, WEB_UNIT_SHARD="1/2")
                 self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(self.tool_calls("vitest", package), [["run"]])
+                self.assertEqual(self.tool_calls("vitest", package), [args])
                 self.record.unlink()
-                result = self.workflow_step("windows-check.yml", "web", name, FAIL_PROGRAM="vitest")
+                result = self.workflow_step("windows-check.yml", "web", name, WEB_UNIT_SHARD="1/2", FAIL_PROGRAM="vitest")
                 self.assertEqual(result.returncode, 23, result.stderr)
         # Check every step, so putting a duplicate back under another name fails.
         commands = "\n".join(step.get("run", "") for step in steps)

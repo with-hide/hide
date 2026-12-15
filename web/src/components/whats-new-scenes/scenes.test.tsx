@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// The 1.3.0 What's new scenes drawn at their beats, as the gallery and the
+// The What's new scenes drawn at their beats, as the gallery and the
 // window draw them: a scene is a pure drawing of one moment of its loop, so
 // each beat is read from what it draws, with no timer running.
 import { act } from "react";
@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../ui/tooltip";
 import { SCENES, type SceneName } from ".";
+import { layOutConversation } from "../desk/thread-test-layout";
 
 vi.hoisted(() => { HTMLCanvasElement.prototype.getContext = () => null; });
 let root: Root | null = null;
@@ -14,6 +15,7 @@ afterEach(async () => {
   await act(async () => root?.unmount());
   root = null;
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   document.body.innerHTML = "";
 });
 
@@ -40,6 +42,64 @@ describe("the conversation scene", () => {
       ["answer", "on", false], ["picture", "on", true], ["sent", "on", false],
     ]);
   });
+
+});
+
+describe("the devices scene", () => {
+  it("lists every device as one row, presses 기기 추가 for its three choices, then SSH 서버, picks a Host that runs Hide, and it joins the list", async () => {
+    const beats = [];
+    for (const at of [0, SCENES.devices.stillAt, 5_300, 6_600, 7_600, 9_000, 10_500]) {
+      const scene = await draw("devices", at);
+      beats.push([
+        scene.dataset.sceneBeat,
+        [...scene.querySelectorAll<HTMLElement>("[data-add-choice]")].map((choice) => choice.dataset.addChoice).join(","),
+        scene.querySelector<HTMLElement>("[data-scene-card]")?.dataset.sceneCard ?? null,
+        scene.querySelector("[data-add-way-read]")?.textContent ?? null,
+        scene.querySelector<HTMLElement>("[data-scene-joined] [data-device-status]")?.dataset.deviceStatus ?? null,
+      ]);
+    }
+    expect(beats).toEqual([
+      ["list", "", null, null, null],
+      ["choose", "phone,ssh,hide", null, null, null],
+      ["hosts", "", "none", null, null],
+      ["hosts", "", "looking", null, null],
+      ["hosts", "", "read", "Linux · Hide is there → connects without installing anything", null],
+      ["hosts", "", "connecting", "Linux · Hide is there → connects without installing anything", null],
+      ["paired", "", null, null, "live"],
+    ]);
+  });
+});
+
+describe("the connections scene", () => {
+  it("has a bot connection hand one bot work, read its question and answer it, then resume work", async () => {
+    const beats = [];
+    for (const at of [0, 1_200, 2_000, 3_400, SCENES.connections.stillAt, SCENES.connections.loopMs - 1]) {
+      const scene = await draw("connections", at);
+      beats.push([
+        scene.dataset.sceneAct,
+        scene.querySelector("[data-scene-caption]")!.textContent,
+        scene.querySelector("[data-scene-wire-words]")?.textContent ?? null,
+        [...scene.querySelectorAll<SVGTextElement>("[data-scene-ai-line]")].map((line) => line.textContent),
+        scene.querySelector('[data-scene-agent="bot"]') !== null,
+        scene.querySelector<HTMLElement>("[data-scene-all]")?.dataset.sceneAll ?? null,
+      ]);
+    }
+    expect(beats).toEqual([
+      ["bot", "Bot connection · With this bot only", null, [], false, null],
+      ["bot", "Bot connection · With this bot only", "Hands over work", [], false, null],
+      ["bot", "Bot connection · With this bot only", "Hands over work", [], true, null],
+      ["bot", "Bot connection · With this bot only", "Which stocks first?", ["Which stocks first?"], true, null],
+      ["bot", "Bot connection · With this bot only", "Chips first", ["Which stocks first?", "Chips first"], true, null],
+      ["bot", "Bot connection · With this bot only", "Chips first", [], true, null],
+    ]);
+  });
+
+  it("puts the AI's answer on its own line under the question it read, never on top of it", async () => {
+    const scene = await draw("connections", 4_500);
+    const [question, answer] = [...scene.querySelectorAll<SVGTextElement>("[data-scene-ai-line]")];
+    expect([question!.dataset.sceneAiLine, answer!.dataset.sceneAiLine]).toEqual(["question", "answer"]);
+    expect(Number(answer!.getAttribute("y"))).toBeGreaterThan(Number(question!.getAttribute("y")));
+  });
 });
 
 describe("the connect scene", () => {
@@ -65,18 +125,134 @@ describe("the connect scene", () => {
   });
 });
 
-describe("the Hide Bots scene", () => {
-  it("makes a second bot, opens its room, and gathers its mission, session and file in 개요 while a post asks back", async () => {
+describe("the Hide Bot scene", () => {
+  it("switches the box to Codex, types and sends the operator's post, shows it in progress, then the session, 개요's report, the clock reaching 08:30 with the automation's row ringing and its post, and the ask with the tile's turn dot", async () => {
     const beats = [];
-    for (const at of [0, 1_600, 2_800, 3_400, 5_000, 6_200, SCENES["hide-bots"].stillAt]) {
+    for (const at of [0, 800, 1_800, 3_000, 4_600, 5_400, 6_300, 7_000, 8_800, SCENES["hide-bots"].stillAt]) {
       const scene = await draw("hide-bots", at);
-      const tiles = [...scene.querySelectorAll<HTMLElement>("[data-sidebar-bot]")].map((tile) => tile.dataset.sidebarBot);
-      const glance = scene.querySelector<HTMLElement>("[data-scene-glance]")?.dataset.sceneGlance ?? null;
-      beats.push([scene.dataset.sceneBeat, tiles.length, scene.querySelectorAll("[data-desk-thread-row]").length, glance]);
+      const stateOf = (number: number) => scene.querySelector<HTMLElement>(`[data-desk-thread-row="${number}"] [data-desk-thread-state]`)?.dataset.deskThreadState ?? null;
+      const dot = scene.querySelector<HTMLElement>('[data-sidebar-bot="invest"]')?.dataset.sidebarBotDot ?? null;
+      const clock = scene.querySelector<HTMLElement>("[data-scene-clock]")!.dataset.sceneClock;
+      beats.push([scene.dataset.sceneBeat, scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox, stateOf(9), stateOf(10), scene.querySelector<HTMLElement>("[data-scene-glance]")!.dataset.sceneGlance, dot, clock, scene.dataset.sceneRing]);
     }
     expect(beats).toEqual([
-      ["tiles", 2, 0, null], ["made", 3, 0, null], ["opened", 3, 0, "0"], ["posted", 3, 1, "0"],
-      ["working", 3, 1, "2"], ["filed", 3, 1, "3"], ["asks", 3, 2, "3"],
+      ["agent", "empty", null, null, "0", null, "08:20", "off"],
+      ["agent", "empty", null, null, "0", null, "08:20", "off"],
+      ["typing", "typing", null, null, "0", null, "08:20", "off"],
+      ["posted", "empty", "thinking", null, "0", "working", "08:21", "off"],
+      ["started", "empty", "working", null, "0", "working", "08:25", "off"],
+      ["gathered", "empty", "working", null, "1", "working", "08:27", "off"],
+      ["due", "empty", "working", null, "1", "working", "08:30", "on"],
+      ["automated", "empty", "working", "thinking", "1", "working", "08:30", "on"],
+      ["briefed", "empty", "working", "done", "1", "working", "08:30", "off"],
+      ["asks", "empty", "asking", "done", "1", "turn", "08:30", "off"],
     ]);
+  });
+
+  it("lists the automation in 개요 with yesterday's post as its last, and once its post is answered names that post", async () => {
+    const lastOf = async (at: number) => (await draw("hide-bots", at)).querySelector('[data-desk-glance-automation="market-briefing"]')?.textContent?.match(/#\d+/)?.[0] ?? null;
+    expect(await lastOf(0)).toBe("#7");
+    expect(await lastOf(SCENES["hide-bots"].stillAt)).toBe("#10");
+  });
+
+  it("opens the box's agent menu on Claude Code, then the bar reads Codex and the post runs on it", async () => {
+    const before = await draw("hide-bots", 0);
+    expect(before.querySelector('[data-desk-bar="agent"]')?.textContent).toContain("Claude Code");
+    expect(before.querySelector("[data-scene-agent-menu]")).toBeNull();
+    const open = await draw("hide-bots", 1_000);
+    expect([...open.querySelectorAll<HTMLElement>("[data-scene-agent-line]")].map((line) => [line.dataset.sceneAgentLine, line.dataset.state])).toEqual([["claude", "checked"], ["codex", "unchecked"]]);
+    const after = await draw("hide-bots", 1_550);
+    expect(after.querySelector("[data-scene-agent-menu]")).toBeNull();
+    expect(after.querySelector('[data-desk-bar="agent"]')?.textContent).toContain("Codex");
+    const answered = await draw("hide-bots", 6_500);
+    expect(answered.querySelector('[data-desk-thread-row="9"] [data-bot-reply-agent]')?.getAttribute("data-bot-reply-agent")).toBe("codex");
+    expect(answered.querySelector('[data-desk-thread-row="8"] [data-bot-reply-agent]')?.getAttribute("data-bot-reply-agent")).toBe("claude");
+  });
+
+  it("says the operator's post is in progress on its reply bar, then that a session gathers it, and 개요 lists the report", async () => {
+    const progress = await draw("hide-bots", 3_700);
+    expect(progress.querySelector('[data-desk-thread-row="9"] [data-desk-thread-working]')?.getAttribute("data-desk-thread-working")).toBe("thinking");
+    const gathered = await draw("hide-bots", 7_700);
+    expect(gathered.querySelector('[data-desk-thread-row="9"] [data-desk-thread-working]')).toBeNull();
+    expect(gathered.querySelector('[data-desk-thread-row="9"] [data-desk-thread-preview]')?.textContent).toBe("Gathering it in a session.");
+    expect(gathered.querySelector("[data-desk-glance-file]")?.textContent).toContain("watchlist-notes.md");
+  });
+
+  it("lists the room oldest first like a chat, the automation's post under its own name and outlined face below the operator's", async () => {
+    const scene = await draw("hide-bots", SCENES["hide-bots"].stillAt);
+    expect(scene.querySelector('[data-desk-thread-row="10"] [data-desk-thread-automation]')?.getAttribute("data-desk-thread-automation")).toBe("market-briefing");
+    expect(scene.querySelector('[data-desk-thread-row="10"] [data-automation-face]')).not.toBeNull();
+    expect(scene.querySelector('[data-desk-thread-row="9"] [data-desk-thread-automation]')).toBeNull();
+    expect([...scene.querySelectorAll<HTMLElement>("[data-desk-thread-row]")].map((post) => post.dataset.deskThreadRow)).toEqual(["8", "9", "10"]);
+  });
+});
+
+describe("the phone scene", () => {
+  it("opens on every computer's 에이전트 list, opens an agent and puts its steps on the rail one at a time", async () => {
+    // The phone's conversation is the desktop's, which draws the rows its viewport reaches: it is given one.
+    layOutConversation();
+    const beats = [];
+    for (const at of [0, 3_500, 5_200, 6_400, SCENES.phone.stillAt]) {
+      const scene = await draw("phone", at);
+      const tab = scene.querySelector<HTMLElement>("[data-phone-tabs]")?.dataset.phoneTabs ?? null;
+      const groups = [...scene.querySelectorAll<HTMLElement>("[data-phone-group]")].map((group) => group.dataset.phoneGroup);
+      beats.push([scene.dataset.sceneBeat, tab, groups, scene.querySelectorAll("[data-desk-message]").length]);
+    }
+    expect(beats).toEqual([
+      ["agents", "agents", ["needs_you", "done", "working"], 0], ["agents", "agents", ["needs_you", "done", "working"], 0],
+      ["conversation", null, [], 1], ["conversation", null, [], 2], ["conversation", null, [], 3],
+    ]);
+  });
+});
+
+describe("the bot mission scene", () => {
+  it("has Hide take the post as a mission, its chip filling in the thread's head, asks over the box, keeps the answer as a line and ends in the thread", async () => {
+    layOutConversation();
+    const beats = [];
+    for (const at of [0, 1_500, 4_700, 5_500, 6_500, SCENES["bot-mission"].stillAt]) {
+      const scene = await draw("bot-mission", at);
+      beats.push([
+        scene.dataset.sceneBeat,
+        scene.querySelector<HTMLElement>("[data-scene-chip]")?.dataset.sceneChip ?? null,
+        scene.querySelector('[data-thread-mission-option="1"][data-thread-mission-recommended]') !== null,
+        scene.querySelector<HTMLElement>("[data-scene-items]")!.dataset.sceneItems,
+        scene.querySelector<HTMLElement>("[data-thread-mission-end]")?.dataset.threadMissionEnd ?? null,
+      ]);
+    }
+    expect(beats).toEqual([
+      ["posted", null, false, "", null],
+      ["started", "0/4", false, "reply", null],
+      ["asks", "1/4", true, "reply", null],
+      ["answered", "1/4", false, "reply,mission_answer", null],
+      ["resumed", "2/4", false, "reply,mission_answer,reply", null],
+      ["done", "4/4", false, "reply,mission_answer,reply", "done"],
+    ]);
+  });
+});
+
+describe("the mission repositories scene", () => {
+  it("names each repository's destination, starts a step in each, opens #12 in both told apart by repository, merges both and runs the check that waits on them", async () => {
+    // The map measures its cards to draw its edges, and jsdom has no `CSS.escape`.
+    vi.stubGlobal("CSS", { escape: (value: string) => value });
+    const beats = [];
+    for (const at of [0, 1_500, 3_500, SCENES["mission-repos"].stillAt, 7_000, 9_000]) {
+      const scene = await draw("mission-repos", at);
+      beats.push([
+        scene.dataset.sceneBeat,
+        scene.querySelector<HTMLElement>("[data-scene-pulls]")!.dataset.scenePulls,
+        [...scene.querySelectorAll<HTMLElement>("[data-line-repo]")].map((repo) => repo.dataset.lineRepo).sort().join(","),
+        scene.querySelector<HTMLElement>("[data-mission-report]")!.dataset.missionReport,
+      ]);
+    }
+    expect(beats).toEqual([
+      ["planned", "", "be-a,fe-a", "running"],
+      ["working", "", "be-a,fe-a", "running"],
+      ["back-pull", "be-a#12", "be-a,fe-a", "running"],
+      ["both-pulls", "be-a#12,fe-a#12", "be-a,fe-a", "running"],
+      ["merged", "be-a#12,fe-a#12", "be-a,fe-a", "running"],
+      ["checked", "be-a#12,fe-a#12", "be-a,fe-a", "done"],
+    ]);
+    const head = await draw("mission-repos", 0);
+    expect([...head.querySelectorAll<HTMLElement>("[data-mission-destination]")].map((tag) => tag.textContent)).toEqual(["be-a→main", "fe-a→main"]);
   });
 });

@@ -1,0 +1,10 @@
+▝▜██████▀  claude-no-such-model-9 with low effort · Claude Ultra
+ ▝▝   ▝▝   /private/tmp/claude-501/s/921436627749/scratchpad/probe/repo
+❯ say hi
+∷ There's an issue with the selected model (claude-no-such-model-9). It may not exist or you may not have access to it. Run /model to pick a different model.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Once fixed, resend your message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  󰉋 …/probe/repo │ 󰙅 main │ # 7f6ab04c-a561-4701-bb4f-21dbd87968c7
+  claude-no-such-model-9 · low │ ctx 0% │ 1w 70%
+  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← 7 agents

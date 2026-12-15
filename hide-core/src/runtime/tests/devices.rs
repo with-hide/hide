@@ -644,6 +644,7 @@ fn a_device_project_at_this_machines_path_does_not_hold_up_its_add_or_removal() 
         path: "/work/same".to_owned(),
         device_id: device.to_owned(),
         pinned: false,
+        temporary: None,
     };
     runtime.snapshot.ui_state.workspace_registrations =
         vec![registration("remote:mac:workspace:1", "mac")];
@@ -1113,7 +1114,7 @@ fn the_paired_machines_hided_tells_of_are_listed_with_both_directions() {
         serde_json::json!([{
             "id": "windows-pc", "name": "Windows PC", "connection_id": "ab".repeat(32),
             "opens": "active", "opened_by": "paused", "connected": true, "path": "relay",
-            "reason": null, "update": null, "helper_device": null, "ssh": null,
+            "reason": null, "update": null, "hide": null, "helper_device": null, "ssh": null,
         }])
     );
     // The machine this one opens is a device too, under the same id: one
@@ -1405,6 +1406,106 @@ fn a_paired_machine_whose_link_failed_while_away_is_dialed_when_its_connection_i
     told(&mut runtime, false);
     told(&mut runtime, true);
     assert_eq!(runtime.device_host_generation("windows-pc"), generation);
+}
+
+/// A paired machine is away while the connection the pairing keeps to it is
+/// down, on whatever system and for whatever reason (asleep with a short
+/// wake every quarter hour, off, its Hide stopped). Nothing of Hide's own
+/// dials it meanwhile, neither a retry, a tick nor a read, so its row reads
+/// not connected and never connecting, and its panes read that the link
+/// comes back by itself. Each return of the connection dials it at once.
+#[test]
+fn a_paired_machine_that_is_away_is_dialed_only_each_time_its_connection_is_back() {
+    use super::hosts::{HostAttempt, HostPhase};
+    use crate::agent_state::header::LinkWait;
+    use hide_node_link::device::{EstablishError, PEER_NOT_CONNECTED, RemoteError, RemoteStage};
+    const MACHINE: &str = "windows-pc";
+    let mut runtime = runtime();
+    let told = |runtime: &mut Runtime, connected: bool| {
+        let event = serde_json::to_vec(&serde_json::json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "peer_machines",
+            "payload": { "machines": [{
+                "key": "ab".repeat(32), "device_id": MACHINE, "name": "Windows PC",
+                "opens": "active", "opened_by": null, "connected": connected,
+                "path": connected.then_some("relay"), "reason": null, "update": null,
+            }] }
+        }))
+        .expect("peer machines event");
+        runtime.dispatch_json(&event)
+    };
+    // The answer of a dial that waited for the machine's connection in vain.
+    let found_away = |runtime: &mut Runtime| {
+        let generation = runtime.device_host_generation(MACHINE);
+        runtime.ingest_host_established(
+            MACHINE,
+            generation,
+            Err(EstablishError::Connect(RemoteError::new(
+                "peer-connection",
+                MACHINE,
+                RemoteStage::Reconnect,
+                PEER_NOT_CONNECTED,
+                true,
+                false,
+            ))),
+        );
+    };
+    // Registered while connected; this test's connector reaches no paired
+    // machine, so its link's attempt is started here.
+    told(&mut runtime, true);
+    runtime.start_device_host(MACHINE, HostAttempt::Background);
+    told(&mut runtime, false);
+    found_away(&mut runtime);
+    let away = runtime.device_host_generation(MACHINE);
+    assert!(runtime.device_host_away(MACHINE));
+
+    // Away: a due retry, a read that needs the link and a tick start nothing.
+    runtime.tick_device_hosts(u64::MAX);
+    runtime.start_device_host(MACHINE, HostAttempt::Background);
+    assert!(runtime.node_link(MACHINE).is_err());
+    assert_eq!(runtime.device_host_generation(MACHINE), away);
+    let host = runtime.host_snapshot(MACHINE);
+    assert_eq!(host.state, "unavailable");
+    assert_eq!(host.message.as_deref(), Some(PEER_NOT_CONNECTED));
+    assert_eq!(runtime.helper_link_wait(MACHINE), Some(LinkWait::Returns));
+    assert_eq!(
+        device(&runtime, MACHINE).message.as_deref(),
+        Some(PEER_NOT_CONNECTED)
+    );
+
+    // Each return of its connection dials it, however often it leaves.
+    for _ in 0..3 {
+        let before = runtime.device_host_generation(MACHINE);
+        assert!(told(&mut runtime, true));
+        assert!(
+            runtime.device_host_generation(MACHINE) > before,
+            "dialed as its connection is back"
+        );
+        told(&mut runtime, false);
+        found_away(&mut runtime);
+        assert!(matches!(
+            runtime.device_hosts[MACHINE].phase,
+            HostPhase::Away
+        ));
+    }
+
+    // A link that was up and ended is tried again on the schedule, which
+    // finds the machine away and waits for its connection instead.
+    told(&mut runtime, true);
+    let generation = runtime.device_host_generation(MACHINE);
+    runtime.ingest_host_established(
+        MACHINE,
+        generation,
+        Err(EstablishError::Helper(
+            "the node link did not open".to_owned(),
+        )),
+    );
+    assert!(runtime.device_host_retries[MACHINE].at_unix_ms.is_some());
+    told(&mut runtime, false);
+    runtime.tick_device_hosts(u64::MAX);
+    assert_eq!(runtime.device_host_generation(MACHINE), generation);
+    assert!(runtime.device_host_away(MACHINE));
+    assert!(!runtime.device_host_retries.contains_key(MACHINE));
 }
 
 /// A paired machine whose attempt ended, here on a build with no programs
@@ -2194,6 +2295,7 @@ fn a_released_builds_wsl_device_is_switched_and_keeps_its_id_and_name() {
                 path: "/home/me/app".to_owned(),
                 device_id: helper.id.clone(),
                 pinned: false,
+                temporary: None,
             },
         );
         let devices = runtime.snapshot.ui_state.device_registrations.len();
@@ -2344,6 +2446,7 @@ fn a_helper_device_is_switched_in_place_once_its_machine_is_paired() {
                 path: path.to_owned(),
                 device_id: device.to_owned(),
                 pinned: false,
+                temporary: None,
             },
         );
     }
@@ -2534,6 +2637,7 @@ fn a_switched_device_owes_its_first_open_and_keeps_what_that_open_closed() {
             path: "/home/me/app".to_owned(),
             device_id: "build-box-id".to_owned(),
             pinned: false,
+            temporary: None,
         });
     runtime.rebuild_device_rows();
     assert!(!runtime.switch_open_pending("build-box-id"));
@@ -2640,6 +2744,7 @@ fn a_switch_names_no_more_projects_than_its_machine_takes() {
                 path: format!("/home/me/p{index}"),
                 device_id: "build-box-id".to_owned(),
                 pinned: false,
+                temporary: None,
             },
         );
     }

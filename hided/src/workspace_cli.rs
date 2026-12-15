@@ -67,22 +67,37 @@ impl<'a> Credential<'a> {
         match std::env::var(crate::env::HIDE_CAP_REF) {
             Ok(value) if !value.is_empty() => Ok(Self::named(env, PathBuf::from(value))),
             Ok(_) => Err("invalid_reference".to_owned()),
-            // Outside Hide's panes, a connected external tool runs as its
-            // connection (B18); any other caller as before. A process the
-            // daemon finds under a pane's program is never the tool, whatever
-            // key its home holds: it runs as its folder, as it did (B37).
-            Err(_) => match crate::access_cli::tool_key(env)? {
-                Some(key) => match Self::tool(env, key) {
-                    Err(code) if code == "access_from_pane" => Self::one_shot(env),
+            // A call handed to a guest names that installation. Its node
+            // must prove the caller there, even if the host home has keys.
+            Err(_)
+                if env.pane_id.is_some()
+                    || install::order(env.install.as_deref())[0] == Ask::Bridges =>
+            {
+                Self::one_shot(env)
+            }
+            Err(_) => {
+                match crate::access_cli::tool_key(env).and_then(|key| Self::outside(env, key)) {
+                    // A pane descendant can be recognized during recovery of a
+                    // request file too. Guest folders follow the same bootstrap
+                    // that handles a handoff or the bridge of a moved core.
+                    Err(code)
+                        if matches!(code.as_str(), "access_from_pane" | install::OTHER_INSTALL) =>
+                    {
+                        Self::one_shot(env)
+                    }
                     credential => credential,
-                },
-                None => Self::one_shot(env),
-            },
+                }
+            }
         }
     }
 
-    /// A one-shot credential for the external tool whose key is `key`.
-    fn tool(env: &'a Env, key: String) -> Result<Self, String> {
+    /// A one-shot credential for the external tool whose key is `key`,
+    /// from the daemon `env` names; the daemon's tests run a connection's
+    /// commands on it.
+    pub fn tool(env: &'a Env, key: String) -> Result<Self, String> {
+        Self::outside(env, Some(key))
+    }
+    fn outside(env: &'a Env, key: Option<String>) -> Result<Self, String> {
         let path = bootstrap_tool(&crate::access_cli::state_dir(env), key)?;
         Ok(Self {
             env,
@@ -128,7 +143,8 @@ impl<'a> Credential<'a> {
     /// gone or the credential was already bootstrapped, so a request retries
     /// once.
     fn renew(&mut self, reason: &str) -> Result<bool, String> {
-        if !self.named || !matches!(reason, "credential_expired" | UNREACHABLE) {
+        let seat = std::env::var_os(crate::env::HIDE_DESK_SEAT).is_some();
+        if !renews(self.named, reason, seat)? {
             return Ok(false);
         }
         *self = Self::one_shot(self.env)?;
@@ -170,6 +186,25 @@ enum AfterAnswer {
 /// `hide_unavailable`, the reason a caller already acts on, except by a
 /// hook request (`hook_request`), whose reasons name the step that failed.
 const UNREACHABLE: &str = "hide_unreachable";
+
+/// A Hide Bot seat's command whose reference is gone: the seat ended
+/// (`HIDE_DESK_SEAT`), as the daemon says of a seat it no longer holds.
+pub(crate) const DESK_ENDED: &str = "desk_not_running";
+
+/// Whether a request that failed for `reason` runs again on a bare
+/// bootstrap: only a named reference that is gone. A Hide Bot seat's
+/// reference (`seat`) ends with its seat (D-06), and its process has no pane
+/// to bootstrap from, so it hears that the seat ended (PRD
+/// bot-thread-conductor B23).
+fn renews(named: bool, reason: &str, seat: bool) -> Result<bool, String> {
+    if !named || !matches!(reason, "credential_expired" | UNREACHABLE) {
+        return Ok(false);
+    }
+    if seat {
+        return Err(DESK_ENDED.to_owned());
+    }
+    Ok(true)
+}
 
 fn reported(reason: String) -> String {
     if reason == UNREACHABLE {
@@ -256,19 +291,25 @@ fn in_pane_order(
 /// An external tool's one-shot credential, proved by its key on the
 /// bootstrap socket of the daemon in `state_dir` (PRD hide-external-control
 /// B18): never a device bridge, since a tool runs on the core's machine.
-fn bootstrap_tool(state_dir: &Path, key: String) -> Result<PathBuf, String> {
+fn bootstrap_tool(state_dir: &Path, key: Option<String>) -> Result<PathBuf, String> {
     // The folder this command runs in, `--repo`'s once it moved there: the
     // tool names it, since Windows tells the daemon no other process's.
     let folder = std::env::current_dir()
         .ok()
         .and_then(|folder| hide_platform::path::to_wire(&folder).ok());
-    let request = access_request(AccessAsk::Use { key, folder }, true)?;
+    let request = access_request(
+        match key {
+            Some(key) => AccessAsk::Use { key, folder },
+            None => AccessAsk::Local { folder },
+        },
+        true,
+    )?;
     let mut stream = connect_bootstrap(state_dir, TIMEOUT)?;
     writeln!(stream, "{request}").map_err(|_| "hide_unavailable".to_owned())?;
     read_bootstrap_answer(&mut stream, None)
 }
 
-/// `hide bot request|status|leave`: one ask on the bootstrap socket of the
+/// `hide bot join|status|leave`: one ask on the bootstrap socket of the
 /// daemon in `state_dir`, answered with the core's `access` value, or a
 /// refusal's code and the daemon's next action when it gave one.
 pub fn access_bootstrap(
@@ -714,25 +755,52 @@ pub fn request_memory(
     })
 }
 
-/// `hide thread list|read`: a read of Hide Bot's threads, answered by the
-/// core without a shell.
+/// `hide thread list|read|ask` and an outside connection's `hide bot
+/// list|read|send|reply`: answered by the core without a shell.
 pub fn request_thread(
     credential: &mut Credential,
     command: &hide_core::DeskThreadCommand,
 ) -> Result<Value, String> {
+    let (action, timeout) = thread_exchange(command);
     credential.run(|path, after| {
         let reference = read_reference(path)?;
         let request_id = fresh_request_id()?;
-        run_exchange(
+        run_exchange_within(
             path,
             &reference,
             json!({"type":"thread","request_id":request_id,"command":command}),
             &request_id,
-            false,
+            action,
+            timeout,
             after,
         )
     })
 }
+
+/// How long the exchange of a thread command waits for its answer: a
+/// `read --wait` the daemon holds up to [`hide_core::DESK_WAIT_MS`], ended by
+/// the daemon and not by this side, and a post or reply long enough for its
+/// files to be copied (PRD external-connections D-31, B14). A post or reply
+/// is an action, so its answer stands once the daemon gave it.
+fn thread_exchange(command: &hide_core::DeskThreadCommand) -> (bool, Duration) {
+    match command {
+        hide_core::DeskThreadCommand::Read { wait: true, .. } => (
+            false,
+            Duration::from_millis(hide_core::DESK_WAIT_MS) + THREAD_WAIT_MARGIN,
+        ),
+        hide_core::DeskThreadCommand::Send { .. } | hide_core::DeskThreadCommand::Reply { .. } => {
+            (true, THREAD_SEND_TIMEOUT)
+        }
+        _ => (false, TIMEOUT),
+    }
+}
+
+/// What a wait's exchange waits past the daemon's own end of the wait, for
+/// its last read.
+const THREAD_WAIT_MARGIN: Duration = Duration::from_secs(30);
+/// A post's or reply's exchange: its files, at most 40 MiB, are copied
+/// before the core takes it.
+const THREAD_SEND_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// `hide mission`: a Conductor's command over its mission, answered by
 /// the core without a shell. Running it again converges: a plan or node
@@ -1733,6 +1801,56 @@ async fn claim(socket: &mut WorkspaceSocket, path: &Path) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// PRD bot-thread-conductor B23: a seat's gone reference is the seat's
+    /// end, never a pane's bootstrap; any other named reference that is
+    /// gone bootstraps once, and an answer that says nothing of the
+    /// reference does not.
+    #[test]
+    fn a_seats_gone_reference_says_its_seat_ended() {
+        assert_eq!(
+            renews(true, "credential_expired", true),
+            Err(DESK_ENDED.to_owned())
+        );
+        assert_eq!(renews(true, UNREACHABLE, true), Err(DESK_ENDED.to_owned()));
+        assert_eq!(renews(true, "credential_expired", false), Ok(true));
+        assert_eq!(renews(false, "credential_expired", true), Ok(false));
+        assert_eq!(renews(true, "mission_not_conductor", true), Ok(false));
+        assert_eq!(
+            crate::cli::request_next_action(DESK_ENDED),
+            crate::pane_auth::DESK_ENDED_NEXT_ACTION
+        );
+    }
+
+    /// PRD external-connections D-31: a `read --wait` outlasts the daemon's
+    /// own end of the wait, which the exchange's ten seconds would cut (and
+    /// the closed socket end the wait with it); a post or reply is an
+    /// action with time to copy its files, and a plain read keeps the ten.
+    #[test]
+    fn a_threads_wait_outlasts_the_daemons_wait_and_a_plain_read_keeps_ten_seconds() {
+        let read = |wait| hide_core::DeskThreadCommand::Read {
+            thread: 1,
+            before: None,
+            device: None,
+            after: None,
+            wait,
+        };
+        let (action, waits) = thread_exchange(&read(true));
+        assert!(!action);
+        assert!(
+            waits > Duration::from_millis(hide_core::DESK_WAIT_MS),
+            "{waits:?}"
+        );
+        assert_eq!(thread_exchange(&read(false)), (false, TIMEOUT));
+        let reply = hide_core::DeskThreadCommand::Reply {
+            from: None,
+            thread: 1,
+            text: "x".into(),
+            files: vec![],
+            intent: Some("k".into()),
+        };
+        assert_eq!(thread_exchange(&reply), (true, THREAD_SEND_TIMEOUT));
+    }
     use hide_agent_hooks::hook_request::install::{INSTALL_UNCONFIRMED, OTHER_INSTALL};
     use std::sync::{Arc, mpsc};
 

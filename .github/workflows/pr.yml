@@ -1,5 +1,6 @@
 # Every pull request, every merge queue group and every push to main runs this
-# workflow, and nightly calls it; the single `verify` job is what branch
+# workflow, nightly calls it, and the weekly agent pins job dispatches it on
+# its own pull request (agent-pins.yml); the single `verify` job is what branch
 # protection and the merge queue require. Adding
 # a lane means adding it to `scripts/ci-plan.py`'s LANES and to `verify`'s
 # `needs`; the protection rule never changes.
@@ -109,6 +110,14 @@ on:
   push:
     branches: [main]
   merge_group:
+  # The weekly agent pins job (agent-pins.yml) opens its pull request with
+  # its own token, whose `pull_request` run waits for a maintainer's approval
+  # and runs no job, and dispatches this workflow on the pull request's
+  # branch instead. The plan
+  # reads the branch's one commit as the pull request's change
+  # (`--branch-commit`), and the checks that read a pull request's body do
+  # not run, so the `plan` job refuses a dispatch from anyone else.
+  workflow_dispatch:
   # nightly.yml runs every lane once a day, with agent checks owned there.
   workflow_call:
     inputs:
@@ -191,6 +200,13 @@ jobs:
       # runner off for every run.
       self-hosted-macos: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.HIDE_MACOS_CI_RUNNER || '' }}
     steps:
+      # A person's rerun keeps the run's actor, so it reruns the job's run;
+      # a nightly call carries the nightly's name, not this one's.
+      - name: A dispatched run is the agent pins job's
+        if: github.event_name == 'workflow_dispatch' && github.workflow == 'verify' && github.actor != 'github-actions[bot]'
+        run: |
+          echo "::error title=verify::only the agent pins job (agent-pins.yml) dispatches verify; push to the pull request to verify it"
+          exit 1
       - uses: actions/checkout@v7
         with:
           # A pull request checks out its merge commit, whose first parent is
@@ -202,7 +218,7 @@ jobs:
         # The crate graph comes from `cargo metadata`, which needs no build.
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/ci-plan.py plan --event "$GITHUB_EVENT_NAME" --draft "${{ github.event.pull_request.draft || false }}" --body-edit "${{ github.event.action == 'edited' }}" --nightly-agent-checks "${{ inputs.nightly-agent-checks || false }}" --record ci-plan.json
+        run: python3 scripts/ci-plan.py plan --event "$GITHUB_EVENT_NAME" --draft "${{ github.event.pull_request.draft || false }}" --body-edit "${{ github.event.action == 'edited' }}" --nightly-agent-checks "${{ inputs.nightly-agent-checks || false }}" --branch-commit "${{ github.event_name == 'workflow_dispatch' && github.workflow == 'verify' }}" --record ci-plan.json
       # The commits this run's lanes checked, for the pull request's next run.
       # Without it the next run plans its lanes as usual, so a failed upload
       # leaves this run's plan standing.
@@ -263,7 +279,7 @@ jobs:
           python3 scripts/check-code-host-seam.py
           python3 scripts/check-timed-waits.py --base HEAD^1
           python3 scripts/check-ai-prompt-language.py
-          python3 scripts/check-agent-screen-rules.py
+          python3 scripts/check-agent-screen-rules.py --base HEAD^1
           python3 scripts/check-device-kits-single-source.py
           bash scripts/check-agent-folders.sh
           python3 scripts/check-herdr-names.py

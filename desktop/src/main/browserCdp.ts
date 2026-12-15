@@ -4,6 +4,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { Socket } from "node:net";
 import { WebSocket, WebSocketServer, type RawData } from "ws";
+import outsideReads from "../../../contracts/outside-reads.json";
 
 type Json = Record<string, unknown>;
 type DebuggerMessage = (event: unknown, method: string, params: Json, sessionId: string) => void;
@@ -130,8 +131,8 @@ const MAX_HTTP_REQUESTS = 16;
 const MAX_PENDING = 32;
 const MAX_SESSIONS = 64;
 const MAX_BODY_BYTES = 16 * 1024;
-/** The most of an outside file one `/external-read` answers: a phone's image cap (`hided/src/mobile/looks.rs` `IMAGE_CAP`). */
-const MAX_EXTERNAL_READ_BYTES = 10 * 1024 * 1024;
+/** The most of an outside file one `/external-read` answers, which hided never asks past (`contracts/outside-reads.json`). */
+export const MAX_EXTERNAL_READ_BYTES = outsideReads.max_read_bytes;
 const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 const MAX_BUFFER_BYTES = 8 * 1024 * 1024;
 const MAX_REQUESTS_PER_MINUTE = 600;

@@ -1,6 +1,6 @@
 # The phone companion
 
-- Code: `web/src/settings/PhoneRows.tsx`, `web/src/settings/ExternalToolsTab.tsx`, `web/src/mobile/HostList.tsx`, `web/src/mobile/demoSocket.ts`
+- Code: `web/src/settings/PhoneRows.tsx`, `web/src/mobile/HostList.tsx`, `web/src/mobile/demoSocket.ts`
 - Index: [devices.md](../devices.md)
 
 ## Mobile companion
@@ -21,6 +21,7 @@ Expired and already-used codes retain the device's existing `code_expired` wordi
 An unsupported device uses the shared version guidance below, with the device name, labelled phone app and device protocol versions, and 다른 기기 고르기.
 
 In the hosted app, the header's device chip opens the shared bottom sheet, titled 기기, where each saved device is one row of two lines: its name on one line, cut short when long, and under it the state's dot and word with, at the right, its 내 차례 and 작업 중 counts as two small numbers in the desktop's style (내 차례 in the hold colour, 작업 중 grey), or its last successful contact when offline.
+A device's 내 차례 counts what the computer's one notice list holds of that device in 내 차례 and the phone's tabs draw, its mission, automation and Hide Bot lines with its agents, and its 작업 중 counts its working agents (`tally::phone`, mission-135 peer); a paired computer's own lines, which that computer told and no phone tab draws, are not counted.
 Each row leads with the device's icon in a small rounded tile, a laptop for a paired computer; the device being viewed is outlined and its word is 지금 보는 중, with no extra line.
 A device whose protocol differs from the open bundle shows a warning dot and both versions in its state's place, with no counts; selecting it asks the root loader for its matching bundle or update guidance.
 Neither the root list nor a bundle's picker authenticates to an incompatible device to read its status.
@@ -45,6 +46,7 @@ The list, conversation, reply, quick keys, start and wake behavior is the same o
 A phone is one more device: Settings has no page of its own for phones, and Settings › Devices lists them in a group `폰` after `컴퓨터` (operator review 2026-11-23; mission-127, Doop ① ② ⑦; `web/src/settings/PhoneRows.tsx`, the rules in `web/src/mobileSettings.ts`).
 The group has nothing to turn on and no way to choose: every phone pairs with the relay's one QR, without a login, account or payment step.
 The relay link runs only while a phone is paired or the QR window wants a code; with neither, no relay link remains and retry cannot create one.
+The QR window's asking and the relay link being up are two facts: closed and opened again before the link it kept up has ended, the window gets its code on that link at once, and once that link has begun to end, from the next one, so it never stays at `연결 중…` while a link is up (`Mobile::release_relay`, `hided/tests/it/mobile_relay.rs`).
 A phone an older Hide paired through Tailscale can no longer connect: its row says `QR을 다시 찍어 주세요` in the warning colour in place of its line, with `QR 보기` in the state's place, which opens the QR window, and keeps ⋯; it counts toward no limit and leaves by the seven-day revoke or `연결 해제`.
 Each paired phone is one row drawn as every device is (`DeviceListRow`, Settings: Language, Devices and Agents): a phone icon, its name, a line under it with when it was last seen while it is away, whether notifications are on or off, and the days left before the seven-day revoke once it has been away a day, one state (`● 연결됨` or `● 연결 안 됨`), and ⋯ with `이름 바꾸기`, `연결 정보…` and, after a line, `연결 해제…`.
 The pairing record carries no system of the phone's own, so the row shows none; the name it paired with comes from what the phone said it is (`iPhone`, `Android`).
@@ -68,31 +70,9 @@ Each connected computer that may open this one is told once too: its window show
 
 ### Settings > Bots
 
-Bots (봇) is a page of Settings' machine group, after Mobile, drawn from the core's `access` section (`web/src/settings/ExternalToolsTab.tsx`, `web/src/externalTools.ts`).
-A bot is an AI or a program outside Hide's panes that works in Hide under a name, and this page is the only place one is made or approved: a bot waiting or a request never reaches 내 차례, a badge, a notice or the phone, and no `hide` command makes, approves, refuses, changes or disconnects a bot.
-Every bot runs on the core's machine, so each line names that machine the way Settings names it.
-Each bot is drawn as its owl on its tile colour, the same as its rail tile; a 전체 bot's owl wears a small lime square with a person in its lower corner, and a bot in its own space none.
-Making a bot and the bots waiting for their AI are this machine's own window's alone: another machine's view of this one and the phone list the connected bots and make none.
-
-봇 만들기, a secondary button at the head of 연결된 봇, opens the make dialog: the name the AI will use in Hide (영문·숫자·`. _ -`, 64자까지) with the owl it gets drawn beside the field as it is typed, and the two modes with one line each, 봇 공간 · 봇이 띄운 일은 봇 칸에 따로 모이고, 확인할 것도 봇이 받아요. 내 작업은 못 건드려요 and 전체 · 봇이 띄운 일도 내 목록에 들어오고, 확인할 것은 나에게 와요. 내 작업도 다룰 수 있어요, with 봇 공간 chosen, the narrower.
-만들기 is off until the name is one the core takes; a name the core refuses says why under the field (같은 이름의 봇이 이미 있어요, the 16 bots full, four bots already waiting).
-The core answers with the bot and a one-time code, and the dialog gives way to the sentence for the AI that will use it, `Hide의 <name> 봇으로 일해 주세요. <machine>에서 \`hide bot join <code>\` 명령을 실행하고, 연결되면 \`hide guide\`의 Bots 부분을 읽고 그대로 따라 주세요.`, where the machine is the core's by its own name, never This Mac, since the reader is on another machine's screen; 복사 copies it, and the note says 코드는 10분 안에 한 번만 쓸 수 있어요.
-The sentence closes on its own once its bot no longer waits: joined, taken back, or gone with a restart.
-
-연결 기다리는 봇 (with its count) lists the bots made here whose AI has not joined yet, at most four: the owl dimmed, the name with its mode as a pill, and `n분 남음` from the code's expiry; 문장 복사 reads the live code again from the core and copies the sentence, and 취소 takes the bot back.
-A bot whose code ran out keeps its row and its name, holds none of the 16 places, and says 코드 만료 with 새 코드, which opens the sentence with a new code and ten more minutes.
-The bot moves to 연결된 봇 when its AI runs `hide bot join` with the code; the codes live in the daemon's memory only, so a restart drops the bots still waiting.
-
-승인 대기 (with its count) lists the requests a program put up itself with `hide bot request --name <name>`, one row per request: the owl the bot will get and the name it asked under, then the machine, the program that asked (or 알 수 없는 프로그램 when the system did not say) and when it asked.
-Under them the same two modes, with 봇 공간 chosen; the approve button names the choice, 봇 공간으로 승인 or 전체로 승인, a secondary button beside 거절; the core's answer takes the request out of the group, and an approved one appears in the list below.
-
-연결된 봇 · n / 16 lists the approved bots in the order they were approved.
-Each row shows the owl, the bot's name with its mode as a pill (봇 공간 or 전체), and one line, its machine, its last use (moved at most once a minute) and `에이전트 N · 미션 N`, each piece kept whole when the line wraps; 모드 바꾸기, a menu of the two modes whose other one changes the mode from the bot's next command; and 끊기, which disconnects at once with no confirmation.
-A bot in its own space that started agents or missions also says 끊으면 이 봇이 하던 일은 내 것이 돼요 under its line; a 전체 bot's work is already the operator's, so it does not.
-With no bot connected the list holds 연결된 봇이 없어요 alone.
-
-A row opens nothing: the counts are the whole of what it says about the bot's work, which the operator finds in the bot's cell on the device rail, by ⌘K and by the pane head's bot name (operator decision 2026-11-14).
-The gallery draws the page from invented bots at `?scene=external-tools&state=pending|connected|invites|empty`, where making a bot answers with an invented code, and the rail's bot tiles alone at `state=rail`.
+The phone shows the same [post authors](../external-connections.md#who-wrote-a-post) in a bot room, its threads and waiting messages.
+A local program's post reads `나 · Muse에서` with the source dimmed, a connection has the `외부 연결` chip, and a plain post reads `나`.
+Manage connections on the computer in that bot's overview.
 
 ### Phone demo mode
 
@@ -103,7 +83,7 @@ The start page that lists the paired devices ends with `체험해 보기` and on
 The entry is a plain row of the page, not a hidden switch, and it is there whether or not a device is paired.
 The sample host is a socket the phone's connection opens in place of the relay's, so the store and every screen read the frames a real host sends and no screen branches on it.
 It sends the lists, a conversation per agent, 볼 것 and the content of its Views, the start sheet's catalog and a card per pull request, and answers each request the way a Mac would, a moment later.
-The list shows 내 차례, 끝남, 다시 볼 것 (one starred task), 작업 중 and 확인함 in the core's order with a parent's children under it and a folded `더 보기`, the first agent as the release mission's Conductor with its chip, and a working agent with its pull request's mark; an agent's detail shows its conversation, and a reply gets a sample answer in the same conversation.
+The list shows 내 차례, 읽을 것, 다시 볼 것 (one starred task), 작업 중 and 쉬는 중 in the core's order with a parent's children under it and 쉬는 중 folded behind `더 보기`, the first agent as the release mission's Conductor with its chip, and a working agent with its pull request's mark; an agent's detail shows its conversation, and a reply gets a sample answer in the same conversation.
 The start sheet and the pull request's `맡기기` sheet add a sample row to 작업 중, which opens as a started agent's detail does; an answer to the mission's decision clears it, and `머지` takes the pull request off the list.
 볼 것 holds one HTML page, drawn in the sandboxed frame, and one image.
 An agent's 터미널 shows a sample pane in the terminal's colours: the request, the file it read and changed with the diff, the command it ran with its output, and its question or that it is still at work; the agent's own words follow the phone's language, and file names, commands and their output are code text.

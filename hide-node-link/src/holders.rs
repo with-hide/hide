@@ -167,6 +167,13 @@ pub type PaneEnded = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct HolderRecovery {
     pub owner: u64,
+    /// The highest request number `owner` has issued or admitted when the
+    /// recovery is asked for. A node that outlives its links (a guest's)
+    /// keeps one owner across them, and the numbers up to this one are
+    /// taken, so a link numbers its requests after it. An older node sends
+    /// none.
+    #[serde(default)]
+    pub last_request: u64,
     /// Panes that finished while no node ran: their program exited or a node
     /// ended them, so they close, as a pane whose program exits closes.
     pub closed: Vec<String>,
@@ -628,8 +635,8 @@ pub trait PaneHolders: Send + Sync {
     /// `recovery_unfinished` when it has not finished by then.
     fn recovered(&self, timeout: std::time::Duration) -> Result<HolderRecovery, HolderError>;
     /// Tells `ended`, from now on, the id of each pane whose program exits
-    /// on its own while the node holds its screen, so the engine closes it
-    /// when its program ends, and of each pane the node ended for a close
+    /// on its own, whether or not a screen is attached, so the engine closes
+    /// it when its program ends, and of each pane the node ended for a close
     /// the engine did not ask for (a host's window ending a guest's pane,
     /// `hide_node::terminal::holder::Holders::end_for_host`), told once. A
     /// pane ended by [`PaneHolders::terminate`] is not told.

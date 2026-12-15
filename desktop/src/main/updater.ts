@@ -217,6 +217,8 @@ export class AppUpdates {
   private lookedAt: number | null = null;
   private cancelTimer: (() => void) | null = null;
   private installing = false;
+  /** The ready version whose install failed after a restart began, until another attempt begins or another version is ready. */
+  private installFailed: string | null = null;
   private stopped = false;
   private readonly feedOverride: string | null;
   private readonly listeners = new Set<(status: UpdateStatus) => void>();
@@ -241,17 +243,21 @@ export class AppUpdates {
         if (this.phase.kind === "downloading") this.set({ ...this.phase, percent: Math.max(0, Math.min(100, Math.round(progress.percent))) });
       });
       // An install that failed after Restart (a cancelled password prompt on
-      // Linux) keeps the update ready; electron-updater reports it here.
+      // Linux, a Windows installer error) keeps the update ready;
+      // electron-updater reports it here. The status says it, so a computer
+      // that asked for the update hears that it did not go in (issue 3786).
       updater.on("error", (error: Error) => {
         if (!this.installing) return;
         this.installing = false;
         this.log.event("update.install_failed", { detail: errorDetail(error) });
+        this.installFailed = this.phase.kind === "ready" ? this.phase.version : null;
+        this.emit();
       });
     }
   }
 
   status(): UpdateStatus {
-    return { phase: this.phase, prerelease: this.prerelease, installOnQuit: this.system !== "deb" && this.system !== "rpm", dismissed: this.dismissed, required: this.required };
+    return { phase: this.phase, prerelease: this.prerelease, installOnQuit: this.system !== "deb" && this.system !== "rpm", dismissed: this.dismissed, required: this.required, installFailed: this.installFailed };
   }
 
   onChange(listener: (status: UpdateStatus) => void): () => void {
@@ -299,13 +305,15 @@ export class AppUpdates {
   }
 
   /**
-   * The last window closed on macOS, where the app would otherwise keep
-   * running with a ready update nobody installs. True when the caller should
+   * The last window closed on macOS or Windows, where the app keeps running
+   * without a window (Ask with a hotkey's resident app) and a ready update
+   * would otherwise wait for an explicit quit. True when the caller should
    * quit, which installs it (`autoInstallOnAppQuit`); the next launch is the
-   * new version. Any other system already quits with its last window.
+   * new version. A Linux package's install asks for a password, so it waits
+   * for the operator's own quit there.
    */
   installOnWindowClose(): boolean {
-    if (this.system !== "macos" || this.phase.kind !== "ready" || this.installing || this.stopped) return false;
+    if ((this.system !== "macos" && this.system !== "windows") || this.phase.kind !== "ready" || this.installing || this.stopped) return false;
     this.log.event("update.install", { version: this.phase.version, trigger: "window_closed" });
     return true;
   }
@@ -315,6 +323,11 @@ export class AppUpdates {
     if (!this.updater || this.phase.kind !== "ready" || this.installing || this.stopped) return;
     this.installing = true;
     this.log.event("update.install", { version: this.phase.version, trigger: "restart" });
+    // A new attempt: the last one's failure is not this one's.
+    if (this.installFailed !== null) {
+      this.installFailed = null;
+      this.emit();
+    }
     // Silent, and opening the new version once installed.
     this.updater.quitAndInstall(true, true);
   }
@@ -426,6 +439,7 @@ export class AppUpdates {
 
   private set(phase: UpdatePhase): void {
     this.phase = phase;
+    if (phase.kind !== "ready" || phase.version !== this.installFailed) this.installFailed = null;
     this.emit();
   }
 

@@ -707,6 +707,25 @@ impl TerminalNode for GuestTap {
         }
     }
 
+    /// A submission goes to a node that types one with the prompt's gap; to
+    /// a node of an older build, which would skip it, as the text and its
+    /// Enter in one write, as before (with-hide/hide issue 3903).
+    fn type_prompt(&self, pane: &str, agent: &str, text: Vec<u8>) -> bool {
+        let pane = pane.to_owned();
+        let frame = if lock(&self.state).version >= tap::SUBMIT_TAP {
+            ToNode::Submit {
+                pane,
+                agent: agent.to_owned(),
+                text,
+            }
+        } else {
+            let mut bytes = text;
+            bytes.push(b'\r');
+            ToNode::Input { pane, bytes }
+        };
+        self.send(&frame)
+    }
+
     fn view(&self, pane: &str, size: GridSize, new_view: bool) {
         self.resize(pane, size);
         if new_view {
@@ -960,6 +979,52 @@ pub(crate) mod tests {
             };
             assert_eq!(heard(&mut node), expected, "a node on tap {version}");
         }
+    }
+
+    /// with-hide/hide issue 3903: a send's text and Enter reach a node that
+    /// welcomed the tap at its submit version as one submission, which the
+    /// node types with the prompt's gap, and one of an older build, which
+    /// would skip that frame, as the keys they were before.
+    #[test]
+    fn a_prompt_goes_as_a_submission_only_to_a_node_that_reads_one() {
+        let root = short_root();
+        let file = root.path().join("h").join(panes::FILE);
+        let endpoint = root.path().join("tap.sock");
+        let listener = LocalListener::bind(&endpoint).unwrap();
+        let (tap, _drawn, changed) = tap(&file);
+        for (version, pane, submitted) in [
+            (tap::PASTE_TAP, "w1:p1", false),
+            (tap::SUBMIT_TAP, "w2:p1", true),
+        ] {
+            tap.attach(&endpoint);
+            let mut node = listener.accept().unwrap();
+            assert!(matches!(heard(&mut node), ToNode::Hello { .. }));
+            say(
+                &mut node,
+                &ToHost::Welcome {
+                    version,
+                    panes: vec![size(pane, 24, 80)],
+                },
+            );
+            changed.recv_timeout(WITHIN).expect("the welcome was read");
+            assert!(tap.type_prompt(pane, "codex", b"/status".to_vec()));
+            let expected = if submitted {
+                ToNode::Submit {
+                    pane: pane.to_owned(),
+                    agent: "codex".to_owned(),
+                    text: b"/status".to_vec(),
+                }
+            } else {
+                ToNode::Input {
+                    pane: pane.to_owned(),
+                    bytes: b"/status\r".to_vec(),
+                }
+            };
+            assert_eq!(heard(&mut node), expected, "a node on tap {version}");
+        }
+        // No node is connected: nothing took it.
+        tap.detach();
+        assert!(!tap.type_prompt("w2:p1", "codex", b"/status".to_vec()));
     }
 
     #[test]

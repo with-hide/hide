@@ -663,6 +663,15 @@ impl TerminalNode for Router {
         }
     }
 
+    /// To the guest's tap that holds the pane; any other pane is typed
+    /// into through its engine, never here.
+    fn type_prompt(&self, pane: &str, agent: &str, text: Vec<u8>) -> bool {
+        match self.route(pane) {
+            Route::Guest { node, pane } => node.type_prompt(&pane, agent, text),
+            Route::Local | Route::Device { .. } | Route::Unrouted => false,
+        }
+    }
+
     fn view(&self, pane: &str, size: GridSize, new_view: bool) {
         match self.route(pane) {
             Route::Local => self.local.view(pane, size, new_view),

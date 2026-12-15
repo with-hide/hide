@@ -1,0 +1,14 @@
+✻ Cooked for 10s · done 8:46 PM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  This session belongs to another account
+
+  Started as    first@example.com
+  Logged in as  second@example.com (Example)
+
+    Exit Claude Code
+    Change login
+  ❯ Copy to second@example.com (Example) and continue
+    Continue, and don't ask again for first@example.com → second@example.com (Example)
+
+
+  Enter to confirm · Esc to exit

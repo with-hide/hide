@@ -26,8 +26,10 @@ So every review covers the perspectives below, and names the perspective of each
   One decision has one owner; every caller asks that owner.
 - A new function that is most of an existing one; extend the existing one for the callers that exist now instead.
 - A parallel copy of a component, helper, table or event the project already has: the reviewer searches for a sibling (`rg`) before approving new code that does the same job, and names the one to reuse.
+- A phone screen (`web/src/mobile`) that shows what a desktop screen shows, drawn by a part of its own: it is drawn with the desktop's part, given the phone's size through a `size` the part takes (`SessionRowBody`, `RailItem`), so a phone copy is the parallel copy above; a change to a desktop part checks whether the phone draws it too, and the reviewer finds the desktop part with `rg` and names it (operator 2026-12-05).
 - Two implementations of one boundary (two engines, two hosts, two systems) that each carry their own copy of a shared rule instead of calling one place.
 - A fix that adds a special case for the instance in front of it (a second string match, threshold, delay or hardcoded value for a decision that already has one), above all when the same kind of bug has come back before: fix the common cause and model the state instead of adding a case.
+- A change that shows the operator something, or moves where it shows, adds or changes its row in the notice table (`hide-core/src/agent_state/notice_table.rs`, written to `contracts/notice-surfaces.json`) in the same pull request; a surface that decides where an item shows on its own, instead of reading the core's list for it, is a finding, and the table's known gaps only shrink.
 - A branch that sends a device or remote case down a weaker path than this machine's (an opt-out flag, a skipped check, a missing limit) is a finding unless `docs/INSTALL.md`, What each system supports, names the gap in its cell and a device-lane test holds it; a node link that could skip its silence limit kept a device's panes from coming back (with-hide/hide#2882).
 
 ### 3. Simplicity
@@ -57,6 +59,10 @@ So every review covers the perspectives below, and names the perspective of each
 
 - A test asserts what a caller observes, with the expected answer taken from outside the implementation.
 - A test that costs more to keep than it returns, or that would still pass with the fix reverted, is a finding.
+  Apply [Choosing what to keep](testing/strategy.md#choosing-what-to-keep) to each disputed assertion.
+- Dropping a distinct failure path, OS or device check without equivalent protection or a retired requirement is a finding.
+  For a replacement, check that the surviving test fails on the fault and runs where needed.
+  Treat an unexplained loss of input or data as a possible product defect even when a retry passed.
 - A mission plan's verification row that rests on a weaker check than its claim needs (a unit test for a flow a user performs, an isolated-app row missing on a node that changes what a user runs) is an ordinary finding; `docs/VERIFICATION.md`, Pick the check by the claim, names the check each claim needs.
 - A bug fix comes with a test that fails without it and covers the kind of bug, not only the reported case, so the same bug cannot come back unseen; a fix without one is a finding.
 - A change that stores a device or machine id adds a step to the release-state scenario (`scripts/release_state/scenario.py`) and regenerates the folders it applies to ([TESTING.md, Upgrading a released state folder](TESTING.md#upgrading-a-released-state-folder)); without one, the first start after an upgrade can hold the device unconnected and no test sees it, which is an ordinary finding.
@@ -108,7 +114,7 @@ A reviewer asks these four questions of every cap the change adds or changes; a 
   - **minor**: anything else worth saying.
 - Serious and ordinary findings block the merge until fixed or until the person who owns the decision accepts them in writing on the pull request.
   Minor findings do not block; the author fixes them or lists them as follow-ups.
-- In a mission, review rounds stop at the limit its verification strength allows (`hide mission help`, Verification strength): when that round fails, Hide opens no further round, and the Conductor, not the operator, owns the decision in three steps.
+- In a mission, review rounds stop at the limit its verification strength allows (`hide mission help review`, Verification strength): when that round fails, Hide opens no further round, and the Conductor, not the operator, owns the decision in three steps.
   1. Only ordinary or minor findings remain: the worker fixes the serious ones in the same pull request, which then merges, and the rest become a follow-up node of the same mission, never an issue alone; the line is skipped naming that node.
      The Conductor may ask the checker for one re-look of the serious fixes first, and its pass passes the line; once a line went past its limit, no further round opens while it stands stopped.
   2. A serious finding comes back in the same area: the node goes to a fresh worker of a different model, with a handover note and a list of what not to try again, and its checkers count a fresh set of rounds; a fresh checker alone does not.
@@ -130,5 +136,5 @@ When one piece of work lands as a series, such as a mission's nodes or a stack, 
 - `AGENTS.md` routes every reviewer here.
 - The file list in a pull request's folded `Risky files` block (runtime mutex, snapshot wire, ownership, engine contract, failure path, high-frequency path) is where a reviewer spends the most time; the perspectives above apply to the whole diff.
   `contracts/peer-link.json` belongs in that block whenever it changes: a machine of another build reads it, and a field or message an older reader misreads cannot be taken back once two machines are paired ([contracts/README.md](../contracts/README.md#peer-link)).
-- The folded `Tests` block of a pull request that adds or changes a test (layer, what the test catches, repeat result, waits) is where a reviewer starts perspective 6; the reviewer checks each line against the diff rather than taking it as written.
+- The folded `Tests` block of a pull request that adds, changes, moves or removes tests (layer, protection kept or retired, repeat result, waits) is where a reviewer starts perspective 6; the reviewer checks each line against the diff rather than taking it as written.
 - `docs/TESTING.md`, `docs/VERIFICATION.md` and `docs/PERFORMANCE_TESTING.md` own the detail behind perspectives 5 and 6.

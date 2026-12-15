@@ -6,6 +6,7 @@ import static org.junit.Assert.assertNull;
 
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
@@ -119,5 +120,77 @@ public class NoticeTest {
         assertEquals("a notice about the computer itself opens its list", true, inbox.offer(ROOM, "", ""));
         PushOpenInbox.Target computer = inbox.take();
         assertEquals(List.of(ROOM, "", ""), List.of(computer.room, computer.deviceId, computer.paneId));
+    }
+
+    @Test
+    public void severalLinesAtOnceAreWordedAsTheDesktopWordsThem() throws Exception {
+        Notice batch = read(NoticeSealer.notice(ROOM).put("kind", "list").put("count", 4).put("tag", "hide:list|x").put("device_id", "hide:list").put("pane_id", "x"));
+        assertEquals("내 차례 4건", batch.headline(NoticeWords.forLanguages(List.of("ko"))));
+        assertEquals("Fix the build 외 3건", batch.body(NoticeWords.forLanguages(List.of("ko"))));
+        assertEquals("Needs You: 4", batch.headline(NoticeWords.forLanguages(List.of("en"))));
+        assertEquals("Fix the build and 3 more", batch.body(NoticeWords.forLanguages(List.of("en"))));
+        assertEquals("Fix the build ほか3件", batch.body(NoticeWords.forLanguages(List.of("ja"))));
+        assertEquals("Fix the build 等 3 项", batch.body(NoticeWords.forLanguages(List.of("zh-Hans-CN"))));
+        Notice one = read(NoticeSealer.notice(ROOM).put("kind", "agent").put("count", 1));
+        assertEquals("Fix the build", one.headline(NoticeWords.forLanguages(List.of("ko"))));
+        assertEquals("a count is a batch's only with its kind", "Fix the build", read(NoticeSealer.notice(ROOM).put("count", 4)).headline(NoticeWords.forLanguages(List.of("ko"))));
+    }
+
+    @Test
+    public void theCountOfNeedsYouIsReadAndAnOlderComputersNoticeHasNone() throws Exception {
+        assertEquals(Integer.valueOf(3), read(NoticeSealer.notice(ROOM).put("needs_you_lines", 3)).needsYouLines);
+        assertNull("an older computer says nothing", read(NoticeSealer.notice(ROOM)).needsYouLines);
+        assertNull(read(NoticeSealer.notice(ROOM).put("needs_you_lines", -1)).needsYouLines);
+        assertNull(read(NoticeSealer.notice(ROOM).put("needs_you_lines", "3")).needsYouLines);
+    }
+
+    @Test
+    public void aComputerClosesOnlyItsOwnNotificationsItNames() {
+        List<NoticeCleanup.Shown> shown = List.of(
+            shown("mini|w1:p1", ROOM),
+            shown("hide:mission|mission-3", OTHER),
+            shown("hide:mission|mission-3", ROOM),
+            shown("mini|w9:p9", ROOM),
+            new NoticeCleanup.Shown(Notices.FIXED_TAG, null, Notices.FIXED_TAG),
+            new NoticeCleanup.Shown("mini|w2:p2", null, "mini|w2:p2"));
+        List<String> closing = List.of("mini|w1:p1", "hide:mission|mission-3", Notices.FIXED_TAG, "mini|w2:p2");
+        // What closes is named by the system's tag, which joins the computer and its tag: the same line of another computer is another notification.
+        assertEquals(List.of(ROOM + "/mini|w1:p1", ROOM + "/hide:mission|mission-3"), NoticeCleanup.tags(shown, ROOM, closing));
+        assertEquals(List.of(OTHER + "/hide:mission|mission-3"), NoticeCleanup.tags(shown, OTHER, closing));
+        assertEquals(List.of(), NoticeCleanup.tags(shown, ROOM, List.of()));
+        assertEquals(List.of(), NoticeCleanup.tags(shown, null, closing));
+    }
+
+    /**
+     * A computer that says what still stands closes the rest of its own notifications of lines: with the whole set,
+     * whatever its clear says; with a set it could not send whole, nothing; never a new phone's
+     * notification, the arriving line's own, or another computer's (mission-126).
+     */
+    @Test
+    public void aComputersWholeSetOfWhatStandsClosesTheRestOfItsLines() throws Exception {
+        List<NoticeCleanup.Shown> shown = List.of(
+            shown("mini|w1:p1", ROOM),
+            shown("hide:mission|mission-3", ROOM),
+            shown("hide:list|x", ROOM),
+            shown("|", ROOM),
+            shown("dev|w1:p2", ROOM),
+            shown("hide:mission|mission-3", OTHER),
+            new NoticeCleanup.Shown(Notices.FIXED_TAG, null, Notices.FIXED_TAG));
+        JSONObject whole = new JSONObject().put("tags", new JSONArray().put("mini|w1:p1")).put("complete", true);
+        Notice arriving = read(NoticeSealer.notice(ROOM).put("notice_state", whole).put("clear", new JSONArray().put("mini|w1:p1")));
+        assertEquals(Set.of("mini|w1:p1"), arriving.standing.tags);
+        assertEquals(List.of(ROOM + "/hide:mission|mission-3", ROOM + "/hide:list|x"), NoticeCleanup.tags(shown, arriving));
+        JSONObject part = new JSONObject().put("tags", new JSONArray()).put("complete", false);
+        assertEquals("a part of the set closes nothing", List.of(),
+            NoticeCleanup.tags(shown, read(NoticeSealer.notice(ROOM).put("notice_state", part).put("clear", new JSONArray().put("hide:list|x")))));
+        Notice older = read(NoticeSealer.notice(ROOM).put("clear", new JSONArray().put("hide:mission|mission-3")));
+        assertNull(older.standing);
+        assertEquals("an older computer closes by its clear", List.of(ROOM + "/hide:mission|mission-3"), NoticeCleanup.tags(shown, older));
+        JSONObject unreadable = new JSONObject().put("tags", new JSONArray().put("a|b").put(3)).put("complete", true);
+        assertNull("a set the app cannot read is none", read(NoticeSealer.notice(ROOM).put("notice_state", unreadable)).standing);
+    }
+
+    private static NoticeCleanup.Shown shown(String tag, String room) {
+        return new NoticeCleanup.Shown(tag, room, Notices.systemTag(room, tag));
     }
 }

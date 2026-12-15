@@ -394,9 +394,17 @@ fn parse_models(stdout: &str) -> Option<Vec<Model>> {
         {
             continue;
         }
+        // The model a session started with it records (`opus` runs as
+        // `claude-opus-5-5`, claude 2.1.340 on 2026-12-09).
+        let runs = model
+            .get("resolvedModel")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|runs| !runs.is_empty() && *runs != id);
         listed.push(Model {
             id: id.to_owned(),
             label: label.map(str::to_owned),
+            runs: runs.map(str::to_owned),
         });
     }
     (!listed.is_empty()).then_some(listed)
@@ -1067,7 +1075,18 @@ mod tests {
         });
         let stdout = format!("{}\n", answer);
         let models = parse_models(&stdout).unwrap();
-        assert_eq!(models, [Model::plain("opus"), Model::plain("sonnet")]);
+        // `opus` runs as the model its `resolvedModel` names, which a session
+        // started with it records.
+        assert_eq!(
+            models,
+            [
+                Model {
+                    runs: Some("claude-opus-5-5".to_owned()),
+                    ..Model::plain("opus")
+                },
+                Model::plain("sonnet")
+            ]
+        );
         assert!(!format!("{models:?}").contains("example"));
     }
 
@@ -1096,6 +1115,7 @@ mod tests {
         let labelled = |id: &str, label: &str| Model {
             id: id.to_owned(),
             label: Some(label.to_owned()),
+            runs: None,
         };
         assert_eq!(
             parse_models(&format!("{answer}\n")).unwrap(),

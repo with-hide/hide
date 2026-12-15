@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-11-19
-- Code: `hide-core/src/automations.rs`, `hide-core/src/automations/`, `hide-core/src/runtime/automations.rs`, `hided/src/automation_cli.rs`
+- Code: `hide-core/src/automations.rs`, `hide-core/src/automations/`, `hide-core/src/runtime/automations.rs`, `hided/src/automation_cli.rs`, `hide-core/src/runtime/desk/automation_posts.rs`
 
 ## Decision
 
@@ -54,7 +54,7 @@ The operator may follow a run's terminal there, and the Workspace and Changes th
 A default folder its machine reads inside a Git repository around it (a home folder that is a repository) is that repository's, not a project of its own, and stops the automation as `folder_in_repository`.
 
 A run follows its agent's row.
-A finished turn records the result at once: the state, the answer's first paragraph (from `request.answer`, then from the whole answer read on a worker) and the native session id.
+A finished turn records the result at once: the state, the answer's first paragraph (from `request.answer`, then from the whole answer read on a worker) and the native session id; a finished turn that waits only for the reply to a letter it sent (`AgentWait::Reply`, `agent_state::rests_on_a_reply`) is finished too, since the reply is the recipient's work, while its terminal stays open until the reply comes or its wait ends, the refusal it rests on in the close below (with-hide/hide#3854).
 A provider error, an agent that exited, a start that does not leave within three minutes, and a turn that stopped after work with no answer and no refusal (`stopped_without_answer`, how a refusal reads for an agent whose hooks do not name one) are transient failures, tried again in the same conversation up to three attempts (D-17).
 A person ends a run only by [■ 멈추기] or by ending its turn while the automation screen shows its terminal (`automation_run_viewing`): it ends stopped (`stopped_by_person`), not tried again.
 A turn refused for the account's usage limit is not tried again either: its run's record becomes the skipped line a time at the limit is (`Automation::skip_run`), so the screen and the phone draw both one way and the next run's prompt passes over both.
@@ -99,3 +99,18 @@ The `automations` snapshot section lists each automation with its reading of the
 A run carries what its conversation spent (`spend`: new tokens, the price in millionths of a dollar, and `unpriced` when some calls had no price, so the price is a lower bound), and its automation the total of the runs its records keep (`recent_spend`, with how many it counts): when the usage ledger's worker reports, the core joins the sessions it priced over the last seven days to each run's conversation by its agent and session id (`Runtime::price_automation_runs`), in memory under the lock with nothing read there, and keeps the value in the book; a reading replaces it only when it has at least the tokens kept, since the seven days are cut by day and a conversation whose first day left them reads smaller, so a run older than the seven days keeps it.
 A run the ledger has not read has none, and the ledger reads new calls only while a window is visible and assigns them by the checkouts open then, so a run whose own worktree was removed before the ledger read it gets none; a retry that started a new conversation counts only the last attempt's, so the value is a lower bound.
 `hided` skips its idle exit while any automation has a time to come or a run going (`Core::automations_on`, `Automation::waits`, read without the owner thread), so a time comes with no window open (D-19), and a done once automation holds nothing; after a reboot nothing runs until the app starts the daemon, which then takes the missed times as above.
+
+### Bot automations
+
+An automation runs an agent or writes to a Hide Bot bot, never both (PRD bot-automation D-13): `runner` is `agent` with its folder and agent, or `bot` with the bot's id, the agent with its profile (mission-132; by id, or by name from `hide automation --profile`), model and effort its posts take in place of the bot's own settings when the operator picked them, and the project its posts name.
+A bot automation's run writes its task as a new post in that bot's room at its time (`desk_automation_post`, `hide-core/src/runtime/desk/automation_posts.rs`), opened by the automation (`DeskThreadOpener::Automation`, with its name and day then), so the room and the thread name it as the post's author and never as the operator's.
+The post's key is the run's intent, `automation-<id>-at<due>` for a time that came or was caught up and `automation-<id>-r<n>` for a run by hand, so a post placed before a restart is found again and never written twice (engineering rule 11).
+The run keeps the post's number and the bot whose room took it (`RunPost`), and ends `succeeded` only once both the thread's body and the threads' index are on disk; until then it stays `starting`, and a core that restarts before the save finds the post by its key and waits for it again.
+Whether Hide Bot takes posts is one answer every caller reads (`desk_posts`: off, waking, on). While it is waking (its settings read, its seat not started) a time or a run by hand makes the run, which waits for it, at most `START_DEADLINE_MS`, then fails as `desk_not_started` with a diagnostic; with Hide Bot off a repeating automation's time is skipped as `bot_off`, and a once automation's one time is kept with one `bot_off` line until Hide Bot is on, when it posts as a missed time.
+A run that ended with no post is unseen and, for a once automation, the run that waits in Needs You, as an agent run is; a run with a post is the bot's and is neither (D-18).
+While this machine's first agent check since launch is outstanding (its kit busy with no check answered), a post placed then (a missed time a core catches up as it starts) waits in the seat line for the check and stops nothing; once the check answers, or the kit is unavailable or refused its pass, an agent it did not switch on reads as not in place.
+A run stops for a person instead of writing a post no agent can take: the bot deleted (`bot_deleted`), the agent its post takes switched off or not in place on this machine (`agent_missing`), or the agent's sign-in refused when the post's thread opened (`login_expired`), the last only while the automation still writes to that bot with that agent.
+A bot automation runs on the machine whose core holds the bot: its project is a registered project of that machine, and a folder on a connected device is refused (`automation_folder_on_device`).
+`hide automation add|edit --bot <id|name>` makes and changes one, with `--kind`, `--model` and `--effort` for the agent its posts take and `--repo` for its project, which the book keeps by the project's id and every answer shows as its folder, as an agent automation's folder is shown; `--no-bot --kind <kind>` turns it back into an agent automation, and what it runs cannot change while a run goes.
+A bot makes one for itself when the operator asks it in words, as Hide Bot's instructions teach (`hide-desk/src/instructions.md`), and names it in its reply as `@automation(<id> <name>)`, which the reply carries as the automation's chip (`automations` on the reply item).
+

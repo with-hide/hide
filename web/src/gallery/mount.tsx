@@ -1,5 +1,4 @@
 import { MobileScene } from "./MobileScene";
-import { ExternalToolsScene } from "./ExternalToolsScene";
 import { clientI18n } from "../i18n/translator";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { StrictMode } from "react";
@@ -7,6 +6,7 @@ import type { Root } from "react-dom/client";
 import { Gallery, GalleryFrame } from "./Gallery";
 import { CmdkScene, cmdkSceneParams } from "./CmdkScene";
 import { GALLERY, type Section } from "./manifest";
+import { layGalleryNotices } from "./notices";
 import { ServerSessionScene } from "./ServerSessionScene";
 import { MissionScreenScene, missionScreenSceneParams } from "./MissionScreenScene";
 import { AutomationScreenScene, automationScreenSceneParams } from "./AutomationScreenScene";
@@ -50,6 +50,8 @@ import { PracticeScene, practiceSceneParams } from "./PracticeScene";
 import { PALETTE_HIDE_CLASS } from "../theme";
 
 export function mountGallery(root: Root) {
+  // A scene seeds the stores without the core's notice list; the gallery lays it as the core would.
+  layGalleryNotices();
   // The gallery draws Neutral, the palette every Pen frame it is compared with
   // draws (hide-color-theme D-10), though it shares the page whose first paint is Hide.
   document.documentElement.classList.remove(PALETTE_HIDE_CLASS);
@@ -64,11 +66,6 @@ export function mountGallery(root: Root) {
   if (scene !== null) {
     if (scene === "mobile") {
       root.render(<StrictMode><MobileScene params={params} /></StrictMode>);
-      return;
-    }
-    if (scene === "external-tools") {
-      document.title = "hide · External tools scene";
-      root.render(<StrictMode><ExternalToolsScene params={params} /></StrictMode>);
       return;
     }
     if (scene === "group-tabs") {

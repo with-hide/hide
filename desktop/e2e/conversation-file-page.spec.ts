@@ -121,7 +121,7 @@ test("a page opened by a file path is that file's tile in the conversation, open
     // Desk's session panel draws the same tile; its View closed, the press opens the file as its page on Desk's desk, as a
     // terminal's click on it does.
     await page.locator("[data-open-settings]").click();
-    await page.locator('[data-settings-tab="labs"]').click();
+    await page.locator('[data-settings-tab="bots"]').click();
     const use = page.locator("[data-desk-use]");
     if ((await use.getAttribute("data-desk-use")) !== "true") await use.click();
     await expect(use).toHaveAttribute("data-desk-use", "true");
@@ -143,6 +143,8 @@ test("a page opened by a file path is that file's tile in the conversation, open
     await deskTab.hover();
     await deskTab.getByRole("button", { name: `Close view ${TITLE}` }).click();
     await withControl(daemon, (control) => control.until((rest) => !deskPages(rest).includes(fromTile) || undefined, "the Desk page closed"));
+    // The page took the session's place at the room's left (operator decision 2026-12-09, thread #66): it opens there again.
+    await openBesideHideBot(page, paneId, "electron");
     await panel.locator('[data-desk-file-chip="project"]', { hasText: "mockup.html" }).click();
     const fromWords = await withControl(daemon, (control) => control.until((rest) => deskPages(rest)[0], "the file's page on Desk's desk again"));
     await withControl(daemon, (control) => control.until((rest) => loaded((rest as LayoutRest).desk_view?.layout, fromWords), "the Desk page's title again"));

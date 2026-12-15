@@ -35,6 +35,7 @@ import { PracticePhone } from "./PracticePhone";
 import { holdPageClipboard, practiceClipboard } from "./clipboard";
 import { holdPageOutside } from "./outside";
 import type { CoreEvent } from "./world";
+import { withNotices } from "../noticeStandIn";
 
 type UiState = NonNullable<SnapshotRest["ui_state"]>;
 
@@ -159,7 +160,8 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
   }, [answerDesk]);
 
   useLayoutEffect(() => {
-    const { rest, agents, focused, usage, frames, automations, hideBot } = chapter.world.snapshot(model, Date.now());
+    const { rest: drawn, agents, focused, usage, frames, automations, hideBot, notices } = chapter.world.snapshot(model, Date.now());
+    const rest = withNotices(drawn, notices);
     // The practice screen is the practice: its sidebar never invites to practice.
     const ui_state = { ...rest.ui_state, ...operator, practice_invite_closed: true };
     // A frame the world does not send is empty, so one chapter's files or records never show in the next.
@@ -182,7 +184,9 @@ export function PracticePlayer({ chapter, next, resume, operator, onStep, onStar
 
   useLayoutEffect(() => {
     useUiStore.setState({ screen: { kind: "workspace" }, overviewOpen: false, laneExpanded: false, stackFront: "view", automations: AUTOMATION_ENTRY, paneConversation: null, threadLease: null });
-  }, [chapter]);
+    // A chapter set in a bot's room opens there, as the bot's tile would; the store holds the world's Hide Bot by now.
+    if (chapter.world.room) actions.openDeskBot(chapter.world.room);
+  }, [chapter, actions]);
 
   // A pane keeps no scrollback, so a terminal a layout change re-created or
   // shrank comes back blank; whichever terminal shows blank gets its screen

@@ -264,6 +264,7 @@ const AUTOMATION_VALUED: &[&str] = &[
     "--model",
     "--effort",
     "--repo",
+    "--bot",
 ];
 
 const STORE_SWITCH_VALUED: &[&str] = &["--kind", "--device"];

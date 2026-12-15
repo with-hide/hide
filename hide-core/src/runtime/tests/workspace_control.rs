@@ -1923,7 +1923,10 @@ fn hide_memory_refuses_a_disconnected_or_unknown_caller_and_a_changed_checkout()
             },
             host_consent: None,
         });
-    let command = || crate::memory_command::MemoryCommand::Show { number: 1 };
+    let command = || crate::memory_command::MemoryCommand::Show {
+        number: 1,
+        bot: None,
+    };
     let expected = runtime
         .workspace_control_query(crate::node::TEST_NODE, "pane-b", Query::Info)
         .unwrap()
@@ -1932,7 +1935,13 @@ fn hide_memory_refuses_a_disconnected_or_unknown_caller_and_a_changed_checkout()
     let prepared = runtime
         .prepare_memory(crate::node::TEST_NODE, "pane-b", &expected, command())
         .unwrap();
-    assert_eq!(prepared.checkout_path, "/checkouts/b");
+    assert!(
+        matches!(&prepared.project, Some(place) if matches!(
+            &place.memory,
+            crate::memory_command::PlaceMemory::Checkout(checkout) if checkout == "/checkouts/b"
+        )),
+        "the caller's checkout"
+    );
 
     let refused = |device: &str, pane: &str| {
         runtime

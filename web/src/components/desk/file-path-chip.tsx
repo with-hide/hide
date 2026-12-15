@@ -76,7 +76,7 @@ export function useFilePathChips(text: string, place: AnswerPlace | null, live: 
   const [found, setFound] = useState<Map<string, FoundAnswerPath>>(() => new Map());
   const device = place?.device ?? null;
   const cwd = place?.cwd ?? null;
-  // A thread's folders are kept as one value while their content holds (`threadPlacesKey`), so they read again only on a change.
+  // A thread's folders are kept as one value while their content holds (`threadFoldersKey`), so they read again only on a change.
   const folders = place?.folders ?? NO_FOLDERS;
   useEffect(() => {
     if (written.length === 0 || device === null) return undefined;

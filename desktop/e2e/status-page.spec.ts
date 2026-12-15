@@ -60,13 +60,12 @@ test("a status page file that will not load still shows the failure, and Retry s
 });
 
 test("a window opened again after it was closed draws the failure again", async () => {
-  test.skip(process.platform !== "darwin", "elsewhere the app ends with its last window");
   ({ app } = await launch(run.env));
   let page = await app.firstWindow();
   await expect(page.getByRole("button", { name: "Copy diagnostics" })).toBeVisible({ timeout: 20_000 });
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
   await expect.poll(() => app!.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(0);
-  // A Dock click: the new window has nothing loaded, so the host loads the page into it rather than moving a hash.
+  // A Dock or tray click: the new window has nothing loaded, so the host loads the page into it rather than moving a hash.
   const reopened = app.waitForEvent("window");
   await app.evaluate(({ app: electronApp }) => electronApp.emit("activate"));
   page = await reopened;

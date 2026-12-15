@@ -19,3 +19,11 @@ export const menuLabel = "px-sm py-xs text-caption font-medium text-muted-foregr
 export const menuSeparator = "-mx-xxs my-xxs h-(--size-hairline) bg-hairline";
 
 export const menuShortcut = "ml-auto text-caption tracking-widest text-muted-foreground";
+
+// A choice whose chosen row ends in a check at its right, and the words a row
+// ends in before it (an account's usage left): a Select's item, and a menu's
+// radio item drawn as one (`indicator="check"`), so an agent picked from a bot
+// box's bar reads as one picked from the start panel.
+export const menuCheckRow = "w-full pr-xl";
+export const menuCheckSlot = "pointer-events-none absolute right-sm flex size-(--size-icon) items-center justify-center";
+export const menuTrailing = "ml-auto shrink-0 pl-md text-caption tabular-nums text-muted-foreground";

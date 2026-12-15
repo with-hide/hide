@@ -10,6 +10,10 @@ use std::thread::{self, JoinHandle};
 const CATALOG_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How often the catalog asks the core again while a read is on its way.
 const CATALOG_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+/// How long the one ask of a paired machine's own catalog waits for its
+/// answer: that machine's own `CATALOG_WAIT` and the trip both ways, under
+/// the 20 s the command waits for the daemon (`workspace_cli`).
+const CATALOG_ASK_WITHIN: std::time::Duration = std::time::Duration::from_secs(15);
 /// How long `hide <path>` waits for its registration: a device's helper
 /// judges the folder within 15 s (`REGISTRABLE_TIMEOUT`), and this machine's
 /// opens a workspace in the engine, which answers in seconds.
@@ -41,6 +45,13 @@ pub type HookScope = (
     Result<hide_core::memory_hook::Scope, &'static str>,
     Option<hide_core::links::agent_asks::GiveScope>,
     Option<hide_core::links::session_brief::BriefScope>,
+);
+
+/// A page's parts as the core addressed them, and where the sessions they
+/// and the page's letters name run (`Core::thread_sessions`).
+pub type ThreadPlaces = (
+    std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+    std::collections::BTreeMap<String, hide_core::ThreadSession>,
 );
 
 enum Command {
@@ -127,7 +138,7 @@ enum Command {
         pane_id: String,
         report: hide_node_link::panes::HookStatusReport,
         lineage: Option<Vec<hide_agent_hooks::hook_request::ExecProcess>>,
-        reply: Sender<Result<(), &'static str>>,
+        reply: Sender<Result<Option<hide_core::engine::SavedWait>, &'static str>>,
     },
     AgentExec {
         device_id: String,
@@ -163,7 +174,7 @@ enum Command {
         machine: Option<String>,
         /// The caller's wait for a model-list read is over.
         timed_out: bool,
-        reply: Sender<Result<serde_json::Value, String>>,
+        reply: Sender<Result<hide_core::core_calls::Catalog, String>>,
     },
     Ps {
         device_id: String,
@@ -184,6 +195,11 @@ enum Command {
         device: String,
         caller: String,
         command: hide_core::DeskThreadCommand,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
+    DeskTalk {
+        caller: String,
+        send: hide_core::DeskThreadSend,
         reply: Sender<Result<serde_json::Value, String>>,
     },
     Automation {
@@ -222,6 +238,8 @@ enum Command {
         path: String,
         request_id: String,
         unheld: hide_core::project_open::Unheld,
+        /// The pane the command ran in, when it ran in one.
+        caller: Option<String>,
         reply: Sender<Result<(), String>>,
     },
     ProjectOpenReceipt {
@@ -316,17 +334,23 @@ enum Command {
         pane_id: String,
         reply: Sender<Result<Option<hide_core::LookViews>, String>>,
     },
+    /// The Views of what a Hide Bot thread's sessions made, for a phone.
+    ThreadLooks {
+        thread: u64,
+        reply: Sender<Result<Option<hide_core::LookViews>, String>>,
+    },
     /// The account a pane's agent runs in, for a phone's conversation.
     PaneAccount {
         pane_id: String,
         reply: Sender<Option<hide_agent_adapter::AccountKey>>,
     },
     /// Where the sessions a page of a thread names run, for a phone's
-    /// conversation.
+    /// conversation, with its parts as the core addressed them.
     ThreadSessions {
+        session: String,
         updates: Vec<serde_json::Value>,
         parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
-        reply: Sender<std::collections::BTreeMap<String, hide_core::ThreadSession>>,
+        reply: Sender<ThreadPlaces>,
     },
     /// A checkout's change-list read, prepared under the lock; the Git read
     /// runs where the caller runs it, never on the owner thread.
@@ -553,6 +577,22 @@ impl CoreHandle {
     /// Gives the core its connection to the other machines' cores.
     pub fn set_core_link(&self, link: Arc<dyn hide_core::core_calls::CoreLink>) {
         let _ = self.on_owner(move |core| core.set_core_link(link));
+    }
+
+    /// What the page stills worker has to do (`Core::page_still_work`).
+    pub fn page_still_work(&self, seen: Option<u64>) -> Result<hide_core::StillWork, String> {
+        self.on_owner(move |core| core.page_still_work(seen))
+    }
+
+    /// Hands the core picture `name` of the page `ask` asked for
+    /// (`Core::keep_page_still`); refused when its link is gone.
+    pub fn keep_page_still(
+        &self,
+        ask: hide_core::StillAsk,
+        name: String,
+        at_unix_ms: u64,
+    ) -> Result<(), String> {
+        self.on_owner(move |core| core.keep_page_still(&ask, &name, at_unix_ms))?
     }
 
     /// The letters that wait to go to the core of machine `key`
@@ -826,14 +866,16 @@ impl CoreHandle {
         result.recv().ok()?
     }
 
-    /// What a pane's agent hook reported, recorded on the owner thread.
+    /// What a pane's agent hook reported, recorded on the owner thread, and
+    /// the wait for the engine's write of a session it named, which the
+    /// caller waits on (`hide_core::Core::hook_status`).
     pub fn hook_status(
         &self,
         device: &str,
         pane: &str,
         report: hide_node_link::panes::HookStatusReport,
         lineage: Option<Vec<hide_agent_hooks::hook_request::ExecProcess>>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<hide_core::engine::SavedWait>, &'static str> {
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::HookStatus {
@@ -905,7 +947,13 @@ impl CoreHandle {
         let deadline = std::time::Instant::now() + CATALOG_WAIT;
         loop {
             let timed_out = std::time::Instant::now() >= deadline;
-            let answer = self.agent_catalog_once(device, machine.clone(), timed_out)?;
+            let answer = match self.agent_catalog_once(device, machine.clone(), timed_out)? {
+                hide_core::core_calls::Catalog::Answer(answer) => answer,
+                // A paired machine's catalog is its own core's, asked once,
+                // here, off the owner thread and the runtime lock; that
+                // machine waits for its own model read (with-hide/hide#3747).
+                hide_core::core_calls::Catalog::Asked(ask) => return ask.run(CATALOG_ASK_WITHIN),
+            };
             if timed_out || answer["models_read_pending"] != true {
                 return Ok(answer);
             }
@@ -913,6 +961,37 @@ impl CoreHandle {
                 CATALOG_POLL.min(deadline.saturating_duration_since(std::time::Instant::now())),
             );
         }
+    }
+
+    /// This machine's own agent catalog, for the paired machine `key` that
+    /// opens it (`hide agent catalog --device` there, with-hide/hide#3747),
+    /// waited for as [`Self::agent_catalog`] waits for its own caller.
+    #[allow(clippy::disallowed_methods)] // a production wait for the core's read, bounded by CATALOG_WAIT
+    pub fn core_catalog(&self, key: &str) -> Result<serde_json::Value, String> {
+        self.read_agent_definitions();
+        let deadline = std::time::Instant::now() + CATALOG_WAIT;
+        loop {
+            let timed_out = std::time::Instant::now() >= deadline;
+            let asked = key.to_owned();
+            let answer = self.on_owner(move |core| core.core_catalog(&asked, timed_out))??;
+            if timed_out || answer["models_read_pending"] != true {
+                return Ok(answer);
+            }
+            std::thread::sleep(
+                CATALOG_POLL.min(deadline.saturating_duration_since(std::time::Instant::now())),
+            );
+        }
+    }
+
+    /// What a path is among this machine's projects, for the paired machine
+    /// `key` that asked (with-hide/hide#3755).
+    pub fn core_project(
+        &self,
+        key: &str,
+        command: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let asked = key.to_owned();
+        self.on_owner(move |core| core.core_project(&asked, &command))?
     }
 
     /// Read the operator's agent definition folder here, off the owner
@@ -931,7 +1010,7 @@ impl CoreHandle {
         device: &str,
         machine: Option<String>,
         timed_out: bool,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<hide_core::core_calls::Catalog, String> {
         let (reply, result) = mpsc::channel();
         self.commands
             .send(Command::AgentCatalog {
@@ -1105,6 +1184,26 @@ impl CoreHandle {
             .map_err(|_| "desk_thread_unavailable".to_owned())?
     }
 
+    /// An outside connection's post or reply (`hide bot send|reply`),
+    /// answered on the core's owner thread as the connection `caller` names.
+    pub fn desk_thread_talk(
+        &self,
+        caller: &str,
+        send: hide_core::DeskThreadSend,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskTalk {
+                caller: caller.to_owned(),
+                send,
+                reply,
+            })
+            .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        result
+            .recv()
+            .map_err(|_| "desk_thread_unavailable".to_owned())?
+    }
+
     pub fn automation_from(
         &self,
         call: hide_core::automations::Call,
@@ -1151,6 +1250,7 @@ impl CoreHandle {
         path: &str,
         request_id: &str,
         unheld: hide_core::project_open::Unheld,
+        caller: Option<&str>,
     ) -> Result<hide_core::project_open::ProjectOpenReceipt, String> {
         let (reply, result) = mpsc::channel();
         self.commands
@@ -1159,6 +1259,7 @@ impl CoreHandle {
                 path: path.to_owned(),
                 request_id: request_id.to_owned(),
                 unheld,
+                caller: caller.map(str::to_owned),
                 reply,
             })
             .map_err(|_| "project_open_unavailable".to_owned())?;
@@ -1600,6 +1701,17 @@ impl CoreHandle {
         &self.holders
     }
 
+    /// The Views of what Hide Bot thread `thread`'s sessions made that are
+    /// open now; see `Core::thread_looks`.
+    pub fn thread_looks(&self, thread: u64) -> Result<Option<hide_core::LookViews>, String> {
+        let (reply, rx) = mpsc::channel();
+        self.commands
+            .send(Command::ThreadLooks { thread, reply })
+            .map_err(|_| "core owner thread is gone".to_owned())?;
+        rx.recv()
+            .map_err(|_| "core owner thread dropped the looks reply".to_owned())?
+    }
+
     /// The Views the agent in `pane_id` has open; see `Core::agent_looks`.
     pub fn agent_looks(&self, pane_id: &str) -> Result<Option<hide_core::LookViews>, String> {
         let (reply, rx) = mpsc::channel();
@@ -1627,24 +1739,26 @@ impl CoreHandle {
         rx.recv().ok().flatten()
     }
 
-    /// Where the sessions a page of a thread names run; see
-    /// `Core::thread_sessions`. Empty when the owner thread is gone.
+    /// Where the sessions a page of a thread names run, and the page's
+    /// parts with each reply the core could address; see
+    /// `Core::thread_sessions`. The parts as given and no sessions when the
+    /// owner thread is gone.
     pub fn thread_sessions(
         &self,
+        session: String,
         updates: Vec<serde_json::Value>,
         parts: std::collections::BTreeMap<String, hide_session::thread::HideCall>,
-    ) -> std::collections::BTreeMap<String, hide_core::ThreadSession> {
+    ) -> ThreadPlaces {
         let (reply, rx) = mpsc::channel();
-        if self
-            .commands
-            .send(Command::ThreadSessions {
+        if let Err(mpsc::SendError(Command::ThreadSessions { parts, .. })) =
+            self.commands.send(Command::ThreadSessions {
+                session,
                 updates,
                 parts,
                 reply,
             })
-            .is_err()
         {
-            return std::collections::BTreeMap::new();
+            return (parts, std::collections::BTreeMap::new());
         }
         rx.recv().unwrap_or_default()
     }
@@ -2386,8 +2500,15 @@ fn owner_loop(
                     hide_core::DeskThreadCommand::Ask { .. } => {
                         core.desk_thread_ask(&device, &caller, &command)
                     }
-                    _ => core.desk_thread_command(&command),
+                    _ => core.desk_thread_command(&caller, &command),
                 });
+            }
+            Command::DeskTalk {
+                caller,
+                send,
+                reply,
+            } => {
+                let _ = reply.send(core.desk_thread_talk(&caller, send));
             }
             Command::Automation {
                 call,
@@ -2446,9 +2567,16 @@ fn owner_loop(
                 path,
                 request_id,
                 unheld,
+                caller,
                 reply,
             } => {
-                let _ = reply.send(core.project_open(&device_id, &path, &request_id, unheld));
+                let _ = reply.send(core.project_open(
+                    &device_id,
+                    &path,
+                    &request_id,
+                    unheld,
+                    caller.as_deref(),
+                ));
             }
 
             Command::ProjectOpenReceipt { request_id, reply } => {
@@ -2569,15 +2697,20 @@ fn owner_loop(
             Command::AgentLooks { pane_id, reply } => {
                 let _ = reply.send(core.agent_looks(&pane_id));
             }
+            Command::ThreadLooks { thread, reply } => {
+                let _ = reply.send(core.thread_looks(thread));
+            }
             Command::PaneAccount { pane_id, reply } => {
                 let _ = reply.send(core.pane_account(&pane_id));
             }
             Command::ThreadSessions {
+                session,
                 updates,
-                parts,
+                mut parts,
                 reply,
             } => {
-                let _ = reply.send(core.thread_sessions(&updates, &parts));
+                let sessions = core.thread_sessions(&session, &updates, &mut parts);
+                let _ = reply.send((parts, sessions));
             }
             Command::CheckoutChanges {
                 device_id,
@@ -2675,12 +2808,26 @@ fn owner_loop(
                 brief,
                 reply,
             } => {
+                // A Hide Bot seat's hooks are answered for its bot's working
+                // project, as a pane's are for its checkout (ADR 0068); a
+                // seat with none gets no Memory and no project sessions.
                 let give = asks.and_then(|(pane, session)| {
                     core.asks_give_scope(&context.device_id, &pane, &session)
                 });
-                let brief =
-                    brief.and_then(|(pane, session)| core.brief_scope(&context, &pane, &session));
-                let _ = reply.send((core.memory_scope(&context, &pane), give, brief));
+                let context = match hide_core::workspace_control::Caller::parse(&pane) {
+                    hide_core::workspace_control::Caller::Desk { grant } => {
+                        core.desk_seat_context(grant)
+                    }
+                    _ => Some(context),
+                };
+                let brief = context.as_ref().and_then(|context| {
+                    brief.and_then(|(pane, session)| core.brief_scope(context, &pane, &session))
+                });
+                let scope = match &context {
+                    Some(context) => core.memory_scope(context, &pane),
+                    None => Err("project_unresolved"),
+                };
+                let _ = reply.send((scope, give, brief));
             }
             Command::FoldAsk {
                 device_id,

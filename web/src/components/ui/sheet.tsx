@@ -1,7 +1,7 @@
 import { Dialog as SheetPrimitive } from "radix-ui";
 import { useRef, type ComponentProps } from "react";
 import { cn } from "../../lib/utils";
-import { useLayerOpen, useReturnFocus } from "./layer";
+import { LayerRoot, useLayerOpen, useLayerRootOpen, useReturnFocus } from "./layer";
 import { modalSurfaceClass, ModalSurface } from "./floating-surface";
 
 // A panel that slides over one edge of the window (shadcn Sheet), on the same
@@ -9,7 +9,7 @@ import { modalSurfaceClass, ModalSurface } from "./floating-surface";
 
 function Sheet({ open, defaultOpen, onOpenChange, ...props }: ComponentProps<typeof SheetPrimitive.Root>) {
   const [current, change] = useLayerOpen(open, defaultOpen, onOpenChange);
-  return <SheetPrimitive.Root data-slot="sheet" open={current} onOpenChange={change} {...props} />;
+  return <LayerRoot value={current}><SheetPrimitive.Root data-slot="sheet" open={current} onOpenChange={change} {...props} /></LayerRoot>;
 }
 
 function SheetTrigger(props: ComponentProps<typeof SheetPrimitive.Trigger>) {
@@ -28,7 +28,7 @@ function SheetContent({
   ...props
 }: ComponentProps<typeof SheetPrimitive.Content> & { side?: "top" | "right" | "bottom" | "left"; returnFocusTo?: () => HTMLElement | null }) {
   const surface = useRef<HTMLDivElement>(null);
-  const returnFocus = useReturnFocus(true, returnFocusTo ? { target: returnFocusTo, within: () => surface.current } : undefined);
+  const returnFocus = useReturnFocus(useLayerRootOpen(), returnFocusTo ? { target: returnFocusTo, within: () => surface.current } : undefined);
   return (
     <ModalSurface>
       <SheetPrimitive.Portal>

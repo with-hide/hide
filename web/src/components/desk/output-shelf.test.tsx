@@ -5,9 +5,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { DeskOutput } from "../../desk";
 import type { SessionPull } from "../../snapshot";
 import { TooltipProvider } from "../ui/tooltip";
-import { OutputShelf, viewWhere } from "./output-shelf";
+import { SessionPrMark, SessionViews, viewWhere } from "./output-shelf";
 
-// Expected answers are PRD desk-own-desk D-08, D-17, D-18, B21-B27 (shelf 안 1).
+// Expected answers are PRD desk-own-desk D-08, D-17, D-18, B21-B27 (shelf 안 1), the chips now on the session's head
+// (operator decision 2026-12-10, mockup B of thread #80).
 
 const output = (id: string, kind: Exclude<DeskOutput["kind"], "pr">, seen: boolean, path = `/repo/docs/${id}`): DeskOutput => ({ id, kind, label: id, thumb: null, seen, pr_state: null, device_id: "mac", checkout: "/repo", path: kind === "page" ? null : path, url: kind === "page" ? "http://127.0.0.1:4399/report" : null });
 const pull = (number: number): SessionPull => ({ url: `https://github.com/o/r/pull/${number}`, number, title: `change ${number}`, state: "mergeable", own: true, holders: [], stale: false, last_read_at_unix_ms: null });
@@ -29,7 +30,13 @@ async function render(outputs: DeskOutput[], pulls: SessionPull[], opened: strin
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  await act(async () => root.render(<TooltipProvider><OutputShelf outputs={outputs} more={more} pulls={pulls} onOpen={(one) => opened.push(one.id)} onPull={(one, external) => opened.push(`${external ? "github " : ""}#${one.number}`)} /></TooltipProvider>));
+  const onOpen = (one: DeskOutput) => opened.push(one.id);
+  await act(async () => root.render(
+    <TooltipProvider>
+      <SessionViews outputs={outputs} more={more} onOpen={onOpen} />
+      <SessionPrMark outputs={outputs} pulls={pulls} onOpen={onOpen} onPull={(one, external) => opened.push(`${external ? "github " : ""}#${one.number}`)} />
+    </TooltipProvider>,
+  ));
   return host;
 }
 
@@ -42,12 +49,11 @@ async function openList(selector: string, within: ParentNode = document) {
 const pr = (number: number) => `#${number}`;
 const rows = () => Array.from(document.querySelectorAll<HTMLElement>("[data-desk-view-row]")).map((row) => row.dataset.deskViewRow);
 
-it("is one 뷰 N chip with the 볼 것 mark while any View is not looked at, and the PR mark beside it (B21)", async () => {
+it("is the pane head's one views chip, its icon dotted while any View is not looked at, and the PR mark beside it (B21)", async () => {
   const host = await render([output("a.png", "image", false), output("b.md", "doc", true), output("page", "page", true)], [pull(41)], []);
   const chip = host.querySelector<HTMLElement>("[data-desk-views]")!;
-  expect([chip.dataset.deskViews, chip.textContent, chip.dataset.deskViewsUnseen]).toEqual(["3", "Views 3", "true"]);
-  expect(chip.querySelector('[data-mark="look"]')).not.toBeNull();
-  expect(host.querySelectorAll("[data-desk-shelf-group]")).toHaveLength(0);
+  expect([chip.dataset.deskViews, chip.textContent, chip.getAttribute("aria-label"), chip.dataset.deskViewsUnseen]).toEqual(["3", "3 views", "3 views, To look at", "true"]);
+  expect(chip.querySelector('[role="img"]')?.getAttribute("aria-label")).toBe("To look at");
   expect(host.querySelector("[data-agent-pr]")?.textContent).toContain("#41");
 });
 
@@ -109,9 +115,9 @@ it("opens a pull request only a View showed as that View, its number and title r
   expect(host.querySelector("[data-agent-pr]")?.getAttribute("aria-label")).not.toContain("undefined");
 });
 
-it("has no 뷰 chip for a session that opened no View, and draws nothing for one that made nothing (B21)", async () => {
+it("has no views chip for a session that opened no View, and draws nothing for one that made nothing (B21)", async () => {
   const pulls = await render([], [pull(1)], []);
   expect(pulls.querySelector("[data-desk-views]")).toBeNull();
   const none = await render([], [], []);
-  expect(none.querySelector("[data-desk-shelf]")).toBeNull();
+  expect(none.innerHTML).toBe("");
 });

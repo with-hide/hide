@@ -75,6 +75,11 @@ import zipfile
 ISSUE_REPOSITORY = "with-hide/hide"
 LABEL = "quarantine"
 EXPIRY_DAYS = 7
+FLAKE_GUIDANCE = (
+    f"[Review the failing assertion](https://github.com/{ISSUE_REPOSITORY}/blob/main/docs/testing/strategy.md#choosing-what-to-keep). "
+    "Fix the cause or show why coverage is preserved or no longer needed. "
+    "If unsure, keep the check in its required lane and record what remains unresolved."
+)
 # A run with more flaky tests than this is a broken environment, not flakiness;
 # the rest are counted in the log, not filed.
 MAX_PER_RUN = 20
@@ -342,7 +347,7 @@ def new_issue(test, system, facts, today):
             f"- First seen: {facts['run']} ({facts['change']}, commit {facts['sha']})\n- Expires: {expires}\n\n"
             f"First attempt's failure:\n\n```\n{clean(test['error'])}\n```\n\n"
             f"{test.get('history', '')}"
-            "Fix the cause or delete the test by the expiry date; a flaky test is not left running. "
+            f"Record a decision by the expiry date. {FLAKE_GUIDANCE} "
             "A longer timeout, more retries or a lower expectation does not end this issue. "
             "Each later flaky run adds a comment here.\n"
         ),
@@ -350,7 +355,7 @@ def new_issue(test, system, facts, today):
 
 
 def comment(test, system, facts, expired):
-    late = "\n\nThis issue is past its expiry date. Decide now: fix it, delete the test, or say here why not." if expired else ""
+    late = f"\n\nThis issue is past its expiry date. {FLAKE_GUIDANCE}" if expired else ""
     return (
         f"{test.get('marker', facts['marker'])}\nFlaky again on {system}: {facts['run']} ({facts['change']}, commit {facts['sha']}).\n\n"
         f"```\n{clean(test['error'])}\n```\n\n{test.get('history', '')}{late}"

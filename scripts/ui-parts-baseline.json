@@ -27,7 +27,7 @@
     "button": 1
   },
   "web/src/FirstRunWizard.tsx": {
-    "button": 4
+    "button": 3
   },
   "web/src/HideAiSettings.tsx": {
     "button": 1
@@ -137,7 +137,7 @@
     "button": 2
   },
   "web/src/ViewComments.tsx": {
-    "button": 3,
+    "button": 2,
     "textarea": 1
   },
   "web/src/WorkspaceScreen.tsx": {

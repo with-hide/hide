@@ -234,6 +234,13 @@ fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, Conversation
             logged("left", Some("other_conversation"));
             return Ok((PaneEnd::OtherAgent, ConversationEnd::None));
         }
+        // Hide cannot tell whose conversation runs in the pane now: leave it
+        // open and answer `pane_close_failed` rather than `runtime: ended`, so
+        // the caller knows the process did not stop and can run end again.
+        EndPlan::Unknown => {
+            logged("left", Some("conversation_unknown"));
+            return Err(close_failed(record, "conversation_unknown"));
+        }
         // A registration from before terminals were recorded owns its pane
         // only while the pane shows its conversation.
         EndPlan::Shell if terminal == RecordedPane::Unrecorded => {

@@ -151,6 +151,18 @@ pub(crate) fn same_engine(left: &SharedEngine, right: &SharedEngine) -> bool {
 pub(crate) use answers::*;
 pub use answers::{PaneProof, PaneRows, PaneSession, PaneSessionKind, PaneText, ServerPong};
 
+/// A wait for an engine's save ([`Engine::saved_wait`]), taken on the core's
+/// owner thread and waited on off it.
+pub struct SavedWait(Box<dyn FnOnce(Duration) -> bool + Send>);
+
+impl SavedWait {
+    /// Returns once the write has finished, failed or not: false when
+    /// `within` passed first.
+    pub fn wait(self, within: Duration) -> bool {
+        (self.0)(within)
+    }
+}
+
 /// What `hide agent exec` reported of a profile's start
 /// (`HookCommand::AgentExec`), with the process that sent it as the pane's
 /// machine says it is that attempt's executor.
@@ -487,7 +499,8 @@ pub(crate) trait Engine: Send + Sync {
     /// the only keys, beside a wake's start, that a pane whose agent is
     /// asleep takes.
     fn send_sleep_keys(&self, wait: Wait, pane: &str, keys: &[&str]) -> Answer<()>;
-    /// Types `text` into a pane and submits it.
+    /// Types `text` into a pane and submits it, Enter after the prompt's
+    /// gap as [`Engine::send_text_then_keys`] presses it.
     fn submit_text(&self, wait: Wait, pane: &str, text: &str) -> Answer<()>;
     /// Presses one key in a pane.
     fn press_key(&self, wait: Wait, pane: &str, key: &str) -> Answer<()>;
@@ -496,6 +509,21 @@ pub(crate) trait Engine: Send + Sync {
     /// Puts `text` into a pane as one paste, bracketed when the program in
     /// the pane asked for bracketed paste, with no Enter after it.
     fn paste_text(&self, wait: Wait, pane: &str, text: &str) -> Answer<()>;
+    /// Types `text` into a pane, as one paste with `paste` (bracketed when
+    /// the program asked for bracketed paste), then presses `keys` in order
+    /// once the prompt's gap has passed since the text was written: one
+    /// submission whose gap the pane's holder keeps, as a prompt's
+    /// (`hide_node_link::prompt`), so an agent that reads fast keys as a
+    /// paste takes the keys as keys. The operator's keys typed meanwhile are
+    /// written after it. A refusal typed nothing.
+    fn send_text_then_keys(
+        &self,
+        wait: Wait,
+        pane: &str,
+        text: &str,
+        paste: bool,
+        keys: &[keys::PaneKey],
+    ) -> Answer<()>;
 
     // A pane's processes.
 
@@ -506,6 +534,17 @@ pub(crate) trait Engine: Send + Sync {
     /// into it reads nothing. An engine that restores nothing answers at once.
     fn wait_restored(&self, _within: Duration) -> Answer<()> {
         Ok(())
+    }
+    /// Writes what the engine has not saved yet and returns once it is on
+    /// disk, or `within` has passed: the core's stop, which the process may
+    /// not outlive. An engine that saves nothing answers at once.
+    fn save_now(&self, _within: Duration) {}
+    /// What waits, on any thread, for the write of the session `pane`'s
+    /// last hook named ([`Engine::hook_session`]), given once; none when
+    /// that hook named the session the pane already had, or for an engine
+    /// that saves nothing.
+    fn saved_wait(&self, _pane: &str) -> Option<SavedWait> {
+        None
     }
     /// The pane's shell and its foreground processes.
     fn pane_processes(&self, wait: Wait, pane: &str) -> Answer<PaneProcessGroup>;

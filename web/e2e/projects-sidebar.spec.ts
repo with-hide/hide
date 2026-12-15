@@ -587,9 +587,9 @@ test("Needs You and Unread are raised above the projects and stay in their tree,
     expect(await top(done.locator('[data-raised-fold="done"]'))).toBeLessThan(await top(project.locator("[data-project-row]")));
     await expect(page.locator("[data-raised-more]")).toHaveCount(0);
     await expect(page.locator("[data-project-list] > li[data-raised-group]").first()).toHaveAttribute("data-raised-group", "needs_you");
-    // The raised row names its project on its first line, as the Agents list's place line does.
-    await expect(needsYou.locator(`[data-pane="${asking}"] [data-agent-place-head]`)).toHaveAttribute("data-agent-place-head", "raised › main");
-    await expect(needsYou.locator(`[data-pane="${asking}"] [data-agent-place-head]`)).toHaveText("raised");
+    // The raised row names its project on its third line, under its title and its question (mission-132 ②).
+    await expect(needsYou.locator(`[data-pane="${asking}"] [data-session-row-foot] [data-agent-place]`)).toHaveAttribute("data-agent-place", "raised › main");
+    await expect(needsYou.locator(`[data-pane="${asking}"] [data-session-row-foot] [data-agent-place]`)).toHaveText("raised");
 
     // The agent stays in its checkout tree too.
     const checkoutToggle = project.locator("[data-checkout-toggle]");
@@ -623,7 +623,9 @@ test("Needs You and Unread are raised above the projects and stay in their tree,
 
 // docs/UI_BEHAVIOR.md, The sidebar list: Needs You and Done are the list's first sections, their heads stuck at its top.
 test("Done stands still above the scrolled projects, and opening its first row moves the next one up into its place", async ({ page }) => {
-  await page.setViewportSize({ width: 1400, height: 560 });
+  // Hide Bot's section, on in a new install (PRD external-connections B43), stands above the list; the window is taller by it,
+  // so the list scrolls the same rows it did without it.
+  await page.setViewportSize({ width: 1400, height: 640 });
   const fixture = await startFixture();
   let daemon: Daemon | null = null;
   try {

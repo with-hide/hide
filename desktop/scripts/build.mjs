@@ -46,6 +46,9 @@ await build({ ...common, entryPoints: [path.join(root, "src/main/index.ts")], ou
 await build({ ...common, entryPoints: [path.join(root, "src/preload/index.ts")], outfile: path.join(dist, "preload.js") });
 // Another machine's Hide screen gets a preload of its own, which carries its bridge and nothing of the shell's.
 await build({ ...common, entryPoints: [path.join(root, "src/preload/remote.ts")], outfile: path.join(dist, "remote-preload.js") });
+// Ask with a hotkey: the small window's bridge and the pick overlay's, each carrying only its own channels.
+await build({ ...common, entryPoints: [path.join(root, "src/preload/ask.ts")], outfile: path.join(dist, "ask-preload.js") });
+await build({ ...common, entryPoints: [path.join(root, "src/preload/pick.ts")], outfile: path.join(dist, "pick-preload.js") });
 
 copyTree(path.join(root, "static"), path.join(dist, "static"));
 // JSON is embedded in the local script: file: needs neither fetch nor a relaxed CSP.
@@ -53,4 +56,6 @@ await build({ entryPoints: [path.join(root, "static/status.js")], outfile: path.
 fs.rmSync(path.join(dist, "static/owl-motion.js"));
 // The startup owl is the site's canonical pose, copied rather than kept twice.
 for (const file of ["owl-blink.svg", "owl-blink-still.svg"]) fs.copyFileSync(path.join(root, "../site/public/assets/owls", file), path.join(dist, "static", file));
+// The tray icon on Windows and Linux (`src/main/tray.ts`) is the app's own picture.
+fs.copyFileSync(path.join(root, "resources", "hide-icon-1024.png"), path.join(dist, "static", "tray.png"));
 fs.writeFileSync(path.join(dist, "static", "tokens.css"), tokenCss.replace(themeBlocks, ":root {"));

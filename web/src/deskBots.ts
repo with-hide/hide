@@ -7,8 +7,13 @@
 
 import type { BotTile } from "./components/sidebar-bots";
 import { DEFAULT_BOT } from "./deskRoom";
+import { deskOn } from "./desk";
+import { directDevice, frontDeviceId, sidebarBody } from "./devices";
+import { DIGITS, type Digit } from "./shortcuts";
 import type { DeskBotEdit } from "./deskThreadCall";
-import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import { botWorking, type Notices } from "./notices";
+import type { SnapshotRest } from "./snapshot";
+import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 const NO_BOTS: readonly DeskBot[] = [];
 
@@ -40,20 +45,14 @@ export function rowBotFace(row: { bot?: string | null }, desk: Pick<DeskSection,
  * What names the bot whose thread handed a session its task (operator 2026-12-04), one rule for every place its
  * conversation opens, beside Desk and over its pane: its card in the snapshot's newest cards (`desk_jobs.jobs`); else
  * the card the core sends for the open conversation's session (`desk_jobs.named`) when it names the thread that
- * started it, which the core reads from that thread's line past every cap; else its thread page's card; else, in a
- * thread's session tab, that thread's row. None when nothing names one, never a bot by default: a named card of an
- * ordinary session names no thread, and a record's card the app draws for an ended session is never asked.
+ * started it, which the core reads from that thread's line past every cap. None when nothing names one, never a bot by
+ * default: a named card of an ordinary session names no thread, and a record's card the app draws for an ended session
+ * is never asked.
  */
-export function handingCard(
-  paneId: string | null,
-  jobs: Pick<DeskJobsSection, "jobs" | "named"> | null | undefined,
-  thread: { cards: readonly DeskJob[]; row: Pick<DeskThreadRow, "bot"> | null } | null,
-): Pick<DeskJob, "bot"> | null {
+export function handingCard(paneId: string | null, jobs: Pick<DeskJobsSection, "jobs" | "named"> | null | undefined): Pick<DeskJob, "bot" | "thread"> | null {
   if (paneId === null) return null;
   return jobs?.jobs.find((one) => one.pane_id === paneId)
     ?? jobs?.named.find((one) => one.pane_id === paneId && one.thread != null)
-    ?? thread?.cards.find((one) => one.pane_id === paneId)
-    ?? thread?.row
     ?? null;
 }
 
@@ -72,19 +71,23 @@ export function botThreads(section: Pick<DeskThreadsSection, "bots"> | null | un
 }
 
 /**
- * The sidebar's tiles: each bot with what its dot reads. A bot works while a thread of its wears the core's working
- * mark on its reply bar (thinking, or a session it started at work); `counts.active` also counts a wait for a seat.
- * Every such thread is among the core's rows or live rows.
+ * The sidebar's tiles: each bot with what its dot reads, its turn and its unread reply as the core's threads section
+ * says, and its work as the notice list says (a thread of it thinks or a session it started works, never a wait for a
+ * seat); off, Hide Bot calls no one and every dot is out.
  */
-export function botTiles(bots: readonly DeskBot[], section: Pick<DeskThreadsSection, "bots" | "rows" | "live_rows"> | null | undefined): BotTile[] {
-  const working = new Set([...(section?.rows ?? []), ...(section?.live_rows ?? [])].filter((row) => row.mark === "going").map(rowBot));
+export function botTiles<Bot extends { id: string }>(bots: readonly Bot[], section: Pick<DeskThreadsSection, "bots"> | null | undefined, notices: Notices): BotTile<Bot>[] {
   return bots.map((bot) => {
     const own = botThreads(section, bot.id);
-    return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false, working: working.has(bot.id) };
+    return { bot, unread: own?.unread ?? false, turn: own?.turn ?? false, working: botWorking(notices, bot.id) };
   });
 }
 
-/** Whether a row passes a room's project filter (B11): it went to that project, or to none. */
+/** The one status the tile and palette show for a bot. */
+export function botTileDot(tile: Pick<BotTile, "turn" | "unread" | "working">): "turn" | "unread" | "working" | null {
+  return tile.turn ? "turn" : tile.unread ? "unread" : tile.working ? "working" : null;
+}
+
+/** Whether a row passes a room's project filter (B11): it worked in that project, or in none. */
 export function passesFilter(row: Pick<DeskThreadRow, "projects">, filter: DeskBotFilter | null): boolean {
   if (filter === null) return true;
   const projects = row.projects ?? [];
@@ -96,41 +99,47 @@ export function roomRows(rows: readonly DeskThreadRow[], bot: string, filter: De
   return rows.filter((row) => rowBot(row) === bot && passesFilter(row, filter));
 }
 
-/** A room's project filter menu (B11): each project its rows went to, with how many, then how many went to none. */
-export type FilterChoices = { projects: { id: string; label: string; count: number }[]; none: number; all: number };
-
-export function filterChoices(rows: readonly DeskThreadRow[], bot: string, picked: { id: string; label: string } | null = null): FilterChoices {
-  const projects = new Map<string, { id: string; label: string; count: number }>();
-  let none = 0;
-  let all = 0;
-  for (const row of rows) {
-    if (rowBot(row) !== bot) continue;
-    all += 1;
-    const went = row.projects ?? [];
-    if (went.length === 0) none += 1;
-    for (const project of went) {
-      const known = projects.get(project.id);
-      if (known) known.count += 1;
-      else projects.set(project.id, { ...project, count: 1 });
-    }
-  }
-  // The project the room is filtered to stays a choice, by its name, while none of the rows listed went there (B11).
-  if (picked && !projects.has(picked.id)) projects.set(picked.id, { ...picked, count: 0 });
-  return { projects: [...projects.values()].sort((a, b) => b.count - a.count || a.label.localeCompare(b.label)), none, all };
+/**
+ * What a thread's row names at its bar's end (drawing ⑫): the projects it worked in other than its bot's working
+ * project, `add` (`+ hide-app`) when it worked in that one too, and every one when the bot has no start folder; a
+ * thread that worked only where its bot works names none. Each is named and dimmed as the core says (`gone`).
+ */
+export function rowProjectNames(row: Pick<DeskThreadRow, "projects">, working: string | null): { add: boolean; projects: DeskThreadProject[] } {
+  const all = row.projects ?? [];
+  const others = all.filter((project) => project.id !== working);
+  return { add: working !== null && others.length > 0 && all.some((project) => project.id === working), projects: others };
 }
 
 /**
- * The threads of `numbers` (the head's asking or active) that are in `bot`'s room, in their order. Every live thread is
- * among the core's rows or live rows, which name its bot; one read in neither is left out rather than guessed.
+ * One project's row of 개요 (mission-134 decision 2): the project, null for `프로젝트 없음`, whether it is the bot's
+ * start folder and how many of the bot's threads worked there, as the core composed it.
  */
-export function botNumbers(numbers: readonly number[] | undefined, bot: string, rowOf: (number: number) => DeskThreadRow | null): number[] {
-  return (numbers ?? []).filter((number) => {
-    const row = rowOf(number);
-    return row !== null && rowBot(row) === bot;
-  });
+export type RoomProject = { project: DeskThreadProject | null; start: boolean; count: number };
+
+/**
+ * 개요's projects: the core's parts of the bot (`desk_threads.bots[].parts`, composed from every thread of the bot) in
+ * its order, then a project only a mission or a file lies in (`lies`), which no thread of the bot recorded yet, by
+ * name, then `프로젝트 없음` when the core has that part or something lies in none. Such a project is one Hide lists,
+ * since a card names only a listed project and a file's checkout is found only among listed ones, so it is never gone.
+ */
+export function roomProjects(parts: readonly DeskBotPart[], lies: readonly ({ id: string; label: string } | null)[]): RoomProject[] {
+  const rows = new Map<string, RoomProject>();
+  let none: RoomProject | null = null;
+  for (const part of parts) {
+    const row = { project: part.project, start: part.start, count: part.threads };
+    if (part.project) rows.set(part.project.id, row);
+    else none = row;
+  }
+  const more = new Map<string, DeskThreadProject>();
+  for (const project of lies) {
+    if (project === null) none ??= { project: null, start: false, count: 0 };
+    else if (!rows.has(project.id) && !more.has(project.id)) more.set(project.id, { id: project.id, label: project.label, gone: false });
+  }
+  for (const project of [...more.values()].sort((a, b) => a.label.localeCompare(b.label))) rows.set(project.id, { project, start: false, count: 0 });
+  return none ? [...rows.values(), none] : [...rows.values()];
 }
 
-/** What the bot settings window holds while the operator edits it (B4, B6, B8, B9). */
+/** What the bot settings hold while the operator edits them (B4, B6, B8, B9). */
 export type BotDraft = {
   name: string;
   /** The look picked; null reads it from the name. */
@@ -140,14 +149,16 @@ export type BotDraft = {
   agent: DeskAgentId | null;
   model: string | null;
   effort: string | null;
+  /** The agent's profile by id; null for its built-in one (mission-132). */
+  profile: string | null;
   project: string | null;
   words: string;
   memory: boolean;
 };
 
 /** A draft as the window first shows it: the bot's own settings, or a new bot's, which starts from the default bot's agent. */
-export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null; model: string | null; effort: string | null }): BotDraft {
-  if (!bot) return { name: "", look: null, photo: { kind: "keep" }, ...start, project: null, words: "", memory: true };
+export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null }): BotDraft {
+  if (!bot) return { name: "", look: null, photo: { kind: "keep" }, ...start, profile: start.profile ?? null, project: null, words: "", memory: true };
   return {
     name: bot.name,
     look: bot.look_picked ? bot.look : null,
@@ -155,6 +166,7 @@ export function botDraft(bot: DeskBot | null, start: { agent: DeskAgentId | null
     agent: bot.agent,
     model: bot.model,
     effort: bot.effort,
+    profile: bot.profile ?? null,
     project: bot.project?.id ?? null,
     words: bot.words,
     memory: bot.memory,
@@ -177,6 +189,7 @@ export function botEditOf(bot: DeskBot | null, draft: BotDraft, photoStage: stri
   if (!before || draft.agent !== before.agent) edit.agent = draft.agent;
   if (!before || draft.model !== before.model) edit.model = draft.model;
   if (!before || draft.effort !== before.effort) edit.effort = draft.effort;
+  if (!before || draft.profile !== before.profile) edit.profile = draft.profile;
   if (!before || draft.project !== before.project) edit.project = draft.project;
   if (!before || draft.words !== before.words) edit.words = draft.words;
   if (!before || draft.memory !== before.memory) edit.memory = draft.memory;
@@ -185,4 +198,16 @@ export function botEditOf(bot: DeskBot | null, draft: BotDraft, photoStage: stri
 
 function sameLook(a: DeskBotLook | null, b: DeskBotLook | null): boolean {
   return a === b || (a !== null && b !== null && a.animal === b.animal && a.color === b.color);
+}
+
+/**
+ * The bots ⌥⇧n opens (Ctrl+Alt+Shift+n off macOS), first to ninth in the order of the sidebar's bot tiles, whether the
+ * section is folded or not (mission-132): none while Hide Bot is off, while the device in front is not connected, or
+ * while it is one reached over SSH or WSL alone, whose tiles are drawn off.
+ */
+export function numberedBots(state: { rest: SnapshotRest | null; desk: DeskSection | null }): Map<Digit, string> {
+  const numbered = new Map<Digit, string>();
+  if (!deskOn(state.desk) || sidebarBody(state.rest) === "disconnected" || directDevice(state.rest?.navigator?.devices, frontDeviceId(state.rest))) return numbered;
+  (state.desk?.bots ?? []).slice(0, DIGITS.length).forEach((bot, index) => numbered.set(DIGITS[index]!, bot.id));
+  return numbered;
 }

@@ -145,15 +145,53 @@ impl Runtime {
         expected: &crate::workspace_control::Context,
         command: crate::memory_command::MemoryCommand,
     ) -> Result<crate::memory_command::PreparedMemory, String> {
-        let (node, sessions_node) = self.memory_node(device).map_err(str::to_owned)?;
-        // The caller's checkout as it is now; Memory needs no window, so
-        // the Views a Workspace query also checks do not matter here.
-        let context = self
-            .resolve_caller(device, crate::workspace_control::Caller::parse(caller))
-            .map_err(|refusal| refusal.reason.to_owned())?;
-        if context != *expected {
-            return Err("caller_context_changed".into());
-        }
+        let checkout = |(node, sessions_node): super::hosts::LinkedNode,
+                        context: &crate::workspace_control::Context| {
+            crate::memory_command::MemoryPlace {
+                node,
+                sessions_node,
+                memory: crate::memory_command::PlaceMemory::Checkout(context.checkout_path.clone()),
+            }
+        };
+        let (context, project, bot) = match crate::workspace_control::Caller::parse(caller) {
+            // A Hide Bot seat reads its bot's own Memory and the Memory of
+            // its bot's default project, the one its hooks are answered for
+            // (ADR 0068), and changes no card: a card's change belongs to a
+            // session in the project.
+            crate::workspace_control::Caller::Desk { grant } => {
+                crate::access::admit_seat(crate::access::memory_need(&command))?;
+                self.desk_authority(device, grant)?;
+                let (bot, memory) = self.desk_seat_bot(grant).ok_or("desk_not_running")?;
+                let context = self.desk_seat_context(grant);
+                let project = match &context {
+                    Some(context) => Some(checkout(
+                        self.memory_node(&context.device_id)
+                            .map_err(str::to_owned)?,
+                        context,
+                    )),
+                    None => None,
+                };
+                let bot = crate::memory_command::MemoryPlace {
+                    node: self.node.clone(),
+                    sessions_node: self.own_node(),
+                    memory: crate::memory_command::PlaceMemory::Bot { bot, memory },
+                };
+                (context, project, Some(bot))
+            }
+            caller => {
+                let linked = self.memory_node(device).map_err(str::to_owned)?;
+                // The caller's checkout as it is now; Memory needs no window,
+                // so the Views a Workspace query also checks do not matter.
+                let context = self
+                    .resolve_caller(device, caller)
+                    .map_err(|refusal| refusal.reason.to_owned())?;
+                if context != *expected {
+                    return Err("caller_context_changed".into());
+                }
+                let project = checkout(linked, &context);
+                (Some(context), Some(project), None)
+            }
+        };
         let caller_agents = match crate::workspace_control::Caller::parse(caller) {
             crate::workspace_control::Caller::Pane(pane) => self
                 .delivery_state()
@@ -198,7 +236,9 @@ impl Runtime {
                 crate::memory_command::MemoryCaller::Checkout
             }
         };
-        let repository = self.catalog_project_of(device, &context.checkout_path);
+        let repository = context
+            .as_ref()
+            .and_then(|context| self.catalog_project_of(device, &context.checkout_path));
         // A device's catalog carries no branch list, and an empty one was
         // never read: neither can say a branch is missing.
         let branches = repository
@@ -216,12 +256,11 @@ impl Runtime {
             .unwrap_or_default();
         Ok(crate::memory_command::PreparedMemory {
             command,
-            node,
-            sessions_node,
+            project,
+            bot,
             ai_machines: self.ai_machines(),
             ai_usage: self.ai_usage(),
             database: self.memory_database_path(),
-            checkout_path: context.checkout_path,
             caller: caller_kind,
             settings: self.ai_active().then(|| self.ai_settings.clone()).flatten(),
             language: self.output_language(),
@@ -1745,6 +1784,9 @@ pub(crate) fn card_kind(kind: hide_memory::CandidateKind) -> MemoryCardKind {
 /// A source's runtime as the screens name it; a card `hide memory add`
 /// wrote names the agent that added it only by Hide.
 fn provider_label(provider: &str) -> String {
+    if let Some(name) = hide_agent_adapter::copy_name(provider) {
+        return name;
+    }
     match hide_session::Agent::from_kind(provider) {
         Some(agent) => {
             let descriptor = agent.format().adapter();

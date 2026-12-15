@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Checkout, StripTab } from "./snapshot";
 import type { ViewDisplaySnapshot, ViewLayoutSnapshot } from "./snapshot";
+import { RAIL_ITEMS } from "./laneTools";
 import { agentEntries, columnLanding, laneFrame, laneLanding, laneViewOf, DRAWN_PAGES_LIMIT, NO_CALLS_SEEN, NO_DRAWN_PAGES, pageLaneWidth, pairLanding, readDrawnPage, readCalls, TOOLS, TOOL_SCOPES, type DrawnPages, type LaneColumn, type LaneInput, type LaneSizes } from "./workspace";
 
 const strip: StripTab[] = [
@@ -19,25 +20,25 @@ describe("the Workspace strips", () => {
 });
 
 // The token values (`--size-agent-views-min`, `--size-lane-min`,
-// `--size-lane-ideal`, `--size-lane-page`, `--size-tree-min`,
-// `--size-tree-ideal`, `--size-lane-panel-min`, `--size-lane-panel-ideal`,
-// `--spacing-sm`), so the widths read as the PRD states them (D-09).
-const sizes: LaneSizes = { agentMin: 480, viewMin: 360, viewIdeal: 520, lanePage: 900, explorerMin: 180, explorerIdeal: 240, panelMin: 360, panelIdeal: 400, divider: 8 };
+// `--size-lane-ideal`, `--size-lane-page`, `--size-lane-panel-min`,
+// `--size-lane-panel-ideal`, `--spacing-sm`), so the widths read as the PRD
+// states them (D-09).
+const sizes: LaneSizes = { agentMin: 480, viewMin: 360, viewIdeal: 520, lanePage: 900, panelMin: 360, panelIdeal: 400, divider: 8 };
 
 const frame = (input: Partial<Omit<LaneInput, "sizes">> & { body: number }) =>
-  laneFrame({ open: true, view: "none", tool: null, documentWidth: null, explorerWidth: null, panelWidth: null, expanded: false, front: "view", ...input, sizes });
+  laneFrame({ open: true, view: "none", tool: null, documentWidth: null, panelWidth: null, expanded: false, front: "view", ...input, sizes });
 
 const column = (field: LaneColumn["field"], width: number, min: number): LaneColumn => ({ field, width, min });
 
 describe("the right lane's two columns (PRD lane-two-columns)", () => {
   it("gives Agent Views the whole body while the lane is closed or has no column (B1)", () => {
-    expect(frame({ open: false, view: "documents", tool: "explorer", body: 1200 })).toMatchObject({ mode: "closed", agents: 1200, width: 0 });
+    expect(frame({ open: false, view: "documents", tool: "changes", body: 1200 })).toMatchObject({ mode: "closed", agents: 1200, width: 0 });
     expect(frame({ view: "none", tool: null, body: 1200 })).toMatchObject({ mode: "closed", agents: 1200 });
   });
 
   it("stands a shown desk at the body's right, Agent Views narrowing beside it, and lifts it beside a tool opened meanwhile, Agent Views keeping that width (PRD lane-desk-pair-view D-50)", () => {
     expect(frame({ view: "documents", body: 1200 })).toMatchObject({ mode: "docked", agents: 1200 - 520 - 8, width: 520, view: column("document_width", 520, 360), tool: null });
-    expect(frame({ view: "documents", tool: "explorer", body: 1200 })).toMatchObject({ mode: "docked", agents: 1200 - 520 - 8, width: 520 + 8 + 240, view: column("document_width", 520, 360), tool: column("explorer_width", 240, 180), stacked: false });
+    expect(frame({ view: "documents", tool: "changes", body: 1200 })).toMatchObject({ mode: "docked", agents: 1200 - 520 - 8, width: 520 + 8 + 400, view: column("document_width", 520, 360), tool: column("panel_width", 400, 360), stacked: false });
     // The desk gives way down to its minimum so Agent Views keeps 480px.
     expect(frame({ view: "documents", documentWidth: 900, body: 1000 })).toMatchObject({ mode: "docked", agents: 480, width: 1000 - 8 - 480 });
     expect(frame({ view: "documents", body: 480 + 8 + 360 })).toMatchObject({ mode: "docked", agents: 480, width: 360 });
@@ -46,14 +47,13 @@ describe("the right lane's two columns (PRD lane-two-columns)", () => {
   });
 
   it("draws a tool, and a desk floating with it, over Agent Views with both columns at their widths, Agent Views keeping its own (B20, D-50)", () => {
-    expect(frame({ view: "documents", tool: "explorer", floats: true, body: 1200 })).toMatchObject({ mode: "overlay", agents: 1200, width: 520 + 8 + 240, view: column("document_width", 520, 360), tool: column("explorer_width", 240, 180) });
+    expect(frame({ view: "documents", tool: "changes", floats: true, body: 1200 })).toMatchObject({ mode: "overlay", agents: 1200, width: 520 + 8 + 400, view: column("document_width", 520, 360), tool: column("panel_width", 400, 360) });
     expect(frame({ tool: "project", panelWidth: 700, body: 1200 })).toMatchObject({ mode: "overlay", agents: 1200, width: 700, view: null, tool: column("panel_width", 700, 360) });
   });
 
   it("draws each column from its own width (B17, D-09)", () => {
-    const widths = { documentWidth: 900, explorerWidth: 300, panelWidth: 440 };
+    const widths = { documentWidth: 900, panelWidth: 440 };
     expect(frame({ view: "documents", ...widths, body: 2400 }).view).toEqual(column("document_width", 900, 360));
-    expect(frame({ tool: "explorer", ...widths, body: 2400 }).tool).toEqual(column("explorer_width", 300, 180));
     for (const tool of ["project", "changes"] as const) {
       expect(frame({ tool, ...widths, body: 2400 }).tool).toEqual(column("panel_width", 440, 360));
     }
@@ -65,18 +65,18 @@ describe("the right lane's two columns (PRD lane-two-columns)", () => {
   it("keeps a stored width, never under the column's minimum", () => {
     expect(frame({ view: "documents", documentWidth: 600, body: 1400 }).width).toBe(600);
     expect(frame({ view: "documents", documentWidth: 100, body: 1400 }).width).toBe(360);
-    expect(frame({ tool: "explorer", explorerWidth: 100, body: 1400 }).width).toBe(180);
+    expect(frame({ tool: "changes", panelWidth: 100, body: 1400 }).width).toBe(360);
   });
 
   it("opens the lane at any width, a body narrower than it narrowing the viewing column before the tool column, then stacking", () => {
     expect(frame({ view: "documents", body: 400 })).toMatchObject({ mode: "overlay", width: 400, view: column("document_width", 400, 360) });
-    expect(frame({ view: "documents", tool: "explorer", body: 700 })).toMatchObject({ width: 700, view: column("document_width", 452, 360), tool: column("explorer_width", 240, 180) });
-    expect(frame({ view: "documents", tool: "explorer", body: 560 })).toMatchObject({ width: 560, view: column("document_width", 360, 360), tool: column("explorer_width", 192, 180) });
-    expect(frame({ view: "documents", tool: "explorer", body: 500 })).toMatchObject({ mode: "overlay", stacked: true, width: 500, tool: null });
+    expect(frame({ view: "documents", tool: "changes", body: 800 })).toMatchObject({ width: 800, view: column("document_width", 392, 360), tool: column("panel_width", 400, 360) });
+    expect(frame({ view: "documents", tool: "changes", body: 760 })).toMatchObject({ width: 760, view: column("document_width", 360, 360), tool: column("panel_width", 392, 360) });
+    expect(frame({ view: "documents", tool: "changes", body: 700 })).toMatchObject({ mode: "overlay", stacked: true, width: 520, tool: null });
   });
 
   it("expands over the whole body, the tool column keeping its width and the viewing column taking the rest, while Agent Views keeps the width it had (B15)", () => {
-    expect(frame({ view: "documents", tool: "explorer", floats: true, expanded: true, body: 1400 })).toMatchObject({ mode: "expanded", agents: 1400, width: 1400, view: column("document_width", 1400 - 8 - 240, 360), tool: column("explorer_width", 240, 180) });
+    expect(frame({ view: "documents", tool: "changes", floats: true, expanded: true, body: 1400 })).toMatchObject({ mode: "expanded", agents: 1400, width: 1400, view: column("document_width", 1400 - 8 - 400, 360), tool: column("panel_width", 400, 360) });
     // Over a standing desk Agent Views keeps the narrower width it had beside it.
     expect(frame({ view: "documents", expanded: true, body: 1400 })).toMatchObject({ mode: "expanded", agents: 1400 - 520 - 8, width: 1400, view: column("document_width", 1400, 360) });
     expect(frame({ tool: "project", expanded: true, body: 1400 })).toMatchObject({ mode: "expanded", width: 1400, view: null, tool: column("panel_width", 1400, 360) });
@@ -94,37 +94,40 @@ describe("the right lane's two columns (PRD lane-two-columns)", () => {
     expect(laneLanding({ x: 0, body: 700, frame: over, sizes })).toEqual({ document_width: 700 - 8 });
     expect(laneLanding({ x: 690, body: 700, frame: over, sizes })).toEqual({ document_width: 360 });
     // With the tool column beside the documents, the tool column keeps its width.
-    const both = frame({ view: "documents", tool: "explorer", floats: true, body: 1600 });
-    expect(laneLanding({ x: 1600 - 768 - 8 - 32, body: 1600, frame: both, sizes })).toEqual({ document_width: 552 });
+    const both = frame({ view: "documents", tool: "changes", floats: true, body: 1600 });
+    expect(laneLanding({ x: 1600 - 928 - 8 - 32, body: 1600, frame: both, sizes })).toEqual({ document_width: 552 });
     // A tool alone lands its own width.
     expect(laneLanding({ x: 1600 - 400 - 8 - 100, body: 1600, frame: frame({ tool: "project", documentWidth: 900, body: 1600 }), sizes })).toEqual({ panel_width: 500 });
   });
 
   it("lands a standing desk's divider as its width, Agent Views keeping its minimum, a tool beside it keeping its own (D-50)", () => {
-    const docked = frame({ view: "documents", tool: "explorer", body: 1600 });
+    const docked = frame({ view: "documents", tool: "changes", body: 1600 });
     expect(docked.mode).toBe("docked");
-    expect(laneLanding({ x: 1600 - 768 - 8 - 100, body: 1600, frame: docked, sizes })).toEqual({ document_width: 620 });
+    expect(laneLanding({ x: 1600 - 928 - 8 - 100, body: 1600, frame: docked, sizes })).toEqual({ document_width: 620 });
     expect(laneLanding({ x: 0, body: 1600, frame: docked, sizes })).toEqual({ document_width: 1600 - 8 - 480 });
     expect(laneLanding({ x: 1590, body: 1600, frame: docked, sizes })).toEqual({ document_width: 360 });
   });
 
   it("trades width between the two columns, so the lane and Agent Views keep theirs (B17)", () => {
-    const both = frame({ view: "documents", tool: "explorer", floats: true, body: 1600 });
-    expect(columnLanding({ x: 460, frame: both })).toEqual({ document_width: 460, explorer_width: 300 });
-    expect(columnLanding({ x: 10, frame: both })).toEqual({ document_width: 360, explorer_width: 400 });
-    expect(columnLanding({ x: 700, frame: both })).toEqual({ document_width: 580, explorer_width: 180 });
+    const both = frame({ view: "documents", tool: "changes", floats: true, body: 1600 });
+    expect(columnLanding({ x: 460, frame: both })).toEqual({ document_width: 460, panel_width: 460 });
+    expect(columnLanding({ x: 10, frame: both })).toEqual({ document_width: 360, panel_width: 560 });
+    expect(columnLanding({ x: 700, frame: both })).toEqual({ document_width: 560, panel_width: 360 });
     // Expanded, only the tool column's width is kept, so the stored document width is not the body's.
-    const expanded = frame({ view: "documents", tool: "explorer", floats: true, expanded: true, body: 1600 });
-    expect(columnLanding({ x: 1000, frame: expanded })).toEqual({ explorer_width: 1600 - 8 - 1000 });
+    const expanded = frame({ view: "documents", tool: "changes", floats: true, expanded: true, body: 1600 });
+    expect(columnLanding({ x: 1000, frame: expanded })).toEqual({ panel_width: 1600 - 8 - 1000 });
     expect(columnLanding({ x: 100, frame: frame({ view: "documents", body: 1600 }) })).toEqual({});
   });
 
-  it("reads what the viewing column shows: the front tab's desk while it is shown and has a tab (PRD lane-desk-pair-view D-06)", () => {
-    const tray = (shown: boolean) => ({ tray: { tab_id: "t1", shown, count: 1 } });
+  it("reads what the viewing column shows: the front tab's desk while it is shown and has a tab, or while the file tree stands in its list column (PRD lane-desk-pair-view D-06; mission-152)", () => {
+    const tray = (shown: boolean, explorer = false) => ({ tray: { tab_id: "t1", shown, count: 1 }, explorer });
     expect(laneViewOf(tray(true), true)).toBe("documents");
     expect(laneViewOf(tray(true), false)).toBe("none");
     expect(laneViewOf(tray(false), true)).toBe("none");
     expect(laneViewOf(null, true)).toBe("none");
+    // The tree draws the column with no tab to show, its empty desk where a file opens.
+    expect(laneViewOf(tray(true, true), false)).toBe("documents");
+    expect(laneViewOf(tray(false, true), false)).toBe("documents");
   });
 });
 
@@ -257,8 +260,9 @@ describe("readCalls", () => {
 });
 
 describe("the rail's tool scopes (PRD work-tab-pr-lens D-37)", () => {
-  it("lists the Project's tools before the checkout's, so the rail draws one boundary", () => {
-    expect(TOOLS.map((tool) => TOOL_SCOPES[tool])).toEqual(["project", "project", "checkout", "checkout"]);
+  it("lists the Project's tools before the checkout's, so the rail draws one boundary, the file tree's folder among the checkout's (mission-152)", () => {
+    expect(TOOLS.map((tool) => TOOL_SCOPES[tool])).toEqual(["project", "project", "checkout"]);
+    expect(RAIL_ITEMS).toEqual(["project", "memory", "explorer", "changes"]);
   });
 });
 

@@ -9,7 +9,9 @@ import { frontDeviceId, tileDevices } from "../devices";
 import { useInterfaceTranslation } from "../i18n/client";
 import { cn } from "../lib/utils";
 import { AutomationMark } from "./automation-mark";
-import { automationAsks, frontLooks, type AutomationAsk, type AutomationLook } from "../ownAsks";
+import { automationAsks, frontLooks, pressOwnAsk, type AutomationAsk, type AutomationLook } from "../ownAsks";
+import type { Digit } from "../shortcuts";
+import { Keycap } from "./ui/keycap";
 import { machineName } from "../screenMachine";
 import type { SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
@@ -89,13 +91,13 @@ function useRowDevice(deviceId: string): string | null {
  * 태스크 list's 내 차례 both draw it.
  */
 /** `motionKey` names the row for a list that slides its rows (`ListMotion`). */
-export function SidebarAutomationRow({ ask, inset, actions, motionKey, ...data }: { ask: AutomationAsk; inset: string; actions: Actions; motionKey?: string } & Record<`data-${string}`, string>) {
+export function SidebarAutomationRow({ ask, inset, actions, motionKey, number = null, ...data }: { ask: AutomationAsk; inset: string; actions: Actions; motionKey?: string; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const device = useRowDevice(ask.device_id);
   const reason = pauseReasonText(ask.reason, t);
   const name = [ask.automation.name, device, t("automationScreen.title"), reason].filter(Boolean).join(", ");
   return (
-    <li data-motion-key={motionKey} data-automation-ask={ask.automation.id} data-automation-ask-reason={ask.reason} className="group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent" style={{ paddingLeft: inset }}>
+    <li data-motion-key={motionKey} data-automation-ask={ask.automation.id} data-automation-ask-reason={ask.reason} className="group/row relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent" style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"
@@ -104,7 +106,7 @@ export function SidebarAutomationRow({ ask, inset, actions, motionKey, ...data }
           data-automation-ask-open={ask.automation.id}
           {...data}
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
-          onClick={() => actions.openAutomation(ask.automation.id)}
+          onClick={() => pressOwnAsk(actions, { kind: "automation", ask })}
         />
       </Hint>
       <SessionRowBody
@@ -115,14 +117,15 @@ export function SidebarAutomationRow({ ask, inset, actions, motionKey, ...data }
         </>}
         head={<>
           <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{ask.automation.name}</span>
-          {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
           <Elapsed since={ask.since_unix_ms} aria-hidden="true" className="pointer-events-none shrink-0 font-mono text-caption text-muted-foreground" data-automation-ask-elapsed="true" />
           <FoldLane />
         </>}
+        detail={<span aria-hidden="true" className="pointer-events-none flex min-w-0 flex-1"><AutomationAskLine ask={ask} /></span>}
+        foot={device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
       >
-        <span aria-hidden="true" className="pointer-events-none flex min-w-0 items-baseline gap-xs leading-(--size-sidebar-line-detail)"><AutomationAskLine ask={ask} /></span>
         <AutomationAskChoices ask={ask} actions={actions} className="relative z-10 mt-xs" />
       </SessionRowBody>
+      {number !== null ? <Keycap number={number} /> : null}
     </li>
   );
 }
@@ -130,15 +133,15 @@ export function SidebarAutomationRow({ ask, inset, actions, motionKey, ...data }
 /**
  * A once automation whose run ended, its own row to read (mission-104 S-4,
  * operator decision 2026-12-03): `<이름>` with the finished mark and the clock in
- * the logo's place, `자동화 · 한 번 · ✓ 끝남 · 4분` under it and the run's answer
- * quoted; the row opens that run in the automation screen, which puts it away.
+ * the logo's place, the run's answer quoted as its result, and `자동화 · 한 번 · ✓ 끝남 · 4분`
+ * where a session's project stands (mission-132 ②); the row opens that run in the automation screen, which puts it away.
  * The 프로젝트 list's Done and the 태스크 list's 읽을 것 both draw it.
  * With `rest` it is an automation's run looked at after it came to 읽을 것,
  * in the 태스크 list's 쉬는 중: the finished mark dimmed as a read row's, the clock or
  * the repeat arrow as the automation runs, its line in a resting row's grey,
  * and its time since the run ended.
  */
-export function SidebarAutomationLookRow({ look, rest = false, inset, actions, motionKey, ...data }: { look: AutomationLook; rest?: boolean; inset: string; actions: Actions; motionKey?: string } & Record<`data-${string}`, string>) {
+export function SidebarAutomationLookRow({ look, rest = false, inset, actions, motionKey, number = null, ...data }: { look: AutomationLook; rest?: boolean; inset: string; actions: Actions; motionKey?: string; /** The digit an ⌥ hold shows on it (`numbering.ts`). */ number?: Digit | null } & Record<`data-${string}`, string>) {
   const { t } = useInterfaceTranslation();
   const device = useRowDevice(look.device_id);
   const once = isOnce(look.automation);
@@ -146,7 +149,7 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, m
   const name = [look.automation.name, device, kind].filter(Boolean).join(", ");
   const item = rest ? { "data-automation-rest": look.automation.id } : { "data-automation-look": look.automation.id };
   return (
-    <li {...item} data-motion-key={motionKey} data-automation-look-run={look.run?.number} className="group/row relative flex items-start gap-xs rounded-sm py-xs pr-xs text-body hover:bg-accent" style={{ paddingLeft: inset }}>
+    <li {...item} data-motion-key={motionKey} data-automation-look-run={look.run?.number} className="group/row relative flex items-start gap-xs rounded-sm pr-xs text-body hover:bg-accent" style={{ paddingLeft: inset }}>
       <Hint label={name} reveals>
         <Button
           variant="text"
@@ -155,7 +158,7 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, m
           data-automation-look-open={look.automation.id}
           {...data}
           className="absolute inset-0 rounded-sm focus-visible:ring-inset"
-          onClick={() => actions.openAutomation(look.automation.id, look.run?.number ?? look.automation.look_run ?? null)}
+          onClick={() => pressOwnAsk(actions, { kind: rest ? "automation_rest" : "automation_look", ask: look })}
         />
       </Hint>
       <SessionRowBody
@@ -166,14 +169,17 @@ export function SidebarAutomationLookRow({ look, rest = false, inset, actions, m
         </>}
         head={<>
           <span aria-hidden="true" className="pointer-events-none min-w-0 flex-1 truncate text-foreground">{look.automation.name}</span>
-          {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
           {look.since_unix_ms > 0 ? <Elapsed since={look.since_unix_ms} aria-hidden="true" className="pointer-events-none shrink-0 font-mono text-caption text-muted-foreground" data-automation-look-elapsed="true" /> : null}
           <FoldLane />
         </>}
-      >
-        <span aria-hidden="true" className="pointer-events-none flex min-w-0 items-baseline gap-xs leading-(--size-sidebar-line-detail)"><LookLine run={look.run} once={once} quiet={rest} /></span>
-        <span aria-hidden="true" className="pointer-events-none flex min-w-0 leading-(--size-sidebar-line-detail)"><AutomationLookAnswer look={look} /></span>
-      </SessionRowBody>
+        // The run's answer is its result; what ran and how it ended stand where a session's project does.
+        detail={look.run?.answer?.trim() ? <span aria-hidden="true" className="pointer-events-none flex min-w-0 flex-1"><AutomationLookAnswer look={look} /></span> : null}
+        foot={<>
+          <span aria-hidden="true" className="pointer-events-none flex min-w-0 shrink"><LookLine run={look.run} once={once} quiet={rest} /></span>
+          {device ? <DeviceChip label={device} className="pointer-events-none max-w-2/5" /> : null}
+        </>}
+      />
+      {number !== null ? <Keycap number={number} /> : null}
     </li>
   );
 }

@@ -158,11 +158,8 @@ use Class::{Daemon, Desktop, Local, OwnWindow, Screen, Window};
 /// Every kind a screen sends, sorted, with its class: the core's kinds and
 /// the ones hided answers itself.
 pub(crate) const CLASSES: &[(&str, Class)] = &[
-    ("access_approve", OwnWindow),
     ("access_call", OwnWindow),
     ("access_invite_cancel", OwnWindow),
-    ("access_mode", OwnWindow),
-    ("access_refuse", OwnWindow),
     ("access_revoke", OwnWindow),
     ("add_project_folder_set", Screen),
     ("agent_definitions_read", Screen),
@@ -233,7 +230,10 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("create_workspace", Screen),
     ("create_worktree", Screen),
     ("deliver_letters_now", Screen),
-    ("desk_approval", Screen),
+    // An approval card is the operator's alone (PRD external-connections
+    // D-28): a window answers it, never a tool.
+    ("desk_approval", Window),
+    ("desk_ask_fold", Screen),
     ("desk_commands_check", Screen),
     ("desk_front", Screen),
     ("desk_install", Screen),
@@ -250,13 +250,12 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("desk_restart", Screen),
     ("desk_select", Screen),
     ("desk_settings_set", Screen),
-    ("desk_stop", Screen),
     ("desk_thread_call", Screen),
     ("desk_thread_seen", Screen),
+    ("desk_typing", Screen),
     ("desk_view_open", Screen),
     ("desktop_activity", Desktop),
     ("desktop_notices", Desktop),
-    ("desktop_notifications_done_set", OwnWindow),
     ("desktop_notifications_set", OwnWindow),
     ("detail_open", Screen),
     ("device_host_consent", Local),
@@ -267,6 +266,7 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("disk_watch", Screen),
     ("dismiss_agent_close", Screen),
     ("editor_text_scale", Screen),
+    ("external_forgotten", Local),
     ("external_grants", Local),
     ("external_open", Local),
     ("fetch_look", Screen),
@@ -338,13 +338,19 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("memory_open", Screen),
     ("memory_search", Screen),
     ("migrate_main_branch", Screen),
-    ("mission_answer", Screen),
-    ("mission_attention", Screen),
+    // What only the operator answers (a decision, a gate, 끝으로, a warning
+    // only they release) comes from a window a person looks at, never from a
+    // tool with this machine's token (PRD bot-thread-conductor D-09, B22).
+    ("mission_answer", Window),
+    ("mission_attention", Window),
     ("mission_brief_read", Screen),
-    ("mission_end", Screen),
-    ("mission_handover", Screen),
+    ("mission_end", Window),
+    // Who conducts next is the operator's choice (PRD mission-node-simple
+    // B15): a window makes the handover, never a tool.
+    ("mission_handover", Window),
     ("mission_material", Screen),
     ("mission_put_away", Screen),
+    ("mission_rename", Screen),
     ("mission_reopen", Screen),
     ("mission_shown", Screen),
     ("mission_view_reopen", Screen),
@@ -353,8 +359,17 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("overview_open_result", Screen),
     ("overview_open_section", Screen),
     ("overview_refresh", Screen),
+    // How this machine's own Hide takes an update (with-hide/hide#3786).
+    ("own_updates", Daemon),
     ("pair_view", Screen),
     ("pair_view_desk", Screen),
+    // Where the desktop app's own updates stand, which only it knows: what
+    // this machine tells a machine that may update it (with-hide/hide#3786).
+    ("pairing_app_update", Desktop),
+    // This machine's own choice to keep itself matched, which a paired
+    // machine's view of it may change, as a machine that holds a grant here
+    // may over the connection (with-hide/hide#3786).
+    ("pairing_auto_match_here", Window),
     // A window's answer to an agent's ask, as a phone's (PRD desk-2-ui B14).
     ("pane_ask", Screen),
     ("pane_choice", Screen),
@@ -490,6 +505,9 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     // `docs/adr/0063-a-paired-view-is-the-operator.md`).
     ("window_focus", Window),
     ("window_screen", OwnWindow),
+    // Which Hide Bot thread a window or a view shows: the daemon keeps each
+    // connection's own and ends it with the connection.
+    ("window_thread", Window),
     ("workspace_pin_set", Screen),
     ("workspace_view", Screen),
     ("worktree_name_suggest", Screen),
@@ -615,6 +633,30 @@ mod tests {
         }
     }
 
+    /// PRD bot-thread-conductor D-09, B22: the operator's answer to a
+    /// decision or a gate, their `끝으로` and a warning only they release,
+    /// like their handover of a Conductor and an approval card, come from a
+    /// window, here or another machine's view of this one, never from a tool
+    /// that draws no screen.
+    #[test]
+    fn only_a_window_answers_for_the_operator() {
+        for kind in [
+            "mission_answer",
+            "mission_attention",
+            "mission_end",
+            "mission_handover",
+            "desk_approval",
+        ] {
+            assert_eq!(
+                admit(kind, Client::Window { desktop: false }),
+                Ok(()),
+                "{kind}"
+            );
+            assert_eq!(admit(kind, Client::Remote), Ok(()), "{kind}");
+            assert_eq!(admit(kind, Client::Tool), Err(Refused::NotHere), "{kind}");
+        }
+    }
+
     /// Another machine's view of this one shows the work and refuses what
     /// lets a machine or a tool in, what moves past Hide, and what counts as
     /// someone in front of this machine or as its windows (D-53, D-67, B52).
@@ -632,6 +674,9 @@ mod tests {
             // The view's own keyboard, which is that view's and never this
             // machine's windows' (`remote_screen`, ADR 0063).
             "window_focus",
+            // This machine's own choice to keep itself matched, which the
+            // machine that opens it may change from its view of it.
+            "pairing_auto_match_here",
         ] {
             assert_eq!(admit(kind, Client::Remote), Ok(()), "{kind}");
         }
@@ -641,13 +686,16 @@ mod tests {
             "pairing_pause",
             "pairing_remove",
             "pairing_request",
-            "access_approve",
+            "access_revoke",
             "access_call",
             "access_invite_cancel",
             "register_device",
             "remove_device",
             "rename_device",
             "pairing_rename",
+            // Asking a third machine, as this one's operator, stays this
+            // machine's own windows'.
+            "pairing_auto_match",
             "remote_control",
             "open_external",
             "reveal_path",
@@ -720,6 +768,7 @@ mod tests {
             for kind in [
                 "ui_attached",
                 "peer_machines",
+                "own_updates",
                 "device_switch",
                 "guest_panes",
                 "peer_work",
@@ -733,6 +782,23 @@ mod tests {
         assert_eq!(
             admit("desktop_notices", Client::Window { desktop: false }),
             Err(Refused::NotHere)
+        );
+        // Only this machine's desktop app knows how it updates: a browser
+        // tab, another machine's view and a tool cannot say it for it.
+        for client in [
+            Client::Window { desktop: false },
+            Client::Remote,
+            Client::Tool,
+        ] {
+            assert_eq!(
+                admit("pairing_app_update", client),
+                Err(Refused::NotHere),
+                "{client:?}"
+            );
+        }
+        assert_eq!(
+            admit("pairing_app_update", Client::Window { desktop: true }),
+            Ok(())
         );
         assert_eq!(admit("window_focus", Client::Tool), Err(Refused::NotHere));
         assert_eq!(admit("window_screen", Client::Tool), Err(Refused::NotHere));

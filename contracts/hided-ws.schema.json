@@ -165,7 +165,7 @@
       }
     },
     "serverFrame": {
-      "description": "snapshot/delta carry the core state; terminal carries pane output beside them, never through the core (see terminalFrame); clipboard {pane_id, text_base64} is what a pane's program wrote to the clipboard (OSC 52), at most 192 KiB of text, sent once to each desktop or web window connected when it was written and kept for none that connects, resumes or redraws later, so a window in front writes it to its clipboard once; error answers a malformed client event; directory_list answers a `file_list`, and path_refused answers any event whose path failed its boundary - the $HOME line for `create_workspace` and `clone_repository`, the checkout-root line for `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import`, `path_trash` and `file_bytes` (see directoryList and pathRefused). A `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import` or `path_trash` that names an SSH device in `device_id` never meets this machine's checkout roots: the core accepts it only for the checkout in front on that device and the device's helper confines every path to that checkout's opened root. file_bytes_error answers a `file_bytes` read the daemon could not serve as bytes (see fileBytes). directory_unavailable answers a `file_list` for a checkout on an SSH device that its helper could not list (see directoryUnavailable). directory_changed announces that a watched folder changed, so the client re-reads that one folder (see directoryChanged). file_changed announces that a file the View areas of the Workspace in front show changed on disk, so each View showing it reads it again (see fileChanged). attachment_refused answers an `attachment_stage` or `attachment_commit` that could not be staged (see attachments). file_index_result answers a `file_index` query with the ranked checkout paths (see fileIndex), and file_index_all_result a `file_index_all` query with the ranked paths of every registered project (see fileIndexAll). pane_ask and pane_choice_result answer a window's `pane_ask` and `pane_choice`, to that connection alone (see paneAsk and paneChoice). project_target answers a `project_target` probe (see projectTarget and projectTargetResult). automation_result answers an `automation_call` to the window that sent it (see automationCall and automationResult). desk_thread_result answers a `desk_thread_call` to the window that sent it (see deskThreadCall and deskThreadResult). access_result answers an `access_call` to this machine's own window that sent it, the only frame that carries a made bot's code (see accessCall and accessResult). guest_pane_close_result answers a `guest_pane_close` to the window that sent it (see guestPaneClosePayload and guestPaneCloseResult). clone_target answers a `clone_target` question about where a clone would land (see cloneTarget). daemon is the first frame after a valid handshake and describes the daemon itself (see daemonInfo). agent_notice reaches only a desktop window, and only while one has asked for it with `desktop_notices` (see agentNotice and desktopNoticesPayload). core_link is where a node's link to its core stands, sent to a screen the node holds while the core cannot draw it: `phase` `connecting`, `updating`, `waiting`, `stopped` or `disconnected`, `machine`, the core machine's name when its hello gave it, else null, `alias`, the SSH alias the node dials its core by, which a screen that has not drawn the core names instead of an empty machine, `problem`, the ssh failure as the device row groups it (`sign_in_needed`, `sign_in_refused`, `host_key_changed`, `cannot_connect`, ...) while `stopped`, else null, `splits`, whether this machine becomes a Hide of its own once it reaches its core, which only a build that offers connections between two Hides does, so a `waiting` screen says the migration waits and any other that it reconnects, and `sign_in`, what ssh asks the dial a held screen's Retry started, in the device row's shape (`question`, `kind` and its fields, `key_command`), sent to that screen only, else null; that screen answers it with a `core_link` event {action: `sign_in`, question, reply: `text` with `text`, `accept` or `cancel`}, another screen's answer reaches nothing, and a `cancel`, that screen's end, or five minutes on a browser check or a key touch ends the attempt, whether or not a question showed yet; a connect no screen made (`hide connect`, a launch) asks nobody; one press asks at most one sign-in. `stopped` is a failure only the operator can fix: nothing dials again until a window connects (`hide connect`) or a screen's `core_link` event {action: `retry`}. `disconnected` is the operator's own end of the link: a screen's `core_link` event {action: `disconnect`} ends it from that machine's node daemon, which records it so a restart keeps it, and {action: `reconnect`} restores it; the node takes that event even while it holds the screen, and answers a change it could not make with an error frame whose payload is {kind: `core_link`, reason: `not_changed`}. Once the core draws a node's screen, the node's daemon sends one more before the core's snapshot, `phase` `live` with `split_failed`: why this machine was not made a Hide of its own, paired with its core's machine, on this connection (`split_not_reached`, `split_refused`, `split_not_connected` or `split_not_saved`), else null; a screen's {action: `retry`} then ends the link and tries once more. browser_comment answers a window's `browser_comment` event, which turns Comment mode on a browser View on or off: {workspace, display_id, on, reason} names the View in its checkout, since display ids repeat across checkouts, and on: false says the mode ended, with `reason` null when the operator ended it, or why it could not start or went on (`display_busy`, `comment_limit`, `comment_unavailable_here`, or the page's lease failure); while it is on, a frame with `pick` {id, anchor, at} is a place the operator picked in the page, whose screenshot hided holds, one with `open` {id, at} a pin they pressed, `at` being where it shows as fractions of the page's viewport, and one with `dropped` true says the page navigated, to another document or within the same one, and the held pick is gone; the window writes the note itself and adds it with a `browser_comment` event carrying `add` {pick, note}; only this machine's own window (a desktop or web window whose connection its token proved, never a pane's scoped connection) may send it, and only a window, this machine's or another machine's view of it, `view_comment` and `view_feedback_send`. A `file_bytes` read that succeeds is answered with one or more binary frames on the same socket, not a text frame (see fileBytes). window_call reaches every window of the core's machine after a `hide <path>` brought a project in front (see projectOpen), its payload {device_id, path, checkout_id} naming that project's checkout, `checkout_id` null while a device's new project is not listed yet: a desktop window comes forward, and every window shows that project once the core has it in front. pairing is the pairings under way between this machine and another Hide (see pairingView), sent first and on every change to this machine's own windows only, never to a phone or to another machine's view of this one, so a screen without it offers no pairing; pairing_result answers one `pairing_*` event to the window that sent it (see pairingResult). refused answers, to that connection alone, an event it may not send or a kind no one classified (see refused): every client event kind declares which connections may send it (`hided/src/server/event_class.rs`), another machine's view of this one sends only the kinds that work a screen, the core never sees a refused event and no screen's `status.last_error` names it; the page ignores the frame and the daemon logs an `event.refused` diagnostic. viewer {key} is sent once, as it opens, to a view another machine shows of this one and to no other screen (see viewerFrame): the key of the machine whose view it is, by which its Settings find that machine's copy of its settings (`status.settings_copy`) and whether it may copy (`navigator.peers[].settings_copy`).",
+      "description": "snapshot/delta carry the core state; terminal carries pane output beside them, never through the core (see terminalFrame); clipboard {pane_id, text_base64} is what a pane's program wrote to the clipboard (OSC 52), at most 192 KiB of text, sent once to each desktop or web window connected when it was written and kept for none that connects, resumes or redraws later, so a window in front writes it to its clipboard once; error answers a malformed client event; directory_list answers a `file_list`, and path_refused answers any event whose path failed its boundary - the $HOME line for `create_workspace` and `clone_repository`, the checkout-root line for `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import`, `path_trash` and `file_bytes` (see directoryList and pathRefused). A `file_list`, `file_open`, `reveal_path`, `file_save`, `file_create`, `dir_create`, `path_rename`, `path_move`, `path_copy`, `path_import` or `path_trash` that names an SSH device in `device_id` never meets this machine's checkout roots: the core accepts it only for the checkout in front on that device and the device's helper confines every path to that checkout's opened root. file_bytes_error answers a `file_bytes` read the daemon could not serve as bytes (see fileBytes). directory_unavailable answers a `file_list` for a checkout on an SSH device that its helper could not list (see directoryUnavailable). directory_changed announces that a watched folder changed, so the client re-reads that one folder (see directoryChanged). file_changed announces that a file the View areas of the Workspace in front show changed on disk, so each View showing it reads it again (see fileChanged). attachment_refused answers an `attachment_stage` or `attachment_commit` that could not be staged (see attachments). file_index_result answers a `file_index` query with the ranked checkout paths (see fileIndex), and file_index_all_result a `file_index_all` query with the ranked paths of every registered project (see fileIndexAll). pane_ask and pane_choice_result answer a window's `pane_ask` and `pane_choice`, to that connection alone (see paneAsk and paneChoice). project_target answers a `project_target` probe (see projectTarget and projectTargetResult). automation_result answers an `automation_call` to the window that sent it (see automationCall and automationResult). desk_thread_result answers a `desk_thread_call` to the window that sent it (see deskThreadCall and deskThreadResult). access_result answers an `access_call` to this machine's own window that sent it, the only frame that carries a made bot's code (see accessCall and accessResult). guest_pane_close_result answers a `guest_pane_close` to the window that sent it (see guestPaneClosePayload and guestPaneCloseResult). clone_target answers a `clone_target` question about where a clone would land (see cloneTarget). daemon is the first frame after a valid handshake and describes the daemon itself (see daemonInfo). agent_notice reaches only a desktop window, and only while one has asked for it with `desktop_notices` (see agentNotice and desktopNoticesPayload). core_link is where a node's link to its core stands, sent to a screen the node holds while the core cannot draw it: `phase` `connecting`, `updating`, `waiting`, `stopped` or `disconnected`, `machine`, the core machine's name when its hello gave it, else null, `alias`, the SSH alias the node dials its core by, which a screen that has not drawn the core names instead of an empty machine, `problem`, the ssh failure as the device row groups it (`sign_in_needed`, `sign_in_refused`, `host_key_changed`, `cannot_connect`, ...) while `stopped`, else null, `splits`, whether this machine becomes a Hide of its own once it reaches its core, which only a build that offers connections between two Hides does, so a `waiting` screen says the migration waits and any other that it reconnects, and `sign_in`, what ssh asks the dial a held screen's Retry started, in the device row's shape (`question`, `kind` and its fields, `key_command`), sent to that screen only, else null; that screen answers it with a `core_link` event {action: `sign_in`, question, reply: `text` with `text`, `accept` or `cancel`}, another screen's answer reaches nothing, and a `cancel`, that screen's end, or five minutes on a browser check or a key touch ends the attempt, whether or not a question showed yet; a connect no screen made (`hide connect`, a launch) asks nobody; one press asks at most one sign-in. `stopped` is a failure only the operator can fix: nothing dials again until a window connects (`hide connect`) or a screen's `core_link` event {action: `retry`}. `disconnected` is the operator's own end of the link: a screen's `core_link` event {action: `disconnect`} ends it from that machine's node daemon, which records it so a restart keeps it, and {action: `reconnect`} restores it; the node takes that event even while it holds the screen, and answers a change it could not make with an error frame whose payload is {kind: `core_link`, reason: `not_changed`}. Once the core draws a node's screen, the node's daemon sends one more before the core's snapshot, `phase` `live` with `split_failed`: why this machine was not made a Hide of its own, paired with its core's machine, on this connection (`split_not_reached`, `split_refused`, `split_not_connected` or `split_not_saved`), else null; a screen's {action: `retry`} then ends the link and tries once more. browser_comment answers a window's `browser_comment` event, which turns Comment mode on a browser View on or off: {workspace, display_id, on, reason} names the View in its checkout, since display ids repeat across checkouts, and on: false says the mode ended, with `reason` null when the operator ended it, or why it could not start or went on (`display_busy`, `comment_limit`, `comment_unavailable_here`, or the page's lease failure); while it is on, a frame with `pick` {id, anchor, at} is a place the operator picked in the page, whose screenshot hided holds, one with `open` {id, at} a pin they pressed, `at` being where it shows as fractions of the page's viewport, and one with `dropped` true says the page navigated, to another document or within the same one, and the held pick is gone; the window writes the note itself and adds it with a `browser_comment` event carrying `add` {pick, note}; only this machine's own window (a desktop or web window whose connection its token proved, never a pane's scoped connection) may send it, and only a window, this machine's or another machine's view of it, `view_comment` and `view_feedback_send`. A `file_bytes` read that succeeds is answered with one or more binary frames on the same socket, not a text frame (see fileBytes). window_call reaches every window of the core's machine after a `hide <path>` brought a project in front (see projectOpen), its payload {device_id, path, checkout_id} naming that project's checkout, `checkout_id` null while a device's new project is not listed yet: a desktop window comes forward, and every window shows that project once the core has it in front; or after a `desk_thread_call` `send` with `open` was taken, its payload {desk_thread: {thread, bot}}: a window that opens bot rooms comes forward on that thread, and the small window of Ask with a hotkey, which opens none, does nothing. pairing is the pairings under way between this machine and another Hide (see pairingView), sent first and on every change to this machine's own windows only, never to a phone or to another machine's view of this one, so a screen without it offers no pairing; pairing_result answers one `pairing_*` event to the window that sent it (see pairingResult). refused answers, to that connection alone, an event it may not send or a kind no one classified (see refused): every client event kind declares which connections may send it (`hided/src/server/event_class.rs`), another machine's view of this one sends only the kinds that work a screen, the core never sees a refused event and no screen's `status.last_error` names it; the page ignores the frame and the daemon logs an `event.refused` diagnostic. viewer {key} is sent once, as it opens, to a view another machine shows of this one and to no other screen (see viewerFrame): the key of the machine whose view it is, by which its Settings find that machine's copy of its settings (`status.settings_copy`) and whether it may copy (`navigator.peers[].settings_copy`).",
       "type": "object",
       "additionalProperties": false,
       "required": ["type", "payload"],
@@ -310,7 +310,84 @@
           "description": "What Hide AI's own calls cost in the seven days, kept apart from every task (PRD project-panel-results D-10, B24); absent until a build succeeded.",
           "type": "integer",
           "minimum": 0
+        },
+        "bots": {
+          "description": "Each bot's last seven days on this machine (mission-134): every session its threads started, the thread's own agent's, the ones its line keeps and every session under them by the recorded parents, each once. Absent until the first build succeeds, so a week not read yet is not drawn as zero; a build that fails is said by projects_failed. A bot with no kept thread is not listed. A thread keeps one session of its own agent, so the calls of a session that could not be loaded and was replaced leave the week unmarked. Amounts are millionths of a dollar.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/botWeek"
+          }
         }
+      }
+    },
+    "botWeek": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bot", "micro_usd", "tokens", "days", "models", "models_more", "projects", "projects_more", "costly", "threads", "replies", "sessions", "worked_ms", "missions", "missions_ended", "unpriced_agents", "partial", "waiting", "stale", "limited"],
+      "properties": {
+        "bot": { "type": "string" },
+        "micro_usd": { "type": "integer", "minimum": 0 },
+        "tokens": { "description": "New tokens of the seven days' calls: input, output and cache writes.", "type": "integer", "minimum": 0 },
+        "days": {
+          "type": "array",
+          "maxItems": 7,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["date", "micro_usd"],
+            "properties": { "date": { "type": "string" }, "micro_usd": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "models": {
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["agent", "model", "micro_usd"],
+            "properties": { "agent": { "type": "string" }, "model": { "type": ["string", "null"] }, "micro_usd": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "models_more": { "description": "The priced models past the sixteen models names.", "type": "integer", "minimum": 0 },
+        "projects_more": { "description": "The priced projects past the sixteen projects names.", "type": "integer", "minimum": 0 },
+        "projects": {
+          "description": "Each project's priced amount, largest first; workspace_id null is the calls outside every project.",
+          "type": "array",
+          "maxItems": 16,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["workspace_id", "micro_usd"],
+            "properties": { "workspace_id": { "type": ["string", "null"] }, "micro_usd": { "type": "integer", "minimum": 0 } }
+          }
+        },
+        "costly": {
+          "description": "The costliest threads, at most three.",
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["number", "title", "micro_usd", "unpriced"],
+            "properties": {
+              "number": { "type": "integer", "minimum": 0 },
+              "title": { "type": "string" },
+              "micro_usd": { "type": "integer", "minimum": 0 },
+              "unpriced": { "description": "Some of its calls had no price, so its amount is a lower bound.", "type": "boolean" }
+            }
+          }
+        },
+        "threads": { "description": "The bot's threads that moved in the seven days.", "type": "integer", "minimum": 0 },
+        "replies": { "description": "Those threads' replies.", "type": "integer", "minimum": 0 },
+        "sessions": { "description": "The bot's sessions that made a call in the seven days.", "type": "integer", "minimum": 0 },
+        "worked_ms": { "description": "Their working time added up: the gaps between a session's calls up to five minutes.", "type": "integer", "minimum": 0 },
+        "missions": { "description": "The missions whose Conductor is among those sessions.", "type": "integer", "minimum": 0 },
+        "missions_ended": { "type": "integer", "minimum": 0 },
+        "unpriced_agents": { "type": "array", "items": { "type": "string" } },
+        "partial": { "type": "boolean" },
+        "waiting": { "type": "boolean" },
+        "stale": { "type": "boolean" },
+        "limited": { "type": "boolean" }
       }
     },
     "projectCost": {
@@ -881,7 +958,7 @@
       }
     },
     "agentNotice": {
-      "description": "Payload of an agent_notice frame (PRD first-run-onboarding D-09): the daemon judged the agents' latest change the way the phone's push does. Each notice is a root agent that newly needs the operator or has finished; clear lists the tags of notifications to withdraw because the operator has seen that agent. Whether a notification shows, and its words, is the window's and the host's to decide. A notice goes to one place (PRD device-connect-iroh D-60): the frame carries this machine's own only while someone uses this computer, and one a machine this computer may open handed over because no one is at that machine, which carries `peer` and a tag of the form `peer:<connection id>|<that machine's tag>`; opening it shows that agent's pane on that machine's screen, or selects that machine's tile where the window draws no screen of it. `phones` says a phone was paired with a machine this computer may open (PRD device-connect-iroh D-70): the window shows it whichever notification switch is on and whoever is at this computer, named by that machine and the phone.",
+      "description": "Payload of an agent_notice frame (PRD first-run-onboarding D-09, mission-126): the daemon's one notifier rings each line that enters 내 차례 once, and nothing else. Each notice is one line, a root agent or a line no agent row carries (`kind`), or several lines that entered together as one (`kind` `list`, `count` lines, worded by its first); clear lists the tags of notifications to withdraw because their lines left 내 차례. Whether a notification shows, and its words, is the window's and the host's to decide. A notice goes to one place (PRD device-connect-iroh D-60): the frame carries this machine's own only while someone uses this computer, and one a machine this computer may open handed over because no one is at that machine, which carries `peer` and a tag of the form `peer:<connection id>|<that machine's tag>`; opening it shows that agent's pane on that machine's screen, or selects that machine's tile where the window draws no screen of it. `phones` says a phone was paired with a machine this computer may open (PRD device-connect-iroh D-70): the window shows it whichever notification switch is on and whoever is at this computer, named by that machine and the phone.",
       "type": "object",
       "additionalProperties": false,
       "required": ["notices", "clear"],
@@ -898,15 +975,27 @@
               "device_id": { "type": "string" },
               "pane_id": { "type": "string" },
               "title": { "type": "string" },
-              "state": { "type": "string", "enum": ["needs_you", "done"] },
+              "state": { "description": "`needs_you`; `done` only on a notice an older machine handed over, which the window does not show.", "type": "string", "enum": ["needs_you", "done"] },
+              "kind": { "description": "What the line is: an agent's (`agent`, tag `<device id>|<pane id>`), a mission's (`mission`, tag `hide:mission|<mission id>`), a Hide Bot question's (`bot`, tag `hide:bot|<ask id>`, the ask id `desk:<thread>:<item>`), an automation's (`automation`, tag `hide:automation|<automation id>`), a legacy request (`connection` on an older core), or several lines at once (`list`, tag `hide:list|<id>`), which opens 내 차례. Absent on a notice an older machine handed over, which is an agent's.", "type": "string", "enum": ["agent", "mission", "bot", "automation", "connection", "list"] },
+              "count": { "description": "How many lines a `list` notice stands for, at least 2; 1 otherwise. Absent on a notice an older machine handed over.", "type": "integer", "minimum": 1 },
               "place": { "type": "string" },
               "status_code": { "description": "The root row's status word code, or `look` for a View the operator has not looked at, worded as the eye mark (`To look at`, `볼 것`) with the View's name as detail. Optional for older frames.", "type": ["string", "null"], "enum": ["error", "question", "approval", "working", "done", "idle", "unknown", "starting", "waiting", "unfinished", "stopped", "attached", "sleeping", "waking", "sleep_failed", "look", null] },
               "detail": { "description": "The core's chosen row detail, untranslated; absent or null means the original state-and-project body.", "type": ["string", "null"], "maxLength": 80 },
-              "subject": { "description": "A question the core asks on the row for the agent, which the window words in the interface language in place of detail: `plan_review` is a proposed plan of `steps` steps waiting for the operator's review, `mission_decision` is the decision `line` the Conductor's mission waits on with the count of open Views linked to it (`views`, absent at 0), `mission_attention` is a node (its title `node`) of the mission waiting on the operator to look and why (`reason`, mission_attention_reason in snapshot-wire-enums.json; `unmet`, for a refused close, is how many finished nodes have a line empty, absent otherwise), `input_unconfirmed` is a spawn's brief or a letter (`input`) Hide typed that the agent has not recorded, `held` when its composer was read still showing the text (not received rather than not confirmed), `spent` once its typings are used up, `human_turn` is a step only a person can take that the agent declared with `hide agent ask-human`: its declaration `id`, `kind` (`auth`, `permission`, or `install` for a `hide skill` / `hide mcp` install or update waiting on the operator's confirm, human_kind in snapshot-wire-enums.json), the `place` the person acts at and the `device` it runs on, absent for the core's own machine, `open_ask` is a question the agent put to the operator that still waits, as the session record's 나를 기다리는 것 lists it: the record's `id` for it, its words `line` and the sentence `quote` of the agent's answer that asks it, absent on one recorded before Hide kept it (ask_subject_cause in snapshot-wire-enums.json). A window that does not know the cause draws detail.", "oneOf": [{ "type": "null" }, { "type": "object", "additionalProperties": false, "required": ["cause", "steps"], "properties": { "cause": { "type": "string", "const": "plan_review" }, "steps": { "type": "integer", "minimum": 0 } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "line"], "properties": { "cause": { "type": "string", "const": "mission_decision" }, "line": { "type": "string" }, "views": { "type": "integer", "minimum": 0 } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "node", "reason"], "properties": { "cause": { "type": "string", "const": "mission_attention" }, "node": { "type": "string" }, "reason": { "type": "string", "enum": ["merged_unproven", "worker_ended", "pr_closed", "unplanned_pr", "conductor_failed", "wake_refused", "close_refused", "human_gate", "not_started", "warning_stood", "wait_stood", "ci_failed", "mission_cancelled", "node_dropped", "wait_expired"] }, "unmet": { "type": "integer", "minimum": 0 } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "input", "spent", "held"], "properties": { "cause": { "type": "string", "const": "input_unconfirmed" }, "input": { "type": "string", "enum": ["brief", "letter"] }, "spent": { "type": "boolean" }, "held": { "type": "boolean" } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "id", "kind", "place"], "properties": { "cause": { "type": "string", "const": "human_turn" }, "id": { "type": "string" }, "kind": { "type": "string", "enum": ["auth", "permission", "install"] }, "place": { "type": "string", "maxLength": 300 }, "device": { "type": "string" } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "id", "line"], "properties": { "cause": { "type": "string", "const": "open_ask" }, "id": { "type": "string" }, "line": { "type": "string" }, "quote": { "type": "string" } } }] }
+              "subject": { "description": "A question the core asks on the row for the agent, which the window words in the interface language in place of detail: `plan_review` is a proposed plan of `steps` steps waiting for the operator's review, `mission_decision` is the decision `line` the Conductor's mission waits on with the count of open Views linked to it (`views`, absent at 0), `mission_attention` is a node (its title `node`) of the mission waiting on the operator to look and why (`reason`, mission_attention_reason in snapshot-wire-enums.json; `unmet`, for a refused close, is how many finished nodes have a line empty, absent otherwise), `input_unconfirmed` is a spawn's brief or a letter (`input`) Hide typed that the agent has not recorded, `held` when its composer was read still showing the text (not received rather than not confirmed), `spent` once its typings are used up, `human_turn` is a step only a person can take that the agent declared with `hide agent ask-human`: its declaration `id`, `kind` (`auth`, `permission`, or `install` for a `hide skill` / `hide mcp` install or update waiting on the operator's confirm, human_kind in snapshot-wire-enums.json), the `place` the person acts at and the `device` it runs on, absent for the core's own machine, `open_ask` is a question the agent put to the operator that still waits, as the session record's 나를 기다리는 것 lists it: the record's `id` for it, its words `line` and the sentence `quote` of the agent's answer that asks it, absent on one recorded before Hide kept it, `child_unanswered` is the agent resting without answering the question a child it delegated (its title `child`) waits on: who did not do what, and the operator opens the agent to have it answer, or, with `answer_here`, opens the child whose raised question the ask is, to answer it there, `screen` is a screen only a person ends that the agent stopped on, as the rule its screen matched names it (`asks`: `another_account`, `refused_send`, `usage_limit`, `sign_in` or `folder_trust`, screen_asks in snapshot-wire-enums.json) (ask_subject_cause in snapshot-wire-enums.json). A window that does not know the cause draws detail.", "oneOf": [{ "type": "null" }, { "type": "object", "additionalProperties": false, "required": ["cause", "steps"], "properties": { "cause": { "type": "string", "const": "plan_review" }, "steps": { "type": "integer", "minimum": 0 } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "line"], "properties": { "cause": { "type": "string", "const": "mission_decision" }, "line": { "type": "string" }, "views": { "type": "integer", "minimum": 0 } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "node", "reason"], "properties": { "cause": { "type": "string", "const": "mission_attention" }, "node": { "type": "string" }, "reason": { "type": "string", "enum": ["merged_unproven", "worker_ended", "pr_closed", "unplanned_pr", "conductor_failed", "wake_refused", "close_refused", "human_gate", "not_started", "warning_stood", "wait_stood", "ci_failed", "mission_cancelled", "node_dropped", "wait_expired"] }, "unmet": { "type": "integer", "minimum": 0 } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "input", "spent", "held"], "properties": { "cause": { "type": "string", "const": "input_unconfirmed" }, "input": { "type": "string", "enum": ["brief", "letter"] }, "spent": { "type": "boolean" }, "held": { "type": "boolean" } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "id", "kind", "place"], "properties": { "cause": { "type": "string", "const": "human_turn" }, "id": { "type": "string" }, "kind": { "type": "string", "enum": ["auth", "permission", "install"] }, "place": { "type": "string", "maxLength": 300 }, "device": { "type": "string" } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "id", "line"], "properties": { "cause": { "type": "string", "const": "open_ask" }, "id": { "type": "string" }, "line": { "type": "string" }, "quote": { "type": "string" } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "child"], "properties": { "cause": { "type": "string", "const": "child_unanswered" }, "child": { "type": "string" }, "answer_here": { "type": "boolean" } } }, { "type": "object", "additionalProperties": false, "required": ["cause", "asks"], "properties": { "cause": { "type": "string", "const": "screen" }, "asks": { "type": "string", "enum": ["folder_trust", "sign_in", "another_account", "refused_send", "usage_limit"] } } }] }
             }
           }
         },
         "clear": { "type": "array", "items": { "type": "string" } },
+        "peer_notice_state": {
+          "description": "A complete set of turn notification tags that stand for one connected computer. The desktop host closes only that computer's other turn notifications.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["peer", "kept"],
+          "properties": {
+            "peer": { "type": "string" },
+            "kept": { "type": "array", "items": { "type": "string" } }
+          }
+        },
         "phones": {
           "description": "Phones newly paired with a machine this computer may open, each told once: `peer` is that machine's connection id (`navigator.peers[].key`), `phone` the name it gave the phone (at most 64 characters), and `tag` the notification's tag, of the form `peer:<connection id>|phone|<name>`. Absent when there are none.",
           "type": "array",
@@ -970,11 +1059,60 @@
       "additionalProperties": false
     },
     "desktopNoticesPayload": {
-      "description": "Payload of the `desktop_notices` client event, accepted only from a desktop window and never sent to the core: wanted says whether this window shows agent notifications. The daemon judges agent changes while any window wants them, and a window's closing withdraws its wish; turning on announces nothing that was already waiting.",
+      "description": "Payload of the `desktop_notices` client event, accepted only from a desktop window and never sent to the core: wanted says whether this window shows the notices of 내 차례. The daemon rings this computer while any window wants them, and a window's closing withdraws its wish; turning on announces nothing that was already waiting.",
       "type": "object",
       "additionalProperties": false,
       "required": ["wanted"],
-      "properties": { "wanted": { "type": "boolean" }, "needs_you": { "type": "boolean", "description": "Needs You enabled in this window; absent on older clients means wanted." } }
+      "properties": { "wanted": { "type": "boolean" }, "needs_you": { "type": "boolean", "description": "Sent by a window from before the Done notice was removed, whose Needs You switch it was; the window wants notices only when both are true. Absent means wanted." } }
+    },
+    "deskTypingPayload": {
+      "description": "Payload of the `desk_typing` client event (mission-132): the operator started writing in a Hide Bot box (`typing` true) or cleared it or left it (false). `thread` names a thread's reply box; without it the box is bot `bot`'s for a new post, none being the default bot `hide`. The daemon keeps each connection's boxes, at most sixteen, the oldest let go past it, and tells the core every box some connection writes in, the sixteen started last; a connection that closes lets go of its boxes. The core opens each box's seat process ahead of its post while the seats leave one empty seat for a post sent meanwhile and no thread waits for a seat; a send from the box hands that seat to its message, and the box let go by every connection, its thread's profile switched, its bot's pick moved or its bot edited (closed and opened again as it would now), its thread or bot deleted, Hide Bot turned off or a failed open closes it; a thread's model or effort switch reaches that process. A box a message was sent from, or whose open failed, opens nothing again until every connection let it go. The daemon refuses a payload naming both `thread` and `bot`, or one of the wrong type, with its reason.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["typing"],
+      "properties": {
+        "thread": { "type": "integer", "minimum": 1 },
+        "bot": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "typing": { "type": "boolean" }
+      }
+    },
+    "threadSource": {
+      "description": "The Hide Bot thread a record line came from (`ThreadSource` in `hide-core/src/links/ledger.rs`, PRD bot-thread-analysis D-09, D-10, D-14): the chip that names it in place of a session's (the bot's face and `<bot_name> #<number>`) and where a press goes. A thread is one conversation of the record, `session` `{device_id, agent: \"hide-bot\", session_id: \"<number>\"}` whichever agent session its bot ran it in. It rides `link_summaries.projects[].work[].thread`, whose missed lines name their item as `turn_offset`, `issue_work.origins[].thread` and `suggestions` evidence's `thread`, which name it as `item`. A gone thread was deleted or let go: the chip is dimmed and opens nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bot", "bot_name", "number"],
+      "properties": {
+        "bot": { "description": "The bot's id, whose face the chip draws.", "type": "string", "minLength": 1 },
+        "bot_name": { "description": "The bot's name as the thread's record last read it.", "type": "string" },
+        "number": { "type": "integer", "minimum": 1 },
+        "item": { "description": "The thread item the line names: the message the turn answered, whose reply follows it.", "type": "integer", "minimum": 0 },
+        "gone": { "type": "boolean", "const": true }
+      }
+    },
+    "deskMentionThread": {
+      "description": "A thread in the `@` menu (`desk_mentions.threads[]`, `DeskMentionThread` in `hide-core/src/model/desk.rs`): the menu matches a word typed against `title` and `text`, so a word only its first post has still finds it once Hide AI named it (PRD bot-thread-analysis D-06, B4).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "bot", "title", "text", "state"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "bot": { "type": "string", "minLength": 1 },
+        "title": { "description": "The title its row shows (`deskThreadRowLabel.title`).", "type": "string" },
+        "text": { "description": "Its first post as its row holds it (`deskThreadRowLabel.text`).", "type": "string" },
+        "state": { "description": "`desk_thread_state` in snapshot-wire-enums.json.", "type": "string", "enum": ["asking", "thinking", "waiting", "stopped", "working", "done"] }
+      }
+    },
+    "deskThreadRowLabel": {
+      "description": "The fields of a `desk_threads` row (`DeskThreadRow` in `hide-core/src/model/desk.rs`) that name the thread and say what its turn does now (PRD bot-thread-analysis D-05 to D-07); the row's other fields are outside this contract. The phone's row (`PhoneThreadRow`) carries the same `title` and `working_line`.",
+      "type": "object",
+      "required": ["number", "title", "text", "text_cut"],
+      "properties": {
+        "number": { "type": "integer", "minimum": 1 },
+        "title": { "description": "Hide AI's short title, the goal of its conversation as a session's title is, renamed when its flow changes; its first post's first line (at most 120 characters) before Hide AI named it, while Hide AI is off, and for an automation's thread, which its name and day title.", "type": "string" },
+        "text": { "description": "Its first post, cut at 400 bytes, chips read as their names: the title's hover shows it and the searches match it.", "type": "string" },
+        "text_cut": { "type": "boolean" },
+        "working_line": { "description": "Hide AI's line for the turn its bot runs now, its turn start's as a session's working line is; absent before that line came, once the turn ended, and with Hide AI off.", "type": "string", "minLength": 1 }
+      }
     },
     "clientEvent": {
       "type": "object",
@@ -1100,44 +1238,109 @@
         "form": { "$ref": "#/$defs/htmlForm" }
       }
     },
-    "accessMode": {
-      "description": "What an approved bot reaches (mission-87): `all` is the whole Hide, the operator's work and every bot's on every connected device; `own` is the bot's own work only, the agents it started, the agents started under them and the missions they conduct, which the core holds its commands, lists and reads to. Either mode starts agents in any project on any connected device.",
+    "deskThreadOpener": {
+      "description": "The opener of a bot thread and the author of posts, queued replies and answers. An absent author is the operator. A local program is optional attribution on that same operator.",
       "oneOf": [
-        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "all" } } },
-        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "own" } } }
+        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "operator" }, "from": { "type": "string" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name", "day"], "properties": { "kind": { "const": "automation" }, "id": { "type": "string" }, "name": { "type": "string" }, "day": { "type": "string" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind", "id", "name"], "properties": { "kind": { "const": "connection" }, "id": { "type": "string" }, "name": { "type": "string" } } }
       ]
     },
-    "botStarter": {
-      "description": "The bot that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no bot started (mission-87). Set from the coordination ledger for every bot-started root whatever the bot's mode, and shown, not an owner: `owns` is true only while the bot stands in own mode and keeps the work in its own cell; a bot of the whole Hide works as the operator, so its work is the operator's (false), as it is once the bot disconnects.",
+    "accessMode": {
+      "description": "A bot connection talks with one bot by id. Readers also accept full from an older core.",
+      "oneOf": [
+        { "type": "object", "additionalProperties": false, "required": ["kind", "bot"], "properties": { "kind": { "const": "bot" }, "bot": { "type": "string" } } },
+        { "type": "object", "additionalProperties": false, "required": ["kind"], "properties": { "kind": { "const": "full" } } }
+      ]
+    },
+    "missionRepo": {
+      "description": "One repository of a mission (`missions.items[].repos`, `MissionRepoView` in `hide-core/src/runtime/missions.rs`, PRD mission-multi-repo D-1): the home first, then the repositories its plan names, inside the home folder or outside it, registered as a project or not. `project`, `workspace_id` and `destination` of the mission stay the home's. `label` is the folder's name as written; `workspace_id` is the project row its pull request cards open in, absent for a repository no row holds; `destination` is the branch it records, else its default branch as last read, absent while neither is known; `worked` says a node works in it.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["connection", "name", "owns"],
+      "required": ["key", "label", "root", "git", "worked"],
+      "properties": {
+        "key": { "type": "string" },
+        "label": { "type": "string" },
+        "root": { "type": "string" },
+        "git": { "type": "boolean" },
+        "destination": { "type": "string" },
+        "workspace_id": { "type": "string" },
+        "worked": { "type": "boolean" }
+      }
+    },
+    "missionNodeRepo": {
+      "description": "One repository a mission node works in (`missions.items[].nodes[].repos`, `NodeRepoView`), its first first, with the branch its work there goes to and where it stands (`landing`, `stack`, as the node's own). The node's `pr`, `base_pr`, `stack` and `landing` stay a summary of them all.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key"],
+      "properties": {
+        "key": { "type": "string" },
+        "destination": { "type": "string" },
+        "landing": { "type": "object" },
+        "stack": { "type": "object" }
+      }
+    },
+    "missionPrRef": {
+      "description": "A mission's pull request with the key of its repository (`RepoPr`, PRD mission-multi-repo D-7): two repositories of one mission may each have a `#12`. A node's `prs[]` carry `repo` beside `number`, a raise's `attention` carries `repo` with `pr`, and an operator's merge turn (`merge`) lists `pulls` as these, its number list `prs` a summary for an older phone.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo", "number"],
+      "properties": {
+        "repo": { "type": "string" },
+        "number": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "linkedView": {
+      "description": "A View linked to a mission's open decision (`missions.items[].decision_views`) or to a done node's results (`missions.items[].nodes[].views`), open or closed (`LinkedView` in `hide-core/src/runtime/mission_views.rs`).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["device_id", "checkout_path", "display_id", "view", "kind", "label", "by"],
+      "properties": {
+        "device_id": { "type": "string" },
+        "checkout_path": { "type": "string" },
+        "display_id": { "description": "The View's id; once it closed, the link's, which no View has.", "type": "string" },
+        "view": { "description": "The name a press asks for its View by, which says no path (`ViewLink::token`).", "type": "string" },
+        "kind": { "type": "string", "enum": ["file", "diff", "browser", "external", "card"] },
+        "label": { "description": "Its name as its tab says it.", "type": "string" },
+        "unseen": { "description": "The operator has not looked at it since it was opened; absent once they have.", "type": "boolean", "const": true },
+        "closed": { "description": "It closed since it was linked: the row stays and opens it again from what the link kept.", "type": "boolean", "const": true },
+        "by": { "description": "Who linked it (`mission_decision_view_by` in snapshot-wire-enums.json).", "type": "string", "enum": ["conductor", "worker"] },
+        "pane_id": { "description": "The pane of the agent that opened it, while that agent is open.", "type": "string" },
+        "reopens": { "description": "Each kept press that asked it to open again, oldest first.", "type": "array", "items": { "type": "object", "additionalProperties": false, "required": ["request_id"], "properties": { "request_id": { "type": "string" }, "refused": { "type": "boolean", "const": true } } } },
+        "still": { "description": "The name of the kept picture of a node's page as it last drew (mission-136): an opaque name, never a path, read as a JPEG by a `file_bytes` read with `still` on the shell's token-gated socket (`requestStillBytes`). A later picture of the same View replaces it under a new name, and it still reads after the View closed. Absent for a file or diff View, a page whose drawing failed, one not yet shown on screen or shown while no desktop window was attached, a decision's own link, and a picture dropped at its node's or the total cap (`docs/ui-behavior/missions.md`, Node pictures).", "type": "string", "pattern": "^[0-9a-f]{32}$" }
+      }
+    },
+    "botStarter": {
+      "description": "The connection that started a row's root, on an agent row (`navigator.agents[].tool`, a device session's agents alike) and a mission (`missions.items[].tool`), absent for work no connection started. Set from the coordination ledger for every connection-started root, and shown, not an owner: every connection's work is the operator's (PRD external-connections D-12).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connection", "name"],
       "properties": {
         "connection": { "description": "The bot's connection id (`accessConnection.id`); a new connection of the same name is another id.", "type": "string" },
-        "name": { "description": "The name the bot connected with.", "type": "string" },
-        "owns": { "type": "boolean" }
+        "name": { "description": "The name the bot connected with.", "type": "string" }
       }
     },
     "accessSnapshot": {
-      "description": "The core's `access` section (PRD hide-external-control B2, B11, B17; mission-87): the requests waiting for the operator, the bots the operator made that wait for a program to join, and the approved bots. Absent until the connection list is restored at start.",
+      "description": "The core publishes bot invites and bot connections only. Older readers still get an empty pending list. A reader of an older core ignores requests and full connections.",
       "type": "object",
       "additionalProperties": false,
       "required": ["machine", "limit", "pending", "invites", "connections"],
       "properties": {
         "machine": { "description": "The core's machine, where every bot runs.", "type": "string" },
         "limit": { "description": "How many bots may connect.", "type": "integer", "minimum": 0 },
-        "pending": { "description": "Requests waiting for the operator, oldest first.", "type": "array", "items": { "$ref": "#/$defs/accessPending" } },
-        "invites": { "description": "Bots the operator made in Settings that wait for a program to join with their one-time code (`hide bot join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.", "type": "array", "items": { "$ref": "#/$defs/accessInvite" } },
-        "connections": { "description": "Approved bots, in the order they were approved.", "type": "array", "items": { "$ref": "#/$defs/accessConnection" } }
+        "pending": { "description": "Empty on current cores. Kept for older screens.", "type": "array", "maxItems": 0, "items": { "$ref": "#/$defs/accessPending" } },
+        "invites": { "description": "Connections the operator made that wait for a program to join with their one-time code (`hide bot join`), oldest first, four at most; memory only, so a restart drops them. Never the code, which only an access_result frame carries.", "type": "array", "items": { "$ref": "#/$defs/accessInvite" } },
+        "connections": { "description": "Joined bot connections in join order.", "type": "array", "items": { "$ref": "#/$defs/accessConnection" } }
       }
     },
     "accessPending": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "program", "requested_ms"],
+      "required": ["id", "name", "mode", "program", "requested_ms"],
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
+        "mode": { "description": "A request from an older core, ignored by current screens.", "$ref": "#/$defs/accessMode" },
         "program": { "description": "The program that asked, as the kernel named it; null when the system did not say.", "type": ["string", "null"] },
         "requested_ms": { "type": "integer", "minimum": 0 }
       }
@@ -1151,13 +1354,13 @@
         "name": { "type": "string" },
         "mode": { "$ref": "#/$defs/accessMode" },
         "created_ms": { "description": "When its code was drawn: made, or given a new code.", "type": "integer", "minimum": 0 },
-        "expires_ms": { "description": "When its code stops joining, ten minutes after it was made or renewed. Before it the bot holds one of the seats; past it the row stays, holds no seat, and its code joins nothing until the window asks a new one.", "type": "integer", "minimum": 0 }
+        "expires_ms": { "description": "When its code stops joining, ten minutes after it was made or renewed. Before it the connection holds one of the seats; past it the row stays, holds no seat, and its code joins nothing until the window asks a new one.", "type": "integer", "minimum": 0 }
       }
     },
     "accessConnection": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "name", "mode", "program", "created_ms", "last_used_ms", "agent_count", "mission_count"],
+      "required": ["id", "name", "mode", "program", "created_ms", "last_used_ms", "post_count", "agent_count", "mission_count"],
       "properties": {
         "id": { "type": "string" },
         "name": { "type": "string" },
@@ -1165,26 +1368,13 @@
         "program": { "type": ["string", "null"] },
         "created_ms": { "type": "integer", "minimum": 0 },
         "last_used_ms": { "description": "Moved at most once a minute.", "type": "integer", "minimum": 0 },
-        "agent_count": { "description": "Live agents this bot started; they stay the bot's work in either mode while it is connected.", "type": "integer", "minimum": 0 },
+        "post_count": { "description": "The posts and replies its bot's threads took from it (`글 n개`).", "type": "integer", "minimum": 0 },
+        "agent_count": { "description": "Live agents this connection started, which are the operator's work.", "type": "integer", "minimum": 0 },
         "mission_count": { "description": "Open missions those agents conduct.", "type": "integer", "minimum": 0 }
       }
     },
-    "accessApprovePayload": {
-      "description": "Payload of access_approve, taken only from a window's connection: the waiting request `id` becomes a bot in `mode`. A request gone, a full list or a taken name changes nothing.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "mode"],
-      "properties": { "id": { "type": "string" }, "mode": { "$ref": "#/$defs/accessMode" } }
-    },
-    "accessModePayload": {
-      "description": "Payload of access_mode, taken only from a window's connection: connected bot `id` runs its next command in `mode`, and its work moves on the same event: own to all hands it to the operator, all to own takes it back.",
-      "type": "object",
-      "additionalProperties": false,
-      "required": ["id", "mode"],
-      "properties": { "id": { "type": "string" }, "mode": { "$ref": "#/$defs/accessMode" } }
-    },
     "accessIdPayload": {
-      "description": "Payload of access_refuse (a waiting request `id`), access_revoke (a connected bot `id`, whose work becomes the operator's at once) and access_invite_cancel (a made bot `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.",
+      "description": "Payload of access_revoke (a connection `id`, whose next command is refused and whose waiting read ends) and access_invite_cancel (a made connection `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.",
       "type": "object",
       "additionalProperties": false,
       "required": ["id"],
@@ -1451,7 +1641,7 @@
       }
     },
     "deskThreadCall": {
-      "description": "A client `desk_thread_call` event is a call on Hide Bot's threads whose answer the window waits for (PRD hide-bot-threads D-02, B15, B24, B46). `call` holds exactly one of: `send` {thread?, bot?, text, mentions, stages, kept, again?, ask?, way?, intent?}, a post without `thread` and a reply with it, `stages` the staged uploads hided commits only after the core admitted the message and `kept` the paths of files a cancelled post gave back, `ask` the question card a reply answers and `way` how (`choice`, a choice pressed, or `direct`, words of the operator's own even when they spell a choice; a window that sends none is read by the words), `intent` a post's key from its window, at most 128 bytes, so a post sent again before or after a restart answers the thread the first one made (PRD Hide Bot 2 B52); `read` {thread or pane, before?}, a page of a thread, by its number or by a pane one of its sessions runs in, `before` an item id; `list` {before, bot?}, the threads older than that number, one bot's alone when it names one; `cancel` {thread}, a post that still waits for a seat taken back; `delete` {thread}, a thread deleted for good from its row's right-click: it leaves every list at once with its seat and its conversation, the sessions it started run on as the operator's own and its bot and that bot's Memory stay, a deleted bot's thread refused `thread_not_found`; hided answers it once the index without its line and the removal of its file are on disk, `desk_thread_unsaved` when one failed or took past ten seconds, and the same delete asked again, its line gone or not, writes both again and answers as the first would have, while a number no thread took is refused `thread_not_found` before anything is written; `gone` {threads}, at most 100 numbers, which of them have no thread now, each once, by which a window checks after a sweep the chips of the replies it holds, older ones the core no longer keeps too; `bot_create` {name, look?, photo?, agent?, model?, effort?, project?, words?, memory?, intent?} and `bot_edit` {id, and any of those but `intent`}, a bot of Hide Bot made or changed (PRD Hide Bot 2 B4, B6, B8, B9, B25, B26), `model` and `effort` at most 128 bytes each and `intent` the make's key, so a make sent again answers the bot it made; changed settings or picture take a new key. hided checks the create settings before committing its staged picture. `photo` the stage of a picture hided commits as the bot's face, a `null` `look`, `agent`, `model`, `effort` or `project` clearing it; `bot_delete` {id}, a made bot deleted with its threads, Memory, folder and picture (B28): it leaves every list and takes no message at once, and its threads, Memory, folder, picture and record go in that order as the disk takes each, a stop between them finished by the next start. A window sends `list.bot`, the bot calls, and `send.bot`, `send.ask`, `send.way` and `send.intent` only when the snapshot carries `desk.bots`, since older cores can refuse the new fields. A `send` names its bot with `bot`, none being the default bot `hide`. A window never sends `files`, `check`, `staged` or `photo_file`, which hided writes itself (`hide_core::DeskThreadCall`). hided asks the core on a blocking task and answers this window alone with a desk_thread_result frame under the same `request_id`; a call it cannot read is answered `desk_thread_call_invalid` without asking the core.",
+      "description": "A client `desk_thread_call` event is a call on Hide Bot's threads whose answer the window waits for (PRD hide-bot-threads D-02, B15, B24, B46). `call` holds exactly one of: `send` {thread?, bot?, text, mentions, stages, kept, again?, ask?, way?, intent?, source?, context?, open?}, a post without `thread` and a reply with it, `source` (`hotkey`) a message to the bot's one conversation from that place, which the first one makes and every later one joins, refused `invalid_request` with `thread`, `context` what its agent alone reads after the words (at most 131072 bytes, `message_size` past it), never drawn in the conversation, and `open` a send whose taking brings this machine's windows forward on its thread (a `window_call` {desk_thread: {thread, bot}}, mission-156), `stages` the staged uploads hided commits only after the core admitted the message and `kept` the paths of files a cancelled post gave back, `ask` the question card a reply answers and `way` how (`choice`, a choice pressed, or `direct`, words of the operator's own even when they spell a choice; a window that sends none is read by the words), `intent` a post's key from its window, at most 128 bytes, so a post sent again before or after a restart answers the thread the first one made (PRD Hide Bot 2 B52); `open` {thread}, a thread named to open with nothing sent (the small window's ⌘Enter on an empty box and its presses, mission-156): the core refuses a gone one `thread_not_found` and moves its bot's kept side to it, answered {thread}, and hided then brings this machine's windows forward on it as after a `send` with `open`; `read` {thread or pane, before?, through?}, a page of a thread, by its number or by a pane one of its sessions runs in, `before` an item id, `through` an item id the page reaches back to whatever its bounds (a find's hit, refused `item_not_found` when the thread holds no such item before `before`); `list` {before, bot?, through?}, the threads older than that number, one bot's alone when it names one, back at least to the thread `through` names; `cancel` {thread}, a post that still waits for a seat taken back; `stop` {thread}, ■ on the thread's turn under way: it stops with its cards and the messages waiting behind it pause, and when the agent had written nothing, made no call, opened no file and asked no card, the operator's message that began the turn comes back to the window that pressed it, its files held for ten minutes as a taken-back post's, while the message stays in the thread as sent; a second ■ before the turn ends gives nothing more (mission-135); `delete` {thread}, a thread deleted for good from its row's right-click: it leaves every list at once with its seat and its conversation, the sessions it started run on as the operator's own and its bot and that bot's Memory stay, a deleted bot's thread refused `thread_not_found`; hided answers it once the index without its line and the removal of its file are on disk, `desk_thread_unsaved` when one failed or took past ten seconds, and the same delete asked again, its line gone or not, writes both again and answers as the first would have, while a number no thread took is refused `thread_not_found` before anything is written; `gone` {threads}, at most 100 numbers, which of them have no thread now, each once, by which a window checks after a sweep the chips of the replies it holds, older ones the core no longer keeps too; `bot_create` {name, look?, photo?, agent?, model?, effort?, project?, words?, memory?, intent?} and `bot_edit` {id, and any of those but `intent`}, a bot of Hide Bot made or changed (PRD Hide Bot 2 B4, B6, B8, B9, B25, B26), `model` and `effort` at most 128 bytes each and `intent` the make's key, so a make sent again answers the bot it made; changed settings or picture take a new key. hided checks the create settings before committing its staged picture. `photo` the stage of a picture hided commits as the bot's face, a `null` `look`, `agent`, `model`, `effort` or `project` clearing it; `bot_delete` {id}, a made bot deleted with its threads, Memory, folder and picture (B28): it leaves every list and takes no message at once, and its threads, Memory, folder, picture and record go in that order as the disk takes each, a stop between them finished by the next start. A window sends `list.bot`, the bot calls, and `send.bot`, `send.ask`, `send.way` and `send.intent` only when the snapshot carries `desk.bots`, since older cores can refuse the new fields. A `send` names its bot with `bot`, none being the default bot `hide`. A window never sends `files`, `check`, `staged` or `photo_file`, which hided writes itself (`hide_core::DeskThreadCall`). hided asks the core on a blocking task and answers this window alone with a desk_thread_result frame under the same `request_id`; a call it cannot read is answered `desk_thread_call_invalid` without asking the core.",
       "type": "object",
       "required": ["request_id", "call"],
       "properties": {
@@ -1485,7 +1675,8 @@
               "properties": {
                 "thread": { "type": "integer", "minimum": 1 },
                 "pane": { "type": "string" },
-                "before": { "type": "integer", "minimum": 0 }
+                "before": { "type": "integer", "minimum": 0 },
+                "through": { "type": "integer", "minimum": 0 }
               }
             },
             "list": {
@@ -1494,10 +1685,17 @@
               "required": ["before"],
               "properties": {
                 "before": { "type": "integer", "minimum": 1 },
-                "bot": { "type": ["string", "null"] }
+                "bot": { "type": ["string", "null"] },
+                "through": { "type": "integer", "minimum": 1 }
               }
             },
             "cancel": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["thread"],
+              "properties": { "thread": { "type": "integer", "minimum": 1 } }
+            },
+            "stop": {
               "type": "object",
               "additionalProperties": false,
               "required": ["thread"],
@@ -1561,7 +1759,7 @@
       }
     },
     "deskThreadResult": {
-      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `cancel`: {text, mentions, kept}; `delete`: {thread}; `gone`: {gone}, the numbers asked that have no thread, ascending; `bot_create` and `bot_edit`: {bot}; `bot_delete`: {bot}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, `desk_bot_name_empty`, `desk_bot_name_long`, `desk_bots_full`, `desk_bot_default`, `desk_bot_unknown`, `desk_bot_words_long`, `desk_bot_photo_size`, `desk_bot_photo_type`, `desk_bot_project_unknown`, `desk_bots_unreadable`, `desk_bot_value_long`, `desk_bots_large`, `desk_thread_unsaved`, `agent_not_offered`, `invalid_request`, ...), which the window words; on a refusal the box keeps its words and files. A send refused after hided committed its staged files (another window's message filled the line between the core's check and the send) carries `kept`, those files as a taken-back post's {name, bytes, path}: they are held for the box for ten minutes and sent again as `kept` paths, since their stages are gone.",
+      "description": "Payload of a desk_thread_result frame: the core's answer to the `desk_thread_call` with this `request_id`, its value when it was done (`send`: {thread}; `read`: the page, `DeskThreadPage` in web/src/snapshot.ts; `list`: {rows, more}; `cancel`: {text, mentions, kept}; `stop`: {back}, the message ■ gave back as {text, mentions, kept}, null when it gave none or no turn ran; `delete`: {thread}; `gone`: {gone}, the numbers asked that have no thread, ascending; `bot_create` and `bot_edit`: {bot}; `bot_delete`: {bot}), or the code it was refused with (`desk_posts_full`, `desk_queued_full`, `desk_command_left_out`, `desk_threads_unreadable`, `desk_thread_taken`, `thread_not_found`, `desk_off`, `agent_not_ready`, `message_size`, `attachments`, `desk_thread_call_invalid`, `desk_bot_name_empty`, `desk_bot_name_long`, `desk_bots_full`, `desk_bot_default`, `desk_bot_unknown`, `desk_bot_words_long`, `desk_bot_photo_size`, `desk_bot_photo_type`, `desk_bot_project_unknown`, `desk_bots_unreadable`, `desk_bot_value_long`, `desk_bots_large`, `desk_thread_unsaved`, `agent_not_offered`, `invalid_request`, ...), which the window words; on a refusal the box keeps its words and files. A send refused after hided committed its staged files (another window's message filled the line between the core's check and the send) carries `kept`, those files as a taken-back post's {name, bytes, path}: they are held for the box for ten minutes and sent again as `kept` paths, since their stages are gone.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],
@@ -1574,7 +1772,7 @@
       }
     },
     "accessCall": {
-      "description": "A client `access_call` event, taken only from this machine's own window: a call on the bots the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a bot that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made bot `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made bot is the window event access_invite_cancel.",
+      "description": "A client `access_call` event, taken only from this machine's own window: a call on the connections the operator makes whose answer carries a one-time code. `call` is tagged by `call`: `invite` {name, mode} makes a bot connection (`mode` names the bot by id or name) that a program joins with `hide bot join <code>` for ten minutes; `renew` {id} gives made connection `id` a new code and ten minutes; `code` {id} answers the live code again, for the sentence the window copies. hided draws the id and the code, asks the core on a blocking task and answers this window alone with an access_result frame under the same `request_id`; a call it cannot read is answered `access_call_invalid` without asking the core. Cancelling a made connection is the window event access_invite_cancel.",
       "type": "object",
       "required": ["request_id", "call"],
       "properties": {
@@ -1592,7 +1790,7 @@
       }
     },
     "accessResult": {
-      "description": "Payload of an access_result frame: the core's answer to the `access_call` with this `request_id`, its value when it was done ({id, name, mode, code, expires_ms}, `code` shown in groups of four such as `K7Q4-MZ2P-X3RD`), or the code it was refused with (`access_name_taken`, `access_limit`, `access_invite_limit`, `access_invite_gone`, `access_invite_expired`, `access_call_invalid`, `access_unavailable`), which the window words.",
+      "description": "Payload of an access_result frame: the core's answer to the `access_call` with this `request_id`, its value when it was done ({id, name, mode, code, expires_ms}, `code` shown in groups of four such as `K7Q4-MZ2P-X3RD`), or the code it was refused with (`access_name_taken`, `access_limit`, `access_invite_limit`, `access_invite_gone`, `access_invite_expired`, `access_bot_unknown`, `access_bot_off`, `access_call_invalid`, `access_unavailable`), which the window words.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],
@@ -1615,7 +1813,7 @@
       }
     },
     "automationResult": {
-      "description": "Payload of an automation_result frame: the core's answer to the `automation_call` with this `request_id`, its value when it was done (`preview`: {reads_as, next_run_at_unix_ms, zone, own_folder}; `add`: {id, name, folder, next_run_at_unix_ms, run?, paused?}; `edit`: {id, next_run_at_unix_ms}), or the code it was refused with (`schedule_too_often`, `automation_name_taken`, `automation_call_invalid`, `automations_unavailable`, ...), which the window words.",
+      "description": "Payload of an automation_result frame: the core's answer to the `automation_call` with this `request_id`, its value when it was done (`preview`: {reads_as, next_run_at_unix_ms, zone, own_folder}; `add`: {id, name, folder for an agent automation or bot, the bot a bot automation writes to (PRD bot-automation B1), next_run_at_unix_ms, run?, paused?}; `edit`: {id, next_run_at_unix_ms}), or the code it was refused with (`schedule_too_often`, `automation_name_taken`, `automation_call_invalid`, `automations_unavailable`, ...), which the window words.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "ok"],
@@ -1775,18 +1973,30 @@
         "offset": { "type": "integer", "minimum": 0 },
         "length": { "type": ["integer", "null"], "minimum": 0 },
         "device_id": { "type": "string" },
-        "root": { "type": "string" }
+        "root": { "type": "string" },
+        "outside": {
+          "description": "In place of a path, the View of an image, a PDF or a text file outside every checkout that an agent of this machine opened, which only another machine's view of this one asks for and which is read whole through the desktop window that granted it, at most `max_read_bytes` of contracts/outside-reads.json; `path` is then empty, and any other connection, a View the core names to no screen (a closed tab, a file the operator clicked, a video, an HTML page, an old load) and a view that ended are answered `view_unavailable` (docs/browser-displays/other-computer.md, Its outside files).",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["device_id", "checkout_path", "display_id", "load"],
+          "properties": {
+            "device_id": { "type": "string" },
+            "checkout_path": { "type": "string" },
+            "display_id": { "type": "string" },
+            "load": { "type": "integer", "minimum": 0 }
+          }
+        }
       }
     },
     "fileBytesError": {
-      "description": "Payload of a file_bytes_error frame: the read that failed and why. `relay_busy` and `busy` refuse a read while the phone's relay, or another machine's view, already has as many reads under way as it may; `bulk_missing` is another machine's view whose file stream is not open.",
+      "description": "Payload of a file_bytes_error frame: the read that failed and why. `relay_busy` and `busy` refuse a read while the phone's relay, or another machine's view, already has as many reads under way as it may; `bulk_missing` is another machine's view whose file stream is not open; `view_unavailable` is an `outside` read this machine does not answer.",
       "type": "object",
       "additionalProperties": false,
       "required": ["request_id", "path", "reason"],
       "properties": {
         "request_id": { "type": "string" },
         "path": { "type": "string" },
-        "reason": { "type": "string", "enum": ["too_large", "read_failed", "relay_busy", "busy", "bulk_missing"] }
+        "reason": { "type": "string", "enum": ["too_large", "read_failed", "relay_busy", "busy", "bulk_missing", "view_unavailable"] }
       }
     },
     "refused": {

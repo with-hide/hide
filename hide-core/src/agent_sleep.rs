@@ -106,10 +106,14 @@ impl PaneSessions {
     /// comes (with-hide/hide#2627). The hold ends when a bell names the
     /// letter in the conversation (its own, or one typed for that recipient
     /// after it was queued), a prompt hook is handed it, or it is taken in,
-    /// expires or is cancelled (`delivery::ledger::Ledger::unannounced`).
-    pub(crate) fn letters(ledger: &crate::delivery::ledger::Ledger) -> Self {
+    /// expires or is cancelled (`delivery::ledger::Ledger::unannounced`,
+    /// with `asking` as there).
+    pub(crate) fn letters(
+        ledger: &crate::delivery::ledger::Ledger,
+        asking: impl Fn(&crate::delivery::Actor) -> bool,
+    ) -> Self {
         ledger
-            .unannounced()
+            .unannounced(asking)
             .map(|letter| {
                 (
                     letter.recipient.pane_id.as_str(),
@@ -140,14 +144,9 @@ impl PaneSessions {
 
     /// Whether the agent in the row's pane and session is one of these.
     pub fn holds(&self, agent: &SidebarAgentSnapshot) -> bool {
-        self.0.get(&agent.pane_id).is_some_and(|sessions| {
-            sessions.contains(
-                &agent
-                    .session_id
-                    .as_deref()
-                    .and_then(crate::engine::tokens::session_digest),
-            )
-        })
+        self.0
+            .get(&agent.pane_id)
+            .is_some_and(|sessions| sessions.contains(&agent.session_digest().map(str::to_owned)))
     }
 }
 
@@ -400,6 +399,13 @@ pub struct SleepRecord {
     /// for the built-in default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<crate::launch::LaunchProfile>,
+    /// The digest of the engine's session this sleeping agent ran with
+    /// (`SidebarAgentSnapshot::session_digest`), matching `Actor::session`
+    /// across every agent kind (including path-kind agents whose `session_id`
+    /// is the label-proven header id). Older records on disk lack this field
+    /// and fall back to `session_digest(self.session_id)`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage_session: Option<String>,
     /// Why it was put to sleep, when its row says so; none for a sleep the
     /// hours, a finish, a report or a person asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -450,7 +456,19 @@ impl SleepRecord {
             pending_wake: None,
             launch: Default::default(),
             profile: None,
+            lineage_session: agent.session_digest().map(str::to_owned),
             cause: None,
+        })
+    }
+
+    /// The digest of the sleeping agent's engine session, matching
+    /// `Actor::session` for every agent kind. Older records on disk without
+    /// `lineage_session` fall back to the digest of `session_id`.
+    pub fn session_digest(&self) -> Option<String> {
+        self.lineage_session.clone().or_else(|| {
+            self.session_id
+                .as_deref()
+                .and_then(crate::engine::tokens::session_digest)
         })
     }
 
@@ -494,6 +512,7 @@ impl SleepRecord {
         let changed_at_unix_ms = (self.last_activity.len() == 13)
             .then(|| self.last_activity.parse().ok())
             .flatten();
+        let lineage_session = self.session_digest();
         SessionAgentPayload {
             record: None,
             hide_name: None,
@@ -516,6 +535,8 @@ impl SleepRecord {
             cwd: self.cwd.clone(),
             agent: Some(self.kind.clone()),
             agent_status: crate::agent_state::agent_turn::Screen::slept(self.completed),
+            inferred_blocker: false,
+            screen_asks: None,
             agent_session: self
                 .session_id
                 .clone()
@@ -529,10 +550,7 @@ impl SleepRecord {
                 .map(|parent| scope.session_id(parent).to_owned()),
             spawned_from_machine_id: None,
             declared_parent_session: self.parent_session.clone(),
-            lineage_session: self
-                .session_id
-                .as_deref()
-                .and_then(crate::engine::tokens::session_digest),
+            lineage_session: lineage_session.clone(),
             completion_seq: None,
             state_change_seq: self.state_change_seq,
             tokens: self
@@ -541,10 +559,7 @@ impl SleepRecord {
                 .map(|(source, source_session)| {
                     crate::engine::tokens::fork_tokens(
                         scope.session_id(source),
-                        self.session_id
-                            .as_deref()
-                            .and_then(crate::engine::tokens::session_digest)
-                            .as_deref(),
+                        lineage_session.as_deref(),
                         source_session.as_deref(),
                     )
                 })
@@ -900,19 +915,19 @@ impl AgentSleepStore {
 /// Whether Hide can put an agent of this engine kind to sleep and wake it:
 /// the kinds whose adapter declares a sleep.
 pub(crate) fn sleeps_kind(kind: &str) -> bool {
-    hide_agent_adapter::adapter(kind).is_some_and(|row| row.sleep.is_some())
+    hide_agent_adapter::builtin_adapter(kind).is_some_and(|row| row.sleep.is_some())
 }
 
 /// Whether this kind can sleep before it has reported a conversation.
 pub(crate) fn sleeps_without_session(kind: &str) -> bool {
-    hide_agent_adapter::adapter(kind)
+    hide_agent_adapter::builtin_adapter(kind)
         .and_then(|adapter| adapter.sleep)
         .is_some_and(hide_agent_adapter::LaunchDialect::sleeps_without_session)
 }
 
 /// Whether this kind sleeps by closing its pane (Pi's dormant sleep).
 pub(crate) fn closes_pane_when_sleeping(kind: &str) -> bool {
-    hide_agent_adapter::adapter(kind)
+    hide_agent_adapter::builtin_adapter(kind)
         .and_then(|adapter| adapter.sleep)
         .is_some_and(|dialect| dialect.closes_pane_when_sleeping())
 }
@@ -1047,7 +1062,7 @@ mod tests {
             declared_parent_pane_id: None,
             spawned_from_machine_id: None,
             declared_parent_session: None,
-            lineage_session: None,
+            lineage_session: crate::engine::tokens::session_digest("session-a"),
             refused: None,
             server_mark: None,
             delegated: false,
@@ -1067,6 +1082,7 @@ mod tests {
             rests_on_work: false,
             own_wait: None,
             own_unread: false,
+            answer_unread: false,
             checks_ended: None,
             descendant_signals: std::collections::BTreeSet::new(),
             lineage_parent_pane_id: None,
@@ -1090,7 +1106,7 @@ mod tests {
             awaited_replies: Vec::new(),
             hide_ai: None,
             tool: None,
-            bot_thread: None,
+            bot_owner: None,
             unlisted: false,
             request: None,
             unseen_views: Vec::new(),

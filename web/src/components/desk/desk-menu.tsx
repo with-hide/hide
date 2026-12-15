@@ -45,6 +45,10 @@ export type DeskMenuIds = { list: string; option: string | null };
  * The panel's list: its rows within five rows' height, and while more rows
  * wait below, the last one fades out.
  *
+ * The composer moves the highlight from the box, past cmdk's own keys, so
+ * the list brings the highlighted row (`active`) into view itself each time
+ * it changes, for the `/` and `@` menus alike (operator 2026-12-07).
+ *
  * `onIds` tells the box which list it is and which row is highlighted
  * (`active`, a row's value), after each draw (review round 1, C5): the box
  * carries them as `aria-controls` and `aria-activedescendant`, so a screen
@@ -55,11 +59,16 @@ export type DeskMenuIds = { list: string; option: string | null };
 export function DeskMenuList({ className, active, onIds, children, ...data }: { className?: string; active?: string; onIds?: (ids: DeskMenuIds | null) => void; children: ReactNode } & Record<`data-${string}`, string>) {
   const [more, setMore] = useState(true);
   const list = useRef<HTMLDivElement | null>(null);
+  const shown = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const drawn = list.current;
-    if (!drawn || !onIds) return;
+    if (!drawn) return;
     const option = active ? Array.from(drawn.querySelectorAll<HTMLElement>("[cmdk-item]")).find((row) => row.getAttribute("data-value") === active) : undefined;
-    onIds({ list: drawn.id, option: option?.id ?? null });
+    if (shown.current !== active) {
+      shown.current = active;
+      option?.scrollIntoView?.({ block: "nearest" });
+    }
+    onIds?.({ list: drawn.id, option: option?.id ?? null });
   });
   useLayoutEffect(() => () => onIds?.(null), [onIds]);
   return (

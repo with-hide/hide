@@ -11,7 +11,7 @@ import { NO_CALLS_SEEN, NO_DRAWN_PAGES, type LaneSide, type Tool } from "./works
 // open the viewing column's, whether or not the tool changed.
 
 const view = (lane_called: number, lane_calls: number, lane_called_side: LaneSide, tool: Tool | null) => ({
-  device_id: "local", path: "/p", open: true, tray: { tab_id: "t1", shown: true, count: 0 }, tool, document_width: null, explorer_width: null, panel_width: null, lane_called, lane_calls, lane_called_side,
+  device_id: "local", path: "/p", open: true, tray: { tab_id: "t1", shown: true, count: 0 }, tool, document_width: null, explorer: false, panel_width: null, lane_called, lane_calls, lane_called_side,
 });
 
 describe("lane calls", () => {
@@ -24,13 +24,13 @@ describe("lane calls", () => {
 
   it("draws the column the core recorded for the call, not one guessed from the tool", () => {
     useUiStore.setState({ laneCallsSeen: NO_CALLS_SEEN, stackFront: "view" });
-    publish(view(1, 1, "view", "explorer"));
+    publish(view(1, 1, "view", "changes"));
     expect(useUiStore.getState().stackFront).toBe("view");
-    // A reveal into the Explorer already shown: the tool did not change.
-    publish(view(2, 2, "tool", "explorer"));
+    // A tool already shown called again: the tool did not change.
+    publish(view(2, 2, "tool", "changes"));
     expect(useUiStore.getState().stackFront).toBe("tool");
     // An open with the same tool: the documents.
-    publish(view(3, 3, "view", "explorer"));
+    publish(view(3, 3, "view", "changes"));
     expect(useUiStore.getState().stackFront).toBe("view");
     // A snapshot that numbers no new call moves nothing.
     useUiStore.setState({ stackFront: "tool" });

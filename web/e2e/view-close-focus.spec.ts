@@ -64,7 +64,7 @@ test("View close follows MRU, preserves background input and hands collapsed are
     await expect(editor).toContainText("kept-input");
     // With the Explorer off the final close closes the lane and returns to the live Agent pane.
     await page.keyboard.press(chord("toggle_lane_explorer"));
-    await expect(page.locator('[data-lane="explorer"]')).toHaveCount(0);
+    await expect(page.locator('[data-lane="tree"]')).toHaveCount(0);
     await editor.click();
     await page.keyboard.press(chord("close_tab"));
     await expect(page.locator("[data-workspace-screen]")).toHaveAttribute("data-lane-mode", "closed");

@@ -6,6 +6,7 @@ import { AgentMark } from "../../AgentMark";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { Elapsed } from "../elapsed";
+import { StatusMark } from "../status-mark";
 import { PrMark } from "../pr-mark";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -29,6 +30,21 @@ const SourceContext = createContext<SessionChipSource | null>(null);
 
 export function SessionChipProvider({ source, children }: { source: SessionChipSource; children: ReactNode }) {
   return <SourceContext.Provider value={source}>{children}</SourceContext.Provider>;
+}
+
+/**
+ * Where a press on a session goes: the pane the screen knows it by (`facts`: its row's, the pane it moved to, or its
+ * record's), else the pane its words named; null for a session with nowhere to go, such as one the sidebar no longer
+ * lists and Hide keeps no record of. A line that presses to a session draws its press and its `›` only for a pane, and
+ * its press opens that pane.
+ */
+export function sessionTarget(session: DeskSessionRef, facts: SessionFacts | null): string | null {
+  return facts ? facts.pane_id : (session.pane_id ?? null);
+}
+
+/** What the screen's source knows of a session, as its chip reads it: null on a screen with no source and for a session it cannot tell. */
+export function useSessionFacts(session: DeskSessionRef): SessionFacts | null {
+  return useContext(SourceContext)?.facts(session) ?? null;
 }
 
 /** The screen's source as it is now, held for chips drawn in a React root of their own. */
@@ -66,7 +82,10 @@ export function useSessionChipBridge(): (node: ReactNode) => ReactNode {
  * (mockup v3 section 7; B26, B49, B50, D-75, D-85): its agent's mark and its
  * name (its sidebar row's while the sidebar lists it) in the session blue,
  * the same in the composer, the chat, a thread and its history. Its state is
- * never drawn in the line: it shows only in the card. A session the sidebar
+ * drawn in the line only with `status`, where a thread's conversation names a
+ * session its bot started or a letter's other side (final.html ⑥): the status
+ * mark its sidebar row wears before its name, while the sidebar lists it;
+ * elsewhere it shows only in the card. A session the sidebar
  * no longer lists whose record Hide keeps reads as that record, its title and
  * agent, one step quieter, and still opens (feedback 2, frame K); one with no
  * record is dimmed and opens nothing (D-86). Under the pointer the name is
@@ -74,14 +93,16 @@ export function useSessionChipBridge(): (node: ReactNode) => ReactNode {
  * listed or recorded session's card; a press, on the name or the card's
  * `스레드 열기 ›`, opens its thread. The name of the session open beside Desk
  * stays underlined (frame J). `look="plain"` takes the colour and weight of
- * the words around it and leaves the agent's mark out, as a node on a message's
- * activity rail draws a session (the rail's mark is its logo);
- * `card={false}` draws the name alone, as inside another card.
+ * the words around it and leaves the agent's mark out, as a letter's or an
+ * end's node on a message's activity rail draws a session; `look="marked"`
+ * takes them too and keeps a small agent mark before the name, as a new
+ * session's node does, whose rail mark is `새 세션`'s ＋ (option D, operator
+ * 2026-12-04); `card={false}` draws the name alone, as inside another card.
  */
-export function SessionChip({ session, onPress, card: carded = true, look: drawn = "line", className }: { session: DeskSessionRef; onPress?: () => void; card?: boolean; look?: "line" | "plain"; className?: string }) {
+export function SessionChip({ session, onPress, card: carded = true, look: drawn = "line", status = false, className }: { session: DeskSessionRef; onPress?: () => void; card?: boolean; look?: "line" | "plain" | "marked"; /** Its sidebar row's status mark before its name. */ status?: boolean; className?: string }) {
   const { t } = useInterfaceTranslation();
   const source = useContext(SourceContext);
-  const facts = source?.facts(session) ?? null;
+  const facts = useSessionFacts(session);
   const gone = facts !== null && !facts.listed;
   // A session the sidebar no longer lists, read from Hide's record of it.
   const ended = gone && facts.record !== null;
@@ -90,17 +111,22 @@ export function SessionChip({ session, onPress, card: carded = true, look: drawn
   const agent = known ? facts.agent_kind : gone ? null : session.agent_kind;
   // A listed session is called what its sidebar row calls it, an ended one what its record does, whatever name the words that named it wrote.
   const name = (known ? facts.name : null) ?? session.name;
-  const lead = agent === null || drawn === "plain" ? null : <AgentMark kind={agent} />;
+  // The name stands on the baseline of the words around it, as the text after it does, and the mark is centred on it.
+  const logo = agent === null || drawn === "plain" ? null : <AgentMark kind={agent} className={cn("self-center", drawn === "marked" && "size-(--size-icon-sm)!")} />;
+  // A session no longer listed has no live state, so no mark stands for it.
+  const mark = status && facts?.listed && facts.mark !== null ? <StatusMark mark={facts.mark} className="self-center" data-desk-session-chip-mark={facts.mark} /> : null;
+  const lead = mark || logo ? <>{mark}{logo}</> : null;
+  const plain = drawn !== "line";
   // The name of the session open beside Desk stays underlined, as a hovered one is (B16, frame J).
-  const shown = !dimmed && source?.open != null && source.open === (facts ? facts.pane_id : session.pane_id);
-  const look = cn("inline-flex max-w-full min-w-0 items-center gap-xxs align-middle decoration-1 underline-offset-2", drawn === "plain" ? "text-inherit [font-weight:inherit]" : "text-mention-session", dimmed && "opacity-(--opacity-dimmed)", ended && "opacity-(--opacity-secondary)", shown && "underline", className);
+  const shown = !dimmed && source?.open != null && source.open === sessionTarget(session, facts);
+  const look = cn("inline-flex max-w-full min-w-0 items-baseline gap-xxs align-baseline decoration-1 underline-offset-2", plain ? "text-inherit [font-weight:inherit]" : "text-mention-session", dimmed && "opacity-(--opacity-dimmed)", ended && "opacity-(--opacity-secondary)", shown && "underline", className);
   const marks = { "data-desk-session-chip": name, "data-desk-session-gone": dimmed ? "true" : undefined, "data-desk-session-ended": ended ? "true" : undefined, "data-desk-session-open": shown ? "true" : undefined };
   // A session no longer listed and not recorded has nothing left to open.
   const press = dimmed ? undefined : onPress;
   const chip = !press ? (
     <span className={look} aria-label={dimmed ? t("desk.chip.gone", { name }) : undefined} {...marks}>{lead}<span className="truncate">{name}</span></span>
   ) : (
-    <Button variant="text" size="inline" className={cn(look, drawn === "plain" ? "hover:text-inherit" : "hover:text-mention-session", "hover:underline")} aria-label={t("desk.mention.open", { name })} aria-current={shown ? "true" : undefined} {...marks} onClick={press}>
+    <Button variant="text" size="inline" className={cn(look, plain ? "hover:text-inherit" : "hover:text-mention-session", "hover:underline")} aria-label={t("desk.mention.open", { name })} aria-current={shown ? "true" : undefined} {...marks} onClick={press}>
       {lead}
       <span className="truncate">{name}</span>
     </Button>
@@ -155,7 +181,7 @@ export function SessionCard({ job, run, since, parent, onOpen, onParent }: { job
           <span className="truncate">{place}</span>
         </span>
       ) : null}
-      {job.now ? <span className="line-clamp-2 break-keep text-foreground [overflow-wrap:anywhere]" data-desk-session-card-now="true">{job.now}</span> : null}
+      {job.now ? <span className="line-clamp-2 break-keep text-foreground" data-desk-session-card-now="true">{job.now}</span> : null}
       {facts ? (
         <span className="flex min-w-0 flex-wrap items-center gap-xxs">
           {job.plan ? <DeskPlanChip plan={job.plan} review={job.ask === "plan_review"} /> : null}

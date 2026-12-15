@@ -211,7 +211,7 @@ export function TreeChevron({ name, open, onToggle, hangs, chain, disabled = fal
   const label = t(open ? "agentSessions.tree.collapse" : "agentSessions.tree.expand", { name });
   return (
     <span className="relative w-(--size-lineage-chevron) shrink-0 self-stretch">
-      {chain ? <span aria-hidden="true" className="absolute top-0 left-(--size-lineage-rail-x) h-xs w-(--size-hairline) bg-lineage-rail" /> : null}
+      {chain ? <span aria-hidden="true" className="absolute top-0 left-(--size-lineage-rail-x) h-xxs w-(--size-hairline) bg-lineage-rail" /> : null}
       {open || chain?.on ? <span aria-hidden="true" className="absolute top-(--size-lineage-departure-y) bottom-0 left-(--size-lineage-rail-x) w-(--size-hairline) bg-lineage-rail" /> : null}
       <button
         type="button"
@@ -224,7 +224,7 @@ export function TreeChevron({ name, open, onToggle, hangs, chain, disabled = fal
           event.stopPropagation();
           onToggle();
         }}
-        className="relative z-10 mt-xs flex h-(--size-sidebar-line) w-full items-center justify-center rounded-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
+        className="relative z-10 mt-xxs flex h-(--size-sidebar-line) w-full items-center justify-center rounded-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-1 focus-visible:ring-ring"
         {...data}
       >
         {open ? <ChevronDownIcon aria-hidden="true" className="size-(--size-icon-sm)" /> : <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)" />}

@@ -54,7 +54,7 @@ function snapshot(projectStatus: ProjectStatus | undefined, detail: { kind: "wor
     },
     // A card opened from the tool is a tab on the front desk (PRD lane-desk-pair-view D-13).
     workspace_view: {
-      device_id: "local", path: "/p", open: true, tray: { tab_id: "t1", shown: detail !== null, count: detail ? 1 : 0 }, tool: "project", document_width: null, explorer_width: null, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "tool",
+      device_id: "local", path: "/p", open: true, tray: { tab_id: "t1", shown: detail !== null, count: detail ? 1 : 0 }, tool: "project", document_width: null, explorer: false, panel_width: null, lane_called: 0, lane_calls: 0, lane_called_side: "tool",
       layout: { root: { area: { id: "v1", active: detail ? "card" : null, displays: detail ? [{ id: "card", tab_id: null, path: "", label: "", kind: "card", committed: null, preview: false, state: "open", reason: null, card: detail }] : [] } }, active_area: "v1", display_count: detail ? 1 : 0, limits: { areas: 4, depth: 3, displays: 32 } },
     },
     ui_state: { left_sidebar_visible: true, sidebar_lens: "projects" },
@@ -90,7 +90,7 @@ describe("the Project tool", () => {
     await act(async () => {
       useShellStore.setState({ connection: "live", rest, memory: { project }, suggestions: { project: suggestions }, usage });
       const card = frontCard(workspaceViewOf(rest));
-      useUiStore.setState({ screen: { kind: "workspace" }, drawnLane: { mode: "overlay", view: card ? "documents" : "none", tool: "project", stacked: false } });
+      useUiStore.setState({ screen: { kind: "workspace" }, drawnLane: { mode: "overlay", view: card ? "documents" : "none", tool: "project", explorer: false, stacked: false } });
       root.render(<TooltipProvider><ToolRail actions={actions} /><ProjectTool actions={actions} />{card ? <CardBody item={card} actions={actions} /> : null}</TooltipProvider>);
     });
     return actions;

@@ -72,7 +72,8 @@ Previously referenced assets stay even when the same protocol is built again, an
 Only a project with no production deployment starts empty; a missing inventory, missing old asset, inconsistent protocol list or digest mismatch is a failure, never a reason to discard old bundles.
 The previous source must be an ancestor of the candidate source, preventing a delayed older candidate from replacing a newer phone app.
 There is no age-based deletion and no reliance on expiring Actions artifacts for retention.
-The assembled site is capped at 4,096 files and 256 MiB, with at most 16 MiB per file and 30 seconds per HTTP read; exceeding a cap stops the release and asks for a host-limit review, without pruning protocols.
+The assembled site is capped at 8,192 files and 512 MiB, with at most 16 MiB per file and 30 seconds per HTTP read; exceeding a cap stops the release and asks for a host-limit review, without pruning protocols.
+The caps are half of the host's own limits for one deployment (Vercel Pro: 15,000 files and 1 GB); they were 4,096 files and 256 MiB until the v1.4.0 candidates, when every build of protocol 5 retained since it began (21 builds, about 7 MiB and 117 files each) brought the site to 245 MiB.
 
 The existing phone build's CSP is checked before upload and also installed as an HTTP header, with `frame-ancestors 'none'`, `Referrer-Policy: no-referrer` and `X-Content-Type-Options: nosniff`.
 Each retained protocol bundle under `/p/<N>/` is served with the policy its own page was built with, so a newer build that changes the policy leaves older bundles' headers matching their pages; the root and shared assets take the new build's policy, and the confirmation reads every page's header against its own page.

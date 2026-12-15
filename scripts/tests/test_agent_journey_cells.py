@@ -410,13 +410,19 @@ class LaunchedBriefRecord(unittest.TestCase):
         return {"session": "s", "events": [{"role": "user", "kind": "human", "text": text} for text in texts]
                 + [{"role": "assistant", "text": "JOURNEY-0000A001"}]}
 
-    def test_a_launched_brief_passes_when_the_agent_recorded_it_once_in_any_line_break_form(self):
-        # The start line carries U+2028 and four spaces (prompt_argument); an
-        # agent records them as given, or as LF (Claude Code) or CRLF.
-        started = self.BRIEF.replace("\n", "\u2028").replace("\t", "    ")
-        for recorded in (started, self.BRIEF, self.BRIEF.replace("\n", "\r\n")):
+    def test_a_launched_brief_passes_when_the_agent_recorded_it_once_with_its_line_breaks(self):
+        # The start carries the line breaks and four spaces for a tab
+        # (prompt_argument); an agent records them as given, LF or CRLF.
+        started = self.BRIEF.replace("\t", "    ")
+        for recorded in (started, self.BRIEF, started.replace("\n", "\r\n")):
             self.assertEqual(cells.record_verdict(self.read("context", recorded), self.BRIEF, "JOURNEY-0000A001")[0],
                              cells.PASS, recorded)
+
+    def test_a_brief_whose_line_breaks_did_not_reach_the_agent_fails(self):
+        for flattened in (self.BRIEF.replace("\n", "\u2028"), self.BRIEF.replace("\n", "\u2029")):
+            verdict = cells.record_verdict(self.read(flattened), self.BRIEF, "JOURNEY-0000A001")
+            self.assertEqual(verdict[0], cells.FAIL, flattened)
+            self.assertIn("differs from it at character", verdict[1])
 
     def test_a_second_submit_a_cut_or_a_change_fails(self):
         twice = cells.record_verdict(self.read(self.BRIEF, self.BRIEF), self.BRIEF, "JOURNEY-0000A001")

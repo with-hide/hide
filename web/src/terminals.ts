@@ -24,11 +24,13 @@
 // (`selection.ts`), not by xterm.
 
 import { FitAddon } from "@xterm/addon-fit";
+import { UnicodeGraphemesAddon } from "@xterm/addon-unicode-graphemes";
 import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { Terminal, type IDisposable, type ITheme } from "@xterm/xterm";
 import "@xterm/xterm/css/xterm.css";
 import { paneAcceptsInput } from "./deviceReach";
 import { afterComposition } from "./afterComposition";
+import { followInputMethodEdits, type InputMethodEdits } from "./inputMethodEdits";
 import { submitExplorerImage, submitFiles } from "./attachments";
 import { copiedExplorerFile, isImageDrag, terminalPathText, type ExplorerDrag } from "./explorerDrag";
 import { useUiStore } from "./ui";
@@ -47,6 +49,7 @@ import { forgetBellLines, queueBellLines, type BellColors } from "./terminalBell
 import { osc8Handler, registerTerminalLinks, terminalLinkAtCell, terminalPathOwner, type LinkState, type TerminalContextLink, type TerminalLinkActions } from "./terminalLinkProvider";
 import { isHtmlFile } from "./address";
 import { pointerModifiers, wheelRows } from "./wheel";
+import { SHELL_DRAG_ATTRIBUTES, shellDragging } from "./shellDrag";
 import { useShellStore, type TerminalChunk } from "./store";
 import { outsideFilesShown } from "./externalFiles";
 import { catalogWorkspaces, type SnapshotRest } from "./snapshot";
@@ -57,6 +60,7 @@ import type { ClipboardContent } from "./clipboard";
 /** What a terminal asks of the shell's actions: where a clicked link goes, and the clipboard its copy and paste use. */
 export type TerminalActions = TerminalLinkActions & {
   copyText(text: string, what: string): Promise<boolean>;
+  readsClipboard: boolean;
   readClipboard(what: string): Promise<ClipboardContent | null>;
 };
 
@@ -107,6 +111,8 @@ type Instance = {
   commitPending: boolean;
   /** Inputs waiting behind that commit or an earlier held input, in order. */
   keysWaiting: number;
+  /** Sends what an input method changes outside a composition; from the terminal's first open. */
+  inputMethod: InputMethodEdits | null;
   disposeHandlers: () => void;
 };
 
@@ -586,6 +592,44 @@ function sendGrid(paneId: string, instance: Instance, newView: boolean, onlyChan
   });
   const resize = resizeEvent(paneId, term.cols, term.rows, measured);
   if (resize) instance.dispatch(resize);
+}
+
+/**
+ * A shown pane's host changed size. While a shell drag runs (a column's edge moving the box beside it, live) the box
+ * follows the pointer but the grid waits: the pane is marked pending and nothing is fitted or sent, and once the drag
+ * mark goes each pending pane still shown fits and sends its grid once (operator decision 2026-12-12, mission-148,
+ * Hide Bot thread 105). So a drag costs one `terminal_viewport` and one `terminal_resize` per pane, not one per pointer move,
+ * and the program in the pane reflows once.
+ */
+function hostResized(instance: Instance) {
+  if (!shellDragging()) {
+    sendGrid(instance.paneId, instance, false, true);
+    return;
+  }
+  gridsAfterDrag.add(instance.paneId);
+  watchDragEnd();
+}
+
+/** Panes whose host resized during a shell drag, fitted when it ends. */
+const gridsAfterDrag = new Set<string>();
+let dragWatch: MutationObserver | null = null;
+
+/** Watches the root's drag mark until it goes, then fits each pending pane once; one watch at a time, gone with the drag. */
+function watchDragEnd() {
+  if (dragWatch || typeof MutationObserver === "undefined") return;
+  dragWatch = new MutationObserver(() => {
+    if (shellDragging()) return;
+    dragWatch?.disconnect();
+    dragWatch = null;
+    const pending = [...gridsAfterDrag];
+    gridsAfterDrag.clear();
+    for (const paneId of pending) {
+      const instance = instances.get(paneId);
+      // A pane parked or closed meanwhile fits when it is shown again, as any attach does.
+      if (instance?.host) sendGrid(paneId, instance, false, true);
+    }
+  });
+  dragWatch.observe(document.documentElement, { attributes: true, attributeFilter: [...SHELL_DRAG_ATTRIBUTES] });
 }
 
 /**
@@ -1284,10 +1328,11 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   });
   const fit = new FitAddon();
   term.loadAddon(fit);
-  // The pane holder lays its frames out with current Unicode widths; xterm's default
-  // Unicode 6 tables give many emoji one cell where the holder gave two.
+  // Text is measured as the pane holder's parser measures it: by grapheme
+  // cluster unless the program turned that off, which the holder's view says
+  // (`terminalView.ts`, which switches between the two).
   term.loadAddon(new Unicode11Addon());
-  term.unicode.activeVersion = "11";
+  term.loadAddon(new UnicodeGraphemesAddon());
   followWraps(term);
   followView(term);
   const instance: Instance = {
@@ -1315,6 +1360,7 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     kept: null,
     commitPending: false,
     keysWaiting: 0,
+    inputMethod: null,
     disposeHandlers: () => {},
   };
   // Right after a new tab or split was asked for, keys go to that request's
@@ -1323,14 +1369,16 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
   const system = keySystem();
   term.attachCustomKeyEventHandler((event) => {
     if (event.type !== "keydown") return true;
-    const action = terminalKey(event, system, hasCopyText(instance));
+    const action = terminalKey(event, system, hasCopyText(instance), { readsClipboard: instance.actions.readsClipboard });
     // A key that is not a modifier ends the text kept off screen, as it ends
     // a drawn selection; the chord that copies it keeps it for its own read.
     // On macOS ⌘C is the browser's own copy, which `terminalKey` leaves alone.
     const copying = action?.kind === "copy"
       || (system === "mac" && event.metaKey && !event.shiftKey && !event.altKey && (event.code === "KeyC" || event.key.toLowerCase() === "c"));
     if (!copying && !MODIFIER_KEYS.has(event.key)) clearSelection(instance);
-    if (!action) return true;
+    // An input method's key outside a composition sends its change from
+    // `inputMethodEdits`; xterm's own read of it would send the whole line.
+    if (!action) return !instance.inputMethod?.takes(event, instance.commitPending);
     event.preventDefault();
     if (action.kind === "bytes") {
       send(action.bytes);
@@ -1374,8 +1422,8 @@ function createInstance(paneId: string, dispatch: DispatchFn, actions: TerminalA
     const payload = takeKeyPayload(instance.paneId, bytesBase64(new TextEncoder().encode(data)));
     // While commitPending, keep xterm's commit and protocol replies direct.
     // term.open installs xterm's compositionend listener before ours
-    // (CoreBrowserTerminal.ts:383; CompositionHelper.ts:149;
-    // terminals.ts:1435-1438),
+    // (CoreBrowserTerminal.ts:383; CompositionHelper.ts:149; the
+    // compositionend listener `attachTerminal` adds after `term.open`),
     // so its flush task precedes our clearing task even without an onKey.
     // Otherwise every follower uses the same hold, with no new allocation
     // or task on the ordinary path when nothing is waiting.
@@ -1433,9 +1481,12 @@ export function attachTerminal(
   shown.actions = actions;
   if (fresh) {
     shown.term.open(shown.element);
+    const area = shown.term.textarea;
+    if (!area) throw new Error(`pane ${paneId}'s terminal opened without its input textarea`);
+    shown.inputMethod = followInputMethodEdits(area, (data) => shown.term.input(data));
     // Added after xterm's own listener, so this clearing task runs right
     // after xterm's send of the composed text (`commitPending`).
-    shown.term.textarea?.addEventListener("compositionend", () => {
+    area.addEventListener("compositionend", () => {
       shown.commitPending = true;
       setTimeout(() => {
         shown.commitPending = false;
@@ -1447,7 +1498,7 @@ export function attachTerminal(
     // Clicking into a pane is the operator moving keyboard focus; the core
     // owns the focus pane, so the click is an event and the header follows
     // the snapshot, not the click.
-    shown.term.textarea?.addEventListener("focus", () => {
+    area.addEventListener("focus", () => {
       holdKept(shown);
       noteTerminalFocus(shown.paneId);
       // Another machine's pane is no pane of this core's: the keyboard is
@@ -1466,8 +1517,9 @@ export function attachTerminal(
     });
   }
   // The observer also fires once when it starts watching, with the grid the
-  // attach below just sent; only a grid the host's new size changes goes out.
-  const observer = new ResizeObserver(() => sendGrid(shown.paneId, shown, false, true));
+  // attach below just sent; only a grid the host's new size changes goes out,
+  // and during a shell drag only once the drag ends (`hostResized`).
+  const observer = new ResizeObserver(() => hostResized(shown));
   observer.observe(host);
   shown.observer = observer;
   const needsFrame = fresh || shown.stale;

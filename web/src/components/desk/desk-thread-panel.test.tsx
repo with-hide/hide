@@ -2,14 +2,14 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import type { DeskJob, DeskMission } from "../../snapshot";
+import type { DeskJob, DeskThreadPage } from "../../snapshot";
 import { TooltipProvider } from "../ui/tooltip";
-import { useShellStore } from "../../store";
-import { ThreadFilesButton, ThreadTabStrip, useThreadFilesRequest, type ThreadFolder, type ThreadSessionTab } from "./desk-thread-panel";
+import { standingSessions, ThreadFilesButton, ThreadHead, ThreadPanelToggle, threadSessions, useThreadFilesRequest, type ThreadFolder, type ThreadSession, type ThreadSessionLine } from "./desk-thread-panel";
 
-// Expected answers are PRD Hide Bot 2 B39 and B48 (drawing tabs.html): `답글 n` stands outside the row that slides, every
-// session tab is in that row with none folded away, and a Conductor's tab leads with the mission mark in place of its
-// agent's, its turn mark kept, while another session's tab keeps its agent's.
+// Expected answers are final.html ⑥⑦ (operator 2026-12-05): the thread's head is two rows as a pane's head is, the first
+// the bot's face, `#n <title>`, `파일` and ✕, the second `작업공간 ↗` led by one status mark per session that still stands,
+// what the sessions made, and `답글 n · <time>` at its right; the marks list each session's name and state, and a press
+// on a line or on the one session's mark goes to that session.
 
 const card = (pane: string, title: string, extra: Partial<DeskJob> = {}): DeskJob => ({
   id: `pane:${pane}`, agent_id: null, pane_id: pane, title, agent_kind: "claude", project: { workspace_id: "w", label: "w" }, location: { kind: "checkout", label: "main" },
@@ -17,7 +17,6 @@ const card = (pane: string, title: string, extra: Partial<DeskJob> = {}): DeskJo
   reason: null, failure: null, ask: null, mark: null, mark_read: false, machine: null, disconnected: false, changed_at_unix_ms: 0, read: true, mission: null, workers: [],
   ...extra,
 });
-const MISSION: DeskMission = { id: "mission-126", title: "1.3.1 릴리스", status: "running", done: 1, total: 4, turn: "decision", delay: null };
 
 let mounted: ReturnType<typeof createRoot>[] = [];
 beforeEach(() => {
@@ -31,99 +30,190 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-async function strip(tabs: ThreadSessionTab[], onClose: () => void = () => undefined) {
+const session = (pane: string, title: string, extra: Partial<DeskJob> = {}): ThreadSession => ({ job: `j-${pane}`, pane, card: card(pane, title, extra) });
+
+type DesktopProps = Extract<Parameters<typeof ThreadHead>[0], { panel: unknown }>;
+type PhoneProps = Extract<Parameters<typeof ThreadHead>[0], { size: "phone" }>;
+
+async function render(node: React.ReactNode) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  await act(async () => root.render(<TooltipProvider><ThreadTabStrip thread={7} replies={3} tabs={tabs} active="j8" onReplies={() => undefined} onSession={() => undefined} onClose={onClose} /></TooltipProvider>));
+  await act(async () => root.render(<TooltipProvider>{node}</TooltipProvider>));
   return host;
 }
 
-it("keeps 답글 n outside the sliding row, lists every session tab in it, and marks a Conductor's tab with its mission (B39, B48)", async () => {
-  const tabs: ThreadSessionTab[] = Array.from({ length: 9 }, (_, at) => ({ job: `j${at}`, pane: `p${at}`, card: card(`p${at}`, `세션 ${at}`) }));
-  tabs[0] = { job: "conductor", pane: "c1", card: card("c1", "Conductor", { mission: MISSION, mark: "turn", read: false }) };
-  await strip(tabs);
+async function head(props: Partial<DesktopProps> = {}) {
+  return render(<ThreadHead thread={11} title="나 세금떄문에.. 지금 절세할수있는거" panel={<span data-panel="true" />} chips={null} workspace={null} files={null} onClose={() => undefined} {...props} />);
+}
 
-  const slide = document.querySelector<HTMLElement>("[data-desk-thread-slide]")!;
-  expect(slide.querySelector("[data-desk-thread-tab='replies']")).toBeNull();
-  expect([...slide.querySelectorAll<HTMLElement>("[data-desk-thread-tab]")].map((tab) => tab.dataset.deskThreadTab)).toEqual(tabs.map((tab) => tab.job));
-  const conductor = slide.querySelector<HTMLElement>("[data-desk-thread-tab='conductor']")!;
-  expect(conductor.querySelector("[data-desk-thread-tab-mission]")?.getAttribute("data-desk-thread-tab-mission")).toBe("mission-126");
-  expect(conductor.querySelector("[data-agent-mark]")).toBeNull();
-  expect(conductor.querySelector("[data-mark]")).not.toBeNull();
-  // Operator 2026-12-04: the unread dot first, as a thread row's, then a Workspace tab's order, the status mark, the
-  // mission mark and the title, with nothing after it.
-  const order = (tab: HTMLElement) => [...tab.querySelectorAll<HTMLElement>("[data-desk-thread-tab-new], [data-mark], [data-desk-thread-tab-mission], [data-agent-mark], .truncate")].map((part) => (part.matches("[data-desk-thread-tab-new]") ? "unread" : part.matches("[data-mark]") ? "status" : part.matches("[data-desk-thread-tab-mission]") ? "mission" : part.matches("[data-agent-mark]") ? "agent" : "title"));
-  expect(order(conductor)).toEqual(["unread", "status", "mission", "title"]);
-  const other = slide.querySelector<HTMLElement>("[data-desk-thread-tab='j1']")!;
-  expect(other.querySelector("[data-desk-thread-tab-mission]")).toBeNull();
-  expect(other.querySelector("[data-agent-mark]")).not.toBeNull();
-});
+const part = (node: Element) => (node.matches("[data-panel]") ? "panel" : node.matches("[data-files]") ? "files" : node.matches("[data-desk-thread-title]") ? `title:${node.textContent}` : node.matches("[data-desk-thread-chips]") ? `chips:${node.children.length}` : node.matches("[data-desk-thread-workspace]") ? "workspace" : node.matches("[data-desk-thread-close]") ? "close" : node.tagName);
 
-// Doop page `봇 스레드 위쪽 정리 (12-04)`, frame ⑦: the strip is the thread's whole top, its ✕ at the strip's right end.
-it("is the thread's top with its ✕ after the sliding tabs, and no line above it naming the bot, its agent or its model", async () => {
+it("is one row in the window: the panel toggle and 파일 at its left end, #n and title, the chips, 작업공간 ↗ and ✕", async () => {
   const closed: string[] = [];
-  const host = await strip([{ job: "j8", pane: "p8", card: card("p8", "세션") }], () => closed.push("closed"));
-  const top = host.querySelector<HTMLElement>("[data-desk-thread-top='7']")!;
-  expect(top.firstElementChild).toBe(top.querySelector("[role=tablist]"));
-  const close = top.lastElementChild as HTMLElement;
-  expect(close.dataset.deskThreadClose).toBe("true");
-  expect(top.querySelector("[data-desk-thread-slide]")!.compareDocumentPosition(close) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(host.querySelector("[data-desk-thread-head], [data-desk-thread-agent], [data-desk-thread-model]")).toBeNull();
-  await act(async () => close.click());
+  const host = await head({ workspace: { lines: [], onOpen: () => undefined, onSession: () => undefined }, chips: <span data-chip="true" />, files: <span data-files="true" />, onClose: () => closed.push("closed") });
+  const rows = [...host.querySelectorAll<HTMLElement>("[data-desk-thread-head-row]")];
+  expect(rows).toHaveLength(1);
+  expect([...rows[0]!.children].map(part)).toEqual(["panel", "files", "title:#11 나 세금떄문에.. 지금 절세할수있는거", "chips:1", "workspace", "close"]);
+  // No views chip and no replies line: the list holds the Views, and the head is one row.
+  expect(host.querySelector("[data-desk-views], [data-desk-thread-replies-at]")).toBeNull();
+  await act(async () => host.querySelector<HTMLElement>("[data-desk-thread-close]")!.click());
   expect(closed).toEqual(["closed"]);
 });
 
-// Doop 12-04 ⑨, 3: the replies tab's 파일 toggles its one project's folder; with several a press, or ⇧⌘E (`request`),
-// first opens `Open file tree`, one row per project. Drawn as the replies tab's row draws it: the chord heard above the
-// button, which a thread with no project does not draw.
-function FilesRow({ folders, request, onToggle }: { folders: ThreadFolder[]; request: number; onToggle: (project: string) => void }) {
-  const { picking, onPicking } = useThreadFilesRequest(request, folders, onToggle);
-  return folders.length > 0 ? <ThreadFilesButton folders={folders} shown={null} chord={null} picking={picking} onPicking={onPicking} onToggle={onToggle} /> : null;
+it("keeps the phone's two rows: ‹, the face, #n and title, 파일; then 작업공간 ↗, what was made and 답글 n · time", async () => {
+  const props: PhoneProps = { size: "phone", thread: 11, title: "나 세금떄문에.. 지금 절세할수있는거", face: <span data-face="true" />, replies: 53, at: Date.now() - 17 * 3_600_000, workspace: { lines: [], onOpen: () => undefined, onSession: () => undefined }, made: <span data-made="true" />, files: <span data-files="true" />, onClose: () => undefined };
+  const host = await render(<ThreadHead {...props} />);
+  const [first, second] = [...host.querySelectorAll<HTMLElement>("[data-desk-thread-head-row]")];
+  expect([...first!.children].map((node) => (node.matches("[data-face]") ? "face" : node.matches("[data-desk-thread-close]") ? "back" : part(node)))).toEqual(["back", "face", "title:#11 나 세금떄문에.. 지금 절세할수있는거", "files"]);
+  expect(second!.firstElementChild?.matches("[data-desk-thread-workspace]")).toBe(true);
+  expect(second!.querySelector("[data-made]")).not.toBeNull();
+  expect(second!.lastElementChild?.textContent).toBe("Replies 53·17h");
+});
+
+it("draws the panel toggle with the list's count, PanelLeftOpen or PanelLeftClose, and the orange dot over the green one", async () => {
+  const toggled: string[] = [];
+  const closed = await render(<ThreadPanelToggle open={false} count={14} asks unseen chord="⌘E" onToggle={() => toggled.push("toggle")} />);
+  const button = closed.querySelector<HTMLElement>("[data-desk-thread-toggle]")!;
+  expect(button.dataset.deskThreadToggle).toBe("closed");
+  expect(button.textContent).toBe("14");
+  expect(button.querySelector(".lucide-panel-left-open")).not.toBeNull();
+  expect(button.dataset.deskThreadToggleDot).toBe("turn");
+  await act(async () => button.click());
+  expect(toggled).toEqual(["toggle"]);
+  const open = await render(<ThreadPanelToggle open count={3} asks={false} unseen chord="⌘E" onToggle={() => undefined} />);
+  const shown = open.querySelector<HTMLElement>("[data-desk-thread-toggle]")!;
+  expect(shown.getAttribute("aria-expanded")).toBe("true");
+  expect(shown.querySelector(".lucide-panel-left-close")).not.toBeNull();
+  expect(shown.dataset.deskThreadToggleDot).toBe("look");
+  const quiet = await render(<ThreadPanelToggle open={false} count={2} asks={false} unseen={false} chord="⌘E" onToggle={() => undefined} />);
+  expect(quiet.querySelector<HTMLElement>("[data-desk-thread-toggle]")!.dataset.deskThreadToggleDot).toBeUndefined();
+});
+
+it("leads 작업공간 ↗ with a mark per session, lists each by name and state, and goes to the session pressed", async () => {
+  const pressed: string[] = [];
+  const lines: ThreadSessionLine[] = [
+    { session: session("p1", "tax-saving-2026", { mark: "quiet" }), name: "tax-saving-2026", words: "Resting" },
+    { session: session("p2", "tax-saving-2026-b", { mark: "turn" }), name: "tax-saving-2026-b", words: "Waiting on you" },
+    { session: session("p3", "tax-calendar-2026", { mark: "asleep" }), name: "tax-calendar-2026", words: "Asleep" },
+  ];
+  const host = await head({ workspace: { lines, onOpen: () => pressed.push("workspace"), onSession: (one) => pressed.push(one.pane!) } });
+  const marks = host.querySelector<HTMLElement>("[data-desk-thread-workspace-marks]")!;
+  expect([...marks.querySelectorAll("[data-mark]")].map((mark) => mark.getAttribute("data-mark"))).toEqual(["quiet", "turn", "asleep"]);
+  expect(marks.getAttribute("aria-label")).toBe("3 sessions, 0 working: tax-saving-2026 · Resting, tax-saving-2026-b · Waiting on you, tax-calendar-2026 · Asleep");
+  await act(async () => host.querySelector<HTMLElement>("[data-desk-thread-workspace-open]")!.click());
+  expect(pressed).toEqual(["workspace"]);
+  // Several sessions: the marks pressed open the list rather than picking one.
+  await act(async () => marks.click());
+  expect(pressed).toEqual(["workspace"]);
+  const listed = [...document.body.querySelectorAll<HTMLElement>("[data-desk-thread-session]")];
+  expect(listed.map((line) => [line.querySelector("[data-mark]")?.getAttribute("data-mark"), line.textContent])).toEqual([["quiet", "tax-saving-2026Resting"], ["turn", "tax-saving-2026-bWaiting on you"], ["asleep", "tax-calendar-2026Asleep"]]);
+  await act(async () => listed[1]!.click());
+  expect(pressed).toEqual(["workspace", "p2"]);
+});
+
+it("goes straight to the one session there is when its mark is pressed, and draws no marks with none standing", async () => {
+  const pressed: string[] = [];
+  const one = await head({ workspace: { lines: [{ session: session("p1", "only", { mark: "going" }), name: "only", words: "" }], onOpen: () => undefined, onSession: (s) => pressed.push(s.pane!) } });
+  await act(async () => one.querySelector<HTMLElement>("[data-desk-thread-workspace-marks]")!.click());
+  expect(pressed).toEqual(["p1"]);
+  const none = await head({ workspace: { lines: [], onOpen: () => undefined, onSession: () => undefined } });
+  expect(none.querySelector("[data-desk-thread-workspace-marks]")).toBeNull();
+  expect(none.querySelector("[data-desk-thread-workspace-open]")).not.toBeNull();
+});
+
+it("keeps every session the thread started, in order, and counts as standing only those with a pane and an open card", () => {
+  const sessions = threadSessions({ spawned: [{ job_id: "a", pane_id: "p1", card: null }, { job_id: "b", pane_id: null, card: null }, { job_id: "c", pane_id: "p3", card: card("p3", "closed", { state: "closed" }) }] } as unknown as DeskThreadPage, { a: card("p9", "moved") });
+  expect(sessions.map((one) => [one.job, one.pane])).toEqual([["a", "p9"], ["b", null], ["c", "p3"]]);
+  expect(standingSessions(sessions).map((one) => one.job)).toEqual(["a"]);
+});
+
+// Doop 12-04 ⑨, 3; mission-152: a thread's 파일, on its head row and at its list column head's right end (`back`), acts
+// by the thread's one rule (`onPress`, `threadFilesPress`): a press, or ⇧⌘E (`request`), opens or closes a project at
+// once, and with several and none remembered first opens `Open file tree`, one row per project. Drawn as the head row
+// draws it: the chord heard above the button, which a thread with no project does not draw there.
+function FilesRow({ folders, request, press, onPick, back = false, shown = null, remembered = null }: { folders: ThreadFolder[]; request: number; press: () => boolean; onPick: (project: string) => void; back?: boolean; shown?: string | null; remembered?: string | null }) {
+  const { picking, onPicking } = useThreadFilesRequest(request, press);
+  return folders.length > 0 || back ? <ThreadFilesButton back={back} folders={folders} shown={shown} remembered={remembered} chord={null} picking={picking} onPicking={onPicking} onPress={press} onPick={onPick} /> : null;
 }
-async function files(folders: ThreadFolder[], toggled: string[], request = 0) {
+async function files(folders: ThreadFolder[], log: string[], request = 0, more: { back?: boolean; asks?: boolean; shown?: string | null; remembered?: string | null } = {}) {
   const host = document.createElement("div");
   document.body.append(host);
   const root = createRoot(host);
   mounted.push(root);
-  const toggle = (id: string) => void toggled.push(id);
-  const draw = (count: number) => root.render(<TooltipProvider><FilesRow folders={folders} request={count} onToggle={toggle} /></TooltipProvider>);
+  const press = () => { log.push("press"); return more.asks === true; };
+  const pick = (id: string) => void log.push(`pick ${id}`);
+  const draw = (count: number) => root.render(<TooltipProvider><FilesRow folders={folders} request={count} press={press} onPick={pick} back={more.back} shown={more.shown} remembered={more.remembered} /></TooltipProvider>);
   await act(async () => draw(request));
   return { press: (count: number) => act(async () => draw(count)) };
 }
 const APP: ThreadFolder = { id: "ws-app", label: "app", path: "/repo/app" };
 const DOCS: ThreadFolder = { id: "ws-docs", label: "docs", path: "/repo/docs" };
 
-it("toggles a thread's one project's folder with a press or the chord, and asks which of several first", async () => {
-  const toggled: string[] = [];
-  const one = await files([APP], toggled, 4);
-  expect(toggled, "a request made before it stood presses nothing").toEqual([]);
+it("presses a thread's one project's 파일 with a click or the chord, and opens the pick of several only when the rule asks for it", async () => {
+  const log: string[] = [];
+  const one = await files([APP], log, 4);
+  expect(log, "a request made before it stood presses nothing").toEqual([]);
   await act(async () => document.querySelector<HTMLElement>("[data-desk-thread-files]")!.click());
   await one.press(5);
-  expect(toggled).toEqual(["ws-app", "ws-app"]);
+  expect(log).toEqual(["press", "press"]);
   document.body.innerHTML = "";
-  const several = await files([APP, DOCS], toggled);
+  // Several with one remembered: the press opens it, and no menu.
+  log.length = 0;
+  const remembered = await files([APP, DOCS], log, 0, { remembered: "ws-docs" });
+  await remembered.press(1);
+  expect(log).toEqual(["press"]);
+  expect(document.querySelector("[data-desk-thread-folder]")).toBeNull();
+  document.body.innerHTML = "";
+  // Several and none remembered: the rule asks for the pick, one row per project, and a row opens its project.
+  log.length = 0;
+  const several = await files([APP, DOCS], log, 0, { asks: true });
   await several.press(1);
   expect(Array.from(document.querySelectorAll<HTMLElement>("[data-desk-thread-folder]")).map((row) => row.textContent)).toEqual(["app/repo/app", "docs/repo/docs"]);
   await act(async () => document.querySelector<HTMLElement>('[data-desk-thread-folder="ws-docs"]')!.click());
-  expect(toggled).toEqual(["ws-app", "ws-app", "ws-docs"]);
+  expect(log).toEqual(["press", "pick ws-docs"]);
   // One project's 파일 is a toggle and says so; several's is a menu's trigger, which says it is open instead.
   const trigger = document.querySelector<HTMLElement>('[data-desk-thread-files="2"]')!;
   expect([trigger.hasAttribute("aria-pressed"), trigger.getAttribute("aria-expanded")]).toEqual([false, "false"]);
 });
 
-it("leaves a diagnostic for the chord on a thread with no project, which draws no 파일", async () => {
-  const saved = useShellStore.getState();
-  const notes: string[] = [];
-  useShellStore.setState({ noteDiagnostic: (message: string) => void notes.push(message) });
+it("draws the list column head's 파일 dimmed and pressing nothing for a thread with no project, and the list icon while the tree stands", async () => {
+  const log: string[] = [];
+  await files([], log, 0, { back: true });
+  const off = document.querySelector<HTMLElement>("[data-desk-thread-files]")!;
+  expect([off.getAttribute("aria-disabled"), off.dataset.listFiles]).toEqual(["true", "off"]);
+  await act(async () => off.click());
+  expect(log, "a dimmed 파일 presses nothing").toEqual([]);
+  document.body.innerHTML = "";
+  await files([APP], log, 0, { back: true, shown: "ws-app" });
+  const back = document.querySelector<HTMLElement>("[data-desk-thread-files]")!;
+  expect([back.dataset.listFiles, back.getAttribute("aria-label")]).toEqual(["tree", "Back to the list"]);
+  await act(async () => back.click());
+  expect(log).toEqual(["press"]);
+});
+
+// PRD bot-thread-analysis B1, B2: the head names the thread by Hide AI's title, and its first post shows on the
+// title's hover, its start and `…` when the row holds only part of it.
+it("shows the first post on the title's hover, the title on the head", async () => {
+  vi.useFakeTimers();
   try {
-    const toggled: string[] = [];
-    const none = await files([], toggled);
-    expect(document.querySelector("[data-desk-thread-files]")).toBeNull();
-    await none.press(1);
-    expect([toggled, notes]).toEqual([[], ["desk files: the thread's replies list no project's folder"]]);
-  } finally {
-    useShellStore.setState(saved, true);
-  }
+    const host = await head({ title: "봇 스레드 대화분석", post: "세션처럼 봇 스레드에도 같은 분석을 붙여 줘\n목차는 빼고…" });
+    const title = host.querySelector<HTMLElement>("[data-desk-thread-title]")!;
+    expect(title.textContent).toBe("#11 봇 스레드 대화분석");
+    await act(async () => { title.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })); vi.advanceTimersByTime(1_000); });
+    const hint = document.querySelector<HTMLElement>("[data-thread-post-hint]")!;
+    expect(hint.textContent).toBe("First post세션처럼 봇 스레드에도 같은 분석을 붙여 줘\n목차는 빼고…");
+  } finally { vi.useRealTimers(); }
+});
+
+it("keeps the title's own hint while the row holds no words of its post", async () => {
+  vi.useFakeTimers();
+  try {
+    const host = await head({ title: "봇 스레드 대화분석", post: null });
+    const title = host.querySelector<HTMLElement>("[data-desk-thread-title]")!;
+    await act(async () => { title.dispatchEvent(new MouseEvent("pointermove", { bubbles: true })); vi.advanceTimersByTime(1_000); });
+    expect(document.querySelector("[data-thread-post-hint]")).toBeNull();
+    expect(document.querySelector("[role=tooltip]")?.textContent).toBe("#11 봇 스레드 대화분석");
+  } finally { vi.useRealTimers(); }
 });

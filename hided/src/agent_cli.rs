@@ -3,7 +3,7 @@
 use crate::env::Env;
 use hide_core::{coordination::Command, delivery::Command as Delivery};
 use std::collections::BTreeMap;
-pub const USAGE: &str = "hide agent register [--check] [--device <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live | --all] [--device <device id>]\nhide agent show <id|name|pane|here>\nhide agent read <agent> [--lines <n>] [--json]\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--device <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
+pub const USAGE: &str = "hide agent register [--check] [--device <device id>] --host-scope <scope> --session <session> --instance <terminal> --name <name> --pane <pane> [--parent <id>] [--project <path>]\nhide agent list [--live | --all] [--device <device id>]\nhide agent show <id|name|pane|here>\nhide agent read <agent> [--lines <n>] [--json]\nhide agent ask-human <auth|permission> <where>\nhide agent ask-human --clear\nhide agent adopt <id>\nhide agent end <id> [--actor <id>] [--keep-pane]\nhide agent sleep <id> [--actor <id>]\nhide agent archive <id> [--actor <id>]\nhide agent catalog [--device <device id>]\nhide agent profile list|add|edit|default|remove|reinstall … (hide agent profile --help)\nhide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]";
 
 pub const SPAWN_HELP: &str = "hide agent spawn [--parent <here|id>] [--device <device id>] [--beside] --name <name> (--intent <key> | --plan-node <key>) --kind <kind> [--repo <path> [--branch <branch> [--path <path>]]] [--profile <name>] [--model <model>] [--effort <effort>] [--brief <text> | --brief-file <path>] [-- <native args>]
 
@@ -38,7 +38,8 @@ Hand a step of your own plan to the agent with --parent here --plan-node <key> i
 
 Choose where the agent works with --repo and --branch:
   In a Git project the agent works in its own worktree: --repo names the repository and --branch the branch
-  it has out there (a new branch makes a new worktree, at --path when given). They are required there.
+  it has out there (a new branch makes a new worktree, at --path when given). They are required there, but a
+  mission node's worker may leave out --repo: it works in the repository its node names.
   In a project that is a plain folder, not a Git repository, the agent works in the folder itself, on no branch:
   leave out both to start it in your own folder, or give --repo alone to name a plain-folder project
   (of the --device device too). A Git project asked without them is refused with spawn_repo_required.
@@ -48,6 +49,8 @@ Choose responsibility when spawning:
     The child belongs to you, appears below you, and starts an automatic watch.
   Without --parent: hand work off to the operator as an independent root.
     The operator handles its questions and completion; no automatic watch starts.
+    One exception: a handed-off mission Conductor whose raises stand unsettled is reported to you
+    first, with one letter, and reaches the operator 20 minutes later (hide mission help).
 
 Choose where the agent opens:
   Without --beside it opens in a tab of its own.
@@ -60,7 +63,7 @@ Choose where the agent opens:
 Neither changes the current screen or keyboard focus.
 The origin field records who spawned the agent in both modes; it grants no authority.
 Use delegation for work you will collect and report, and handoff for independent work the operator will handle.
-Responsibility cannot be changed after spawn; reusing an intent with another mode is refused.
+Responsibility cannot be transferred while the parent is alive (if a parent ends with no successor, another agent of the same project can adopt its child with hide agent adopt <id>); reusing an intent with another mode is refused.
 
 Start the agent on a connected device with --device <device id>, from the machine that runs Hide:
   The id is the device_id `hide checkout show` and `hide agent list` print for agents there.
@@ -181,7 +184,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
                     .clone();
                 flags.insert(flag.to_owned(), value);
             }
-            _ if matches!(verb, "show" | "end") && id.is_none() => id = Some(arg.clone()),
+            _ if matches!(verb, "show" | "end" | "adopt") && id.is_none() => id = Some(arg.clone()),
             // The kind, then the place, which may be several words.
             _ if verb == "ask-human" => words.push(arg.clone()),
             _ => return Err(USAGE.into()),
@@ -237,11 +240,12 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
             let kind = take("--kind")?;
             // A plain folder's agent works in the folder, on no branch: both
             // left out name the caller's own (with-hide/hide#2479).
+            // A mission node's worker may leave out --repo: its node names
+            // its repository (PRD mission-multi-repo B-6); any other spawn on
+            // a branch without one is refused by the core
+            // (spawn_repo_required).
             let repo = take("--repo").ok();
             let branch = take("--branch").ok();
-            if branch.is_some() && repo.is_none() {
-                return Err("--branch names a branch of the repository --repo names; give --repo too".into());
-            }
             if branch.is_none() && flags.contains_key("--path") {
                 return Err("--path names the folder of a new worktree on --branch; give --repo and --branch too".into());
             }
@@ -313,6 +317,9 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Parsed, S
             id: id.ok_or(USAGE)?,
             actor: flags.remove("--actor"),
             keep_pane,
+        },
+        "adopt" => Command::Adopt {
+            id: id.ok_or(USAGE)?,
         },
         _ => return Err(USAGE.into()),
     };
@@ -666,10 +673,11 @@ mod tests {
             place(&["--repo", "/repo", "--branch", "topic"]),
             Ok((Some("/repo".to_owned()), Some("topic".to_owned())))
         );
-        assert!(
-            place(&["--branch", "topic"])
-                .unwrap_err()
-                .contains("give --repo too")
+        // A mission node's worker may leave out --repo; the core refuses any
+        // other spawn on a branch without one (spawn_repo_required).
+        assert_eq!(
+            place(&["--branch", "topic"]),
+            Ok((None, Some("topic".to_owned())))
         );
         assert!(
             place(&["--repo", "/repo", "--path", "/repo.worktrees/topic"])
@@ -1001,5 +1009,24 @@ mod tests {
         assert_eq!(ends(&["end", "agent-1", "--keep-pane"]), Ok(true));
         assert_eq!(ends(&["end", "--keep-pane", "agent-1", "--json"]), Ok(true));
         assert!(line(&["end", "agent-1", "--keep-pane", "--keep-pane"]).is_err());
+        assert_eq!(
+            line(&["adopt", "agent-7"]),
+            Ok(Delivery::Agents {
+                command: Command::Adopt {
+                    id: "agent-7".into(),
+                },
+            })
+        );
+        assert_eq!(
+            line(&["adopt", "agent-7", "--json"]),
+            Ok(Delivery::Agents {
+                command: Command::Adopt {
+                    id: "agent-7".into(),
+                },
+            })
+        );
+        assert!(line(&["adopt"]).is_err());
+        assert!(line(&["adopt", "agent-7", "extra"]).is_err());
+        assert!(line(&["adopt", "agent-7", "--actor", "agent-1"]).is_err());
     }
 }

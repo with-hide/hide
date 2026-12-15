@@ -27,12 +27,15 @@ pub fn spawn(
     keyed: &Arc<KeyedCalls>,
     event: Value,
     frames: tokio::sync::mpsc::Sender<String>,
+    window_calls: &tokio::sync::broadcast::Sender<Value>,
 ) {
     let core = Arc::clone(core);
     let attachments = Arc::clone(attachments);
     let keyed = Arc::clone(keyed);
+    let window_calls = window_calls.clone();
     tokio::spawn(async move {
         let request_id = request_id(&event);
+        let open = opens(&event);
         let frame = tokio::task::spawn_blocking(move || {
             answer(
                 &event,
@@ -54,8 +57,41 @@ pub fn spawn(
                 Err("desk_thread_unavailable".to_owned().into()),
             )
         });
+        if let Some(call) = open.and_then(|bot| window_call(&frame, bot)) {
+            // No window receives it when none is open.
+            let _ = window_calls.send(call);
+        }
         let _ = frames.send(frame.to_string()).await;
     });
+}
+
+/// A send that asks this machine's windows to come forward on its thread
+/// once taken (`open`, the small window's ⌘Enter, mission-156): the bot it
+/// names, if it names one.
+fn opens(event: &Value) -> Option<Option<String>> {
+    // A window naming a thread to open with nothing to send (the small
+    // window's ⌘Enter on an empty box, a press in its conversation).
+    if event.pointer("/payload/call/open").is_some() {
+        return Some(None);
+    }
+    let send = event.pointer("/payload/call/send")?;
+    send.get("open")
+        .and_then(Value::as_bool)
+        .filter(|open| *open)
+        .map(|_| send.get("bot").and_then(Value::as_str).map(str::to_owned))
+}
+
+/// The `window_call` that brings the windows forward on the thread a taken
+/// send answered (`{"desk_thread": {"thread", "bot"}}`); none for a refusal.
+fn window_call(frame: &Value, bot: Option<String>) -> Option<Value> {
+    if frame.pointer("/payload/ok").and_then(Value::as_bool) != Some(true) {
+        return None;
+    }
+    let thread = frame
+        .pointer("/payload/value/thread")?
+        .as_u64()
+        .filter(|thread| *thread > 0)?;
+    Some(json!({"desk_thread": {"thread": thread, "bot": bot}}))
 }
 
 /// The most keyed calls that run at once, and the most finished answers
@@ -231,6 +267,148 @@ impl Calls for Committer<'_> {
     }
 }
 
+/// An outside connection's post or reply (PRD external-connections B6,
+/// B7, B10, B14): `send` is a window's send whose `stages` hided made from
+/// the connection's files (`Attachments::stage_file`), checked, committed
+/// and sent as a window's are, with the connection as its author
+/// (`Core::desk_thread_talk`), one at a time per the connection's key. A
+/// stage the send did not commit goes.
+pub fn talk(
+    core: &CoreHandle,
+    attachments: &Attachments,
+    keyed: &KeyedCalls,
+    caller: &str,
+    send: Value,
+    from: Option<String>,
+) -> Result<Value, String> {
+    let stages: Vec<String> = send["stages"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    let talker = Talker {
+        core,
+        attachments,
+        keyed,
+        caller,
+        from: from.as_deref(),
+    };
+    let committed = Cell::new(false);
+    let call = json!({ "send": send });
+    let answer = match key(&call) {
+        Some(key) => keyed.run(&format!("{caller}:{from:?}:{key}"), || {
+            let answer = run(call, &talker, &committed);
+            (answer, committed.get())
+        }),
+        None => run(call, &talker, &committed),
+    };
+    if !committed.get() {
+        for stage in &stages {
+            attachments.discard(stage);
+        }
+    }
+    answer.map_err(|refused| refused.code)
+}
+
+/// A phone's post or reply with the files it uploaded for its box
+/// (`mobile::uploads`, the same store a window's uploads go to): `send` is a
+/// window's send naming those stages, checked, committed and sent as a
+/// window's are, with the phone as its surface, one at a time per its key.
+/// A stage the send did not commit stays for the phone's next press, and the
+/// connection's end releases it.
+pub fn phone_send(
+    core: &CoreHandle,
+    attachments: &Attachments,
+    keyed: &KeyedCalls,
+    send: Value,
+) -> Result<Value, String> {
+    let phone = Phone(Committer {
+        core,
+        attachments,
+        keyed,
+    });
+    let committed = Cell::new(false);
+    let call = json!({ "send": send });
+    let answer = match key(&call) {
+        Some(key) => keyed.run(&key, || {
+            let answer = run(call, &phone, &committed);
+            (answer, committed.get())
+        }),
+        None => run(call, &phone, &committed),
+    };
+    answer.map_err(|refused| refused.code)
+}
+
+/// A phone's calls: a window's, on the phone's surface.
+struct Phone<'a>(Committer<'a>);
+
+impl Calls for Phone<'_> {
+    fn call(&self, call: hide_core::DeskThreadCall) -> Result<Value, String> {
+        self.0
+            .core
+            .desk_thread_call(call, hide_core::product_analytics::ActiveSurface::Phone)
+    }
+
+    fn commit(&self, stages: &[String]) -> Result<Vec<hide_core::DeskAttachment>, String> {
+        self.0.commit(stages)
+    }
+
+    /// A phone sends its files again from its own bytes, uploaded anew
+    /// (`attachment_lost`): Desk's folder cap lets the refused ones go with
+    /// the oldest.
+    fn hold(&self, _files: Vec<hide_core::DeskAttachment>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn keyed(&self) -> &KeyedCalls {
+        self.0.keyed
+    }
+}
+
+/// A connection's calls: its send only, as itself.
+struct Talker<'a> {
+    core: &'a CoreHandle,
+    attachments: &'a Attachments,
+    keyed: &'a KeyedCalls,
+    caller: &'a str,
+    from: Option<&'a str>,
+}
+
+impl Calls for Talker<'_> {
+    fn call(&self, call: hide_core::DeskThreadCall) -> Result<Value, String> {
+        match call {
+            hide_core::DeskThreadCall::Send(mut send) => {
+                send.author = hide_core::DeskThreadOpener::Operator {
+                    from: self.from.map(str::to_owned),
+                };
+                self.core.desk_thread_talk(self.caller, send)
+            }
+            _ => Err(INVALID.to_owned()),
+        }
+    }
+
+    fn commit(&self, stages: &[String]) -> Result<Vec<hide_core::DeskAttachment>, String> {
+        Committer {
+            core: self.core,
+            attachments: self.attachments,
+            keyed: self.keyed,
+        }
+        .commit(stages)
+    }
+
+    /// A connection has no box to send them again from: Desk's folder cap
+    /// lets them go with the oldest.
+    fn hold(&self, _files: Vec<hide_core::DeskAttachment>) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn keyed(&self) -> &KeyedCalls {
+        self.keyed
+    }
+}
+
 fn request_id(event: &Value) -> String {
     event
         .pointer("/payload/request_id")
@@ -313,11 +491,13 @@ fn run(mut call: Value, calls: &impl Calls, committed: &Cell<bool>) -> Result<Va
     check.check = true;
     check.staged = stages.len();
     let checked = calls.call(hide_core::DeskThreadCall::Send(check))?;
-    // A post sent again with its key answers the thread the first one made,
-    // and its stages are not asked for again (B52).
-    if send.thread.is_none()
-        && send.intent.is_some()
-        && checked["thread"].as_u64().is_some_and(|thread| thread > 0)
+    // A post or a reply sent again with its key answers what the first one
+    // made, and its stages are not asked for again (B52; PRD
+    // external-connections B10): only then does a check name the message.
+    if checked["item"].is_u64()
+        || (send.thread.is_none()
+            && send.intent.is_some()
+            && checked["thread"].as_u64().is_some_and(|thread| thread > 0))
     {
         return Ok(checked);
     }
@@ -682,7 +862,7 @@ mod tests {
         let mut edit = settings;
         edit["id"] = json!("b2");
         for (kind, fields) in [
-            ("list", json!({"before": 9, "bot": "b2"})),
+            ("list", json!({"before": 9, "bot": "b2", "through": 3})),
             ("bot_create", create),
             ("bot_edit", edit),
             ("bot_delete", json!({"id": "b2"})),
@@ -884,5 +1064,39 @@ mod tests {
                 .run("send:new", || (Ok(json!({"thread": 1})), true))
                 .is_ok()
         );
+    }
+
+    /// Mission-156, the small window's ⌘Enter: a send with `open` that the
+    /// core took brings the windows forward on its thread, with the bot it
+    /// named; a refused one and a send without `open` bring nothing.
+    #[test]
+    fn an_open_send_that_was_taken_calls_the_windows_to_its_thread() {
+        let event = |open: bool| json!({"payload": {"request_id": "r1", "call": {"send": {"text": "글", "bot": "hide", "source": "hotkey", "open": open}}}});
+        let taken = result("r1", Ok(json!({"thread": 7})));
+        assert_eq!(
+            opens(&event(true)).and_then(|bot| window_call(&taken, bot)),
+            Some(json!({"desk_thread": {"thread": 7, "bot": "hide"}}))
+        );
+        assert_eq!(opens(&event(false)), None);
+        let refused = result("r1", Err("agent_not_ready".into()));
+        assert_eq!(
+            opens(&event(true)).and_then(|bot| window_call(&refused, bot)),
+            None
+        );
+    }
+
+    /// Verify round 1 of mission-156: a window names a thread to open with
+    /// nothing to send (`open`, the core's to judge); once the core took it,
+    /// the windows come forward on it, and a refusal brings nothing.
+    #[test]
+    fn a_named_thread_calls_the_windows_to_it_once_taken() {
+        let event = json!({"payload": {"request_id": "r1", "call": {"open": {"thread": 5}}}});
+        let taken = result("r1", Ok(json!({"thread": 5})));
+        assert_eq!(
+            opens(&event).and_then(|bot| window_call(&taken, bot)),
+            Some(json!({"desk_thread": {"thread": 5, "bot": null}}))
+        );
+        let gone = result("r1", Err("thread_not_found".into()));
+        assert_eq!(opens(&event).and_then(|bot| window_call(&gone, bot)), None);
     }
 }

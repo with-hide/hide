@@ -146,15 +146,15 @@ export function WebScanner({ t, onPair, onRefused, onClose, onPaste }: { t: TFun
       {denied ? <div className="flex flex-1 flex-col items-center justify-center gap-md pb-xxxl" data-phone-scanner-denied="true">
         <CameraOffIcon aria-hidden="true" className="size-(--size-touch-target) text-muted-foreground" />
         <h1 className="text-title font-semibold">{t("mobile.scanner.deniedTitle")}</h1>
-        <p className="max-w-(--size-mobile-copy) break-keep text-subhead text-subtle-foreground wrap-anywhere">{t("mobile.scanner.browserDeniedBody")}</p>
+        <p className="max-w-(--size-mobile-copy) break-keep text-subhead text-subtle-foreground">{t("mobile.scanner.browserDeniedBody")}</p>
         <Button variant="secondary" className="mt-sm min-h-(--size-touch-target) px-xl text-subhead" data-phone-scanner-paste="true" onClick={onPaste}>{t("mobile.relay.paste")}</Button>
       </div> : <>
         <h1 className="text-title font-semibold">{t("mobile.scanner.title")}</h1>
-        <p className="break-keep pt-xs text-body text-subtle-foreground wrap-anywhere">{t("mobile.scanner.hint")}</p>
+        <p className="break-keep pt-xs text-body text-subtle-foreground">{t("mobile.scanner.hint")}</p>
         <div className="flex-1" />
         <div className="mb-xl flex flex-col gap-xxs rounded-lg bg-foreground/15 px-lg py-md">
           <b className="text-subhead font-semibold">{t("mobile.scanner.whereTitle")}</b>
-          <span className="break-keep text-body wrap-anywhere">{t("mobile.scanner.whereBody")}</span>
+          <span className="break-keep text-body">{t("mobile.scanner.whereBody")}</span>
         </div>
       </>}
     </div>

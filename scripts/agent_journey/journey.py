@@ -15,7 +15,7 @@ import sqlite3
 import time
 
 from agent_live_check.process_table import snapshot
-from agent_live_check.processes import Cancelled, ProcessError
+from agent_live_check.processes import GUARDIAN_ENDED, Cancelled, ProcessError
 from agent_live_check.protection import write_private
 from agent_live_check.system import git, same_path
 
@@ -313,7 +313,7 @@ class Journey:
         failed cell, at its failure (failure.py)."""
         if not self.running:
             return None
-        step, mark = self.running
+        step, mark, _ = self.running
         kept, limit = self.failure_logs.keep(self.run / f"{self.name}-{name}-hided.log", mark, step, name)
         if limit:
             self.record.setdefault("hided_logs_cut", []).append({"cell": name, "file": kept, "limit": limit})
@@ -337,6 +337,9 @@ class Journey:
             cells.settle_agent(self.table, self.id, refused)
             return False
         if status == cells.FAIL:
+            if ended := self.capped():
+                # The cap's ending comes first: what failed after it followed from it.
+                reason = ended[0].removeprefix(GUARDIAN_ENDED) + "; then: " + reason
             kept = (self.kept(name, "pane.txt", lambda: self.capture(name, pane)),
                     self.kept(name, "hooks.json", lambda: self.hook_record(name, pane)),
                     self.kept(name, "hided.log", lambda: self.daemon_log(name)))
@@ -474,12 +477,14 @@ class Journey:
         step's open cell with that reason, and cancellation stops the run. A
         cell the controller refused, because an earlier command's processes
         were never confirmed ended, is not measured, naming that command: the
-        cell that ran it already failed, and this one never ran."""
+        cell that ran it already failed, and this one never ran. A process of
+        the agent that the run's memory cap ended during the step is kept in
+        the agent's record (`capped`)."""
         self.provider_mark = self.mark_provider()
         # The step's times, in the report whatever its cells read.
         times = {"step": name, "started_ms": failure.now_ms()}
         self.record.setdefault("steps", []).append(times)
-        self.running = (times, self.failure_logs.mark())
+        self.running = (times, self.failure_logs.mark(), len(self.runtime.ended("hided")))
         try:
             if name in MEASURES:
                 MEASURES[name](self, *args)
@@ -494,8 +499,17 @@ class Journey:
                         self.settle(cell, (cells.FAIL, str(error)))
                     break
         finally:
+            if ended := self.capped():
+                self.record.setdefault("memory_cap", []).extend(ended)
             times["ended_ms"] = failure.now_ms()
             self.running = None
+
+    def capped(self):
+        """What the run's memory cap ended while the running step ran, one
+        line per process (processes.over_memory_cap): the process holding the
+        most, an agent's, ended alone, and the daemon goes on to the next
+        agent (with-hide/hide#3514)."""
+        return self.runtime.ended("hided")[self.running[2]:] if self.running else []
 
     def spawn_verdict(self, answer, pane=None):
         """The spawn's verdict, explained from the candidate's hook records when
@@ -1235,11 +1249,11 @@ class Journey:
     def close(self, keep=None):
         """Ends the panes this journey opened that no later cell types into:
         each one but `keep` after a step, so a fork's ends with its cell, and
-        every one once its cells are settled. The run's guardian caps the
-        private Herdr's processes at 2 GiB together, and a fork, the session
-        it came from and an untrusted start of omp held 2.17 GB at once on
-        Linux (2026-10-18); a pane that does not close is named, and the run's
-        teardown ends it."""
+        every one once its cells are settled. The daemon's tree has room for
+        the agent twice, a fork beside its source (cli.DAEMON_LIMITS), and a
+        fork, the session it came from and an untrusted start of omp held
+        2.17 GB at once on Linux (2026-10-18); a pane that does not close is
+        named, and the run's teardown ends it."""
         if keep is None and self.stop_observer:
             self.stop_observer.close()
         closed = self.record.setdefault("closed", {})

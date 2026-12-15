@@ -204,6 +204,12 @@ const OPEN_USAGE: &str = "usage: hide [open] [<path>]";
 
 const IMPORT_USAGE: &str = "usage: hide import herdr [--yes]";
 
+/// `hide connect` takes no word: the desktop host runs it alone, and a word
+/// after it was ignored and the address printed (PRD external-connections
+/// D-32, D-39), so a program that meant `hide bot` is refused instead.
+const CONNECT_USAGE: &str = "usage: hide connect\n\
+     Run hide directly on this computer. To talk with one bot, see hide bot --help.";
+
 const VIEW_USAGE: &str = "hide view list [--session <id|here>]\nhide view show <view-id>\nhide view select|close <view-id> [--request-id <id>]\nhide view split <view-id> --area <area-id> --edge left|right|up|down [--request-id <id>]\nhide view move <view-id> --area <area-id> --index <n> [--request-id <id>]";
 
 /// What `hide open --help` says past its line.
@@ -265,11 +271,11 @@ fn admitted(args: &[String], lines: &str) -> Result<(), String> {
 }
 
 /// What `hide bot --help` says of a bot before it points at the guide.
-const ACCESS_NOTE: &str = "A tool outside Hide's panes runs these on the machine where Hide's core runs; once the operator approves it as a bot, it runs Hide's commands as its connection: in its own space, only on the agents and missions it started, or Full, as the operator.";
+const ACCESS_NOTE: &str = "Outside Hide's panes on this computer, run hide directly as the operator. Add --from <name> to send or reply to show the program's name. To connect to just one bot, get a code from the bot overview and run hide bot join <code>. The old request command only prints guidance.";
 
-/// Where `hide bot --help` sends a bot for what each mode may do; the
-/// guide holds `access_cli::USAGE` itself, so the pointer is added here.
-const ACCESS_GUIDE_POINTER: &str = "What a bot may do in each mode: hide guide, section Bots.";
+/// Where `hide bot --help` sends a connection for what each kind may do;
+/// the guide holds `access_cli::USAGE` itself, so the pointer is added here.
+const ACCESS_GUIDE_POINTER: &str = "For examples and connection limits, see hide guide bots.";
 
 /// The usage `hide <topic> <verb> … --help` prints: the one of the parser
 /// that reads the command, which for `agent profile` is not the `agent`
@@ -474,7 +480,7 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         word: "bot",
-        shown: Shown::Row("Bots", "connect a tool outside Hide's panes as a bot"),
+        shown: Shown::Row("Bots", "talk with a bot, or connect, from outside Hide"),
         usage: || {
             usage(&format!(
                 "{}\n{ACCESS_NOTE}\n{ACCESS_GUIDE_POINTER}",
@@ -694,7 +700,12 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
             }
             _ => Err(OPEN_USAGE.to_owned()),
         },
-        Some("connect") => Ok(CommandKind::Connect),
+        Some("connect") => match iter.next() {
+            None => Ok(CommandKind::Connect),
+            Some(word) => Err(format!(
+                "unknown word after hide connect: {word}\n{CONNECT_USAGE}"
+            )),
+        },
         Some("status") => {
             let json = iter.any(|arg| arg == "--json");
             Ok(CommandKind::Status { json })
@@ -1088,51 +1099,55 @@ fn parse_memory<'a>(mut iter: impl Iterator<Item = &'a String>) -> Result<Comman
         words.pop();
     }
     let rest = words.join(" ");
-    let command =
-        match (verb, words.as_slice()) {
-            (Some("show"), [card]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Show { number }),
-            (Some("forget"), [card]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Forget { number }),
-            (Some("undo"), [card]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Undo { number }),
-            (Some("release"), [card]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Release { number }),
-            (Some("recheck"), [card]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Recheck { number }),
-            (Some("placed"), [card, path]) => {
-                hide_core::memory_command::parse_card(card).map(|number| MemoryCommand::Placed {
-                    number,
-                    path: (*path).to_owned(),
-                })
-            }
-            (Some("building"), [card, branch, path]) => hide_core::memory_command::parse_card(card)
-                .map(|number| MemoryCommand::Building {
-                    number,
-                    branch: (*branch).to_owned(),
-                    path: (*path).to_owned(),
-                }),
-            (Some(verb @ ("outdated" | "skipped" | "unbuilt" | "stale")), [card, reason @ ..])
-                if !reason.is_empty() =>
-            {
-                hide_core::memory_command::parse_card(card).map(|number| {
-                    let reason = reason.join(" ");
-                    match verb {
-                        "skipped" => MemoryCommand::Skipped { number, reason },
-                        "unbuilt" => MemoryCommand::Unbuilt { number, reason },
-                        "stale" => MemoryCommand::Stale { number, reason },
-                        _ => MemoryCommand::Outdated { number, reason },
-                    }
-                })
-            }
-            (Some("search"), [_, ..]) if !rest.trim().is_empty() => {
-                Some(MemoryCommand::Search { words: rest })
-            }
-            (Some("add"), [_, ..]) if !rest.trim().is_empty() => {
-                Some(MemoryCommand::Add { text: rest })
-            }
-            _ => None,
-        };
+    let command = match (verb, words.as_slice()) {
+        (Some("show"), [card]) => {
+            hide_core::memory_command::CardId::parse(card).map(|card| MemoryCommand::Show {
+                number: card.number,
+                bot: card.bot,
+            })
+        }
+        (Some("forget"), [card]) => hide_core::memory_command::parse_card(card)
+            .map(|number| MemoryCommand::Forget { number }),
+        (Some("undo"), [card]) => {
+            hide_core::memory_command::parse_card(card).map(|number| MemoryCommand::Undo { number })
+        }
+        (Some("release"), [card]) => hide_core::memory_command::parse_card(card)
+            .map(|number| MemoryCommand::Release { number }),
+        (Some("recheck"), [card]) => hide_core::memory_command::parse_card(card)
+            .map(|number| MemoryCommand::Recheck { number }),
+        (Some("placed"), [card, path]) => {
+            hide_core::memory_command::parse_card(card).map(|number| MemoryCommand::Placed {
+                number,
+                path: (*path).to_owned(),
+            })
+        }
+        (Some("building"), [card, branch, path]) => hide_core::memory_command::parse_card(card)
+            .map(|number| MemoryCommand::Building {
+                number,
+                branch: (*branch).to_owned(),
+                path: (*path).to_owned(),
+            }),
+        (Some(verb @ ("outdated" | "skipped" | "unbuilt" | "stale")), [card, reason @ ..])
+            if !reason.is_empty() =>
+        {
+            hide_core::memory_command::parse_card(card).map(|number| {
+                let reason = reason.join(" ");
+                match verb {
+                    "skipped" => MemoryCommand::Skipped { number, reason },
+                    "unbuilt" => MemoryCommand::Unbuilt { number, reason },
+                    "stale" => MemoryCommand::Stale { number, reason },
+                    _ => MemoryCommand::Outdated { number, reason },
+                }
+            })
+        }
+        (Some("search"), [_, ..]) if !rest.trim().is_empty() => {
+            Some(MemoryCommand::Search { words: rest })
+        }
+        (Some("add"), [_, ..]) if !rest.trim().is_empty() => {
+            Some(MemoryCommand::Add { text: rest })
+        }
+        _ => None,
+    };
     command
         .map(|command| CommandKind::Memory { command, json })
         .ok_or_else(|| MEMORY_USAGE.to_owned())
@@ -1356,8 +1371,8 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         return Ok(());
     }
     // The guides need no daemon and no environment.
-    if kind == CommandKind::Mission(crate::mission_cli::MissionCli::Help) {
-        print!("{}", crate::mission_cli::HELP);
+    if let CommandKind::Mission(crate::mission_cli::MissionCli::Help(page)) = &kind {
+        print!("{page}");
         return Ok(());
     }
     if kind == CommandKind::Plan(crate::plan_cli::PlanCli::Help) {
@@ -1949,6 +1964,7 @@ pub(crate) fn bootstrap_next_action(reason: &str) -> &'static str {
     }
     match reason {
         "checkout_not_registered" => crate::pane_auth::CHECKOUT_NEXT_ACTION,
+        crate::workspace_cli::DESK_ENDED => crate::pane_auth::DESK_ENDED_NEXT_ACTION,
         "caller_unavailable" => "Retry from a live shell inside a registered project checkout",
         _ => "Open Hide, reconnect this pane, and retry the same command",
     }
@@ -1963,6 +1979,7 @@ pub(crate) fn bootstrap_refused(reason: &str) -> bool {
         || matches!(
             reason,
             "checkout_not_registered"
+                | crate::workspace_cli::DESK_ENDED
                 | "caller_unavailable"
                 | hide_agent_hooks::hook_request::install::INSTALL_UNCONFIRMED
                 | hide_agent_hooks::hook_request::install::OTHER_INSTALL
@@ -2954,8 +2971,10 @@ fn open(env: &Env) -> Result<(), String> {
 /// `hide <path>`: the folder is read on this machine, then opened as a
 /// project of the machine's Hide (`hided/src/project_open.rs`). On the
 /// core's own machine the command finds or starts the daemon as bare `hide`
-/// does and asks with the daemon's token; with no window open there it then
-/// opens Hide as bare `hide` does. On a connected device, or a machine whose
+/// does and asks with its pane's credential from a pane, the daemon's token
+/// from a plain terminal; with no window open there it then opens Hide as
+/// bare `hide` does, unless the open was an agent's temporary project. On a
+/// connected device, or a machine whose
 /// Hide is a window of a core elsewhere, a pane asks with its credential and
 /// a plain shell asks the machine's node link as a process of its account.
 fn open_path(env: &Env, raw: &str) -> Result<(), String> {
@@ -2967,7 +2986,7 @@ fn open_path(env: &Env, raw: &str) -> Result<(), String> {
         let answer =
             answer.map_err(|reason| open_path_refusal(&reason, open_path_next_action(&reason)))?;
         let result = open_path_result(&answer)?;
-        if result["window"] != true {
+        if result["window"] != true && result["temporary"] != true {
             println!(
                 "Hide's window is not open on the machine that runs Hide; the project is in front when it opens."
             );
@@ -2975,11 +2994,19 @@ fn open_path(env: &Env, raw: &str) -> Result<(), String> {
         return Ok(());
     }
     let (state, health) = connect(env).map_err(|error| error.detail())?;
-    let answer =
+    // A pane's command proves its pane, so the core tells an agent's open,
+    // which adds a temporary project, from a person's; a plain terminal asks
+    // with the daemon's token as the operator.
+    let answer = if in_pane {
+        crate::workspace_cli::Credential::acquire(env).and_then(|mut credential| {
+            crate::workspace_cli::request_project_open(&mut credential, &wire)
+        })
+    } else {
         crate::workspace_cli::request_project_open_with_token(state.port, &state.token, &wire)
-            .map_err(|reason| open_path_refusal(&reason, open_path_next_action(&reason)))?;
+    }
+    .map_err(|reason| open_path_refusal(&reason, open_path_next_action(&reason)))?;
     let result = open_path_result(&answer)?;
-    if result["window"] != true {
+    if result["window"] != true && result["temporary"] != true {
         open_browser(&state, &health)?;
     }
     Ok(())
@@ -3082,7 +3109,12 @@ fn open_path_result(answer: &serde_json::Value) -> Result<serde_json::Value, Str
         result["label"].as_str().unwrap_or_default(),
         result["path"].as_str().unwrap_or_default(),
     );
-    if result["added"] == true {
+    if result["temporary"] == true {
+        // An agent's open: nothing came forward on the operator's screen.
+        println!(
+            "Opened {label} ({path}) as a temporary project: it leaves Hide's project list once no agent works there. Start an agent in it with `hide agent spawn --repo {path}`."
+        );
+    } else if result["added"] == true {
         println!("Added {label} ({path}) as a project and brought it forward in Hide.");
     } else {
         println!("Brought {label} ({path}) forward in Hide.");
@@ -4527,10 +4559,37 @@ mod tests {
         // The topic's first word prints the same help.
         let old = ["hide", "access", "--help"].map(str::to_owned);
         assert_eq!(parse_args(&old), Ok(CommandKind::Usage(text.clone())));
-        assert!(text.contains("hide bot request --name <name>"));
+        assert!(text.contains("hide bot request [--name <name>]"));
+        assert!(text.contains("--from <name>"));
+        assert!(text.contains("run hide directly"));
+        assert!(text.contains("hide bot send <bot>"));
         assert!(text.ends_with(ACCESS_GUIDE_POINTER));
-        assert!(ACCESS_GUIDE_POINTER.contains("section Bots"));
-        assert!(crate::guide::text().contains("\n## Bots\n"));
+        assert!(ACCESS_GUIDE_POINTER.contains("hide guide bots"));
+        assert!(crate::guide::topics().iter().any(|topic| topic == "bots"));
+    }
+
+    /// PRD external-connections B31, D-39: `hide connect` with any word
+    /// after it is refused with its usage and never runs (the address it
+    /// prints carries the window's token), and `hide connection` is no
+    /// command.
+    #[test]
+    fn hide_connect_refuses_any_word_after_it_and_connection_is_no_command() {
+        let parse =
+            |line: &[&str]| parse_args(&line.iter().map(|w| w.to_string()).collect::<Vec<_>>());
+        assert_eq!(parse(&["hide", "connect"]), Ok(CommandKind::Connect));
+        for words in [
+            &["connect", "request"][..],
+            &["connect", "--json"],
+            &["connect", "request", "--name", "x", "--full"],
+        ] {
+            let refused = parse(&[&["hide"][..], words].concat()).unwrap_err();
+            assert!(refused.contains("usage: hide connect"), "{refused}");
+            assert!(refused.contains(words[1]), "{refused}");
+        }
+        assert_eq!(
+            parse(&["hide", "connection", "request"]),
+            Err("unknown command: hide connection (run hide --help for the topics)".to_owned())
+        );
     }
 
     /// Every command a person types answers `--help` with its own usage, a
@@ -4583,8 +4642,15 @@ mod tests {
         }
         assert_eq!(
             parse(&["hide", "mission", "help"]).unwrap(),
-            CommandKind::Mission(crate::mission_cli::MissionCli::Help)
+            CommandKind::Mission(crate::mission_cli::MissionCli::Help(
+                crate::mission_help::INDEX
+            ))
         );
+        assert!(matches!(
+            parse(&["hide", "mission", "help", "worker"]).unwrap(),
+            CommandKind::Mission(crate::mission_cli::MissionCli::Help(page)) if page.contains("## 9.")
+        ));
+        assert!(parse(&["hide", "mission", "help", "unknown"]).is_err());
         assert_eq!(
             parse(&["hide", "device"]).unwrap_err(),
             format!(
@@ -5020,7 +5086,21 @@ mod tests {
         assert_eq!(
             parse(&["hide", "memory", "show", "m3"]),
             Ok(CommandKind::Memory {
-                command: MemoryCommand::Show { number: 3 },
+                command: MemoryCommand::Show {
+                    number: 3,
+                    bot: None
+                },
+                json: false
+            })
+        );
+        // A Hide Bot seat is shown its bot's own cards as `<bot>:m<n>`.
+        assert_eq!(
+            parse(&["hide", "memory", "show", "b3:m13"]),
+            Ok(CommandKind::Memory {
+                command: MemoryCommand::Show {
+                    number: 13,
+                    bot: Some("b3".into())
+                },
                 json: false
             })
         );
@@ -5128,6 +5208,13 @@ mod tests {
             &["hide", "memory"],
             &["hide", "memory", "show", "m0"],
             &["hide", "memory", "show", "m1", "m2"],
+            // A name that does not parse is never read as another card, and
+            // only `show` reads a bot's card.
+            &["hide", "memory", "show", "b3:"],
+            &["hide", "memory", "show", "b-3:m1"],
+            &["hide", "memory", "forget", "b3:m1"],
+            &["hide", "memory", "stale", "b3:m1", "moved"],
+            &["hide", "memory", "release", "b3:m1"],
             &["hide", "memory", "search"],
             &["hide", "memory", "add", " "],
             &["hide", "memory", "edit", "m1"],
@@ -5150,7 +5237,10 @@ mod tests {
     fn memory_answers_read_as_text_with_the_files_a_card_cites() {
         use hide_core::memory_command::MemoryCommand;
         let shown = memory_text(
-            &MemoryCommand::Show { number: 3 },
+            &MemoryCommand::Show {
+                number: 3,
+                bot: None,
+            },
             &serde_json::json!({
                 "card": "m3", "title": "Tests run with nextest", "kind": "rule",
                 "state": "active", "body": "Run tests with nextest.",
@@ -5163,7 +5253,10 @@ mod tests {
             "m3 · rule · active · 2 sources, 1 from the operator\nTests run with nextest\n\nRun tests with nextest.\nFiles: docs/TESTING.md\n"
         );
         let compared = memory_text(
-            &MemoryCommand::Show { number: 9 },
+            &MemoryCommand::Show {
+                number: 9,
+                bot: None,
+            },
             &serde_json::json!({
                 "card": "m9", "title": "Backlog follows one source", "kind": "decision",
                 "state": "active", "body": "Missed work offers 백로그로.",
@@ -5261,7 +5354,10 @@ mod tests {
             "a person at an outside terminal learns where a release gives the report back"
         );
         let shown = memory_text(
-            &MemoryCommand::Show { number: 5 },
+            &MemoryCommand::Show {
+                number: 5,
+                bot: None,
+            },
             &serde_json::json!({
                 "card": "m5", "kind": "rule", "state": "active", "sources": 1,
                 "operator_sources": 1, "title": "Commits", "body": "Write commits in Korean",

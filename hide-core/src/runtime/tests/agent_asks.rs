@@ -7,6 +7,7 @@
 use super::*;
 use crate::handle::ChangeNotifier;
 use crate::labels::worker::SightedMemoryReceipt;
+use crate::links::agent_asks::GiveScope;
 use crate::links::ledger::{LedgerUpdate, MissedStatus, SessionIdentity};
 use crate::runtime::delivery::tests::{authority, fixture};
 
@@ -82,8 +83,11 @@ fn an_agent_folds_only_its_own_sessions_question_and_its_prompt_reads_only_its_o
         .unwrap()
         .asks_give_scope(node, &pane, "sender-session")
         .unwrap();
-    assert_eq!(give.session, codex("sender-session"));
-    let store = give.store.clone();
+    let GiveScope::Record { session, store } = &give else {
+        panic!("a pane's questions are read from its record");
+    };
+    assert_eq!(*session, codex("sender-session"));
+    let store = store.clone();
     // The worker opens the record, and makes its tables, as it starts.
     wait_for("the link record", || {
         rusqlite::Connection::open(&store).is_ok_and(|connection| {

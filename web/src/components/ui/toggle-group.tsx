@@ -6,7 +6,10 @@ import { cn } from "../../lib/utils";
 // A segmented choice: one value of a few, each shown at once (Layout, Working
 // region, Provider, Theme). Radix gives it roving focus and arrow keys.
 // `variant="pill"` draws the same choice as loose rounded chips that wrap, for
-// a filter over a list whose options vary in number (Add a project's sources).
+// a filter over a list whose options vary in number. `variant="chip"` is the
+// same chips with the picked one in the light fill and an edge rather than the
+// solid foreground, for a filter that stands beside a screen's one primary
+// button, which keeps the only strong colour (Add a project's sources).
 // `variant="swatch"` with `size="swatch"` draws a choice that is a picture or a
 // colour (a bot's face and tile colour), the picked one ringed in the focus lime.
 const toggleVariants = cva(
@@ -16,6 +19,7 @@ const toggleVariants = cva(
       variant: {
         segmented: "rounded-xs data-[state=on]:segment-on",
         pill: "rounded-full border border-border hover:border-muted-foreground data-[state=on]:border-foreground data-[state=on]:bg-foreground data-[state=on]:text-background",
+        chip: "rounded-full border border-border hover:border-muted-foreground data-[state=on]:border-foreground data-[state=on]:bg-secondary data-[state=on]:text-foreground",
         swatch: "rounded-md ring-offset-2 ring-offset-dialog hover:opacity-(--opacity-dimmed) data-[state=on]:ring-2 data-[state=on]:ring-primary data-[state=on]:hover:opacity-100",
       },
       size: {
@@ -29,11 +33,11 @@ const toggleVariants = cva(
   },
 );
 
-function ToggleGroup({ className, variant = "segmented", ...props }: ComponentProps<typeof ToggleGroupPrimitive.Root> & { variant?: "segmented" | "pill" | "swatch" }) {
+function ToggleGroup({ className, variant = "segmented", ...props }: ComponentProps<typeof ToggleGroupPrimitive.Root> & { variant?: "segmented" | "pill" | "chip" | "swatch" }) {
   return (
     <ToggleGroupPrimitive.Root
       data-slot="toggle-group"
-      className={cn("flex w-fit items-center", variant === "pill" || variant === "swatch" ? "flex-wrap gap-xs" : "gap-xxs rounded-sm bg-secondary p-xxs", className)}
+      className={cn("flex w-fit items-center", variant === "pill" || variant === "chip" || variant === "swatch" ? "flex-wrap gap-xs" : "gap-xxs rounded-sm bg-secondary p-xxs", className)}
       {...props}
     />
   );

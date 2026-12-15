@@ -137,6 +137,9 @@ export function CodeMirrorEditor({
   const bodyHost = useRef<HTMLDivElement>(null);
   const frontHost = useRef<HTMLDivElement>(null);
   const bodyView = useRef<EditorView | null>(null);
+  // Whether the document's language pack is in place (or it has none): the pack arrives by a dynamic import in the
+  // page's real time, so a picture of the editor (the docs' still check) waits for `ready` before it is taken.
+  const [language, setLanguage] = useState<"loading" | "ready">("loading");
   const frontView = useRef<EditorView | null>(null);
   // The last text this view sent the core or received from another view of
   // the document; the core's echo of anything else is a stale keystroke and
@@ -383,10 +386,12 @@ export function CodeMirrorEditor({
     const editor = bodyView.current;
     if (!editor) return;
     let cancelled = false;
+    setLanguage("loading");
     const loader = languageLoader(document.language, document.path);
     const apply = (extension: Extension | null) => {
       if (cancelled || bodyView.current !== editor) return;
       editor.dispatch({ effects: languageConf.reconfigure(extension ?? []) });
+      setLanguage("ready");
     };
     if (!loader) apply(null);
     else void loader().then(apply).catch(() => apply(null));
@@ -433,7 +438,7 @@ export function CodeMirrorEditor({
   }, [findRequest, findTarget]);
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-editor-codemirror="true">
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-editor-codemirror="true" data-editor-language={language}>
       {split ? (
         <div className="shrink-0 overflow-hidden border-b border-border" data-editor-frontmatter="true">
           <div ref={frontHost} data-editor-frontmatter-editor="true" />

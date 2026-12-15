@@ -3,7 +3,8 @@
 // waiting words, takes ✕, 보내기, 이어 보내기, 모두 지우기 and 되돌리기 on them, and ■ while the agent works; one before it shows neither.
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { layOutConversation, watchResizes } from "../components/desk/thread-test-layout";
 import type { PhoneAgent, ServerFrame } from "./protocol";
 import { pairOn, pairingPage } from "./pairingPage";
 
@@ -59,6 +60,8 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   await serve({ type: "hello", mac_name: "Mac", phone_id: "phone-a", name: null, vapid_public_key: "key", notifications: "off", ...hello });
   await serve({ type: "agents", groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", ...listed }] }], devices: [], interface_language: "en", color_theme: null });
   await act(async () => root.render(<App />));
+  // Its row stands in 쉬는 중, on the 에이전트 tab (mission-131).
+  await act(async () => container.querySelector<HTMLElement>('[data-phone-tab="agents"]')!.click());
   await act(async () => container.querySelector<HTMLElement>('[data-phone-agent="local|w1:p1"]')!.click());
   const field = () => container.querySelector<HTMLInputElement | HTMLTextAreaElement>("[data-phone-reply]")!;
   const type = (text: string) =>
@@ -83,7 +86,15 @@ async function openDetail(hello: Partial<Extract<ServerFrame, { type: "hello" }>
   return { container, socket, serve, field, type, submit, inputs, send, unmount };
 }
 
+// The conversation is the desktop's (`ThreadView`), which draws the rows its viewport reaches: a test window lays out none, so
+// it is given one, as the desktop's conversation tests give it.
+beforeEach(() => {
+  watchResizes();
+  layOutConversation();
+});
+
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });

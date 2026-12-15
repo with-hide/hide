@@ -32,4 +32,11 @@ describe("a job card's words", () => {
     expect(jobWorking(job({ activity: null }))).toBe(false);
     expect(jobLine(t, job({ activity: null, disconnected: true, now: "12분 전까지의 기록" }))).toBe("desk.job.disconnected · 12분 전까지의 기록");
   });
+
+  // Thread #77 (2026-12-10): a session its parent ended once its work was done read 실패 in the thread's list while its
+  // head said 끝남; an ended session says the word its head says, in no failure's colour.
+  it("says an ended session ended, as its head does, and never failed", () => {
+    expect(jobStateWords(t, job({ state: "ended", activity: null }))).toBe("desk.job.done");
+    expect(jobLine(t, job({ state: "ended", activity: null }))).toBe("desk.job.done");
+  });
 });

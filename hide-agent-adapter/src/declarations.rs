@@ -15,6 +15,29 @@ const RETIRED_CONTEXT_ABSENCE: CapabilityAbsence = CapabilityAbsence {
 
 /// What Cursor's chat store keeps of a step besides an answer's text: its
 /// kind alone, so its thread holds the requests and the answers.
+/// Grok's update records name the model a prompt is sent to and no effort;
+/// its session summary names the effort it runs at now, which no reply
+/// proves.
+const GROK_EFFORT_IN_SUMMARY_ONLY: CapabilityAbsence = CapabilityAbsence {
+    reason: "Grok's update records name the model a prompt is sent to (`_meta.modelId`) and no effort; only its session summary names the effort, which no reply proves.",
+    evidence: "hide-session/tests/fixtures/thread/reply/grok-1.0.106/updates.jsonl",
+    would_change: "A Grok update record names the effort a turn or a reply ran at.",
+};
+
+/// agy names the effort only inside its model's name.
+const ANTIGRAVITY_EFFORT_IN_MODEL: CapabilityAbsence = CapabilityAbsence {
+    reason: "agy's response names its model with the effort in the name (`gemini-4-neon-medium`) and no effort of its own.",
+    evidence: "hide-session/tests/fixtures/thread/reply/antigravity-1.5.27/transcript_full.jsonl",
+    would_change: "An agy response step names the effort it ran at apart from its model.",
+};
+
+/// Cursor's chat store is read for its steps' kinds only.
+const CURSOR_NO_CHOICE: CapabilityAbsence = CapabilityAbsence {
+    reason: "Cursor is retired and its reader is kept for old sessions; its chat store is read for steps and their kinds, never for the model or effort a reply ran with.",
+    evidence: "hide-session/tests/fixtures/thread/cursor-2026.10.01/login.json",
+    would_change: "Cursor is supported again and its chat store names the model a reply ran with.",
+};
+
 const CURSOR_STEP_KIND_ONLY: CapabilityAbsence = CapabilityAbsence {
     reason: "Cursor's chat store keeps a tool step's and a thought's kind and none of its input, output, image or change.",
     evidence: "hide-session/tests/fixtures/thread/cursor-2026.10.01/login.json",
@@ -198,6 +221,14 @@ const OMP_UPDATES: &[UpdateRoute] = &[
 // `AppData\Local\agy\bin` under the home folder: the documented page has
 // no update command, so the update is its install command, which installs
 // the newest release.
+/// The variable that turns agy's own update check off, as a name and the
+/// value agy reads. agy honours only the exact value `true`: with `1`,
+/// `TRUE` or `yes` (agy 1.5.27, measured 2026-12-10) a run still starts
+/// `agy --bg-updater`, which on Windows starts a console program from a
+/// process without a console, and Windows opens a terminal window for it.
+/// Every agy child Hide starts in the background (`hide_ai`'s Antigravity
+/// backend) and the journey's private home set it.
+pub const ANTIGRAVITY_UPDATE_OFF: (&str, &str) = ("AGY_CLI_DISABLE_AUTO_UPDATE", "true");
 const ANTIGRAVITY_INSTALL: &str = "https://antigravity.google/docs/getting-started?tab=cli";
 const ANTIGRAVITY_UPDATES: &[UpdateRoute] = &[
     UpdateRoute {
@@ -474,7 +505,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         titles: Support::Supported(SessionFormat::Grok),
         thread: Support::Supported(ThreadReading {
             format: SessionFormat::Grok,
-            absent: &[],
+            absent: &[(ThreadPart::Effort, GROK_EFFORT_IN_SUMMARY_ONLY)],
         }),
         composer: Support::Supported(Composer {
             region: Region::Box {
@@ -775,8 +806,8 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         key: AgentId::Antigravity,
         fake_home: journey::FakeHome::Exception {
             auto_update: Some(journey::AutoUpdate::Environment {
-                name: "AGY_CLI_DISABLE_AUTO_UPDATE",
-                value: "1",
+                name: ANTIGRAVITY_UPDATE_OFF.0,
+                value: ANTIGRAVITY_UPDATE_OFF.1,
             }),
             reason: "The API-key environment has not been proven.",
         },
@@ -834,7 +865,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         titles: Support::Supported(SessionFormat::Antigravity),
         thread: Support::Supported(ThreadReading {
             format: SessionFormat::Antigravity,
-            absent: &[],
+            absent: &[(ThreadPart::Effort, ANTIGRAVITY_EFFORT_IN_MODEL)],
         }),
         composer: Support::Supported(Composer {
             region: Region::BetweenRules,
@@ -956,6 +987,8 @@ pub(super) const RETIRED_CURSOR: AgentAdapter = AgentAdapter {
             (ThreadPart::Image, CURSOR_STEP_KIND_ONLY),
             (ThreadPart::FileChange, CURSOR_STEP_KIND_ONLY),
             (ThreadPart::CommandOutput, CURSOR_STEP_KIND_ONLY),
+            (ThreadPart::Model, CURSOR_NO_CHOICE),
+            (ThreadPart::Effort, CURSOR_NO_CHOICE),
         ],
     }),
     composer: Support::Unsupported(RETIRED_CONTEXT_ABSENCE),

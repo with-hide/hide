@@ -156,6 +156,14 @@ pub(super) struct WindowScreenPayload {
     pub(super) shown_there: Vec<String>,
 }
 
+/// Every Hide Bot thread whose replies a window or a view shows now, as the
+/// daemon sums their reports; sent whole only when that changes, so a repeat
+/// converges (`look.rs`).
+#[derive(Debug, Deserialize)]
+pub(super) struct WindowThreadPayload {
+    pub(super) threads: Vec<u64>,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct CreateWorkspacePayload {
     /// The device that holds the folder; this machine when absent. A
@@ -181,6 +189,11 @@ pub(super) struct CreateWorkspacePayload {
     /// adds row after row and tells each row's answer from the others'.
     #[serde(default)]
     pub(super) request_id: Option<String>,
+    /// An agent's `hide <path>` adds a temporary project
+    /// (`crate::model::TemporaryProject`); never on the wire, so the screen
+    /// only ever adds the operator's own.
+    #[serde(skip)]
+    pub(super) temporary: Option<crate::model::TemporaryProject>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -481,6 +494,9 @@ pub(super) struct HumanTurnDonePayload {
 #[serde(deny_unknown_fields)]
 pub(super) struct PhoneViewingPayload {
     pub(super) pane_ids: Vec<String>,
+    /// The Hide Bot threads phones have open, by number.
+    #[serde(default)]
+    pub(super) threads: Vec<u64>,
 }
 
 /// Every paired machine whose view of this one shows now, by its key, and
@@ -1174,6 +1190,8 @@ pub(super) struct MissionMaterialPayload {
 /// its link's token: an open one takes its area, a closed one opens again
 /// from what the link kept (PRD mission-human-gate D-20). Exactly one of
 /// `key` and `node` names the row's owner; any other press opens nothing.
+/// A press in a Hide Bot thread names `thread`, and the View opens on that
+/// thread's desk instead (operator decision 2026-12-09).
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MissionViewReopenPayload {
@@ -1188,6 +1206,9 @@ pub(super) struct MissionViewReopenPayload {
     /// (`LinkedView::reopen`); the phone's names one, the desktop's none.
     #[serde(default)]
     pub(super) request_id: Option<String>,
+    /// The Hide Bot thread the press was made in, whose desk it opens on.
+    #[serde(default)]
+    pub(super) thread: Option<u64>,
 }
 
 /// `mission_end`: the operator's `미션 종료` from a mission's map: the
@@ -1197,6 +1218,19 @@ pub(super) struct MissionViewReopenPayload {
 #[serde(deny_unknown_fields)]
 pub(super) struct MissionEndPayload {
     pub(super) mission: String,
+}
+
+/// `mission_rename`: a person names a mission from its map, or with `node`
+/// one of its nodes, or goes back to the plan's title with `null`
+/// (with-hide/hide#3465), answered on `status.mission_rename`.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct MissionRenamePayload {
+    pub(super) request_id: String,
+    pub(super) mission: String,
+    #[serde(default)]
+    pub(super) node: Option<String>,
+    pub(super) title: Option<String>,
 }
 
 /// `mission_handover`: the operator's 이어받기 of a Conductor that is still
@@ -1547,6 +1581,15 @@ pub(super) struct PeerMachinesPayload {
     pub(super) machines: Vec<crate::peer_machines::PeerMachine>,
 }
 
+/// How this machine's own Hide takes an update and whether it keeps itself
+/// matched, sent by hided when either changes (with-hide/hide#3786).
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct OwnUpdatesPayload {
+    pub(super) takes: crate::peer_machines::PeerTakes,
+    pub(super) auto_match: bool,
+}
+
 /// The panes of other machines' work on this machine, sent by hided
 /// whenever a guest's node said its panes changed (PRD device-connect-iroh
 /// D-77 (5)). The whole list each time, as the paired machines are.
@@ -1704,18 +1747,22 @@ pub(super) struct FirstRunDraftPayload {
     pub(super) devices: Option<Vec<String>>,
     pub(super) project_device: Option<String>,
     pub(super) project_form: Option<crate::model::FirstRunProjectForm>,
+    /// Absent leaves the way as it is; `null` takes it back (Back to the
+    /// picker), a way sets it.
+    #[serde(default, deserialize_with = "present")]
+    pub(super) way: Option<Option<crate::model::FirstRunWay>>,
+}
+
+/// A field that is present, `null` included, as `Some`; serde's `default`
+/// leaves an absent one `None`.
+fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
+    value: D,
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(value).map(Some)
 }
 
 #[derive(Debug, Deserialize)]
 pub(super) struct DesktopNotificationsSetPayload {
-    pub(super) enabled: bool,
-    /// The reopened wizard's Not now disables both with its one event.
-    #[serde(default)]
-    pub(super) done_enabled: Option<bool>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct DesktopNotificationsDoneSetPayload {
     pub(super) enabled: bool,
 }
 
@@ -1837,6 +1884,7 @@ pub(super) enum Event {
     BrowserState(BrowserStatePayload),
     ExternalOpen(ExternalOpenPayload),
     ExternalGrants(ExternalGrantsPayload),
+    ExternalForgotten(ExternalForgottenPayload),
     Attachment(AttachmentPayload),
     AttachmentReady(AttachmentCompletionPayload),
     AttachmentAction(AttachmentActionPayload),
@@ -1994,6 +2042,7 @@ pub(super) enum Event {
     MachineProfileConnect(MachineProfileConnectPayload),
     UiAttached(UiAttachedPayload),
     PeerMachines(PeerMachinesPayload),
+    OwnUpdates(OwnUpdatesPayload),
     GuestPanes(GuestPanesPayload),
     PeerWork(PeerWorkPayload),
     DeviceSwitch(DeviceSwitchPayload),
@@ -2026,7 +2075,6 @@ pub(super) enum Event {
     Automation(crate::automations::Call),
     FirstRunDraft(FirstRunDraftPayload),
     DesktopNotificationsSet(DesktopNotificationsSetPayload),
-    DesktopNotificationsDoneSet(DesktopNotificationsDoneSetPayload),
     ScreenIntroSeen(ScreenIntroSeenPayload),
     ChangesSelect(ChangesSelectPayload),
     GitWorktreeOpen(GitWorktreeOpenPayload),
@@ -2041,6 +2089,7 @@ pub(super) enum Event {
     SettingsCopyApply(super::settings_copy::SettingsCopyApplyPayload),
     MissionAnswer(MissionAnswerPayload),
     MissionEnd(MissionEndPayload),
+    MissionRename(MissionRenamePayload),
     MissionMaterial(MissionMaterialPayload),
     MissionViewReopen(MissionViewReopenPayload),
     MissionAttention(super::mission_health::MissionAttentionPayload),
@@ -2086,6 +2135,7 @@ pub(super) enum Event {
     RequestView(RequestViewPayload),
     WindowFocus(WindowFocusPayload),
     WindowScreen(WindowScreenPayload),
+    WindowThread(WindowThreadPayload),
     /// The card's refresh button, opening the delete confirmation, and a
     /// completed worktree removal. All three say "read again now" about a
     /// different set of readers, and none needs a target: the card is always
@@ -2417,6 +2467,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 _ => Err(invalid_payload("device_switch")),
             })
         }
+        "own_updates" => decode!(OwnUpdatesPayload, OwnUpdates),
         "peer_machines" => {
             decode!(PeerMachinesPayload, PeerMachines).and_then(|event| match &event {
                 Event::PeerMachines(payload) if crate::peer_machines::valid(&payload.machines) => {
@@ -2452,12 +2503,6 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "desktop_notifications_set" => {
             decode!(DesktopNotificationsSetPayload, DesktopNotificationsSet)
         }
-        "desktop_notifications_done_set" => {
-            decode!(
-                DesktopNotificationsDoneSetPayload,
-                DesktopNotificationsDoneSet
-            )
-        }
         "screen_intro_seen" => decode!(ScreenIntroSeenPayload, ScreenIntroSeen),
         "changes_select" => decode!(ChangesSelectPayload, ChangesSelect),
         "git_worktree_open" => decode!(GitWorktreeOpenPayload, GitWorktreeOpen),
@@ -2481,6 +2526,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         ),
         "mission_answer" => decode!(MissionAnswerPayload, MissionAnswer),
         "mission_end" => decode!(MissionEndPayload, MissionEnd),
+        "mission_rename" => decode!(MissionRenamePayload, MissionRename),
         "mission_material" => decode!(MissionMaterialPayload, MissionMaterial),
         "mission_view_reopen" => decode!(MissionViewReopenPayload, MissionViewReopen),
         "mission_attention" => decode!(
@@ -2521,6 +2567,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "request_view" => decode!(RequestViewPayload, RequestView),
         "window_focus" => decode!(WindowFocusPayload, WindowFocus),
         "window_screen" => decode!(WindowScreenPayload, WindowScreen),
+        "window_thread" => decode!(WindowThreadPayload, WindowThread),
         "cleanup_review" => decode!(CleanupReviewPayload, CleanupReview),
         "cleanup_confirm" => decode!(CleanupConfirmPayload, CleanupConfirm),
         "cleanup_dismiss" => Ok(Event::CleanupDismiss),
@@ -2570,6 +2617,7 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
                 .ok_or_else(|| invalid_payload(&kind))
         }
         "external_grants" => decode!(ExternalGrantsPayload, ExternalGrants),
+        "external_forgotten" => decode!(ExternalForgottenPayload, ExternalForgotten),
         _ => Err(EventValidationError {
             kind: "event.unknown_kind",
             message: format!("Unknown event kind: {kind}"),
@@ -2693,6 +2741,7 @@ impl Runtime {
             Event::BrowserState(payload) => self.record_browser_state(payload),
             Event::ExternalOpen(payload) => self.open_external(payload),
             Event::ExternalGrants(payload) => self.keep_external_grants(payload),
+            Event::ExternalForgotten(payload) => self.forget_external_grants(payload),
             Event::SessionsRefresh => self.request_sessions_refresh(),
             Event::LinksOpen(payload) => self.open_links(payload),
             Event::SessionRecordOpen(payload) => self.open_session_record(payload),
@@ -2889,6 +2938,15 @@ impl Runtime {
             }
             Event::PeerWork(payload) => self.take_peer_work(&payload.key, payload.work),
             Event::DeviceSwitch(payload) => self.device_switch(payload),
+            Event::OwnUpdates(payload) => {
+                let told = Some(crate::peer_machines::OwnUpdates {
+                    takes: payload.takes,
+                    auto_match: payload.auto_match,
+                });
+                let changed = self.snapshot.navigator.own_updates != told;
+                self.snapshot.navigator.own_updates = told;
+                changed
+            }
             Event::PeerMachines(payload) => {
                 let mut machines = payload.machines;
                 self.name_helper_devices(&mut machines);
@@ -2900,7 +2958,8 @@ impl Runtime {
                     self.feed_usage_sources();
                 }
                 self.core_machines_told();
-                changed
+                let failed = changed && self.note_peer_update_failures();
+                changed || failed
             }
             Event::AiSettings(payload) => self.apply_ai_settings(payload),
             Event::RetryConnect(payload) => self.retry_remote_device(&payload.target_id),
@@ -2934,6 +2993,7 @@ impl Runtime {
                         payload.path,
                         payload.label,
                         payload.confirmed_outside_home,
+                        payload.temporary,
                     );
                 }
                 // Hide Bot's folders, a bot's among them, are never a project
@@ -2998,9 +3058,43 @@ impl Runtime {
                                     && row.path.trim_end_matches('/') == wanted
                             });
                         if let Some(existing) = registered {
+                            let (id, label) = (existing.id.clone(), existing.label.clone());
+                            // The operator adding a temporary project takes it
+                            // as theirs, which is the add they asked for; an
+                            // agent's add leaves it as it is.
+                            if payload.temporary.is_none() && self.take_temporary_project(&id) {
+                                // It comes forward as a project just added does.
+                                let checkout = self
+                                    .snapshot
+                                    .navigator
+                                    .workspaces
+                                    .iter()
+                                    .find(|workspace| workspace.id == id)
+                                    .and_then(|workspace| {
+                                        workspace
+                                            .checkouts
+                                            .iter()
+                                            .find(|checkout| {
+                                                checkout.path.trim_end_matches('/') == wanted
+                                            })
+                                            .or_else(|| workspace.checkouts.first())
+                                    })
+                                    .map(|checkout| checkout.id.clone());
+                                if let Some(checkout) = checkout {
+                                    self.focus_checkout(&id, &checkout);
+                                }
+                                let node = self.node.as_str().to_owned();
+                                self.settle_project_open(
+                                    &node,
+                                    &payload.path,
+                                    Ok(()),
+                                    super::project_open::Forward::Checkout,
+                                );
+                                return true;
+                            }
                             self.set_error(
                                 "workspace.create_registered",
-                                format!("{} is already a project", existing.label),
+                                format!("{label} is already a project"),
                                 false,
                             );
                             let node = self.node.as_str().to_owned();
@@ -3031,6 +3125,7 @@ impl Runtime {
                         payload.label,
                         payload.initialize_git,
                         payload.new_folder,
+                        payload.temporary,
                         self.snapshot.ui_state.workspace_registrations.clone(),
                     );
                     if let Err(message) = result {
@@ -3066,6 +3161,8 @@ impl Runtime {
                 true
             }
             Event::CreateTab(payload) => {
+                // A tab the operator opens in a temporary project makes it theirs.
+                self.take_temporary_project(&payload.workspace_id);
                 let Some((workspace_id, checkout_id, cwd, host)) = self
                     .snapshot
                     .navigator
@@ -3246,7 +3343,12 @@ impl Runtime {
                         ids.sort();
                     }
                 }
-                let mut changed = self.focus_checkout(&payload.workspace_id, &payload.checkout_id);
+                // The operator chose the checkout, not a tab or session in it:
+                // it comes forward on their own collection, never a bot's.
+                let own =
+                    self.select_own_agent_group_of(&payload.workspace_id, &payload.checkout_id);
+                let mut changed =
+                    own | self.focus_checkout(&payload.workspace_id, &payload.checkout_id);
                 // The display follows whenever the checkout came forward: a
                 // later failure inside the checkout focus (a pane projection
                 // worker) must not leave the checkout moved without it.
@@ -4378,6 +4480,9 @@ impl Runtime {
                 }
                 let size = (payload.rows, payload.cols);
                 let previous = self.terminal_sizes.insert(payload.pane_id.clone(), size);
+                if previous != Some(size) {
+                    self.measure_pane_tab(&payload.pane_id, size);
+                }
                 // A view reporting the size the pane is already running at is
                 // the common case right after an attach. Sending it on would
                 // make the engine answer with a second full frame for a size that
@@ -4544,7 +4649,9 @@ impl Runtime {
                 changed || payload.refresh
             }
             Event::OverviewOpenResult(payload) => self.open_result(&payload.pane_id),
-            Event::PhoneViewing(payload) => self.set_phone_viewing(payload.pane_ids),
+            Event::PhoneViewing(payload) => {
+                self.set_phone_viewing(payload.pane_ids, payload.threads)
+            }
             Event::RemoteViews(payload) => {
                 self.set_remote_views(payload.machines, payload.keyboards)
             }
@@ -4555,6 +4662,7 @@ impl Runtime {
             Event::WindowFocus(payload) => {
                 self.set_window_focus(payload.focused.then_some(payload.screen))
             }
+            Event::WindowThread(payload) => self.set_shown_threads(payload.threads),
             Event::WindowScreen(payload) => {
                 self.set_window_screen(payload.screen, payload.shown_there)
             }
@@ -4666,6 +4774,7 @@ impl Runtime {
                 },
             ),
             Event::MissionEnd(payload) => self.mission_end_event(&payload.mission),
+            Event::MissionRename(payload) => self.mission_rename_event(payload),
             Event::MissionMaterial(payload) => {
                 self.mission_material_event(&payload.mission, payload.key)
             }
@@ -4729,10 +4838,8 @@ impl Runtime {
             Event::Access(event) => self.access_event(event),
             Event::Automation(call) => self.automation_event(call),
             Event::FirstRunDraft(payload) => self.update_first_run_draft(payload),
-            Event::DesktopNotificationsSet(payload) => self
-                .set_desktop_notification_preferences(Some(payload.enabled), payload.done_enabled),
-            Event::DesktopNotificationsDoneSet(payload) => {
-                self.set_desktop_notification_preferences(None, Some(payload.enabled))
+            Event::DesktopNotificationsSet(payload) => {
+                self.set_desktop_notifications(payload.enabled)
             }
             Event::ScreenIntroSeen(payload) => self.mark_screen_intro_seen(payload.screen),
             Event::UsagePinSet(payload) => {
@@ -4980,6 +5087,8 @@ impl Runtime {
                         .as_deref()
                         .and_then(RightPanelSection::parse)
                         .unwrap_or(current.right_panel_section),
+                    // The lane's publish owns it; a ui_state event never moves it.
+                    explorer_shown: current.explorer_shown,
                     resolved_sessions: current.resolved_sessions,
                     revisit_sessions: current.revisit_sessions,
                     pinned_sessions: current.pinned_sessions,
@@ -5092,7 +5201,6 @@ impl Runtime {
                     product_analytics_enabled: current.product_analytics_enabled,
                     rail_counts_shown: current.rail_counts_shown,
                     product_active_days: current.product_active_days,
-                    desktop_notifications_done: current.desktop_notifications_done,
                     screen_intros_seen: current.screen_intros_seen,
                     // A width outside the drag's range keeps the last one; the
                     // shell never sends it, so there is nothing to show.

@@ -220,6 +220,7 @@ where
             session_id: &ask.session,
             prompt: Some(prompt),
             task_context: scope.task_context.as_deref(),
+            card_owner: None,
         },
         expired,
     )

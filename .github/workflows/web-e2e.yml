@@ -30,6 +30,9 @@
 # a shard's share repeats on several runners. Every shard keeps its completed
 # runs, `repeat total` adds them up for the caller, and none files a flaky
 # issue: a retry is what classifies a test as flaky, and this run has none.
+# `leave-out` names the known flaky tests the repeat lane's count left out,
+# which every shard inverts out of its listing and its run with Playwright's
+# `--test-list-invert` (`leave_out_known_flaky_web` in `scripts/ci-repeat.py`).
 name: web e2e lane
 
 on:
@@ -66,11 +69,21 @@ on:
         type: string
         required: false
         default: ""
+      repeat-expected:
+        description: Digest of the filtered web test names for a repeat, or manual for a hand run.
+        type: string
+        required: false
+        default: ""
       repeat-parts:
         description: With `specs`, how many parts the repeat is cut into; the tests are dealt into `shards / repeat-parts` groups.
         type: number
         required: false
         default: 1
+      leave-out:
+        description: With `specs`, a JSON list of `file › title` tests the repeat leaves out, its known flaky tests the pull request does not change.
+        type: string
+        required: false
+        default: "[]"
       table:
         description: The suite's duration table for this system's runner; a system records its own.
         type: string
@@ -347,6 +360,8 @@ jobs:
           HIDE_E2E_TRACE: "1"
           GREP: ${{ inputs.grep }}
           SPECS: ${{ inputs.specs }}
+          LEAVE_OUT: ${{ inputs.leave-out }}
+          EVENT: ${{ github.event_name }}
           REPEAT: ${{ inputs.repeat }}
           SHARD: ${{ format('{0}/{1}', matrix.shard, inputs.shards) }}
           PARTS: ${{ inputs.repeat-parts }}
@@ -375,6 +390,12 @@ jobs:
             # shellcheck disable=SC2086 # the spec paths hold no space or glob character
             python3 scripts/ci-repeat.py spec-patterns $SPECS > "$RUNNER_TEMP/web-e2e-specs.txt"
             while IFS= read -r pattern; do filters+=("$pattern"); done < "$RUNNER_TEMP/web-e2e-specs.txt"
+            # The known flaky tests the count left out stay out of this
+            # shard's listing, its dealing and its run alike.
+            python3 scripts/ci-repeat.py leave-out-list --tests "${LEAVE_OUT:-[]}" > "$RUNNER_TEMP/web-e2e-leave-out.txt"
+            if [ -s "$RUNNER_TEMP/web-e2e-leave-out.txt" ]; then
+              filters+=(--test-list-invert "$RUNNER_TEMP/web-e2e-leave-out.txt")
+            fi
             flags+=(--retries=0 --repeat-each="$times")
             echo "repeat: shard $SHARD runs test group $deal $times times of $REPEAT x $SPECS" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
@@ -406,6 +427,9 @@ jobs:
             bash scripts/verify-web.sh web e2e-list --reporter=list --test-list "$shard_file" ${filters[@]+"${filters[@]}"} > "$RUNNER_TEMP/web-e2e-shard-list.txt"
             python3 scripts/e2e-shard.py check --table "$table" --shard "$deal" "$list" "$RUNNER_TEMP/web-e2e-shard-list.txt"
             filters+=(--test-list "$shard_file")
+          elif [ -n "$SPECS" ] && [ "${EVENT:-}" = workflow_dispatch ]; then
+            # Hand runs have no count job listing. List with the runner's own filters.
+            bash scripts/verify-web.sh web e2e-list --reporter=list ${filters[@]+"${filters[@]}"} > "$RUNNER_TEMP/web-e2e-shard-list.txt"
           fi
           bash scripts/verify-web.sh web e2e ${flags[@]+"${flags[@]}"} ${filters[@]+"${filters[@]}"}
       - name: Report completed repeat runs
@@ -413,12 +437,14 @@ jobs:
         if: inputs.specs != ''
         timeout-minutes: 2
         env:
+          EVENT: ${{ github.event_name }}
           SHARD_INDEX: ${{ matrix.shard }}
         run: |
-          completed=$(python3 scripts/ci-repeat.py report --playwright web/e2e-report.json)
-          echo "$completed"
           mkdir -p "$RUNNER_TEMP/repeat-completed"
-          echo "${completed#completed=}" > "$RUNNER_TEMP/repeat-completed/$SHARD_INDEX.txt"
+          plan=()
+          if [ "$EVENT" = workflow_dispatch ]; then plan=(--planned "$RUNNER_TEMP/web-e2e-shard-list.txt"); fi
+          python3 scripts/ci-repeat.py report --playwright web/e2e-report.json \
+            --manifest "$RUNNER_TEMP/repeat-completed/$SHARD_INDEX.json" ${plan[@]+"${plan[@]}"}
       - name: Keep this shard's completed repeat runs
         if: inputs.specs != ''
         uses: actions/upload-artifact@v7
@@ -511,4 +537,9 @@ jobs:
         timeout-minutes: 2
         env:
           SHARDS: ${{ inputs.shards }}
-        run: python3 scripts/ci-repeat.py total --shards "$SHARDS" "$RUNNER_TEMP"/repeat-completed/*.txt
+          REPEAT: ${{ inputs.repeat }}
+          PARTS: ${{ inputs.repeat-parts }}
+          EXPECTED: ${{ github.event_name == 'workflow_dispatch' && 'manual' || inputs.repeat-expected }}
+        run: |
+          python3 scripts/ci-repeat.py total --shards "$SHARDS" --repeat "$REPEAT" --parts "$PARTS" \
+            --expected "$EXPECTED" "$RUNNER_TEMP"/repeat-completed/*.json

@@ -11,6 +11,7 @@ import { cn } from "./lib/utils";
 import {
   type AgentRow,
   focusedCheckout,
+  frontTabs,
   layoutForTab,
   type LayoutNode,
   localDeviceId,
@@ -93,9 +94,7 @@ const EMPTY_TRANSPORTS: TerminalPane[] = [];
  */
 export function PairPaneCanvas({ paneId, actions }: { paneId: string; actions: Actions }) {
   // A connected device's pane is found in that device's session (B31).
-  const tab = useShellStore((s) => [focusedCheckout(s.rest), ...(s.rest?.status?.remote ?? []).flatMap((row) => row.session?.workspaces.flatMap((workspace) => workspace.checkouts) ?? [])]
-    .flatMap((checkout) => checkout?.tabs ?? [])
-    .find((row) => row.panes.some((pane) => pane.id === paneId)) ?? null);
+  const tab = useShellStore((s) => frontTabs(s.rest).find((row) => row.panes.some((pane) => pane.id === paneId)) ?? null);
   const local = useShellStore((s) => remoteTargetOfPane(s.rest, paneId) === null);
   const transport = useShellStore((s) => s.rest?.terminal?.panes?.find((row) => row.pane_id === paneId));
   const scale = useShellStore((s) => s.rest?.ui_state?.pane_text_scales?.[paneId] ?? 1);

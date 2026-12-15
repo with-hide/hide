@@ -7,6 +7,8 @@ import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import { MissionMap } from "./MissionMap";
+import { MissionTitleField, useMissionRenaming } from "./components/mission-title-field";
+import { missionOf } from "./missions";
 import { PlanMap } from "./PlanMap";
 import { ProjectCostView, RemainsView, WorktreesView } from "./ProjectDetail";
 import { RunSummaryCard } from "./AutomationRunSummary";
@@ -15,7 +17,7 @@ import { PrCardView } from "./PrCard";
 import { SlotSessionRecord } from "./SessionRecord";
 import { cardPath, cardTitle } from "./cardTitle";
 import { OpenerMark } from "./ViewComments";
-import { CardPlaceContext, useDeskFront } from "./deskFront";
+import { CardOnDesk, useDeskFront } from "./deskFront";
 import { workKey } from "./sessionWork";
 import { catalogWorkspaces, type DetailItem, type ViewOpener } from "./snapshot";
 import { useShellStore } from "./store";
@@ -55,6 +57,18 @@ export function DetailIcon({ item, className }: { item: DetailItem; className?: 
   return <Icon aria-hidden="true" className={cn(className, look?.tone)} data-detail-mark={state ?? undefined} />;
 }
 
+function CardName({ name }: { name: string }) {
+  return <span className="min-w-0 flex-1 truncate text-muted-foreground" data-card-name="true">{name}</span>;
+}
+
+/** A mission card's name, which the map's ⋯ › 이름 바꾸기… turns into its title's field (issue 3465). */
+function MissionCardName({ missionId, name, actions }: { missionId: string; name: string; actions: Actions }) {
+  const mission = useShellStore((s) => missionOf(s.rest, missionId));
+  const rename = useMissionRenaming(missionId, null);
+  if (!mission || !rename.renaming) return <CardName name={name} />;
+  return <MissionTitleField mission={mission} onDone={rename.end} actions={actions} boxClassName="w-(--size-mission-side) flex-none" />;
+}
+
 /**
  * A card tab's body: its path line, as a file's path toolbar stands over a
  * file (PRD lane-desk-pair-view D-30), with what the card points at
@@ -67,8 +81,7 @@ export function DetailIcon({ item, className }: { item: DetailItem; className?: 
 export function CardBody({ item, ownerPane = null, actions }: { item: DetailItem; ownerPane?: string | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const name = useShellStore((s) => cardPath(s, t, item));
-  const place = useContext(CardPlaceContext);
-  const front = useDeskFront(item, place);
+  const front = useDeskFront(item, useContext(CardOnDesk));
   const ownerRow = useShellStore((s) => (ownerPane ? s.agents.find((row) => row.pane_id === ownerPane) ?? null : null));
   const owner: ViewOpener | null = ownerRow ? { name: ownerRow.identity_label, provider: ownerRow.agent_kind, device_id: ownerRow.device_id, pane_id: ownerRow.pane_id, resumable: false } : null;
   const key = item.kind === "pull_request" ? `pr:${item.workspace_id}:${item.number}` : item.kind === "mission" ? `mission:${item.mission}` : item.kind === "record" || item.kind === "plan" ? `${item.kind}:${workKey(item.session)}` : item.kind === "branch" ? `branch:${item.workspace_id}:${item.row}:${item.path ?? ""}` : item.kind === "automation_run" ? `automation_run:${item.automation}:${item.run}` : `${item.kind}:${item.workspace_id}`;
@@ -83,7 +96,7 @@ export function CardBody({ item, ownerPane = null, actions }: { item: DetailItem
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground" data-card={item.kind}>
       <div className="flex h-[var(--size-tab-strip)] shrink-0 items-center gap-xxs border-b border-border bg-card px-xs text-caption" data-card-head="true">
-        <span className="min-w-0 flex-1 truncate text-muted-foreground" data-card-name="true">{name}</span>
+        {item.kind === "mission" ? <MissionCardName missionId={item.mission} name={name} actions={actions} /> : <CardName name={name} />}
         {item.kind === "mission" ? (
           <>
             {/* The sidebar's 미션 row's own mark, so the button reads as the way to the same screen. */}
@@ -104,7 +117,7 @@ export function CardBody({ item, ownerPane = null, actions }: { item: DetailItem
         {item.kind === "pull_request"
           ? <PrCardView workspaceId={item.workspace_id} number={item.number} actions={actions} front={front} />
           : item.kind === "mission"
-            ? <MissionMap missionId={item.mission} actions={actions} onNode={place?.onMissionNode} />
+            ? <MissionMap missionId={item.mission} actions={actions} />
             : item.kind === "plan"
               ? <PlanMap session={item.session} actions={actions} />
               : item.kind === "worktrees"

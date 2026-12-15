@@ -94,8 +94,39 @@
 }
 
 /*
- * A reply's quote pressed (PRD Hide Bot 2 B14): the quoted post's row lights with the selected fill and fades back
- * over --motion-quote-found seconds, once, at the moment it is found; at rest it is drawn as any other row.
+ * A bot room's post its thread's dot says to read (with-hide/hide issue 3819), on a faint wash of the dot's own colour
+ * (operator 2026-12-10, thread-bg-colors mockup): a finished reply's green (`--wash-done`), a question's yellow
+ * (`--wash-turn`); the class is picked from the dot (`threadWash`).
+ * The washes are see-through fill tokens, written as plain colours that the phone's iOS 15 WebView draws as written, laid as a layer under the
+ * row's content so it sits over the row's hover fill and under its words; the row is its own stacking context.
+ */
+@layer utilities {
+  .wash-done,
+  .wash-turn {
+    isolation: isolate;
+  }
+  /* Flat, never nested under the class: iOS 15 reads no CSS nesting either. */
+  .wash-done::before,
+  .wash-turn::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    pointer-events: none;
+  }
+  .wash-done::before {
+    background-color: var(--wash-done);
+  }
+  .wash-turn::before {
+    background-color: var(--wash-turn);
+  }
+}
+
+/*
+ * A reply's quote pressed (PRD Hide Bot 2 B14), or a tray's question: the message gone to lights with the accent at
+ * --opacity-subtle-fill, lighter than a selection since it covers a whole message (operator 2026-12-07), and fades
+ * back over --motion-quote-found seconds, once, at the moment it is found (`FoundWash`); at rest it is drawn as any
+ * other row.
  */
 @theme inline {
   --animate-quote-found: quote-found calc(var(--motion-quote-found) * 1s) ease-out 1;
@@ -103,7 +134,7 @@
 @keyframes quote-found {
   0%,
   40% {
-    background-color: var(--color-selected);
+    background-color: color-mix(in oklab, var(--primary) calc(var(--opacity-subtle-fill) * 100%), transparent);
   }
   100% {
     background-color: transparent;
@@ -396,6 +427,17 @@ html[data-view-drag="row-resize"] * {
   scroll-padding-top: var(--size-sidebar-section-header);
 }
 
+/* Keeping Korean words whole is one rule (DESIGN_GUIDE.md, Screen rules):
+   Tailwind's `break-keep` (word-break: keep-all) alone turns a Japanese or
+   Chinese sentence, which has no spaces, into one word that widens its box,
+   so here it also breaks a run that would overflow anywhere. Tailwind emits
+   its own keep-all beside this; the two agree. No line pairs `break-keep`
+   with another wrap class (`check-web-tokens.mjs`). */
+@utility break-keep {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 /* A container tinted with a status colour: the secondary and outline buttons
    inside it take a fill of that colour instead of grey, and lose their
    stroke, so the container's own edge is the only line (DESIGN_GUIDE.md,
@@ -408,6 +450,91 @@ html[data-view-drag="row-resize"] * {
   --secondary: color-mix(in srgb, var(--tone) calc(var(--opacity-selected-fill) * 100%), transparent);
   --accent: color-mix(in srgb, var(--tone) calc(var(--opacity-emphasis-fill) * 100%), transparent);
   & :is([data-variant="secondary"], [data-variant="outline"]):not(.border-dashed) { border-color: transparent; }
+}
+
+/* A badge on a bot face's corner (its dot, the answering agent's logo, the
+   person of a bot that works as the operator) is cut out of the face: the face
+   is masked with a hole of the badge's own shape grown by the cutout's width,
+   so whatever lies under the face shows through around the badge, on every
+   surface, hover and selection, and no colour is painted (operator
+   2026-12-05). Each face size sets its corner's badge once, below
+   (`badge-corner-*`, picked by `CORNER` in
+   `web/src/components/bot-mark.tsx`): `--badge-top-*` for a dot on the
+   upper-right corner, `--badge-bottom-*` for a badge on the lower-right one,
+   each its size, how far it stands out past the face's edges, the cutout's
+   width and its corner radius (round by default); the badge is placed and
+   sized from the same variables, so the hole cannot drift from it. The hole
+   is the union of two crossed bars and four corner circles, taken out of the
+   whole face. */
+@utility badge-corner-tile-dot {
+  --badge-top-size: var(--size-hide-badge);
+  --badge-top-out: var(--spacing-xxs);
+  --badge-top-cut: var(--spacing-xxs);
+}
+@utility badge-corner-reply-dot {
+  --badge-top-size: var(--size-status-mark);
+  --badge-top-out: var(--size-reply-bar-badge-ring);
+  --badge-top-cut: var(--size-reply-bar-badge-ring);
+}
+@utility badge-corner-reply-agent {
+  --badge-bottom-size: var(--size-agent-mark);
+  --badge-bottom-out: var(--spacing-xs);
+  --badge-bottom-cut: var(--size-reply-bar-badge-ring);
+  --badge-bottom-radius: var(--radius-reply-bar-agent);
+}
+@utility badge-corner-message-agent {
+  --badge-bottom-size: var(--size-bot-face-badge-message);
+  --badge-bottom-out: var(--spacing-xxs);
+  --badge-bottom-cut: var(--spacing-xxs);
+  --badge-bottom-radius: var(--radius-xs);
+}
+@utility badge-hole {
+  --badge-hole-c: var(--badge-hole-cut);
+  --badge-hole-w: calc(var(--badge-hole-size) + 2 * var(--badge-hole-c));
+  --badge-hole-r: calc(var(--badge-hole-radius, calc(var(--badge-hole-size) / 2)) + var(--badge-hole-c));
+  --badge-hole-o: calc(-1 * (var(--badge-hole-out) + var(--badge-hole-c)));
+  --badge-hole-i: calc(var(--badge-hole-o) + var(--badge-hole-r));
+  --badge-hole-f: calc(var(--badge-hole-o) + var(--badge-hole-w) - 2 * var(--badge-hole-r));
+  --badge-hole-dot: radial-gradient(closest-side, black calc(100% - var(--size-hairline) / 2), transparent);
+  mask-image: linear-gradient(black 0 0), linear-gradient(black 0 0), linear-gradient(black 0 0),
+    var(--badge-hole-dot), var(--badge-hole-dot), var(--badge-hole-dot), var(--badge-hole-dot);
+  mask-size: 100% 100%,
+    var(--badge-hole-w) calc(var(--badge-hole-w) - 2 * var(--badge-hole-r)),
+    calc(var(--badge-hole-w) - 2 * var(--badge-hole-r)) var(--badge-hole-w),
+    calc(2 * var(--badge-hole-r)) calc(2 * var(--badge-hole-r)), calc(2 * var(--badge-hole-r)) calc(2 * var(--badge-hole-r)),
+    calc(2 * var(--badge-hole-r)) calc(2 * var(--badge-hole-r)), calc(2 * var(--badge-hole-r)) calc(2 * var(--badge-hole-r));
+  mask-repeat: no-repeat;
+  mask-composite: subtract, add, add, add, add, add, add;
+}
+@utility badge-hole-top {
+  --badge-hole-size: var(--badge-top-size);
+  --badge-hole-out: var(--badge-top-out);
+  --badge-hole-cut: var(--badge-top-cut);
+  --badge-hole-radius: var(--badge-top-radius, calc(var(--badge-top-size) / 2));
+  @apply badge-hole;
+  mask-position: 0 0, right var(--badge-hole-o) top var(--badge-hole-i), right var(--badge-hole-i) top var(--badge-hole-o),
+    right var(--badge-hole-o) top var(--badge-hole-o), right var(--badge-hole-f) top var(--badge-hole-o),
+    right var(--badge-hole-o) top var(--badge-hole-f), right var(--badge-hole-f) top var(--badge-hole-f);
+}
+@utility badge-hole-bottom {
+  --badge-hole-size: var(--badge-bottom-size);
+  --badge-hole-out: var(--badge-bottom-out);
+  --badge-hole-cut: var(--badge-bottom-cut);
+  --badge-hole-radius: var(--badge-bottom-radius, calc(var(--badge-bottom-size) / 2));
+  @apply badge-hole;
+  mask-position: 0 0, right var(--badge-hole-o) bottom var(--badge-hole-i), right var(--badge-hole-i) bottom var(--badge-hole-o),
+    right var(--badge-hole-o) bottom var(--badge-hole-o), right var(--badge-hole-f) bottom var(--badge-hole-o),
+    right var(--badge-hole-o) bottom var(--badge-hole-f), right var(--badge-hole-f) bottom var(--badge-hole-f);
+}
+
+/*
+ * A logo laid under the one before it in a stack (`LogoStack`, a bot thread's
+ * sessions line): cut where that logo stands, its overlap, and a sliver of air
+ * after it, so whatever ground the row has (a wash, the hover, the selection)
+ * shows between them and no colour is painted, as a badge's cutout does.
+ */
+@utility logo-under {
+  mask-image: linear-gradient(to right, transparent calc(var(--spacing-xxs) * 2), black calc(var(--spacing-xxs) * 2));
 }
 
 /* A filled control's hover: --secondary and --accent both see through, so the

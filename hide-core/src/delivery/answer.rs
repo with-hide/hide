@@ -387,13 +387,13 @@ pub struct RegisterCheck {
 
 /// `hide inbox`: the caller's letters as one bundle, as a handover gives
 /// them (`docs/delivery.md`, One bundle per handover).
-#[derive(Serialize, JsonSchema)]
+#[derive(Default, Serialize, JsonSchema)]
 pub struct Inbox {
     /// The letters shown in full, grouped by sender.
     pub letters: Vec<Letter>,
-    /// The caller's own letters that went undelivered, returned to it: each
-    /// names the recipient that did not get it, and `bell_failure` why its
-    /// last bell failed when one did.
+    /// The caller's own letters that went undelivered, returned to it until
+    /// acknowledged with `hide letter ack <id>`: each names the recipient that
+    /// did not get it, and `bell_failure` why its last bell failed when one did.
     pub returned: Vec<Letter>,
     /// Per sender, the older letters the bundle folded, oldest first; each
     /// opens with `hide letter show <id>`.
@@ -468,6 +468,8 @@ const OMITTED: &[&str] = &[
     "last_write_mark",
     "names",
     "resting_since_unix_ms",
+    "return_acknowledged_at_unix_ms",
+    "sent_to",
 ];
 
 /// Marks every property of every object schema in `schema` required, but
@@ -523,8 +525,23 @@ mod tests {
         let inbox = schemas["inbox"]["required"].as_array().unwrap();
         assert!(inbox.contains(&json!("folded")));
         assert!(!inbox.contains(&json!("ack_command")));
-        let letter = &schemas["inbox"]["definitions"]["Letter"]["required"];
-        assert!(letter.as_array().unwrap().contains(&json!("reply_to")));
+        for letter in [
+            &schemas["letter"],
+            &schemas["inbox"]["definitions"]["Letter"],
+        ] {
+            let required = letter["required"].as_array().unwrap();
+            assert!(required.contains(&json!("reply_to")));
+            assert!(!required.contains(&json!("sent_to")));
+            assert!(!required.contains(&json!("return_acknowledged_at_unix_ms")));
+            assert_eq!(
+                letter["properties"]["sent_to"]["type"],
+                json!(["string", "null"])
+            );
+            assert_eq!(
+                letter["properties"]["return_acknowledged_at_unix_ms"]["type"],
+                json!(["integer", "null"])
+            );
+        }
         assert_eq!(
             schemas["agent"]["definitions"]["Runtime"]["enum"],
             json!(["running", "asleep", "closed", "ended"])

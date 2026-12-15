@@ -16,7 +16,7 @@ import threading
 import time
 import urllib.request
 
-from .processes import COMMAND_SECONDS, GUARDIAN_FAILURES, MAX_FAILURE_REASON, MAX_OUTPUT, Cancelled, OwnedProcesses, ProcessError
+from .processes import COMMAND_SECONDS, GUARDIAN_ENDED, GUARDIAN_FAILURES, MAX_FAILURE_REASON, MAX_OUTPUT, Cancelled, OwnedProcesses, ProcessError
 from .protection import ProtectionError, beneath, private_directory, validate_isolation, write_private
 from .system import PaneShell, exe, git, home_env, remove_pane_files, remove_tree, temp_env, tool_path
 from .timing import Deadline, ObservationTimeout
@@ -168,9 +168,18 @@ class ResidentOutput:
     def guardian_failures(self):
         """Why the resident's guardian failed or ended it, from the lines it
         wrote beside the resident's own output."""
+        return [line[:MAX_FAILURE_REASON] for line in self.guardian_lines(GUARDIAN_FAILURES)]
+
+    def guardian_lines(self, prefixes):
         with self.lock:
             text = bytes(self.data).decode("utf-8", errors="replace")
-        return [line[:MAX_FAILURE_REASON] for line in text.splitlines() if line.startswith(GUARDIAN_FAILURES)]
+        return [line for line in text.splitlines() if line.startswith(prefixes)]
+
+
+def runnable(program: Path) -> bool:
+    """Whether a build left `program` as a program: a file of its own that can run. A build can exit 0 and
+    leave neither (agent_journey/daily.py, `build`)."""
+    return not program.is_symlink() and program.is_file() and os.access(program, os.X_OK)
 
 
 class Runtime:
@@ -212,9 +221,8 @@ class Runtime:
                          *(Path(value) for value in home_env(self.home).values())):
                 private_directory(path)
             # No CLI runs before the preceding rejection boundary.
-            for file in (self.hided, self.hide):
-                if file.is_symlink() or not file.is_file() or not os.access(file, os.X_OK):
-                    raise ProtectionError("build_this_worktrees_hided_and_hide_first")
+            if not (runnable(self.hided) and runnable(self.hide)):
+                raise ProtectionError("build_this_worktrees_hided_and_hide_first")
             base = clean_env(private=private_env)
             base.update(**home_env(self.home), **self.shell.environment(self.home),
                         **{name: str(self.home / folder) for name, folder in XDG_FOLDERS.items()},
@@ -283,7 +291,16 @@ class Runtime:
         """The output the resident started as `label` has written so far."""
         return next(output for _, output, name in self.servers if name == label)
 
+    def ended(self, label):
+        """What the memory cap ended of the resident `label`'s tree while the
+        resident went on, one line per process, oldest first
+        (processes.over_memory_cap): its guardian's lines on Unix, its job's
+        on Windows."""
+        child, output = next((child, output) for child, output, name in self.servers if name == label)
+        return output.guardian_lines(GUARDIAN_ENDED) + self.owner.ended(child)
+
     def start(self) -> dict:
+        self.shell.ready(self.owner, self.env)
         self.resident(self.hided, [], self.daemon_env, "hided")
 
         def health():
@@ -298,7 +315,7 @@ class Runtime:
                 return False
         self.wait(health, 20)
         holder = self.hided.with_name(exe("hide-holder"))
-        if not holder.is_file():
+        if not runnable(holder):
             raise ProtectionError("build_this_worktrees_hide_holder_first")
         return {"holder_sha256": hashlib.sha256(holder.read_bytes()).hexdigest(),
                 "hided_sha256": hashlib.sha256(self.hided.read_bytes()).hexdigest()}

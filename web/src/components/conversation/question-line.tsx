@@ -18,12 +18,12 @@ export function QuestionLineView({ line }: { line: QuestionLine }) {
         <div key={at} className="flex min-w-0 flex-col gap-xxs">
           <p className="flex min-w-0 items-baseline gap-xs text-muted-foreground">
             <LeadMark><ToolMarkIcon mark="question" /></LeadMark>
-            <span className="min-w-0 whitespace-pre-wrap break-keep text-subtle-foreground [overflow-wrap:anywhere]">{question.text}</span>
+            <span className="min-w-0 whitespace-pre-wrap break-keep text-subtle-foreground">{question.text}</span>
           </p>
           <p className="flex min-w-0 items-baseline gap-xs pl-(--size-icon-sm) ml-xs" data-question-answer={question.answer === null ? "none" : "answered"}>
             <LeadMark><CornerDownRightIcon aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /></LeadMark>
             {question.answer !== null ? (
-              <span className="min-w-0 whitespace-pre-wrap break-keep text-foreground [overflow-wrap:anywhere]">{question.answer}</span>
+              <span className="min-w-0 whitespace-pre-wrap break-keep text-foreground">{question.answer}</span>
             ) : (
               <span className="text-muted-foreground">{t(asking ? "conversation.question.waiting" : "conversation.question.unanswered")}</span>
             )}

@@ -1,9 +1,9 @@
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui";
 import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react";
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { cn } from "../../lib/utils";
 import { useLayerOpen } from "./layer";
-import { menuContent, menuHeight, menuItem, menuLabel, menuSeparator, menuShortcut } from "./menu-styles";
+import { menuCheckRow, menuCheckSlot, menuContent, menuHeight, menuItem, menuLabel, menuSeparator, menuShortcut, menuTrailing } from "./menu-styles";
 import { useFloatingSurface } from "./floating-surface";
 
 /** Radix's menu root, with its open state joined to the shell's Escape layers. */
@@ -37,13 +37,28 @@ function DropdownMenuItem({
   return <DropdownMenuPrimitive.Item data-slot="dropdown-menu-item" data-inset={inset} data-variant={variant} className={cn(menuItem, className)} {...props} />;
 }
 
-function DropdownMenuCheckboxItem({ className, children, checked, ...props }: ComponentProps<typeof DropdownMenuPrimitive.CheckboxItem>) {
+/**
+ * A menu row that turns a choice on or off. `indicator="check"` marks it on
+ * with a check alone, as a menu does; `"box"` draws the `Checkbox` square
+ * empty while off, for a choice inside a card of the menu that reads as a
+ * form's (Help's update box).
+ */
+function DropdownMenuCheckboxItem({ className, children, checked, indicator = "check", ...props }: ComponentProps<typeof DropdownMenuPrimitive.CheckboxItem> & { indicator?: "check" | "box" }) {
   return (
-    <DropdownMenuPrimitive.CheckboxItem data-slot="dropdown-menu-checkbox-item" className={cn(menuItem, "pl-xl", className)} checked={checked} {...props}>
+    <DropdownMenuPrimitive.CheckboxItem data-slot="dropdown-menu-checkbox-item" className={cn(menuItem, "group/menu-check pl-xl", className)} checked={checked} {...props}>
       <span className="pointer-events-none absolute left-sm flex size-(--size-icon) items-center justify-center">
-        <DropdownMenuPrimitive.ItemIndicator>
-          <CheckIcon className="size-(--size-icon-sm)" />
-        </DropdownMenuPrimitive.ItemIndicator>
+        {indicator === "box" ? (
+          <span
+            aria-hidden="true"
+            className="flex size-(--size-checkbox) items-center justify-center rounded-xs border border-input bg-background text-primary-foreground group-data-[state=checked]/menu-check:border-primary group-data-[state=checked]/menu-check:bg-primary"
+          >
+            <CheckIcon className="hidden size-(--size-icon-sm) group-data-[state=checked]/menu-check:block" />
+          </span>
+        ) : (
+          <DropdownMenuPrimitive.ItemIndicator>
+            <CheckIcon className="size-(--size-icon-sm)" />
+          </DropdownMenuPrimitive.ItemIndicator>
+        )}
       </span>
       {children}
     </DropdownMenuPrimitive.CheckboxItem>
@@ -54,8 +69,25 @@ function DropdownMenuRadioGroup(props: ComponentProps<typeof DropdownMenuPrimiti
   return <DropdownMenuPrimitive.RadioGroup data-slot="dropdown-menu-radio-group" {...props} />;
 }
 
-/** A choice among a few: a dot marks the chosen row. */
-function DropdownMenuRadioItem({ className, children, ...props }: ComponentProps<typeof DropdownMenuPrimitive.RadioItem>) {
+/**
+ * A choice among a few: a dot marks the chosen row. `indicator="check"` draws it as a `Select`'s item instead, the
+ * chosen row ending in a check and `trailing` the words before it, for a menu that picks what a select picks elsewhere
+ * (a bot box's agent menu, as the start panel's).
+ */
+function DropdownMenuRadioItem({ className, children, indicator = "dot", trailing, ...props }: ComponentProps<typeof DropdownMenuPrimitive.RadioItem> & { indicator?: "dot" | "check"; trailing?: ReactNode }) {
+  if (indicator === "check") {
+    return (
+      <DropdownMenuPrimitive.RadioItem data-slot="dropdown-menu-radio-item" className={cn(menuItem, menuCheckRow, className)} {...props}>
+        <span className={menuCheckSlot}>
+          <DropdownMenuPrimitive.ItemIndicator>
+            <CheckIcon className="size-(--size-icon-sm)" />
+          </DropdownMenuPrimitive.ItemIndicator>
+        </span>
+        {children}
+        {trailing === undefined ? null : <span className={menuTrailing} data-slot="dropdown-menu-item-trailing">{trailing}</span>}
+      </DropdownMenuPrimitive.RadioItem>
+    );
+  }
   return (
     <DropdownMenuPrimitive.RadioItem data-slot="dropdown-menu-radio-item" className={cn(menuItem, "pl-xl", className)} {...props}>
       <span className="pointer-events-none absolute left-sm flex size-(--size-icon) items-center justify-center">
@@ -64,6 +96,7 @@ function DropdownMenuRadioItem({ className, children, ...props }: ComponentProps
         </DropdownMenuPrimitive.ItemIndicator>
       </span>
       {children}
+      {trailing === undefined ? null : <span className={menuTrailing} data-slot="dropdown-menu-item-trailing">{trailing}</span>}
     </DropdownMenuPrimitive.RadioItem>
   );
 }

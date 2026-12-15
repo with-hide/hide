@@ -1,42 +1,33 @@
-// The phone's bottom bar (PRD mobile-companion-ui B28): the places a phone
-// has, each with its icon, its name and, when something waits on the
-// operator, its count. A new place is one more entry of `PHONE_TABS` and a
-// count in `useBadges`; the bar is drawn on the lists only, never over a
-// detail. Five places share it (PRD Hide Bot 2 B35), so Settings opens from
-// the button at the top of each list (`SettingsButton`).
+// The phone's bottom bar (PRD mobile-companion-ui B28; mission-131; operator decision 2026-12-07, mission-135): 에이전트,
+// 미션 and PR, each with its icon and its name. 에이전트 is the desktop sidebar on a phone, its bots in one row of tiles over
+// one list, 내 차례 first, and alone carries a number, 내 차례's. The bar keeps its three places whether or not Hide Bot is on,
+// is drawn on the lists only, never over a page, and Settings opens from the button at the top of each list (`SettingsButton`).
 
-import { BotIcon, GitPullRequestIcon, ListIcon, RepeatIcon, Settings2Icon, WaypointsIcon, type LucideIcon } from "lucide-react";
+import { GitPullRequestIcon, ListIcon, Settings2Icon, WaypointsIcon } from "lucide-react";
+import type { ComponentType } from "react";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import type { MessageKey } from "../i18n/catalogs";
 import { useInterfaceTranslation } from "../i18n/translator";
-import { currentHost } from "./connection";
-import { useMissionBadge } from "./missionModel";
-import { ownCount } from "./protocol";
-import { openSettings, setTab, useOwnLines, usePhone, type PhoneTab } from "./store";
+import { attentionBadge, openSettings, pressTab, usePhone, type PhoneTab } from "./store";
 
-export const PHONE_TABS: readonly { id: PhoneTab; icon: LucideIcon; label: MessageKey }[] = [
+export const PHONE_TABS: readonly { id: PhoneTab; icon: ComponentType<{ className?: string; "aria-hidden"?: "true" }>; label: MessageKey }[] = [
   { id: "agents", icon: ListIcon, label: "mobile.tab.agents" },
   { id: "missions", icon: WaypointsIcon, label: "mobile.tab.missions" },
-  { id: "bots", icon: BotIcon, label: "mobile.tab.bots" },
-  { id: "automations", icon: RepeatIcon, label: "mobile.tab.automations" },
   { id: "prs", icon: GitPullRequestIcon, label: "mobile.tab.prs" },
 ];
 
 /**
- * What waits on the operator in each place: the agent list's 내 차례, its rows and the own lines its core puts there (an automation
- * stopped for a person, PRD automations D-12, B23; a mission's own item; a Hide Bot thread that asks, PRD Hide Bot 2 B37, B40), the
- * number the desktop's 내 차례 says; and the missions with anything in
- * theirs; the bot, automations and PR tabs have no count (B28; Hide Bot 2 D-38: a bot tile's dot says it).
+ * The 에이전트 tab's number, the 내 차례 count of the list shown: in 모든 기기 every computer's together (`gatheredNeedsYou`); else the
+ * open computer's, the count its core's notice list says (`PhoneNotices`), the number the desktop's 내 차례 and the icon say. No other
+ * place carries one (mission-131: a bot tile's dot and a mission row's mark say theirs).
  */
-function useBadges(): Record<PhoneTab, number> {
-  const own = ownCount(useOwnLines(), "needs_you");
-  const agents = usePhone((s) => s.groups?.find((group) => group.group === "needs_you")?.count ?? 0) + own;
-  const missions = useMissionBadge();
-  return { agents, missions, bots: 0, automations: 0, prs: 0 };
+function useAttentionCount(): number {
+  const here = attentionBadge(usePhone((s) => s.notices));
+  return usePhone((s) => s.gatheredNeedsYou) ?? here;
 }
 
-/** The top of each list's way to Settings, which left the bottom bar for the bot tab (PRD Hide Bot 2 B35, D-32). */
+/** The top of each list's way to Settings, which has no place on the bottom bar (PRD Hide Bot 2 B35, D-32). */
 export function SettingsButton() {
   const { t } = useInterfaceTranslation();
   return (
@@ -47,18 +38,16 @@ export function SettingsButton() {
 }
 
 export function TabBar({ active }: { active: PhoneTab }) {
+  return <TabBarView active={active} attention={useAttentionCount()} onTab={pressTab} />;
+}
+
+/** The bar drawn from its values: the tab shown, the 에이전트 tab's number and what a press does, for a scene that shows the phone (What's new). */
+export function TabBarView({ active, attention, onTab }: { active: PhoneTab; attention: number; onTab: (tab: PhoneTab) => void }) {
   const { t } = useInterfaceTranslation();
-  const badges = useBadges();
-  // A Hide before automations sends no `automations` frame, so its tab stays away; one whose hello says it sends them, now or as last
-  // saved, keeps the place before the frame (docs/ARCHITECTURE.md, an addition keeps the number).
-  const automations = usePhone((s) => s.automations !== null || (s.automationsOffered ?? currentHost()?.automations === true));
-  // A Hide before Hide Bot 2 sends no `bots` frame, and one with Hide Bot off sends no bot: either way no bot tab (PRD Hide Bot 2 B35).
-  const bots = usePhone((s) => (s.bots?.bots.length ?? 0) > 0);
-  const tabs = PHONE_TABS.filter(({ id }) => (id !== "automations" || automations) && (id !== "bots" || bots));
   return (
     <nav aria-label={t("mobile.tabs")} className="phone-safe-bottom sticky bottom-0 mt-auto grid grid-flow-col auto-cols-fr border-t border-border bg-background" data-phone-tabs={active}>
-      {tabs.map(({ id, icon: Icon, label }) => {
-        const count = badges[id];
+      {PHONE_TABS.map(({ id, icon: Icon, label }) => {
+        const count = id === "agents" ? attention : 0;
         const here = id === active;
         return (
           <Button
@@ -69,7 +58,7 @@ export function TabBar({ active }: { active: PhoneTab }) {
             data-phone-tab={id}
             data-phone-tab-count={count > 0 ? String(count) : undefined}
             className={`h-auto min-h-(--size-touch-target) min-w-0 flex-col gap-xxs rounded-none px-xxs py-sm text-caption ${here ? "text-foreground" : "text-muted-foreground"}`}
-            onClick={() => setTab(id)}
+            onClick={() => onTab(id)}
           >
             <span className="relative">
               <Icon aria-hidden="true" className="size-(--size-icon-lg)" />
@@ -77,7 +66,7 @@ export function TabBar({ active }: { active: PhoneTab }) {
                 <Badge aria-hidden="true" className="absolute -right-md -top-xs min-w-(--size-badge-height) rounded-full bg-mission-hold px-xs font-mono text-background">{count}</Badge>
               ) : null}
             </span>
-            {/* Five places share a phone's width; a long word at a large text size ends in an ellipsis rather than meeting the next. */}
+            {/* Three places share a phone's width; a long word at a large text size ends in an ellipsis rather than meeting the next. */}
             <span className="max-w-full truncate">{t(label)}</span>
           </Button>
         );

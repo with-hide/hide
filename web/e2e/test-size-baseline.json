@@ -5,12 +5,8 @@
   },
   "tests": {
     "checkout-pr.spec.ts::a checkout's pull request: the glyph opens it, the row's card describes it, the menu names it": {
-      "lines": 202,
-      "expect": 63
-    },
-    "cmdk.spec.ts::⌘K relates the agent in front to its issue and pull request, finds them by #number, and searches GitHub only from its own row": {
-      "lines": 128,
-      "expect": 41
+      "lines": 187,
+      "expect": 58
     },
     "device-rail.spec.ts::the rail follows the registered devices; a device that cannot be reached is dimmed and offers Reconnect": {
       "lines": 154,

@@ -8,11 +8,52 @@
 use serde_json::{Value, json};
 
 use crate::desk::thread_store::ThreadAsk;
-use crate::model::{DeskAskAnswer, DeskAskSession, DeskItem};
+use crate::links::agent_asks::ThreadQuestion;
+use crate::model::{DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind};
 use crate::runtime::Runtime;
 use crate::workspace_control::Caller;
 
 impl Runtime {
+    /// The question the thread sitting in the seat that holds `grant`
+    /// holds for the operator, read or not, the one its `확인할 것` shows
+    /// (`desk_thread_question`): what that seat's prompt hook gives it as its
+    /// open question (ADR 0068), as a pane's agent is given its own.
+    pub(in crate::runtime) fn desk_seat_question(&self, grant: u64) -> Option<ThreadQuestion> {
+        if !self.desk_grant_live(grant) {
+            return None;
+        }
+        let thread = self.desk_grant_thread(grant)?;
+        let line = self.desk.threads.line(thread)?;
+        let facts = self.desk_thread_facts_of(thread);
+        let question = self.desk_thread_question(line, &facts)?;
+        Some(match question.ask {
+            DeskThreadAskKind::Bot { .. } => ThreadQuestion::Own(line.open_ask()?.question.clone()),
+            DeskThreadAskKind::Question { line } => ThreadQuestion::Reply(line),
+            DeskThreadAskKind::Session {
+                name,
+                line,
+                subject,
+                ..
+            } => ThreadQuestion::Session {
+                name,
+                // A stop on a screen only a person ends is named by its
+                // word, the agent reading English.
+                line: match subject {
+                    Some(crate::model::AskSubject::Screen { asks }) => {
+                        format!(
+                            "it stopped on a screen only a person ends ({})",
+                            asks.name()
+                        )
+                    }
+                    _ => line,
+                },
+            },
+            // A mission's question is answered on the mission, from the
+            // thread's card, never as the thread's reply.
+            DeskThreadAskKind::Approval { .. } | DeskThreadAskKind::Mission { .. } => return None,
+        })
+    }
+
     /// `hide thread ask`, its sizes already admitted
     /// (`DeskThreadCommand::valid`): only a Hide Bot thread's agent, in the
     /// seat it sits in now, asks; a session it names is one of its own
@@ -62,7 +103,11 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found".into());
         };
-        if let Some(waiting) = line.ask.take()
+        let waiting = line.ask.take();
+        if let Some(waiting) = &waiting {
+            line.unfold(waiting.item);
+        }
+        if let Some(waiting) = waiting
             && let Some(DeskItem::Ask { replaced, .. }) = body
                 .conversation
                 .items
@@ -104,10 +149,12 @@ impl Runtime {
         text: &str,
         message: u64,
         way: Option<crate::model::DeskAnswerWay>,
-        surface: crate::product_analytics::ActiveSurface,
+        surface: Option<crate::product_analytics::ActiveSurface>,
+        author: crate::model::DeskThreadOpener,
     ) -> Option<String> {
         let (line, body) = self.desk.threads.parts_mut(thread)?;
         let ask = line.ask.take()?;
+        line.unfold(ask.item);
         let bot = line.bot.clone();
         // Written with the answer, before the index lets the question go.
         body.settled_ask = body.settled_ask.max(ask.item);
@@ -138,17 +185,21 @@ impl Runtime {
                 text: text.to_owned(),
                 at_ms: crate::links::now_ms(),
                 message,
+                author: author.clone(),
             });
         }
         // Counted once the index that let the question go is on disk, so
         // an answer a stop lost and the operator gave again counts once
-        // (B52).
+        // (B52); a connection's answer, from no surface, is counted as its
+        // post.
         let way = if chose {
             crate::product_analytics::AnswerWay::Choice
         } else {
             crate::product_analytics::AnswerWay::Direct
         };
-        if let Some(sink) = self.product_analytics.clone() {
+        if let Some(surface) = surface
+            && let Some(sink) = self.product_analytics.clone()
+        {
             let event = crate::product_analytics::Event::DeskAskAnswered {
                 bot: self.desk_bot_kind(bot.as_deref()),
                 way,
@@ -170,8 +221,16 @@ impl Runtime {
                     .unwrap_or_else(|| pane.clone());
                 format!(" about {name} (pane {pane})")
             });
+        // The agent hears who answered: the operator, or the outside
+        // connection whose reply came first (PRD external-connections B12).
+        let who = match &author {
+            crate::model::DeskThreadOpener::Connection { name, .. } => {
+                format!("{name}, an outside connection,")
+            }
+            _ => "The operator".to_owned(),
+        };
         Some(format!(
-            "The operator answered your question{about}: \"{}\"\nTheir answer:\n{text}",
+            "{who} answered your question{about}: \"{}\"\nTheir answer:\n{text}",
             ask.line()
         ))
     }
@@ -183,7 +242,7 @@ mod tests {
 
     use super::super::parent::tests::{Bot, CHILD_PANE, ended};
     use super::super::seat::{SeatReport, TurnOutcome};
-    use super::super::tests::{listed, opened, send, sent};
+    use super::super::tests::{event, listed, opened, send, sent};
     use super::super::thread_call::tests::{call, rows, started};
     use crate::desk::AdapterId;
     use crate::model::{DeskItem, DeskThreadAskKind, DeskThreadState};
@@ -671,5 +730,291 @@ mod tests {
             "a second press on the answered card is refused"
         );
         assert!(bot.sends().is_empty(), "nothing went again");
+    }
+
+    /// The thread's open question as its seat's prompt hook adds it, by the
+    /// path a pane agent's open questions take (ADR 0068).
+    fn given(bot: &Bot) -> Option<String> {
+        let node = bot.runtime.node.as_str().to_owned();
+        bot.runtime
+            .asks_give_scope(&node, &desk_caller_id(bot.grant), "seat-session")
+            .and_then(|scope| scope.context())
+    }
+
+    /// Thread 1's bot asked [`QUESTION`] in a turn that ended; its line's id.
+    fn asked(bot: &mut Bot) -> String {
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "merge?"})));
+        let (tag, _) = bot.sends().pop().expect("the turn went");
+        ask_as(
+            &mut bot.runtime,
+            &desk_caller_id(bot.grant),
+            &["Merge"],
+            None,
+        )
+        .unwrap();
+        ended(&mut bot.runtime, 0, tag);
+        assert!(
+            !bot.runtime.desk_conductor_rests(1),
+            "an open operator question holds off the safety net"
+        );
+        let section = bot
+            .runtime
+            .snapshot
+            .desk_threads
+            .as_deref()
+            .expect("threads");
+        section.asks[0].id.clone()
+    }
+
+    fn fold(bot: &mut Bot, id: &str, status: &str) -> bool {
+        super::super::tests::event(
+            &mut bot.runtime,
+            "desk_ask_fold",
+            json!({"id": id, "status": status}),
+        )
+    }
+
+    /// final.html 4, rows 2: the bot's question read leaves Needs You and
+    /// stays the thread's, over its input box and in the list its bot reads
+    /// at each prompt; marked unread it comes back. Folded with x it is off
+    /// both and the thread rests; opened again it is the thread's question
+    /// again; answered it is gone. A fold names the question the thread
+    /// holds, and an open one it folded.
+    #[test]
+    fn a_read_question_stays_the_threads_and_its_bots_until_answered_or_folded() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let id = asked(&mut bot);
+        let question = DeskThreadAskKind::Bot {
+            line: QUESTION.into(),
+        };
+        let line = format!("your question: \"{QUESTION}\"");
+        assert!(given(&bot).is_some_and(|text| text.contains(&line)));
+
+        let seen = |bot: &mut Bot, payload: Value| {
+            assert!(super::super::tests::event(
+                &mut bot.runtime,
+                "desk_thread_seen",
+                payload
+            ));
+        };
+        seen(&mut bot, json!({"thread": 1}));
+        assert_eq!(
+            (bot.asks(), bot.resting()),
+            (vec![], vec![question.clone()])
+        );
+        assert!(given(&bot).is_some_and(|text| text.contains(&line)));
+        // Its page names it for the tray over the reply box, where `×`
+        // folds it.
+        let page = super::super::tests::page(&bot.runtime);
+        assert_eq!(page.question.map(|ask| ask.id), Some(id.clone()));
+        assert!(page.question_folds);
+        seen(&mut bot, json!({"thread": 1, "unread": true}));
+        assert_eq!(
+            (bot.asks(), bot.resting()),
+            (vec![question.clone()], vec![])
+        );
+        seen(&mut bot, json!({"thread": 1}));
+
+        assert!(fold(&mut bot, &id, "dismissed"));
+        assert_eq!((bot.asks(), bot.resting()), (vec![], vec![]));
+        assert_eq!(bot.state(), DeskThreadState::Done);
+        assert_eq!(given(&bot), None);
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+        assert!(!fold(&mut bot, &id, "dismissed"), "it is folded already");
+
+        assert!(fold(&mut bot, &id, "open"));
+        assert_eq!((bot.asks(), bot.resting()), (vec![], vec![question]));
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        assert!(!fold(&mut bot, &id, "open"), "it is open already");
+        assert!(
+            !fold(&mut bot, "desk:1:999", "dismissed"),
+            "not its question"
+        );
+
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "Merge"})));
+        assert_eq!((bot.asks(), bot.resting()), (vec![], vec![]));
+        assert_eq!(given(&bot), None);
+    }
+
+    /// final.html 4, row 3: a card that waits stays in Needs You, read or
+    /// not, until allowed or refused; it is no question to fold, and not on
+    /// the list its bot reads.
+    #[test]
+    fn an_approval_stays_in_needs_you_read_or_not_until_allowed() {
+        use super::super::tests::{claude_options, permission_with};
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "clean up"})));
+        bot.sends();
+        crate::runtime::desk::tests::ask_permission(&mut bot.runtime);
+        bot.runtime.test_seat_report(permission_with(
+            bot.grant,
+            "rm -rf /tmp/x",
+            claude_options(),
+        ));
+        let card = bot
+            .items()
+            .iter()
+            .find_map(|item| match item {
+                DeskItem::Approval { id, .. } => Some(*id),
+                _ => None,
+            })
+            .expect("the card");
+        let approval = DeskThreadAskKind::Approval {
+            card: crate::model::DeskCardKind::Command,
+        };
+        assert_eq!(bot.asks(), std::slice::from_ref(&approval));
+
+        assert!(event(
+            &mut bot.runtime,
+            "desk_thread_seen",
+            json!({"thread": 1, "through": card})
+        ));
+        assert_eq!(bot.asks(), [approval]);
+        assert!(!fold(&mut bot, &format!("desk:1:{card}"), "dismissed"));
+        assert_eq!(given(&bot), None);
+
+        assert!(event(
+            &mut bot.runtime,
+            "desk_approval",
+            json!({"id": card, "option": "allow-once"})
+        ));
+        assert!(bot.asks().is_empty());
+    }
+
+    /// A sign-in the thread's session waits on, a person's step (B17).
+    fn sign_in(row: &mut crate::model::SidebarAgentSnapshot) {
+        row.set_activity("working");
+        row.human_turn = Some(crate::model::HumanTurnLead {
+            id: "h1".into(),
+            kind: crate::coordination::human_turn::HumanKind::Auth,
+            place: "github.com/login".into(),
+            pane_id: CHILD_PANE.into(),
+            title: "child-fix".into(),
+            device_id: None,
+            since_unix_ms: Some(3),
+            own: true,
+        });
+    }
+
+    fn signing_in(bot: &Bot) -> bool {
+        matches!(
+            bot.asks().as_slice(),
+            [DeskThreadAskKind::Session { line, .. }] if line == "github.com/login"
+        )
+    }
+
+    /// The operator reads thread 1 through its newest item.
+    fn seen(bot: &mut Bot) {
+        super::super::tests::event(&mut bot.runtime, "desk_thread_seen", json!({"thread": 1}));
+        let line = bot.runtime.desk.threads.line(1).unwrap();
+        let newest = line.newest_read();
+        assert!(
+            newest.is_none() || line.question_read(newest),
+            "read through"
+        );
+    }
+
+    /// Review round 1, S1: neither a question of the bot's own the operator
+    /// read nor one they folded hides what its session waits on a person
+    /// for: the sign-in stands in 내 차례 and first in the tray, the read
+    /// question under it (with-hide/hide#3838), and under a folded one a
+    /// reply Hide AI reads as a question comes too.
+    #[test]
+    fn a_read_or_folded_own_question_never_hides_a_step_its_session_waits_on() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let id = asked(&mut bot);
+        seen(&mut bot);
+        bot.row(sign_in);
+        assert!(signing_in(&bot), "{:?}", bot.asks());
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        let page = super::super::tests::page(&bot.runtime);
+        let first = page.question.map(|ask| ask.ask);
+        assert_eq!(first, bot.asks().first().cloned(), "the sign-in first");
+        assert!(!page.question_folds);
+        assert_eq!(page.held_question.map(|ask| ask.id), Some(id.clone()));
+
+        assert!(fold(&mut bot, &id, "dismissed"));
+        assert!(signing_in(&bot), "{:?}", bot.asks());
+        let page = super::super::tests::page(&bot.runtime);
+        assert_eq!(
+            page.question.map(|ask| ask.ask),
+            bot.asks().first().cloned()
+        );
+        assert_eq!(page.held_question, None, "folded");
+
+        bot.row(|_| {});
+        assert!(bot.asks().is_empty());
+        bot.runtime.test_thread_reply(1, 50);
+        bot.runtime.desk.threads.line_mut(1).unwrap().verdict =
+            Some(crate::desk::thread_store::ThreadVerdict {
+                reply: 50,
+                line: "Ship it?".into(),
+                question: true,
+            });
+        bot.runtime.compose_desk_threads();
+        let verdict = DeskThreadAskKind::Question {
+            line: "Ship it?".into(),
+        };
+        assert!(
+            bot.asks().contains(&verdict) || bot.resting().contains(&verdict),
+            "{:?} {:?}",
+            bot.asks(),
+            bot.resting()
+        );
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+    }
+
+    /// Review round 1, O1: what a session waits on a person for is a call,
+    /// no question: it stays in 내 차례 and in the tray, read or not
+    /// (with-hide/hide#3838), is not on the bot's list, and does not fold.
+    #[test]
+    fn a_step_its_session_waits_on_is_no_question_to_fold() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(sign_in);
+        assert!(signing_in(&bot));
+        seen(&mut bot);
+        assert!(signing_in(&bot), "read, it stays");
+        let page = super::super::tests::page(&bot.runtime);
+        assert_eq!(page.question.map(|ask| ask.id).as_deref(), Some("desk:1:3"));
+        assert!(!page.question_folds);
+        assert_eq!(given(&bot), None);
+        assert!(!fold(&mut bot, "desk:1:3", "dismissed"));
+        assert!(signing_in(&bot));
+    }
+
+    /// Review round 1 (`desk_answer_ask`), decided: a folded question is
+    /// put away, not answered: a message from the box goes as it is and
+    /// leaves it folded, and a press on its card still answers it, its fold
+    /// going with it.
+    #[test]
+    fn a_folded_question_is_answered_from_its_card_only() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let id = asked(&mut bot);
+        assert!(fold(&mut bot, &id, "dismissed"));
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "Something else"})
+        ));
+        let (tag, text) = bot.sends().pop().expect("it went");
+        assert!(!text.contains("answered your question"), "{text}");
+        ended(&mut bot.runtime, 0, tag);
+        let card = card_of(&bot.items(), QUESTION);
+        assert!(bot.runtime.desk.threads.line(1).unwrap().folds(card));
+
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "Merge", "ask": card})
+        ));
+        let text = bot.sends().pop().expect("the answer went").1;
+        assert!(text.contains("answered your question"), "{text}");
+        let line = bot.runtime.desk.threads.line(1).unwrap();
+        assert!(line.ask.is_none() && !line.folds(card));
     }
 }

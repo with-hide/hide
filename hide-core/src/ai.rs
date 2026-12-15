@@ -366,14 +366,15 @@ impl ItemReads {
             let Some(row) = rows.iter_mut().find(|row| row.id == ask.provider.as_str()) else {
                 continue;
             };
-            let (models, model_labels) = listed(&catalog);
+            let listed = listed(&catalog);
             let (state, message) = state_of(&availability, None);
             row.profile_models
                 .push(crate::model::BackgroundAiProfileModels {
                     profile: ask.profile.0.clone(),
                     version: ask.version,
-                    models,
-                    model_labels,
+                    models: listed.models,
+                    model_labels: listed.labels,
+                    model_runs: listed.runs,
                     models_fixed: catalog.is_fixed(),
                     models_unavailable_reason: catalog.unknown_reason().map(str::to_owned),
                     state: state.to_owned(),
@@ -428,15 +429,28 @@ impl ItemReads {
 
 /// The models a catalog lists, by the name a start passes, and the name the
 /// agent shows for each where that differs.
-fn listed(catalog: &ModelCatalog) -> (Vec<String>, BTreeMap<String, String>) {
+/// A catalog as the screens read it: the ids a start passes, the name a menu
+/// shows for each where it differs, and the model a session started with
+/// each records where that differs.
+fn listed(catalog: &ModelCatalog) -> Listed {
     let models = catalog.offered();
-    (
-        models.iter().map(|model| model.id.clone()).collect(),
-        models
+    Listed {
+        models: models.iter().map(|model| model.id.clone()).collect(),
+        labels: models
             .iter()
             .filter_map(|model| Some((model.id.clone(), model.label.clone()?)))
             .collect(),
-    )
+        runs: models
+            .iter()
+            .filter_map(|model| Some((model.id.clone(), model.runs.clone()?)))
+            .collect(),
+    }
+}
+
+struct Listed {
+    models: Vec<String>,
+    labels: BTreeMap<String, String>,
+    runs: BTreeMap<String, String>,
 }
 
 /// The cached router of one machine, rebuilt when the models or the agents
@@ -1099,7 +1113,9 @@ fn project(
     }
     match catalog {
         Some(catalog) => {
-            (row.models, row.model_labels) = listed(catalog);
+            let listed = listed(catalog);
+            (row.models, row.model_labels, row.model_runs) =
+                (listed.models, listed.labels, listed.runs);
             row.models_fixed = catalog.is_fixed();
             row.models_unavailable_reason = catalog.unknown_reason().map(str::to_owned);
         }
@@ -1398,6 +1414,7 @@ mod tests {
                         Some("p-gw" | "p-slow") => ModelCatalog::Offered(vec![hide_ai::Model {
                             id: "opus".to_owned(),
                             label: Some("glm-4.6".to_owned()),
+                            runs: None,
                         }]),
                         Some(other) => unreachable!("{other} was refused above"),
                     };

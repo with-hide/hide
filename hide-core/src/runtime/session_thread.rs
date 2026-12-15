@@ -25,17 +25,19 @@
 use super::*;
 use crate::delivery::ledger::Ledger;
 use crate::model::{
-    SessionThreadHistorySnapshot, SessionThreadSnapshot, ThreadFailure, ThreadInputSnapshot,
-    ThreadInputState, ThreadOlder, ThreadPageSnapshot, ThreadPane, ThreadSession, ThreadState,
+    SessionThreadHistorySnapshot, SessionThreadSnapshot, ThreadChoice, ThreadFailure,
+    ThreadInputSnapshot, ThreadInputState, ThreadOlder, ThreadPageSnapshot, ThreadPane,
+    ThreadSession, ThreadState,
 };
 use crate::terminal_attachments as ingress;
 use hide_node_link::protocol::Call;
 use hide_session::session_activity::{SessionActivity, SessionActivityRequest};
 use hide_session::thread::{
-    HideCall, ThreadCursor, ThreadPage, ThreadRead, ThreadRequest, hide_call, letter_addressee,
-    opened_view, recorded_syntax, spawned_agent,
+    Field, HideCall, LetterAnswer, PageChoice, SessionChoice, ThreadCursor, ThreadPage, ThreadRead,
+    ThreadRequest, Unread, hide_call, opened_view, recorded_syntax, spawned_agent,
 };
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 mod find;
@@ -176,6 +178,8 @@ impl ThreadReference {
 pub(super) struct ThreadWork {
     generation: u64,
     open: Option<OpenThread>,
+    /// A find over a Hide Bot conversation, in place of the open thread's.
+    bot_find: Option<find::BotFind>,
     /// The model and effort a session input changed in a session whose pane
     /// keeps no launch record (an agent started by hand), by the session the
     /// agent reports, each with the count of the change that made it, at
@@ -235,10 +239,14 @@ struct OpenThread {
     next_check_ms: u64,
     retry_at_ms: Option<u64>,
     inputting: bool,
-    /// The model and the effort the session's agent last wrote down, from
-    /// the newest and the forward pages (`ThreadPage::choice`): what the
-    /// thread shows for a field Hide neither started nor changed.
-    recorded: hide_agent_adapter::LaunchChoice,
+    /// The model and the effort the session's records last named, and
+    /// whether a reply ran with each, from the newest and the forward pages
+    /// (`hide_session::thread::SessionChoice`): what the thread shows for a
+    /// field Hide neither started nor changed.
+    recorded: SessionChoice,
+    /// Each field the agent's records left unread, and why, already logged
+    /// for this thread (at most two fields by three reasons).
+    unread: BTreeSet<(Field, Unread)>,
 }
 
 /// What a switch line makes of the session's model and effort once it is
@@ -326,6 +334,7 @@ impl OpenThread {
             retry_at_ms: None,
             inputting: false,
             recorded: Default::default(),
+            unread: BTreeSet::new(),
         }
     }
 }
@@ -528,7 +537,7 @@ impl Runtime {
         } else {
             thread.pane = ThreadPane::Gone;
         }
-        thread.choice = self.session_choice(&payload.pane_id);
+        thread.choice = self.shown_choice(&payload.pane_id);
         thread.queue = self.input_queue_snapshot(&payload.pane_id);
         thread.leftover = self.leftover_snapshot(&payload.pane_id);
         self.snapshot.session_thread = Some(Arc::new(thread));
@@ -546,6 +555,23 @@ impl Runtime {
         self.compose_desk_jobs();
         self.compose_desk_mentions();
         true
+    }
+
+    /// Where the session `pane_id` runs is read: the one its agent reported
+    /// while it runs, else the one its sleep kept, as a thread opened on the
+    /// pane reads it. Desk keeps it for a session its conversation names
+    /// (`desk_named_session`), so the thread is read after the pane is gone.
+    pub(in crate::runtime) fn pane_thread_reference(
+        &self,
+        pane_id: &str,
+    ) -> Option<ThreadReference> {
+        self.delivery_observations
+            .get(pane_id)
+            .and_then(|observation| observation.thread.clone())
+            .or_else(|| {
+                self.sleeping_thread(pane_id)
+                    .map(|(_, reference)| reference)
+            })
     }
 
     /// The machine and session of an agent asleep in `pane_id`, from its
@@ -983,7 +1009,7 @@ impl Runtime {
         }
         let switch = hide_agent_adapter::definition::find(
             hide_agent_adapter::definition::builtins(),
-            &observation.actor.kind,
+            hide_agent_adapter::runtime_kind(&observation.actor.kind),
         )
         .map(|definition| &definition.switch);
         let Some(switch) = switch else {
@@ -1007,7 +1033,7 @@ impl Runtime {
             .open
             .as_ref()
             .filter(|open| open.pane_id == payload.pane_id)
-            .map(|open| open.recorded.clone())
+            .map(|open| open.recorded.names())
             .unwrap_or_default();
         let after = Switched {
             kept: switch.after(to, &self.typed_choice(&payload.pane_id)),
@@ -1043,47 +1069,65 @@ impl Runtime {
             .unwrap_or_default()
     }
 
-    /// The model and effort the session in `pane_id` runs with as Hide knows
-    /// them: what Hide gave it ([`Self::typed_choice`]), and for a field Hide
-    /// gave none, what the agent last wrote down while its thread is open
-    /// (`OpenThread::recorded`). What Hide typed stands over the record,
-    /// which names a change only once the agent's next turn runs.
-    fn session_choice(&self, pane_id: &str) -> hide_agent_adapter::LaunchChoice {
-        let typed = self.typed_choice(pane_id);
-        let Some(recorded) = self
-            .session_thread
+    /// What the open thread's records say the session in `pane_id` runs
+    /// with, if that thread is open on it.
+    fn recorded_choice(&self, pane_id: &str) -> Option<&SessionChoice> {
+        self.session_thread
             .open
             .as_ref()
             .filter(|open| open.pane_id == pane_id)
             .map(|open| &open.recorded)
-        else {
-            return typed;
-        };
+    }
+
+    /// The model and effort the session in `pane_id` runs with as Hide knows
+    /// them, for a switch line that names them: what Hide gave it
+    /// ([`Self::typed_choice`]), and for a field Hide gave none, the name the
+    /// agent last wrote down while its thread is open, proven or not.
+    fn session_choice(&self, pane_id: &str) -> hide_agent_adapter::LaunchChoice {
+        let typed = self.typed_choice(pane_id);
+        let recorded = self
+            .recorded_choice(pane_id)
+            .map(SessionChoice::names)
+            .unwrap_or_default();
         hide_agent_adapter::LaunchChoice {
-            model: typed.model.or_else(|| recorded.model.clone()),
-            effort: typed.effort.or_else(|| recorded.effort.clone()),
+            model: typed.model.or(recorded.model),
+            effort: typed.effort.or(recorded.effort),
         }
     }
 
-    /// Takes what a newest or forward page says the agent wrote down as its
-    /// model and effort, each field the page names replacing the last, and
-    /// shows the session's choice again when that moved it.
-    fn note_recorded_choice(&mut self, choice: &hide_agent_adapter::LaunchChoice) -> bool {
+    /// The model and effort the session's bar shows, each with where it came
+    /// from ([`ThreadChoice::of`]): what Hide gave it over what its records
+    /// say.
+    fn shown_choice(&self, pane_id: &str) -> ThreadChoice {
+        ThreadChoice::of(&self.typed_choice(pane_id), self.recorded_choice(pane_id))
+    }
+
+    /// Takes what a newest or forward page says of the session's model and
+    /// effort, logs once each field its agent's records should name and left
+    /// unread (the bar then shows the default alone), and shows the
+    /// session's choice again when the page moved it.
+    fn note_recorded_choice(&mut self, page: &PageChoice) -> bool {
         let Some(open) = self.session_thread.open.as_mut() else {
             return false;
         };
-        let before = open.recorded.clone();
-        if let Some(model) = &choice.model {
-            open.recorded.model = Some(model.clone());
+        let Some(agent) = open.reference.as_ref().map(|reference| reference.agent) else {
+            return false;
+        };
+        let taken = open.recorded.take(agent, page);
+        for (field, reason) in taken.unread {
+            if open.unread.insert((field, reason)) {
+                crate::diagnostic!(serde_json::json!({
+                    "kind": "session_thread.choice_unread", "agent": agent.as_str(),
+                    "field": field.as_str(), "reason": reason.as_str(),
+                    "pane_id": open.pane_id, "generation": open.generation,
+                }));
+            }
         }
-        if let Some(effort) = &choice.effort {
-            open.recorded.effort = Some(effort.clone());
-        }
-        if open.recorded == before {
+        if !taken.moved {
             return false;
         }
         let pane_id = open.pane_id.clone();
-        let shown = self.session_choice(&pane_id);
+        let shown = self.shown_choice(&pane_id);
         self.set_session_thread(|thread| thread.choice = shown)
     }
 
@@ -1379,8 +1423,26 @@ impl Runtime {
             (ReadKind::Live | ReadKind::Newer, Some(history)) => merged_parts(&history.pages),
             _ => BTreeMap::new(),
         };
+        let later: Vec<_> = if matches!(kind, ReadKind::Older) {
+            self.snapshot
+                .session_thread_history
+                .iter()
+                .flat_map(|history| &history.pages)
+                .chain(
+                    self.snapshot
+                        .session_thread
+                        .iter()
+                        .filter_map(|thread| thread.tail.as_ref()),
+                )
+                .cloned()
+                .collect()
+        } else {
+            Vec::new()
+        };
         let ledger = self.delivery_state().ok();
         let node = self.node.as_str().to_owned();
+        let session = request.reference_value.clone();
+        let device = device.to_owned();
         let read = move || -> Result<ReadPage, ReadFailure> {
             let link = link.map_err(|_| ReadFailure::Unreachable)?;
             crate::node_access::call_as::<ThreadPage>(
@@ -1388,7 +1450,16 @@ impl Runtime {
                 Call::SessionThread { request },
                 READ_TIMEOUT,
             )
-            .map(|page| ReadPage::of(page, &earlier, ledger.as_deref(), &node))
+            .map(|page| {
+                ReadPage::of(
+                    page,
+                    &earlier,
+                    &later,
+                    ledger.as_deref(),
+                    &node,
+                    (&device, &session),
+                )
+            })
             .map_err(|error| {
                 let failure = ReadFailure::of(&error);
                 if matches!(
@@ -1458,14 +1529,27 @@ impl Runtime {
             ReadKind::Live | ReadKind::Newer => open.reading = false,
             ReadKind::Older | ReadKind::Jump(_) => open.reading_older = false,
         }
-        let now = unix_milliseconds();
         // Whether the thread shows a page it read, which a refusal leaves as
         // it is, rather than the empty one a session not written yet stands
         // in.
         let drawn = open.drew_page;
-        if matches!(kind, ReadKind::Live) && answer.is_ok() {
-            open.drew_page = true;
+        if matches!(kind, ReadKind::Live) {
+            match &answer {
+                Ok(_) => open.drew_page = true,
+                Err(ReadFailure::Unreachable) => {
+                    open.retry_at_ms = Some(unix_milliseconds() + UNREACHABLE_RETRY_MS);
+                }
+                Err(ReadFailure::Busy) => {
+                    open.retry_at_ms = Some(unix_milliseconds() + BUSY_RETRY_MS);
+                }
+                Err(_) => {}
+            }
         }
+        let first_page = open.tail_start.is_none();
+        let answer = answer.map(|mut page| {
+            self.name_thread_bots(&mut page.snapshot.sessions);
+            page
+        });
         let changed = match (answer, kind) {
             (Ok(page), ReadKind::Older) => self.prepend_thread_page(page),
             (Ok(page), ReadKind::Jump(forward)) => self.take_jumped_thread_page(page, forward),
@@ -1495,7 +1579,7 @@ impl Runtime {
                         }
                     })
             }
-            (Ok(page), ReadKind::Live) if open.tail_start.is_none() => {
+            (Ok(page), ReadKind::Live) if first_page => {
                 self.note_recorded_choice(&page.choice) | self.take_newest_thread_page(page)
             }
             (Ok(page), ReadKind::Live) => {
@@ -1508,13 +1592,9 @@ impl Runtime {
                 }
             }),
             (Err(ReadFailure::Unreachable), ReadKind::Live) => {
-                open.retry_at_ms = Some(now + UNREACHABLE_RETRY_MS);
                 self.set_session_thread(|thread| thread.connected = false)
             }
-            (Err(ReadFailure::Busy), ReadKind::Live) => {
-                open.retry_at_ms = Some(now + BUSY_RETRY_MS);
-                false
-            }
+            (Err(ReadFailure::Busy), ReadKind::Live) => false,
             (Err(ReadFailure::Stale), ReadKind::Live) => self.reattach_stale_thread(),
             // The session the pane still runs has not written its record
             // yet: its conversation is empty until it does, and the thread
@@ -1848,9 +1928,9 @@ impl Runtime {
             if let Some(choice) = choice {
                 self.keep_session_choice(&pane_id, &choice.kept);
                 if let Some(open) = self.session_thread.open.as_mut() {
-                    open.recorded = choice.runs.clone();
+                    open.recorded.switched(&choice.runs);
                 }
-                let shown = self.session_choice(&pane_id);
+                let shown = self.shown_choice(&pane_id);
                 self.set_session_thread(|thread| thread.choice = shown);
             }
             self.read_session_thread();
@@ -2027,8 +2107,8 @@ struct ReadPage {
     start: ThreadCursor,
     end: ThreadCursor,
     more: bool,
-    /// What the page says the agent wrote down as its model and effort.
-    choice: hide_agent_adapter::LaunchChoice,
+    /// What the page says of the session's model and effort.
+    choice: PageChoice,
     snapshot: ThreadPageSnapshot,
 }
 
@@ -2039,25 +2119,44 @@ impl ReadPage {
     fn of(
         page: ThreadPage,
         earlier: &BTreeMap<String, HideCall>,
+        later: &[Arc<ThreadPageSnapshot>],
         ledger: Option<&Ledger>,
         node: &str,
+        source: (&str, &str),
     ) -> Self {
         let updates: Vec<Value> = page
             .updates
             .iter()
             .filter_map(|update| serde_json::to_value(update).ok())
             .collect();
-        let parts = page_parts(&updates, earlier);
+        let mut parts = page_parts(&updates, earlier);
+        let completions: Vec<_> = later
+            .iter()
+            .filter(|later| later.record == page.start.incarnation())
+            .flat_map(|later| &later.updates)
+            .filter_map(|update| {
+                let id = update["toolCallId"].as_str()?;
+                let part = parts.get_mut(id)?;
+                LetterAnswer::of(update)?.recover_reply(id, part)
+            })
+            .collect();
         let sessions = ledger.map_or_else(BTreeMap::new, |ledger| {
+            address_replies(
+                updates.iter().chain(&completions),
+                &mut parts,
+                ledger,
+                source,
+            );
             page_sessions(&updates, &parts, ledger, node)
         });
         let at = page.start.position();
         let record = page.start.incarnation().to_owned();
+        let choice = PageChoice::of(&page);
         Self {
             start: page.start,
             end: page.end,
             more: page.more,
-            choice: page.choice,
+            choice,
             snapshot: ThreadPageSnapshot {
                 record,
                 start: at,
@@ -2065,6 +2164,116 @@ impl ReadPage {
                 parts,
                 sessions,
             },
+        }
+    }
+}
+
+/// Recover a cut reply from its own retained envelope. The sender's device
+/// and native session, original id, retry key and exact written body identify
+/// a candidate letter; the original id alone identifies a whole conversation.
+/// Match at most one letter id, as retries can reuse a key and body. A result
+/// timestamp excludes replies sent after that call finished. An outstanding
+/// call can still fail or send elsewhere, so it waits for its result.
+pub(crate) fn address_replies<'a>(
+    updates: impl IntoIterator<Item = &'a Value>,
+    parts: &mut BTreeMap<String, HideCall>,
+    ledger: &Ledger,
+    (device, session): (&str, &str),
+) {
+    let ended: BTreeMap<_, _> = updates
+        .into_iter()
+        .filter_map(|update| {
+            let id = update["toolCallId"].as_str()?;
+            (update["sessionUpdate"] == "tool_call_update" && update["status"] == "completed")
+                .then(|| (id, update["_meta"]["hide"]["at_ms"].as_u64()))
+        })
+        .collect();
+    if ended.is_empty() {
+        return;
+    }
+    let Some(sender) = crate::engine::tokens::session_digest(session) else {
+        return;
+    };
+    // One walk of the capped ledger per page. Index only keys the page
+    // asks for. Two candidates suffice to prove uniqueness at any time.
+    let mut candidates: BTreeMap<_, [Option<&crate::delivery::ledger::Letter>; 2]> = parts
+        .iter()
+        .filter_map(|(id, part)| match part {
+            HideCall::Letter {
+                to: None,
+                reply_to: Some(original),
+                intent: Some(intent),
+                body: Some(body),
+                ..
+            } if ended.contains_key(id.as_str()) => Some((
+                (original.as_str(), intent.as_str(), body.as_str()),
+                [None, None],
+            )),
+            _ => None,
+        })
+        .collect();
+    if candidates.is_empty() {
+        return;
+    }
+    for letter in &ledger.letters {
+        if letter.kind != "reply"
+            || letter.sender.device_id != device
+            || letter.sender.session.as_deref() != Some(sender.as_str())
+        {
+            continue;
+        }
+        let Some(original) = letter.reply_to.as_ref() else {
+            continue;
+        };
+        let Some([first, second]) = candidates.get_mut(&(
+            original.as_str(),
+            letter.intent.as_str(),
+            letter.written_body(),
+        )) else {
+            continue;
+        };
+        if first.is_none_or(|other| letter.created_at_unix_ms < other.created_at_unix_ms) {
+            *second = *first;
+            *first = Some(letter);
+        } else if second.is_none_or(|other| letter.created_at_unix_ms < other.created_at_unix_ms) {
+            *second = Some(letter);
+        }
+    }
+    let addressed: Vec<_> = parts
+        .iter()
+        .filter_map(|(call, part)| {
+            let HideCall::Letter {
+                to: None,
+                reply_to: Some(original),
+                intent: Some(intent),
+                body: Some(body),
+                ..
+            } = part
+            else {
+                return None;
+            };
+            let Some([Some(letter), other]) =
+                candidates.get(&(original.as_str(), intent.as_str(), body.as_str()))
+            else {
+                return None;
+            };
+            let ended = ended.get(call.as_str())?;
+            let before_end = |letter: &crate::delivery::ledger::Letter| {
+                ended.is_none_or(|at| letter.created_at_unix_ms <= at)
+            };
+            if before_end(letter) && !other.is_some_and(before_end) {
+                return Some((
+                    call.clone(),
+                    letter.sent_to.as_ref().or(letter.to.as_ref())?.clone(),
+                ));
+            }
+            None
+        })
+        .collect();
+    for (call, addressee) in addressed {
+        if let Some(HideCall::Letter { to, intent, .. }) = parts.get_mut(&call) {
+            *to = Some(addressee);
+            *intent = None;
         }
     }
 }
@@ -2085,17 +2294,49 @@ pub(crate) fn page_sessions(
     node: &str,
 ) -> BTreeMap<String, ThreadSession> {
     let called = parts.values().filter_map(|part| match part {
-        HideCall::Letter { to, .. } => to.as_deref(),
-        HideCall::Spawn { name, agent_id, .. } => agent_id.as_deref().or(name.as_deref()),
+        HideCall::Letter { to, reply_to, .. } => Some((to.as_deref()?, reply_to.is_none())),
+        HideCall::Spawn { agent_id, .. } => Some((agent_id.as_deref()?, false)),
         HideCall::Plan | HideCall::View { .. } | HideCall::Mission { .. } => None,
     });
-    let place = |record: &crate::coordination::AgentRecord| ThreadSession {
-        pane_id: record.pane_on(node),
-        machine: record.machine.clone(),
+    let place = |record: &crate::coordination::AgentRecord| {
+        let desk_thread = record.actor.desk_thread_number();
+        ThreadSession {
+            pane_id: if desk_thread.is_some() || record.ended {
+                String::new()
+            } else {
+                record.pane_on(node)
+            },
+            machine: record.machine.clone(),
+            name: (record.ended && desk_thread.is_none()).then(|| {
+                record
+                    .name
+                    .as_deref()
+                    .unwrap_or(&record.actor.name)
+                    .to_owned()
+            }),
+            desk_thread,
+        }
     };
+    // A receipt gives the registration the letter went to. A successor
+    // can receive a new reply, but does not inherit an older one's name.
+    let mut exact = None;
     let mut sessions: BTreeMap<String, ThreadSession> = called
-        .filter_map(|name| {
-            let record = crate::coordination::registered_record(ledger, name)?;
+        .filter_map(|(name, allow_name)| {
+            let recorded = exact
+                .get_or_insert_with(|| {
+                    ledger
+                        .agents
+                        .iter()
+                        .map(|record| (record.id.as_str(), record))
+                        .collect::<BTreeMap<_, _>>()
+                })
+                .get(name)
+                .copied();
+            let record = recorded.or_else(|| {
+                allow_name
+                    .then(|| crate::coordination::registered_record(ledger, name))
+                    .flatten()
+            })?;
             Some((name.to_owned(), place(record)))
         })
         .collect();
@@ -2216,23 +2457,9 @@ pub fn page_parts(
                         target,
                         view_id: Some(view_id),
                     }),
-                    // A letter's answer says whom it went to: a reply names no
-                    // addressee, and a send may name a pane id or a name the
-                    // session list does not read.
-                    HideCall::Letter {
-                        to,
-                        body,
-                        letter_kind,
-                        reply_to,
-                    } => texts()
-                        .find_map(letter_addressee)
-                        .filter(|addressee| to.as_deref() != Some(addressee))
-                        .map(|addressee| HideCall::Letter {
-                            to: Some(addressee),
-                            body,
-                            letter_kind,
-                            reply_to,
-                        }),
+                    mut letter @ HideCall::Letter { .. } => LetterAnswer::of(update)
+                        .filter(|answer| answer.apply(&mut letter))
+                        .map(|_| letter),
                     _ => None,
                 };
                 if let Some(answered) = answered {
@@ -2248,6 +2475,26 @@ pub fn page_parts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::{ChoiceFrom, ChoiceValue};
+
+    /// The model a thread's bar shows, whatever its source.
+    fn model_of(choice: &ThreadChoice) -> Option<&str> {
+        choice.model.as_ref().map(|model| model.value.as_str())
+    }
+
+    /// A choice the operator picked in Hide.
+    fn picked(model: Option<&str>, effort: Option<&str>) -> ThreadChoice {
+        let value = |value: Option<&str>| {
+            value.map(|value| ChoiceValue {
+                value: value.to_owned(),
+                from: ChoiceFrom::Picked,
+            })
+        };
+        ThreadChoice {
+            model: value(model),
+            effort: value(effort),
+        }
+    }
     use crate::node_access::{LinkAnswer, LinkError, NodeLink};
     use hide_node_link::sessions::ReaderFeatures;
     use serde_json::json;
@@ -2568,6 +2815,7 @@ mod tests {
                 body: Some("hi".to_owned()),
                 letter_kind: None,
                 reply_to: None,
+                intent: None,
             })
         );
 
@@ -2824,6 +3072,7 @@ mod tests {
             generation,
             term: term.to_owned(),
             step,
+            bot: None,
         });
     }
 
@@ -3035,8 +3284,10 @@ mod tests {
         let late = ReadPage::of(
             serde_json::from_value(page(6000, 6200, false, vec![said("늦은 답")])).unwrap(),
             &BTreeMap::new(),
+            &[],
             None,
             crate::node::TEST_NODE,
+            (crate::node::TEST_NODE, "s1"),
         );
         assert!(!runtime.ingest_thread_page((generation, epoch), ReadKind::Live, Ok(late)));
         observe(&mut runtime, "idle", 3, "t1", true);
@@ -3707,10 +3958,11 @@ mod tests {
         );
     }
 
-    /// Operator request 2026-12-01: a session Hide started without a model
-    /// showed `기본` while its agent wrote down which one it runs. The thread
-    /// shows what the agent wrote for a field Hide gave nothing; what Hide
-    /// typed stands over it, and only what Hide typed is kept for a restart.
+    /// Operator request 2026-12-01 and 2026-12-09 (with-hide/hide#3823): a
+    /// session Hide started without a model shows what its agent wrote down,
+    /// with where it came from: replied once a reply ran with it, recorded
+    /// before then; what Hide typed stands over it as picked, and only what
+    /// Hide typed is kept for a restart.
     #[test]
     fn the_thread_shows_the_model_the_agent_wrote_down_where_hide_gave_none() {
         let node = Arc::new(ScriptedNode::default());
@@ -3719,19 +3971,33 @@ mod tests {
         let fake = crate::engine::fake::FakeEngine::start(|_, _| crate::engine::fake::reply(()));
         crate::runtime::delivery::tests::set_live(&mut runtime, Some(&fake));
         observe(&mut runtime, "idle", 1, "t1", true);
-        let written = |start: u64, end: u64, model: &str, effort: &str| {
+        let written = |start: u64, end: u64, choice: Value, replied: Value| {
             let mut page = page(start, end, false, vec![said("끝났어요")]);
-            page["choice"] = json!({"model": model, "effort": effort});
+            page["choice"] = choice;
+            page["replied"] = replied;
             page
         };
-        node.answer(Ok(written(0, 100, "claude-opus-5-5", "xhigh")));
+        node.answer(Ok(written(
+            0,
+            100,
+            json!({"model": "claude-opus-5-5", "effort": "xhigh"}),
+            json!({"model": {"after": true}, "effort": {"after": true}}),
+        )));
         open(&mut runtime);
         let generation = thread(&runtime).generation;
-        let shown = |model: &str, effort: &str| hide_agent_adapter::LaunchChoice {
-            model: Some(model.to_owned()),
-            effort: Some(effort.to_owned()),
+        let value = |value: &str, from: ChoiceFrom| {
+            Some(ChoiceValue {
+                value: value.to_owned(),
+                from,
+            })
         };
-        assert_eq!(thread(&runtime).choice, shown("claude-opus-5-5", "xhigh"));
+        assert_eq!(
+            thread(&runtime).choice,
+            ThreadChoice {
+                model: value("claude-opus-5-5", ChoiceFrom::Replied),
+                effort: value("xhigh", ChoiceFrom::Replied),
+            }
+        );
         // An effort typed from the bar stands over the one the agent wrote,
         // and the model it wrote stays shown beside it.
         node.answer(Ok(page(100, 100, false, Vec::new())));
@@ -3742,23 +4008,99 @@ mod tests {
             model: None,
             effort: Some("high".to_owned()),
         });
-        assert_eq!(thread(&runtime).choice, shown("claude-opus-5-5", "high"));
-        // A later turn the agent wrote moves the model Hide never typed, and
-        // not the effort Hide typed.
-        node.answer(Ok(written(100, 200, "claude-sonnet-5-5", "xhigh")));
+        assert_eq!(
+            thread(&runtime).choice,
+            ThreadChoice {
+                model: value("claude-opus-5-5", ChoiceFrom::Replied),
+                effort: value("high", ChoiceFrom::Picked),
+            }
+        );
+        // A later turn names another model Hide never typed: recorded until
+        // a reply runs with it, which the next page read proves.
+        node.answer(Ok(written(
+            100,
+            200,
+            json!({"model": "claude-sonnet-5-5", "effort": "xhigh"}),
+            json!({}),
+        )));
         observe(&mut runtime, "idle", 2, "t1", true);
-        assert_eq!(thread(&runtime).choice, shown("claude-sonnet-5-5", "high"));
+        assert_eq!(
+            thread(&runtime).choice,
+            ThreadChoice {
+                model: value("claude-sonnet-5-5", ChoiceFrom::Recorded),
+                effort: value("high", ChoiceFrom::Picked),
+            }
+        );
+        node.answer(Ok(written(
+            200,
+            300,
+            json!({}),
+            json!({"model": {"before": true}}),
+        )));
+        observe(&mut runtime, "idle", 3, "t1", true);
+        assert_eq!(
+            thread(&runtime).choice.model,
+            value("claude-sonnet-5-5", ChoiceFrom::Replied)
+        );
         // Only the typed effort is kept: a thread opened again on a record
         // that names nothing shows it alone.
         runtime.close_session_thread();
         node.answer(Ok(page(0, 100, false, Vec::new())));
         open(&mut runtime);
+        assert_eq!(thread(&runtime).choice, picked(None, Some("high")));
+    }
+
+    /// A reply in a session read from its start that no record named a
+    /// model or an effort before is logged once a thread, by agent, field
+    /// and reason, with no words of the session; the bar shows the default.
+    #[test]
+    fn a_reply_no_record_named_a_model_for_is_logged_once() {
+        let node = Arc::new(ScriptedNode::default());
+        let mut runtime = runtime(&node);
+        observe(&mut runtime, "idle", 1, "t1", true);
+        let mut answer = page(0, 100, false, vec![said("끝났어요")]);
+        answer["replied"] = json!({"model": {"before": true}, "effort": {"before": true}});
+        node.answer(Ok(answer));
+        let ((), logged) = crate::diagnostics::capture(|| open(&mut runtime));
+        let unread: Vec<_> = logged
+            .iter()
+            .filter(|event| event["kind"] == "session_thread.choice_unread")
+            .collect();
         assert_eq!(
-            thread(&runtime).choice,
-            hide_agent_adapter::LaunchChoice {
-                model: None,
-                effort: Some("high".to_owned()),
-            }
+            unread
+                .iter()
+                .map(|event| (&event["agent"], &event["field"], &event["reason"]))
+                .collect::<Vec<_>>(),
+            [
+                (
+                    &json!("claude"),
+                    &json!("model"),
+                    &json!("reply_without_name")
+                ),
+                (
+                    &json!("claude"),
+                    &json!("effort"),
+                    &json!("reply_without_name")
+                ),
+            ]
+        );
+        assert!(
+            unread
+                .iter()
+                .all(|event| !event.to_string().contains("끝났어요")),
+            "no words of the session in the log"
+        );
+        assert_eq!(thread(&runtime).choice, ThreadChoice::default());
+        let mut forward = page(100, 200, false, vec![said("또")]);
+        forward["replied"] = json!({"model": {"before": true}});
+        node.answer(Ok(forward));
+        let ((), again) =
+            crate::diagnostics::capture(|| observe(&mut runtime, "idle", 2, "t1", true));
+        assert!(
+            again
+                .iter()
+                .all(|event| event["kind"] != "session_thread.choice_unread"),
+            "logged once a thread"
         );
     }
 
@@ -3776,10 +4118,7 @@ mod tests {
         node.answer(Ok(page(0, 100, false, vec![said("무엇을 할까요")])));
         open(&mut runtime);
         let generation = thread(&runtime).generation;
-        assert_eq!(
-            thread(&runtime).choice,
-            hide_agent_adapter::LaunchChoice::default()
-        );
+        assert_eq!(thread(&runtime).choice, ThreadChoice::default());
         let switch = |runtime: &mut Runtime, model: Option<&str>, effort: Option<&str>| {
             node.answer(Ok(page(100, 100, false, Vec::new())));
             runtime.switch_session_thread(ThreadSwitchPayload {
@@ -3815,17 +4154,14 @@ mod tests {
         );
         assert_eq!(
             thread(&runtime).choice,
-            hide_agent_adapter::LaunchChoice {
-                model: Some("sonnet".to_owned()),
-                effort: Some("high".to_owned()),
-            }
+            picked(Some("sonnet"), Some("high"))
         );
         // A thread opened again shows the choice the session was left with.
         runtime.close_session_thread();
         node.answer(Ok(page(0, 100, false, Vec::new())));
         open(&mut runtime);
         let generation = thread(&runtime).generation;
-        assert_eq!(thread(&runtime).choice.model.as_deref(), Some("sonnet"));
+        assert_eq!(model_of(&thread(&runtime).choice), Some("sonnet"));
         // An effort Claude does not name, two changes at once and a model
         // that is no one word type nothing.
         for (model, effort, reason) in [
@@ -3908,10 +4244,7 @@ mod tests {
             assert_eq!(switch(&mut runtime, "sonnet"), refused(reason), "{code}");
         }
         assert_eq!(fake.calls_of("prompt_agent").len(), 2);
-        assert_eq!(
-            thread(&runtime).choice,
-            hide_agent_adapter::LaunchChoice::default()
-        );
+        assert_eq!(thread(&runtime).choice, ThreadChoice::default());
 
         // A refused line left nothing behind that reads as a draft: picked
         // again at rest with an empty input, it is typed, as a letter.
@@ -3928,7 +4261,7 @@ mod tests {
             (&sent[2]["text"], &sent[2]["by"]),
             (&json!("/model sonnet"), &json!("Letter"))
         );
-        assert_eq!(thread(&runtime).choice.model.as_deref(), Some("sonnet"));
+        assert_eq!(model_of(&thread(&runtime).choice), Some("sonnet"));
 
         // Words someone typed in the terminal and did not send: the line
         // would follow them and send them, so nothing is typed.
@@ -3937,7 +4270,7 @@ mod tests {
         assert!(observation.unsent_draft());
         assert_eq!(switch(&mut runtime, "haiku"), refused("draft"));
         assert_eq!(fake.calls_of("prompt_agent").len(), 3);
-        assert_eq!(thread(&runtime).choice.model.as_deref(), Some("sonnet"));
+        assert_eq!(model_of(&thread(&runtime).choice), Some("sonnet"));
     }
 
     /// A session whose pane keeps a launch record keeps its change there, so
@@ -3976,7 +4309,7 @@ mod tests {
         );
         node.answer(Ok(page(0, 100, false, Vec::new())));
         open(&mut runtime);
-        assert_eq!(thread(&runtime).choice.model.as_deref(), Some("opus"));
+        assert_eq!(model_of(&thread(&runtime).choice), Some("opus"));
         node.answer(Ok(page(100, 100, false, Vec::new())));
         runtime.switch_session_thread(ThreadSwitchPayload {
             generation: thread(&runtime).generation,
@@ -4516,7 +4849,7 @@ mod tests {
             (&sent[1]["target"], &sent[1]["text"], &sent[1]["by"]),
             (&json!("w1:p1"), &json!("/model sonnet"), &json!("Letter"))
         );
-        assert_eq!(thread(&runtime).choice.model.as_deref(), Some("sonnet"));
+        assert_eq!(model_of(&thread(&runtime).choice), Some("sonnet"));
     }
 
     /// A letter's addressee, a spawn's agent and a received letter's sender
@@ -4577,6 +4910,7 @@ mod tests {
         let place = |pane: &str, machine: &str| ThreadSession {
             pane_id: pane.into(),
             machine: machine.into(),
+            ..Default::default()
         };
         assert_eq!(
             page_sessions(&updates, &parts, &ledger, "mac"),
@@ -4648,6 +4982,7 @@ mod tests {
         let place = ThreadSession {
             pane_id: "w1:p5".into(),
             machine: "mac".into(),
+            ..Default::default()
         };
         let updates = [received("고쳤어요")];
         assert_eq!(
@@ -4659,6 +4994,244 @@ mod tests {
             page_sessions(&updates, &BTreeMap::new(), &ledger, "mac"),
             BTreeMap::new()
         );
+    }
+
+    /// A reply's answer cut by the shell that ran it (the Conductor's
+    /// `hide letter reply letter-56624 ... | head -c 20`, 2026-12-04) names
+    /// no addressee, nor does the command: the page reader takes it from
+    /// the letter the reply sent, while the ledger keeps it, and places it;
+    /// a reply the ledger no longer keeps stays addressed to no one, and a
+    /// send keeps the word it was given.
+    #[test]
+    fn a_reply_whose_answer_was_cut_is_addressed_by_the_letter_it_sent() {
+        let record = |id: &str, name: &str, session: &str| -> crate::coordination::AgentRecord {
+            serde_json::from_value(json!({
+                "id": id, "name": name, "machine": "mac", "host_scope": "scope",
+                "native_machine": "mac", "session": session, "instance": format!("w1:{id}"),
+                "terminal_id": null, "pane": format!("w1:{id}"), "parent": null, "project": null,
+                "actor": {"pane_id": format!("w1:{id}"), "name": name, "kind": "codex",
+                    "device_id": "mac", "session": session},
+                "ended": false
+            }))
+            .unwrap()
+        };
+        let letter = |id: &str, from: &str, to: &str, intent: &str, body: &str, reply_to: &str| {
+            let sender = json!({"pane_id": "w1:p1", "name": "lead", "kind": "claude",
+            "device_id": "mac", "session": crate::engine::tokens::session_digest(
+                if from == "agent-1" { "lead-session" } else { "s9" }
+            )});
+            let mut letter: crate::delivery::ledger::Letter = serde_json::from_value(json!({
+                "id": id, "intent": intent, "sender": sender, "recipient": sender,
+                "kind": "reply", "body": body, "state": "delivered", "waiting_answer": false,
+                "reply_to": reply_to, "created_at_unix_ms": 8, "finished_at_unix_ms": null,
+                "bell_errors": 0, "bell_sent": true
+            }))
+            .unwrap();
+            letter.from = Some(from.into());
+            letter.to = Some(to.into());
+            letter
+        };
+        // This conversation is agent-1's (native session `lead-session`).
+        let mut first_recipient = record("agent-5", "bot-tile-working", "s5");
+        first_recipient.ended = true;
+        first_recipient.successor = Some("agent-6".into());
+        let successor = record("agent-6", "bot-tile-next", "s6");
+        let same_name = record("agent-12", "bot-tile-working", "s12");
+        let mut first_reply = letter("letter-8", "agent-1", "agent-5", "ok", "OK", "letter-7");
+        first_reply.state = crate::delivery::ledger::State::Pending;
+        first_reply.hand_to("agent-6", successor.actor.clone());
+        first_reply.hand_to("agent-12", same_name.actor.clone());
+        assert_eq!(first_reply.to.as_deref(), Some("agent-12"));
+        let retained = serde_json::to_value(first_reply).unwrap();
+        let receipt = json!({"ok": true, "value": &retained}).to_string();
+        assert_eq!(
+            hide_session::thread::letter_addressee(&receipt).as_deref(),
+            Some("agent-5")
+        );
+        let first_reply = serde_json::from_value(retained).unwrap();
+        let mut later_same_call = letter("letter-11", "agent-1", "agent-6", "ok", "OK", "letter-7");
+        later_same_call.created_at_unix_ms = 18;
+        let ledger = Ledger {
+            agents: vec![
+                record("agent-1", "lead", "lead-session"),
+                first_recipient,
+                successor,
+                record("agent-9", "other", "s9"),
+                same_name,
+            ],
+            letters: vec![
+                // Another session's reply under the same letter, key and words.
+                letter("letter-20", "agent-9", "agent-9", "ok", "OK", "letter-7"),
+                // Two replies of this session under one key, with other words:
+                // the asker, then its successor.
+                first_reply,
+                letter(
+                    "letter-9",
+                    "agent-1",
+                    "agent-6",
+                    "ok",
+                    "다시 OK",
+                    "letter-7",
+                ),
+                // A reply sent under a key a later call reused, refused.
+                letter("letter-10", "agent-1", "agent-5", "again", "OK", "letter-7"),
+                later_same_call,
+            ],
+            ..Default::default()
+        };
+        let call = |id: &str, title: &str| json!({"sessionUpdate": "tool_call", "toolCallId": id, "kind": "execute", "title": title});
+        let answer = |id: &str, text: &str| {
+            json!({"sessionUpdate": "tool_call_update", "toolCallId": id, "status": "completed",
+                "_meta": {"hide": {"at_ms": if id == "ambiguous" { 20 } else { 9 }}},
+                "content": [{"type": "content", "content": {"type": "text", "text": text}}]})
+        };
+        let cut = r#"{"ok":true,"value":{"#;
+        let updates = vec![
+            call(
+                "a",
+                "hide letter reply letter-7 --intent ok --body OK 2>&1 | head -c 20",
+            ),
+            answer("a", cut),
+            call(
+                "a2",
+                "hide letter reply letter-7 --intent ok --body '다시 OK' | head -c 20",
+            ),
+            answer("a2", cut),
+            call(
+                "b",
+                "hide letter reply letter-3 --intent old --body OK 2>&1 | head -c 20",
+            ),
+            answer("b", cut),
+            call(
+                "c",
+                "hide letter send review --kind request --intent ask --body 봐줘 | head -c 20",
+            ),
+            answer("c", cut),
+            call("d", "hide letter reply letter-7 --body OK | head -c 20"),
+            answer("d", cut),
+            call(
+                "e",
+                "hide letter reply letter-7 --intent again --body OK | head -c 20",
+            ),
+            answer("e", r#"{"ok":false,"error":{"#),
+            call(
+                "running",
+                "hide letter reply letter-7 --intent again --body OK",
+            ),
+            call(
+                "ambiguous",
+                "hide letter reply letter-7 --intent ok --body OK",
+            ),
+            answer("ambiguous", cut),
+        ];
+        let read = ReadPage::of(
+            serde_json::from_value(page(0, 100, false, updates.clone())).unwrap(),
+            &BTreeMap::new(),
+            &[],
+            Some(&ledger),
+            "mac",
+            ("mac", "lead-session"),
+        );
+        let to = |id: &str| match read.snapshot.parts.get(id) {
+            Some(HideCall::Letter { to, .. }) => to.clone(),
+            other => panic!("{id} is no letter: {other:?}"),
+        };
+        // Each reply by its own words, never the other session's.
+        assert_eq!(to("a").as_deref(), Some("agent-5"));
+        assert_eq!(to("a2").as_deref(), Some("agent-6"));
+        // No letter of its own, no key, or refused: no one.
+        assert_eq!(to("b"), None);
+        assert_eq!(to("d"), None);
+        assert_eq!(to("e"), None);
+        assert_eq!(to("running"), None);
+        assert_eq!(to("ambiguous"), None);
+        assert_eq!(to("c").as_deref(), Some("review"));
+        assert_eq!(
+            read.snapshot.sessions.get("agent-5"),
+            Some(&ThreadSession {
+                machine: "mac".into(),
+                name: Some("bot-tile-working".into()),
+                ..Default::default()
+            })
+        );
+        let starts = BTreeMap::from([
+            (
+                "ended".into(),
+                HideCall::Spawn {
+                    agent_id: Some("agent-5".into()),
+                    name: Some("bot-tile-working".into()),
+                    intent: None,
+                },
+            ),
+            (
+                "unknown".into(),
+                HideCall::Spawn {
+                    agent_id: None,
+                    name: Some("bot-tile-working".into()),
+                    intent: None,
+                },
+            ),
+        ]);
+        let starts = page_sessions(&[], &starts, &ledger, "mac");
+        assert_eq!(starts.len(), 1);
+        assert_eq!(starts["agent-5"].pane_id, "");
+        // Loading the older call after the newer result keeps the same
+        // addressee and uses the result's time to exclude a later send.
+        let newer = Arc::new(ThreadPageSnapshot {
+            updates: vec![answer("a", cut)],
+            record: read.snapshot.record.clone(),
+            ..Default::default()
+        });
+        let older = ReadPage::of(
+            serde_json::from_value(page(0, 100, false, vec![updates[0].clone()])).unwrap(),
+            &BTreeMap::new(),
+            &[newer],
+            Some(&ledger),
+            "mac",
+            ("mac", "lead-session"),
+        );
+        assert!(matches!(older.snapshot.parts.get("a"),
+            Some(HideCall::Letter { to: Some(to), .. }) if to == "agent-5"
+        ));
+        assert_eq!(older.snapshot.updates.len(), 1);
+        // Read as another session's conversation, the same calls take none
+        // of these letters.
+        let other = ReadPage::of(
+            serde_json::from_value(page(0, 100, false, updates)).unwrap(),
+            &BTreeMap::new(),
+            &[],
+            Some(&ledger),
+            "mac",
+            ("mac", "s5"),
+        );
+        assert!(matches!(
+            other.snapshot.parts.get("a"),
+            Some(HideCall::Letter { to: None, .. })
+        ));
+    }
+
+    /// A reply's call and its cut answer read on two pages: the answer's page
+    /// carries the reply again, so the ledger addresses it there.
+    #[test]
+    fn a_reply_whose_cut_answer_comes_on_a_later_page_is_addressed_there() {
+        let call = json!({"sessionUpdate": "tool_call", "toolCallId": "a", "kind": "execute",
+            "title": "hide letter reply letter-7 --intent ok --body OK | head -c 20"});
+        let first = page_parts(&[call], &BTreeMap::new());
+        let answer = json!({"sessionUpdate": "tool_call_update", "toolCallId": "a", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "{\"ok\":true,\"value\":{"}}]});
+        let later = page_parts(std::slice::from_ref(&answer), &first);
+        assert!(matches!(
+            later.get("a"),
+            Some(HideCall::Letter { to: None, reply_to: Some(answered), intent: Some(intent), .. })
+                if answered == "letter-7" && intent == "ok"
+        ));
+        // A refused answer carries it with no key, so nothing addresses it.
+        let refused = json!({"sessionUpdate": "tool_call_update", "toolCallId": "a", "status": "completed",
+            "content": [{"type": "content", "content": {"type": "text", "text": "{\"ok\":false,\"error\":{"}}]});
+        assert!(matches!(
+            page_parts(&[refused], &first).get("a"),
+            Some(HideCall::Letter { intent: None, .. })
+        ));
     }
 
     /// A command is read in the shell the session's machine marked on it:
@@ -4755,6 +5328,7 @@ mod tests {
             body: Some("notes.md 첫 줄은 정확해요.".to_owned()),
             letter_kind: Some(kind.to_owned()),
             reply_to: reply_to.map(str::to_owned),
+            intent: None,
         };
         let printed = include_str!("../../tests/fixtures/letter-reply-answer.txt");
         let refused = "{\"ok\":false,\"reason\":\"letter_not_found\"}";

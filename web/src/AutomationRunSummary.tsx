@@ -27,6 +27,7 @@ const TONE_EDGE: Record<RecordTone, string> = {
   skipped: "border-border",
   running: "border-agent-working",
   stopped: "border-border",
+  asking: "border-warning",
 };
 
 /**

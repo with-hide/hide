@@ -7,7 +7,9 @@ import type { AutomationCall, CallAnswer } from "../automationCall";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { NodeUsage } from "../generated/hided-ws";
 import type { PhoneAsk } from "../mobile/protocol";
-import type { ComposerFile, FileNotice, SentFile } from "../mobile/uploads";
+import type { SentAttachment } from "../deskComposer";
+import type { ComposerFile, FileNotice } from "../mobile/uploads";
+import type { Notice } from "../notices";
 import type { AccessSection, AgentRow, AutomationsSection, ChangesSnapshot, DeskJobsSection, DeskMentions, DeskSection, DeskThreadsSection, EditorSnapshot, LinkPanel, MemorySection, SessionRecordSection, SessionWorkSearch, SnapshotRest, SuggestionsSection } from "../snapshot";
 import type { PairingResult, PairingView } from "../pairing";
 import type { DirectoryList, Documents, FileIndexResult } from "../store";
@@ -35,8 +37,8 @@ export const PRACTICE_OUTSIDE = "practice_outside";
  * editor tabs and their documents, ⌘K's session search, the record and link
  * record a desk's card tab shows, the Explorer's folder listings (keyed by
  * folder path) and the checkout's Git changes, and the Memory tool's Project
- * with the Hide AI tool's 제안 section it is drawn under, Settings › 봇's
- * requests and connected bots, and hided's `pairing` frame with its answer to
+ * with the Hide AI tool's 제안 section it is drawn under, a bot overview's
+ * connections and codes, and hided's `pairing` frame with its answer to
  * the last `pairing_*` press (a world without one has nothing under way).
  */
 export type WorldFrames = {
@@ -57,7 +59,11 @@ export type HideBotSections = { desk: DeskSection; threads: DeskThreadsSection; 
  * `automations` is the core's section of the automation screen, and `hideBot` Hide Bot's; a world without one sends none,
  * and the shell then holds none (Hide Bot is off).
  */
-export type WorldSnapshot = { rest: SnapshotRest; agents: AgentRow[]; focused: string | null; usage: NodeUsage | null; frames?: WorldFrames; automations?: AutomationsSection; hideBot?: HideBotSections };
+/**
+ * `notices` are the items of the core's notice list the world's own lines make, a mission's ask or a Hide Bot thread at
+ * work, which the player lays with each device's tile (`withNotices`); a world whose lines make none sends none.
+ */
+export type WorldSnapshot = { rest: SnapshotRest; agents: AgentRow[]; focused: string | null; usage: NodeUsage | null; frames?: WorldFrames; automations?: AutomationsSection; hideBot?: HideBotSections; notices?: Notice[] };
 
 /**
  * The phone a chapter puts beside the screen (`PracticePhone.tsx`), open on
@@ -82,7 +88,7 @@ export type PracticePhoneScreen = {
    */
   reply?: { text: string; files: ComposerFile[]; notice: FileNotice | null; sendable: boolean };
   /** The files over an operator's message, by its place in `said` (Doop 09). */
-  attached?: Record<number, SentFile[]>;
+  attached?: Record<number, SentAttachment[]>;
 };
 
 export type PracticeWorld<M> = {
@@ -119,7 +125,7 @@ export type PracticeWorld<M> = {
    */
   call?: (model: M, call: AutomationCall) => { model: M | null; answer: CallAnswer<unknown> };
   /**
-   * Settings › 봇's call (`access_call`: make a bot, give it a new code, read
+   * A bot overview's call (`access_call`: make a connection, give it a new code, read
    * its code again), answered as `call` is. A world with no answer refuses
    * every one as the core does with bots unavailable.
    */
@@ -131,4 +137,6 @@ export type PracticeWorld<M> = {
   desk?: (model: M, call: DeskThreadCall) => { model: M | null; answer: CallAnswer<unknown> };
   /** The phone beside the screen, for a chapter about the phone; a world without one draws none. */
   phone?: (model: M) => PracticePhoneScreen;
+  /** The bot whose room the chapter opens on, in a world that runs Hide Bot (`desk`); a world without one opens on the Workspace. */
+  room?: string;
 };

@@ -107,6 +107,15 @@ impl Seat {
         self.taken.notified().await;
     }
 
+    /// Who this view is to this machine's browser routes: its guest and its
+    /// seat, so what it reads ends with it.
+    pub fn owner(&self) -> crate::browser_routes::Owner {
+        crate::browser_routes::Owner::Screen {
+            guest: self.key,
+            seat: self.id,
+        }
+    }
+
     /// The sender of this view's bulk stream, when the guest opened one.
     pub fn bulk(&self) -> Option<mpsc::Sender<Message>> {
         lock(&self.screens.bulks)

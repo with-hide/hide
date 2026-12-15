@@ -37,6 +37,9 @@ STATE = HOME / ".hide/state"
 ALIAS = "mini"
 CORE_REPO = HOME / "core-proj"
 DEVICE_REPO = "/home/remote/dev-proj"
+# A plain folder holding two repositories no project row holds, whose
+# mission's nodes work in them (PRD mission-multi-repo).
+SHOP = HOME / "shop"
 ORIGIN = "https://github.com/example/release-state.git"
 WAIT = 60
 COMMAND = 90
@@ -59,6 +62,7 @@ class Scenario:
         self.agents = {}
         self.device = None
         self.missions = []
+        self.desk_thread = None
 
     # --- the shell's side -------------------------------------------------
 
@@ -553,6 +557,46 @@ class Scenario:
               "the waiting branch read as left to join")
         return {"done": done, "running": running, "waiting": waiting, "not_in_release": skipped}
 
+    def mission_in_repositories(self):
+        """A mission made in a plain folder whose nodes work in two Git
+        repositories below it that no project row holds, each with a pull
+        request numbered 12: a later build reads it with each node's pull
+        request in its own repository (PRD mission-multi-repo). A release
+        before repositories refuses the plan, and the step is not in it."""
+        git = ["git", "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"]
+        for name in ("be-a", "fe-a"):
+            script = (f"set -e; mkdir -p {{0}} && cd {{0}} && git init -q -b main && git remote add origin "
+                      f"https://github.com/example/{name}.git && printf '{name}\\n' > README.md && git add ."
+                      f" && {' '.join(git)} commit -q -m init")
+            subprocess.run(["bash", "-c", script.format(SHOP / name)], check=True)
+        self.send("create_workspace", {"path": str(SHOP), "label": "shop", "initialize_git": False})
+        pane = self.wait(lambda rest: next((row["id"] for tab in self.tabs(rest, False, str(SHOP))
+                                            for row in tab["panes"]), None), "the plain folder's first pane")
+        # The new pane's shell draws its prompt after the pane is listed and
+        # drops keys typed before it, as the other steps' new panes do.
+        time.sleep(2)
+        self.start_agent(pane, "core-c", str(STATE / "engine"), pane)
+        created = self.checked("core-c", "hide mission create --title 'Two repositories'")
+        mission = answered(created).get("mission", {}).get("id")
+        plan = {"nodes": [
+            {"key": "api", "title": "API", "kind": "change", "delivery": "pr", "repos": ["be-a"],
+             "criteria": ["the contract test passes"]},
+            {"key": "login", "title": "Login", "kind": "change", "delivery": "pr", "repos": ["fe-a"],
+             "depends_on": ["api:c1"], "criteria": ["it logs in"]}]}
+        planned = self.run("core-c", f"hide mission plan --inline '{json.dumps(plan)}'")
+        # A release whose mission guide does not teach a node's `repos` has
+        # no repositories, and refuses the plan; a release that does and
+        # still refuses it is a failed scenario, which stops the run.
+        if (planned.get("json") or {}).get("ok") is not True:
+            guide = self.run("core-c", "hide mission help")
+            if '"repos"' not in (guide.get("out") or ""):
+                raise NotInRelease(f"no repositories: refused {refused_code(planned.get('json'))}")
+            raise Stop(f"the plan failed: rc={planned['rc']} {(planned['err'] or planned['out'])[-300:]}")
+        self.checked("core-c", "hide mission start")
+        self.checked("core-c", "hide mission node api --status working --pr be-a#12 --branch feat/api")
+        self.checked("core-c", "hide mission node login --status working --pr fe-a#12 --branch feat/login")
+        return mission
+
     def published(self):
         """Each mission as the release publishes it to the shell, cut to
         what its record alone decides: the upgrade test compares a later
@@ -687,8 +731,9 @@ class Scenario:
                                              None), "a Hide Bot thread")
         subprocess.run(["ssh", ALIAS, f"printf '<title>release state</title>\\n' > {DEVICE_REPO}/report.html"], check=True)
         workspace, checkout = self.checkout(self.daemon.snapshot(), True, DEVICE_REPO)
-        self.send("desk_front", {"thread": thread})
-        # An HTML file pressed opens as its page, loading from its checkout on mini.
+        self.desk_thread = thread
+        # An HTML file pressed opens as its page, loading from its checkout on
+        # mini, on the thread's desk, which comes in front.
         self.send("desk_view_open", {"thread": thread, "kind": "file", "workspace_id": workspace["id"],
                                      "checkout_id": checkout["id"], "path": f"{DEVICE_REPO}/report.html",
                                      "device_id": self.device})
@@ -698,6 +743,91 @@ class Scenario:
             return view.get("thread") == thread and "report.html" in json.dumps(view.get("layout")) or None
         self.wait(placed, f"report.html on thread {thread}'s desk")
         return f"thread {thread}'s desk holds dev-proj's report.html as a page from mini"
+
+    def bot_room_side(self):
+        """Hide Bot's room left with dev-a's session beside it, a quick view
+        out of the thread `thread_desk` made, as the window names its room
+        to the core (`desk_front` with the room's bot and its right side):
+        the desk store keeps it as that bot's side
+        (`lane.bot_sides.<bot>.session`), the device's pane id spelling the
+        device. A release before the rooms kept their sides takes a thread
+        alone and refuses the rest of the payload."""
+        if self.desk_thread is None:
+            raise NotInRelease("no Hide Bot thread was made")
+        pane = self.agents["dev-a"]["pane"]
+        seen = ((self.daemon.snapshot() or {}).get("status") or {}).get("last_error") or {}
+        self.send("desk_front", {"bot": "hide", "thread": None, "session": pane, "from": self.desk_thread})
+
+        def kept(rest):
+            error = (rest.get("status") or {}).get("last_error") or {}
+            if error != seen and error.get("kind") == "event.invalid_payload":
+                raise NotInRelease(error.get("message"))
+            side = (((rest.get("desk") or {}).get("lane") or {}).get("bot_sides") or {}).get("hide") or {}
+            return side.get("session") == pane or None
+        self.wait(kept, "Hide Bot's room keeping dev-a's session")
+        return f"Hide Bot's room keeps dev-a's {pane} beside it, a quick view out of thread {self.desk_thread}"
+
+    def connections(self):
+        """Use each release's own connection flow and isolated program homes."""
+        def program(name):
+            home = HOME / f"tool-{name}"
+            home.mkdir(exist_ok=True)
+            env = {key: value for key, value in os.environ.items() if not key.upper().startswith("HIDE_")}
+            env.update(HOME=str(home), HIDE_STATE_DIR=str(STATE))
+
+            def run(*args):
+                done = subprocess.run([HIDE, *args, "--json"], env=env, cwd=home,
+                                      text=True, capture_output=True, timeout=COMMAND)
+                if not done.stdout.strip().startswith("{"):
+                    raise NotInRelease(f"the release does not answer hide {args[0]} as JSON")
+                return json.loads(done.stdout)
+
+            return run
+
+        contract = program("rs-bot")("contract")
+        bot = contract.get("bot") or {}
+        if "bot" in bot.get("modes", []):
+            # Only a release that still makes broad connections exercises
+            # that older conversion. All newer releases keep a bot key.
+            modes = [{"kind": "bot", "bot": "hide"}]
+            if "full" in bot.get("current_modes", bot["modes"]):
+                modes.append({"kind": "full"})
+            for mode in modes:
+                name = "rs-" + mode["kind"]
+                invite = self.daemon.access_call(self.rid("invite"),
+                                                 {"call": "invite", "name": name, "mode": mode}, WAIT)
+                if not invite.get("ok"):
+                    raise Stop(f"{name} invitation failed: {invite.get('code')}")
+                joined = program(name)("bot", "join", invite["value"]["code"])
+                if not joined.get("ok") or joined["value"].get("mode") != mode:
+                    raise Stop(f"{name} did not join with the expected mode")
+            return "joined " + ", ".join(mode["kind"] for mode in modes)
+
+        # Schema 2 predates invitation codes. Its request did not name a mode.
+        made = []
+        for name, mode in (("rs-whole", "all"), ("rs-own", "own")):
+            run = program(name)
+
+            def ask():
+                return run("bot", "request", "--name", name, "--no-wait")
+
+            asked = ask()
+            value = asked.get("value") or {}
+            if value.get("state") != "pending":
+                raise NotInRelease(f"{name}'s request answered {asked}")
+            self.send("access_approve", {"id": value["id"], "mode": {"kind": mode}})
+            end = time.monotonic() + WAIT
+            while True:
+                answer = ask().get("value") or {}
+                if answer.get("state") == "connected":
+                    break
+                if time.monotonic() > end:
+                    raise Stop(f"{name} was not connected: {answer}")
+                time.sleep(1)
+            if (answer.get("mode") or {}).get("kind") != mode:
+                raise NotInRelease(f"{name} connected as {answer.get('mode')}")
+            made.append(f"{name} ({mode})")
+        return "connected " + ", ".join(made)
 
     def project_settings(self):
         """Project settings saved for a core and a device project, as the
@@ -835,9 +965,12 @@ class Scenario:
             self.step("decision View opened by a device agent and closed", self.decision_view)
             self.step("gate shown behind that decision", self.shown_gate)
             self.step("missions in each state a later build reads", self.mission_states)
+            self.step("a mission whose nodes work in two repositories", self.mission_in_repositories)
             self.step("remains card beside a device agent", self.remains)
             self.step("pair view of a device agent's tab", self.pair)
             self.step("a Hide Bot thread's desk with a device page", self.thread_desk)
+            self.step("a bot room's device session at its right", self.bot_room_side)
+            self.step("outside connections", self.connections)
             self.step("sleeping device agent", self.sleep)
             self.step("Pi on the core asleep with its pane closed", self.dormant)
             self.step("agent started from the start panel", self.start_panel)
@@ -867,9 +1000,15 @@ NODE_FIELDS = ("key", "kind", "preset", "delivery", "status", "depends_on", "bra
 def published_mission(mission):
     cut = {field: mission.get(field) for field in MISSION_FIELDS}
     cut["nodes"] = []
+    # Each pull request with its repository once the mission works in two or
+    # more (the build's own rule for naming them), so two repositories' #12
+    # that traded places would not read the same; a mission in one, and any
+    # a release before repositories wrote, cut by number as before.
+    named = sum(1 for repo in mission.get("repos") or [] if repo.get("worked")) > 1
     for node in mission.get("nodes") or []:
         row = {field: node.get(field) for field in NODE_FIELDS}
-        row["prs"] = [pull.get("number") for pull in node.get("prs") or []]
+        row["prs"] = [[pull.get("repo"), pull.get("number")] if named else pull.get("number")
+                      for pull in node.get("prs") or []]
         row["criteria"] = [[line.get("key"), line.get("kind"), line.get("state")] for line in node.get("criteria") or []]
         row["gate"] = (node.get("gate") or {}).get("state")
         row["hold"] = (node.get("hold") or {}).get("why")

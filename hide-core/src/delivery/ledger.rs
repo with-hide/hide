@@ -95,6 +95,10 @@ pub struct Letter {
     /// Hide writes, or an older build wrote, went to an agent with none.
     #[serde(default)]
     pub to: Option<String>,
+    /// The registration named by a reply's send receipt before its first
+    /// handoff. An unhanded reply still has that registration in `to`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sent_to: Option<String>,
     pub kind: String,
     pub body: String,
     /// How many bytes at the start of `body` its sender wrote, when the core
@@ -109,6 +113,14 @@ pub struct Letter {
     pub hook_confirmed: Option<bool>,
     pub waiting_answer: bool,
     pub reply_to: Option<String>,
+    /// The `request` or `block` letter whose answer this one is: its
+    /// recipient waited on its sender's answer to that letter when it was
+    /// sent, or began to while this one still waited for its intake, and
+    /// that wait ended with it (`mailbox::link_answers`); for a reply, its
+    /// original when the original still waited. Absent on every other
+    /// letter; an older build drops the field at its next save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answers: Option<String>,
     pub created_at_unix_ms: u64,
     pub finished_at_unix_ms: Option<u64>,
     pub bell_errors: u8,
@@ -204,6 +216,12 @@ pub struct Letter {
     /// build drops the field at its next save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub core_id: Option<String>,
+    /// When the sender acknowledged a letter that came back undelivered
+    /// (`no_recipient` or `expired`), taking it off `returned` in `hide inbox`
+    /// while keeping its returned state (`docs/delivery/letters-while-working.md`).
+    /// Absent until acknowledged; an older build drops the field at its next save.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub return_acknowledged_at_unix_ms: Option<u64>,
 }
 
 /// A start an agent of this core asked of another machine's core with no
@@ -261,9 +279,9 @@ impl Ledger {
     }
 
     /// The pending letters a bell is still to name to their recipient: one
-    /// rings for them (`Letter::rings`), none of their own was typed, no
-    /// prompt hook was handed them, and no bell was typed into the same
-    /// recipient's pane since they were queued. A bell at
+    /// rings for them (`Ledger::rings`, with `asking` as there), none of
+    /// their own was typed, no prompt hook was handed them, and no bell was
+    /// typed into the same recipient's pane since they were queued. A bell at
     /// rest names every letter waiting for its recipient (` · and N more`,
     /// `doorbell::Hold::Announced`), and the prompt hook that takes it is
     /// handed them all as one bundle; a kind with no prompt hook, or whose
@@ -273,7 +291,10 @@ impl Ledger {
     /// bundle. The bell's time is when it was typed, after its line was
     /// worded, so a letter queued in those seconds counts as named though the
     /// line did not count it; the hook still hands it with the rest.
-    pub(crate) fn unannounced(&self) -> impl Iterator<Item = &Letter> {
+    pub(crate) fn unannounced<'a>(
+        &'a self,
+        asking: impl Fn(&Actor) -> bool + 'a,
+    ) -> impl Iterator<Item = &'a Letter> + 'a {
         // The recipient as `agent_sleep::PaneSessions` keys it: its pane and
         // the session the letter addresses.
         fn recipient(letter: &Letter) -> (&str, Option<&str>) {
@@ -291,12 +312,58 @@ impl Ledger {
         }
         self.letters.iter().filter(move |letter| {
             letter.state == State::Pending
-                && letter.rings()
+                && self.rings(letter, &asking)
                 && !letter.bell_sent
                 && !letter.handed
                 && last_bell
                     .get(&recipient(letter))
                     .is_none_or(|typed| *typed < letter.created_at_unix_ms)
+        })
+    }
+
+    /// Whether `letter`'s recipient waits on its sender's answer, read now
+    /// (docs/delivery/letters-while-working.md, A letter from the agent it
+    /// waits on): one wait, whatever the letter's kind, judged whenever its
+    /// bell, its hold or a wake is. It waits when
+    ///
+    /// - the letter is the answer to a `request` or `block` its recipient
+    ///   sent its sender ([`Letter::answered`]), linked when the wait and
+    ///   the letter first met: at the later of their two sends, or when the
+    ///   store opened a ledger an earlier build wrote
+    ///   (`mailbox::link_answers`); or
+    /// - its recipient is a delegated child of its sender, the registration
+    ///   that answers for it, and its own turn stands asking: `asking` says
+    ///   that of an agent, as the core reads its turn (the runtime's
+    ///   `operator_wait`). A caller that reads no turn passes `|_| false`.
+    ///
+    /// The letter's own field is read first, then the recipient's turn and
+    /// its registration.
+    pub(crate) fn awaited(&self, letter: &Letter, asking: impl Fn(&Actor) -> bool) -> bool {
+        letter.answered().is_some() || (asking(&letter.recipient) && self.answers_for(letter))
+    }
+
+    /// Whether a bell rings for `letter` while its recipient is awake: one
+    /// its kind rings for (`Letter::rings`), or one its recipient waits on
+    /// (`Ledger::awaited`).
+    pub(crate) fn rings(&self, letter: &Letter, asking: impl Fn(&Actor) -> bool) -> bool {
+        letter.rings() || self.awaited(letter, asking)
+    }
+
+    /// Whether `letter` wakes its recipient when Hide put it to sleep: one
+    /// its kind wakes for (`Letter::wakes_a_sleeper`), or one its recipient
+    /// waits on (`Ledger::awaited`).
+    pub(crate) fn wakes(&self, letter: &Letter, asking: impl Fn(&Actor) -> bool) -> bool {
+        letter.wakes_a_sleeper() || self.awaited(letter, asking)
+    }
+
+    /// Whether `letter` goes from the registration that answers for its
+    /// recipient, its lineage parent, to that delegated child.
+    fn answers_for(&self, letter: &Letter) -> bool {
+        let (Some(from), Some(to)) = (letter.from.as_deref(), letter.to.as_deref()) else {
+            return false;
+        };
+        self.agents.iter().any(|record| {
+            record.id == to && !record.ended && record.parent.as_deref() == Some(from)
         })
     }
 }
@@ -312,23 +379,44 @@ impl Letter {
         }
     }
 
-    /// Whether a bell is rung for this letter while its recipient is awake,
-    /// at rest or at work: every kind but `progress`, which is news and
-    /// never the reason a turn starts, `--now` or not. A progress letter
+    /// Whether a retry of this letter with `--force` reads its recipient's
+    /// composer, and may then force it: it still waits to be taken. A letter
+    /// its recipient was handed, and one that is no longer pending, answers a
+    /// retry as it stands.
+    ///
+    /// `forced` is no part of it. The core reads the composer by this answer
+    /// before the store applies it, and the doorbell drops `forced` in
+    /// between, while neither fact here comes back for the same recipient.
+    pub(crate) fn waits_for_intake(&self) -> bool {
+        self.state == State::Pending && !self.handed
+    }
+
+    /// Whether its kind rings a bell for this letter while its recipient is
+    /// awake, at rest or at work: every kind but `progress`, which is news
+    /// and never the reason a turn starts, `--now` or not. A progress letter
     /// rides whatever next hands its recipient's letters over: another
     /// letter's bell, a tool gap, a turn end beside a letter that rings,
-    /// `hide inbox`. A `--force` letter keeps the
-    /// bell its sender asked for. Asleep, fewer still wake the agent
-    /// ([`Letter::wakes_a_sleeper`]).
+    /// `hide inbox`; unless its recipient waits on its sender's answer, when
+    /// it rings as any letter does ([`Ledger::rings`]). A `--force` letter
+    /// keeps the bell its sender asked for. Asleep, fewer still wake the
+    /// agent ([`Letter::wakes_a_sleeper`]).
     pub(crate) fn rings(&self) -> bool {
         self.forced || self.kind != "progress"
+    }
+
+    /// The `request` or `block` this letter is the answer to (`answers`):
+    /// a reply names one only when its original still waited on it, so a
+    /// reply to a report or a progress letter answers no wait.
+    pub(crate) fn answered(&self) -> Option<&str> {
+        self.answers.as_deref()
     }
 
     /// Whether this letter wakes its recipient when Hide put it to sleep:
     /// one that asks something of it (`request`, `block`), or the
     /// operator's Done on its person's turn, which it is to act on now
     /// though no answer is owed (PRD ask-human B20). Every other report or
-    /// progress waits for the next wake.
+    /// progress waits for the next wake, unless its recipient waits on its
+    /// sender's answer ([`Ledger::wakes`]).
     pub(crate) fn wakes_a_sleeper(&self) -> bool {
         matches!(self.kind.as_str(), "request" | "block")
             || (self.sender.operator_owned()
@@ -485,6 +573,9 @@ impl Letter {
     /// agent is another conversation, which no bell rang and no hook handed
     /// anything to: the letter is rung and handed to it as a new letter is.
     pub(crate) fn hand_to(&mut self, to: &str, recipient: Actor) {
+        if self.reply_to.is_some() && self.sent_to.is_none() {
+            self.sent_to.clone_from(&self.to);
+        }
         self.to = Some(to.to_owned());
         self.recipient = recipient;
         self.bell_errors = 0;
@@ -613,6 +704,20 @@ pub(crate) struct Addressed {
 }
 
 impl Ledger {
+    /// The newest live registration in pane `pane` of `machine` (that
+    /// machine's own pane id): the agent a command from that pane is. None
+    /// for a pane no agent is registered in, a shell's.
+    pub(crate) fn live_in_pane(
+        &self,
+        machine: &str,
+        pane: &str,
+    ) -> Option<&crate::coordination::AgentRecord> {
+        self.agents
+            .iter()
+            .rev()
+            .find(|record| !record.ended && record.machine == machine && record.pane == pane)
+    }
+
     pub fn validate(&self) -> Result<(), String> {
         if self.version != 1 || self.next_id == 0 {
             return Err("ledger_unavailable".into());
@@ -681,6 +786,8 @@ impl Ledger {
                     letter.state,
                     State::Cancelled | State::Superseded | State::NoRecipient | State::Expired
                 ) && letter.waiting_answer)
+                || (letter.return_acknowledged_at_unix_ms.is_some()
+                    && letter.state == State::Pending)
             {
                 return Err("ledger_unavailable".into());
             }
@@ -1710,6 +1817,12 @@ mod tests {
             invalid["letters"][0]["hook_confirmed"] = receipt;
             assert!(serde_json::from_value::<Ledger>(invalid).is_err());
         }
+        let mut pending_return_ack = letter();
+        pending_return_ack.letters[0].return_acknowledged_at_unix_ms = Some(2);
+        assert_eq!(
+            pending_return_ack.validate().unwrap_err(),
+            "ledger_unavailable"
+        );
     }
 
     #[test]

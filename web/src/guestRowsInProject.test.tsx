@@ -72,6 +72,9 @@ it("draws another machine's work inside the project under one head, hides it wit
     expect(headOf("project")?.getAttribute("aria-expanded")).toBe("true");
     expect(guestRow("w1:p1")?.querySelector("[data-guest-mark]")).toBeNull();
     expect(guestRow("w1:p1")?.getAttribute("aria-label")).toBe("결제 재시도 고치기 · from MacBook Pro");
+    // It is the sidebar's one session row (mission-132 ②): the part's padding and its title line, no line of its own.
+    expect(guestRow("w1:p1")?.querySelector('[data-session-row-body="row"] [data-session-row-head]')?.textContent).toBe("결제 재시도 고치기");
+    expect(guestRow("w1:p1")?.className).not.toMatch(/\bpy-xs\b|size-control-lg/);
     // The worktree waits in the closed 다른 체크아웃 fold: its pane is hidden with it.
     expect(guestRow("w1:p2")).toBeNull();
     // A folder no project holds stands at the list's end, under the same head as every other place.

@@ -1,0 +1,29 @@
+import { describe, expect, it, vi } from "vitest";
+import { initializeInterfaceI18n } from "../../../web/src/i18n/instance";
+
+vi.mock("electron", () => ({ Menu: {}, Tray: class {}, nativeImage: {} }));
+const { hasTray, trayTemplate } = await import("./tray");
+const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
+
+describe("the tray", () => {
+  it("is on Windows and Linux only, where no Dock brings the app back", () => {
+    expect(["win32", "linux", "darwin"].map((platform) => hasTray(platform as NodeJS.Platform))).toEqual([true, true, false]);
+  });
+
+  it("opens a window, switches Ask with a hotkey, and quits, each doing its own", () => {
+    const done: string[] = [];
+    const template = trayTemplate({ appName: "hide", t: korean, open: () => done.push("open"), quit: () => done.push("quit"), askHotkey: { on: false, chord: "Ctrl+Shift+Space", toggle: (on) => done.push(`hotkey:${on}`) } });
+    const items = template.filter((item) => item.type !== "separator");
+    expect(items.map((item) => [item.label, item.type ?? "normal", item.checked])).toEqual([
+      ["Hide 열기", "normal", undefined],
+      ["Ctrl+Shift+Space 단축키로 묻기", "checkbox", false],
+      ["hide 종료", "normal", undefined],
+    ]);
+    for (const item of items) (item.click as (menuItem: { checked: boolean }) => void)({ checked: true });
+    expect(done).toEqual(["open", "hotkey:true", "quit"]);
+  });
+
+  it("leaves the switch out where the system has no Ask with a hotkey", () => {
+    expect(trayTemplate({ appName: "hide", t: korean, open: () => undefined, quit: () => undefined }).map((item) => item.id ?? item.type)).toEqual(["tray_open", "separator", "tray_quit"]);
+  });
+});

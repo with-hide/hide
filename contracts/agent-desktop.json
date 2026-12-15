@@ -1,0 +1,43 @@
+{
+  "project": "vercel-labs/agent-desktop",
+  "version": "1.4.1",
+  "license": "Apache-2.0",
+  "release_url": "https://github.com/vercel-labs/agent-desktop/releases/tag/v1.4.1",
+  "targets": {
+    "darwin-arm64": {
+      "source_url": "https://github.com/vercel-labs/agent-desktop/releases/download/v1.4.1/agent-desktop-v1.4.1-aarch64-apple-darwin.tar.gz",
+      "sha256": "2954c39e95c9091092f3a7422be3c996cb272022dcc4e1bbe4ebb2263f61c038",
+      "size": 2556171,
+      "files": {
+        "agent-desktop": "be27bc095b059e6214b17eb81f0caac1547ff6a523a805dd6c98117b273696ca",
+        "agent-desktop-macos-helper": "e140f59473406a56dda02a81921171df4b8b7cd49bb1b983f38e95eeae32d30d"
+      }
+    },
+    "darwin-x64": {
+      "source_url": "https://github.com/vercel-labs/agent-desktop/releases/download/v1.4.1/agent-desktop-v1.4.1-x86_64-apple-darwin.tar.gz",
+      "sha256": "d8d0b4705f353ac666c4ce775c72d2d196c16d63514aa75a36b6a903b9f77710",
+      "size": 2703959,
+      "files": {
+        "agent-desktop": "76649153d05146e70ba6237b1ead598a94a8901b34b4ea5a140cd74d01a10ea8",
+        "agent-desktop-macos-helper": "44179e85d401e902031bc316e0d11711ab7bc7273f4f8e3b63235d73e799c140"
+      }
+    },
+    "win32-x64": {
+      "source_url": "https://github.com/vercel-labs/agent-desktop/releases/download/v1.4.1/agent-desktop-v1.4.1-x86_64-pc-windows-msvc.tar.gz",
+      "sha256": "6eedf935ad62b73bd8fe2ce029d870694455f9a0b26bc5a548d4e0eebf8a0f7d",
+      "size": 2068172,
+      "files": {
+        "agent-desktop.exe": "48a53a92809ea506985ae67d3961327474670964899307e0657ca65ae811192c"
+      }
+    },
+    "win32-arm64": {
+      "source_url": "https://github.com/vercel-labs/agent-desktop/releases/download/v1.4.1/agent-desktop-v1.4.1-aarch64-pc-windows-msvc.tar.gz",
+      "sha256": "7e8962f55c58cd52e21363bd3b45cf41073bdc53f80df59ce340a3d8c6e6c1b2",
+      "size": 1998095,
+      "files": {
+        "agent-desktop.exe": "20c929c511868b163767cc45fa8f7ba4a4bcf4ca5b30f0fcb985b304f1959c33"
+      }
+    }
+  },
+  "verification": "The single source of the screen reader the desktop host runs for Ask with a hotkey. desktop/scripts/agent-desktop.mjs downloads the archive for the package's target from the release, refuses it unless its size and sha256 are these (the same digests GitHub publishes for each release asset), takes each listed file from the archive and refuses one whose sha256 differs. Linux has no entry: the feature has no Linux form this round (docs/INSTALL.md, What each system supports)."
+}

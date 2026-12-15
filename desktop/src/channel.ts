@@ -7,7 +7,7 @@ export const BINDINGS_CHANNEL = "hide:bindings";
 /** The core's explicit interface language (a language code or null for the system's), renderer -> main. */
 export const LANGUAGE_CHANNEL = "hide:language";
 
-/** Whether Settings › Labs › Desk has Desk on (a boolean), renderer -> main; the menu carries Desk's command only then. */
+/** Whether Settings › 봇 has Desk on (a boolean), renderer -> main; the menu carries Desk's command only then. */
 export const DESK_CHANNEL = "hide:desk";
 
 /** A file or folder the shell asks the OS file manager to show (a menu's `reveal_external`), renderer -> main. */
@@ -26,12 +26,18 @@ export const OPEN_PATH_CHANNEL = "hide:open-path";
  * Files outside every checkout shown in Hide (PRD outside-path-in-hide): a
  * clicked file granted to this window or handed to the system (invoke), the
  * granted file's bytes for its viewer, what a grant names for its tab's badge,
- * and every grant held, which the core is told when the window attaches.
+ * a shown tab's file woken from its sleep, and every file remembered, which
+ * the core is told when the window attaches; and, main -> renderer, that
+ * files were forgotten, so the core is told again, and the name of a file an
+ * agent's open of was refused, for the window's notice.
  */
 export const EXTERNAL_OPEN_CHANNEL = "hide:external-open";
 export const EXTERNAL_READ_CHANNEL = "hide:external-read";
 export const EXTERNAL_DESCRIBE_CHANNEL = "hide:external-describe";
+export const EXTERNAL_WAKE_CHANNEL = "hide:external-wake";
 export const EXTERNAL_LIVE_CHANNEL = "hide:external-live";
+export const EXTERNAL_FORGOT_CHANNEL = "hide:external-forgot";
+export const EXTERNAL_REFUSED_CHANNEL = "hide:external-refused";
 
 /**
  * System notifications (PRD first-run-onboarding D-10): the shell asks
@@ -48,6 +54,7 @@ export const NOTIFY_OPEN_CHANNEL = "hide:notify-open";
  * opens Hide's page of the system's notification settings (renderer -> main).
  */
 export const NOTIFY_WITHDRAW_CHANNEL = "hide:notify-withdraw";
+export const NOTIFY_PEER_STATE_CHANNEL = "hide:notify-peer-state";
 export const NOTIFY_PERMISSION_CHANNEL = "hide:notify-permission";
 export const NOTIFY_SETTINGS_CHANNEL = "hide:notify-settings";
 
@@ -152,6 +159,8 @@ export const REMOTE_GO_CHANNEL = "hide:remote-go";
  * front (B20), else this window's own.
  */
 export const REMOTE_SETTINGS_CHANNEL = "hide:remote-settings";
+/** Copy diagnostics of a machine's screen, from the shell's `?` Help over it (issue 3786). */
+export const REMOTE_DIAGNOSTICS_CHANNEL = "hide:remote-diagnostics";
 /** How a start the shell handed to a screen ended, by its request id (main -> renderer). */
 export const REMOTE_WORK_RESULT_CHANNEL = "hide:remote-work-result";
 /** Which pane of another machine's work a screen's page shows now, or none (main -> renderer, D-55). */
@@ -202,3 +211,25 @@ export const REMOTE_BROWSER_CYCLE_END_CHANNEL = "hide-remote:browser-cycle-end";
  * pair does and is cleared once the pair leaves the list.
  */
 export const REMOTE_PAIRED_CHANNEL = "hide:remote-paired";
+
+/**
+ * Ask with a hotkey's small window (`web/src/hostAsk.ts`): the pick's state,
+ * main -> renderer on every change and once more when the page asks
+ * (`ASK_GET_CHANNEL`); the page's end of the pick after it sent, its close,
+ * the height its content needs and its ask for Hide's own window, renderer -> main. The main process hears
+ * them only from the small window's own top frame on the daemon origin.
+ */
+export const ASK_UPDATE_CHANNEL = "hide-ask:update";
+export const ASK_GET_CHANNEL = "hide-ask:get";
+export const ASK_END_PICKING_CHANNEL = "hide-ask:end-picking";
+export const ASK_CLOSE_CHANNEL = "hide-ask:close";
+export const ASK_HEIGHT_CHANNEL = "hide-ask:height";
+export const ASK_OPEN_HIDE_CHANNEL = "hide-ask:open-hide";
+
+/**
+ * The pick overlay (`desktop/static/pick.html`), one per display: what it
+ * draws (the windows it can pick, the picked target), main -> renderer; the
+ * pointer's hover, click and drag in screen coordinates, renderer -> main.
+ */
+export const PICK_STATE_CHANNEL = "hide-pick:state";
+export const PICK_POINTER_CHANNEL = "hide-pick:pointer";

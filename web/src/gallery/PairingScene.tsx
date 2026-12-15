@@ -64,6 +64,9 @@ const PEERS: Peer[] = [
   // An update Retry cannot change says nothing on the row: it runs on, and
   // the cause is in the log and `hide device list`.
   peer("2", "Lab box", { opens: "active", update: "update_failed" }),
+  // An older Hide this computer asked to update while the two are
+  // connected, whose app did not (issue 3786): why, and Update.
+  peer("3", "Mac mini", { opens: "active", update: "update_download_failed", hide: { version: "1.3.2", older: true, takes: "auto", auto_match: false, tells: true } }),
 ];
 
 /** Hides too far apart to connect (B22): one this computer opens and may ask, one it asked, and one that opens this computer and asked it. */

@@ -93,8 +93,10 @@ What each screen agy shows does with the line, measured in an isolated Hide with
 | Permission question (`Requesting permission for: …`), ask question | `working` on 1.5.11; `blocked`, or `idle` for some questions, on 1.5.6 | `not_found` (`open_under`) | Held, nothing typed: a kind with tool letters is not rung while the engine reads it working, and the composer read refuses it too | 1.5.6, 1.5.11 |
 | Folder-trust question at start | `idle` with its start still pending on 1.5.11 (`not_ready`), `blocked` on 1.5.6 | `not_found` (`no_rule`) | Held, nothing typed in 75 s | 1.5.6, 1.5.11 |
 | First start (theme choice) | unknown | `not_found` (`no_rule`) | Held | 1.5.6 |
+| Feedback survey (`How's the CLI experience so far? Help us improve:` over `[1] Good  [2] Fine  [3] Bad  [0] Skip`), which agy opens on its own after a turn whose prompt read as unhappy, in place of its composer | `blocked` (`feedback_survey`) | `not_found` (`open_under`) | Held, nothing typed; the agent reads as asking the operator, and the letter rings once a key closes the survey: a paste there is dropped and its Enter closes the survey, so the line would be lost | 1.5.26 |
 | A pane 50 or 40 columns wide | `idle` | empty: agy cuts its hint with `...` and drops the model, and its status line stays one row beginning `? for shortcuts` | Submitted as at any width | 1.5.11 |
 
+Before with-hide/hide#3760 no rule read the feedback survey, so the engine read the agent at rest while the composer read held its letters with no end and nothing on any screen; agy's screen rules now read it as the agent's own question, as Codex's rate-limit offer is read ([Reading the composer](bell-and-composer.md#reading-the-composer)), so the hold shows where the operator acts on it.
 agy's auto mode, whose hint `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)` the report showed, is offered only to an account that has it, so the fake-model journey could not show it; agy draws every mode's hint on the same line in the same grey, and the declaration reads any grey text there as a hint.
 A plan waiting for approval and the update notice could not be shown with the fake model, and are held all the same: an empty prompt reads empty only above agy's status line read by its words, `? for shortcuts`, so a question, a picker, a notice or a dialog drawn under the composer, even one row in place of that line, or drawn in place of its rules, is not agy's empty prompt whatever its words.
 A composer holding text may lose those words (agy drops them once something is typed), so reading Hide's own line there only bounds the rows under it.
@@ -120,6 +122,12 @@ It is how an agent hands another agent input, and the letter's record keeps the 
 3. Right before it types the bell line, the doorbell reads the composer again, inside its eight engine calls a pass, because someone can start typing between the send and the bell.
    Text there, or a screen not read empty, types nothing: the letter loses its `forced` mark and stays pending as a `--now` letter behind every ordinary guard, and `delivery.forced_deferred` is logged with the letter, the pane and the reason, never the screen's text.
    Until the next pass the letter is held as `draft` for text and `composer_unconfirmed` for an unread screen.
+
+A retry of a letter ([The letter contract](commands.md#commands-and-caller-identity)) never makes a second one, and `--force` on it is not dropped (with-hide/hide#3760).
+While the letter is still pending and not handed to its recipient, forced already or not, the retry runs step 1 as a new forced send does and then either marks that letter `forced`, which steps 2 and 3 treat as any other (logged as `delivery.forced_on_retry`), or is refused with step 1's code, leaving the letter pending as it was.
+A letter the retry forces whose three bells are spent gets its next three, and one just held on an ordinary bell's backoff is tried at the next pass.
+A letter forced already is read again too, so no retry forces one the doorbell has deferred meanwhile without reading its composer, and a bell line still unsubmitted in the input reads as text there; read empty, it is answered as it stands and gets no further bell.
+A retry of a letter handed or no longer pending, and a retry without `--force`, answer the letter as it stands.
 
 The bell line names `hide inbox` for a kind the doorbell does not ring on its own, whose prompt hook then takes the letter as it takes any prompt's.
 The residual is the [external-input race](#safe-intake-and-manual-fallback) every bell has: a key that lands between the second read and the bell's submission.

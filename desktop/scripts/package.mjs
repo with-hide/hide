@@ -39,6 +39,7 @@ import { APP_IDENTITY, SIGNED_AS_APP, identityDrift } from "./app-identity.mjs";
 import { orderOnMain, resolveVersion } from "./build-identity.mjs";
 import { DEVICE_BUNDLE_MANIFEST, DEVICE_KITS } from "./device-helpers.mjs";
 import { checkReleaseBinaries, recordReleaseBinaries, RELEASE_PROGRAMS } from "./release-binaries.mjs";
+import { fetchAgentDesktop, pinnedTarget } from "./agent-desktop.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const repo = path.resolve(root, "..");
@@ -168,6 +169,23 @@ if (platform === "win32") {
   run("python", ["scripts/fetch-conpty.py", "--out", target], { stdio: ["ignore", "pipe", "inherit"] });
   extraResource.push(target);
 }
+// Ask with a hotkey reads the screen with agent-desktop, which the app runs
+// from its resources folder (desktop/src/main/ask/agentDesktop.ts). The fetch
+// refuses an archive or a file of any digest other than
+// contracts/agent-desktop.json's, which fails the package; Linux has none this
+// round, so its package carries no reader and the hotkey is not offered there.
+const READER_TARGET = `${platform}-${arch}`;
+const readerContract = JSON.parse(fs.readFileSync(path.join(repo, "contracts", "agent-desktop.json"), "utf8"));
+const readerFiles = platform === "linux" ? [] : Object.keys(pinnedTarget(readerContract, READER_TARGET).files);
+if (readerFiles.length > 0) {
+  const fetched = await fetchAgentDesktop(READER_TARGET, path.join(out, "agent-desktop"));
+  for (const name of readerFiles) {
+    const target = path.join(staged, name);
+    fs.copyFileSync(path.join(fetched, name), target);
+    fs.chmodSync(target, 0o755);
+    extraResource.push(target);
+  }
+}
 const notices = path.join(resources, "THIRD_PARTY_NOTICES");
 if (!fs.existsSync(notices)) throw new Error(`third-party notices are missing: ${notices}`);
 extraResource.push(notices);
@@ -275,7 +293,7 @@ const [outputDir] = await packager({
     : []),
   ],
   ...(signing && signing.mode !== "adhoc"
-    ? developerIdOptions(signing, shipped.map(([name]) => name), path.join(resources, "entitlements"),
+    ? developerIdOptions(signing, [...shipped.map(([name]) => name), ...readerFiles], path.join(resources, "entitlements"),
         { [path.basename(notificationHelper)]: APP_BUNDLE_ID }, Object.fromEntries(SIGNED_AS_APP.map((name) => [name, APP_BUNDLE_ID])))
     : {}),
 });
@@ -287,7 +305,7 @@ const bundle = platform === "darwin" ? path.join(outputDir, "hide.app") : output
 // What ships has the fuses, read back from the built app rather than trusted from the hook.
 await assertFuses(platform === "darwin" ? bundle : path.join(bundle, platform === "win32" ? "hide.exe" : "hide"));
 const bundledResources = platform === "darwin" ? path.join(bundle, "Contents", "Resources") : path.join(bundle, "resources");
-for (const [name] of shipped) {
+for (const name of [...shipped.map(([shippedName]) => shippedName), ...readerFiles]) {
   const file = path.join(bundledResources, name);
   fs.accessSync(file, fs.constants.X_OK);
   if (!fs.statSync(file).isFile()) throw new Error(`${name} did not land as a file in ${bundledResources}`);

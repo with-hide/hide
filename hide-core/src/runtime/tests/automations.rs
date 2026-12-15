@@ -1189,6 +1189,52 @@ fn a_run_goes_from_its_start_to_its_answer_and_its_terminal_closes_once_nothing_
     assert_eq!(harness.records(&id)[0].get("pane_id"), None);
 }
 
+/// with-hide/hide#3854: a finished turn whose letter still waits for its
+/// recipient to take it in is the run's answer, so the run ends and the
+/// times after it are not skipped as `previous_running`; a turn that waits
+/// on the reply without an answer is still going. The terminal waits for
+/// the reply, then closes.
+#[test]
+fn a_finished_turn_waiting_for_a_letters_reply_ends_the_run_and_its_terminal_waits() {
+    let state = tempfile::tempdir().unwrap();
+    let mut harness = Harness::new(&state);
+    let id = harness.run_now();
+    let pane = pane_of(&intent(&id, 1, 1));
+    let awaiting = |row: &mut SidebarAgentSnapshot| {
+        row.wait = Some(crate::model::AgentWait::Reply);
+        row.group = "working".into();
+    };
+
+    harness.tick(1);
+    harness.show(&pane, working);
+    harness.tick(1);
+    harness.show(&pane, |row| {
+        stopped(row);
+        awaiting(row);
+    });
+    harness.tick(1);
+    assert_eq!(harness.run(&id).0, "running", "no answer yet");
+
+    harness.show(&pane, |row| {
+        answered(row);
+        awaiting(row);
+    });
+    harness.tick(1);
+    assert_eq!(
+        harness.run(&id),
+        (json!("succeeded"), json!(1), Value::Null)
+    );
+    harness.tick(1);
+    assert!(
+        harness.open().contains(&pane),
+        "the reply holds the terminal"
+    );
+
+    harness.show(&pane, answered);
+    harness.tick(1);
+    assert_eq!(harness.closed(), [pane]);
+}
+
 /// mission-123 phone-looks: the cleanup of a finished run closes its pane
 /// on the engine, which takes no View with it; the one its agent opened is
 /// still open, and the phone still reads it by the run's registration.
@@ -1404,8 +1450,7 @@ fn a_run_carries_what_its_conversation_spent_as_the_ledger_read_it() {
                         ..Default::default()
                     },
                 ])),
-                failed: false,
-                hide_ai_micro_usd: None,
+                ..Default::default()
             },
             history: None,
             agents: Vec::new(),
@@ -1536,6 +1581,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Briefing,
             schedule: AutomationSchedule::Repeat,
+            runner: crate::product_analytics::AutomationRunner::Agent,
         }]
     );
     harness.once_in("Webhooks", 30);
@@ -1544,6 +1590,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Own,
             schedule: AutomationSchedule::Once,
+            runner: crate::product_analytics::AutomationRunner::Agent,
         }]
     );
     let id = harness.run_now();
@@ -1552,6 +1599,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationCreated {
             start: AutomationStart::Own,
             schedule: AutomationSchedule::Repeat,
+            runner: crate::product_analytics::AutomationRunner::Agent,
         }]
     );
     harness.tick(1);
@@ -1570,6 +1618,7 @@ fn an_automation_made_and_its_run_ended_are_each_counted_once() {
         [Event::AutomationRunEnded {
             outcome: AutomationOutcome::Stopped,
             trigger: AutomationTrigger::Manual,
+            runner: crate::product_analytics::AutomationRunner::Agent,
         }]
     );
 }
@@ -3071,12 +3120,33 @@ impl Harness {
     fn phone(&self) -> crate::agent_state::phone::PhoneAutomations {
         let mut runtime = self.runtime.lock().unwrap();
         runtime.snapshot_delta_payload(0);
-        let scope = runtime.snapshot.navigator.agent_scope.clone();
         crate::agent_state::phone::PhoneAutomations::project(
             runtime.snapshot.automations.as_deref(),
-            &scope.automation_asks,
-            &scope.automation_looks,
         )
+    }
+
+    /// The automations the phone's notice list stands in 읽을 것.
+    fn phone_looks(&self) -> Vec<String> {
+        use crate::agent_state::notices::NoticePlace;
+        let mut runtime = self.runtime.lock().unwrap();
+        runtime.snapshot_delta_payload(0);
+        let node = runtime.snapshot.navigator.devices[0].id.clone();
+        let agents = crate::agent_state::phone::project(&Value::Null, &node);
+        let list = crate::agent_state::phone::PhoneNotices::project(
+            &runtime.snapshot.navigator.notices,
+            &agents,
+        );
+        list.items
+            .into_iter()
+            .filter_map(|item| match item.place {
+                NoticePlace::Automation { id, .. }
+                    if item.group == crate::agent_state::AgentGroup::Done =>
+                {
+                    Some(id)
+                }
+                _ => None,
+            })
+            .collect()
     }
 }
 
@@ -3149,12 +3219,12 @@ fn a_once_automation_is_kept_as_its_date_and_its_end_waits_to_be_read_until_open
         assert_eq!(needs_you(&mut runtime).1, overview_before);
         assert_eq!((done_before, done), (0, 1), "counted with the rows to read");
     }
-    let phone = harness.phone();
     assert_eq!(
-        phone.looks,
+        harness.phone_looks(),
         std::slice::from_ref(&id),
         "the phone's 읽을 것 lists it too"
     );
+    let phone = harness.phone();
     let listed = phone.find(&id).unwrap();
     assert_eq!((listed.done, listed.look_run), (true, Some(1)));
     assert_eq!(
@@ -3182,7 +3252,7 @@ fn a_once_automation_is_kept_as_its_date_and_its_end_waits_to_be_read_until_open
     assert!(harness.looks().is_empty());
     let item = harness.item(&id);
     assert_eq!((&item["done"], item.get("look_run")), (&json!(true), None));
-    assert!(harness.phone().looks.is_empty());
+    assert!(harness.phone_looks().is_empty());
     harness.tick(2 * 24 * 60 * 60);
     assert_eq!(harness.asked().len(), 1, "one time, one run");
 }
@@ -3276,7 +3346,7 @@ fn a_failed_once_run_stands_in_needs_you_and_the_automation_is_done_not_stopped(
     answer.unwrap();
     assert!(changed);
     assert!(harness.looks().is_empty());
-    assert!(harness.phone().looks.is_empty());
+    assert!(harness.phone_looks().is_empty());
 
     let edited = harness
         .call(json!({

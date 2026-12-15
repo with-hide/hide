@@ -98,8 +98,18 @@ impl Runtime {
         if let Some(form) = payload.project_form {
             draft.project_form = form;
         }
+        if let Some(way) = payload.way {
+            draft.way = way;
+        }
         if before == *draft {
             return false;
+        }
+        if draft.way != before.way {
+            crate::diagnostic!(serde_json::json!({
+                "component": "first_run",
+                "kind": "first_run.way",
+                "way": draft.way,
+            }));
         }
         self.persist_ui_state();
         true
@@ -139,6 +149,7 @@ impl Runtime {
             let choices = &mut self.snapshot.ui_state.first_run_choices;
             choices.project_device = None;
             choices.project_form = Default::default();
+            choices.way = None;
         }
         self.snapshot.ui_state.first_run = Some(FirstRun {
             version: FIRST_RUN_VERSION,
@@ -200,7 +211,7 @@ impl Runtime {
             return false;
         }
         if let (Some(enabled), FirstRunStep::Notifications) = (notifications, from) {
-            self.set_desktop_notification_preferences(Some(enabled), (!enabled).then_some(false));
+            self.set_desktop_notifications(enabled);
         }
         if from == FirstRunStep::Notifications {
             self.snapshot
@@ -322,28 +333,21 @@ impl Runtime {
         self.move_first_run(FirstRunStep::Agents, to)
     }
 
-    /// One user intent changes either choice, or turns both off in the
-    /// wizard. Permission is the desktop host's to read. Saves use the
-    /// existing coalesced UI-state writer, and unchanged choices publish nothing.
-    pub(super) fn set_desktop_notification_preferences(
-        &mut self,
-        needs_you: Option<bool>,
-        done: Option<bool>,
-    ) -> bool {
+    /// One user intent turns the notices of 내 차례 on or off; a finished
+    /// turn is never a notice, so there is no second choice (mission-126).
+    /// Permission is the desktop host's to read. Saves use the existing
+    /// coalesced UI-state writer, and an unchanged choice publishes nothing.
+    pub(super) fn set_desktop_notifications(&mut self, enabled: bool) -> bool {
         let state = &mut self.snapshot.ui_state;
-        let needs_you = needs_you.unwrap_or(state.desktop_notifications);
-        let done = done.unwrap_or(state.desktop_notifications_done);
-        if state.desktop_notifications == needs_you && state.desktop_notifications_done == done {
+        if state.desktop_notifications == enabled {
             return false;
         }
-        state.desktop_notifications = needs_you;
-        state.desktop_notifications_done = done;
+        state.desktop_notifications = enabled;
         self.persist_ui_state();
         crate::diagnostic!(serde_json::json!({
             "component": "first_run",
             "kind": "desktop_notifications.set",
-            "needs_you": needs_you,
-            "done": done,
+            "needs_you": enabled,
         }));
         true
     }

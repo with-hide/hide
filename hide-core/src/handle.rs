@@ -165,6 +165,14 @@ impl Drop for Core {
                 );
             }
         }
+        // What each engine has not saved yet (a split, a name, a tab moved
+        // within its settle) is on disk before the process goes: an engine
+        // a worker still holds is not dropped here, so its saver would not
+        // write it. Each waits outside the lock, a few seconds at most.
+        let engines = { lock_recover(&self.runtime).every_engine() };
+        for engine in engines {
+            engine.save_now(std::time::Duration::from_secs(2));
+        }
         // A layout or View tab changed just before quitting is on disk before
         // the process goes (B19).
         let views_worker = { lock_recover(&self.runtime).take_workspace_views_save_worker() };
@@ -209,16 +217,30 @@ impl ExecAsk {
 pub struct DeskThreadAnswer {
     value: serde_json::Value,
     saving: Vec<crate::latest_file::Written>,
+    /// The sessions a delete's `세션도 끝내기` ends, run once its writes are
+    /// on disk (with-hide/hide#3784).
+    ending: Option<crate::runtime::SessionsEnd>,
 }
 
 impl DeskThreadAnswer {
-    pub(crate) fn new(value: serde_json::Value, saving: Vec<crate::latest_file::Written>) -> Self {
-        Self { value, saving }
+    pub(crate) fn new(
+        value: serde_json::Value,
+        saving: Vec<crate::latest_file::Written>,
+        ending: Option<crate::runtime::SessionsEnd>,
+    ) -> Self {
+        Self {
+            value,
+            saving,
+            ending,
+        }
     }
 
-    /// Blocks until every write is on disk, never on the owner thread, and
-    /// answers the call's value; `desk_thread_unsaved` when one failed or
-    /// took past the disk wait, which the same call asked again writes anew.
+    /// Blocks until every write is on disk and every session the call ends
+    /// answered, never on the owner thread, and answers the call's value;
+    /// `desk_thread_unsaved` when a write failed or took past the disk wait,
+    /// which the same call asked again writes anew, and
+    /// `desk_thread_sessions_not_ended` when a session did not end, which the
+    /// same call asked again ends anew.
     pub fn settle(self) -> Result<serde_json::Value, String> {
         for written in &self.saving {
             if let Err(reason) = written.wait(crate::latest_file::DISK_WAIT) {
@@ -227,6 +249,9 @@ impl DeskThreadAnswer {
                 }));
                 return Err("desk_thread_unsaved".into());
             }
+        }
+        if let Some(ending) = self.ending {
+            ending.run()?;
         }
         Ok(self.value)
     }
@@ -266,12 +291,17 @@ impl PreparedChanges {
     }
 }
 
-/// The thread a `desk_*` event that works on a thread's body names, read
-/// without the lock. Only an event that names a Hide Bot kind is parsed
-/// here, and `desk_thread_seen` moves the line alone.
-fn desk_event_thread(bytes: &[u8]) -> Option<u64> {
+/// The threads a `desk_*` event that works on a thread's body names, read
+/// without the lock: the one it names, or each thread box of the daemon's
+/// `desk_typing`, at most the boxes the core holds as written in
+/// ([`crate::model::DESK_MAX_WRITING`]; a body memory holds is not read
+/// again), whose seat opens ahead
+/// with the thread's conversation (mission-132). Only an event that names a
+/// Hide Bot kind is parsed here, and `desk_thread_seen` moves the line
+/// alone.
+fn desk_event_threads(bytes: &[u8]) -> Vec<u64> {
     if !bytes.windows(6).any(|window| window == b"\"desk_") {
-        return None;
+        return Vec::new();
     }
     #[derive(serde::Deserialize)]
     struct Event {
@@ -283,12 +313,32 @@ fn desk_event_thread(bytes: &[u8]) -> Option<u64> {
     struct Payload {
         #[serde(default)]
         thread: Option<u64>,
+        #[serde(default)]
+        boxes: Vec<Named>,
     }
-    let event: Event = serde_json::from_slice(bytes).ok()?;
+    #[derive(serde::Deserialize)]
+    struct Named {
+        #[serde(default)]
+        thread: Option<u64>,
+    }
+    let Ok(event) = serde_json::from_slice::<Event>(bytes) else {
+        return Vec::new();
+    };
     if !event.kind.starts_with("desk_") || event.kind == "desk_thread_seen" {
-        return None;
+        return Vec::new();
     }
-    event.payload?.thread
+    let Some(payload) = event.payload else {
+        return Vec::new();
+    };
+    if event.kind == "desk_typing" {
+        return payload
+            .boxes
+            .iter()
+            .filter_map(|named| named.thread)
+            .take(crate::model::DESK_MAX_WRITING)
+            .collect();
+    }
+    payload.thread.into_iter().collect()
 }
 
 /// How long `hide thread ask` waits for the index holding its question to
@@ -565,6 +615,7 @@ impl Core {
                 hide_kit::layout::mission_histories(directory),
                 files,
             );
+            events.announce_stills(notifier.clone());
             let logs = match &restored {
                 Restored::Read(book) | Restored::Moving(book) => {
                     if let Restored::Read(book) = &restored {
@@ -687,7 +738,18 @@ impl Core {
             &runtime,
             notifier.clone(),
         ) {
-            Ok(worker) => Some(worker),
+            Ok(worker) => {
+                // What a judged turn hands on (its missed problems, its
+                // improvements, its failed tools and the sessions it saw)
+                // reaches the suggestion records through this client, as its
+                // record reaches the links worker above.
+                if let Some(labels) = labels.as_ref()
+                    && let Ok(mut client) = labels.suggestions.lock()
+                {
+                    *client = Some(worker.client());
+                }
+                Some(worker)
+            }
             Err(message) => {
                 crate::diagnostic!(
                     serde_json::json!({"component":"suggestions","kind":"worker.start_failed","message":message})
@@ -869,10 +931,15 @@ impl Core {
         }
         // A Hide Bot event naming a thread whose body is not in memory
         // reads it off the lock first, and the event's hold takes it in.
-        let read = desk_event_thread(bytes).and_then(|thread| self.desk_thread_read(Some(thread)));
+        let reads: Vec<_> = desk_event_threads(bytes)
+            .into_iter()
+            .filter_map(|thread| self.desk_thread_read(Some(thread)))
+            .collect();
         let (changed, retired_syncs) = {
             let mut runtime = lock_recover(&self.runtime);
-            runtime.desk_thread_read_in(read);
+            for read in reads {
+                runtime.desk_thread_read_in(Some(read));
+            }
             let changed = match screen {
                 Some(screen) => runtime.dispatch_json_from(bytes, screen),
                 None => runtime.dispatch_json(bytes),
@@ -1079,18 +1146,23 @@ impl Core {
             let loaded = runtime.desk_thread_read_in(read);
             let answered = runtime.desk_thread_call(call, surface);
             runtime.desk_thread_let_go(loaded);
-            answered?
+            let ending = runtime.desk_take_sessions_end();
+            let (value, changed, saving) = answered?;
+            (value, changed, (saving, ending))
         };
         if changed {
             notify_change(self);
         }
-        Ok(DeskThreadAnswer::new(value, saving))
+        let (saving, ending) = saving;
+        Ok(DeskThreadAnswer::new(value, saving, ending))
     }
 
-    /// `hide thread list|read` (D-05): the thread a read names is read off
-    /// the lock first; nothing changes.
+    /// `hide thread list|read` (D-05) and an outside connection's `hide bot
+    /// list|read` (PRD external-connections B8, B9), which `caller` names:
+    /// the thread a read names is read off the lock first; nothing changes.
     pub fn desk_thread_command(
         &self,
+        caller: &str,
         command: &crate::model::DeskThreadCommand,
     ) -> Result<serde_json::Value, String> {
         if !check_owner_thread(self, "desk.thread_command") {
@@ -1100,9 +1172,35 @@ impl Core {
             self.desk_thread_read(crate::runtime::Runtime::desk_thread_command_target(command));
         let mut runtime = lock_recover(&self.runtime);
         let loaded = runtime.desk_thread_read_in(read);
-        let answer = runtime.desk_thread_command(command);
+        let answer = runtime.desk_thread_command(caller, command);
         runtime.desk_thread_let_go(loaded);
         answer
+    }
+
+    /// An outside connection's post or reply (`hide bot send|reply`, PRD
+    /// external-connections B6, B7), `caller` naming the connection: a
+    /// window's send with the connection as its author, its files committed
+    /// by hided after its `check` as a window's are.
+    pub fn desk_thread_talk(
+        &self,
+        caller: &str,
+        send: crate::model::DeskThreadSend,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.thread_talk") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let read = self.desk_thread_read(send.thread);
+        let (value, changed) = {
+            let mut runtime = lock_recover(&self.runtime);
+            let loaded = runtime.desk_thread_read_in(read);
+            let answered = runtime.desk_thread_talk(caller, send);
+            runtime.desk_thread_let_go(loaded);
+            answered?
+        };
+        if changed {
+            notify_change(self);
+        }
+        Ok(value)
     }
 
     /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the
@@ -1172,8 +1270,14 @@ impl Core {
         // here, off the lock (`mission_store`).
         let shelved = lock_recover(&self.runtime).shelved_files(&command);
         let visiting = shelved.map(crate::mission_store::ShelfRead::read);
+        // The repositories a plan names are read on the mission's machine
+        // here, off the lock too (PRD mission-multi-repo D-3).
+        let asks = lock_recover(&self.runtime).plan_repository_asks(device, caller, &command);
+        let reads = asks
+            .map(crate::runtime::missions::PlanRepositoryAsk::read)
+            .unwrap_or_default();
         let (answer, changed) = lock_recover(&self.runtime)
-            .mission_command_with(device, caller, expected, command, visiting)?;
+            .mission_command_read(device, caller, expected, command, visiting, reads)?;
         if changed {
             notify_change(self);
         }
@@ -1296,14 +1400,17 @@ impl Core {
     /// (`HookCommand::Status`), with the processes from its sender up to the
     /// pane's shell when that machine's kernel could name them. A short
     /// admission that records it in memory; the coordinator it wakes
-    /// publishes what changed.
+    /// publishes what changed. A report that names a new session answers the
+    /// wait for the engine's write of it, which the caller waits on off this
+    /// thread before it answers the hook, so an agent goes on only once its
+    /// session is on disk for the next daemon (#3505).
     pub fn hook_status(
         &self,
         device: &str,
         caller: &str,
         report: &hide_node_link::panes::HookStatusReport,
         lineage: Option<&[hide_agent_hooks::hook_request::ExecProcess]>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<Option<crate::engine::SavedWait>, &'static str> {
         if !check_owner_thread(self, "hook.status") {
             return Err("hook_status_unavailable");
         }
@@ -1324,6 +1431,8 @@ impl Core {
                     let mut runtime = lock_recover(&self.runtime);
                     runtime.take_heal(device, engine.as_ref(), crate::links::now_ms());
                     runtime.hook_after_heal(device, caller, healed);
+                    drop(runtime);
+                    return Ok(engine.saved_wait(&pane));
                 }
                 Err(error) => crate::diagnostic!(serde_json::json!({
                     "component": "agent_hooks", "kind": "hook_session.refused",
@@ -1332,7 +1441,7 @@ impl Core {
                 })),
             }
         }
-        Ok(())
+        Ok(None)
     }
 
     /// What `hide agent exec` in `caller`'s pane on `device` reported of
@@ -1403,17 +1512,42 @@ impl Core {
     }
 
     /// `hide agent catalog`: the agents, models and efforts of `machine`, or
-    /// of the caller's own `device` (PRD software-factory-conductor D-35).
+    /// of the caller's own `device` (PRD software-factory-conductor D-35);
+    /// a paired machine's is its own core's, which the caller asks off this
+    /// thread ([`crate::core_calls::CatalogAsk::run`], with-hide/hide#3747).
     pub fn agent_catalog(
         &self,
         device: &str,
         machine: Option<&str>,
         timed_out: bool,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<crate::core_calls::Catalog, String> {
         if !check_owner_thread(self, "agent.catalog") {
             return Err("catalog_unavailable".into());
         }
-        lock_recover(&self.runtime).agent_catalog(device, machine, timed_out)
+        lock_recover(&self.runtime).agent_catalog_plan(device, machine, timed_out)
+    }
+
+    /// This machine's own agent catalog, for the paired machine `key` that
+    /// opens it and asked for it (with-hide/hide#3747).
+    pub fn core_catalog(&self, key: &str, timed_out: bool) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "agent.core_catalog") {
+            return Err("catalog_unavailable".into());
+        }
+        lock_recover(&self.runtime).core_catalog(key, timed_out)
+    }
+
+    /// What a path is among this machine's own projects, for the paired
+    /// machine `key` that asked its core (with-hide/hide#3755). A refusal
+    /// is a delivery refusal string (`coordination::split_refusal`).
+    pub fn core_project(
+        &self,
+        key: &str,
+        command: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "agent.core_project") {
+            return Err("delivery_unavailable".into());
+        }
+        lock_recover(&self.runtime).core_project(key, command)
     }
 
     /// `hide agent profile` for a caller on `device`: the change planned
@@ -1494,20 +1628,23 @@ impl Core {
     /// `hide <path>` for a caller on `device`: brings the project holding
     /// `path` in front, or starts its registration, under `request_id`,
     /// whose receipt [`Self::project_open_receipt`] reads; `unheld` says
-    /// whether a folder no registered checkout holds may be registered.
+    /// whether a folder no registered checkout holds may be registered, and
+    /// `caller` is the pane the command ran in, when it ran in one (an
+    /// agent's adds a temporary project).
     pub fn project_open(
         &self,
         device: &str,
         path: &str,
         request_id: &str,
         unheld: crate::project_open::Unheld,
+        caller: Option<&str>,
     ) -> Result<(), String> {
         if !check_owner_thread(self, "project.open") {
             return Err("project_open_unavailable".into());
         }
         let (changed, retired_syncs) = {
             let mut runtime = lock_recover(&self.runtime);
-            let changed = runtime.project_open(device, path, request_id, unheld);
+            let changed = runtime.project_open(device, path, request_id, unheld, caller);
             (changed, runtime.take_retired_remote_syncs())
         };
         drop(retired_syncs);
@@ -1695,6 +1832,16 @@ impl Core {
         lock_recover(&self.runtime)
             .desk_authority(device, grant)
             .is_ok()
+    }
+
+    /// The checkout the hooks of the Hide Bot seat holding `grant` are
+    /// answered for (ADR 0068), none when its bot has no default project
+    /// on this machine or no seat holds the grant.
+    pub fn desk_seat_context(&self, grant: u64) -> Option<crate::workspace_control::Context> {
+        if !check_owner_thread(self, "desk_seat_context") {
+            return None;
+        }
+        lock_recover(&self.runtime).desk_seat_context(grant)
     }
 
     /// The paths of the files Desk's waiting messages and its turn under way
@@ -2147,30 +2294,78 @@ impl Core {
         lock_recover(&self.runtime).phone_looks(pane_id)
     }
 
-    /// The account the agent in this machine's pane `pane_id` reads its
-    /// sessions in, by the rule every reader of a pane's account follows
-    /// (PRD agent-profiles D-03, B19): the phone's conversation opens there
-    /// alone. `None` while no agent row shows there. One short read under
-    /// the lock.
+    /// The Views of what Hide Bot thread `thread`'s sessions made that are
+    /// open now, for the phone's 볼 것 list of the thread (mission-135,
+    /// `Runtime::thread_looks`); `None` for a thread Hide Bot does not hold.
+    pub fn thread_looks(&self, thread: u64) -> Result<Option<crate::model::LookViews>, String> {
+        if !check_owner_thread(self, "thread_looks") {
+            return Err("not the owner thread".to_owned());
+        }
+        Ok(lock_recover(&self.runtime).thread_looks(thread))
+    }
+
+    /// What hided's page stills worker has to do (mission-136,
+    /// `Runtime::take_still_work`): the pictures wanted of node pages since
+    /// its last look, and the names the node links keep when they moved
+    /// since `seen`, or always when `seen` is none (a sweep that did not
+    /// finish). One short read under the lock.
+    pub fn page_still_work(&self, seen: Option<u64>) -> crate::StillWork {
+        if !check_owner_thread(self, "page_still_work") {
+            return crate::StillWork::default();
+        }
+        lock_recover(&self.runtime).take_still_work(seen)
+    }
+
+    /// The picture `name`, taken at `at_unix_ms`, of the page `ask` asked
+    /// for, which its link keeps in place of its earlier one
+    /// (`Runtime::keep_page_still`); refused when the link is gone.
+    pub fn keep_page_still(
+        &self,
+        ask: &crate::StillAsk,
+        name: &str,
+        at_unix_ms: u64,
+    ) -> Result<(), String> {
+        if !check_owner_thread(self, "keep_page_still") {
+            return Err("not the owner thread".to_owned());
+        }
+        let kept = lock_recover(&self.runtime).keep_page_still(ask, name, at_unix_ms);
+        if kept.is_ok() {
+            notify_change(self);
+        }
+        kept.map_err(str::to_owned)
+    }
+
     /// Where each session a page of a thread names runs now, as the
     /// desktop's thread page places them (`ThreadPage::sessions`): a
     /// letter's addressee, a spawn's new agent and a letter's sender, for
-    /// the phone's conversation. Only the ledger's handle is taken under the
-    /// lock; the names are found in it after the lock is let go.
+    /// the phone's conversation; first each reply whose answer the record
+    /// does not hold is addressed by the letter it sent from `session`, the
+    /// conversation's native session, the same lookup the desktop's page
+    /// reader makes (`address_replies`). The ledger is read outside the lock;
+    /// local bot names use Desk's indexes under a separate short lock.
     pub fn thread_sessions(
         &self,
+        session: &str,
         updates: &[serde_json::Value],
-        parts: &std::collections::BTreeMap<String, hide_session::thread::HideCall>,
+        parts: &mut std::collections::BTreeMap<String, hide_session::thread::HideCall>,
     ) -> std::collections::BTreeMap<String, crate::model::ThreadSession> {
         if !check_owner_thread(self, "thread_sessions") {
             return std::collections::BTreeMap::new();
         }
         let (ledger, node) = lock_recover(&self.runtime).thread_places();
         ledger.map_or_else(std::collections::BTreeMap::new, |ledger| {
-            crate::runtime::page_sessions(updates, parts, &ledger, &node)
+            crate::runtime::address_replies(updates, parts, &ledger, (&node, session));
+            let mut sessions = crate::runtime::page_sessions(updates, parts, &ledger, &node);
+            lock_recover(&self.runtime).name_thread_bots(&mut sessions);
+            sessions
         })
     }
 
+    /// The account the agent in this machine's pane `pane_id` reads its
+    /// sessions in, by the rule every reader of a pane's account follows
+    /// (PRD agent-profiles D-03, B19): the phone's conversation opens there
+    /// alone. `None` while no agent row shows there. One short read under
+    /// the lock.
     pub fn pane_account(&self, pane_id: &str) -> Option<hide_agent_adapter::AccountKey> {
         if !check_owner_thread(self, "pane_account") {
             return None;
@@ -2340,28 +2535,7 @@ mod tests {
                 ),
             )
             .unwrap();
-            let core = super::Core::create(
-                crate::CoreOptions {
-                    schema_version: crate::SCHEMA_VERSION,
-                    home: Some(home.path().display().to_string()),
-                    node_id: crate::node::test_node(),
-                    app_state_path: state.path().join("core-state.json").display().to_string(),
-                    host_helper_root: None,
-                    host_cli_dir: None,
-                    workspace_views_path: None,
-                    shortcut_import_path: None,
-                    local_issues_path: None,
-                    machine_name: None,
-                    windows_drives: None,
-                    account_state_folder: false,
-                },
-                std::sync::Arc::new(hide_node::Local::new(Some(home.path().to_path_buf()))),
-                None,
-                crate::node::test_devices(),
-                crate::node::test_terminals().0,
-                crate::node::test_terminals().1,
-            )
-            .expect("a core starts");
+            let core = core_in(home.path(), state.path());
             assert!(core.dispatch_bytes(&event(
                 "register_device",
                 json!({"id": "silent", "label": "Silent", "ssh_alias": "silent", "host_consent": true}),
@@ -2412,6 +2586,48 @@ mod tests {
             "payload": payload,
         }))
         .unwrap()
+    }
+
+    /// A core over a home and a state folder of its own.
+    fn core_in(home: &std::path::Path, state: &std::path::Path) -> Box<super::Core> {
+        super::Core::create(
+            crate::CoreOptions {
+                schema_version: crate::SCHEMA_VERSION,
+                home: Some(home.display().to_string()),
+                node_id: crate::node::test_node(),
+                app_state_path: state.join("core-state.json").display().to_string(),
+                host_helper_root: None,
+                host_cli_dir: None,
+                workspace_views_path: None,
+                shortcut_import_path: None,
+                local_issues_path: None,
+                machine_name: None,
+                windows_drives: None,
+                account_state_folder: false,
+            },
+            std::sync::Arc::new(hide_node::Local::new(Some(home.to_path_buf()))),
+            None,
+            crate::node::test_devices(),
+            crate::node::test_terminals().0,
+            crate::node::test_terminals().1,
+        )
+        .expect("a core starts")
+    }
+
+    /// What a judged turn hands on reaches both workers the core starts:
+    /// its record the links worker, its missed problems, improvements and
+    /// failed tools the suggestion records (PRD hide-ai-suggestions D-30).
+    #[test]
+    fn a_started_core_hands_its_label_worker_both_record_clients() {
+        let home = tempfile::tempdir().unwrap();
+        let state = tempfile::tempdir().unwrap();
+        let core = core_in(home.path(), state.path());
+        let labels = core.labels.as_ref().expect("the label services start");
+        assert!(labels.ledger.lock().unwrap().is_some(), "the link record");
+        assert!(
+            labels.suggestions.lock().unwrap().is_some(),
+            "the suggestion records"
+        );
     }
 
     #[test]

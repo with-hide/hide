@@ -993,6 +993,29 @@ pub fn status<'h>(
     }
 }
 
+/// Whether `agent`'s file in the account `at` holds a Hide entry that the
+/// installation `install` does not own ([`entry_is_mine`]): another Hide
+/// installation on this account writes the file, as
+/// [`crate::install::others_hold`] says of a hook file.
+pub fn others_hold<'h>(
+    agent: GuidanceAgent,
+    at: impl Into<AccountAt<'h>>,
+    install: Option<&str>,
+) -> bool {
+    let layout = agent.layout(at.into());
+    let Ok(Some(mut document)) = read_document(&layout.path) else {
+        return false;
+    };
+    agent.slots().iter().any(|slot| {
+        matches!(
+            entries(&mut document, &layout, slot.key, false),
+            Ok(Some(found)) if found.iter().any(|entry| {
+                entry_marker_version(entry).is_some() && !entry_is_mine(agent, entry, install)
+            })
+        )
+    })
+}
+
 /// The helper Hide's entry in `agent`'s file names, when there is one; the
 /// kit compares it with the helper it would install.
 pub fn installed_helper_path<'h>(

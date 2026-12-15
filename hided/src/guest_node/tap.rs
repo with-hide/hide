@@ -357,7 +357,10 @@ impl TapHub {
         // once, when the stream the takeover shut ends.
         let mut after_takeover = 0u64;
         while let Some(frame) = read_frame(&mut stream) {
-            let input = matches!(frame, ToNode::Input { .. } | ToNode::Paste { .. });
+            let input = matches!(
+                frame,
+                ToNode::Input { .. } | ToNode::Paste { .. } | ToNode::Submit { .. }
+            );
             if lock(&self.state).client != client {
                 after_takeover += u64::from(input);
                 continue;
@@ -384,6 +387,20 @@ impl TapHub {
                         ScreenInput::Paste(text),
                         now_unix_ms(),
                     );
+                }
+                // Typed on this reader, in the order the host wrote it: the
+                // frames after it, the host's keys for the pane among them,
+                // are read once its Enter was handed over, the prompt's gap
+                // later.
+                ToNode::Submit { pane, agent, text } => {
+                    if let Err(error) = node.submit_prompt(&pane, &agent, text) {
+                        record(
+                            "guest_node.tap_submit_refused",
+                            json!({"client": client, "pane": pane,
+                                "error": format!("{error:?}")}),
+                        );
+                        self.refused_to_host(&pane, "terminal.input_discarded");
+                    }
                 }
                 ToNode::Resize { pane, rows, cols } => {
                     node.size_from_tap(&pane, GridSize { rows, cols });

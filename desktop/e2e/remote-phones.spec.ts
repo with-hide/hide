@@ -10,7 +10,7 @@ import { expect, type ElectronApplication } from "@playwright/test";
 import { WebSocket } from "ws";
 import { startLoopbackRelay, type LoopbackRelay } from "../../web/e2e/loopback-relay";
 import { onLoopback, pairCandidates } from "./device-lan-fixture";
-import { connectHome, isolate, launch, screenshot, test } from "./fixture";
+import { connectHome, isolate, launch, screenshot, shellPage, test } from "./fixture";
 import { finishNative } from "./native-teardown";
 
 test.describe.configure({ timeout: 120_000 }); // wait-ok: two candidates start, pair and load a screen
@@ -43,9 +43,15 @@ test("another computer's screen shows its QR, and the code ends when it leaves t
     await connectHome(guest);
     await pairCandidates(hostDaemon, guest);
     mobile = await hostMobile(hostDaemon);
-    const launched = await launch(guest.env);
-    app = launched.app;
-    const tile = launched.page.locator('[data-rail-tile="phones-host"]');
+    ({ app } = await launch(guest.env));
+    // The window draws its shell, the core lists the paired machine in the
+    // rail, and the machine connects: three steps, each waited for on its own,
+    // so a failure names the one that did not happen. One five-second wait
+    // for a connected tile started while the window was still loading the
+    // shell (with-hide/hide#3501).
+    const window = await shellPage(app);
+    const tile = window.locator('[data-rail-tile="phones-host"]');
+    await expect(tile).toBeVisible();
     await expect(tile).toHaveAttribute("data-rail-connected", "true");
     await tile.click();
     await expect.poll(() => app!.context().pages().some((page) => page.url() === "hide-remote://phones-host/")).toBe(true);

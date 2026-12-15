@@ -333,6 +333,30 @@ impl Runtime {
         }
     }
 
+    /// An agent's own open of an outside file marks its tab, so another
+    /// machine's screen of this one shows it (`ExternalFile::agent_opened`);
+    /// a terminal link the operator pressed never comes here.
+    fn mark_outside_agent_opened(&mut self, key: &WorkspaceKey, view_id: &str) {
+        let marked = self.change_view(key, view_id, |layout, _| {
+            let file = layout
+                .display_mut(view_id)
+                .and_then(|display| display.external.as_mut())
+                .ok_or_else(|| crate::view_layout::LayoutError::UnknownDisplay(view_id.into()))?;
+            let changed = !file.agent_opened;
+            file.agent_opened = true;
+            Ok(((), changed))
+        });
+        if let Err(error) = marked {
+            crate::diagnostic!(serde_json::json!({
+                "component": "view_feedback",
+                "kind": "outside.mark_failed",
+                "device": key.0,
+                "view": view_id,
+                "error": error.kind(),
+            }));
+        }
+    }
+
     /// A pane caller's `hide file open`, `hide diff open` or `hide browser
     /// open`, an outside file's included, marks the View
     /// it landed in. A checkout caller, and a pane with no agent, is nobody
@@ -364,6 +388,9 @@ impl Runtime {
         // an open.
         let agent = opener.is_some() && super::workspace_control::lane_call(action);
         self.stamp_view_opener(key, view_id, opener);
+        if agent && matches!(action, Action::OpenExternal { .. }) {
+            self.mark_outside_agent_opened(key, view_id);
+        }
         if agent {
             self.mark_view_unseen(key, view_id);
             if let Caller::Pane(pane) = Caller::parse(caller_id) {

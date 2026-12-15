@@ -1744,6 +1744,39 @@ fn a_number_named_alone_belongs_to_the_project_whose_folder_the_call_ran_in() {
     assert_eq!(other, vec!["s-there"]);
 }
 
+/// A summary pass reads every project's registered places once, however many
+/// of its pull requests were named by number alone: each such number is placed
+/// by those places, and reading them again for each pull request made a pass
+/// cost pull requests times worktrees (with-hide/hide#3783).
+#[test]
+fn a_pass_reads_every_projects_places_once_for_all_its_numbers_named_alone() {
+    let home = tempfile::tempdir().unwrap();
+    let state = tempfile::tempdir().unwrap();
+    let mut store = open(state.path());
+    let prs = vec![
+        pr(7, "feat/a", T0, None),
+        pr(8, "feat/b", T0, None),
+        pr(9, "feat/c", T0, None),
+    ];
+    store.apply_project(&project(prs), T0).unwrap();
+    let at = T0 + 10 * MIN;
+    for number in [7, 8, 9] {
+        let id = format!("s-{number}");
+        let command = format!("gh pr view {number}");
+        let path = claude_call(home.path(), &id, ROOT, at, "봐 줘", &command, None);
+        ingest(&mut store, home.path(), &path);
+    }
+
+    let before = places_read();
+    let pass = store.pass(PROJECT).unwrap().unwrap();
+    let summary = store
+        .summary_in(&pass, &[], &mut crate::links::pr_cache::PrCache::default())
+        .unwrap();
+
+    assert_eq!(summary.prs, BTreeMap::from([(7, 1), (8, 1), (9, 1)]));
+    assert_eq!(places_read() - before, 1);
+}
+
 /// A gitlab.com project and a GitHub project whose repositories share
 /// `acme/app` and whose change requests share number 7 never share a key:
 /// each session's call links only the change request of its own host, a

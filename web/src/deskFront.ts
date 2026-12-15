@@ -7,7 +7,7 @@ import { createContext } from "react";
 import { deskViewOf } from "./deskDesk";
 import { deskThread } from "./deskRoom";
 import { deskOnScreen } from "./pairView";
-import { sameDetailItem, type DetailItem, type MissionNode, type SnapshotRest } from "./snapshot";
+import { sameDetailItem, type DetailItem, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 import { frontCard, workspaceViewOf } from "./workspace";
@@ -19,20 +19,20 @@ export function isDeskFront(rest: SnapshotRest | null, item: DetailItem): boolea
 }
 
 /**
- * Whether `item` is the card the core reads now, drawn where `place` says:
- * on Desk's own desk, which is drawn only while it shows, its front card
- * (PRD desk-own-desk B4); elsewhere the lane's.
+ * Whether `item` is the card the core reads now, drawn on Desk's own desk
+ * (`onDesk`), which is drawn only while it shows, its front card (PRD
+ * desk-own-desk B4); elsewhere the lane's.
  */
-export function useDeskFront(item: DetailItem, place: CardPlace | null = null): boolean {
+export function useDeskFront(item: DetailItem, onDesk: boolean): boolean {
   const thread = useUiStore((s) => deskThread(s.deskRoom));
-  return useShellStore((state) => (place ? sameDetailItem(frontCard(deskViewOf(state.rest, thread)), item) : isDeskFront(state.rest, item)));
+  return useShellStore((state) => (onDesk ? sameDetailItem(frontCard(deskViewOf(state.rest, thread)), item) : isDeskFront(state.rest, item)));
 }
 
-/** A card drawn on Desk's own desk: what a press inside it opens there (PRD desk-own-desk B36). */
-export type CardPlace = { onMissionNode: (node: MissionNode) => void };
-
-/** Set by Desk's own desk around its cards; null on a Workspace's. */
-export const CardPlaceContext = createContext<CardPlace | null>(null);
+/**
+ * Set by Desk's own desk around its cards (PRD desk-own-desk B36), false on a Workspace's: a card there is the desk's,
+ * and a mission node's ways to its worker open that session at the room's left (operator decision 2026-12-09, thread #66).
+ */
+export const CardOnDesk = createContext(false);
 
 /**
  * What cards out of front last drew, by card, so one keeps its content rather

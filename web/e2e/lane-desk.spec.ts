@@ -6,7 +6,7 @@ import { chord } from "./chords";
 import { focusPane, focusTab, newTab, withControl } from "./daemon-actions";
 import { startFixture } from "./engine-fixture";
 import { startHided, type Daemon } from "./hided-fixture";
-import { enterWorkspace, screenshot, showDocuments, showTool } from "./wire";
+import { enterWorkspace, hideExplorer, screenshot, showDocuments, showExplorer } from "./wire";
 
 // The desk of an Agent tab on the screen (PRD lane-desk-pair-view B2, B3,
 // B8, B9, B11, B13, B14, B30): the watched agent's open waits on a closed
@@ -88,10 +88,10 @@ test("an Agent tab's desk holds what the operator put on it, whichever pane they
     await expect(front(page)).toHaveAttribute("aria-label", /\/b\.md/);
     await expect(screen(page)).toHaveAttribute("data-lane-mode", mode);
 
-    // B11: a desk tab's ✕ takes an agent's View off the desk; its pane's list still holds it.
+    // A desk tab's ✕ closes an agent's View for good: its pane's list no longer holds it (operator decision 2026-12-05, replacing B11).
     await front(page).locator("button").click();
     await expect(deskTabs(page)).toHaveCount(1);
-    await expect(chip).toHaveText(/1 view/);
+    await expect(chip).toHaveCount(0);
     await expect(page.locator('[data-lane-tool="documents"]')).toHaveAttribute("aria-description", "1 view open");
 
     // B9: the second Agent tab shows its own desk, empty, its button off; the first tab's comes back as it was.
@@ -106,8 +106,8 @@ test("an Agent tab's desk holds what the operator put on it, whichever pane they
     await expect(front(page)).toHaveAttribute("aria-label", /\/a\.md/);
     await expect(page.locator('[data-lane-tool="documents"]')).toHaveAttribute("aria-description", "1 view open");
 
-    // A file the operator opens from Explorer joins the same desk, in front.
-    await showTool(page, "explorer");
+    // A file the operator opens from the file tree joins the same desk, in front.
+    await showExplorer(page);
     await page.locator('[data-explorer-row$="/c.md"]').click();
     await expect(deskTabs(page)).toHaveCount(2);
     await expect(front(page)).toHaveAttribute("aria-label", /\/c\.md/);
@@ -148,12 +148,14 @@ test("a crowded desk reads its front tab whole and shrinks the others, and the r
     daemon = await startHided(engine, "lane-desk-crowded");
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);
     await enterWorkspace(page, "fixture");
-    await showTool(page, "explorer");
+    await showExplorer(page);
     // A double click keeps each open, so the four stay as four tabs.
     for (const [index, name] of names.entries()) {
       await page.locator(`[data-explorer-row$="/${name}"]`).dblclick();
       await expect(deskTabs(page)).toHaveCount(index + 1);
     }
+    // The tree goes, so the desk's strip has the desk's whole width (mission-152).
+    await hideExplorer(page);
     // D-30: the front tab's name is whole while it fits the selected maximum (240px); a tab behind it is cut or down to
     // its marks, its tooltip naming it whole.
     const cut = (tab: ReturnType<typeof front>) => tab.locator("[data-tab-title]").evaluate((title: HTMLElement) => title.offsetParent === null || title.scrollWidth > title.clientWidth);

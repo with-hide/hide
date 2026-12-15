@@ -1,0 +1,4 @@
+{
+  "description": "The most of an outside file one `/external-read` of a desktop window answers, in bytes: the window refuses a larger ask (`desktop/src/main/browserCdp.ts`), and hided never asks more (`MAX_EXTERNAL_READ_BYTES` in `hided/src/browser_control.rs`, pinned to this file by its test). Another computer's screen reads an outside page's files and an outside image, PDF or text file up to it; the phone asks less.",
+  "max_read_bytes": 16777216
+}

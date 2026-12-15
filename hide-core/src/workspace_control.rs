@@ -309,6 +309,11 @@ pub struct BrowserRouteSource {
     /// is not, since its window cannot read this machine's files.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub grant: Option<String>,
+    /// The viewer an outside file opens in, beside its `grant`: an HTML
+    /// file's page is routed, and an image, a PDF or a text file is read
+    /// whole by the screen's own viewers and never loaded as a page.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outside_kind: Option<ExternalKind>,
 }
 
 /// The `hide browser` page commands, as `workspace info` names them. They

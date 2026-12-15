@@ -20,7 +20,7 @@ import { setAgentState, startAgentInProject } from "./fixture-agents";
 import { startHided } from "./hided-fixture";
 import { fakeGh, git, head, holdReads, moveHead, releaseReads, skewCardHead, writes, type ExtraQuery } from "./work-prs-fixture";
 import { chord } from "./chords";
-import { chooseTheme, countSent, registerFolder, screenshot, showProjectRow, showSidebarPrs, showTool } from "./wire";
+import { chooseTheme, countSent, hideExplorer, registerFolder, screenshot, showExplorer, showProjectRow, showSidebarPrs, showTool } from "./wire";
 
 test.describe.configure({ timeout: 180_000 });
 
@@ -373,9 +373,10 @@ test("in a stacked lane with the Project tool in front, every way of opening the
     const tool = page.locator('aside[data-lane="project"]');
     // A document in the viewing column and the Project tool in a body with
     // room for one column only: the lane stacks with the tool in front.
-    await showTool(page, "explorer");
+    await showExplorer(page);
     await page.locator('[data-explorer-row$="/README.md"]').dblclick();
     await expect(screen).toHaveAttribute("data-lane-view", "documents");
+    await hideExplorer(page);
     await showTool(page, "project");
     await page.setViewportSize({ width: 1000, height: 1000 });
     await expect(screen).toHaveAttribute("data-lane-stacked", "true");

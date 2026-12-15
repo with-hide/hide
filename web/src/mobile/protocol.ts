@@ -6,16 +6,19 @@
 // Text is named by catalog key and translated where it renders, so a shown
 // line follows a language change.
 
+import { taskRowSince } from "../rowSince";
 import type { TFunction } from "i18next";
 import type { MessageKey } from "../i18n/catalogs";
 import type { PrGroupId, PrReason } from "../agentScope";
 import type { StepTone, WorkerEscalation } from "../missions";
-import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
-import type { AcpSessionUpdate, SessionEndKind } from "../desk";
+import type { Automation, AutomationRecord, AutomationRun, AutomationSchedule, DeskAgent, DeskContextUsage, SubagentRow, InputQueue, QueueAction, RowTurn, ThreadLeftover, ThreadPart, ThreadSession } from "../snapshot";
+import type { AcpSessionUpdate, DeskSelection, SessionEndKind } from "../desk";
 import type { BotLook } from "../bots";
 import type { DeskAskWords } from "../ownAsks";
-import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskThreadAsk, DeskThreadRow } from "../snapshot";
-import type { AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionNodeBrief, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SleepingSession } from "../snapshot";
+import type { AskLine } from "../components/open-asks";
+import type { Notice as ListNotice } from "../notices";
+import type { DeskAgentId, DeskAnswered, DeskApprovalState, DeskAskAnswer, DeskAutomationMention, DeskCardKind, DeskMention, DeskMissionMention, DeskNotice, DeskReplyEnd, DeskThreadAsk, DeskThreadRow, ThreadChoice } from "../snapshot";
+import type { AgentCopy, AgentSleep, AgentStatusCode, AskSubject, AgentWait, ChangeRequestRef, DeskOutputKind, ViewReopen, GithubStatus, HumanTurnLead, LineMode, MemoryAsk, MemoryUnread, RunAsk, RunSeen, MissionAnswer, MissionAnswerFailure, MissionBrief, MissionCriterionState, MissionDelivery, MissionIssue, MissionNodeBrief, MissionNodeRepo, MissionVerdict, MissionWaitOutcome, MissionWaitTarget, PrCard, PrState, PrFeedback, PrMergeMethod, PullRequest, RowMark, SessionPull, SleepingSession } from "../snapshot";
 
 export type PhoneAgent = {
   device_id: string;
@@ -38,6 +41,10 @@ export type PhoneAgent = {
   subagents_left?: number;
   /** The open questions the operator read that wait behind the row's own news or ask, which its line ends with as `외 N건`; absent when none, and from a Mac that predates it. */
   asks_behind?: number;
+  /** The questions its session put to the operator that still wait, oldest first, which the tray over its conversation's box lists as 확인할 것 (`open_asks`, the desktop row's); absent when none waits and from a Mac that predates it. */
+  open_asks?: AskLine[];
+  /** How many of its direct children have a turn that has not finished, which the tray's 도는 중 counts as sessions (`direct_child_counts.working`); absent at none and from a Mac that predates it. */
+  children_working?: number;
   /** How many subagents its agent runs inside its own session, which its children toggle counts beside its children; absent for none, for a count Hide cannot read, and from a Mac that predates it. */
   subagents?: number;
   /** The first five of them, oldest first, with what its agent named of each, listed after its children (docs/UI_BEHAVIOR.md, Subagents); absent when it names none. */
@@ -52,6 +59,10 @@ export type PhoneAgent = {
   pinned_at_unix_ms?: number;
   /** The external tool whose work the row is, by name, leading its second line as on the desktop's sidebar row (PRD hide-external-control B46); absent on the operator's own rows, and from a Mac that predates it. */
   tool?: string;
+  /** What a press on the row opens instead of its detail, as a Mac before PRD bot-thread-conductor laid it: a Hide Bot thread, whose bot's face the row wears. Read through `rowOpens`; a newer Mac sends none, its thread Conductor having no row. */
+  opens?: { bot?: string; thread: number };
+  /** The same from a Mac before it (1.4.2): read only by `rowOpens`, which can drop it once the phone no longer speaks to a Mac that old. */
+  bot_conductor?: { bot?: string; thread: number };
   agent_kind: string;
   title: string;
   place: string | null;
@@ -60,6 +71,12 @@ export type PhoneAgent = {
   device_label: string | null;
   /** When the Mac's core last saw this agent change state (epoch ms); the phone counts the elapsed time from it. */
   changed_at_unix_ms: number | null;
+  /** When its ask began, which a 내 차례 row's time counts from as the desktop's does (`taskRowSince`); absent when it asks nothing and from a Mac that predates it. */
+  request_since_unix_ms?: number;
+  /** Since when it waits in 다시 볼 것 or its read ask rests, which a read ask's time counts from; absent when it has none and from a Mac that predates it. */
+  revisit_since_unix_ms?: number;
+  /** Where a top row's task stands in its group, one key the core writes so that keys compared as text stand rows as its 태스크 list does (`tasks::Standing::key`); the 모든 기기 list mixes two computers' rows by it. Absent on a child's row and from a Mac that predates it. */
+  standing?: string;
   /** The agent's turn, the desktop row's own: whether it works and since when, which the working line reads; absent from a Mac that predates it. */
   turn?: RowTurn;
   /** The desktop row's second line (`RowLine`), worded the same way. */
@@ -90,18 +107,26 @@ export function agentWorking(agent: Pick<PhoneAgent, "turn" | "working" | "statu
 }
 
 /**
- * The time an agent's row and strip count from, as every desktop screen counts (the core's `row_time`): the turn's one
- * start while it has one (working, asking, or waiting on work it started), and at rest the last turn's start, for every
- * agent alike. A Mac that predates the rest start counts a resting row from when it last saw it change.
+ * The time an agent's row and strip count from, the moment the desktop's 태스크 row counts the same row from (`taskRowSince`,
+ * mission-131): an ask not read yet since it began, a read ask since it was asked, and every other row its latest prompt, the
+ * turn's one start while it has one and at rest the last turn's start (the core's `row_time`). A Mac that predates the ask's
+ * times counts from the prompt, and one that predates the rest start counts a resting row from when it last saw it change.
  */
-export function agentSince(agent: Pick<PhoneAgent, "turn" | "changed_at_unix_ms">): number | null {
-  return agent.turn?.started_at_unix_ms ?? agent.turn?.rested_start_unix_ms ?? agent.changed_at_unix_ms;
+export function agentSince(agent: Pick<PhoneAgent, "turn" | "changed_at_unix_ms" | "group" | "read" | "request_since_unix_ms" | "revisit_since_unix_ms">): number | null {
+  const prompt = agent.turn?.started_at_unix_ms ?? agent.turn?.rested_start_unix_ms ?? agent.changed_at_unix_ms;
+  return taskRowSince({ needsYou: agent.group === "needs_you", read: agent.read === true, request: agent.request_since_unix_ms, revisit: agent.revisit_since_unix_ms, prompt }) ?? null;
 }
 
 /** What a parent's descendants are doing: asking the operator, working, finished. */
 export type Descendants = { asking: number; working: number; done: number };
 
-/** `pinned`: the sessions the operator pinned, first, in pin order (with-hide/hide#3587), drawn by this bundle from each row's pin (`pinnedFirst`); a computer never sends it. */
+/**
+ * The groups of the list, the desktop 태스크 list's (`tasks::TaskGroup`): 내 차례, 읽을 것, 다시 볼 것, 작업 중 and 쉬는 중, whose id is
+ * phone protocol 5's `seen`, kept so a bundle from before it reads a newer computer's list and a computer from before it, whose
+ * quiet rows stood under that id, still draws its own. 정리할 것 and 보관됨 are the desktop's alone; a cleanup task rests in 쉬는 중.
+ * `pinned`: the sessions the operator pinned, first, in pin order (with-hide/hide#3587), drawn by this bundle from each row's pin
+ * (`pinnedFirst`); a computer never sends it.
+ */
 export type GroupId = "pinned" | "needs_you" | "done" | "revisit" | "working" | "seen";
 
 /** A conversation intent has no pane address, lineage or filesystem path. */
@@ -116,14 +141,17 @@ export type PhoneSleepingSession = {
   wake_available: boolean;
   checking: boolean;
   attention: boolean;
+  /** Where it stands in 쉬는 중, as an agent row's `standing` says it; absent from a Mac that predates it. */
+  standing?: string;
 };
 
 /** A top row of a group: an agent with its tree, or a sleeping conversation. */
 export type GroupRow = ({ kind: "agent" } & PhoneAgent) | ({ kind: "sleeping" } & PhoneSleepingSession);
 
 /**
- * `count` is every top row of the group, the folded ones too; `rows` are the first few in recency order across the Mac and its devices,
- * `more` the rest behind the group's "더 보기", `more_asleep` how many of those sleep.
+ * `count` is every top row of the group, the folded ones too; `rows` are the rows shown, in the task order across the computer and its
+ * devices (`tasks::Standing`), `more` the folded ones behind the group's "더 보기" (쉬는 중's every row, from a computer that cuts by tasks),
+ * `more_asleep` how many of those sleep.
  */
 export type AgentGroup = { group: GroupId; count: number; rows: GroupRow[]; more?: GroupRow[]; more_asleep?: number };
 
@@ -145,8 +173,16 @@ export function linkMark(device: PhoneDevice): "SSH" | "WSL" | null {
   return device.link === "ssh" ? "SSH" : device.link === "wsl" ? "WSL" : null;
 }
 
-/** Every agent the list holds, a parent before its children, shown or folded. */
-export function listedAgents(groups: readonly AgentGroup[]): PhoneAgent[] {
+/**
+ * What a press on the row opens instead of its detail, as the open computer laid it (`opens`, mission-150): the one reader, which
+ * also takes a 1.4.2 Mac's `bot_conductor` (PHONE_PROTOCOL stays 6); none for every other row.
+ */
+export function rowOpens(agent: PhoneAgent): { bot?: string; thread: number } | null {
+  return agent.opens ?? agent.bot_conductor ?? null;
+}
+
+/** Every agent the list holds and its folded sessions, a parent before its children, preserving each row. */
+export function listedAgents(groups: readonly AgentGroup[], folded: readonly PhoneAgent[] = []): PhoneAgent[] {
   const all: PhoneAgent[] = [];
   const add = (agent: PhoneAgent) => {
     all.push(agent);
@@ -156,6 +192,7 @@ export function listedAgents(groups: readonly AgentGroup[]): PhoneAgent[] {
   for (const group of groups) {
     for (const row of [...group.rows, ...(group.more ?? [])]) if (row.kind === "agent") add(row);
   }
+  for (const agent of folded) add(agent);
   return all;
 }
 
@@ -164,7 +201,16 @@ export function listedAgents(groups: readonly AgentGroup[]): PhoneAgent[] {
  * worker's kind and row, and the escalation the core raised for its worker. Nothing else of the core's node reaches the phone.
  */
 export type PhoneMissionNode = MissionNodeBrief & {
+  /**
+   * A done step's kept pictures, oldest first so the last is the newest (`PhonePicture`, mission-136): the row's small picture
+   * is the last and its count how many; absent for a step that kept none, and from a Mac before pictures, where the row is as before.
+   */
+  pictures?: PhonePicture[];
+  /** The issues the step works on, as the map names them (`MissionIssue`); absent with none and from a Mac before them. */
+  issues?: MissionIssue[];
   delivery: MissionDelivery | null;
+  /** The keys of the repositories the step works in, its first first (`PhoneNode::repos`): `pr`, `base_pr` and `merge` are in the first. Absent from a Mac before them; the shared rules read a desktop node's as well (`nodeRepo`). */
+  repos?: readonly (string | MissionNodeRepo)[];
   base_pr: number | null;
   /** `base_pr` as its host's unit names it (`!12` on gitlab.com); absent with none and from a Mac before it, which reads as `#n`. */
   base_reference?: ChangeRequestRef | null;
@@ -184,6 +230,14 @@ export type PhoneMissionNode = MissionNodeBrief & {
   external_state?: PrState;
   /** What a waiting step waits on, when it is due, the progress of a mission it waits on and how it failed (PRD core-wait B22); absent from a Mac before waits. Its pull request is named by `external_reference`. */
   wait_target?: MissionWaitTarget;
+  /** What a waiting step on free memory of the mission's machine asks (mission-151), `true` or its size, `"4GB"`, which `wait_target` leaves out so a bundle before it, which would fail on that shape, draws a wait with no line; absent otherwise and from a Mac before it. */
+  wait_memory?: MemoryAsk;
+  /** The value such a step's machine cannot give now, beside `unread`; absent otherwise. */
+  wait_unread?: MemoryUnread;
+  /** What a waiting step on a command line runs (mission-151), its command whole, which `wait_target` leaves out so a bundle before it draws a wait with no line; absent otherwise and from a Mac before it. */
+  wait_run?: RunAsk;
+  /** Such a step's last run, while it has one. */
+  wait_last_run?: RunSeen;
   wait_until_unix_ms?: number;
   wait_progress?: { done: number; total: number };
   wait_outcome?: MissionWaitOutcome;
@@ -240,6 +294,9 @@ export function missionsOnWire(items: readonly PhoneMissionOnWire[]): PhoneMissi
   }));
 }
 
+/** A done step's kept picture: the name the phone reads it by (`still_open`), which says no path, and its View's name. */
+export type PhonePicture = { still: string; label: string };
+
 /** A View linked to a mission's open decision (`PhoneDecisionView`). */
 export type PhoneDecisionView = { device_id: string; display_id: string; view: string; kind: string; label: string; unseen?: boolean; closed?: boolean; by: "conductor" | "worker"; pane_id?: string; reopens?: ViewReopen[] };
 
@@ -251,11 +308,14 @@ export type PhoneMission = MissionBrief<PhoneMissionNode> & {
   destination?: string;
   /** The device a mission away from the paired Mac runs on; null on the Mac. */
   device_label: string | null;
+  /** The mission's repositories, its home first (`PhoneMission::repos`): each step names its own by key; `destination` is where its results go, absent when the Mac reads none. Absent from a Mac before them. */
+  repos?: { key: string; label: string; destination?: string }[];
   answer: MissionAnswer | null;
   answer_failed: MissionAnswerFailure | null;
   /** The Views linked to the open decision; absent when none. Each opens the 볼 것 of the agent that opened it. */
   decision_views?: PhoneDecisionView[];
-  conductor: { present: boolean; takes_answers: boolean; name: string; agent_kind: string; agent: AgentKey | null };
+  /** `thread`: the Hide Bot thread that conducts, where a press on the Conductor goes in place of a row (PRD bot-thread-conductor D-15, B4); absent for a pane Conductor and from a Mac before it. */
+  conductor: { present: boolean; takes_answers: boolean; name: string; agent_kind: string; agent: AgentKey | null; thread?: { bot?: string; thread: number } };
   started_at_unix_ms: number | null;
   stale: boolean;
   /** A finished mission's steps hided left out to keep the frame within one relay message; `nodes` is empty then. */
@@ -263,7 +323,10 @@ export type PhoneMission = MissionBrief<PhoneMissionNode> & {
 };
 
 /** One run as the phone gets it (`hide-core` phone `PhoneRun`): no pane, branch, conversation or answer. */
-export type PhoneAutomationRun = Pick<AutomationRun, "number" | "trigger" | "started_at_unix_ms" | "ended_at_unix_ms" | "state" | "attempt" | "reason" | "seen" | "spend">;
+export type PhoneAutomationRun = Pick<AutomationRun, "number" | "trigger" | "started_at_unix_ms" | "ended_at_unix_ms" | "state" | "attempt" | "reason" | "spend" | "thread"> & {
+  /** It ended and no window opened it since, the dot its row draws: the core's (`automations::run_unseen`). */
+  unseen: boolean;
+};
 
 export type PhoneAutomationRecord = ({ kind: "run" } & PhoneAutomationRun) | Exclude<AutomationRecord, { kind: "run" }>;
 
@@ -272,6 +335,8 @@ export type PhoneAutomationRecord = ({ kind: "run" } & PhoneAutomationRun) | Exc
  * reads as, `records` the newest first with `records_omitted` older ones left on the desktop.
  */
 export type PhoneAutomation = Pick<Automation, "id" | "name" | "next_run_at_unix_ms" | "running" | "unseen" | "paused" | "look_run"> & {
+  /** The bot a bot automation writes to, by its id (PRD bot-automation B20); none for an agent's, and from a Mac before bots wrote. */
+  bot?: string;
   /** A once automation whose time ran (mission-104); a Mac older than it sends none, which reads as not done. */
   done?: boolean;
   schedule: AutomationSchedule;
@@ -449,30 +514,35 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer sends `automations` frames, so the tab stands before the first one. */ automations?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes `session_pin` (with-hide/hide#3587); absent from every computer before it, which offers no pin. */ pin?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes `session_pin` (with-hide/hide#3587); absent from every computer before it, which offers no pin. */ pin?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
   /**
    * `interface_language` is the core's explicit choice as stored (en, ko, zh-CN, ja), or null while the phone follows its own language.
    * `color_theme` is the operator's palette (`hide`, `neutral`); the phone keeps its own light or dark.
+   * `agent_copies` are the operator's copies of built-in agents, drawn with their base's mark under their own name; absent from a computer before them.
    */
   /** `omitted` counts the agents hided left out to keep the frame within one relay message. */
-  | { type: "agents"; groups: AgentGroup[]; omitted?: number; devices: PhoneDevice[]; interface_language: string | null; color_theme: string | null }
+  | { type: "agents"; groups: AgentGroup[]; omitted?: number; devices: PhoneDevice[]; interface_language: string | null; color_theme: string | null; agent_copies?: AgentCopy[]; /** The sessions of missions Hide Bot's threads started, which no group lists (mission-147); absent while none and from a Mac before it. */ folded?: PhoneAgent[] }
   /** The missions this Mac holds, newest first in each state; `failed` when the record could not be read; `omitted` counts the ones past the frame's caps. */
-  /** `asks`: the listed missions that are their own 내 차례 item, oldest first, as the computer counts them in Needs You; absent from a Mac before it. */
-  | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number; asks?: string[]; own_groups?: OwnGroups }
-  /** hided's answer to `answer_mission`, `ask_mission_material` and `reopen_mission_view`; what the core does with it comes back on the mission itself. */
+  | { type: "missions"; items: PhoneMissionOnWire[]; failed: boolean; omitted?: number }
+  /** The core's one notice list as this computer's phone reads it (mission-135 phone, `PhoneNotices`): where each own line stands, and 내 차례's whole count. */
+  | ({ type: "notices" } & PhoneNotices)
+  /** hided's answer to `answer_mission`, `ask_mission_material`, `settle_mission_net` and `reopen_mission_view`; what the core does with it comes back on the mission itself. */
   | { type: "mission_result"; request_id?: string; mission?: string | null; ok: boolean; reason: string | null }
   /** The open pull requests this Mac lists, the cards it read and its one feedback read; `omitted` counts the ones past the frame's cap. */
   | { type: "prs"; projects: PhonePrProject[]; items: PhonePr[]; feedback: PhonePrFeedback | null; omitted?: number }
   /** The automations this computer's core runs, in its order; `omitted` counts the ones past the frame's caps; `zone` is the IANA zone their times are read in. */
-  | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; asks?: string[]; looks?: string[]; own_groups?: OwnGroups; unreadable?: boolean }
+  | { type: "automations"; items: PhoneAutomation[]; omitted?: number; zone?: string | null; unreadable?: boolean }
   /**
-   * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35-B37): its bots while Settings › Labs › Hide Bot is on (none while
-   * it is off), the threads its section lists, oldest first, and the threads that ask the operator. A computer before it sends none.
+   * Hide Bot as this computer's core keeps it (PRD Hide Bot 2 B35-B37): its bots while Settings › 봇 is on (none while
+   * it is off), the threads its section lists, oldest first, the threads that ask the operator and the questions the operator read
+   * (`resting`): the words of the lines the notice list stands where it says.
    */
-  | { type: "bots"; bots: PhoneBot[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; own_groups?: OwnGroups; unreadable?: boolean }
+  | { type: "bots"; bots: PhoneBot[]; /** The agents a bot's box picks from, the desktop's own (`desk.agents`); absent from a computer that takes no pick from the phone. */ agents?: DeskAgent[]; rows: PhoneThreadRow[]; omitted?: number; asks?: PhoneBotAsk[]; resting?: PhoneBotAsk[]; unreadable?: boolean }
+  /** This computer's notices to this app that still stand, on an authenticated reconnect and on each change (mission-126). */
+  | { type: "notice_state"; tags: string[]; complete: boolean }
   /** hided's answer to a `bot_thread` call, to this phone alone: the core's value through the phone's whitelist, or its refusal code. */
   | { type: "bot_thread_result"; request_id: string; ok: boolean; value?: unknown; code?: string }
   /** hided's answer to an `automation` press: whether it sent the core's event; what the core did comes back on the automation. */
@@ -505,6 +575,8 @@ export type ServerFrame =
   | { type: "ask"; device_id: string; pane_id: string; ask: PhoneAsk | null }
   /** The agent's open Views, newest first; sent again only when they change. `omitted` counts the ones past hided's cap. */
   | { type: "looks"; device_id: string; pane_id: string; views: LookRow[]; omitted: number }
+  /** A Hide Bot thread's 볼 것, answering `thread_looks` (mission-135); `refused` when hided reads none for it (Hide Bot off, a thread it does not hold). */
+  | { type: "looks"; thread: number; views: LookRow[]; omitted: number; refused?: boolean }
   | { type: "look_result"; request_id: string; view_id: string; state: LookResultState; url?: string; reason?: LookPageReason }
   | { type: "look_changes"; request_id: string; view_id: string; files: LookFile[]; count: number; added: number; removed: number }
   | LookHead
@@ -537,19 +609,28 @@ export type PhoneMessage =
   /** `thread`: the bundle draws the thread with the desktop's rows, so the computer sends `updates`; a computer before it ignores it. */
   /**
    * `thread`: the bundle draws the session's thread with the desktop's rows; `background_end`: it also draws where
-   * background work failed, which a computer sends only to a bundle that says so (an older one would count it as a call).
+   * background work failed, which a computer sends only to a bundle that says so (an older one would count it as a call);
+   * `turn_end`: it draws a turn's end line from its mark, where an older bundle is sent the stop as `interrupted` words.
    */
-  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean; background_end?: boolean }
+  | { type: "open"; device_id: string; pane_id: string; view: DetailView; thread?: boolean; background_end?: boolean; turn_end?: boolean }
   | { type: "view"; view: DetailView }
   | { type: "older"; before: number }
   | { type: "more" }
   | { type: "close" }
   /** Content of one View by its id, only while it is open; hided refuses anything else and logs it (D-16). */
   | { type: "look_open"; request_id: string; device_id: string; pane_id: string; view_id: string }
+  | { type: "look_open"; request_id: string; thread: number; view_id: string }
+  /** The 볼 것 of a Hide Bot thread, once; asked again when its row says its Views moved (mission-135). */
+  | { type: "thread_looks"; thread: number }
   /** The chunks up to `seq` arrived; hided sends a window of four ahead of the last one confirmed. */
   | { type: "look_ack"; request_id: string; seq: number }
   /** The View's content was shown: it is seen, here and on the desktop (D-15). */
   | { type: "look_seen"; device_id: string; pane_id: string; view_id: string }
+  | { type: "look_seen"; thread: number; view_id: string }
+  /** A done step's kept picture by the name its mission frame lists (`stills.ts`), answered as a View's image read under that name. */
+  | { type: "still_open"; request_id: string; still: string }
+  /** A picture the operator sent, by the name the computer's Hide kept it under, to a computer whose hello says `sent_files`. */
+  | { type: "still_open"; request_id: string; sent: string }
   | { type: "wake_sleeping_session" | "check_sleeping_session"; request_id: string; sleep_id: string }
   | { type: "wake_agent"; request_id: string; device_id: string; pane_id: string; fresh?: boolean }
   | { type: "human_turn_done"; request_id: string; device_id: string; pane_id: string; declaration: string }
@@ -567,9 +648,11 @@ export type PhoneMessage =
   | { type: "attach_end"; stage: string }
   | { type: "attach_cancel"; stage: string }
   /** `option` counts from 1; one of `option`, `text` or `resend` (the desktop banner's own three). */
-  | { type: "answer_mission"; request_id: string; mission: string; key: number; option?: number; text?: string; resend?: boolean }
+  | { type: "answer_mission"; request_id: string; mission: string; key: number; option?: number; text?: string; resend?: boolean; /** `지금 보내기` for the answer the mission holds (mission-149); a Mac before it refuses it. */ now?: boolean }
   /** The decision card's `자료 요청` for the question `key` names; the core asks the Conductor once per question. */
   | { type: "ask_mission_material"; request_id: string; mission: string; key: number }
+  /** A one-press choice on the mission's safety net card (mission-144): the card's `hand_back` with no node, or a held row's `resume` or `drop` with its node, with the `since_unix_ms` the card or the row was drawn with. */
+  | { type: "settle_mission_net"; request_id: string; mission: string; action: "hand_back" | "resume" | "drop"; since_unix_ms: number; node?: string }
   /** A closed View of the decision opened again on the Mac first; the row's `reopens` says what became of it. */
   | { type: "reopen_mission_view"; request_id: string; mission: string; key: number; view: string }
   /** The PR tab's own requests: `pr` is the list's key (`PhonePr.key`), `head` the card's head commit the merge was confirmed for. */
@@ -584,6 +667,10 @@ export type PhoneMessage =
   | { type: "bot_thread"; request_id: string; call: BotThreadCall }
   /** A thread's replies shown up to item `through`: read here and on the desktop. */
   | { type: "bot_seen"; thread: number; through: number }
+  /** The box's agent bar picked for a bot's next post or a thread: the desktop's own `desk_select` (mission-135). */
+  | { type: "bot_select"; select: BotSelect }
+  /** The Hide Bot thread whose page the phone shows, or none: the computer reads it as it reads an open agent. */
+  | { type: "bot_viewing"; thread: number | null }
   /** Answered by a `start_result`, like `start_agent`; the agent starts where the desktop would start it and the desktop's screen stays. */
   | { type: "delegate_pr"; request_id: string; pr: string; prompt: string; kind: StartKind; model?: string }
   | { type: "start_sheet"; open: boolean }
@@ -603,14 +690,44 @@ export type PhoneMessage =
 
 export type AgentKey = { device_id: string; pane_id: string };
 
-/** The notices a phone opens beyond an agent's, as its registration says (`push_subscription`). */
-export type NoticeOpens = ["own"];
+/**
+ * The notices a phone opens beyond an agent's, as its registration says (`push_subscription`): a line of 내 차례 that is
+ * no agent's (`own`), and several lines at once (`list`), which opens 내 차례. A computer sends a phone that does not say
+ * `list` a batch's first line in its place.
+ */
+export type NoticeOpens = ("own" | "list" | "notice_state")[];
 
-export const NOTICE_OPENS: NoticeOpens = ["own"];
+/**
+ * What this page's worker (`public/m/sw.js`) and the apps' own notification code (`mobile/`) word and open; an app before
+ * mission-126 said `own` alone, so its computer sends it each batch's first line.
+ */
+export const NOTICE_OPENS: NoticeOpens = ["own", "list"];
+
+/**
+ * What the apps read beyond the worker: the set of their computer's notices that still stand (`notice_state`), which every
+ * push and the app's connection carry and by which the apps close the rest; the worker reads none, so its computer keeps
+ * naming what closes (`clear`).
+ */
+export const APP_NOTICE_OPENS: NoticeOpens = [...NOTICE_OPENS, "notice_state"];
+
+/**
+ * What one computer says stands of its notices to this phone (`notice_state`): the tags that should still show, and whether
+ * that is all of them; a set it could not send whole closes nothing.
+ */
+export type NoticeStanding = { tags: readonly string[]; complete: boolean };
+
+/** Of `tags`, this computer's notices to close by its set of what stands: lines' notices not in a whole set; none from a part. */
+export function standingStale(tags: readonly string[], standing: NoticeStanding): string[] {
+  if (!standing.complete) return [];
+  const stands = new Set(standing.tags);
+  return tags.filter((tag) => openKey(tag) !== null && !stands.has(tag));
+}
 
 /** A bot as the bot tab draws it: its face, the agent and model its next post goes on, its dots and its room's counts. */
 export type PhoneBot = {
   id: string;
+  /** Includes changes to rows that do not fit in a frame. */
+  rows_rev?: number;
   name: string;
   /** The default bot, Hide, which wears Hide's icon. */
   default: boolean;
@@ -619,29 +736,73 @@ export type PhoneBot = {
   /** The agent's own names for the model and effort a post takes. */
   model: string | null;
   effort: string | null;
+  /** What its room's box picked for the next post, by id, the desktop's `bots[].selection`; absent from a computer that takes no pick from the phone. */
+  selection?: DeskSelection;
   unread: boolean;
   /** A thread of it is in 내 차례: its dot is the warning one. */
   turn: boolean;
-  counts: { asking: number; active: number };
+  /** Its threads in 내 차례 and 작업 중, and from a Mac since 2026-12-10 in 읽을 것, each thread in one (`DeskThreadCounts`); a Mac before it counted a read question and a finished reply over work too. */
+  counts: { asking: number; active: number; reads?: number };
   /** It has threads older than the frame's rows, which `list` reads. */
   more: boolean;
+  /** Its source conversations by number (mission-156), which the room's top line opens whether or not the frame carries their rows; absent from a Mac before them. */
+  sources?: number[];
 };
 
 /** A thread's row in its bot's room (the desktop's `DeskThreadRow`, its first post cut to its title and its files to their count). */
-export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> & {
+export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last_at_unix_ms" | "moved_at_unix_ms" | "ended_at_unix_ms" | "last_reply_at_unix_ms" | "agent" | "title" | "working_line" | "files" | "replies" | "sessions" | "state" | "wait" | "unread" | "mark" | "mark_read" | "blocked" | "rev"> &
+  /** The work its agent runs in the background, the desktop row's counts and names, which the tray's 도는 중 lists; absent while none and from a Mac that predates it. */
+  Pick<DeskThreadRow, "subagents" | "subagent_rows" | "background" | "background_rows"> & {
   bot: string;
+  /** The automation that posted it, by its name then (PRD bot-automation B9, B20); none for the operator's post. */
+  automation?: string;
+  /** The outside connection that posted it, by its name then (PRD external-connections B11); absent for the operator's and an automation's post. */
+  connection?: string;
+  /** Optional program name on an operator post. */
+  from?: string;
+  /** The place it is its bot's source conversation of (`DeskThreadRow::source`, mission-156): the room's list leaves it out and its top line opens it; absent from an older computer. */
+  source?: "hotkey";
+  /**
+   * Its first post's first line, the title it had before Hide AI named it, which the room's list shows as the post while
+   * `title` is Hide AI's (PRD bot-thread-analysis B5, B22); absent from a Mac before it, whose title is that line.
+   */
+  text?: string;
   /** The last reply's line: Hide AI's one line, else its first line of words, else the letter it handed. */
   line: { kind: "text"; text: string } | { kind: "handed"; name: string; line: string } | null;
+  /** What the sessions it started made (`DeskThreadMade`, mission-135), absent while they made nothing and from a computer before it. */
+  made?: PhoneThreadMade;
+  /** The missions its row stands for, each worn as its chip (`DeskThreadRow.row_missions`, mission-147); absent while none and from a computer before it. */
+  missions?: string[];
 };
 
-/** A thread's line of 내 차례 (`desk_threads.asks`), the pane of a session it names left on the computer. */
-export type PhoneBotAsk = Omit<DeskThreadAsk, "ask"> & { bot: string; ask: DeskAskWords };
+/**
+ * What a thread's sessions made, as the phone is sent it (`hide-core` phone `PhoneThreadMade`): its Views, no pull request among
+ * them, with no file, page, checkout or device, which its 볼 것 reads by the thread and the View's id (`thread_looks`); each pull
+ * request as every PR list draws it, which the phone's PR list finds by its address.
+ */
+export type PhoneThreadMade = {
+  outputs?: { id: string; kind: Exclude<DeskOutputKind, "pr">; label: string; seen: boolean }[];
+  more?: boolean;
+  missions?: string[];
+  pulls?: SessionPull[];
+};
+
+/** A thread's line of 내 차례 (`desk_threads.asks`); only a mission session carries its address to the phone. */
+export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; ask: DeskAskWords; /** The pane of the mission's session it asks for, which the phone opens to answer it (mission-147); absent otherwise. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
 
 /** A call on Hide Bot's threads; `send` with `ask` answers that card, `way` saying how. */
 export type BotThreadCall =
   | { read: { thread: number; before?: number } }
-  | { list: { bot: string; before: number } }
-  | { send: { thread?: number; bot?: string; text: string; ask?: number; way?: "choice" | "direct"; intent?: string } };
+  | { list: { bot: string; before: number; since?: number } }
+  | { send: { thread?: number; bot?: string; text: string; ask?: number; way?: "choice" | "direct"; intent?: string; /** The files uploaded for the box (`uploads.ts`), to a computer whose hello says `sent_files`. */ stages?: string[] } };
+
+/**
+ * A file the operator sent with a thread's message: its name, and the name Hide kept it under when it has one (`stored`, the
+ * desktop's `SentAttachment.stored`), by which a picture is read back (`still_open` with `sent`); the folder stays on the computer.
+ */
+export type PhoneFile = { name: string; stored?: string };
+/** A message's file as the computer sends it: a `PhoneFile`, or from a computer at this protocol before stored names, its name alone. */
+export type PhoneFileWire = PhoneFile | string;
 
 /** A chip in the operator's words, drawn as `@<name>`. */
 export type PhoneMention = { kind: DeskMention["kind"]; name: string };
@@ -651,14 +812,16 @@ export type PhoneSession = { pane_id: string; name: string; agent_kind: string |
 /** One line of a thread as the phone draws it; a kind a later computer adds is passed by. */
 export type PhoneItem =
   /** `truncated`: `text` was cut at the agent conversation's limit (20,000 characters) to fit one frame. */
-  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: string[] }
-  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[] }
+  | { kind: "user"; id: number; text: string; truncated?: boolean; at_ms: number; mentions: PhoneMention[]; files: PhoneFileWire[]; /** The outside connection that wrote it, by its name then (PRD external-connections B11); absent for the operator's. */ connection?: string; from?: string }
+  | { kind: "reply"; id: number; agent: DeskAgentId; text: string; truncated?: boolean; at_ms: number; state: "done" | "stopped"; sessions: PhoneSession[]; missions: DeskMissionMention[]; progress?: { text: string; before?: number }[]; progress_cut?: boolean; command_finished?: boolean; automations?: DeskAutomationMention[]; end?: DeskReplyEnd }
   | { kind: "letter"; id: number; name: string; letter_kind: string; line: string; at_ms: number; agent_kind: string | null }
   | { kind: "handed"; id: number; name: string; letter_kind: string; line: string; agent_kind: string | null }
   /** `sent` the text and keys an older phone draws, `answer` what the send did and `words` the text it typed, as the desktop's line (`answeredLine`). */
   | { kind: "answered"; id: number; name: string; sent: string; answer?: DeskAnswered; words?: string; at_ms: number }
   /** Hide's line for a session the thread started that ended its turn without a word to it. */
   | { kind: "session_end"; id: number; name: string; end: SessionEndKind; at_ms: number }
+  /** The operator's answer to a mission the thread records, where it was given (mission-149): its press opens the mission's page. */
+  | { kind: "mission_answer"; id: number; mission: string; question: string; answer: string; option?: number; key: number; at_ms: number }
   | { kind: "ask"; id: number; question: string; choices: string[]; session: string | null; at_ms: number; answer: DeskAskAnswer | null; replaced: boolean }
   | { kind: "approval"; id: number; card: DeskCardKind; command: string; state: DeskApprovalState }
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }
@@ -667,14 +830,29 @@ export type PhoneItem =
 /** A page of a thread (`bot_thread` `read`): its row, its first post, its items oldest first and the replies waiting their turn. */
 export type PhoneThreadPage = {
   row: PhoneThreadRow;
-  head: { item: number; text: string; truncated?: boolean; mentions: PhoneMention[]; files: string[]; at_unix_ms: number };
+  head: { item: number; text: string; truncated?: boolean; mentions: PhoneMention[]; files: PhoneFileWire[]; at_unix_ms: number };
   items: PhoneItem[];
   /** Older items of the thread exist before `items`. */
   more: boolean;
-  queued: { id: number; text: string }[];
+  queued: { id: number; text: string; connection?: string; from?: string }[];
   /** How many queued replies were cut to their start (`…`) to fit one frame; each is still listed. */
   queued_cut?: number;
+  /** How full the thread's session context is, which the reply box draws as the desktop's does; absent while unknown or from an older computer. */
+  context?: DeskContextUsage;
+  /** The thread's agent, model, effort and profile, which its box's agent bar draws, its agent fixed; absent from a computer that takes no pick from the phone. */
+  selection?: DeskSelection;
+  /** The model and effort that bar shows, the desktop page's own (`DeskThreadPage.choice`); absent where nothing says and from an older computer. */
+  choice?: ThreadChoice;
+  /** What the thread asks, read or not, until answered or folded, which the tray over its box lists (`DeskThreadPage.question`), the value its dot reads; absent while none and from a Mac that predates it. */
+  question?: { id: string; since_unix_ms: number; ask: DeskAskWords; /** The pane of the mission's session it asks for (mission-147), which the phone opens to answer it. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
+  /** The question the thread holds while `question` is another ask before it, the tray's second line (`DeskThreadPage.held_question`); absent while none and from an older Mac. */
+  held_question?: { id: string; since_unix_ms: number; ask: DeskAskWords };
 };
+
+/** A pick in a bot box's agent bar: for bot `bot`'s next post, or for thread `thread`, whose agent stays (D-10). */
+export type BotSelect =
+  | { bot: string; agent?: DeskAgentId; model?: string; effort?: string; profile?: string }
+  | { thread: number; model?: string; effort?: string; profile?: string };
 
 /** The target a pane's wake is answered under (`AgentKey::tag` in hided): one id per pane, as a SleepId is per conversation. */
 export function sleepTarget(key: AgentKey): string {
@@ -689,7 +867,7 @@ export function sameKey(a: AgentKey | null, b: AgentKey | null): boolean {
 type LimitKey = "mobile.input.tooLong" | "mobile.start.tooLong" | "mobile.refusal.phoneLimit";
 
 /** The other input, refusal, row and start sentences carry no value. */
-type PlainKey = Exclude<Extract<MessageKey, `mobile.input.${string}` | `mobile.refusal.${string}` | `mobile.rows.${string}` | `mobile.start.${string}` | `mobile.mission.answer.${string}` | `mobile.mission.material.${string}` | `mobile.mission.reopen.${string}` | `mobile.prs.refusal.${string}` | `mobile.automations.refusal.${string}` | QueueKey>, LimitKey>;
+type PlainKey = Exclude<Extract<MessageKey, `mobile.input.${string}` | `mobile.refusal.${string}` | `mobile.rows.${string}` | `mobile.start.${string}` | `mobile.mission.answer.${string}` | `mobile.mission.material.${string}` | `mobile.mission.net.${string}` | `mobile.mission.reopen.${string}` | `mobile.prs.refusal.${string}` | `mobile.automations.refusal.${string}` | QueueKey>, LimitKey>;
 
 /** The waiting line's refusals and ■'s, and a reply held back for words left in the terminal's input, which the phone says in the desktop's words (PRD desk-queue B8, B9, B12). */
 type QueueKey = "desk.queued.full" | "panes.attachment.deskFull" | "desk.thread.input.agent_asking" | "desk.thread.input.agent_not_working" | "desk.thread.input.interrupt_unsupported" | "desk.leftover.refused" | "desk.thread.input.composer_unreadable";
@@ -702,20 +880,70 @@ export function noticeText(t: TFunction<"translation">, notice: Notice, words?: 
   return "limit" in notice ? t(notice.key, { limit: notice.limit }) : t(notice.key, words);
 }
 
+/** The core's one notice list as a computer's `notices` frame carries it (`PhoneNotices`): its items past the frame's budget left out and counted, and 내 차례's whole count, the 에이전트 tab's and the icon's number. */
+export type PhoneNotices = { items: ListNotice[]; omitted: number; needs_you: number };
+
 /**
- * The group each kind of a computer's own lines, the items with no agent row, stands in, as its core decides and counts it
- * (`own_groups` on its missions, automations and bots frames, operator decision 2026-12-03); the phone places them by it alone.
+ * The kinds of a computer's own lines, the items with no agent row, each drawn from its own frame's words: a Hide Bot thread's
+ * question, an automation stopped for a person, a mission's item, an automation's result to read, a Hide Bot thread's unread reply,
+ * a Hide Bot thread at work, and a question the operator read and left. Where each stands is the core's notice list's (operator decision 2026-12-03,
+ * mission-135), never the phone's.
  */
-export type OwnGroups = { mission_asks: GroupId; automation_asks: GroupId; automation_looks: GroupId; desk_asks: GroupId };
-export type OwnLineKind = keyof OwnGroups;
+export const OWN_LINE_KINDS = ["desk_asks", "automation_asks", "mission_asks", "automation_looks", "desk_reads", "desk_works", "desk_rests"] as const;
+export type OwnLineKind = (typeof OWN_LINE_KINDS)[number];
 
-/** The order a group draws its own lines in: a Hide Bot's question, an automation stopped for a person, a mission's item, a once automation's result. */
-export const OWN_LINE_KINDS: readonly OwnLineKind[] = ["desk_asks", "automation_asks", "mission_asks", "automation_looks"];
+/**
+ * Which line draws an item of each kind of the notice table that a phone reads (`contracts/notice-surfaces.json`); a kind the table
+ * shows a phone that is neither here nor an agent row's fails `protocol.test.ts`, so none falls silently into 내 차례's `N개 더`.
+ */
+export const OWN_LINE_OF: Record<string, OwnLineKind> = {
+  bot_thread_asks: "desk_asks",
+  automation_paused: "automation_asks",
+  bot_automation_paused: "automation_asks",
+  mission_ask: "mission_asks",
+  finished_mission_ask: "mission_asks",
+  automation_look: "automation_looks",
+  bot_automation_no_post: "automation_looks",
+  bot_thread_unread_reply: "desk_reads",
+  bot_thread_read_question: "desk_rests",
+  bot_thread_working: "desk_works",
+};
 
-/** What a computer of a build before `own_groups` counted, every own line in 내 차례, for its frames, which carry none. */
-export const LEGACY_OWN_GROUPS: OwnGroups = { mission_asks: "needs_you", automation_asks: "needs_you", automation_looks: "needs_you", desk_asks: "needs_you" };
+/** One kind of own lines in one group, as the notice list stands them, in its order. */
+export type OwnList = { kind: OwnLineKind; group: GroupId; items: readonly ListNotice[] };
 
-/** One kind of own lines: the group its core puts it in and how many there are. */
+const ownListCache = new WeakMap<PhoneNotices, OwnList[]>();
+
+/** A computer's own lines by kind and the group the core stands each in, in `OWN_LINE_KINDS`' order; none before its list came. Kept per list, so a store selector gets the same value back. */
+export function ownListOf(notices: PhoneNotices | null): OwnList[] {
+  if (!notices) return NO_OWN_LIST;
+  const kept = ownListCache.get(notices);
+  if (kept) return kept;
+  const lists: OwnList[] = [];
+  for (const kind of OWN_LINE_KINDS) {
+    for (const item of notices.items) {
+      if (OWN_LINE_OF[item.kind] !== kind) continue;
+      const list = lists.find((one) => one.kind === kind && one.group === item.group);
+      if (list) (list.items as ListNotice[]).push(item);
+      else lists.push({ kind, group: item.group, items: [item] });
+    }
+  }
+  ownListCache.set(notices, lists);
+  return lists;
+}
+const NO_OWN_LIST: OwnList[] = [];
+
+/** The ids of a list's missions or automations, in its order. */
+export function listedIds(items: readonly ListNotice[]): string[] {
+  return items.flatMap((item) => (item.place.kind === "mission" || item.place.kind === "automation" ? [item.place.id] : []));
+}
+
+/** The Hide Bot threads of a list, in its order. */
+export function listedThreads(items: readonly ListNotice[]): number[] {
+  return items.flatMap((item) => (item.place.kind === "bot" ? [item.place.thread] : []));
+}
+
+/** One kind of own lines: the group its core puts it in and how many of them its frames have the words of. */
 export type OwnLines = { kind: OwnLineKind; group: GroupId; count: number };
 
 /** When a top row's session was pinned, or null for a row that is not (a sleeping conversation never is). */
@@ -750,12 +978,29 @@ export function ownCount(lines: readonly OwnLines[], group: GroupId): number {
   return lines.reduce((sum, line) => sum + (line.group === group ? line.count : 0), 0);
 }
 
+/**
+ * What a computer's notifications of own lines close by (mission-126): the ids its notice list stands in 내 차례 or 읽을 것 now, a
+ * Hide Bot question by its ask's id (`asks`, the bots frame's); null for every kind while the list left items out or has not come,
+ * and for the bot kind before the bots frame came.
+ */
+export function ownListedOf(notices: PhoneNotices | null, asks: readonly PhoneBotAsk[] | null): OwnListed {
+  if (!notices || notices.omitted > 0) return { bot: null, mission: null, automation: null };
+  const of = (kind: OwnLineKind) => ownListOf(notices).filter((list) => list.kind === kind).flatMap((list) => list.items);
+  const threads = listedThreads(of("desk_asks"));
+  return {
+    bot: asks ? asks.filter((ask) => threads.includes(ask.thread)).map((ask) => ask.id) : null,
+    mission: listedIds(of("mission_asks")),
+    automation: listedIds([...of("automation_asks"), ...of("automation_looks")]),
+  };
+}
+
 /** The mark an own line wears in `group`: the operator's turn in 내 차례, a result to read anywhere else. */
 export function ownMark(group: GroupId): "turn" | "done" {
   return group === "needs_you" ? "turn" : "done";
 }
 
-const GROUP_ORDER: readonly GroupId[] = ["pinned", "needs_you", "done", "revisit", "working", "seen"];
+/** The groups in the order every list draws them, the core's (`tasks::TaskGroup`), after 고정, which this bundle draws from the rows' pins (`pinnedFirst`). */
+export const GROUP_ORDER: readonly GroupId[] = ["pinned", "needs_you", "done", "revisit", "working", "seen"];
 
 /** The groups to draw: the core's, in its order, with a group only own lines fill put in its place among them (`lines`). */
 export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): GroupId[] {
@@ -768,13 +1013,14 @@ export function ownGroups(ids: readonly GroupId[], lines: readonly OwnLines[]): 
   return out;
 }
 
+/** Each group's name, the desktop 태스크 list's own words; `seen` is 쉬는 중, an older computer's quiet rows included. */
 export const GROUP_TITLE: Record<GroupId, MessageKey> = {
-  pinned: "mobile.group.pinned",
-  needs_you: "mobile.group.needs_you",
-  done: "mobile.group.done",
-  revisit: "mobile.group.revisit",
-  working: "mobile.group.working",
-  seen: "mobile.group.seen",
+  pinned: "taskLens.group.pinned",
+  needs_you: "taskLens.group.needs_you",
+  done: "taskLens.group.done",
+  revisit: "taskLens.group.revisit",
+  working: "taskLens.group.working",
+  seen: "taskLens.group.resting",
 };
 
 
@@ -858,7 +1104,7 @@ export function replyMessage(key: AgentKey, text: string, requestId: string, sta
 }
 
 /** A stage's length (a UUID), for measuring a reply whose files are still uploading. */
-const STAGE_CHARS = 36;
+export const STAGE_CHARS = 36;
 
 /** Whether a reply fits one phone message as JSON, its escapes and its files' stages counted (a new line, a quote and a tab take two bytes each). */
 export function replyFits(key: AgentKey, text: string, requestId = "x".repeat(REQUEST_ID_BYTES), files = 0): boolean {
@@ -961,6 +1207,18 @@ export function missionReopenFailure(reason: string | null): Notice {
       return { key: "mobile.mission.reopen.offline" };
     default:
       return { key: "mobile.mission.reopen.failed" };
+  }
+}
+
+/** Why a choice on a mission's safety net card did not reach the core, in the phone's words: the card moved on, the Mac was out of reach, or it was refused. */
+export function missionNetFailure(reason: string | null): Notice {
+  switch (reason) {
+    case "gone":
+      return { key: "mobile.mission.net.gone" };
+    case "offline":
+      return { key: "mobile.mission.net.offline" };
+    default:
+      return { key: "mobile.mission.net.failed" };
   }
 }
 
@@ -1168,11 +1426,14 @@ function namedBy(updates: readonly PhoneThreadUpdate[], held: Conversation): Pic
 
 /**
  * A computer before the thread sends words alone: its messages as the thread's updates, so the phone draws them with the same
- * rule and parts, an interruption as one, an operator's images and named files as their pieces.
+ * rule and parts, an interruption as the turn's end, an operator's images and named files as their pieces.
  */
 export function messageUpdates(messages: readonly ConversationMessage[]): PhoneThreadUpdate[] {
   return messages.flatMap((message): PhoneThreadUpdate[] => {
-    const meta = { hide: { at_ms: message.at_ms, ...(message.who === "stopped" ? { origin: "interrupted" as const } : {}) } };
+    if (message.who === "stopped") {
+      return [{ id: message.id, update: { sessionUpdate: "tool_call_update", toolCallId: `turn_end:m${message.id}`, _meta: { hide: { at_ms: message.at_ms, turn_end: { reason: "interrupted" } } } } }];
+    }
+    const meta = { hide: { at_ms: message.at_ms } };
     const text = message.truncated ? `${message.text}…` : message.text;
     const kind = message.who === "agent" ? "agent_message_chunk" : "user_message_chunk";
     const messageId = `m${message.id}`;
@@ -1240,17 +1501,27 @@ export function headerLine(t: TFunction<"translation">, macName: string, otherPh
   return otherPhones > 0 ? t("mobile.otherPhones", { name, count: otherPhones }) : name;
 }
 
-/** Tags whose notifications the open app closes (D-21): agents no longer waiting or done. */
-export function staleTags(tags: readonly string[], groups: readonly AgentGroup[], own: OwnListed = NO_OWN): string[] {
+/**
+ * Tags whose notifications the open app closes (D-21): agents no longer waiting or done, and own lines their frame no longer lists.
+ * Only a line's tag closes here, never another notice of the computer's (the new phone's `|`, the app's own); an agent's closes only
+ * when the list carried every agent (`agentsWhole`), an own line's only when its kind is listed whole (`OwnListed`).
+ */
+export function staleTags(tags: readonly string[], groups: readonly AgentGroup[], own: OwnListed = NO_OWN, agentsWhole = true): string[] {
   const live = new Set<string>();
   for (const agent of listedAgents(groups)) {
     if (agent.holds_notification) live.add(keyTag({ device_id: agent.device_id, pane_id: agent.root_pane_id }));
   }
+  const nothingWaits = live.size === 0 && !groups.some((group) => group.group === "needs_you" && group.count > 0)
+    && [own.bot, own.mission, own.automation].every((listed) => listed !== null && listed.length === 0);
   return tags.filter((tag) => {
     if (live.has(tag)) return false;
     const key = openKey(tag);
-    const target = key ? ownTarget(key) : null;
-    if (!target) return true;
+    if (!key) return false;
+    const target = ownTarget(key);
+    if (!target) return agentsWhole;
+    // Several lines at once stand while any line of this computer's 내 차례 stands, which the computer's next notice also
+    // closes; once its list and every own frame came and nothing waits, none of them stands (mission-126).
+    if (target.kind === "list") return nothingWaits;
     // A line that is no agent's is stale once its own frame no longer lists it; before that frame came, it stands.
     const listed = own[target.kind];
     return listed !== null && !listed.includes(target.id);
@@ -1259,9 +1530,10 @@ export function staleTags(tags: readonly string[], groups: readonly AgentGroup[]
 
 /**
  * A notice of a line of 내 차례 that is no agent's names what it opens as its `device|pane` pair: its kind as the device
- * and its id as the pane (`hided/src/mobile/push.rs`, `OwnLines`). No device id has a `:`, so none is read as an agent.
+ * and its id as the pane (`hide_core::agent_state::push`); several lines at once are `hide:list`, which opens 내 차례. No
+ * device id has a `:`, so none is read as an agent.
  */
-const OWN_KINDS = { "hide:bot": "bot", "hide:mission": "mission", "hide:automation": "automation" } as const;
+const OWN_KINDS = { "hide:bot": "bot", "hide:mission": "mission", "hide:automation": "automation", "hide:list": "list" } as const;
 export type OwnTarget = { kind: (typeof OWN_KINDS)[keyof typeof OWN_KINDS]; id: string };
 
 /** The tag a Hide Bot question's notice and link carry (`hostLink`'s `open`): its ask's id under `hide:bot`. */
@@ -1275,7 +1547,7 @@ export function ownTarget(key: AgentKey): OwnTarget | null {
 }
 
 /** The ids each kind's frame lists in 내 차례 now (a bot line by its ask's id); null before that frame came. */
-export type OwnListed = Record<OwnTarget["kind"], readonly string[] | null>;
+export type OwnListed = Record<Exclude<OwnTarget["kind"], "list">, readonly string[] | null>;
 const NO_OWN: OwnListed = { bot: null, mission: null, automation: null };
 
 /** The thread a Hide Bot ask's id names (`desk:<thread>:<item>`), or null for an id of another shape. */

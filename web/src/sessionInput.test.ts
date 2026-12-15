@@ -4,7 +4,10 @@ import { fileWords, pickWords } from "./deskComposer";
 import { sessionBarSlots, sessionMentions, switchCommand } from "./sessionInput";
 import type { DeskMentions } from "./snapshot";
 
-const t = ((key: string, values?: Record<string, string>) => `${key}${values?.agent ? `:${values.agent}` : ""}`) as unknown as TFunction<"translation">;
+const t = ((key: string, values?: Record<string, string>) => `${key}${values?.agent ? `:${values.agent}` : ""}${values?.value ? `:${values.value}` : ""}`) as unknown as TFunction<"translation">;
+const picked = (value: string) => ({ value, from: "picked" as const });
+const replied = (value: string) => ({ value, from: "replied" as const });
+const recorded = (value: string) => ({ value, from: "recorded" as const });
 const session = (id: string, parent: string | null = null) => ({ id, name: id, agent_kind: "claude", mark: "going" as const, detail: null, parent, project: "p", branch: null, last_prompt_at_unix_ms: null });
 
 describe("a session's input", () => {
@@ -20,7 +23,7 @@ describe("a session's input", () => {
   });
 
   it("lets the bar change only what the agent's own line changes, and says why for the rest", () => {
-    const claude = sessionBarSlots("claude", { model: "opus" }, { state: "ready", models: ["sonnet"] }, false, t);
+    const claude = sessionBarSlots("claude", { model: picked("opus") }, { state: "ready", models: ["sonnet"] }, false, t);
     expect(claude.model).toMatchObject({ value: "opus", fixed: null });
     expect(claude.model.choices.map((one) => one.id)).toEqual(["sonnet", "opus"]);
     expect(claude.effort.choices.map((one) => one.id)).toEqual(["low", "medium", "high", "xhigh", "max"]);
@@ -31,9 +34,9 @@ describe("a session's input", () => {
     // omp changes its effort by a line, and its model only in its own picker.
     const omp = sessionBarSlots("omp", {}, null, false, t);
     expect([omp.model.fixed !== null, omp.effort.fixed]).toEqual([true, null]);
-    // Grok's effort line names the model, so the effort waits for a known one.
+    // Grok's effort line names the model, so the effort waits for one the session names, proven by a reply or not.
     expect(sessionBarSlots("grok", {}, null, false, t).effort.fixed).toBe("desk.bar.effortNeedsModel:Grok");
-    expect(sessionBarSlots("grok", { model: "grok-4.7" }, null, false, t).effort.fixed).toBeNull();
+    expect(sessionBarSlots("grok", { model: recorded("grok-4.7") }, null, false, t).effort.fixed).toBeNull();
     expect(switchCommand("/model --reasoning={effort}")).toBe("/model");
   });
 
@@ -43,15 +46,30 @@ describe("a session's input", () => {
     expect(agy({ state: "unavailable", reason: "antigravity_not_authenticated" }, true)).toMatchObject({ missing: "signed_out", choices: [] });
     expect(agy({ state: "unavailable", reason: "antigravity_models_unreadable" })).toMatchObject({ missing: "unavailable", choices: [] });
     // A model the session started with does not stand in for a list that was not read.
-    expect(sessionBarSlots("agy", { model: "gemini-4-neon-high" }, { state: "loading" }, false, t).model).toMatchObject({ value: "gemini-4-neon-high", missing: "loading", choices: [] });
+    expect(sessionBarSlots("agy", { model: picked("gemini-4-neon-high") }, { state: "loading" }, false, t).model).toMatchObject({ value: "gemini-4-neon-high", missing: "loading", choices: [] });
     const listed = agy({ state: "ready", models: ["gemini-4-neon-high", "gemini-pro-orchestrator"], labels: { "gemini-4-neon-high": "Gemini 4 Neon (High)" } });
     expect(listed.missing).toBeNull();
     expect(listed.choices).toEqual([{ id: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" }, { id: "gemini-pro-orchestrator", label: "gemini-pro-orchestrator" }]);
-    // agy's settings name the model as agy shows it: the menu checks the listed model of that name.
-    const named = sessionBarSlots("agy", { model: "Gemini 4 Neon (High)" }, { state: "ready", models: ["gemini-4-neon-high", "gemini-4-neon-low"], labels: { "gemini-4-neon-high": "Gemini 4 Neon (High)" } }, false, t).model;
-    expect(named).toMatchObject({ value: "gemini-4-neon-high", label: "Gemini 4 Neon (High)" });
-    expect(named.choices.map((one) => one.id)).toEqual(["gemini-4-neon-high", "gemini-4-neon-low"]);
     // A slot the agent changes only in its own menu has no list to miss.
     expect(sessionBarSlots("omp", {}, { state: "loading" }, false, t).model.missing).toBeNull();
+  });
+
+  // one rule by where a value came from, the same for every agent.
+  it("shows a value a reply ran with beside the default, a picked one alone, and a merely recorded one as the default", () => {
+    const list = { state: "ready" as const, models: ["opus", "sonnet"], labels: { opus: "Opus 5.5", sonnet: "Sonnet 5.5" }, runs: { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5" } };
+    // Claude Code records `claude-opus-5-5`, which its list's `opus` runs as: the menu marks that row, the bar names it.
+    const ran = sessionBarSlots("claude", { model: replied("claude-opus-5-5"), effort: replied("xhigh") }, list, false, t);
+    expect(ran.model).toMatchObject({ value: "opus", label: "desk.bar.defaultIs:Opus 5.5", byDefault: "opus" });
+    expect(ran.model.choices.map((one) => one.id)).toEqual(["opus", "sonnet"]);
+    expect(ran.effort).toMatchObject({ value: "xhigh", label: "desk.bar.defaultIs:xhigh", byDefault: "xhigh" });
+    // Picked in Hide: the value alone, and no row is the default's, whatever the records say.
+    expect(sessionBarSlots("claude", { model: picked("sonnet") }, list, false, t).model).toMatchObject({ value: "sonnet", label: "Sonnet 5.5", byDefault: null });
+    // Named by the records with no reply yet (a failed sign-in, a turn not answered): the default alone.
+    expect(sessionBarSlots("pi", { model: recorded("anthropic/claude-haiku-5-5") }, { state: "ready", models: ["anthropic/claude-haiku-5-5"] }, false, t).model).toMatchObject({ value: null, label: null, byDefault: null });
+    expect(sessionBarSlots("claude", {}, list, false, t).model).toMatchObject({ value: null, label: null, byDefault: null });
+    // A model no list entry runs as is shown as written and joins the menu.
+    const unlisted = sessionBarSlots("codex", { model: replied("gpt-6.1-sol") }, { state: "ready", models: ["gpt-6.2-sol"] }, false, t).model;
+    expect(unlisted).toMatchObject({ value: "gpt-6.1-sol", label: "desk.bar.defaultIs:gpt-6.1-sol", byDefault: "gpt-6.1-sol" });
+    expect(unlisted.choices.map((one) => one.id)).toEqual(["gpt-6.2-sol", "gpt-6.1-sol"]);
   });
 });

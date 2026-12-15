@@ -1,6 +1,6 @@
 # Verify entrypoints and build inputs
 
-- Code: `scripts/verify-cargo.sh`, `scripts/verify-web.sh`, `scripts/merge-hide-cli-contract.py`, `contracts/hide-cli.json`, `hided/build.rs`
+- Code: `scripts/verify-remote.py`, `scripts/verify-cargo.sh`, `scripts/verify-web.sh`, `scripts/merge-hide-cli-contract.py`, `contracts/hide-cli.json`, `hided/build.rs`
 - Index: [BUILD.md](../BUILD.md)
 
 ## Two entrypoints
@@ -32,6 +32,7 @@ Scoped modes accept at most 128 arguments and refuse `--target-dir`, `--manifest
 The sealed `test`, `lint`, `release` and `cli` invocations keep their existing behavior.
 `verify-web.sh install [--ignore-scripts]` locks dependency installation; `verify-web.sh <web|desktop> <typecheck|lint|test|build>` runs one package step.
 `web build` includes its typecheck before Vite bundles, so the no-argument gate and CI's web checks run it once before lint and unit tests, with no separate web typecheck over the same inputs.
+The web typecheck gives `tsc` a 4 GiB heap in `web/package.json`'s `typecheck` script, the same on every system: it needed about 2.3 GB of heap on 2026-12-05 (`--extendedDiagnostics` 2.24 GB at main `2a13fb3a50`, 2.30 GB at `7f3067ad04`, growing with the shell rather than in one change; it fails under a 2048 MB limit and passes under 2304 MB), past the heap Node sizes for itself on the 7 GB macOS package runner, where `package / compile (macos)` ran out of it.
 Desktop build uses esbuild without typechecking, so its separate typecheck remains required.
 Standalone package `build` and `e2e` commands keep their preparation: web build typechecks, web package e2e builds the shell, and desktop e2e builds the host.
 The desktop packager also runs the web build with its typecheck by default, for local builds and standalone CI calls alike.
@@ -74,6 +75,35 @@ They require macOS with Cargo.
 The Windows/Linux package smoke uses an isolated HOME and state folder to check the command from a fresh shell, both configured agent hooks and the completed retirement row.
 It then uses a second complete package fixture with an executable overlay that changes the daemon hash, proving replacement, refreshed command and hook paths, same-build reuse and standalone refusal.
 All test daemons and temporary files are cleaned up on failure as well as success.
+
+## An attached check on a shared macOS builder
+
+For a remote Rust check, prepare a private clean Git checkout of the commit on the builder and check free space first.
+Use the absolute remote checkout path and the same absolute lock path as every other build on that machine.
+Keep the SSH command attached and let your runtime notify you when it exits, including when it fails.
+
+```sh
+python3 scripts/verify-remote.py --host "$builder" --checkout "$checkout" --lock "$lock" --commit "$(git rev-parse HEAD)" fmt-check
+```
+
+The helper reports the disk and refuses a dirty checkout or wrong commit before entering the queue.
+Every lane runs under the same shared lock.
+A format-only check waits up to 15 seconds for it. Builds and tests wait up to an hour.
+Set `--wait-seconds 0` before the lane to try once, or choose up to 3600 seconds to wait longer.
+This bounds queueing only. It never stops a running check.
+A busy lock (exit 75) means the check did not run. Keep independent work moving and run the outstanding check before claiming a pass.
+The wait and run lines include the same job ID (UTC start and lock process ID), the commit and the relevant process ID.
+Save the output in the local run evidence when a later handoff needs it.
+It checks the commit and clean tree under the lock before and after the command.
+Keep the checkout exclusive throughout and clean up only your own outputs after the process ends.
+The host needs noninteractive SSH, macOS `lockf` and the pinned toolchain.
+SSH probes a silent connection every 15 seconds and allows three missed replies.
+On disconnect the helper checks the host's boot session once.
+A different session means the builder restarted.
+An unchanged or unreadable session leaves the result unknown, even if the source looks unchanged.
+Check the remote process and lock holder against the job's start time and checkout before starting anything again.
+A process ID alone can be reused.
+The helper never retries a job or treats a missing result as success.
 
 ## Merging contracts/hide-cli.json
 

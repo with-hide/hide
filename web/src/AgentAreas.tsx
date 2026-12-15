@@ -26,6 +26,8 @@ import { numberOf, numberedTabs } from "./numbering";
 import { useUiStore } from "./ui";
 import { useInterfaceTranslation } from "./i18n/client";
 import { groupSymbol } from "./components/group-mark";
+import { threadTabOf, useThreadTabNames } from "./threadTabs";
+import { deskOn } from "./desk";
 
 const SharedAgentTree = createAreaTree<AgentItem>("agent");
 /** `remoteBody` draws a device tab's panes: the tab an area shows, or `null` for the one its engine has in front. */
@@ -39,6 +41,9 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
   const entries = agentEntries(checkout);
   const operations = useShellStore(s => s.rest?.status?.async_operations);
   const node = useShellStore((s) => localDeviceId(s.rest));
+  const threadNames = useThreadTabNames(checkout);
+  // A thread tab goes back to its thread only while Hide Bot is on, since its bot's room is where it goes.
+  const deskShown = useShellStore((s) => deskOn(s.desk));
   const device = deviceId ?? node;
   const remote = device !== node;
   const remoteLayout = useMemo<AgentLayout>(() => ({
@@ -56,7 +61,8 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
   const tabNumber = (id: string) => tabNumbers ? numberOf(tabNumbers, id) : null;
   const isDraft = (id: string) => layout.drafts?.includes(id) ?? false;
   const groupName = layout.groups?.find((group) => group.id === (layout.group_id ?? null))?.name ?? t("groups.ungrouped");
-  const label = (id: string) => isDraft(id) ? t("groups.newTab") : entries.find((entry) => entry.source_id === id)?.label ?? id;
+  // A thread tab is named after its thread wherever the strip names it: measured, dragged and listed.
+  const label = (id: string) => isDraft(id) ? t("groups.newTab") : threadNames.get(id) ?? entries.find((entry) => entry.source_id === id)?.label ?? id;
   const startForm = (tabId: string | null, areaId: string) => <AgentTabStart key={`${layout.group_id}\0${tabId}\0${areaId}`} workspace={workspace} target={{ group_id: layout.group_id ?? null, area_id: areaId, tab_id: tabId, add_pane: false }} groupName={groupName} actions={actions} />;
   const adapter: AreaAdapter<AgentItem> = {
     words: AGENT_WORDS,
@@ -91,15 +97,23 @@ export function AgentAreas({ checkout, actions, deviceId, remoteBody }: { checko
     empty: (area) => layout.groups ? startForm(null, area.id) : <AreaEmpty state="no-agent-tab" text={t("panes.agent.noTab")}><Button variant="secondary" onClick={() => actions.createTab(area.id)} data-empty-new-tab="true">{t("panes.area.newTab")}</Button></AreaEmpty>,
     floating: (item) => <span className="truncate">{label(item.id)}</span>,
     menu: (id, geometry, sizes) => {
-      const items: MenuEntry[] = agentMenu({ workspace, remote: single, layout, geometry, sizes }, id).filter((item) => !isDraft(id) || (item.id !== "rename_tab" && item.id !== "copy_name"));
+      // A thread tab is named after its thread, so it has no name of its own to give.
+      const thread = threadTabOf(checkout, id) !== null;
+      let items: MenuEntry[] = agentMenu({ workspace, remote: single, layout, geometry, sizes }, id).filter((item) => (!isDraft(id) || (item.id !== "rename_tab" && item.id !== "copy_name")) && !(thread && item.id === "rename_tab"));
       if (layout.groups) {
         items.splice(1, 0, { id: "group:new", label: t("groups.newWithTab"), unavailable: null }, { id: "group:move", label: t("groups.move"), unavailable: null, choices: layout.groups.map((group) => ({ id: `group:to:${group.id ?? ""}`, label: group.name ?? t("groups.ungrouped"), icon: groupSymbol(group), checked: group.id === (layout.group_id ?? null) })) });
         if (layout.group_id) items.splice(3, 0, { id: "group:remove", label: t("groups.remove"), unavailable: null });
       }
       if (movingTab(operations, id)) for (const item of items) if (item.id !== "copy_name") item.unavailable = t("menus.paneMove.busy");
+      // Its first item goes back to its thread, in the words of the bot room's own post menu (Doop 'Bot group tab 12-04').
+      if (thread && deskShown && items.length > 0) items = [{ id: "thread:open", label: t("deskBots.row.open"), unavailable: null }, { ...items[0]!, separated: true }, ...items.slice(1)];
       return items;
     },
     runMenu: (command, id) => {
+      if (command === "thread:open") {
+        const thread = threadTabOf(checkout, id);
+        return void (thread && actions.openDeskThread(thread.thread, thread.bot ?? undefined));
+      }
       if (command === "group:new") return useGroupName.getState().open({ workspace, groupId: null, name: "", tabId: id });
       if (command === "group:remove" || command.startsWith("group:to:")) return void actions.agentGroup(workspace, command === "group:remove" ? null : command.slice(9) || null, { action: "move", tab_id: id });
       if (command === "rename_tab") setRenaming(id);

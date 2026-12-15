@@ -46,6 +46,7 @@ export const projectToolEnglish = {
   "projectTool.week.legendMerged": "Merged",
   "projectTool.week.today": "Today",
   "projectTool.week.dayHint": "{{day}} · {{cost}} · {{count}} merged",
+  "projectTool.week.dayCost": "{{day}} · {{cost}}",
   "projectTool.week.emptyTitle": "No work this week",
   "projectTool.week.emptyBody": "When agents work here, merged PRs, cost and time add up here",
   "projectTool.week.start": "Start an agent",
@@ -122,7 +123,6 @@ export const projectToolEnglish = {
   "projectTool.sidebar.frontProject": "Project in front",
   "projectTool.sidebar.applies": "Applies to both the task and PR lists",
   "projectTool.sidebar.elsewhere": "Needs You in other projects: {{count}}",
-  "projectTool.sidebar.toolElsewhere": "Bot's turn in other projects: {{count}}",
   "projectTool.sidebar.prsCount": "PRs {{count}}",
   "projectTool.sidebar.prsLoading": "PRs …",
 } as const;
@@ -172,6 +172,7 @@ const ko: Messages = {
   "projectTool.week.legendMerged": "머지",
   "projectTool.week.today": "오늘",
   "projectTool.week.dayHint": "{{day}} · {{cost}} · 머지 {{count}}",
+  "projectTool.week.dayCost": "{{day}} · {{cost}}",
   "projectTool.week.emptyTitle": "이번 주엔 작업이 없어요",
   "projectTool.week.emptyBody": "에이전트가 여기서 일하면 머지된 PR, 비용과 시간이 쌓여요",
   "projectTool.week.start": "에이전트 시작",
@@ -248,7 +249,6 @@ const ko: Messages = {
   "projectTool.sidebar.frontProject": "지금 보는 프로젝트",
   "projectTool.sidebar.applies": "태스크와 PR 목록에 같이 적용돼요",
   "projectTool.sidebar.elsewhere": "다른 프로젝트의 내 차례 {{count}}",
-  "projectTool.sidebar.toolElsewhere": "다른 프로젝트의 봇이 답할 차례 {{count}}",
   "projectTool.sidebar.prsCount": "PR {{count}}",
   "projectTool.sidebar.prsLoading": "PR …",
 };
@@ -296,6 +296,7 @@ const zh: Messages = {
   "projectTool.week.legendMerged": "合并",
   "projectTool.week.today": "今天",
   "projectTool.week.dayHint": "{{day}} · {{cost}} · 合并 {{count}}",
+  "projectTool.week.dayCost": "{{day}} · {{cost}}",
   "projectTool.week.emptyTitle": "本周还没有工作",
   "projectTool.week.emptyBody": "智能体在这里工作后，已合并的 PR、费用和时间会在这里累积",
   "projectTool.week.start": "启动智能体",
@@ -372,7 +373,6 @@ const zh: Messages = {
   "projectTool.sidebar.frontProject": "当前项目",
   "projectTool.sidebar.applies": "同时用于任务和 PR 列表",
   "projectTool.sidebar.elsewhere": "其他项目中轮到你：{{count}}",
-  "projectTool.sidebar.toolElsewhere": "其他项目中轮到机器人答复：{{count}}",
   "projectTool.sidebar.prsCount": "PR {{count}}",
   "projectTool.sidebar.prsLoading": "PR …",
 };
@@ -420,6 +420,7 @@ const ja: Messages = {
   "projectTool.week.legendMerged": "マージ",
   "projectTool.week.today": "今日",
   "projectTool.week.dayHint": "{{day}} · {{cost}} · マージ {{count}}",
+  "projectTool.week.dayCost": "{{day}} · {{cost}}",
   "projectTool.week.emptyTitle": "今週はまだ作業がありません",
   "projectTool.week.emptyBody": "エージェントがここで作業すると、マージされた PR、費用と時間がたまります",
   "projectTool.week.start": "エージェントを開始",
@@ -496,7 +497,6 @@ const ja: Messages = {
   "projectTool.sidebar.frontProject": "表示中のプロジェクト",
   "projectTool.sidebar.applies": "タスクと PR の一覧に共通で適用されます",
   "projectTool.sidebar.elsewhere": "ほかのプロジェクトの自分の番 {{count}}",
-  "projectTool.sidebar.toolElsewhere": "ほかのプロジェクトのボットが答える番 {{count}}",
   "projectTool.sidebar.prsCount": "PR {{count}}",
   "projectTool.sidebar.prsLoading": "PR …",
 };

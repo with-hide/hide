@@ -24,7 +24,7 @@ import { useShellStore } from "./store";
 import { locateDisplay, workspaceKey, type ViewWorkspace } from "./viewLayout";
 import { workspaceViewOf } from "./workspace";
 import { commandLabel } from "./shortcutLabels";
-import { useInterfaceTranslation } from "./i18n/client";
+import { translate, useInterfaceTranslation } from "./i18n/client";
 import { MessageSquarePlusIcon } from "lucide-react";
 import { browserCommentKey, commentsOn, useFeedbackStore, noteBrowserComment } from "./viewFeedback";
 import { OpenerMark, PageNoteLayer, useCommentsTaken, useViewFeedback } from "./ViewComments";
@@ -170,6 +170,7 @@ function HostedPage({ display, workspace, actions, external = false }: { display
           <>
             <AddressField
               address={address}
+              pageKey={key}
               onSubmit={(url) => actions.navigateBrowser(display.id, url)}
               trailing={size || !zoomed(page?.zoom ?? 1) ? null : <ZoomBadge zoom={page?.zoom ?? 1} command={command} />}
             />
@@ -191,7 +192,9 @@ function HostedPage({ display, workspace, actions, external = false }: { display
               </Button>
             </AreaEmpty>
           ) : still ? (
-            <img src={still} alt="" aria-hidden="true" draggable={false} className="absolute inset-0 size-full select-none object-fill" data-browser-still={display.id} />
+            // The still keeps the page's proportions from its top-left corner while the slot it froze in changes size
+            // under a drag (a column's edge moving the area live), as a page laid out anew would, rather than stretching.
+            <img src={still} alt="" aria-hidden="true" draggable={false} className="absolute inset-0 size-full select-none object-cover object-left-top" data-browser-still={display.id} />
           ) : null}
           {view && areaId && !external && commented ? (
             <PageNoteLayer
@@ -332,14 +335,29 @@ function DeviceButton({ device, drawn, onChoose }: { device: BrowserDevice; draw
 }
 
 /**
+ * Each drawn page's address field, by the page's host key, which ⌘L pressed in
+ * the page focuses before it asks the host for the keyboard
+ * (docs/browser-displays/page-behavior.md, Page keys).
+ */
+const addressFields = new Map<string, () => void>();
+
+/**
  * The page's address, shown without a web scheme until it is edited so a
  * narrow area still shows the host; focusing it shows the whole address
  * selected. Return loads what was typed, Escape puts the page's address back.
  */
-function AddressField({ address, onSubmit, autoFocus = false, trailing = null }: { address: string; onSubmit: (url: string) => void; autoFocus?: boolean; trailing?: ReactNode }) {
+function AddressField({ address, onSubmit, autoFocus = false, trailing = null, pageKey }: { address: string; onSubmit: (url: string) => void; autoFocus?: boolean; trailing?: ReactNode; pageKey?: string }) {
   const { t } = useInterfaceTranslation();
   const [draft, setDraft] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (!pageKey) return undefined;
+    const focus = () => field.current?.focus();
+    addressFields.set(pageKey, focus);
+    return () => {
+      if (addressFields.get(pageKey) === focus) addressFields.delete(pageKey);
+    };
+  }, [pageKey]);
   // Focus swaps the shown address for the whole one, which drops any
   // selection; selecting in the commit that swaps it means the first key
   // after focus replaces the address rather than landing after it.
@@ -408,6 +426,7 @@ export function BrowserHost({ actions }: { actions: Actions }) {
   const grants = useShellStore((s) => s.rest?.external_grants);
   const receipts = useShellStore((s) => s.rest?.status?.browser_opens);
   const pending = useExternalStore((s) => s.pending);
+  const shown = useExternalStore((s) => s.shown);
   const front = view ? workspaceKey({ device_id: view.device_id, path: view.path }) : null;
   const layout = view?.layout ?? null;
   useEffect(() => {
@@ -426,7 +445,7 @@ export function BrowserHost({ actions }: { actions: Actions }) {
     syncBrowserFront(front ? parseWorkspaceKey(front) : null, layout, inventory ?? [], scopes ?? [], syncedGrants(haveRest ? (grants ?? []) : null), haveRest);
     // A display the core no longer keeps takes its device size with it.
     if (inventory) useUiStore.getState().keepBrowserDevices(new Set(inventory.map((row) => hostKey(workspaceKey(row), row.view_id))));
-  }, [front, layout, inventory, scopes, haveRest, grants, pending]);
+  }, [front, layout, inventory, scopes, haveRest, grants, pending, shown]);
   useEffect(() => {
     if (connection !== "live") clearBrowserAttachments();
   }, [connection]);
@@ -449,14 +468,28 @@ export function BrowserHost({ actions }: { actions: Actions }) {
     const bridge = externalBridge();
     if (connection !== "live" || onCore !== true || !bridge) return undefined;
     let live = true;
-    void bridge.live().then((grants) => {
-      // An open on its way was granted after the host answered, and is kept.
-      if (live) latest.current.keepExternalGrants([...new Set([...grants, ...Object.keys(useExternalStore.getState().pending)])]);
-    }, () => undefined);
+    const keep = () =>
+      void bridge.live().then((grants) => {
+        // An open on its way was granted after the host answered, and is kept.
+        if (live) latest.current.keepExternalGrants([...new Set([...grants, ...Object.keys(useExternalStore.getState().pending)])]);
+      }, () => undefined);
+    keep();
+    // Files the host forgot past its cap take their tabs with them, and only
+    // theirs: a list of what it holds would close a tab opened since.
+    const unforgot = bridge.onForgot?.((grants) => latest.current.forgetExternalGrants(grants));
     return () => {
       live = false;
+      unforgot?.();
     };
   }, [connection, onCore]);
+  useEffect(() => {
+    // An agent's open refused because no more outside files can be open is
+    // the operator's to see too, not only the agent's.
+    const unrefused = externalBridge()?.onRefused?.((name) =>
+      useUiStore.getState().showNotice({ level: "important", key: "outside_files_full", text: translate("documents.external.full", { name }), refreshable: false }),
+    );
+    return () => unrefused?.();
+  }, []);
   useEffect(() => {
     const bridge = browserBridge();
     if (!bridge) return undefined;
@@ -469,11 +502,11 @@ export function BrowserHost({ actions }: { actions: Actions }) {
       if (event.kind === "state") {
         notePageState(event);
         const workspace = outside(event) ? null : parseWorkspaceKey(event.workspace);
-        if (workspace) latest.current.reportBrowserState(workspace, event.id, event.state.url, event.state.title, event.load, event.state.loading, event.state.failure, true);
+        if (workspace) latest.current.reportBrowserState(workspace, event.id, event.state.url, event.state.title, event.load, event.state.loading, event.state.failure, true, event.shown === true, event.loads ?? null);
       } else if (event.kind === "gone") {
         noteBrowserAttachment(event);
         const workspace = outside(event) ? null : parseWorkspaceKey(event.workspace);
-        if (workspace) latest.current.reportBrowserState(workspace, event.id, event.url, "", event.load, false, null, false);
+        if (workspace) latest.current.reportBrowserState(workspace, event.id, event.url, "", event.load, false, null, false, false, null);
       } else if (event.kind === "attached") {
         noteBrowserAttachment(event);
       } else if (event.kind === "open") {
@@ -482,6 +515,13 @@ export function BrowserHost({ actions }: { actions: Actions }) {
       } else if (event.kind === "open-file") {
         const workspace = parseWorkspaceKey(event.workspace);
         if (workspace) latest.current.openPageFile(workspace, event.id, event.root, event.path);
+      } else if (event.kind === "address") {
+        // With no field drawn for the page, the page keeps the keyboard.
+        const take = addressFields.get(hostKey(event.workspace, event.id));
+        if (take) {
+          take();
+          bridge.command(event.workspace, event.id, "address");
+        }
       } else if (event.kind === "focus") {
         const rest = useShellStore.getState().rest;
         const ui = useUiStore.getState();

@@ -296,9 +296,8 @@ impl Worker {
                                 // No store, no cost: the tile says it failed
                                 // rather than waiting forever (B33).
                                 projects: ProjectCosts {
-                                    built: None,
                                     failed: true,
-                                    hide_ai_micro_usd: None,
+                                    ..ProjectCosts::default()
                                 },
                                 progress: Vec::new(),
                                 failure: Some(code),
@@ -489,6 +488,9 @@ struct Costs {
     value: Option<Arc<Vec<ProjectCost>>>,
     /// Hide AI's seven days, built with `value`.
     hide_ai: Option<u64>,
+    /// Every session's seven days, built with `value`, and built even while
+    /// no project is named: a bot's sessions run outside every project too.
+    sessions: Option<Arc<project_cost::SessionWeeks>>,
     projects: Arc<Vec<ProjectRoots>>,
     today: String,
     built: Option<Instant>,
@@ -509,6 +511,7 @@ impl Costs {
             built: self.value.clone(),
             failed: self.failure.is_some(),
             hide_ai_micro_usd: self.hide_ai,
+            sessions: self.sessions.clone(),
         }
     }
 }
@@ -1188,7 +1191,12 @@ impl Engine {
         let Ok(today) = super::local_day(now, &zone) else {
             return self.costs.published();
         };
-        let moved = *self.costs.projects != **projects || self.costs.today != today;
+        // The first build runs with no project named too: the sessions'
+        // weeks need none. Once tried, a failed one waits `COST_REBUILD`
+        // like any other.
+        let moved = *self.costs.projects != **projects
+            || self.costs.today != today
+            || (self.costs.built.is_none() && self.costs.sessions.is_none());
         let due = self.costs.dirty
             && self
                 .costs
@@ -1221,12 +1229,6 @@ impl Engine {
         self.costs.today = today.clone();
         self.costs.built = Some(Instant::now());
         self.costs.dirty = false;
-        if projects.is_empty() {
-            // Nothing named yet: no project's cost is known, not zero.
-            self.costs.value = None;
-            self.costs.failure = None;
-            return self.costs.published();
-        }
         let built = today
             .parse::<jiff::civil::Date>()
             .map_err(|_| "usage_date_invalid")
@@ -1245,12 +1247,11 @@ impl Engine {
                     table,
                     now,
                 )?;
-                Ok((preparation.finish(limited, table, now)?, hide_ai))
+                Ok((preparation.finish(limited, table, now)?, hide_ai, limited))
             });
         match built {
-            Ok((value, hide_ai)) => {
+            Ok((prepared, hide_ai, limited)) => {
                 self.costs.hide_ai = Some(hide_ai);
-                let limited = value.iter().any(|cost| cost.limited);
                 if limited && !self.costs.capacity_logged {
                     diagnostic(
                         "usage_project_cost_capacity",
@@ -1260,7 +1261,9 @@ impl Engine {
                 }
                 self.costs.capacity_logged = limited;
                 self.costs.failure = None;
-                self.costs.value = Some(Arc::new(value));
+                self.costs.sessions = Some(Arc::new(prepared.sessions));
+                // Nothing named yet: no project's cost is known, not zero.
+                self.costs.value = (!projects.is_empty()).then(|| Arc::new(prepared.projects));
             }
             Err(code) => {
                 if self.costs.failure != Some(code) {

@@ -98,7 +98,7 @@ pub(crate) struct WorkerStopped {
 pub(crate) struct Facts<'a> {
     /// The project's pull requests as GitHub last answered, none while that
     /// answer is stale or was never read.
-    pub pulls: Option<&'a GithubProjectSnapshot>,
+    pub pulls: crate::mission_repos::RepoPulls<'a>,
     /// One per node, in the record's order.
     pub nodes: Vec<NodeFacts>,
     /// The mission's device does not answer.
@@ -155,11 +155,11 @@ pub(crate) fn evaluate(mission: &Mission, facts: &Facts) -> Vec<Act> {
         if runs {
             node_acts(mission, at, node, fact, facts, &mut acts);
         } else if mission.status == MissionStatus::Done
-            && let Some(pulls) = facts.pulls
+            && let Some(pulls) = facts.pulls.of(node)
         {
             // A follow-up pull request of a closed mission's node opens the
             // mission again with it (B8).
-            attach_acts(mission, at, node, pulls, &mut acts);
+            attach_acts(mission, &facts.pulls, at, node, pulls, &mut acts);
         }
     }
     // A node Hide finishes in this pass has nothing left to raise.
@@ -174,7 +174,9 @@ pub(crate) fn evaluate(mission: &Mission, facts: &Facts) -> Vec<Act> {
     // A close is judged on GitHub's facts of the pull requests the nodes
     // hold: while that answer is stale or was never read the close waits,
     // raising nothing, and is judged again once a read comes back.
-    let known = facts.pulls.is_some() || mission.nodes().all(|node| node.prs.is_empty());
+    let known = mission
+        .nodes()
+        .all(|node| node.prs.is_empty() || facts.pulls.of(node).is_some());
     if mission.status == MissionStatus::Running && known && closes(mission, &acts) {
         acts.push(Act::Close);
     }
@@ -205,7 +207,7 @@ fn node_acts(
     // without one, and a stale answer decides nothing about it (B24).
     if node.status == NodeStatus::Working
         && fact.worker == Some(WorkerLife::Ended)
-        && worker_waits(node, facts.pulls) == Some(false)
+        && worker_waits(node, facts.pulls.of(node)) == Some(false)
         && let Some(agent) = &node.agent_id
     {
         raise(
@@ -217,7 +219,7 @@ fn node_acts(
             Some(agent.clone()),
         );
     }
-    let Some(pulls) = facts.pulls else {
+    let Some(pulls) = facts.pulls.of(node) else {
         // No pull request fact while GitHub's answer is stale (B24); a node
         // with none is judged by its lines alone.
         if pr_less_done(mission, node, fact) && !resumed(node) {
@@ -227,7 +229,7 @@ fn node_acts(
     };
     // The node is judged again with a follow-up held, never finished past
     // it.
-    let attached = attach_acts(mission, at, node, pulls, acts);
+    let attached = attach_acts(mission, &facts.pulls, at, node, pulls, acts);
     // A pull request the worker opened that no node holds, on a branch
     // that is not the node's (B9).
     for &number in &fact.own_prs {
@@ -242,7 +244,7 @@ fn node_acts(
             .is_some_and(|branch| pull.head_branch != branch)
             && !pull.cross_repository
             && !pull.badge.is_settled()
-            && !held_by_any(mission, number)
+            && !held_by_any(mission, &facts.pulls, node, number)
         {
             raise(
                 acts,
@@ -332,8 +334,15 @@ fn node_acts(
     // Every line met and each open pull request ready for its merge but
     // for what a person owes: the Conductor is told, once per head and what
     // is owed, in place of each CI pass.
+    // A node merged by its order (the Conductor's merge, or the operator's
+    // own turn the plan gives it) waits for another repository's node it
+    // merges after; a scope that leaves every merge to the operator after
+    // the report finishes it on its readiness as before (D-35).
+    let below = mission.blueprint.scope != crate::missions::MissionScope::Pr
+        && crate::runtime::mission_landing::merges_after_other(mission, node).is_some();
     if fact.unmet.is_empty()
         && !resumed(node)
+        && !below
         && let Some(heads) = ready_heads(node, &live)
     {
         acts.push(Act::Ready { node: at, heads });
@@ -345,7 +354,7 @@ fn node_acts(
     // with nothing owed; the merge is theirs (PRD mission-destination D-10,
     // D-35).
     let ready = if mission.operator_merges(node) {
-        live.iter().all(|pull| readiness(pull) == Readiness::Ready)
+        !below && live.iter().all(|pull| readiness(pull) == Readiness::Ready)
     } else {
         merged
     };
@@ -377,6 +386,7 @@ fn node_acts(
 /// whether one joins.
 fn attach_acts(
     mission: &Mission,
+    reads: &crate::mission_repos::RepoPulls<'_>,
     at: usize,
     node: Node<'_>,
     pulls: &GithubProjectSnapshot,
@@ -390,7 +400,7 @@ fn attach_acts(
     };
     let before = acts.len();
     for pull in &pulls.pull_requests {
-        if joins(mission, pull, branch) {
+        if joins(mission, reads, node, pull, branch) {
             acts.push(Act::Attach {
                 node: at,
                 pr: pull.number,
@@ -437,14 +447,21 @@ fn pr_less_done(mission: &Mission, node: Node<'_>, fact: &NodeFacts) -> bool {
         }
 }
 
-/// Whether `pull` is a follow-up of the node on `branch`: of that branch,
-/// from this repository, open, and held by no node (D-10).
-fn joins(mission: &Mission, pull: &PullRequestSnapshot, branch: &str) -> bool {
+/// Whether `pull`, of `node`'s repository, is a follow-up of the node on
+/// `branch`: of that branch, from this repository, open, and held by no
+/// node (D-10).
+fn joins(
+    mission: &Mission,
+    reads: &crate::mission_repos::RepoPulls<'_>,
+    node: Node<'_>,
+    pull: &PullRequestSnapshot,
+    branch: &str,
+) -> bool {
     pull.head_branch == branch
         && pull.head_branch != pull.base_branch
         && !pull.cross_repository
         && !pull.badge.is_settled()
-        && !held_by_any(mission, pull.number)
+        && !held_by_any(mission, reads, node, pull.number)
 }
 
 /// Whether the mission closes now (B18): it has nodes, each done or
@@ -491,14 +508,14 @@ fn still_holds(
         AttentionReason::WorkerEnded => {
             node.agent_id == attention.agent
                 && fact.worker == Some(WorkerLife::Ended)
-                && worker_waits(node, facts.pulls) != Some(true)
+                && worker_waits(node, facts.pulls.of(node)) != Some(true)
         }
         AttentionReason::WakeRefused => {
             fact.worker != Some(WorkerLife::Running)
-                && worker_waits(node, facts.pulls) != Some(true)
+                && worker_waits(node, facts.pulls.of(node)) != Some(true)
         }
         AttentionReason::MergedUnproven => !fact.unmet.is_empty(),
-        AttentionReason::PrClosed => match facts.pulls {
+        AttentionReason::PrClosed => match facts.pulls.of(node) {
             // A pull request of the node's, or the outside one it follows,
             // open or merged again settles it.
             Some(pulls) => node
@@ -520,8 +537,8 @@ fn still_holds(
         AttentionReason::UnplannedPr => {
             !attention
                 .pr
-                .is_some_and(|number| held_by_any(mission, number))
-                && facts.pulls.is_none_or(|pulls| {
+                .is_some_and(|number| held_by_any(mission, &facts.pulls, node, number))
+                && facts.pulls.of(node).is_none_or(|pulls| {
                     attention
                         .pr
                         .and_then(|number| find(pulls, number))
@@ -578,8 +595,8 @@ fn still_holds(
                 && node
                     .quiet_since()
                     .is_none_or(|since| since <= attention.since_unix_ms)
-                && (facts.pulls.is_none()
-                    || waiting_pull(mission, node, facts.pulls)
+                && (facts.pulls.of(node).is_none()
+                    || waiting_pull(mission, node, facts.pulls.of(node))
                         .is_some_and(|pull| Some(pull.number) == attention.pr))
         }
     }
@@ -607,14 +624,27 @@ fn raised_before(
             .is_some_and(|attention| attention.cause() == cause)
 }
 
-fn held_by_any(mission: &Mission, number: u32) -> bool {
-    mission.nodes().any(|node| node.prs.contains(&number))
-        || mission.nodes().any(|node| {
-            node.plan
-                .wait_target
-                .as_ref()
-                .and_then(crate::waits::WaitTarget::change_request)
-                == Some(number)
+/// Whether a node of `node`'s repository holds pull request `number` of
+/// it, as its own or as the one it waits on: two repositories' `#12` are
+/// two pull requests (PRD mission-multi-repo D-7).
+fn held_by_any<'a>(
+    mission: &Mission,
+    reads: impl crate::mission_repos::NodePulls<'a>,
+    node: Node<'_>,
+    number: u32,
+) -> bool {
+    let repo = reads.key_of(node);
+    mission
+        .nodes()
+        .filter(|other| reads.key_of(*other) == repo)
+        .any(|other| {
+            other.prs.contains(&number)
+                || other
+                    .plan
+                    .wait_target
+                    .as_ref()
+                    .and_then(crate::waits::WaitTarget::change_request)
+                    == Some(number)
         })
 }
 
@@ -832,9 +862,9 @@ pub(crate) struct ErrorStop {
 /// hook that names the refusal says it (Claude Code's `StopFailure`); a
 /// stop with no cause is never resumed. `facts` and `operator_waits` hold
 /// one entry per node, in the record's order.
-pub(crate) fn error_stops(
+pub(crate) fn error_stops<'a>(
     mission: &Mission,
-    pulls: Option<&GithubProjectSnapshot>,
+    pulls: impl crate::mission_repos::NodePulls<'a>,
     facts: &[NodeFacts],
     operator_waits: &[bool],
 ) -> Vec<ErrorStop> {
@@ -843,7 +873,7 @@ pub(crate) fn error_stops(
         .zip(facts)
         .filter(|(node, fact)| warns(mission, *node, Some(fact)))
         .filter_map(|(node, fact)| {
-            let stop = stopped_worker(mission, node, fact, pulls, operator_waits)?;
+            let stop = stopped_worker(mission, node, fact, pulls.of(node), operator_waits)?;
             let Some(StopCause::Error { .. }) = stop.cause else {
                 return None;
             };
@@ -908,9 +938,9 @@ pub(crate) enum WarnAct {
 /// a stopped worker is told by its stop, and one that goes round in circles
 /// by its review's round limit. `facts` and `operator_waits` hold one entry
 /// per node, in the record's order.
-pub(crate) fn warn_acts(
+pub(crate) fn warn_acts<'a>(
     mission: &Mission,
-    pulls: Option<&GithubProjectSnapshot>,
+    pulls: impl crate::mission_repos::NodePulls<'a>,
     facts: &[NodeFacts],
     operator_waits: &[bool],
     now: u64,
@@ -922,7 +952,7 @@ pub(crate) fn warn_acts(
         let standing = |kind| node.warnings.iter().find(|warning| warning.kind == kind);
         let stopped = fact
             .filter(|_| works)
-            .and_then(|fact| stopped_worker(mission, node, fact, pulls, operator_waits));
+            .and_then(|fact| stopped_worker(mission, node, fact, pulls.of(node), operator_waits));
         match standing(WarningKind::Stopped) {
             Some(_) if stopped.is_none() => acts.push(WarnAct::Clear {
                 node: at,
@@ -1016,9 +1046,9 @@ pub(crate) struct Stall {
 /// mission does not run. Whether one has stood long enough is the
 /// runtime's: its clock starts when a judgment first sees it, so a hold
 /// lifted, a place freed or a restart starts it again.
-pub(crate) fn stalls(
+pub(crate) fn stalls<'a>(
     mission: &Mission,
-    pulls: Option<&GithubProjectSnapshot>,
+    pulls: impl crate::mission_repos::NodePulls<'a>,
     cap_full: bool,
     operator_waits: &[bool],
     lines: &[LinesNow],
@@ -1048,7 +1078,7 @@ pub(crate) fn stalls(
                 .any(|warning| warning.told_unix_ms.is_some() && warning.kind.stalls())
         {
             out.push(stall(AttentionReason::WarningStood, node.current_pr()));
-        } else if let Some(pull) = waiting_pull(mission, node, pulls) {
+        } else if let Some(pull) = waiting_pull(mission, node, pulls.of(node)) {
             out.push(Stall {
                 head: pull.head_oid.clone(),
                 ..stall(AttentionReason::WaitStood, Some(pull.number))
@@ -1187,31 +1217,6 @@ pub(crate) fn held_of(mission: &Mission, node: Node<'_>) -> Option<(HeldReason, 
     ))
 }
 
-/// Whether the operator was told of what holds `mission`'s node `at`.
-pub(crate) fn held_notified(mission: &Mission, at: usize) -> bool {
-    let node = mission.node_at(at);
-    node.attention
-        .as_ref()
-        .is_some_and(|attention| attention.notified)
-        || mission
-            .wakes
-            .iter()
-            .any(|wake| wake.node == node.key && wake.standing() && wake.notified)
-}
-
-/// Marks what holds `mission`'s node `at` told to the operator.
-pub(crate) fn mark_held_notified(mission: &mut Mission, at: usize) {
-    let key = mission.nodes[at].key.clone();
-    if let Some(attention) = mission.nodes[at].attention.as_mut() {
-        attention.notified = true;
-    }
-    for wake in &mut mission.wakes {
-        if wake.node == key && wake.standing() {
-            wake.notified = true;
-        }
-    }
-}
-
 /// The nodes of `mission` whose cell stands unresolved and owes its
 /// Conductor a move now (`held_of`): on a node not dropped and not excused
 /// where a stall is (`stall_excused`), so a node whose only wait is its gate,
@@ -1331,7 +1336,7 @@ fn waiting_pull<'a>(
     pulls: Option<&'a GithubProjectSnapshot>,
 ) -> Option<&'a PullRequestSnapshot> {
     if node.status != NodeStatus::Working
-        || crate::runtime::mission_landing::stacked_below(mission, node).is_some()
+        || crate::runtime::mission_landing::merges_after_below(mission, node).is_some()
     {
         return None;
     }
@@ -1480,7 +1485,7 @@ mod tests {
 
     fn facts(pulls: Option<&GithubProjectSnapshot>, nodes: Vec<NodeFacts>) -> Facts<'_> {
         Facts {
-            pulls,
+            pulls: crate::mission_repos::RepoPulls::every(pulls),
             nodes,
             device_stale: false,
             lines: Vec::new(),
@@ -1491,6 +1496,7 @@ mod tests {
         Attention {
             reason,
             pr,
+            repo: None,
             agent: None,
             key: 1,
             since_unix_ms: 1,
@@ -1666,11 +1672,13 @@ mod tests {
         m.nodes[0].woken = vec![
             Woken {
                 pr: 7,
+                repo: None,
                 why: FixReason::CiFailed,
                 head: Some("head-7".into()),
             },
             Woken {
                 pr: 7,
+                repo: None,
                 why: FixReason::Conflict,
                 head: Some("head-7".into()),
             },
@@ -1688,6 +1696,7 @@ mod tests {
         m.nodes[0].prs = vec![7];
         m.nodes[0].woken = vec![Woken {
             pr: 7,
+            repo: None,
             why: FixReason::Conflict,
             head: Some("head-6".into()),
         }];

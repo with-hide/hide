@@ -471,11 +471,13 @@ impl Runtime {
             .get(pane)
             .map(|observation| observation.actor.kind.clone())
             .ok_or("pane_gone")?;
-        let keys =
-            hide_agent_adapter::definition::find(hide_agent_adapter::definition::builtins(), &kind)
-                .and_then(|definition| definition.interrupt.as_ref())
-                .map(|interrupt| interrupt.keys.clone())
-                .ok_or(INTERRUPT_UNSUPPORTED)?;
+        let keys = hide_agent_adapter::definition::find(
+            hide_agent_adapter::definition::builtins(),
+            hide_agent_adapter::runtime_kind(&kind),
+        )
+        .and_then(|definition| definition.interrupt.as_ref())
+        .map(|interrupt| interrupt.keys.clone())
+        .ok_or(INTERRUPT_UNSUPPORTED)?;
         self.input_queue.queues.interrupting(pane, true);
         crate::diagnostic!(serde_json::json!({
             "component": "input_queue", "kind": "input_queue.interrupt",

@@ -1,12 +1,22 @@
 import { describe, expect, it } from "vitest";
 import { PR_260, PR_275, READ_AT, RICH, requestWith } from "./gallery/cmdkSceneData";
 import { initializeInterfaceI18n } from "./i18n/instance";
-import { searchEntries } from "./search";
+import type { SnapshotRest } from "./snapshot";
+import { missionEntries, searchEntries } from "./search";
 import { detailOf } from "./searchDetail";
 
 const now = READ_AT + 5 * 60_000;
 
 describe("the palette's detail pane in the operator's language", () => {
+  it("shows a bot name in both the mission result and detail without a private folder path", () => {
+    const { t } = initializeInterfaceI18n("en");
+    const missions = { items: [{ id: "m1", title: "Report", project: "/desk/bots/b3", bot_folder_name: "Reports", device_id: "local", nodes: [] }] } as unknown as SnapshotRest["missions"];
+    const rest = { ...RICH, missions };
+    const result = missionEntries(rest)[0]!;
+    expect(result.subtitle).toBe("0/0 · Reports");
+    expect(detailOf(rest, result, now, t, "en").facts).toEqual([["Bot", "Reports"]]);
+  });
+
   it("words a checkout's facts and action", () => {
     const { t } = initializeInterfaceI18n("ko");
     const entry = searchEntries(RICH, t).find((row) => row.id === "checkout:c-sand")!;
