@@ -2448,6 +2448,8 @@ pub const COMMANDS: &[Spec] = &[
         refusals: &[
             "composer_not_empty",
             "composer_unconfirmed",
+            "desk_conversation_only",
+            "desk_not_running",
             "force_target_asleep",
             "machine_not_permitted",
             "no_parent",

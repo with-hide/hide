@@ -795,6 +795,17 @@ impl Runtime {
         }
         self.desk_sides_settle();
         self.compose_desk_sections();
+        // Restoring the index is not a change to every thread. Outstanding
+        // results have their own durable receipts regardless of this baseline.
+        self.desk.threads.told_state = self
+            .desk
+            .thread_states
+            .iter()
+            .filter_map(|(&number, &state)| {
+                let line = self.desk.threads.line(number)?;
+                Some((number, (state, line.last_reply)))
+            })
+            .collect();
     }
 
     /// The default bot's own agent, model and effort are its record's in

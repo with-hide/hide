@@ -691,6 +691,9 @@ mod tests {
         ] {
             assert!(hint.contains("hide thread open --brief"));
         }
+        assert!(
+            crate::server::delivery_next_action("desk_conversation_only").contains("--kind report")
+        );
         assert!(next_action("desk_bot_posts_full").contains("four bot threads"));
         assert!(next_action("intent_conflict").contains("new --intent"));
         assert!(next_action("desk_conversation_only").contains("operator next writes"));

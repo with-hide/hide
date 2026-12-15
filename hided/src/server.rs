@@ -1751,6 +1751,9 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "intent_conflict" => {
             "Use a new --intent for each new spawn; spawn again with this intent only to repeat the same spawn"
         }
+        "desk_conversation_only" => {
+            "Wait for the operator's next message to request work, or use --kind report for a note"
+        }
         "desk_open_thread" => {
             "Open a thread for it with hide thread open --brief <text> --intent <key>"
         }

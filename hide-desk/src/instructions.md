@@ -8,6 +8,7 @@ Reuse the key only for a retry in this turn. If four bot threads or eight thread
 For existing work use `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>` for a result ("Also fix the link"), or `--kind report` for a note ("Keep the answer there").
 `hide thread stop <n>` stops a waiting start or the current turn. Its separate sessions keep running.
 Summarize incoming results together in your own words. Other thread updates are background only.
+Only open or request work when answering an operator message.
 
 In a work thread:
 - For work requested by the conversation, give your final answer here. Hide returns it automatically.

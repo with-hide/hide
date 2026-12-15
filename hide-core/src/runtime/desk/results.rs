@@ -446,6 +446,12 @@ mod tests {
                 .count(),
             2
         );
+        drop(runtime);
+        let (mut restored, _rx) = started(root.path());
+        assert_eq!(
+            restored.desk_with_changes(ROOM, "resume".into(), true),
+            "resume"
+        );
     }
 
     #[test]

@@ -70,6 +70,7 @@ After failure, interruption or restart the same letters ride the next ordinary t
 A refused sign-in leaves the turn waiting for login or a change of agent, even when only a summary waits.
 Deleting the thread withdraws its pending result.
 Other changes to state or last reply ride an ordinary prompt as context, newest 20 first with a count of any omitted.
+On restart the restored state supplies the baseline for these changes.
 An automation run, a draft and subsequent work requested inside a thread leave their answers there.
 
 Questions and permissions use the thread's single call for the operator.

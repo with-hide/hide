@@ -86,6 +86,31 @@ impl Runtime {
         Ok((seat, turn))
     }
 
+    // Only a turn carrying operator input can start another return trip.
+    // A prompt that also carries earlier results still has that input.
+    fn work_message(turn: &super::Turn) -> Result<u64, &'static str> {
+        turn.message.ok_or("desk_conversation_only")
+    }
+
+    pub(in crate::runtime) fn desk_check_work_request(
+        &self,
+        device: &str,
+        caller: &str,
+        sender: &Actor,
+        recipient: &Actor,
+    ) -> Result<(), String> {
+        let node = self.node.as_str();
+        if sender
+            .desk_thread_on(node)
+            .is_some_and(|room| self.desk.threads.exempt(room))
+            && recipient.desk_thread_on(node).is_some()
+        {
+            let (_, turn) = self.work_turn(device, caller)?;
+            Self::work_message(turn)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn desk_prepare_work(
         &self,
         device: &str,
@@ -99,7 +124,7 @@ impl Runtime {
         let tag = turn.tag;
         let load = match command {
             DeskThreadCommand::Open { .. } => {
-                let message = turn.message.ok_or("desk_conversation_only")?;
+                let message = Self::work_message(turn)?;
                 Some(
                     self.desk
                         .threads
@@ -396,6 +421,57 @@ mod tests {
             let summary = sent(&rx);
             assert_eq!(summary.thread, room.thread);
             assert_eq!(summary.text.matches("[Result #1] done checking").count(), 1);
+            if !reply {
+                let follow_up = |kind: &str| mailbox::Command::Send {
+                    target: target.pane_id.clone(),
+                    intent: "again".into(),
+                    body: "one more thing".into(),
+                    kind: kind.into(),
+                    now: false,
+                    force: false,
+                };
+                let request = runtime.prepare_delivery(
+                    &device,
+                    &caller,
+                    &context,
+                    None,
+                    follow_up("request"),
+                );
+                assert!(matches!(request, Err(code) if code == "desk_conversation_only"));
+                let note = runtime
+                    .prepare_delivery(&device, &caller, &context, None, follow_up("report"))
+                    .unwrap();
+                drop(runtime);
+                note.run(std::time::Duration::from_secs(5)).unwrap();
+                let mut runtime = core.lock().unwrap();
+                let note_turn = sent(&rx);
+                assert_eq!(note_turn.thread, thread);
+                assert!(note_turn.text.contains("one more thing"));
+                let seat = runtime.desk.seats.of(thread).unwrap();
+                runtime.desk_report(super::super::Report::Seat(
+                    seat,
+                    SeatReport::Text {
+                        tag: note_turn.tag,
+                        text: "noted".into(),
+                    },
+                ));
+                runtime.desk_report(super::super::Report::Seat(
+                    seat,
+                    SeatReport::TurnEnded {
+                        tag: note_turn.tag,
+                        outcome: TurnOutcome::Done,
+                    },
+                ));
+                runtime.test_seat_report(SeatReport::TurnEnded {
+                    tag: summary.tag,
+                    outcome: TurnOutcome::Done,
+                });
+                assert!(!runtime.tick_desk_results(u64::MAX));
+                assert!(rx.try_iter().all(|order| !matches!(
+                    order,
+                    super::super::worker::Order::Seat(_, super::super::seat::SeatOrder::Send(_))
+                )));
+            }
         } else {
             assert!(!runtime.desk_has_results(runtime.desk.threads.line(room.thread).unwrap()));
         }

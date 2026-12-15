@@ -2626,6 +2626,15 @@ impl Runtime {
             }
             _ => None,
         };
+        // Judge the resolved recipient, including a registered alias.
+        // A retry of a stored letter starts no new work.
+        if !repeated
+            && let Command::Send { kind, .. } = &command
+            && kind == "request"
+            && let Some(recipient) = &target
+        {
+            self.desk_check_work_request(device, caller, &actor, &recipient.actor)?;
+        }
         // A report names the Views its sender opened, so the agent that
         // answers for its work finds them (PRD unseen-agent-views D-21); the
         // letter keeps how much of it the sender wrote (`Letter::written`).

@@ -70,6 +70,8 @@ Starting a session or creating a mission from the conversation returns `desk_ope
 `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>` addresses existing work even before the thread has a registered child.
 The sender and receiver keep the other thread's number on the letter.
 A request from a conversation brings the finished work back automatically.
+Like opening work, a new request to a thread requires a turn carrying an operator message.
+A summary alone cannot start another round of work, but a turn carrying both the message and results can.
 Use `--kind report` for a note or when the operator wants the answer left there.
 `hide thread stop <n>` uses the same stop as the box, or cancels a post still waiting for its first seat.
 Stopping the current turn leaves separate sessions running.
