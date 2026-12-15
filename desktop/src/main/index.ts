@@ -26,8 +26,6 @@ import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
 import type { AskHotkeyItem } from "./menu";
 
-declare const __HIDE_BACKGROUND__: string;
-
 const env = loadEnv(process.env);
 // Pinned before anything reads it: the single-instance lock, web storage and
 // the log live here, apart from the folders the removed native app used.
