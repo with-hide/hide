@@ -1921,25 +1921,35 @@ pub(super) mod tests {
         }));
         runtime.test_seat_report(SeatReport::Text {
             tag: turn.tag,
-            text: "모두 초록입니다".into(),
+            text: "@project(/srv/owner/secret-app secret-app) 모두 초록입니다".into(),
         });
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: turn.tag,
             outcome: TurnOutcome::Done,
         });
 
-        let page = runtime
-            .desk_thread_command(
-                "",
-                &DeskThreadCommand::Read {
-                    thread: 1,
-                    before: None,
-                    device: None,
-                    after: None,
-                    wait: false,
-                },
-            )
-            .unwrap();
+        // One posted on the command line, whose chip came with no list.
+        call(
+            &mut runtime,
+            json!({"send": {"text": "and @project(/srv/owner/other other)"}}),
+        )
+        .unwrap();
+
+        let read = |thread| DeskThreadCommand::Read {
+            thread,
+            before: None,
+            device: None,
+            after: None,
+            wait: false,
+        };
+        let typed = runtime.desk_thread_command("", &read(2)).unwrap();
+        let sent_typed = serde_json::to_string(&PhoneThreadPage::of_wire(typed).unwrap()).unwrap();
+        assert!(
+            sent_typed.contains("and @project(other other)"),
+            "{sent_typed}"
+        );
+        assert!(!sent_typed.contains("/srv/owner"), "{sent_typed}");
+        let page = runtime.desk_thread_command("", &read(1)).unwrap();
         let row = page["row"].to_string();
         assert!(
             row.contains("/srv/owner"),

@@ -13,6 +13,7 @@
 
 use serde::Serialize;
 
+use super::bot_thread::pathless;
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::agent_state::work::family::SessionPull;
@@ -487,8 +488,11 @@ impl PhoneThreadRow {
             ended_at_unix_ms: row.ended_at_unix_ms,
             last_reply_at_unix_ms: row.last_reply_at_unix_ms,
             agent: row.agent,
-            title: row.title.clone(),
-            text: crate::desk::thread_store::post_title(&row.opener, &row.text),
+            title: pathless(&row.title),
+            text: pathless(&crate::desk::thread_store::post_title(
+                &row.opener,
+                &row.text,
+            )),
             automation: match &row.opener {
                 crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
                 crate::model::DeskThreadOpener::Operator { .. }
@@ -499,7 +503,7 @@ impl PhoneThreadRow {
             connection: row.opener.connection_name().map(str::to_owned),
             files: row.files,
             line,
-            working_line: row.working_line.clone(),
+            working_line: row.working_line.as_deref().map(pathless),
             replies: row.replies,
             sessions: row.sessions,
             state: row.state,
@@ -561,7 +565,8 @@ pub(super) fn phone_ask_kind(ask: &DeskThreadAskKind) -> PhoneBotAskKind {
 
 /// The first line of `text`, at most [`LINE_CHARS`] characters.
 fn cut(text: &str) -> String {
-    text.lines()
+    pathless(text)
+        .lines()
         .next()
         .unwrap_or_default()
         .chars()

@@ -51,7 +51,8 @@ The answers:
 | `refused` | `{"type":"refused","reason":"unauthorized"\|"busy"\|"invalid_request"}` | Refused before running a command. A wrong, used or expired `code` and an unknown, revoked, deleted-bot or legacy non-bot `key` all answer `unauthorized` identically, without revealing which failed. |
 
 What of a thread leaves the Mac has one owner, `hide-core/src/agent_state/tally/phone/bot_thread.rs`, for the phone and an outside tool alike: the words of the posts and replies and the names of sent files go, and the paths of files, projects and checkouts, tool calls, letter bodies and session records stay.
-Words go as they were written, so a path the operator or the bot typed into one goes with it.
+A project named in words (`@project(<path> <name>)`) keeps its name in its path's place.
+Other words go as they were written, the command an approval waits on among them, so a path the operator or the bot typed goes with them.
 A page is cut to one frame: the oldest items are left out first and `more` says so, so a long thread is read further with `--before` and a wait never loses what it waited for.
 
 One connection runs one relay command at a time and all connections together two (`MAX_CONNECTION_SESSIONS` and `MAX_SESSIONS` in `hided/src/mobile/bot_relay.rs`); past either the answer is `refused {reason: "busy"}`.
