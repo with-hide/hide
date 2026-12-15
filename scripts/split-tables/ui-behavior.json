@@ -142,7 +142,7 @@
       "code": [
         "web/src/deskThreads.ts",
         "web/src/deskThreadCall.ts",
-        "web/src/components/desk/desk-thread-list.tsx",
+        "web/src/components/desk/thread-lines.tsx",
         "web/src/components/desk/desk-thread-panel.tsx",
         "web/src/components/sidebar-desk-ask-row.tsx",
         "web/src/ownAsks.ts",

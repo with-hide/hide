@@ -93,7 +93,7 @@ A press on its name or logos opens it at the left as its line in the thread does
 A reduced-motion setting stills the dot, the bar and the shimmer, and the words alone tell working from waiting.
 They are part of the thread's line: the room between their own presses opens the thread, and they light with it on hover.
 What a press on one of them, or on the line's PR mark, opens stands at that thread's left: the thread comes to the right first, as a press on its line brings it, so with another thread open there the session, the mission's map or the pull request opens beside this one, and the thread that stood there keeps its left as it was left (`roomActions` in `web/src/DeskScreen.tsx`, `kept` in `web/src/deskRoom.ts`; operator, thread #94, 2026-12-11).
-The phone is sent no `child_work`, so its room draws no lines under its threads.
+The phone is sent no `child_work`; a thread's line there says its open mission in one line of words, from the missions the phone holds ([phone-app.md](../phone-app.md)).
 
 ### A thread's menu
 

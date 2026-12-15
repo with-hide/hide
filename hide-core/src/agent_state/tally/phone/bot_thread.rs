@@ -347,10 +347,7 @@ pub enum PhoneItem {
     /// Another agent went on with a conversation or a thread whose own was
     /// blocked (`DeskItem::Profile` naming one), which is `agent`. A phone
     /// before it passes the line by, as it does a model's change.
-    Switched {
-        id: u64,
-        agent: AdapterId,
-    },
+    Switched { id: u64, agent: AdapterId },
     /// A session the thread started, as its card names it; none once the
     /// page carries no card for it.
     Job {
