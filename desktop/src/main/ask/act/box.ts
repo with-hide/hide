@@ -262,14 +262,17 @@ function boxRoots(tree: AdNode): AdNode[] {
 }
 
 /**
- * Whether `node` is a one-line box of a list row itself that holds words, as
- * the row's name does: not an empty one, one of several lines, or one in a
- * form of its own in the row, where something new is written.
+ * Whether the box at the end of `line`, from the window down, is a list
+ * row's own one-line box, as the row's name is: not one of several lines, or
+ * one in a form of its own in the row, where something new is written.
  */
-function rowsWords(tree: AdNode, node: AdNode): boolean {
-  const part = (pathTo(tree, node) ?? []).slice(0, -1).reverse().find((one) => ENTRY_ROLES.has(one.role) || SENT_ALONE.has(one.role) || PAGE_ROLES.has(one.role));
-  return part !== undefined && ENTRY_ROLES.has(part.role) && node.role !== "textarea" && hasWords(readFieldText(node));
+export function isRowsOwn(line: readonly AdNode[]): boolean {
+  const part = line.slice(0, -1).reverse().find((one) => ENTRY_ROLES.has(one.role) || SENT_ALONE.has(one.role) || PAGE_ROLES.has(one.role));
+  return part !== undefined && ENTRY_ROLES.has(part.role) && line.at(-1)!.role !== "textarea";
 }
+
+/** Whether `node` is a list row's own box (`isRowsOwn`) and holds words, as the row's name does; an empty one is where something new is written. */
+const rowsWords = (tree: AdNode, node: AdNode): boolean => isRowsOwn(pathTo(tree, node) ?? [node]) && hasWords(readFieldText(node));
 
 /**
  * The box a message is written in, looked for in the whole read tree (a

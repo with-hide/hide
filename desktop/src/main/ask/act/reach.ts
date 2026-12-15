@@ -7,8 +7,8 @@
 // - the box sits in a part that is sent alone (a form, a search, a dialog, a
 //   sheet, a popover, a menu) and the press is outside it;
 // - the press is in a page the box is not in;
-// - no such part holds both, and the box sits in a row of a list the press is
-//   outside of; or the two share nothing but the window, or a page, as a
+// - no such part holds both, and the box is the one-line box of a row of an
+//   app's own list, as its name is, and the press is outside that row; or the two share nothing but the window, or a page, as a
 //   whole, and the press is on a control that says what it is.
 //
 // A press on a row, or a part of one, that holds the box selects the row. A
@@ -18,7 +18,7 @@
 
 import type { AdNode, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
-import { hasWords, isEditable, normalizeFieldValue, readBox, saysNothing } from "./box";
+import { hasWords, isEditable, isRowsOwn, normalizeFieldValue, readBox, saysNothing } from "./box";
 import { ENTRY_ROLES, isCut, PAGE_ROLES, pathTo, SENT_ALONE } from "./find";
 
 /** What a press reaches, worst first: a box Hide wrote into this turn, words, something not read, or nothing. */
@@ -53,7 +53,8 @@ export function apart(box: readonly AdNode[], target: readonly AdNode[]): boolea
   if (target.slice(shared).some((node) => PAGE_ROLES.has(node.role))) return true;
   // Both in one part that is sent alone: its button sends every box of it, one in a row of a list in it too.
   if (box.slice(0, shared).some((node) => SENT_ALONE.has(node.role))) return false;
-  if (box.slice(shared).some((node) => ENTRY_ROLES.has(node.role))) return true;
+  // An app's own list keeps a row's name to its row. In a page a row's box may be a reply a button outside the list sends.
+  if (box.slice(shared).some((node) => ENTRY_ROLES.has(node.role)) && isRowsOwn(box) && !box.some((node) => PAGE_ROLES.has(node.role))) return true;
   const pressed = target[target.length - 1]!;
   return whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => hasWords(words ?? ""));
 }

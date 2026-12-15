@@ -1313,6 +1313,15 @@ describe("ActHost", () => {
       const page: AdNode = { role: "webarea", bounds: at(0, 0, 800, 600), children: [link, rowed] };
       expect(await pressing({}, [page], "@x:go")).toMatchObject({ code: "draft_pending", presses: 0 });
       expect(await pressing({}, [page], "@x:out")).toMatchObject({ code: "pressed" });
+      // With no form, a page's row is no part of its own either: a reply written in one goes with a button beside the list.
+      const loose = form("group");
+      loose.children![0] = rowed.children![0]!;
+      const header: AdNode = { role: "heading", name: "댓글", bounds: at(0, 0, 800, 30) };
+      expect(await pressing({}, [{ role: "webarea", bounds: at(0, 0, 800, 600), children: [header, loose] }], "@x:go")).toMatchObject({ code: "draft_pending", presses: 0 });
+      // Nor is a box of several lines in an app's own row.
+      const note = structuredClone(loose);
+      note.children![0]!.children![0]!.children![0]!.role = "textarea";
+      expect(await pressing({}, [header, note], "@x:go")).toMatchObject({ code: "draft_pending", presses: 0 });
       // The same two in a plain group share only the window: the named button is apart.
       expect(await pressing({}, [form("group")], "@x:go")).toMatchObject({ code: "pressed" });
     });
