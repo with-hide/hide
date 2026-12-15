@@ -7,6 +7,7 @@
 
 use serde_json::{Value, json};
 
+use crate::agent_state::tally::phone::pathless;
 use crate::desk::thread_store::ThreadAsk;
 use crate::links::agent_asks::ThreadQuestion;
 use crate::model::{DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenConfirm};
@@ -106,6 +107,16 @@ impl Runtime {
         let (title, allow, myself) = screen_ask_words(self.interface_language());
         if let Some(confirm) = confirm {
             let choices = [confirm.yes.trim().to_owned(), myself.to_owned()];
+            let mut confirm = confirm.clone();
+            // A phone, and an outside connection, read a project's token
+            // without its path (`pathless`): where the words hold one, every
+            // screen says so, and the operator looks at this computer.
+            if pathless(&confirm.text) != confirm.text || pathless(&line) != line {
+                let hidden = screen_path_note(self.interface_language());
+                confirm.note = format!("{} {hidden}", confirm.note.trim())
+                    .trim()
+                    .to_owned();
+            }
             let question = confirm.question(&line);
             return self.desk_thread_ask_with(
                 device,
@@ -480,6 +491,24 @@ fn screen_ask_words(
     }
 }
 
+/// What a confirmation card says when its words hold a project's token,
+/// whose path a phone is never sent.
+fn screen_path_note(language: crate::model::InterfaceLanguage) -> &'static str {
+    use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
+    match language {
+        Korean => {
+            "폰에서는 글 속 @project 표시의 경로를 가리고 보여 줘요. 이 컴퓨터에서 확인해 주세요."
+        }
+        Japanese => {
+            "スマートフォンでは文中の@projectのパスを隠して表示します。このパソコンで確認してください。"
+        }
+        SimplifiedChinese => "手机上会隐藏文中 @project 的路径。请在这台电脑上确认。",
+        English => {
+            "A phone shows the @project in this text without its path. Check it on this computer."
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -729,6 +758,42 @@ mod tests {
                 .collect::<Vec<_>>(),
             [true]
         );
+    }
+
+    /// Words that hold a project's token reach a phone without its path, so
+    /// the card itself says that what a phone shows is not all of it.
+    #[test]
+    fn a_card_whose_words_a_phone_shows_otherwise_says_so() {
+        for (text, told) in [
+            ("경로는 @project(/a/b b) 예요", true),
+            ("닫지 않은 @project(/a/b", true),
+            ("그냥 글", false),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            bot.runtime.snapshot.ui_state.interface_language = Some(json!("ko"));
+            let caller = desk_caller_id(bot.grant);
+            let node = bot.runtime.node.as_str().to_owned();
+            let confirm = crate::model::ScreenConfirm {
+                text: text.into(),
+                note: String::new(),
+                yes: "보내기".into(),
+            };
+            bot.runtime
+                .desk_thread_screen_ask_command(
+                    &node,
+                    &caller,
+                    ("s-1-a", "41.1"),
+                    "보낼까요?",
+                    Some(&confirm),
+                )
+                .unwrap();
+            let DeskItem::Ask { question, .. } = the_ask(&bot.items()) else {
+                unreachable!()
+            };
+            assert_eq!(question.contains("경로를 가리고"), told, "{question}");
+            assert!(question.ends_with(text), "this computer shows it as it is");
+        }
     }
 
     /// What every agent is told about a step that is hard to undo: Hide

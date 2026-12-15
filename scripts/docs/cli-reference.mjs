@@ -9,6 +9,13 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+/**
+ * Topics the user docs say nothing of yet: what they drive is off until the operator turns it on in Settings, Labs, and
+ * is announced later. Each stays in `hide --help` and in the contract, and has no note. A topic here that the first
+ * screen no longer lists is refused, so the entry goes with it.
+ */
+export const UNANNOUNCED = new Set(["app"]);
+
 // A placeholder in quotes (`"<command>"`) is an argument the shell takes as one word.
 const isArgument = (word) => /^["']?[<\[(-]/.test(word) || word === "…";
 
@@ -135,6 +142,7 @@ if (!notesPath) throw new Error("usage: cli-reference.mjs <hide-binary> <hide-cl
 const contract = new Map(JSON.parse(readFileSync(contractPath, "utf8")).commands.map((command) => [command.command, command]));
 const notes = JSON.parse(readFileSync(notesPath, "utf8"));
 const topics = topicsOf(execFileSync(hide, ["--help"], { encoding: "utf8" }));
+for (const topic of UNANNOUNCED) if (!topics.delete(topic)) throw new Error(`${hide} --help lists no topic ${topic}; take it out of UNANNOUNCED`);
 if (topics.size === 0) throw new Error(`${hide} --help listed no topic; the reference cannot hold the commands to their notes`);
 const commands = new Map();
 for (const [topic, group] of topics) {

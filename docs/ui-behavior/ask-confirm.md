@@ -13,11 +13,12 @@ Rule: one place decides it for every click and key, from what the press would do
 
 | Pressed | Asked about |
 | --- | --- |
-| A button or a menu's item whose name or description speaks of sending, submitting (등록 too), deleting or paying, in Korean, English, Japanese or Chinese, or anything drawn in one | Yes, whatever is written |
-| Anything else that takes a press (a link, a row, whatever kind the reader gives it) whose whole name is the act (`삭제`, `메시지 보내기`) | Yes; one that only mentions it (`결제 내역`, `삭제된 항목`) goes somewhere and is pressed |
-| A control with no name (an arrow sign is none), or one whose name could mean anything (`확인`, `완료`, `OK`, `답장`), that reaches words still to be sent | Yes; with nothing written beside it, no |
+| Anything called by an act of sending, submitting (등록 too), deleting or paying, in Korean, English, Japanese or Chinese, by its name or its description, or anything drawn in one (`메시지 삭제`, `결제 10,000원`, `Pay $10`) | Yes, whatever is written |
+| Anything that only mentions one and leads somewhere (`결제 내역`, `게시판 목록`, `삭제된 항목`, `Post history`) | No; one rule for a button, a link, a row and whatever else a reader calls it (`namedAct`) |
+| A control with no name (an arrow sign is none), or one whose name could mean anything (`확인`, `완료`, `OK`, `답장`; `tellsItself`), that reaches words still to be sent | Yes; with nothing written beside it, no |
 | The yes of a dialog whose own words speak of such an act | Yes |
-| Return in a box, whatever the modifiers; Space or Return on a control | As the button that sends that box, which is pressed in its place, since a key sent to a window behind others may go nowhere; or as a press on that control |
+| Return in a box, whatever the modifiers | Yes; where the button that does the same is told for sure (the one send button beside a message's only box, or a one-box form's only button), that button is pressed, since a key sent to a window behind others may go nowhere, else the key itself |
+| Space or Return on a control | As a press on that control |
 | Delete or Backspace on an item, with no box in the focus | Yes |
 | A shortcut with Ctrl, Alt or the Command key that is no editing, saving or finding one | Only while the window holds words still to be sent |
 | A control whose name says something else (굵게, 파일 첨부, 이모지, 취소, 임시저장), a menu button, a control that has a menu or whose part is open, a name that ends in an ellipsis, a box, a setting, a tab | No |
@@ -36,8 +37,10 @@ Check: `desktop/src/main/ask/act/final.test.ts`.
 Rule: the step is the thread's own question, so the small ask window, the conversation, 내 차례 and the phone show the one card and any of them answers it, as for [a step that needs the real mouse](ask-window.md#using-the-screen-when-a-step-needs-a-real-mouse); the mini shows it as a taller card beside them, and alone for a pane's agent.
 
 - It says what will happen and where, the app and the room or document as its window names it (`카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?`).
-- Under that stand the words that go with it exactly as they are in the boxes, each box by its name when there are several, spaces and line breaks kept; a long text scrolls in its own box, which says there is more below. For a delete or a payment it is what the row or the dialog around the button says.
-- What could not be read whole, past 16,000 characters or in a password box, is said on the card, never left out unsaid.
+- Whom or what the window's title does not name (a heading, a labelled recipient or a list of them, the name at the head of the page) stands on a line of its own.
+- Under that stand the words that go with it exactly as they are in the boxes, each box by its name when there are several, spaces and line breaks kept; a long text scrolls in its own box, which says there is more below. For a delete it is what the row, the dialog or the part around the button says, and for a payment the part around it that says how much.
+- What could not be read is said on the card, never left out unsaid: words not read whole or past 16,000 characters with the boxes' names, a password box, a payment with no amount, a delete with nothing that says of what.
+- A phone and an outside connection are never sent the path in a project's token (`@project(...)`), so where the words hold one the card says on every screen that a phone shows them without it.
 - Two buttons: the act's own word (보내기, 제출, 삭제, 결제, 누르기) and 직접 할게요. Neither is the default.
 
 Only the first button, pressed on the card by the operator, allows it.
@@ -54,18 +57,19 @@ Rule: allowed, the step waits its turn in the act host's one queue, and right be
 | Read again | What it holds |
 | --- | --- |
 | The window | Its number and its app's process |
-| The room or document | The window's title, its page's address, its headings outside lists, and the entries picked in its lists |
+| The room or document | The window's title, its page's address, its headings, its recipients and the name at its head, and the entries picked in its lists |
 | The text | Every box that goes with it, character for character |
 | The control | Who it is, found again where it stood, and that it is not disabled |
 | What is around it, for a delete, a payment or a step with no words | All that shows of the row, the dialog or the page it is in |
 
 Any difference presses nothing, and one line says which (`방이나 문서가 바뀌어서 보내지 않았어요`); a new message in the same room is none.
-In the same turn of the reader's line as the press, the control and up to four boxes are asked themselves once more.
+The last such read is made in the same turn of the reader's line as the press, the windows listed and the whole window read again, and the press goes by that read, so every box and every way a box says its words is held to the card.
 Then the start is written to `ask-final.json` in the app's profile, on the disk before the press (a step whose start could not be written is not made), and the control is pressed once, in the background.
 From then on nothing makes it again: not a second answer from another screen, not an answer that was lost, not a step that showed nothing, and not a restart, after which its conversation is told that it is not known.
 Only a way the app refused, which did nothing, lets the next one go (the click posted to a window of a measured kind on Windows), after the same check.
 A control only the real mouse or keyboard reaches is the person's: `마지막은 직접 눌러 주세요`.
-When the app asks something of its own first (`정말 삭제할까요?`), the press that answers it belongs to the step already confirmed, so it is made without asking again: once, in that dialog, for the same act, within two minutes.
+When the app asks something of its own right then (`정말 삭제할까요?`), Hide answers it as part of the same step and asks nobody again: by the one yes of that very dialog, once, while the room, the dialog and its words are still the same, and only when it asks about the same act and names nothing but what was confirmed.
+A dialog that names another item, more than the one, or something in quotes the card did not show, or that has no one yes, is left to the person, and a press there later is a step of its own.
 
 ## What counts as done
 
@@ -73,12 +77,12 @@ Rule: `보냈어요` is said only when something new on the screen shows it (`re
 
 | Step | What shows it |
 | --- | --- |
-| A message | The words said once more than before, as the last line of their list or with only new lines after it, in the same room, and no longer in the box |
-| A form or a payment | New words of the page itself, outside its lists, that it was received, and none that it failed, with the words no longer in their boxes |
-| A delete | The item gone from its list while every other item is still there |
+| A message | The words said once more than before, as the last line of their list or with only new lines after it, in the same room, no longer in the box, in a row that says neither that it failed nor that it still goes, and told to be the person's own: the room holds no one else, the row names them as the app marks them (`김하나 (나)`), or a chat draws it against its right edge |
+| A form or a payment | New words of the page itself, outside its lists, that say that very act was done, and none beside them that take it back (`Not paid`, `취소`, `대기`), with the words no longer in their boxes |
+| A delete | The item gone from its list while every other item is still there, in lists both reads give whole; or the page's words, as above |
 | A step only the agent called final | Nothing: it is always left to the person to check |
 
-An old line with the same words, someone else's new line, a box that only went empty, a page that only moved on and a read that stopped short say nothing.
+An old line with the same words, someone else's new line of the very same words, a new line nothing tells whose it is, a list read only in part, a box that only went empty, a page that only moved on and a read that stopped short say nothing.
 The agent reads the same in the `screen step` line of its next `hide app` answer and is told to say it was done only for `done`.
 
 Through an app's own command or a connection Hide holds no press, so the hotkey prompt tells every agent to ask the operator once in the conversation before anything hard to undo there (`with_context` in `hide-core/src/runtime/desk.rs`, `hide-desk/src/instructions.md`).

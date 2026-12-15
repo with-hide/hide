@@ -7,7 +7,7 @@ import { chmodSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { commandsOf, expand, noteProblems, topicsOf } from "./cli-reference.mjs";
+import { UNANNOUNCED, commandsOf, expand, noteProblems, topicsOf } from "./cli-reference.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const source = (path) => readFileSync(`${root}/${path}`, "utf8");
@@ -83,7 +83,9 @@ test("every command of those usages has a note, and a deleted note fails the che
 
 // A stand-in `hide` whose first screen lists the topics of the given lines, and whose `<topic> --help` prints that
 // topic's lines as a usage.
-function fakeHide(lines) {
+function fakeHide(told) {
+  // The topics the docs say nothing of yet are on every real first screen too.
+  const lines = [...told, ...[...UNANNOUNCED].map((topic) => `hide ${topic} read`)];
   const dir = mkdtempSync(`${tmpdir()}/cli-reference-`);
   const byTopic = new Map();
   for (const line of lines) {
@@ -120,6 +122,7 @@ test("a binary whose help lists a note's command no more fails as a gone note, a
   // The sections are the first screen's groups, in its order.
   const headings = [...matching.stdout.matchAll(/^## (.+)$/gm)].map((match) => match[1]);
   assert.deepEqual(headings, ["First", "Second"]);
+  for (const topic of UNANNOUNCED) assert.ok(!matching.stdout.includes(`hide ${topic}`), `${topic} is not announced yet`);
   // One command's own entry: its heading, its syntax line from that help and its note.
   assert.ok(matching.stdout.includes("### `hide mission gate`"), "no heading for hide mission gate");
   assert.ok(matching.stdout.includes("```sh\nhide mission gate\n```"), "no syntax block for hide mission gate");

@@ -675,29 +675,5 @@
   "phone remove": {
     "line": "Disconnects a paired phone, by its name or the id hide phone list shows.",
     "example": "hide phone remove 'My iPhone'"
-  },
-  "app read": {
-    "line": "Reads the picked app window (or the frontmost window of --app) through Hide's desktop host and returns fresh element refs valid for this read.",
-    "example": "hide app read --app Calendar"
-  },
-  "app fill": {
-    "line": "Writes text into an input field by its ref using background-first accessibility steps, re-reads to verify, and stops at the box without sending.",
-    "example": "hide app fill @s1:e2 'Hello'"
-  },
-  "app click": {
-    "line": "Presses a button or control by its ref in the background and re-reads to verify the change, returning needs_physical if physical input is required; a send, a submit, a delete or a payment waits for the operator's yes first (needs_confirm), which --final asks for on any other press.",
-    "example": "hide app click @s1:e5"
-  },
-  "app scroll": {
-    "line": "Brings an element ref into view or scrolls in a direction (up, down, left, right) using background scroll steps and re-reads to confirm movement.",
-    "example": "hide app scroll down --amount 5"
-  },
-  "app type": {
-    "line": "Types text into a field in the target app window and re-reads to verify the input.",
-    "example": "hide app type 'notes' --ref @s1:e2"
-  },
-  "app press": {
-    "line": "Sends a key combo (such as escape or tab) to the target app window and re-reads to confirm; one that sends, submits, deletes or pays waits for the operator's yes first (needs_confirm).",
-    "example": "hide app press escape"
   }
 }
