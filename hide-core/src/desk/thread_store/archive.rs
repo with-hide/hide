@@ -312,6 +312,7 @@ fn save_recovery(dir: &Path, body: &ThreadBody) -> Result<(), String> {
         head: body.head.clone(),
         conversation: super::Conversation {
             generation: live.generation,
+            initial: live.initial.clone(),
             next_id: live.next_id,
             turns: live.turns,
             dropped: live.dropped,
