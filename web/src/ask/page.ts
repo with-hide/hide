@@ -4,4 +4,6 @@
 
 export function seeThrough(): void {
   for (const element of [document.documentElement, document.body, document.getElementById("root")]) if (element) element.style.background = "transparent";
+  // The page is as large as what it draws, and the host sizes the system window after it: no scroll bar of the document's stands meanwhile.
+  document.documentElement.style.overflow = "hidden";
 }

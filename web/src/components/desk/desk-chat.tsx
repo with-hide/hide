@@ -282,7 +282,7 @@ function PickedPictures({ attachments }: { attachments: readonly DeskAttachment[
     <div key={`${index}-${file.name}`} className="flex min-w-0 max-w-full items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]" data-ask-picked={file.name}>
       <span className="min-w-0 truncate text-micro text-muted-foreground">{file.name.replace(/\.[^.]+$/, "")}</span>
       <span className="relative block h-[calc(var(--size-control)+var(--spacing-lg))] w-[calc(var(--size-control)*2+var(--spacing-lg))] shrink-0 overflow-hidden rounded-sm bg-card">
-        {file.preview ? <img src={file.preview} alt="" className="size-full object-cover object-top" /> : null}
+        {file.preview ? <img src={file.preview} alt="" className="size-full object-cover object-left-top" /> : null}
         <span aria-hidden="true" className="absolute inset-0 rounded-sm inset-ring inset-ring-border" />
       </span>
     </div>

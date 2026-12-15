@@ -22,6 +22,7 @@ import { laneCards, threadTurnLine } from "../desk";
 import { rowBotFace } from "../deskBots";
 import { DEFAULT_BOT } from "../deskRoom";
 import { callDeskThreads, configureDeskThreadCalls } from "../deskThreadCall";
+import { configureFileBytes } from "../fileBytes";
 import { resendKey, STAGE_LOST } from "../resendKey";
 import { sourceRow } from "../deskThreads";
 import { ASK_WINDOW, type AskUpdate, type HideAskBridge } from "../hostAsk";
@@ -36,17 +37,6 @@ import { askCall, askKey, bundleFiles, keyHintsFor, modKey, targetWords } from "
 
 const NOTHING = () => undefined;
 
-/**
- * The height the small window's page needs: the page as it stands, with its conversation's scroller taken at the height
- * of all it holds rather than the room it has now; the host keeps it within `ASK_WINDOW` and on the screen.
- */
-export function askHeight(page: HTMLElement): number {
-  const scroller = page.querySelector<HTMLElement>("[data-ask-conversation]");
-  const hidden = scroller ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : 0;
-  return Math.ceil(page.getBoundingClientRect().height + hidden);
-}
-
-
 /** The page's own link to Hide: the shell's connection, which brings the store its snapshot, and the calls Hide Bot's threads and files ride on. */
 export function useAskConnection(): RefObject<DispatchFn | null> {
   const dispatch = useRef<DispatchFn | null>(null);
@@ -55,6 +45,8 @@ export function useAskConnection(): RefObject<DispatchFn | null> {
     const session = connectShell({ onChunks: NOTHING, onCopy: NOTHING });
     dispatch.current = session.dispatch;
     const before = configureDeskThreadCalls(session.dispatch);
+    // A message's picture, the pick that went with it, is read back from Hide as the main window reads it.
+    configureFileBytes(session.dispatch);
     return () => {
       dispatch.current = null;
       configureDeskThreadCalls(before);
@@ -276,9 +268,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     send(true);
   };
 
-  // The window's height follows what the page holds, within the host's bounds: the page as drawn, plus what its
-  // conversation holds past the room the window gives it now, so an answer makes the window grow rather than scroll in
-  // the height it had (verify round 1, finding 1).
+  // The window's height follows the card's, which takes the height of all it holds up to its own cap whatever room the
+  // window has now, so an answer makes the window grow rather than scroll in the height it had (verify round 1, finding 1).
   useEffect(() => {
     const element = page.current;
     if (!element || !bridge) return;
@@ -289,7 +280,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const measure = () => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(() => {
-        const height = askHeight(element);
+        const height = Math.ceil(element.getBoundingClientRect().height);
         if (height === asked) return;
         asked = height;
         bridge.setHeight(height);
@@ -297,14 +288,10 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     };
     const resized = new ResizeObserver(measure);
     resized.observe(element);
-    // The conversation's rows grow inside its scroller, whose own box keeps its size.
-    const changed = new MutationObserver(measure);
-    changed.observe(element, { childList: true, subtree: true, characterData: true });
     measure();
     return () => {
       cancelAnimationFrame(frame);
       resized.disconnect();
-      changed.disconnect();
     };
   }, [bridge]);
 
@@ -344,8 +331,8 @@ export function AskCard({ platform, known = true, cardRef, children }: { platfor
   const corners = platform === "win32" ? "rounded-md" : "rounded-lg";
   const { top, side, bottom } = ASK_WINDOW.shadow;
   return (
-    <div className={cn("flex max-h-dvh min-h-0 flex-col", !known && "opacity-0")} style={{ paddingTop: top, paddingInline: side, paddingBottom: bottom }}>
-      <div ref={cardRef} className="relative isolate flex min-h-0 flex-col" data-ask-page="true">
+    <div className={cn(!known && "opacity-0")} style={{ paddingTop: top, paddingInline: side, paddingBottom: bottom }}>
+      <div ref={cardRef} className="relative isolate flex flex-col" style={{ maxHeight: Math.min(ASK_WINDOW.maxHeight, window.screen.availHeight) }} data-ask-page="true">
         {/* Light's values in both themes (`ask-card-shadow`); its own hairline stays under the card's edge. */}
         <span aria-hidden="true" className={cn("light absolute inset-(--size-hairline) -z-10 ask-card-shadow", corners)} />
         <div className={cn("flex min-h-0 flex-col gap-sm border bg-popover p-sm text-popover-foreground", corners, platform === "win32" ? "border-input" : "border-border")}>{children}</div>
