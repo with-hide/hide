@@ -591,8 +591,10 @@ export function isWritable(node: AdNode): boolean {
   return !PRESSED_ROLES.has(node.role) && !(node.available_actions ?? []).includes("Click") && !isSendControl(node.name, node.description);
 }
 
+/** Whether a read says `node` can be clicked. */
+const clickable = (node: AdNode): boolean => (node.available_actions ?? []).includes("Click");
 /** Whether `node` takes a press, whatever it is called. */
-export const takesPress = (node: AdNode): boolean => PRESSED_ROLES.has(node.role) || (node.available_actions ?? []).includes("Click");
+export const takesPress = (node: AdNode): boolean => PRESSED_ROLES.has(node.role) || clickable(node);
 
 /** Roles of one entry of a list, which a reader names by the words in it. */
 const ENTRY_ROLES: ReadonlySet<string> = new Set(["listitem", "treeitem", "option"]);
@@ -600,15 +602,15 @@ const ENTRY_ROLES: ReadonlySet<string> = new Set(["listitem", "treeitem", "optio
 /**
  * Whether a press on the last of `line` (the nodes from the window down to
  * it) sends: it speaks of sending itself, or anything it sits in that takes
- * a press does, since the press reaches that too. A list's entry that is
- * only named by the words in it (a message that says "send") speaks of
- * nothing.
+ * a press does, since the press reaches that too. A list's entry that
+ * cannot be clicked itself and is only named by the words in it (a message
+ * that says "send") speaks of nothing.
  */
 export function pressSends(line: readonly AdNode[]): boolean {
   return line.some((node, index) => {
     if (!isSendControl(node.name, node.description)) return false;
     if (index === line.length - 1) return true;
-    const entry = ENTRY_ROLES.has(node.role) && !isSendControl(node.description) && repeatsInnerText(node, node.name ?? "");
+    const entry = ENTRY_ROLES.has(node.role) && !clickable(node) && !isSendControl(node.description) && repeatsInnerText(node, node.name ?? "");
     return takesPress(node) && !entry;
   });
 }
@@ -669,6 +671,13 @@ function addressBar(tree: AdNode): AdNode | undefined {
 /** A pop-up menu's button, which agent-desktop calls a combobox too: pressed, it opens its choices. */
 const isMenu = (node: AdNode): boolean => node.role === "combobox" && ["Click", "Expand"].every((action) => (node.available_actions ?? []).includes(action));
 
+/** A browser's toolbars, its row of tabs and each tab. */
+const BAR_ROLES: ReadonlySet<string> = new Set(["toolbar", "tablist", "tab"]);
+/** Whether `node` is one of a browser's bars: by its role, or as the strip that holds the row of tabs and what stands beside it (Chrome's tab search), with no page in it. */
+function isBar(node: AdNode): boolean {
+  return BAR_ROLES.has(node.role) || (nodesWhere(node, (part) => part.role === "tablist").length > 0 && nodesWhere(node, (part) => PAGE_ROLES.has(part.role)).length === 0);
+}
+
 /**
  * What the writable boxes of a window hold now, whoever wrote it: `text`
  * when one holds any, a space included; `unknown` when that cannot be told:
@@ -679,10 +688,10 @@ const isMenu = (node: AdNode): boolean => node.role === "combobox" && ["Click", 
  * Every box in the window counts, in its page and beside it (an app may draw
  * its messages as a page and its composer itself), but for what is known to
  * be no draft: in a browser's window, told by its address bar (`addressBar`),
- * that bar, and of the browser's own boxes that hand no words at all, a menu
- * (`isMenu`) and one with no size, which nobody can type into (the tab names
- * Windows' Aside lists); any other there that cannot be read counts as any
- * box does. A page hands each box's
+ * that bar, and of the boxes in the browser's own toolbars and tab strip
+ * (`isBar`) that hand no words at all, a menu (`isMenu`) and one with no
+ * size, which nobody can type into (a tab's name, as Windows' Aside lists
+ * it); any other that cannot be read counts as any box does. A page hands each box's
  * words as its value or its text runs, so a page's box with neither and
  * nothing inside is an empty one (review S2 of round 3). While a box holds a
  * draft, a click or a key in that window could send it (an unlabelled send
@@ -692,18 +701,20 @@ const isMenu = (node: AdNode): boolean => node.role === "combobox" && ["Click", 
 export function boxesHold(snapshot: AdSnapshot): BoxesHold {
   let held: BoxesHold = snapshot.complete ? "empty" : "unknown";
   const bar = addressBar(snapshot.tree);
-  const walk = (node: AdNode, page: boolean) => {
+  const walk = (node: AdNode, page: boolean, bars: boolean) => {
     if (held === "text") return;
     if (isCut(node)) held = "unknown";
     if (isEditable(node) && node !== bar) {
       const box = readBox(node, page);
       const wordless = node.value === undefined && !node.children?.length && !isSecure(node) && (isMenu(node) || (node.bounds !== undefined && node.bounds.width <= 0 && node.bounds.height <= 0));
       if (normalizeFieldValue(box.text) !== "") held = "text";
-      else if (!box.read && !(bar && !page && wordless)) held = "unknown";
+      else if (!box.read && !(bars && wordless)) held = "unknown";
     }
-    for (const child of node.children ?? []) walk(child, page || PAGE_ROLES.has(node.role));
+    const inPage = page || PAGE_ROLES.has(node.role);
+    const inBars = bar !== undefined && !inPage && (bars || isBar(node));
+    for (const child of node.children ?? []) walk(child, inPage, inBars);
   };
-  walk(snapshot.tree, false);
+  walk(snapshot.tree, false, false);
   return held;
 }
 

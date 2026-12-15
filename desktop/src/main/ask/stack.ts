@@ -74,7 +74,7 @@ export function frontToBack(windows: readonly AdWindow[], standing: readonly Sta
     if (layer > 0 && displays.some((display) => contains(bounds, display))) return [];
     const id = `w-${number}`;
     const listed = windows.find((window) => window.id === id) ?? { title: "", app_name: "", is_focused: false };
-    return [{ ...listed, id, pid, bounds, visible: true }];
+    return [{ ...listed, id, pid, bounds, visible: true, minimized: false }];
   });
   return [...ordered, ...windows.filter((window) => !ordered.some((one) => one.id === window.id)).map((window) => ({ ...window, visible: false }))];
 }

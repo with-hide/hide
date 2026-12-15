@@ -419,6 +419,7 @@ describe("a screen that is not the one the operator was asked about", () => {
       "a window behind it": [[target, row(9, 0, 13, over)], [listed], true],
       "a menu over it": [[row(9, 101, 13, over), target], [listed], false],
       "a window no list names over it": [[row(9, 0, 13, over), target], [listed], false],
+      "one its list says is minimized over it": [[row(9, 0, 13, over), target], [listed, { ...OTHER, id: "w-9", is_focused: false, minimized: true, visible: false }], false],
       "one listed elsewhere over it": [[row(9, 3, 13, over), target], [listed, { ...OTHER, id: "w-9", is_focused: false }], false],
       "it on another space": [[row(9, 0, 13, { x: 900, y: 0, width: 50, height: 50 })], [listed], false],
       "its number another app's": [[row(100, 0, 99, listed.bounds!)], [listed], false],

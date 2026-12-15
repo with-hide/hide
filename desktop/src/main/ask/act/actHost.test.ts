@@ -1783,6 +1783,8 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     ["is a password's", { states: ["focused", "secure"] }],
     ["is a password's of no size", { states: ["secure"], bounds: { x: 0, y: 0, width: 0, height: 0 } }],
     ["takes typed text and opens no menu", { role: "combobox" }],
+    ["opens a menu but stands in none of its bars", { role: "combobox", available_actions: ["Click", "SetValue", "TypeText", "Expand", "Collapse"] }],
+    ["has no size but is no tab's", { bounds: { x: 0, y: 0, width: 0, height: 0 } }],
   ];
   for (const [what, box] of boxes) {
     it(`clicks nothing beside a box of a browser's window, outside its page, that ${what}`, async () => {
@@ -1794,8 +1796,15 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
 
   it("clicks on beside a tab's name box of no size, as Windows' Aside lists one for each tab", async () => {
     const tab: AdNode = { role: "textfield", name: "Tab name", available_actions: ["SetValue", "TypeText"], bounds: { x: 0, y: 0, width: 0, height: 0 } };
-    const harness = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push({ ...tab }) });
+    const harness = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ role: "tab", name: "Page", children: [{ ...tab }] }] }) });
     expect((await allowed(harness, click)).mouse).toEqual([[660, 520]]);
+    // Chrome's tab search stands beside its row of tabs, in no toolbar.
+    const search: AdNode = { role: "combobox", name: "Tab search", available_actions: ["Click", "SetValue", "Select", "SetFocus", "TypeText", "Expand", "Collapse"], bounds: { x: 0, y: 0, width: 28, height: 28 } };
+    const strip = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push({ role: "group", children: [{ role: "group", children: [search] }, { role: "group", children: [{ role: "tablist" }] }] }) });
+    expect((await allowed(strip, click)).mouse).toEqual([[660, 520]]);
+    // A password box is never known to be none, wherever it stands.
+    const secure = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ ...tab, states: ["secure"] }] }));
+    expect([secure.mouse, secure.outcome.code]).toEqual([[], "draft_pending"]);
   });
 
   const drafts: Record<string, (snapshot: AdSnapshot) => void> = {
@@ -1901,20 +1910,23 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
   });
 
   it("presses a button of a message whose own words speak of sending: a list's entry is named by what is in it", async () => {
-    const entry = (description?: string) =>
+    const entry = (over: Partial<AdNode> = {}) =>
       makeHarness({
         change: (snapshot) => {
           const row = composerRow(snapshot);
           const button = row.children![1]!;
-          row.children![1] = { role: "listitem", name: "답장 보내 주세요", ...(description ? { description } : {}), available_actions: ["Click"], bounds: { ...row.bounds! }, children: [{ role: "statictext", value: "답장 보내 주세요" }, button] };
+          row.children![1] = { role: "listitem", name: "답장 보내 주세요", bounds: { ...row.bounds! }, children: [{ role: "statictext", value: "답장 보내 주세요" }, button], ...over };
         },
       });
     const harness = entry();
     ok(await harness.act({ ...conversation, action: { kind: "read" } }));
     expect(await harness.act({ ...conversation, action: click })).toMatchObject({ status: "ok" });
-    const said = entry("Send");
-    ok(await said.act({ ...conversation, action: { kind: "read" } }));
-    expect(await said.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "send_by_user" });
+    // One that can be clicked itself, or says by its description that it sends, may send.
+    for (const over of [{ available_actions: ["Click"] }, { description: "Send" }]) {
+      const said = entry(over);
+      ok(await said.act({ ...conversation, action: { kind: "read" } }));
+      expect(await said.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "send_by_user" });
+    }
   });
 
   it("points at the middle of what its scrolling pane shows of a control, and at none of which it shows one unit", async () => {
