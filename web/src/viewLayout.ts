@@ -139,7 +139,7 @@ export function isFixedDisplay(display: Pick<ViewDisplaySnapshot, "card">): bool
   return display.card?.kind === "automation_run";
 }
 
-/** What Close all views takes of one strip (with-hide/hide#3988): the tabs to close, or why none of them can. */
+/** What Close all views takes of one strip (with-hide/hide issue 3988): the tabs to close, or why none of them can. */
 export type ClosableViews = { ids: string[]; unavailable: string | null };
 
 /**

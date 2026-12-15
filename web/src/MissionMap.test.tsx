@@ -239,7 +239,7 @@ it("keeps a put-away mission's decision to answer with no 내 차례 head, as th
   } finally { await map.unmount(); }
 });
 
-it("puts the mission away from the head of its 내 차례, with the sidebar row's own event (with-hide/hide#3995)", async () => {
+it("puts the mission away from the head of its 내 차례, with the sidebar row's own event (with-hide/hide issue 3995)", async () => {
   const map = await mount({ items: [asked()] });
   try {
     const put = map.q("[data-mission-put-away]")!;

@@ -1,6 +1,6 @@
 # Views: areas, tabs, opening and comments
 
-- Code: `web/src/ViewAreas.tsx`, `web/src/SessionPaneCard.tsx`, `web/src/sessionCard.ts`, `hide-core/src/runtime/session_cards.rs`, `hide-core/src/workspace_views.rs`, `hide-core/src/view_layout.rs`, `web/src/ViewComments.tsx`, `web/src/viewFeedback.ts`, `web/src/editor/comments.ts`
+- Code: `web/src/ViewAreas.tsx`, `web/src/stripClose.ts`, `web/src/SessionPaneCard.tsx`, `web/src/sessionCard.ts`, `hide-core/src/runtime/session_cards.rs`, `hide-core/src/workspace_views.rs`, `hide-core/src/view_layout.rs`, `web/src/ViewComments.tsx`, `web/src/viewFeedback.ts`, `web/src/editor/comments.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## View areas
@@ -137,7 +137,7 @@ A drag never moves a view to another Workspace, never turns an Agent tab into a 
 
 ## The View tab menu
 
-A right-click on a View tab, or the menu key while the tab has focus, opens its menu with these items in order: New tab, Keep open, Split, Move, Copy path, Select in File Tree, the OS file manager's reveal, Close view.
+A right-click on a View tab, or the menu key while the tab has focus, opens its menu with these items in order: New tab, Keep open, Split, Move, Copy path, Select in File Tree, the OS file manager's reveal, Close view, Close all views.
 Split and Move open submenus ordered Right, Left, Up, Down; Move appears only when at least one neighbouring area exists.
 Keep open appears only on a preview view.
 Select in File Tree shows the Explorer with the file's row unfolded and selected and opens nothing; the reveal follows [the reveal rule](files.md#explorer-file-management), and a page has neither.
@@ -146,6 +146,9 @@ A Move item appears only toward an area that exists in that direction, and moves
 A Split direction the Workspace cannot make stays listed, disabled, with its reason under it; when every direction has the same refusal, the Split trigger shows that reason once and stays disabled.
 The labels say where the view goes, never "Move to Group".
 Close view closes the view and never the file on disk; the menu has no file deletion and never closes a pane or a tab.
+Close all views closes every tab the pressed strip draws, whatever each shows, as its own close would, in one event (`close_many`, `close_view_displays` in `hide-core/src/runtime/view_areas.rs`; with-hide/hide#3988): an agent's leaves its pane's list too, and the views of another area, and those focus mode folded out of the strip, stay.
+A document with unsaved changes, one typed into a moment ago included, stays open as it is and is not asked about, as does a run's summary card; closing that document alone asks as ever.
+When nothing in the strip can close, the item is disabled with the reason (`web/src/stripClose.ts`, which the press reads too).
 Opening the menu moves no focus and changes nothing, and Escape closes it.
 Next and previous View area focus and View area grow and shrink are chordless registry commands like the Agent area ones, and ⌘↵ on a ⌘P result opens that file to the side, so splits, moves, closes and resizes can all be done from the keyboard once the operator binds the area commands.
 

@@ -1387,7 +1387,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   };
 
   /**
-   * Close all views (with-hide/hide#3988): the strip's tabs close in one
+   * Close all views (with-hide/hide issue 3988): the strip's tabs close in one
    * event. Documents with unsaved work are not named, and the core keeps any
    * it knows of, so nothing here is saved, dropped or asked about.
    */

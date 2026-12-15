@@ -1,4 +1,4 @@
-// What Close all views would close now (with-hide/hide#3988): the one reading
+// What Close all views would close now (with-hide/hide issue 3988): the one reading
 // of the strip, its focus mode fold and each document's unsaved work, which
 // the menu offers the item by and the press sends, so the two never differ.
 
