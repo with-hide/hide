@@ -184,6 +184,8 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point: PhysicalPoint;
+      /** A background press went and nothing it reaches changed: it may have run, so the operator is told to look first and allow only if it did not. */
+      mayHaveRun?: true;
     }
   | {
       kind: "fill";

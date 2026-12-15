@@ -640,12 +640,13 @@ describe("ActHost", () => {
     expect((await press({}, false)).some((step) => step.startsWith("show"))).toBe(false);
   });
 
-  it("never presses again another way once a press may have run, its effect late or unseen", async () => {
+  it("never presses again by itself once a press may have run, and asks the operator to look before one real click", async () => {
     for (const platform of ["darwin", "win32"] as const) {
       const late = makeHarness({ clickMode: "silent_noop", postMode: "took" }, platform);
       const read = ok(await late.act({ conversationId: "thread:13", action: { kind: "read" } }));
-      expect(await late.act({ conversationId: "thread:13", action: { kind: "click", ref: refOf(read.read, "Emoji") } })).toMatchObject({ status: "refused", code: "unconfirmed" });
-      expect([late.world.clickCalls.length, late.world.posted, late.events.filter((event) => event.fields.status === "needs_physical")]).toEqual([1, [], []]);
+      expect(await late.act({ conversationId: "thread:13", action: { kind: "click", ref: refOf(read.read, "Emoji") } })).toMatchObject({ status: "needs_physical", physical: { kind: "click", mayHaveRun: true } });
+      // No other background way ran: the press went once, and only the operator's allow can make it again.
+      expect([late.world.clickCalls.length, late.world.posted]).toEqual([1, []]);
     }
   });
 
@@ -657,8 +658,8 @@ describe("ActHost", () => {
       return { result, posted: harness.world.posted.length, pressed: harness.world.buttonPressed };
     };
     expect(await press("took")).toMatchObject({ result: { status: "ok", via: "window_event" }, posted: 1, pressed: true });
-    // Taken and nothing seen: it may have run, so the real mouse is not asked for.
-    expect(await press("silent")).toMatchObject({ result: { status: "refused", code: "unconfirmed" }, posted: 1 });
+    // Taken and nothing seen: it may have run, so the operator is told so before any real click.
+    expect(await press("silent")).toMatchObject({ result: { status: "needs_physical", physical: { mayHaveRun: true } }, posted: 1 });
     // A window of a kind not known to take one gets nothing, and the real mouse is asked for.
     expect(await press("kind")).toMatchObject({ result: { status: "needs_physical", physical: { kind: "click" } }, posted: 1, pressed: false });
     // macOS has no such way yet: the real mouse comes next.
@@ -680,8 +681,8 @@ describe("ActHost", () => {
       const { act, world } = makeHarness({ ...noise, clickMode: "silent_noop" });
       const read = ok(await act({ conversationId: "thread:13", action: { kind: "read" } }));
       const result = await act({ conversationId: "thread:13", action: { kind: "click", ref: refOf(read.read, "Emoji") } });
-      // The press went and nothing it reaches changed: it may still take effect, and is not pressed again another way.
-      expect(result, JSON.stringify(noise)).toMatchObject({ status: "refused", code: "unconfirmed" });
+      // The press went and nothing it reaches changed: it may still take effect, so the operator looks before any real click.
+      expect(result, JSON.stringify(noise)).toMatchObject({ status: "needs_physical", physical: { mayHaveRun: true } });
       expect(world.buttonPressed).toBe(false);
     }
   });
@@ -1164,7 +1165,7 @@ describe("ActHost", () => {
     expect(back.result).toMatchObject({ status: "needs_physical", physical: { kind: "fill" } });
     // A focus that was denied moved nothing: one read after it, no wait.
     expect([back.world.focusCalls.length, back.ms]).toEqual([1, 10_600]);
-    expect((await late({ clickMode: "silent_noop", actCost: 6_000 }, press)).result).toMatchObject({ status: "refused", code: "unconfirmed" });
+    expect((await late({ clickMode: "silent_noop", actCost: 6_000 }, press)).result).toMatchObject({ status: "needs_physical", physical: { mayHaveRun: true } });
     // With no time for a whole read after the press, what it did is unknown.
     expect((await late({ clickMode: "silent_noop", actCost: 9_000 }, press)).result).toMatchObject({ status: "refused", code: "unconfirmed" });
   });

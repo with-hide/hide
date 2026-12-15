@@ -863,6 +863,25 @@ export class ActHost {
   }
 
   /**
+   * A press that went with nothing seen of it: never made again by itself,
+   * but the operator, who sees the screen, may allow one real click when it
+   * did not happen, told so (`mayHaveRun`); with nowhere a screen step could
+   * go, it ends `unconfirmed`.
+   */
+  private askIfNotPressed(after: ReadSession, node: AdNode, attempts: ActStepAttempt[]): ActResult {
+    const at = this.locate(after, node);
+    const scene = "refusal" in at ? null : this.askAbout(after, "click", [at.node]);
+    if ("refusal" in at || !scene || "refusal" in scene) return mayHaveRun();
+    return this.needsPhysical(
+      "The press went and nothing it reaches changed, so it may have run: the operator is asked to look and to allow one real click only if it did not",
+      attempts,
+      { kind: "click", ...this.window(after), ...at.at, ...scene, label: this.labelOf(after, node, "button"), mayHaveRun: true },
+      after,
+      "unchanged_after_background",
+    );
+  }
+
+  /**
    * Where the arrow goes for a press on `node` of `at` (`PressMarker`): the
    * element's middle, when it shows whole in its window and that window is
    * the first on the screen there, in an order read now; null otherwise, or
@@ -1104,8 +1123,8 @@ export class ActHost {
       return this.ok("ax_press", false, "the field has the focus", attempts, pressed.after);
     }
     if (this.effectUnseen(pressed)) return this.readInPart();
-    // Unless the app refused it, the press went, and an effect may come late: it is never made again another way (principle 11).
-    if (!pressed.error || pressed.error.outcome === "failed") return mayHaveRun();
+    // Unless the app refused it, the press went, and an effect may come late: it is never made again by itself (principle 11); the operator, who sees the screen, is asked.
+    if (!pressed.error || pressed.error.outcome === "failed") return this.askIfNotPressed(pressed.after, node, attempts);
     // The app refused it, so nothing ran: the next way may go, the window's own event first where its kind is known to take one.
     let latest = pressed.after;
     const at = this.locate(latest, node);
@@ -1129,7 +1148,7 @@ export class ActHost {
       attempts.push(attemptOf("window_event", posted, "the window took the click and nothing around the element changed"));
       if (posted.observed) return this.ok("window_event", true, posted.observed, attempts, posted.after);
       if (this.effectUnseen(posted)) return this.readInPart();
-      if (!posted.error || posted.error.outcome === "failed") return mayHaveRun();
+      if (!posted.error || posted.error.outcome === "failed") return this.askIfNotPressed(posted.after, node, attempts);
       latest = posted.after;
     }
     const again = this.locate(latest, node);
