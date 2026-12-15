@@ -9251,6 +9251,8 @@
             "refusals": [
                 "composer_not_empty",
                 "composer_unconfirmed",
+                "desk_conversation_only",
+                "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
                 "no_parent",
@@ -9330,6 +9332,8 @@
             "refusals": [
                 "composer_not_empty",
                 "composer_unconfirmed",
+                "desk_conversation_only",
+                "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
                 "no_parent",
@@ -14113,7 +14117,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:9c786994eabb68cbe97100c6ed45996e02d2bef1b3d5d2fe0be8d49b0f24f85d",
+    "digest": "sha256:5315a575bb583e1f975f48815c892197fa0e604f0e95c9cd85b6a2c6c350f63d",
     "envelopes": {
         "access": {
             "answer": "value",
