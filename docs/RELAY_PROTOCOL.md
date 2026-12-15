@@ -452,7 +452,9 @@ The first encrypted message authenticates the caller; nothing is answered before
 | `status` | `{"type":"status"}` | Returns this connection's standing (`state`, `id`, `name`, `mode`). Never lists other connections. |
 | `leave` | `{"type":"leave"}` | Ends this connection on the Mac (`{"state":"left",...}`). |
 
-The Mac answers with one `BotServerMessage` and closes the session immediately after queuing it:
+The Mac answers with one `BotServerMessage`; the outside command closes its socket as soon as it has read it, and the Mac ends the session when the relay reports that peer gone.
+The Mac does not send the routing close first, because the relay drops frames a peer has not read yet when it gets one; it waits for the peer to leave for at most 3 seconds after an answer or 1 second after a refusal, so a peer that never leaves cannot hold a seat.
+The answers:
 
 | Answer | Shape | Meaning |
 | --- | --- | --- |
