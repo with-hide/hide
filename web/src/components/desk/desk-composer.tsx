@@ -161,6 +161,11 @@ export function SentAttachments({ files, small = false, size, more = 0, onOpen, 
 const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
 const NO_SENT: readonly Recalled[] = [];
 
+/** The small ask window's turning ring (Doop 리디자인 ②): a faint circle whose one quarter, in the caller's colour, goes round while something is waited for. */
+export function WaitRing({ className }: { className: string }) {
+  return <span aria-hidden="true" className={cn("shrink-0 rounded-full border-[length:calc(var(--size-hairline)*1.5)] border-border motion-safe:animate-spin", className)} />;
+}
+
 export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, onChange, onCaret, onRecall, onKeyDown, onSend, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
@@ -275,7 +280,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     <Hint label={t("desk.composer.send")} shortcut="↵">
       {inline ? (
         // At rest it is a quiet round fill, not a dimmed button: the box holds nothing to send yet, which is no fault to show.
-        <Button variant={blocked ? "secondary" : "default"} size="icon" className="rounded-full border-0 disabled:text-muted-foreground disabled:opacity-100" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send={waiting ? "waiting" : "true"} onClick={onSend}>{waiting ? <LoaderCircleIcon className="size-(--size-icon-sm) text-foreground motion-safe:animate-spin" /> : <ArrowUpIcon strokeWidth={2.4} />}</Button>
+        <Button variant={blocked ? "secondary" : "default"} size="icon" className="rounded-full border-0 disabled:text-muted-foreground disabled:opacity-100" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send={waiting ? "waiting" : "true"} onClick={onSend}>{waiting ? <WaitRing className="size-(--size-icon-sm) border-t-foreground" /> : <ArrowUpIcon strokeWidth={2.4} />}</Button>
       ) : (
         <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send="true" onClick={onSend}><ArrowUpIcon /></Button>
       )}

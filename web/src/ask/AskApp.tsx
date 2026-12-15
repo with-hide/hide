@@ -8,7 +8,7 @@
 // conversation, which this page only reads. The system window is see-through:
 // its card, corners, edge and shadow are drawn here (Doop 리디자인 ②).
 
-import { LoaderCircleIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useAppearance } from "../appearance";
 import { stageDeskFiles } from "../attachments";
@@ -16,7 +16,7 @@ import { browserClipboard } from "../clipboard";
 import { Button } from "../components/ui/button";
 import { Kbd } from "../components/ui/kbd";
 import { DeskChat, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
-import { DeskComposer } from "../components/desk/desk-composer";
+import { DeskComposer, WaitRing } from "../components/desk/desk-composer";
 import { useDeskThreadPage } from "../components/desk/desk-thread-panel";
 import { laneCards, threadTurnLine } from "../desk";
 import { rowBotFace } from "../deskBots";
@@ -427,7 +427,7 @@ function TargetChip({ update, onRemove }: { update: AskUpdate; onRemove: () => v
     <span className="flex h-(--size-control) min-w-0 max-w-full items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))] rounded-sm bg-secondary pr-[calc(var(--spacing-xs)-var(--size-hairline))] pl-xs text-caption inset-ring inset-ring-hairline" data-ask-target={update.target.kind} data-ask-target-state={update.state}>
       <PickMark part={update.target.kind !== "window"} />
       <span className="min-w-0 shrink truncate font-medium text-foreground" data-ask-target-name="true">{name}</span>
-      {update.state === "reading" ? <LoaderCircleIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground motion-safe:animate-spin" /> : failed ? <TriangleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-warning" /> : null}
+      {update.state === "reading" ? <WaitRing className="size-[calc(var(--size-icon-sm)-var(--spacing-xxs))] border-t-muted-foreground" /> : failed ? <TriangleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-warning" /> : null}
       <span className={cn("min-w-0 shrink-[2] truncate", failed ? "text-warning" : "text-muted-foreground")} data-ask-target-detail="true">{detail}</span>
       <Button variant="row-action" size="icon-xs" className="size-(--size-icon-lg) shrink-0" aria-label={t("ask.target.remove", { name })} onClick={onRemove} data-ask-target-remove="true"><XIcon /></Button>
     </span>
