@@ -124,6 +124,9 @@ impl Runtime {
             return Err("desk_not_running".into());
         }
         let thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
+        if self.desk.threads.history_full(thread) {
+            return Err("desk_ask_unsaved".into());
+        }
         let question = question.trim();
         let session = match session {
             Some(pane) => {

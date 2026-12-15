@@ -12,11 +12,11 @@ use super::super::Runtime;
 use super::jobs::item_panes;
 use super::threads::{self, Facts};
 use super::{DeskCleared, refused};
-use crate::desk::thread_store::ThreadLine;
+use crate::desk::thread_store::{ThreadBody, ThreadLine, archive::Window};
 use crate::model::{
     DESK_KEPT_MAX, DESK_KEPT_MS, DESK_QUEUED_MAX, DESK_THREAD_LIST_DEFAULT, DESK_THREAD_PAGE_BYTES,
-    DESK_THREAD_PAGE_ITEMS, DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS, DeskAttachment, DeskItem,
-    DeskMentionKind, DeskQueuedMessage, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
+    DESK_THREAD_READ_BYTES, DESK_THREAD_ROWS, DeskAttachment, DeskItem, DeskMentionKind,
+    DeskQueuedMessage, DeskThreadCall, DeskThreadCancelled, DeskThreadCommand,
     DeskThreadHeadSnapshot, DeskThreadListCall, DeskThreadListPage, DeskThreadNewest,
     DeskThreadPage, DeskThreadRead, DeskThreadSend, DeskThreadSent, DeskThreadSpawnedSnapshot,
     DeskThreadStopped,
@@ -45,7 +45,99 @@ fn named_threads(text: &str) -> Vec<u64> {
         })
         .collect()
 }
+type Prepared = Option<Result<Window, String>>;
+
 impl Runtime {
+    /// Capture only the bounded live tail and shared pending parts. The owner
+    /// executes the returned read after releasing the runtime.
+    pub(crate) fn desk_history(
+        &self,
+        thread: Option<u64>,
+        read: &DeskThreadRead,
+        budget: usize,
+    ) -> Option<impl FnOnce() -> Result<Window, String> + use<>> {
+        let body = self.desk.threads.body(thread?)?;
+        if body.conversation.archive.empty() {
+            return None;
+        }
+        let dir = self.desk.threads.dir();
+        let body = body.clone();
+        let read = read.clone();
+        Some(move || body.window(dir.as_deref(), &read, budget))
+    }
+
+    pub(crate) fn desk_command_history(
+        &self,
+        caller: &str,
+        command: &DeskThreadCommand,
+    ) -> Option<impl FnOnce() -> Result<Window, String> + use<>> {
+        let DeskThreadCommand::Read {
+            thread,
+            before,
+            after,
+            ..
+        } = command
+        else {
+            return None;
+        };
+        if !command.valid() {
+            return None;
+        }
+        if let Some(talker) = self.desk_talker(caller).ok()? {
+            self.desk_talk_thread(&talker, *thread).ok()?;
+        }
+        let read = DeskThreadRead {
+            thread: Some(*thread),
+            before: *before,
+            after: *after,
+            ..Default::default()
+        };
+        self.desk_history(Some(*thread), &read, DESK_THREAD_READ_BYTES)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn desk_thread_call(
+        &mut self,
+        call: DeskThreadCall,
+        surface: ActiveSurface,
+    ) -> Result<(Value, bool, Vec<crate::latest_file::Written>), String> {
+        let window = if let DeskThreadCall::Read(read) = &call {
+            self.desk_history(
+                self.desk_thread_call_target(&call),
+                read,
+                DESK_THREAD_PAGE_BYTES,
+            )
+            .map(|load| load())
+        } else {
+            None
+        };
+        self.desk_thread_call_prepared(call, surface, window)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn desk_thread_command(
+        &self,
+        caller: &str,
+        command: &DeskThreadCommand,
+    ) -> Result<Value, String> {
+        let window = self
+            .desk_command_history(caller, command)
+            .map(|load| load());
+        self.desk_thread_command_prepared(caller, command, window)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn desk_thread_page(
+        &self,
+        read: &DeskThreadRead,
+        budget: usize,
+    ) -> Result<DeskThreadPage, String> {
+        let window = self
+            .desk_history(read.thread, read, budget)
+            .map(|load| load());
+        self.desk_thread_page_prepared(read, budget, window)
+    }
+
     /// The thread a call names, when it names one, so its body is read off
     /// the lock before the call runs.
     pub(crate) fn desk_thread_call_target(&self, call: &DeskThreadCall) -> Option<u64> {
@@ -78,10 +170,11 @@ impl Runtime {
     /// changed, and the writes its answer must see on disk first (a thread
     /// delete's), which the caller waits for off the owner thread
     /// (`DeskThreadAnswer::settle`).
-    pub(crate) fn desk_thread_call(
+    pub(crate) fn desk_thread_call_prepared(
         &mut self,
         call: DeskThreadCall,
         surface: ActiveSurface,
+        window: Prepared,
     ) -> Result<(Value, bool, Vec<crate::latest_file::Written>), String> {
         if self.desk.worker.is_none() {
             return Err("desk_unavailable".into());
@@ -117,7 +210,7 @@ impl Runtime {
                 Ok((encode(serde_json::to_value(sent))?, !check, Vec::new()))
             }
             DeskThreadCall::Read(read) => {
-                let page = self.desk_thread_page(&read, DESK_THREAD_PAGE_BYTES)?;
+                let page = self.desk_thread_page_prepared(&read, DESK_THREAD_PAGE_BYTES, window)?;
                 Ok((encode(serde_json::to_value(page))?, false, Vec::new()))
             }
             DeskThreadCall::List(list) => {
@@ -250,6 +343,11 @@ impl Runtime {
                 sent.item = None;
             }
             return Ok(sent);
+        }
+        if let Some(thread) = send.thread
+            && self.desk.threads.history_full(thread)
+        {
+            return Err("desk_thread_unsaved");
         }
         let text = send.text.trim().to_owned();
         let mut files = send.files;
@@ -588,10 +686,11 @@ impl Runtime {
     /// reads what its kind lets it (PRD external-connections B8, B9): a bot
     /// connection its own bot's threads alone, and either kind nothing while
     /// Hide Bot is off (B25).
-    pub(crate) fn desk_thread_command(
+    pub(crate) fn desk_thread_command_prepared(
         &self,
         caller: &str,
         command: &DeskThreadCommand,
+        window: Prepared,
     ) -> Result<Value, String> {
         if !command.valid() {
             return Err("invalid_request".into());
@@ -659,7 +758,9 @@ impl Runtime {
                 };
                 // An item the thread does not hold is refused, and a wait on
                 // one never starts (letter-59046).
+                let window = window.transpose()?;
                 if let Some(after) = after
+                    && window.is_none()
                     && self
                         .desk
                         .threads
@@ -671,7 +772,11 @@ impl Runtime {
                 // A wait is asked again as Hide moves: until it ends, its
                 // answer is that it waits, and no page is made (D-31).
                 let ended = if *wait {
-                    let ended = self.desk_wait_end(*thread, *after);
+                    let ended = self.desk_wait_end_with_history(
+                        *thread,
+                        *after,
+                        window.as_ref().map(|w| w.has_reply),
+                    );
                     if ended.is_none() {
                         self.desk.threads.line(*thread).ok_or("thread_not_found")?;
                         return Ok(json!({"waiting": true}));
@@ -680,7 +785,8 @@ impl Runtime {
                 } else {
                     None
                 };
-                let mut page = self.desk_thread_page(&read, DESK_THREAD_READ_BYTES)?;
+                let mut page =
+                    self.desk_thread_page_prepared(&read, DESK_THREAD_READ_BYTES, window.map(Ok))?;
                 page.ended = ended;
                 serde_json::to_value(page)
             }
@@ -695,10 +801,11 @@ impl Runtime {
     }
 
     /// One page of a thread, its items' text within `budget` bytes.
-    pub(crate) fn desk_thread_page(
+    fn desk_thread_page_prepared(
         &self,
         read: &DeskThreadRead,
         budget: usize,
+        window: Prepared,
     ) -> Result<DeskThreadPage, String> {
         let thread = read
             .thread
@@ -711,72 +818,16 @@ impl Runtime {
         let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
         let body = self.desk.threads.body(thread).ok_or("thread_not_found")?;
         let facts = self.desk_thread_facts_of(thread);
-        // The first post is the page's head, never one of its items, so the
-        // window is cut over the rest and `more` says only that one of them
-        // is left out (review round 2, S7). A read on from an item takes the
-        // items placed after it (`ThreadBody::placed_after`), so the next
-        // read on from the last of them misses none (verify round 5, F4);
-        // one the thread does not hold is refused, never read from the start
-        // again.
-        let placed = match read.after {
-            Some(after) => body.placed_after(after).ok_or("item_not_found")?,
-            None => &body.conversation.items[..],
+        let Window {
+            items: mut page_items,
+            more,
+            newer,
+            ..
+        } = match window {
+            Some(result) => result?,
+            None if body.conversation.archive.empty() => body.window(None, read, budget)?,
+            None => return Err("thread_not_found".into()),
         };
-        let items: Vec<&DeskItem> = placed
-            .iter()
-            .filter(|item| item.id() != body.head.item)
-            .collect();
-        let (start, end) = match read.after {
-            Some(_) => {
-                let start = 0;
-                let mut end = start;
-                let mut bytes = 0;
-                while end < items.len() && end - start < DESK_THREAD_PAGE_ITEMS {
-                    let size = items[end].text_bytes();
-                    if bytes + size > budget && start < end {
-                        break;
-                    }
-                    bytes += size;
-                    end += 1;
-                }
-                (start, end)
-            }
-            None => {
-                let end = match read.before {
-                    Some(before) => items
-                        .iter()
-                        .position(|item| item.id() == before)
-                        .ok_or("item_not_found")?,
-                    None => items.len(),
-                };
-                let mut start = end;
-                let mut bytes = 0;
-                while start > 0 && end - start < DESK_THREAD_PAGE_ITEMS {
-                    let size = items[start - 1].text_bytes();
-                    if bytes + size > budget && start < end {
-                        break;
-                    }
-                    bytes += size;
-                    start -= 1;
-                }
-                (start, end)
-            }
-        };
-        let newer = end < items.len();
-        let mut start = start;
-        // A find's hit before the page's bounds widens it back to that item.
-        if let Some(through) = read.through {
-            let at = items
-                .iter()
-                .position(|item| item.id() == through)
-                .filter(|at| *at < end)
-                .ok_or("item_not_found")?;
-            start = start.min(at);
-        }
-        let mut page_items: Vec<DeskItem> = items[start..end]
-            .iter()
-            .map(|item| (*item).clone())
-            .collect();
         self.desk_fill_chips(&mut page_items);
         let index = self.desk_card_index();
         let mut cards = self.desk_thread_cards(&index, &line.spawned);
@@ -883,7 +934,7 @@ impl Runtime {
                 at_unix_ms: body.head.at_ms,
             },
             items: page_items,
-            more: start > 0,
+            more,
             // What only the agent reads of a waiting message (an answer's
             // question, a source message's context) stays in the thread's
             // file and the seat, never in a read (review S11).
@@ -1110,6 +1161,7 @@ impl Runtime {
 pub(in crate::runtime) enum DeskFindRecord {
     Hits(Vec<u64>),
     File {
+        held: Option<Box<ThreadBody>>,
         thread: u64,
         dir: std::path::PathBuf,
     },
@@ -1209,17 +1261,15 @@ impl Runtime {
                 if self.desk.threads.line(*thread).is_none() {
                     return DeskFindRecord::Missing;
                 }
-                match self.desk.threads.body(*thread) {
-                    Some(body) => DeskFindRecord::Hits(desk_body_hits(body, needle)),
-                    None => self
-                        .desk
-                        .threads
-                        .dir()
-                        .map_or(DeskFindRecord::Missing, |dir| DeskFindRecord::File {
-                            thread: *thread,
-                            dir,
-                        }),
-                }
+                let held = self.desk.threads.body(*thread);
+                self.desk
+                    .threads
+                    .dir()
+                    .map_or(DeskFindRecord::Missing, |dir| DeskFindRecord::File {
+                        held: held.cloned().map(Box::new),
+                        thread: *thread,
+                        dir,
+                    })
             }
         }
     }
@@ -1242,22 +1292,30 @@ fn passes_filter(line: &ThreadLine, filter: Option<&crate::model::DeskBotFilter>
 /// the replies draw them; a letter, a card, a notice and what a turn did
 /// besides its words are not searched, as a session's find searches none.
 pub(in crate::runtime) fn desk_body_hits(
-    body: &crate::desk::thread_store::ThreadBody,
+    body: &ThreadBody,
+    dir: &std::path::Path,
     needle: &str,
+    limit: usize,
+    cancel: &std::sync::atomic::AtomicBool,
 ) -> Vec<u64> {
     let found = |text: &str| text.to_lowercase().contains(needle);
-    let mut hits: Vec<u64> = body
-        .conversation
-        .items
-        .iter()
-        .rev()
-        .filter(|item| item.id() != body.head.item)
-        .filter(|item| match item {
-            DeskItem::User { text, .. } | DeskItem::Reply { text, .. } => found(text),
-            _ => false,
-        })
-        .map(DeskItem::id)
-        .collect();
+    let mut hits = Vec::new();
+    for number in (1..=body.conversation.archive.parts + 1).rev() {
+        if cancel.load(std::sync::atomic::Ordering::SeqCst) {
+            return hits;
+        }
+        let part = body.history_part(Some(dir), number);
+        for item in part.iter().rev() {
+            if item.id() != body.head.item
+                && matches!(item,DeskItem::User{text,..} | DeskItem::Reply{text,..} if found(text))
+            {
+                hits.push(item.id());
+                if hits.len() == limit {
+                    return hits;
+                }
+            }
+        }
+    }
     if found(&body.head.text) {
         hits.push(body.head.item);
     }
@@ -2960,7 +3018,7 @@ pub(super) mod tests {
         sent(&received);
         let body = runtime.desk.threads.body_mut(1).unwrap();
         let mut ids = Vec::new();
-        for at in 0..DESK_THREAD_PAGE_ITEMS + 20 {
+        for at in 0..DESK_THREAD_PAGE_ITEMS * 12 + 20 {
             let id = body.conversation.next_id();
             let text = if at == 0 {
                 "예전 port 8080 이야기".to_owned()
@@ -3036,7 +3094,48 @@ pub(super) mod tests {
         .unwrap();
         let first = through["items"][0]["id"].as_u64();
         assert_eq!(first, Some(ids[0]), "the page reaches back to the hit");
-        assert_eq!(through["items"].as_array().unwrap().len(), ids.len());
+        assert_eq!(
+            through["items"].as_array().unwrap().len(),
+            DESK_THREAD_PAGE_ITEMS
+        );
+        assert_eq!(through["newer"], true);
+        let mut read_back = shown;
+        while read_back.len() < ids.len() {
+            let page = call(
+                &mut runtime,
+                json!({"read":{"thread":1,"before":read_back[0]}}),
+            )
+            .unwrap();
+            let older = page["items"].as_array().unwrap();
+            assert!(!older.is_empty() && older.len() <= DESK_THREAD_PAGE_ITEMS);
+            read_back.splice(0..0, older.iter().map(|item| item["id"].as_u64().unwrap()));
+        }
+        assert_eq!(read_back, ids);
+        let mut after = head;
+        let mut read_back = Vec::new();
+        let loaded = runtime.desk_thread_read_in(Some(crate::runtime::DeskBodyRead {
+            thread: 1,
+            body: crate::desk::thread_store::read_body(&runtime.desk.threads.dir().unwrap(), 1),
+        }));
+        loop {
+            let command = DeskThreadCommand::Read {
+                thread: 1,
+                before: None,
+                after: Some(after),
+                wait: false,
+                device: None,
+            };
+            let page = runtime.desk_thread_command("", &command).unwrap();
+            let items = page["items"].as_array().unwrap();
+            assert!(!items.is_empty() && items.len() <= DESK_THREAD_PAGE_ITEMS);
+            read_back.extend(items.iter().map(|item| item["id"].as_u64().unwrap()));
+            after = *read_back.last().unwrap();
+            if page["newer"] != true {
+                break;
+            }
+        }
+        assert_eq!(read_back, ids);
+        runtime.desk_thread_let_go(loaded);
 
         // An empty term ends it, and a session's section shows again.
         find_event(

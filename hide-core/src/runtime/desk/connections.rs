@@ -108,7 +108,17 @@ impl Runtime {
     /// Why a wait on thread `thread`, read through item `after`, ends now
     /// (D-31, B8, B13), the thread's own reasons and Hide Bot switched off;
     /// none while it should wait on.
+    #[cfg(test)]
     pub(super) fn desk_wait_end(&self, thread: u64, after: Option<u64>) -> Option<DeskWaitEnd> {
+        self.desk_wait_end_with_history(thread, after, None)
+    }
+
+    pub(super) fn desk_wait_end_with_history(
+        &self,
+        thread: u64,
+        after: Option<u64>,
+        has_reply: Option<bool>,
+    ) -> Option<DeskWaitEnd> {
         if self.desk_posts() == DeskPosts::Off {
             return Some(DeskWaitEnd::HideBotOff);
         }
@@ -134,6 +144,7 @@ impl Runtime {
         // round 5, F4; `ThreadBody::placed_after`).
         let newer = match after {
             None => line.last_reply.is_some(),
+            Some(_) if has_reply.is_some() => has_reply == Some(true),
             Some(after) => self
                 .desk
                 .threads

@@ -576,18 +576,29 @@ impl Runtime {
                     },
                 );
             }
-            DeskFindRecord::File { thread, dir } => {
-                Box::new(
-                    move || match crate::desk::thread_store::read_body(&dir, thread) {
-                        Ok(Some(body)) => {
-                            Walked::capped(crate::runtime::desk::desk_body_hits(&body, &needle))
-                        }
-                        Ok(None) | Err(_) => Walked {
+            DeskFindRecord::File { thread, dir, held } => {
+                let cancel = Arc::clone(&cancel);
+                Box::new(move || {
+                    let body = held.or_else(|| {
+                        crate::desk::thread_store::read_body(&dir, thread)
+                            .ok()
+                            .flatten()
+                            .map(Box::new)
+                    });
+                    match body {
+                        Some(body) => Walked::capped(crate::runtime::desk::desk_body_hits(
+                            &body,
+                            &dir,
+                            &needle,
+                            MAX_HITS + 1,
+                            &cancel,
+                        )),
+                        None => Walked {
                             unavailable: Some("unavailable"),
                             ..Walked::default()
                         },
-                    },
-                )
+                    }
+                })
             }
             DeskFindRecord::Posts { posts, dir } => {
                 let cancel = Arc::clone(&cancel);

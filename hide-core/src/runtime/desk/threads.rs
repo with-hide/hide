@@ -405,6 +405,20 @@ impl Threads {
             .is_none_or(|store| !store.body_pending(number) && !store.index_pending())
     }
 
+    /// Retry a stalled writer on admission, keeping the refusal until
+    /// there is room for another turn without losing any pending part.
+    pub(super) fn history_full(&self, number: u64) -> bool {
+        if let Some(body) = self.body(number)
+            && body.conversation.archive.full()
+        {
+            if let Some(store) = &self.store {
+                store.save_body(body.clone());
+            }
+            return true;
+        }
+        false
+    }
+
     /// Lets go of thread `number`'s body once it is on disk.
     pub(super) fn drop_body(&mut self, number: u64) {
         if self
@@ -427,7 +441,8 @@ impl Threads {
     /// index cannot be written over.
     pub(super) fn changed_written(&mut self, number: u64) -> Option<crate::latest_file::Written> {
         let line = self.lines.get_mut(&number)?;
-        if let Some(body) = self.bodies.get(&number) {
+        if let Some(body) = self.bodies.get_mut(&number) {
+            body.conversation.trim();
             line.summarize(body);
             if let Some(store) = &self.store {
                 store.save_body(body.clone());

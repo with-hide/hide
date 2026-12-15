@@ -1150,7 +1150,18 @@ impl Core {
         let (value, changed, saving) = {
             let mut runtime = lock_recover(&self.runtime);
             let loaded = runtime.desk_thread_read_in(read);
-            let answered = runtime.desk_thread_call(call, surface);
+            let window = if let crate::model::DeskThreadCall::Read(request) = &call
+                && let Some(load) =
+                    runtime.desk_history(thread, request, crate::model::DESK_THREAD_PAGE_BYTES)
+            {
+                drop(runtime);
+                let page = load();
+                runtime = lock_recover(&self.runtime);
+                Some(page)
+            } else {
+                None
+            };
+            let answered = runtime.desk_thread_call_prepared(call, surface, window);
             runtime.desk_thread_let_go(loaded);
             let ending = runtime.desk_take_sessions_end();
             let (value, changed, saving) = answered?;
@@ -1178,7 +1189,15 @@ impl Core {
             self.desk_thread_read(crate::runtime::Runtime::desk_thread_command_target(command));
         let mut runtime = lock_recover(&self.runtime);
         let loaded = runtime.desk_thread_read_in(read);
-        let answer = runtime.desk_thread_command(caller, command);
+        let window = if let Some(load) = runtime.desk_command_history(caller, command) {
+            drop(runtime);
+            let page = load();
+            runtime = lock_recover(&self.runtime);
+            Some(page)
+        } else {
+            None
+        };
+        let answer = runtime.desk_thread_command_prepared(caller, command, window);
         runtime.desk_thread_let_go(loaded);
         answer
     }

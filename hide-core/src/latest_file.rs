@@ -243,6 +243,7 @@ fn write_latest<T>(
 /// line there: nothing else is written until the next save tries what
 /// waits again, in the same tiers.
 pub(crate) struct LatestFiles<T: Send + 'static> {
+    companions: Companions<T>,
     thread: &'static str,
     component: &'static str,
     subject: &'static str,
@@ -253,6 +254,10 @@ pub(crate) struct LatestFiles<T: Send + 'static> {
     #[cfg(test)]
     refuse_start: std::sync::atomic::AtomicBool,
 }
+
+/// Work on files owned by a leaf, on the same writer before the leaf is
+/// replaced or removed. A failure keeps the leaf and stops the same queue.
+type Companions<T> = fn(&Path, Option<&T>) -> Result<(), String>;
 
 /// Where a file of a [`LatestFiles`] is written among the files waiting.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -467,6 +472,7 @@ impl<T: Send + 'static> LatestFiles<T> {
             component,
             subject,
             encode,
+            companions: |_, _| Ok(()),
             shared: Arc::new(KeyedShared {
                 keyed: Mutex::new(Keyed {
                     queue: Vec::new(),
@@ -480,6 +486,11 @@ impl<T: Send + 'static> LatestFiles<T> {
             #[cfg(test)]
             refuse_start: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    pub(crate) fn with_companions(mut self, companions: Companions<T>) -> Self {
+        self.companions = companions;
+        self
     }
 
     /// Queues `value` to replace `path`, in its `tier`: a value of the same
@@ -554,6 +565,7 @@ impl<T: Send + 'static> LatestFiles<T> {
             let _ = finished.join();
         }
         let shared = Arc::clone(&self.shared);
+        let companions = self.companions;
         let (component, subject, encode) = (self.component, self.subject, self.encode);
         #[cfg(test)]
         let refused = self.refuse_start.load(std::sync::atomic::Ordering::Relaxed);
@@ -564,7 +576,7 @@ impl<T: Send + 'static> LatestFiles<T> {
         } else {
             std::thread::Builder::new()
                 .name(self.thread.to_owned())
-                .spawn(move || write_each(&shared, component, subject, encode))
+                .spawn(move || write_each(&shared, component, subject, encode, companions))
         };
         match started {
             Ok(handle) => {
@@ -610,6 +622,7 @@ fn write_each<T>(
     component: &str,
     subject: &str,
     encode: fn(&T) -> Result<Vec<u8>, String>,
+    companions: Companions<T>,
 ) {
     loop {
         let waiting = {
@@ -628,7 +641,7 @@ fn write_each<T>(
             }
         };
         let path = &waiting.path;
-        let done = match &waiting.value {
+        let done = companions(path, waiting.value.as_ref()).and_then(|()| match &waiting.value {
             Some(value) => write(path, value, encode),
             None => match std::fs::remove_file(path) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
@@ -636,7 +649,7 @@ fn write_each<T>(
                 }
                 _ => Ok(()),
             },
-        };
+        });
         let mut keyed = shared.keyed.lock().unwrap_or_else(PoisonError::into_inner);
         keyed.writing = None;
         if let Err(reason) = done {

@@ -17,6 +17,8 @@
 //! in the index, so a second start, or a start after the process ended
 //! between two of the move's writes, moves nothing again (B43).
 
+pub(crate) mod archive;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -30,6 +32,8 @@ use crate::model::{
 };
 
 const SCHEMA_VERSION: u32 = 1;
+// Older readers reject a body with parts before they can save just its tail.
+const PAGED_BODY: u32 = 2;
 /// The index's cap: a thousand lines of 64 spawned sessions each, with room;
 /// the writer never writes past it ([`encode`]).
 const INDEX_READ_CAP: u64 = 16 * 1024 * 1024;
@@ -909,14 +913,20 @@ impl ThreadLine {
         self.files = file_count(&body.head.attachments);
         self.attachments = row_attachments(&body.head.attachments);
         let items = &body.conversation.items;
-        self.replies = items
-            .iter()
-            .filter(|item| match item {
-                DeskItem::User { id, .. } => *id != body.head.item,
-                DeskItem::Reply { .. } => !item.holds_only_its_end(),
-                _ => false,
-            })
-            .count() as u32;
+        self.replies = body
+            .conversation
+            .archive
+            .reply_count(body.head.item)
+            .saturating_add(
+                items
+                    .iter()
+                    .filter(|item| match item {
+                        DeskItem::User { id, .. } => *id != body.head.item,
+                        DeskItem::Reply { .. } => !item.holds_only_its_end(),
+                        _ => false,
+                    })
+                    .count() as u32,
+            );
         let last = items.iter().rev().find_map(|item| match item {
             DeskItem::Reply { id, at_ms, .. } if !item.holds_only_its_end() => {
                 Some((*id, *at_ms, item))
@@ -924,7 +934,10 @@ impl ThreadLine {
             _ => None,
         });
         let previous = self.last_reply_to_read.or(self.last_reply);
-        self.last_reply = last.map(|(id, _, _)| id);
+        let archived = last.is_none() && body.conversation.archive.last_reply_part != 0;
+        if !archived {
+            self.last_reply = last.map(|(id, _, _)| id);
+        }
         let ordinary = items.iter().rev().find_map(|item| match item {
             DeskItem::Reply {
                 id,
@@ -937,17 +950,19 @@ impl ThreadLine {
         // displace an explicit mark, a failure or an earlier unread reply.
         let to_read = previous.max(ordinary);
         self.last_reply_to_read = (to_read != self.last_reply).then_some(to_read.unwrap_or(0));
-        self.last_reply_at_ms = last.map(|(_, at_ms, _)| at_ms);
-        self.last_reply_cut = last.is_some_and(|(_, _, item)| {
-            matches!(
-                item,
-                DeskItem::Reply {
-                    state: DeskReplyState::Stopped,
-                    ..
-                }
-            )
-        });
-        self.preview = last.and_then(|(_, _, item)| preview(item, items));
+        if !archived {
+            self.last_reply_at_ms = last.map(|(_, at_ms, _)| at_ms);
+            self.last_reply_cut = last.is_some_and(|(_, _, item)| {
+                matches!(
+                    item,
+                    DeskItem::Reply {
+                        state: DeskReplyState::Stopped,
+                        ..
+                    }
+                )
+            });
+            self.preview = last.and_then(|(_, _, item)| preview(item, items));
+        }
         self.queued = body.queued.len() as u32;
         self.once = body.queued.iter().filter(|message| message.once).count() as u32;
         if body.queued.is_empty() {
@@ -1225,7 +1240,11 @@ fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
         ),
         ThreadFile::Body(body) => (
             serde_json::to_vec(&File {
-                schema_version: SCHEMA_VERSION,
+                schema_version: if body.conversation.archive.empty() {
+                    SCHEMA_VERSION
+                } else {
+                    PAGED_BODY
+                },
                 value: body,
             }),
             BODY_READ_CAP,
@@ -1269,7 +1288,8 @@ impl ThreadStore {
         Self {
             dir,
             bots,
-            files: LatestFiles::new("hide-desk-threads-save", "desk", "desk_threads", encode),
+            files: LatestFiles::new("hide-desk-threads-save", "desk", "desk_threads", encode)
+                .with_companions(archive::companions),
         }
     }
 
@@ -1352,7 +1372,18 @@ pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, S
     let Some(bytes) = read_capped(&path, BODY_READ_CAP)? else {
         return Ok(None);
     };
-    let body: ThreadBody = decode(&bytes)?;
+    let file: File<ThreadBody> = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("could not decode thread {number}: {error}"))?;
+    if !matches!(file.schema_version, SCHEMA_VERSION | PAGED_BODY) {
+        return Err(format!("unknown thread schema {}", file.schema_version));
+    }
+    let body = file.value;
+    if (file.schema_version == PAGED_BODY) == body.conversation.archive.empty() {
+        return Err("thread history does not match its schema".into());
+    }
+    body.conversation
+        .archive
+        .validate(&body.conversation.items)?;
     if body.number != number {
         return Err(format!("holds thread {} instead", body.number));
     }
@@ -1746,6 +1777,7 @@ fn keep_spawned(mut spawned: Vec<ThreadSpawned>) -> Vec<ThreadSpawned> {
 }
 
 fn write(path: &Path, file: &ThreadFile) -> Result<(), String> {
+    archive::companions(path, Some(file))?;
     let bytes = encode(file)?;
     hide_platform::fs::atomic::write_file(path, &bytes, hide_platform::fs::Access::Private)
         .map(|_| ())
@@ -1760,6 +1792,20 @@ fn sweep_orphans(dir: &Path, index: &ThreadIndex) {
     };
     for entry in entries.flatten() {
         let name = entry.file_name();
+        if let Some(number) = name
+            .to_str()
+            .and_then(|name| name.strip_suffix(".parts"))
+            .and_then(|stem| stem.parse::<u64>().ok())
+        {
+            if !index.lines.iter().any(|line| line.number == number)
+                && let Err(reason) = archive::remove(dir, number)
+            {
+                crate::diagnostic!(
+                    serde_json::json!({"component":"desk", "kind":"desk.history_removal_failed","thread":number,"message":reason})
+                );
+            }
+            continue;
+        }
         let Some(number) = name
             .to_str()
             .and_then(|name| name.strip_suffix(".json"))

@@ -12927,6 +12927,7 @@ mod wire_enum_tests {
                 DeskNotice::TurnFailed,
                 DeskNotice::AttachmentsGone,
                 DeskNotice::CommandLeftOut,
+                DeskNotice::HistoryGap,
             ],
         );
         checked.insert("desk_notice");
