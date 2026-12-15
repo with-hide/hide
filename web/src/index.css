@@ -663,11 +663,11 @@ html[data-view-drag="row-resize"] * {
 }
 
 /*
- * The small ask window (`web/src/ask/AskApp.tsx`, Doop 리디자인 ②). Its card casts the same shadow in both themes, Light's
- * floating shadow laid twice, since the card stands over other apps' windows and not on Hide's own dark ground; and while
- * an answer is being written a block in the working colour stands after its last word.
+ * The desktop host's small windows (`web/src/ask/`, Doop 리디자인 ②, ③). A card casts the same shadow in both themes (`WindowCard`),
+ * Light's floating shadow laid twice, since it stands over other apps' windows and not on Hide's own dark ground; and while
+ * an answer is being written in the small ask window a block in the working colour stands after its last word.
  */
-@utility ask-card-shadow {
+@utility window-card-shadow {
   box-shadow: var(--elevation-overlay), var(--elevation-overlay);
 }
 .ask-writing .cm-content > .cm-line:last-child::after {

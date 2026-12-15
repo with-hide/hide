@@ -146,6 +146,8 @@ export class MiniWindow {
       frame: false,
       transparent: true,
       hasShadow: false,
+      // Its shadow's room reaches past the work area, where macOS would push the window back.
+      enableLargerThanScreen: true,
       resizable: false,
       movable: false,
       minimizable: false,

@@ -25,7 +25,7 @@ import { botGlance, GlanceCrumb, GlancePanel, sceneProjects } from "../component
 import { GlanceAutomations } from "../components/desk/glance-automations";
 import { GlanceConnections } from "../components/desk/glance-connections";
 import { AskBox, AskCard } from "../ask/AskApp";
-import { ASK_WINDOW, type AskBundle, type AskImage, type AskUpdate } from "../hostAsk";
+import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskUpdate } from "../hostAsk";
 import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
 import { LineButton } from "../LinkSessions";
@@ -547,7 +547,7 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   return (
     <div className="grid grid-cols-4 items-start bg-card">
       {states.map(({ name, box, talk }) => (
-        <div key={name} data-scene-state={name} style={{ width: ASK_WINDOW.width + ASK_WINDOW.shadow.side * 2 }}>
+        <div key={name} data-scene-state={name} style={{ width: ASK_WINDOW.width + CARD_SHADOW.side * 2 }}>
           <p className="px-xl pt-lg text-subhead font-semibold text-foreground">{name}</p>
           <AskCard platform={platform}>
             {talk ? <div className="px-xs pt-sm pb-xs"><DeskChat size="window" jobs={{}} agents={[]} {...talk} {...CHAT_ACTIONS} /></div> : null}

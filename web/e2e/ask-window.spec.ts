@@ -8,7 +8,7 @@ import path from "node:path";
 import { prepareBotSeat } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
 import { startHided } from "./hided-fixture";
-import { ASK_WINDOW, type AskUpdate } from "../src/hostAsk";
+import { ASK_WINDOW, CARD_SHADOW, type AskUpdate } from "../src/hostAsk";
 
 test.describe.configure({ timeout: 180_000 }); // wait-ok: a fixture, a daemon and its bot seat, started and stopped whole
 
@@ -71,7 +71,7 @@ test("a question from the small window joins the hotkey conversation, answers th
     const ask = await page.context().newPage();
     // The system window holds the card and the room its shadow takes; it opens at its first height, and takes each
     // height its page asks for its card as the host does.
-    const windowOf = (height: number) => ({ width: ASK_WINDOW.width + ASK_WINDOW.shadow.side * 2, height: height + ASK_WINDOW.shadow.top + ASK_WINDOW.shadow.bottom });
+    const windowOf = (height: number) => ({ width: ASK_WINDOW.width + CARD_SHADOW.side * 2, height: height + CARD_SHADOW.top + CARD_SHADOW.bottom });
     await ask.setViewportSize(windowOf(ASK_WINDOW.initialHeight));
     const host = await standInHost(ask);
     const follow = async () => {

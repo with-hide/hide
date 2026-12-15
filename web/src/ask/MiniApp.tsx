@@ -25,6 +25,7 @@ import { cn } from "../lib/utils";
 import type { DeskItem } from "../snapshot";
 import { useShellStore } from "../store";
 import { useAskConnection } from "./AskApp";
+import { WindowCard } from "./WindowCard";
 import { MINI_DONE_MS, type HideMiniBridge, type MiniView } from "./hostMini";
 
 type AskCard = Extract<DeskItem, { kind: "ask" }>;
@@ -49,30 +50,30 @@ export type MiniLineProps = {
   actions?: React.ReactNode;
   onExpand: () => void;
   faded?: boolean;
+  platform: string;
 };
 
 /** The mini's one line as Doop ③ draws it: Hide's face, the dot, the title over one line, the buttons, the expand arrow. */
-export function MiniLine({ tone, title, line, actions, onExpand, faded = false }: MiniLineProps) {
+export function MiniLine({ tone, title, line, actions, onExpand, faded = false, platform }: MiniLineProps) {
   const { t } = useInterfaceTranslation();
   return (
-    <div
-      className={cn("flex min-w-0 items-center gap-sm rounded-lg bg-popover py-sm pr-xs pl-md shadow-overlay transition-opacity", faded && "opacity-(--opacity-dimmed)")}
-      data-mini={tone}
-    >
-      <HideBotFace className="size-(--size-control) rounded-md" />
-      <span aria-hidden="true" className={cn("size-(--size-tab-status-dot) shrink-0 rounded-full", DOT[tone])} />
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-body font-semibold text-foreground" data-mini-title>{title}</span>
-        {/* What is asked is read whole: the line wraps to a second line before it is cut (verify O-V1). */}
-        <span className="line-clamp-2 break-keep text-caption text-subtle-foreground" title={line} data-mini-line>{line}</span>
-      </span>
-      {actions ? <span className="flex shrink-0 items-center gap-xs">{actions}</span> : null}
-      <Hint label={t("ask.mini.expand")}>
-        <Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground" aria-label={t("ask.mini.expand")} onClick={onExpand} data-mini-expand>
-          <Maximize2Icon aria-hidden="true" />
-        </Button>
-      </Hint>
-    </div>
+    <WindowCard platform={platform} className={cn("max-w-full min-w-0 transition-opacity", faded && "opacity-(--opacity-dimmed)")} cardClass="min-w-0 py-sm pr-xs pl-md">
+      <div className="flex min-w-0 flex-1 items-center gap-sm" data-mini={tone}>
+        <HideBotFace className="size-(--size-control) rounded-md" />
+        <span aria-hidden="true" className={cn("size-(--size-tab-status-dot) shrink-0 rounded-full", DOT[tone])} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-body font-semibold text-foreground" data-mini-title>{title}</span>
+          {/* What is asked is read whole: the line wraps to a second line before it is cut (verify O-V1). */}
+          <span className="line-clamp-2 break-keep text-caption text-subtle-foreground" title={line} data-mini-line>{line}</span>
+        </span>
+        {actions ? <span className="flex shrink-0 items-center gap-xs">{actions}</span> : null}
+        <Hint label={t("ask.mini.expand")}>
+          <Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground" aria-label={t("ask.mini.expand")} onClick={onExpand} data-mini-expand>
+            <Maximize2Icon aria-hidden="true" />
+          </Button>
+        </Hint>
+      </div>
+    </WindowCard>
   );
 }
 
@@ -100,7 +101,7 @@ function useScreenCard(thread: number, id: string): AskCard | null {
   return card ?? null;
 }
 
-export function MiniApp({ bridge }: { bridge: HideMiniBridge | null }) {
+export function MiniApp({ bridge, platform }: { bridge: HideMiniBridge | null; platform: string }) {
   const view = useMiniView(bridge);
   useAskConnection();
   useAppearance();
@@ -112,23 +113,24 @@ export function MiniApp({ bridge }: { bridge: HideMiniBridge | null }) {
   }, [bridge, shownId, shownKind]);
   if (!view || view.kind === "idle") return null;
   return (
-    <div className="flex h-screen items-start p-xs">
+    // The card keeps to the corner the host put the window in: the top right on macOS, the bottom right on Windows.
+    <div className={cn("flex h-screen justify-end", platform === "win32" ? "items-end" : "items-start")}>
       {view.kind === "asking" && view.asked === "thread" && view.threadId !== null ? (
-        <ThreadMini key={view.id} view={view} thread={view.threadId} bridge={bridge} />
+        <ThreadMini key={view.id} view={view} thread={view.threadId} bridge={bridge} platform={platform} />
       ) : (
-        <MiniBody key={view.id} view={view} card={null} thread={view.threadId} bridge={bridge} />
+        <MiniBody key={view.id} view={view} card={null} thread={view.threadId} bridge={bridge} platform={platform} />
       )}
     </div>
   );
 }
 
 /** A thread's request: its card is the one answer, which the mini presses as the card's own choice. */
-function ThreadMini({ view, thread, bridge }: { view: Extract<MiniView, { kind: "asking" }>; thread: number; bridge: HideMiniBridge | null }) {
+function ThreadMini({ view, thread, bridge, platform }: { view: Extract<MiniView, { kind: "asking" }>; thread: number; bridge: HideMiniBridge | null; platform: string }) {
   const card = useScreenCard(thread, view.id);
-  return <MiniBody view={view} card={card} thread={thread} bridge={bridge} />;
+  return <MiniBody view={view} card={card} thread={thread} bridge={bridge} platform={platform} />;
 }
 
-function MiniBody({ view, card, thread, bridge }: { view: Exclude<MiniView, { kind: "idle" }>; card: AskCard | null; thread: number | null; bridge: HideMiniBridge | null }) {
+function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<MiniView, { kind: "idle" }>; card: AskCard | null; thread: number | null; bridge: HideMiniBridge | null; platform: string }) {
   const { t } = useInterfaceTranslation();
   const title = useShellStore((s) => (thread !== null ? (threadRow(thread, s.deskThreads)?.title ?? null) : null));
   const [sending, setSending] = useState(false);
@@ -157,6 +159,7 @@ function MiniBody({ view, card, thread, bridge }: { view: Exclude<MiniView, { ki
   if (view.kind === "asking") {
     return (
       <MiniLine
+        platform={platform}
         tone="asking"
         title={t("ask.mini.asking")}
         line={view.line}
@@ -173,6 +176,7 @@ function MiniBody({ view, card, thread, bridge }: { view: Exclude<MiniView, { ki
   if (view.kind === "using") {
     return (
       <MiniLine
+        platform={platform}
         tone="using"
         title={t("ask.mini.using")}
         line={title ?? view.line}
@@ -181,5 +185,5 @@ function MiniBody({ view, card, thread, bridge }: { view: Exclude<MiniView, { ki
       />
     );
   }
-  return <MiniLine tone={view.outcome === "unconfirmed" ? "done" : view.outcome} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
+  return <MiniLine platform={platform} tone={view.outcome === "unconfirmed" ? "done" : view.outcome} title={doneTitle(view, t)} line={title ?? view.line} onExpand={() => void expand()} faded={faded} />;
 }

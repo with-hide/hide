@@ -33,6 +33,7 @@ import type { DeskItem, DeskJob, DeskThreadRow } from "../snapshot";
 import { useShellStore } from "../store";
 import { useConversationFoot } from "../useConversationFoot";
 import { connectShell, type DispatchFn } from "../ws";
+import { WindowCard } from "./WindowCard";
 import { askCall, askKey, bundleFiles, keyHintsFor, modKey, targetWords } from "./ask";
 
 const NOTHING = () => undefined;
@@ -326,22 +327,9 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   );
 }
 
-/**
- * The small window's card in its see-through system window: Windows 11's smaller corners and darker edge on Windows
- * (Doop 리디자인 ②), and its shadow in the room the host keeps around it (`ASK_WINDOW.shadow`). Drawn alone by the gallery.
- */
+/** The small window's card (`WindowCard`), drawn once Hide's appearance is known. Drawn alone by the gallery. */
 export function AskCard({ platform, known = true, cardRef, children }: { platform: string; known?: boolean; cardRef?: RefObject<HTMLDivElement | null>; children: ReactNode }) {
-  const corners = platform === "win32" ? "rounded-md" : "rounded-lg";
-  const { top, side, bottom } = ASK_WINDOW.shadow;
-  return (
-    <div className={cn(!known && "opacity-0")} style={{ paddingTop: top, paddingInline: side, paddingBottom: bottom }}>
-      <div ref={cardRef} className="relative isolate flex flex-col" style={{ maxHeight: Math.min(ASK_WINDOW.maxHeight, window.screen.availHeight) }} data-ask-page="true">
-        {/* Light's values in both themes (`ask-card-shadow`); its own hairline stays under the card's edge. */}
-        <span aria-hidden="true" className={cn("light absolute inset-(--size-hairline) -z-10 ask-card-shadow", corners)} />
-        <div className={cn("flex min-h-0 flex-col gap-sm border bg-popover p-sm text-popover-foreground", corners, platform === "win32" ? "border-input" : "border-border")}>{children}</div>
-      </div>
-    </div>
-  );
+  return <WindowCard platform={platform} className={cn(!known && "opacity-0")} cardRef={cardRef} cardClass="flex-col gap-sm p-sm" maxHeight={Math.min(ASK_WINDOW.maxHeight, window.screen.availHeight)}>{children}</WindowCard>;
 }
 
 /**

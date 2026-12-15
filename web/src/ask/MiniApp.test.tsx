@@ -66,7 +66,7 @@ async function render(view: MiniView) {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root!.render(<TooltipProvider><MiniApp bridge={bridge} /></TooltipProvider>));
+  await act(async () => root!.render(<TooltipProvider><MiniApp bridge={bridge} platform="darwin" /></TooltipProvider>));
   await act(async () => show(view));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 }

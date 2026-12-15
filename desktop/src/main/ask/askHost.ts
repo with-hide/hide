@@ -720,7 +720,7 @@ export class AskHost {
         ...bounds,
         show: false,
         frame: false,
-        // See-through around the card, whose corners, edge and shadow the page draws (`ASK_WINDOW.shadow`).
+        // See-through around the card, whose corners, edge and shadow the page draws (`CARD_SHADOW`).
         transparent: true,
         hasShadow: false,
         // macOS would push a window whose shadow reaches under the menu bar down, and the card with it.

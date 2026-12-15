@@ -21,7 +21,7 @@ export function mountMini(root: Root, params: URLSearchParams) {
   root.render(
     <StrictMode>
       <TooltipProvider>
-        <MiniApp bridge={window.hideMini ?? null} />
+        <MiniApp bridge={window.hideMini ?? null} platform={params.get("platform") ?? "darwin"} />
       </TooltipProvider>
     </StrictMode>,
   );

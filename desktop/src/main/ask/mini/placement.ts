@@ -4,14 +4,15 @@
 import type { Rectangle } from "electron";
 import { MINI_PARAM, MINI_WINDOW } from "../../../../../web/src/ask/hostMini";
 import { isInterfaceLanguage } from "../../../../../web/src/i18n/locale";
+import { windowOf } from "../askWindow";
 
-/** Where the mini stands on a display's work area: top right on macOS, bottom right above the taskbar elsewhere. */
+/** The mini's system window on a display's work area, its card top right on macOS, bottom right above the taskbar elsewhere; the room for its shadow may reach past it. */
 export function miniBounds(platform: NodeJS.Platform, workArea: Rectangle): Rectangle {
   const width = Math.min(MINI_WINDOW.width, workArea.width);
   const height = Math.min(MINI_WINDOW.height, workArea.height);
   const x = workArea.x + workArea.width - width - MINI_WINDOW.margin;
   const y = platform === "darwin" ? workArea.y + MINI_WINDOW.margin : workArea.y + workArea.height - height - MINI_WINDOW.margin;
-  return { x: Math.round(Math.max(workArea.x, x)), y: Math.round(Math.max(workArea.y, y)), width, height };
+  return windowOf({ x: Math.round(Math.max(workArea.x, x)), y: Math.round(Math.max(workArea.y, y)), width, height });
 }
 
 /** The mini's address: the daemon URL with its token kept in the hash, `mini=1`, the language and the OS; null for a language that is not one of the four. */

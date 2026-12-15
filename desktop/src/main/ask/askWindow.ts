@@ -3,7 +3,7 @@
 // the hash as the main window has it, beside the picked target.
 
 import type { Rectangle } from "electron";
-import { ASK_PARAM, ASK_WINDOW } from "../../../../web/src/hostAsk";
+import { ASK_PARAM, ASK_WINDOW, CARD_SHADOW } from "../../../../web/src/hostAsk";
 import { isInterfaceLanguage } from "../../../../web/src/i18n/locale";
 
 /**
@@ -22,10 +22,10 @@ export function askWindowUrl(daemonUrl: string, language: unknown, platform: str
 /** The gap between the target and the small window's card. */
 const GAP = 12;
 
-const SHADOW = ASK_WINDOW.shadow;
+const SHADOW = CARD_SHADOW;
 
 /** The system window of a card: the card with the room its page draws the shadow in around it. */
-function windowOf(card: Rectangle): Rectangle {
+export function windowOf(card: Rectangle): Rectangle {
   return { x: card.x - SHADOW.side, y: card.y - SHADOW.top, width: card.width + SHADOW.side * 2, height: card.height + SHADOW.top + SHADOW.bottom };
 }
 

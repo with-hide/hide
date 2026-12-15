@@ -327,11 +327,14 @@ export type HideAskBridge = {
 };
 
 /**
- * The small window's card: its width, its edge included, and the heights it takes, in CSS pixels (Doop 리디자인 ②).
- * The system window is see-through and larger than the card by `shadow` on each side, where the page draws the card's
- * shadow: the one the system draws comes with a black line around the card on macOS and not at all on Windows.
+ * How much larger than its card the system window of a small window is, on each side, in CSS pixels: the window is
+ * see-through and the page draws the card's shadow there (`WindowCard`), since the one the system draws comes with a
+ * black line around the card on macOS and not at all on Windows. The small ask window's and the screen mini's.
  */
-export const ASK_WINDOW = { width: 382, minHeight: 60, initialHeight: 128, maxHeight: 640, shadow: { top: 12, side: 20, bottom: 28 } } as const;
+export const CARD_SHADOW = { top: 12, side: 20, bottom: 28 } as const;
+
+/** The small window's card: its width, its edge included, and the heights it takes, in CSS pixels (Doop 리디자인 ②). */
+export const ASK_WINDOW = { width: 382, minHeight: 60, initialHeight: 128, maxHeight: 640 } as const;
 
 declare global {
   interface Window {
