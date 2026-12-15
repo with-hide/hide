@@ -1651,7 +1651,7 @@ fn a_bot_s_folder_is_never_a_project() {
             &core,
             crate::node::TEST_NODE,
             &wire(&root.path().join("notes")),
-            true,
+            crate::coordination::FolderStart::Open,
             Duration::from_secs(1)
         )
         .err(),

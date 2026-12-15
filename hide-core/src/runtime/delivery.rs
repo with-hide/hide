@@ -2338,7 +2338,7 @@ impl Runtime {
             // names.
             return Err("reserved_name".into());
         }
-        let open = matches!(&command, Command::Agents { command } if command.opens_folder());
+        let open = matches!(&command, Command::Agents { command } if command.folder_start() == crate::coordination::FolderStart::Open);
         // A Conductor's spawn is one of its mission's workers: refused before
         // the plan is approved or on another machine, and capped in the
         // ledger (PRD software-factory-conductor B4, B11, B12).

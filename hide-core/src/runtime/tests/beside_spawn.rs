@@ -1541,7 +1541,7 @@ fn an_unlisted_folder_waits_for_a_late_child_and_replays_offline() {
             &spawner.runtime,
             node,
             path,
-            true,
+            crate::coordination::FolderStart::Open,
             Duration::from_secs(1)
         )
         .unwrap()
@@ -1586,7 +1586,7 @@ fn unlisted_folder_starts_share_the_open_limit_even_when_a_read_fails() {
             &spawner.runtime,
             crate::node::TEST_NODE,
             "/home/me/notes",
-            true,
+            crate::coordination::FolderStart::Open,
             Duration::from_secs(1),
         )
     };
@@ -2080,6 +2080,8 @@ fn an_automation_spawn_into_a_folder_gone_since_it_was_read_makes_no_pane() {
         "a refused start reserves nothing"
     );
     *spawner.folders.lock().unwrap() = [true].into();
+    // A stale read of the same listed project must not override the node.
+    spawner.runtime.lock().unwrap().catalog_paths = path_read(LOCAL_CHECKOUT, None);
     let child = spawner.spawn_for_automation("run").unwrap();
     assert_eq!(child["pane"], "w2:p1");
     assert_eq!(spawner.count("start_agent"), 1);

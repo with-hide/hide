@@ -1,6 +1,7 @@
 //! A spawn checks an unlisted folder before reserving its start. Keep the
 //! result with the start, never in the project list until a child works there.
 use super::{CheckoutKind, Runtime};
+use crate::coordination::FolderStart;
 use crate::core_calls::{ProjectAsk, ProjectReply, ProjectThere};
 use crate::node_access::{LinkError, NodeLink, call_as};
 use hide_node_link::{ErrorCode, protocol::Call, register::Registrable};
@@ -24,9 +25,10 @@ pub(crate) fn prepare(
     runtime: &Arc<Mutex<Runtime>>,
     device: &str,
     folder: &str,
-    open: bool,
+    start: FolderStart,
     within: Duration,
 ) -> Result<Option<Opening>, String> {
+    let open = start == FolderStart::Open;
     let (node, _slot, local) = {
         let mut core = runtime.lock().map_err(|_| "delivery_unavailable")?;
         if let Some(mut ask) = core.project_ask(device, folder)? {
@@ -40,7 +42,11 @@ pub(crate) fn prepare(
             }));
         }
         if let Some(kind) = core.checkout_kind(device, folder) {
-            CheckoutKind::admit_spawn(Some(kind), folder)?;
+            // An automation checks presence immediately before starting.
+            // A cached missing result cannot stop a run on its own (B23).
+            if !(start == FolderStart::Automation && matches!(kind, CheckoutKind::Unreadable)) {
+                CheckoutKind::admit_spawn(Some(kind), folder)?;
+            }
             return Ok(None);
         }
         if !open {

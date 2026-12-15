@@ -198,20 +198,30 @@ pub const FOLDER_GONE: &str = "spawn_folder_unreadable";
 pub(crate) const AGENT_LIMIT: usize = 2048;
 pub(crate) const SPAWN_LIMIT: usize = 4096;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FolderStart {
+    Open,
+    Listed,
+    Automation,
+}
+
 impl Command {
     /// Only a caller naming a plain folder can open a project. An internal
     /// task or a split must already have a place of its own.
-    pub(crate) fn opens_folder(&self) -> bool {
-        matches!(
-            self,
+    pub(crate) fn folder_start(&self) -> FolderStart {
+        match self {
+            Self::Spawn {
+                task: Some(task), ..
+            } if task.kind == TaskKind::Automation => FolderStart::Automation,
             Self::Spawn {
                 repo: Some(_),
                 branch: None,
                 task: None,
                 beside: false,
                 ..
-            }
-        )
+            } => FolderStart::Open,
+            _ => FolderStart::Listed,
+        }
     }
 }
 

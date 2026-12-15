@@ -1821,14 +1821,15 @@ fn spawn(
             // A retry while another start runs spends no folder reads.
             // Leave the line free during the probe. Take it for real
             // below before the first side effect, even if it was free now.
-            if command.opens_folder() {
+            let start = command.folder_start();
+            if start == super::FolderStart::Open {
                 drop(StartLine::take()?);
             }
             crate::runtime::spawn_folder::prepare(
                 &runtime,
                 device,
                 repo,
-                command.opens_folder(),
+                start,
                 TARGET_CHECK_TIMEOUT,
             )?
         }
