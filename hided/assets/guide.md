@@ -292,8 +292,10 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 - `hide thread read <n>` (or `#<n>`) prints the first post, then the replies up to 64 KiB with a line for each session, letter and question; when earlier replies were left out it names the `--before <item>` that reads them.
 - Reads have the same scope as `hide session` and leave the operator's screen alone.
 - Only the bot in its conversation opens work under its current reply or stops one of its threads.
-  Reuse the opening intent on retry. If eight threads are waiting, tell the operator and try again when one starts.
+  Reuse the opening intent on retry. Use a fresh key for another task or turn. If four bot threads or eight threads in total are waiting, tell the operator and try again when one starts.
   Send new instructions with `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>`.
+  A request returns its result. Use `--kind report` to leave a note without calling the conversation back.
+  Stopping a thread stops a waiting start or the current turn. Its sessions run on.
   Start sessions and missions in the work thread. Use `hide thread ask` there to ask the operator.
 
 ## Where to go next

@@ -169,7 +169,7 @@ pub(super) struct Fold {
 /// intake, and its end lines, marked read.
 #[derive(Default)]
 pub(in crate::runtime) struct Read {
-    pub(super) results: bool,
+    pub(super) results: Vec<u64>,
     pub(super) letters: Vec<String>,
     pub(super) ends: Vec<(String, u64)>,
     asks: Vec<(String, u64)>,
@@ -1116,6 +1116,9 @@ impl Runtime {
             .into_iter()
             .flatten()
             .chain(handed)
+            // A conversation request is answered by the result receipt,
+            // never by asking the operator for a reply to the bot itself.
+            .filter(|owed| !owed.from.starts_with("hide:thread:"))
             .min_by_key(|owed| owed.at_ms)
             .map(|owed| SessionCall::letter(owed, false))
     }
@@ -1198,7 +1201,7 @@ impl Runtime {
     /// for the first time joins the conversation as its sender's line. None
     /// when it owes nothing.
     pub(super) fn desk_fold(&mut self, number: u64) -> Option<Fold> {
-        let results = self.desk_take_results(number);
+        let (results, reporting) = self.desk_take_results(number);
         let parent = &self.desk.parent;
         let letters_open = parent.letters.contains_key(&number);
         let asks: Vec<SessionAsk> = parent
@@ -1229,7 +1232,6 @@ impl Runtime {
         {
             return None;
         }
-        let reporting = !results.is_empty();
         let mut text = results;
         let mut letters = Vec::new();
         if letters_open && let Ok(ledger) = self.delivery_state() {
@@ -1249,10 +1251,22 @@ impl Runtime {
             intake.ids.truncate(LETTERS_PER_TURN);
             if !intake.ids.is_empty() {
                 text.push_str(
-                    "Letters from your sessions. Answer a question with \
+                    "Incoming letters. Answer a question with \
                      `hide letter reply <id> --intent <key> --body <text>`:\n",
                 );
                 text.push_str(intake.context.trim_start_matches('\n'));
+                let request = ledger.letters.iter().any(|letter| {
+                    letter.kind == "request"
+                        && intake.ids.contains(&letter.id)
+                        && letter
+                            .sender
+                            .desk_thread_on(self.node.as_str())
+                            .is_some_and(|room| self.desk.threads.exempt(room))
+                });
+                if request && let Some(line) = self.desk.threads.line_mut(number) {
+                    line.reporting = true;
+                    text.push_str("\nThis is work requested in the conversation. Give the result as your final answer here. Hide returns it automatically.\n");
+                }
                 self.desk_letter_lines(number, &ledger, &intake.ids);
                 letters = intake.ids;
             }

@@ -112,7 +112,8 @@ pub(super) struct Threads {
     /// A result captured early by a follow-up keeps the same gathering
     /// deadline. Only the delay is volatile, never the letter.
     pub(super) settling: HashMap<u64, u64>,
-    pub(super) told_rev: HashMap<u64, u64>,
+    pub(super) results_due: HashMap<u64, u64>,
+    pub(super) told_state: HashMap<u64, (DeskThreadState, Option<u64>)>,
     /// Moves when the sweep deletes threads.
     sweep_rev: u64,
     /// What the sessions each thread started do, as the last pass of
@@ -234,7 +235,8 @@ impl Default for Threads {
             revs: HashMap::new(),
             next_rev: 0,
             settling: HashMap::new(),
-            told_rev: HashMap::new(),
+            results_due: HashMap::new(),
+            told_state: HashMap::new(),
             sweep_rev: 0,
             spawned: BTreeMap::new(),
             made: BTreeMap::new(),
@@ -362,10 +364,6 @@ impl Threads {
             .find(|line| !line.is_conversation())
             .map(|line| line.number)
             .or_else(|| self.lines.keys().next_back().copied())
-    }
-
-    pub(super) fn take_changes(&mut self, room: u64) -> u64 {
-        self.told_rev.insert(room, self.next_rev).unwrap_or(0)
     }
 
     pub(super) fn rev(&self, number: u64) -> u64 {
@@ -803,8 +801,17 @@ impl Threads {
     fn forget(&mut self, number: u64) -> Option<()> {
         if let Some(origin) = self.lines.remove(&number)?.origin {
             self.moved(origin.conversation);
+            if let Some(room) = self.body_mut(origin.conversation) {
+                let results = &mut room.conversation.results;
+                let before = results.len();
+                results.retain(|result| result.thread != number);
+                if before != results.len() {
+                    self.save_body(origin.conversation);
+                }
+            }
         }
-        self.told_rev.remove(&number);
+        self.told_state.remove(&number);
+        self.results_due.remove(&number);
         self.settling.remove(&number);
         self.revs.remove(&number);
         self.spawned.remove(&number);
@@ -1371,7 +1378,7 @@ impl Runtime {
                 && line.ask.is_none()
                 && line.verdict.is_none()
                 && line.queued == 0
-                && !self.desk_has_results(line)
+                && self.desk_pending_result(line).is_none()
                 && line.missions.is_empty()
             {
                 continue;
@@ -2182,6 +2189,24 @@ impl Runtime {
             unreadable: threads.unreadable(),
             bots,
         };
+        // Arm a deadline only on the transition to a finished row. A
+        // child's work may last much longer than its parent's last words.
+        let now = crate::links::now_ms();
+        let threads = &mut self.desk.threads;
+        for &(number, state) in &states {
+            if state == DeskThreadState::Done
+                && threads.line(number).is_some_and(|line| {
+                    line.reporting && line.last_reply.is_some() && !line.last_reply_cut
+                })
+            {
+                threads
+                    .results_due
+                    .entry(number)
+                    .or_insert_with(|| now.saturating_add(super::results::SETTLE_MS));
+            } else {
+                threads.results_due.remove(&number);
+            }
+        }
         if self.snapshot.desk_threads.as_deref() != Some(&section) {
             self.snapshot.desk_threads = Some(Arc::new(section));
             // The `@` menu's threads follow the section, not the next
@@ -2429,7 +2454,7 @@ impl Runtime {
                 None,
             ));
         }
-        if (line.queued > 0 || self.desk_has_results(line) || self.desk_owes(line))
+        if (line.queued > 0 || self.desk_pending_result(line).is_some() || self.desk_owes(line))
             && let Some(blocked) = self.desk_thread_blocked(line)
             && let Some(words) = blocked_words(blocked, self.interface_language())
         {
@@ -2439,7 +2464,9 @@ impl Runtime {
                 .threads
                 .body(line.number)
                 .and_then(|b| b.queued.first())
-                .map_or(line.at_ms, |m| m.id);
+                .map(|m| m.id)
+                .or_else(|| self.desk_pending_result(line))
+                .unwrap_or(line.at_ms);
             let kind = DeskThreadAskKind::Bot { line: words.into() };
             return Some((
                 self.desk_thread_ask_line(line, facts, item, line.at_ms, kind),

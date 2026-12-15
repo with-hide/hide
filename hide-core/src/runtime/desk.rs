@@ -2356,7 +2356,7 @@ impl Runtime {
         // A message came: what was opened ahead of it is its thread's
         // ordinary seat from now (mission-132).
         held.preload = None;
-        let reporting = read.results;
+        let reporting = !read.results.is_empty();
         held.turn = Some(Turn {
             anchor: None,
             tag,
@@ -3302,6 +3302,15 @@ impl Runtime {
         // the next.
         if state == DeskReplyState::Done && !turn.cut {
             self.desk_read_taken(thread, &turn.read);
+            if !turn.read.results.is_empty()
+                && let Some(body) = self.desk.threads.body_mut(thread)
+            {
+                for receipt in &mut body.conversation.results {
+                    if turn.read.results.contains(&receipt.item) {
+                        receipt.text = None;
+                    }
+                }
+            }
         }
         if self.desk.ended.len() == ENDED_TURNS {
             self.desk.ended.pop_front();
