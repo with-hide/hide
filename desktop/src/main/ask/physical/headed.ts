@@ -6,7 +6,7 @@
 // Its state folder is its own and goes when the app quits.
 
 import fs from "node:fs";
-import { AgentDesktopError, parseSnapshot, parseWindows, readEnvelope, type AdSnapshot, type AdWindow } from "../agentDesktop";
+import { AgentDesktopError, parseSnapshot, parseWindows, readEnvelope, type AdRect, type AdSnapshot, type AdWindow } from "../agentDesktop";
 import { ASK_LIMITS } from "../../../../../web/src/hostAsk";
 import { Cancelled, SerialChild } from "../serial";
 import { frontToBack, type MacStack } from "../stack";
@@ -40,14 +40,18 @@ export class HeadedAgentDesktop implements HeadedTool {
     private readonly env: () => Record<string, string | undefined>,
     private readonly home: string,
     /** The order of the windows on the screen, which macOS's list does not give; null where the list has it (Windows). */
-    private readonly stack: Pick<MacStack, "read" | "cancel" | "stop"> | null,
+    private readonly stack: Pick<MacStack, "standing" | "cancel" | "stop"> | null,
+    /** Where the displays stand, in the windows' own unit. */
+    private readonly displays: () => readonly AdRect[],
   ) {}
 
   /** Front to back; with the order unread, whether a window stands over the point is unknown, and the call fails. */
   async windows(): Promise<AdWindow[]> {
-    const [windows, stack] = await Promise.all([this.run(["list-windows"]).then(parseWindows), this.stack?.read() ?? null]);
-    if (this.stack && !stack) throw new AgentDesktopError("read", "stack_unread");
-    return frontToBack(windows, stack);
+    const { stack } = this;
+    if (!stack) return parseWindows(await this.run(["list-windows"]));
+    const [windows, standing] = await Promise.all([this.run(["list-windows"]).then(parseWindows), stack.standing()]);
+    if (!standing) throw new AgentDesktopError("read", "stack_unread");
+    return frontToBack(windows, standing, this.displays());
   }
 
   snapshot(windowId: string): Promise<AdSnapshot> {

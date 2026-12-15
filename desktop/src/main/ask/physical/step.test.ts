@@ -159,6 +159,7 @@ describe("a screen step the operator allowed", () => {
       const outcome = await run(click, w);
       expect(outcome).toMatchObject({ outcome: "failed", code: "target_moved", check: "frame", restored: true });
       expect(outcome.did).toContain("run it with a fresh ref");
+      expect(outcome.did).toContain("twice in a row, do not ask again");
       expect(acts(w)).toEqual([]);
     }
   });
@@ -394,7 +395,9 @@ describe("a screen that is not the one the operator was asked about", () => {
     const over: AdWindow = { id: "w-over", title: "Palette", app_name: "Other", pid: 13, bounds: { x: 460, y: 120, width: 50, height: 50 }, is_focused: false };
     for (const bounds of [over.bounds, undefined]) {
       const covered = world({ windows: [{ ...over, bounds }, TARGET, OTHER] });
-      expect(await run(click, covered)).toMatchObject({ outcome: "failed", code: "not_front", restored: true });
+      const outcome = await run(click, covered);
+      expect(outcome).toMatchObject({ outcome: "failed", code: "not_front", check: "covered", restored: true });
+      expect(outcome.did).toContain("stands over the place");
       expect(acts(covered)).toEqual([]);
     }
     for (const windows of [[{ ...over, bounds: { x: 110, y: 600, width: 50, height: 50 } }, TARGET, OTHER], [{ ...over, minimized: true }, TARGET, OTHER], [TARGET, over, OTHER]]) {

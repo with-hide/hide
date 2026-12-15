@@ -102,7 +102,8 @@ class Halt extends Error {
 const describe = (action: ScreenAction): string => (action.label ? `"${action.label.slice(0, 60)}"` : action.kind);
 
 /** What an agent does once the screen is not the one the operator allowed. */
-const ASK_AGAIN = "; the screen is not the one the operator was asked about, so read the window again and, if the step is still needed, run it with a fresh ref, which asks them anew";
+const ASK_AGAIN = "; the screen is not the one the operator was asked about, so read the window again and, if the step is still needed, run it with a fresh ref, which asks them anew. If this step ended this way twice in a row, do not ask again: tell the operator the screen keeps changing and ask them to press or scroll it themselves";
+const COVERED = "; another window, perhaps Hide's own, stands over the place, so ask the operator to move it or to do this step themselves";
 const CHANGED: ReadonlySet<string> = new Set(["target_changed", "target_moved", "target_ambiguous"]);
 
 /** Whether a window in front of `target`, in a list front to back, stands over `point`; one whose place is not known may. */
@@ -123,7 +124,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     if (stop.stopped) throw new Halt("stopped");
   };
   /** Whether the target window, still the one asked about, is in front with nothing over the point. */
-  const inFront = async (): Promise<{ window: AdWindow; ready: boolean }> => {
+  const inFront = async (): Promise<{ window: AdWindow; ready: boolean; covered: boolean }> => {
     check();
     const windows = await tool.windows();
     const window = windows.find((one) => one.id === action.windowId);
@@ -132,7 +133,8 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     if (window.pid !== asked.pid) throw new Halt("target_moved", "process");
     if (window.title !== action.windowTitle) throw new Halt("target_changed", "title");
     if (!isDeepStrictEqual(window.bounds, asked.frame)) throw new Halt("target_moved", "frame");
-    return { window, ready: window.is_focused && !coveredBy(windows, window, point) };
+    const covered = window.is_focused && coveredBy(windows, window, point);
+    return { window, ready: window.is_focused && !covered, covered };
   };
   /** Reads the window and holds it against what the operator was asked about, part by part. */
   const unchanged = async (window: AdWindow) => {
@@ -157,14 +159,14 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
   const settle = async () => {
     let read = false;
     for (let tries = 0; ; ) {
-      const { window, ready } = await inFront();
+      const { window, ready, covered } = await inFront();
       if (ready && read) return check();
       if (ready) {
         await unchanged(window);
         read = true;
         continue;
       }
-      if (tries >= REFOCUS_LIMIT) throw new Halt("not_front");
+      if (tries >= REFOCUS_LIMIT) throw covered ? new Halt("not_front", "covered") : new Halt("not_front");
       if (tries > 0 || read) refocused += 1;
       tries += 1;
       read = false;
@@ -193,10 +195,11 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
   } catch (error) {
     const what = acting ? `${describe(action)} may have been ${action.kind === "click" ? "pressed" : "scrolled"}: it was cut off while it ran, so read the window` : "nothing was done";
     const code = error instanceof Halt ? error.code : failureCode(error);
+    const next = CHANGED.has(code) ? ASK_AGAIN : code === "not_front" && error instanceof Halt && error.check === "covered" ? COVERED : "";
     result =
       code === "stopped" || stop.stopped
         ? { outcome: "stopped", did: `stopped by the operator: ${what}` }
-        : { outcome: "failed", did: `failed (${code}): ${what}${CHANGED.has(code) ? ASK_AGAIN : ""}`, code, ...(error instanceof Halt && error.check ? { check: error.check } : {}) };
+        : { outcome: "failed", did: `failed (${code}): ${what}${next}`, code, ...(error instanceof Halt && error.check ? { check: error.check } : {}) };
   }
   stop.restoring = true;
   const restored = await restore(tool, front, cursor, options.cursor);

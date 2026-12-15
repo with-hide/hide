@@ -8,10 +8,17 @@
 // macOS's alone.
 
 import { SerialChild } from "./serial";
-import type { AdWindow } from "./agentDesktop";
+import type { AdRect, AdWindow } from "./agentDesktop";
+import { contains } from "./rect";
 
+/** The windows on the screen, front to back, as CoreGraphics tells them. */
+const ON_SCREEN = 'ObjC.import("CoreGraphics"); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0)))';
 /** Window numbers of the normal windows on the screen (layer 0), front to back, as one JSON array. */
-const STACK_SCRIPT = 'ObjC.import("CoreGraphics"); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0))).filter((w) => w.kCGWindowLayer === 0).map((w) => w.kCGWindowNumber))';
+const STACK_SCRIPT = `${ON_SCREEN}.filter((w) => w.kCGWindowLayer === 0).map((w) => w.kCGWindowNumber))`;
+/** Every window on the screen, of any layer, front to back: number, layer, process, alpha, place. */
+const STANDING_SCRIPT = `${ON_SCREEN}.map((w) => [w.kCGWindowNumber, w.kCGWindowLayer, w.kCGWindowOwnerPID, w.kCGWindowAlpha, w.kCGWindowBounds.X, w.kCGWindowBounds.Y, w.kCGWindowBounds.Width, w.kCGWindowBounds.Height]))`;
+/** The layer the pointer's own picture is drawn in (`kCGCursorWindowLevel`), over everything and in nothing's way. */
+const CURSOR_LAYER = 2_147_483_630;
 const STACK_TIMEOUT_MS = 3_000;
 
 /** The window numbers front to back, or null for an answer that is not one. */
@@ -19,6 +26,22 @@ export function parseStack(stdout: string): number[] | null {
   try {
     const value: unknown = JSON.parse(stdout.trim());
     return Array.isArray(value) && value.every((n) => Number.isInteger(n)) ? (value as number[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** One window on the screen, of any layer: an app's own, or a menu, a panel or a palette drawn over them (a layer above 0). */
+export type Standing = { number: number; layer: number; pid: number; bounds: AdRect };
+
+/** The windows that draw something, front to back, or null for an answer that is not a list of them: not the pointer, the desktop's own (under layer 0) or one drawn clear. */
+export function parseStanding(stdout: string): Standing[] | null {
+  try {
+    const value: unknown = JSON.parse(stdout.trim());
+    if (!Array.isArray(value) || !value.every((row) => Array.isArray(row) && row.length === 8 && row.every((n) => typeof n === "number"))) return null;
+    return (value as number[][])
+      .filter(([, layer, , alpha]) => layer! >= 0 && layer! < CURSOR_LAYER && alpha! > 0)
+      .map(([number, layer, pid, , x, y, width, height]) => ({ number: number!, layer: layer!, pid: pid!, bounds: { x: x!, y: y!, width: width!, height: height! } }));
   } catch {
     return null;
   }
@@ -35,10 +58,24 @@ export function stackWindows<W extends AdWindow>(windows: readonly W[], stack: r
   return windows.filter((window) => place(window) !== undefined).sort((a, b) => place(a)! - place(b)!);
 }
 
-/** Every window, those on the screen in the order they stand, front first, then the rest. */
-export function frontToBack<W extends AdWindow>(windows: readonly W[], stack: readonly number[] | null): W[] {
-  const standing = stackWindows(windows, stack);
-  return [...standing, ...windows.filter((window) => !standing.includes(window))];
+/**
+ * Every window, those on the screen in the order they stand, front first,
+ * then the rest. One agent-desktop does not name, drawn over the apps' own
+ * (a menu, a panel, Hide's small windows), stands in the order too, by its
+ * number and place alone; but not one as large as a display, which says
+ * nothing of where it draws: the system keeps clear ones over everything
+ * (Notification Center's, measured on macOS 15.1), so a notification's
+ * banner, drawn in it, cannot be told.
+ */
+export function frontToBack(windows: readonly AdWindow[], standing: readonly Standing[], displays: readonly AdRect[]): AdWindow[] {
+  const ordered = standing.flatMap(({ number, layer, pid, bounds }): AdWindow[] => {
+    if (layer > 0 && displays.some((display) => contains(bounds, display))) return [];
+    const id = `w-${number}`;
+    const listed = windows.find((window) => window.id === id);
+    if (listed) return [listed];
+    return layer > 0 ? [{ id, title: "", app_name: "", pid, bounds, is_focused: false }] : [];
+  });
+  return [...ordered, ...windows.filter((window) => !ordered.includes(window))];
 }
 
 export class MacStack {
@@ -46,8 +83,19 @@ export class MacStack {
 
   /** The stack now, or null when it could not be read (the pick then falls back to agent-desktop's order). */
   async read(): Promise<number[] | null> {
-    const result = await this.child.run("/usr/bin/osascript", ["-l", "JavaScript", "-e", STACK_SCRIPT], STACK_TIMEOUT_MS, () => ({ PATH: "/usr/bin:/bin" })).catch(() => null);
-    return result?.code === 0 ? parseStack(result.stdout) : null;
+    const said = await this.ask(STACK_SCRIPT);
+    return said === null ? null : parseStack(said);
+  }
+
+  /** Every window that draws on the screen now, of any layer, or null when they could not be read. */
+  async standing(): Promise<Standing[] | null> {
+    const said = await this.ask(STANDING_SCRIPT);
+    return said === null ? null : parseStanding(said);
+  }
+
+  private async ask(script: string): Promise<string | null> {
+    const result = await this.child.run("/usr/bin/osascript", ["-l", "JavaScript", "-e", script], STACK_TIMEOUT_MS, () => ({ PATH: "/usr/bin:/bin" })).catch(() => null);
+    return result?.code === 0 ? result.stdout : null;
   }
 
   /** The pick ended: the read in flight, if any, ends. */
