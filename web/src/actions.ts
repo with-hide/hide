@@ -21,6 +21,7 @@ import type { ThemeChoice } from "./theme";
 import { hostBridge, type HostKind } from "./host";
 import { computerTiles, pairedComputer, screenState } from "./computers";
 import { followShow, ownWorkThere } from "./computerWork";
+import { keyboardSession, paneInShownTab, sessionItemOf } from "./sessionCard";
 import {
   closeWithSaveOutcome,
   deleteBuffer,
@@ -117,7 +118,7 @@ import { isLocalNetworkHost } from "./loopbackHost";
 import type { PairingVerb } from "./pairing";
 import type { DispatchFn } from "./ws";
 import { closeShortcutPolicy, drawnViews, keyboardCommandOwner, keyboardInputRevision, keyboardOwner, newTabPolicy } from "./viewFocus";
-import { focusTerminal } from "./terminals";
+import { focusTerminal, terminalShownBeside } from "./terminals";
 import { zoomViewer } from "./viewers/viewerZoom";
 import { submitDrop, type CapturedDrop } from "./explorerDrop";
 import {
@@ -2190,6 +2191,26 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
     followRelation,
 
+    /**
+     * A session pressed inside another session or a mission on a desk (the
+     * list beside the desk, a pane head's children and plan chips, a name in
+     * its conversation, a map's `터미널`; operator decision 2026-12-15): it
+     * opens as a tab of the desk `at` names, by default `source`'s, whose
+     * session stays where it is and which the tab belongs to. One already in
+     * a tab on screen is gone to instead, since a pane shows in one place,
+     * and so is one with no desk in front to open on, one no catalog lists,
+     * and one with a screen of its own (an automation's run, Hide AI's).
+     */
+    openSessionBeside(source: string | null, target: string, at: import("./snapshot").DetailPlace = source ? { pane: source } : "here") {
+      const state = useShellStore.getState();
+      const agent = agentsByPane(allPaneAgents(state.agents, state.rest?.status?.remote)).get(target);
+      if (homeOpening(state.rest, agent) || automationOpening(state.automations, agent)) return this.openListedAgent(target);
+      const item = sessionItemOf(state.rest, state.agents, target);
+      if (item && workspaceInFront() && !ui().overviewOpen && !paneInShownTab(state.rest, target)) return openDetail(item, at);
+      if (source) followRelation(source, target, agent?.identity_label ?? target);
+      else openAgent(target);
+    },
+
     dismissOpening() {
       ui().setOpening(null);
     },
@@ -2981,7 +3002,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const selected = ui().paneConversation;
       useUiStore.setState({ paneConversation: selected?.paneId === paneId ? null : { paneId, session: row.thread_identity }, ...(selected?.paneId === paneId ? { sessionDrafts: visitSessionTerminal(ui().sessionDrafts, paneId) } : {}) });
       if (selected?.paneId === paneId) focusTerminal(paneId);
-      else this.focusPane(paneId);
+      // In a session's tab on a desk the conversation's box takes the keys once it stands, and no pane is chosen for it.
+      else if (!terminalShownBeside(paneId)) this.focusPane(paneId);
     },
 
     /**
@@ -2998,7 +3020,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         return;
       }
       const owner = keyboardOwner();
-      const pane = owner.kind === "pane" ? owner.paneId : useShellStore.getState().focusedPaneId;
+      const pane = owner.kind === "pane" ? owner.paneId : keyboardSession(rest(), keyboardCommandOwner()) ?? useShellStore.getState().focusedPaneId;
       if (pane) this.togglePaneConversation(pane);
     },
 
@@ -4159,7 +4181,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         dispatch({ schema_version: 2, kind: "editor_text_scale", payload: { direction } });
         return;
       }
-      const paneId = keyboardPane();
+      const paneId = keyboardSession(rest(), owner) ?? keyboardPane();
       if (!paneId) return diagnostic("pane_text_scale: no focused pane");
       dispatch({ schema_version: 2, kind: "pane_text_scale", payload: { pane_id: paneId, direction } });
     },
@@ -4594,7 +4616,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       }
       // A pointed-at pane is focused by the pointing; the find bar follows the
       // focused pane, so only the agent's own search needs the target named.
-      const paneId = target ?? keyboardPane();
+      // ⌘F in a session's tab on a desk finds in that session, and its bar stands there.
+      const beside = target === undefined || target === keyboardSession(rest(), keyboardCommandOwner()) ? keyboardSession(rest(), keyboardCommandOwner()) : null;
+      useUiStore.setState({ findBeside: beside });
+      const paneId = target ?? beside ?? keyboardPane();
       // A pane that shows its conversation finds in the conversation's record, not in its terminal or the agent's own find.
       if (paneId && ui().paneConversation?.paneId === paneId) {
         ui().openOverlay("find");

@@ -424,6 +424,16 @@ impl Runtime {
         if let Some(opener) = self.opener_of_pane(pane) {
             return OpenedBy::Agent(Box::new(opener));
         }
+        self.pane_link_terminal(pane)
+            .map_or(OpenedBy::Operator, OpenedBy::Terminal)
+    }
+
+    /// The terminal `pane` holds now, on its machine; none for a pane no
+    /// catalog lists.
+    pub(super) fn pane_link_terminal(
+        &self,
+        pane: &str,
+    ) -> Option<crate::view_feedback::LinkTerminal> {
         let device = crate::address::pane_device(pane).unwrap_or(self.node.as_str());
         self.catalog_workspaces()
             .filter(|workspace| workspace.device_id == device)
@@ -432,11 +442,9 @@ impl Runtime {
             .flat_map(|tab| &tab.panes)
             .find(|row| row.id == pane)
             .and_then(|row| row.terminal_id.clone())
-            .map_or(OpenedBy::Operator, |terminal_id| {
-                OpenedBy::Terminal(crate::view_feedback::LinkTerminal {
-                    device_id: device.to_owned(),
-                    terminal_id,
-                })
+            .map(|terminal_id| crate::view_feedback::LinkTerminal {
+                device_id: device.to_owned(),
+                terminal_id,
             })
     }
 

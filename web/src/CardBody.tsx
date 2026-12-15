@@ -1,19 +1,27 @@
-import { ClipboardListIcon, CoinsIcon, FileDiffIcon, FileTextIcon, FolderGit2Icon, GitBranchIcon, GitPullRequestIcon, ListChecksIcon, SettingsIcon, WaypointsIcon } from "lucide-react";
-import { useContext } from "react";
+import { ClipboardListIcon, CoinsIcon, FileDiffIcon, FileTextIcon, FolderGit2Icon, GitBranchIcon, GitPullRequestIcon, ListChecksIcon, SettingsIcon, SquareTerminalIcon, WaypointsIcon } from "lucide-react";
+import { useContext, useMemo } from "react";
+import { AgentMark } from "./AgentMark";
+import { withActions } from "./actionOverrides";
+import { markTone } from "./agentRow";
+import { botStarter } from "./bots";
 import { cn } from "./lib/utils";
 import { PR_LOOK } from "./prMark";
 import type { Actions } from "./actions";
+import { StatusMark } from "./components/status-mark";
 import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { useInterfaceTranslation } from "./i18n/client";
 import { MissionMap } from "./MissionMap";
 import { MissionTitleField, useMissionRenaming } from "./components/mission-title-field";
 import { missionOf } from "./missions";
+import { agentsByPane, allAgents } from "./paneAgents";
 import { PlanMap } from "./PlanMap";
 import { ProjectCostView, RemainsView, WorktreesView } from "./ProjectDetail";
 import { RunSummaryCard } from "./AutomationRunSummary";
 import { BranchCardView } from "./BranchCard";
 import { PrCardView } from "./PrCard";
+import { SessionCard } from "./SessionPaneCard";
+import { sessionPane, type SessionItem } from "./sessionCard";
 import { SlotSessionRecord } from "./SessionRecord";
 import { cardPath, cardTitle } from "./cardTitle";
 import { OpenerMark } from "./ViewComments";
@@ -44,6 +52,7 @@ export function DetailIcon({ item, className }: { item: DetailItem; className?: 
   const state = useShellStore((s) => item.kind === "pull_request"
     ? catalogWorkspaces(s.rest).find((row) => row.id === item.workspace_id)?.pull_requests?.find((row) => row.number === item.number)?.state ?? null
     : null);
+  if (item.kind === "session") return <SessionIcon item={item} className={className} />;
   if (item.kind === "mission") return <WaypointsIcon aria-hidden="true" className={className} data-detail-mark="mission" />;
   if (item.kind === "plan") return <ListChecksIcon aria-hidden="true" className={className} data-detail-mark="plan" />;
   if (item.kind === "worktrees") return <FolderGit2Icon aria-hidden="true" className={className} data-detail-mark="worktrees" />;
@@ -55,6 +64,25 @@ export function DetailIcon({ item, className }: { item: DetailItem; className?: 
   const look = state ? PR_LOOK[state] : null;
   const Icon = look?.icon ?? GitPullRequestIcon;
   return <Icon aria-hidden="true" className={cn(className, look?.tone)} data-detail-mark={state ?? undefined} />;
+}
+
+/** A session's mark on its tab: its agent's, as every list draws a session; the terminal's while no pane of it is listed. */
+function SessionIcon({ item, className }: { item: SessionItem; className?: string }) {
+  const agent = useShellStore((s) => {
+    const pane = sessionPane(s.rest, item);
+    return pane ? agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(pane.id) ?? null : null;
+  });
+  const kind = agent?.agent_kind ?? item.session?.agent;
+  return kind ? <AgentMark kind={kind} bot={agent ? botStarter(agent) : undefined} profile={agent?.profile} /> : <SquareTerminalIcon aria-hidden="true" className={className} data-detail-mark="session" />;
+}
+
+/** The state of the session a tab shows, as its row in every list says it; nothing while it runs no agent. */
+export function SessionTabMark({ item }: { item: SessionItem }) {
+  const agent = useShellStore((s) => {
+    const pane = sessionPane(s.rest, item);
+    return pane ? agentsByPane(allAgents(s.agents, s.rest?.status?.remote)).get(pane.id) ?? null : null;
+  });
+  return agent?.mark ? <StatusMark mark={agent.mark} human={agent.human_turn !== undefined} className={markTone(agent)} data-session-tab-mark={agent.pane_id} /> : null;
 }
 
 function CardName({ name }: { name: string }) {
@@ -84,6 +112,11 @@ export function CardBody({ item, ownerPane = null, actions }: { item: DetailItem
   const front = useDeskFront(item, useContext(CardOnDesk));
   const ownerRow = useShellStore((s) => (ownerPane ? s.agents.find((row) => row.pane_id === ownerPane) ?? null : null));
   const owner: ViewOpener | null = ownerRow ? { name: ownerRow.identity_label, provider: ownerRow.agent_kind, device_id: ownerRow.device_id, pane_id: ownerRow.pane_id, resumable: false } : null;
+  // A `터미널` inside a map or a plan opens its session on this desk, the session beside it staying where it is.
+  const mapActions = useMemo(() => withActions(actions, { openAgent: (pane) => actions.openSessionBeside(null, pane, "here") }), [actions]);
+  if (item.kind === "session") {
+    return <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-background text-foreground" data-card={item.kind}><SessionCard item={item} actions={actions} /></div>;
+  }
   const key = item.kind === "pull_request" ? `pr:${item.workspace_id}:${item.number}` : item.kind === "mission" ? `mission:${item.mission}` : item.kind === "record" || item.kind === "plan" ? `${item.kind}:${workKey(item.session)}` : item.kind === "branch" ? `branch:${item.workspace_id}:${item.row}:${item.path ?? ""}` : item.kind === "automation_run" ? `automation_run:${item.automation}:${item.run}` : `${item.kind}:${item.workspace_id}`;
   // A run's summary is a page of its own: the tab already names it, so it carries no path line (quiet screens).
   if (item.kind === "automation_run") {
@@ -117,9 +150,9 @@ export function CardBody({ item, ownerPane = null, actions }: { item: DetailItem
         {item.kind === "pull_request"
           ? <PrCardView workspaceId={item.workspace_id} number={item.number} actions={actions} front={front} />
           : item.kind === "mission"
-            ? <MissionMap missionId={item.mission} actions={actions} />
+            ? <MissionMap missionId={item.mission} actions={mapActions} />
             : item.kind === "plan"
-              ? <PlanMap session={item.session} actions={actions} />
+              ? <PlanMap session={item.session} actions={mapActions} />
               : item.kind === "worktrees"
                 ? <WorktreesView workspaceId={item.workspace_id} actions={actions} />
                 : item.kind === "cost"

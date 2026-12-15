@@ -1211,6 +1211,7 @@ impl Runtime {
             self.adopt_pending_tray(key);
         }
         self.reconcile_view_displays();
+        self.settle_session_cards();
         // What is in front of the operator now is seen, and the rows follow
         // whatever the View lists did (PRD unseen-agent-views D-07, D-09).
         self.settle_unseen_views();

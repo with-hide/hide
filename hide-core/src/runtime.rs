@@ -136,6 +136,7 @@ mod rename;
 mod request_view;
 mod session;
 pub(crate) mod session_archive;
+mod session_cards;
 mod session_command;
 mod session_names;
 mod session_state;

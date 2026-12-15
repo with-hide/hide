@@ -265,10 +265,20 @@ impl Runtime {
             DetailPlace::Pane(pane) => Some(pane),
             DetailPlace::Owner => self.detail_owner_pane(&item),
         };
-        match pane {
+        // A session opened beside another belongs to the one it was pressed
+        // in, which is the session in use where no pane was named.
+        let beside = matches!(item, DetailItem::Session { .. })
+            .then(|| pane.clone().or_else(|| self.desk_pane_in_use()))
+            .flatten()
+            .map(|beside| (beside, item.clone()));
+        let opened = match pane {
             Some(pane) => self.open_card_for_pane(pane, item),
             None => self.open_card_in_front(item),
+        };
+        if let Some((beside, card)) = beside {
+            self.keep_session_card_beside(&card, &beside);
         }
+        opened
     }
 
     /// `item` on the tray of the Workspace in front, the tab and keyboard
@@ -348,8 +358,12 @@ impl Runtime {
         place: &Place,
         item: DetailItem,
     ) -> bool {
-        let existing =
-            self.claim_existing_view(key, place, |display| display.card.as_ref() == Some(&item));
+        let existing = self.claim_existing_view(key, place, |display| {
+            display
+                .card
+                .as_ref()
+                .is_some_and(|card| card.same_card(&item))
+        });
         if existing.is_none() && !self.make_view_room(key, place) {
             let error = crate::view_layout::LayoutError::DisplayLimit;
             self.set_error(error.kind(), error.message(), false);
@@ -597,9 +611,11 @@ impl Runtime {
             }
             // A map draws the mission or the plan the snapshot already
             // carries, a project's worktrees and cost what its row and the
-            // usage frame already carry, and a branch card its 제안 row.
+            // usage frame already carry, a branch card its 제안 row, and a
+            // session its pane.
             Some(
-                DetailItem::Mission { .. }
+                DetailItem::Session { .. }
+                | DetailItem::Mission { .. }
                 | DetailItem::Plan { .. }
                 | DetailItem::Worktrees { .. }
                 | DetailItem::Cost { .. }
@@ -774,38 +790,32 @@ impl Runtime {
             .filter(|pane| holds(&session.workspaces, pane))
     }
 
-    /// Whether the catalog that owns `pane` is here and does not list it: a
-    /// pane of this machine is judged against the navigator once it lists any
-    /// pane, a device's against that device's session once it has one, so a
-    /// launch before a session arrives, or a device that is offline, drops no
-    /// card.
+    /// Whether the catalog that owns `pane` is here and does not list it
+    /// (`machine_lists_panes`), so a launch before a session arrives, or a
+    /// device that is offline, drops no card.
     fn detail_pane_closed(&self, pane: &str) -> bool {
-        let lists = |workspaces: &[crate::model::WorkspaceSnapshot], any: bool| {
-            workspaces
+        let device = crate::address::pane_device(pane).unwrap_or(self.node.as_str());
+        self.machine_lists_panes(device) && !self.pane_listed(pane)
+    }
+
+    /// Whether the catalog of `device` is here to say which panes it has:
+    /// this machine's once it lists any pane, a device's once its session
+    /// arrived.
+    pub(super) fn machine_lists_panes(&self, device: &str) -> bool {
+        if device == self.node.as_str() {
+            return self
+                .snapshot
+                .navigator
+                .workspaces
                 .iter()
                 .flat_map(|workspace| &workspace.checkouts)
                 .flat_map(|checkout| &checkout.tabs)
-                .any(|tab| {
-                    if any {
-                        !tab.panes.is_empty()
-                    } else {
-                        tab.panes.iter().any(|row| row.id == pane)
-                    }
-                })
-        };
-        match crate::address::pane_device(pane) {
-            Some(device) => self
-                .snapshot
-                .status
-                .remote
-                .iter()
-                .find(|remote| remote.target_id == device)
-                .and_then(|remote| remote.session.as_ref())
-                .is_some_and(|session| !lists(&session.workspaces, false)),
-            None => {
-                let local = &self.snapshot.navigator.workspaces;
-                lists(local, true) && !lists(local, false)
-            }
+                .any(|tab| !tab.panes.is_empty());
         }
+        self.snapshot
+            .status
+            .remote
+            .iter()
+            .any(|remote| remote.target_id == device && remote.session.is_some())
     }
 }

@@ -24,8 +24,9 @@
 //! of this machine's focus pane as the operator chose it, the device in front
 //! (whose own focus counts while its window shows that pane's tab), whether
 //! this machine's windows show its own screen, the views other machines show
-//! of this one, the agents phones have open, and this machine's panes a
-//! paired machine's screen shows in a window of this one. The focus and the device in
+//! of this one, the agents phones have open, this machine's panes a
+//! paired machine's screen shows in a window of this one, and the panes a
+//! window shows outside their tab (`pane_viewing.rs`). The focus and the device in
 //! front count only while the screen they were chosen on shows: this
 //! machine's own screen while a window of it shows it rather than another
 //! computer's, another machine's view only while that machine shows it. One
