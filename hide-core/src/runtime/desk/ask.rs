@@ -104,7 +104,10 @@ impl Runtime {
         {
             return Err("invalid_request".into());
         }
-        let (title, allow, myself) = screen_ask_words(self.interface_language());
+        let language = confirm
+            .and_then(|card| card.language)
+            .unwrap_or_else(|| self.interface_language());
+        let (title, allow, myself) = screen_ask_words(language);
         if let Some(confirm) = confirm {
             let choices = [confirm.yes.trim().to_owned(), myself.to_owned()];
             let mut confirm = confirm.clone();
@@ -112,7 +115,7 @@ impl Runtime {
             // without its path (`pathless`): where the words hold one, every
             // screen says so, and the operator looks at this computer.
             if pathless(&confirm.text) != confirm.text || pathless(&line) != line {
-                let hidden = screen_path_note(self.interface_language());
+                let hidden = screen_path_note(language);
                 confirm.note = format!("{} {hidden}", confirm.note.trim())
                     .trim()
                     .to_owned();
@@ -678,7 +681,10 @@ mod tests {
     fn a_hard_to_undo_step_is_asked_with_its_whole_text_and_its_own_word() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        bot.runtime.snapshot.ui_state.interface_language = Some(json!("ko"));
+        // With no explicit choice the desktop and daemon can resolve different locales.
+        bot.runtime.snapshot.ui_state.interface_language = None;
+        bot.runtime
+            .set_system_language(Some(crate::model::InterfaceLanguage::English));
         let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let into = heard.clone();
         bot.runtime
@@ -687,11 +693,13 @@ mod tests {
             })));
         let caller = desk_caller_id(bot.grant);
         let node = bot.runtime.node.as_str().to_owned();
-        let confirm = crate::model::ScreenConfirm {
-            text: "첫 줄\n\n  둘째 줄 ".into(),
-            note: "글을 전부 읽지 못했어요.".into(),
-            yes: "보내기".into(),
-        };
+        let confirm: crate::model::ScreenConfirm = serde_json::from_value(json!({
+            "text": "첫 줄\n\n  둘째 줄 ",
+            "note": "글을 전부 읽지 못했어요.",
+            "yes": "보내기",
+            "language": "ko",
+        }))
+        .unwrap();
         let line = "카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?";
         let ask = |runtime: &mut Runtime, line: &str, confirm: &crate::model::ScreenConfirm| {
             runtime
@@ -775,6 +783,7 @@ mod tests {
             let caller = desk_caller_id(bot.grant);
             let node = bot.runtime.node.as_str().to_owned();
             let confirm = crate::model::ScreenConfirm {
+                language: None,
                 text: text.into(),
                 note: String::new(),
                 yes: "보내기".into(),

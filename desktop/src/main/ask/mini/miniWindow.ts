@@ -126,7 +126,9 @@ export class MiniWindow {
       return;
     }
     const daemon = this.deps.daemonUrl();
-    const url = daemon ? miniUrl(daemon, this.deps.language(), process.platform) : null;
+    // A queued confirmation keeps the language it was written in, even when answered here alone.
+    const language = view.kind === "asking" && view.confirm && "language" in view.confirm ? view.confirm.language : this.deps.language();
+    const url = daemon ? miniUrl(daemon, language, process.platform) : null;
     if (!url) {
       this.deps.log.event("ask.mini_unavailable", { daemon: daemon !== null });
       return;

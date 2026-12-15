@@ -3835,6 +3835,8 @@ pub const DESK_KEPT_MAX: usize = 8;
 /// `desktop/src/main/ask/physical/index.ts`).
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize)]
 pub struct ScreenConfirm {
+    /// Language of the question and its action. Older hosts sent only the words.
+    pub language: Option<super::InterfaceLanguage>,
     /// The words that go with the step, exactly as they stand in the app.
     pub text: String,
     /// What of them could not be shown; empty when all are.

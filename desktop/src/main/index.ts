@@ -13,7 +13,7 @@ import { HostLanguage, languageFile } from "./language";
 import { recordUncaught } from "./uncaught";
 import { APP_ID } from "./notificationPermission";
 import { registerRemoteScheme } from "./remoteScreens";
-import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
+import { type AdWindow, AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
 import { AppNotes, appNotesFile } from "./ask/notes/appNotes";
@@ -178,7 +178,9 @@ if (!app.requestSingleInstanceLock()) {
         arrow = new PressArrow(arrowFile(app.getPath("userData")), makeArrowWindow, (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point));
         const notes = new AppNotes({ file: appNotesFile(app.getPath("userData")), on: askOn, log, changed: () => learned.tell() });
         const learned = host.serveAppNotes(notes);
+        const passThrough = (window: AdWindow) => ask?.passesMouse(window) ?? false;
         act = new ActHost({
+          passThrough,
           on: askOn,
           platform: process.platform,
           ownPid: process.pid,
@@ -191,7 +193,7 @@ if (!app.requestSingleInstanceLock()) {
           notes,
         });
         // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
-        const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`, process.platform === "darwin" ? new MacStack() : null, displays);
+        const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`, process.platform === "darwin" ? new MacStack() : null, displays, passThrough);
         headed = tool;
         const actHost = act;
         let takeover: Takeover | null = null;
@@ -225,7 +227,7 @@ if (!app.requestSingleInstanceLock()) {
             }),
           cancel: () => tool.cancel(),
           line: (action) => screenLine(action, language.t),
-          confirmWords: (confirm) => confirmWords(confirm, language.t),
+          confirmWords: (confirm) => confirmWords(confirm, language.t, language.language),
           journal: new FinalJournal(path.join(app.getPath("userData"), "ask-final.json"), (code) => log.event("ask.final_journal_failed", { code })),
           ended: (ids) => host.endScreenAsks(ids),
           show: (view) => shownMini.show(view),
