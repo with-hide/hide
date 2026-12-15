@@ -1170,8 +1170,10 @@ mod tests {
             conversation.source = Some(crate::model::DeskThreadSource::Conversation);
             conversation.state = DeskThreadState::Thinking;
             conversation.title = title.into();
+            let mut thread = row(8, "hide");
+            thread.state = DeskThreadState::Thinking;
             let threads = DeskThreadsSection {
-                rows: vec![row(8, "hide")],
+                rows: vec![thread],
                 bots: vec![DeskBotThreads {
                     bot: "hide".into(),
                     conversation: Some(conversation),
@@ -1182,7 +1184,9 @@ mod tests {
             PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads))
         };
         let frame = serde_json::to_value(project("Hide")).unwrap();
+        // The one frame tells the conversation's state with the threads'.
         assert_eq!(frame["bots"][0]["conversation"]["row"]["state"], "thinking");
+        assert_eq!(frame["rows"][0]["state"], "thinking");
         assert_eq!(frame["rows"].as_array().unwrap().len(), 1);
         assert_eq!(frame["rows"][0]["number"], 8);
         assert!(frame["bots"][0].get("sources").is_none());

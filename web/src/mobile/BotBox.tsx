@@ -109,7 +109,7 @@ const nothing = () => undefined;
 
 /** Gives the keyboard to box `box`, once the sheet over it let go of it. */
 export function focusBotBox(box: string): void {
-  requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-phone-bot-input="${CSS.escape(box)}"]`)?.focus());
+  requestAnimationFrame(() => [...document.querySelectorAll<HTMLElement>("[data-phone-bot-input]")].find((field) => field.dataset.phoneBotInput === box)?.focus());
 }
 
 const NO_AGENTS: readonly DeskAgent[] = [];
