@@ -5,6 +5,7 @@
 //! (`Core::desk_thread_call`), so nothing here reads a file.
 
 mod moved;
+pub(super) use moved::Finds;
 
 use std::collections::{BTreeSet, HashSet};
 
@@ -204,6 +205,7 @@ impl Runtime {
             | DeskThreadCall::Gone(_)
             | DeskThreadCall::List(_)
             | DeskThreadCall::Threads(_)
+            | DeskThreadCall::ThreadsStop(_)
             | DeskThreadCall::BotCreate(_)
             | DeskThreadCall::BotEdit(_)
             | DeskThreadCall::BotDelete(_) => None,
@@ -266,6 +268,10 @@ impl Runtime {
             // Answered by `Core::desk_thread_call`, whose caller's thread
             // reads the records a find needs.
             DeskThreadCall::Threads(_) => Err("invalid_request".into()),
+            DeskThreadCall::ThreadsStop(stop) => {
+                self.desk.threads.finds.stop(&stop);
+                Ok((json!({}), false, Vec::new()))
+            }
             // A bot's settings window, answered to it alone with the
             // refusal's code (PRD Hide Bot 2 B4, B28, B29).
             DeskThreadCall::BotCreate(edit) => {

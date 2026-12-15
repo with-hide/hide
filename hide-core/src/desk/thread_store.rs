@@ -29,7 +29,7 @@ use std::sync::{
 use serde::{Deserialize, Serialize};
 
 use super::{AdapterId, Conversation, NamedSession, Stored};
-use crate::latest_file::{LatestFiles, Tier, keep_first_copy, read_capped};
+use crate::latest_file::{Capped, LatestFiles, Tier, keep_first_copy, read_capped, read_within};
 use crate::model::{
     DeskAttachment, DeskItem, DeskMention, DeskQueuedMessage, DeskReplyState,
     DeskThreadOpener as ThreadOpener, DeskThreadPreview as ThreadPreview,
@@ -1427,11 +1427,46 @@ impl ThreadStore {
 /// Reads thread `number`'s file from `dir`, off the lock.
 /// Thread `number`'s body, none when its file is not there.
 pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, String> {
+    match read_body_within(dir, number, BODY_READ_CAP)? {
+        None => Ok(None),
+        Some(Within::Read { value, .. }) => Ok(Some(value)),
+        Some(Within::Over) => Err(format!("is past the {BODY_READ_CAP} byte cap")),
+    }
+}
+
+/// A read held to what its caller can still take.
+pub(crate) enum Within<T> {
+    /// It is sound as far as can be told, and more than the caller can take.
+    Over,
+    /// `bytes` is what was read for it, or looked through in memory.
+    Read { value: T, bytes: u64 },
+}
+
+/// [`read_body`] while it takes no more than `allowed` bytes; a file past
+/// the cap every read has is an error whatever is allowed.
+pub(crate) fn read_body_within(
+    dir: &Path,
+    number: u64,
+    allowed: u64,
+) -> Result<Option<Within<ThreadBody>>, String> {
     let path = hide_kit::layout::desk_thread_file(dir, number);
-    let Some(bytes) = read_capped(&path, BODY_READ_CAP)? else {
-        return archive::recover(dir, number);
-    };
-    decode_body(&bytes, number).map(Some)
+    let cap = allowed.min(BODY_READ_CAP);
+    match read_within(&path, cap)? {
+        Capped::Over(length) if length <= BODY_READ_CAP && allowed < BODY_READ_CAP => {
+            Ok(Some(Within::Over))
+        }
+        Capped::Over(length) => Err(format!(
+            "is {length} bytes, past the {BODY_READ_CAP} byte cap"
+        )),
+        Capped::Missing => Ok(archive::recover(dir, number)?.map(|value| Within::Read {
+            bytes: archive::text_bytes(&value.conversation.items),
+            value,
+        })),
+        Capped::Bytes(bytes) => Ok(Some(Within::Read {
+            value: decode_body(&bytes, number)?,
+            bytes: bytes.len() as u64,
+        })),
+    }
 }
 
 fn decode_body(bytes: &[u8], number: u64) -> Result<ThreadBody, String> {

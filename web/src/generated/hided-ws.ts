@@ -1390,7 +1390,7 @@ export interface DeskMentionThread {
   state: "asking" | "thinking" | "waiting" | "stopped" | "working" | "done";
 }
 /**
- * One bot's threads, the one that moved last first, at most 50 a page. `place` is `room` (every thread started in Hide, the default) or `outside` (those a connection, a program or a terminal wrote); the lasting conversations stand in `desk_threads.bots[].conversation` and `desk_threads.sources`, never here. `find` finds words in a title, a first post, the line under a title or anything written in a thread, in either case, or a number (`#12` finds 12 and 120). `from` is the `next` of the page before. A core that takes this call sends `desk_threads.bots[].listed`.
+ * One bot's threads, the one that moved last first, at most 50 a page. `place` is `room` (every thread started in Hide, the default) or `outside` (those a connection, a program or a terminal wrote); the lasting conversations stand in `desk_threads.bots[].conversation` and `desk_threads.sources`, never here. `find` finds words in a title, a first post, the line under a title or anything written in a thread, in either case, or a number (`#12` finds 12 and 120). `from` is the `next` of the page before. A thread that moves stands ahead of every `from`, so a list catches up with `until`, the `newest` of a page it read before: only the threads that moved after it. `unread` keeps those of `desk_threads.reads`. `search` names the list that asks and its turn: its next read, or a `threads_stop` of that turn, ends what it still has reading, answered `desk_threads_stopped`. A core that takes this call sends `desk_threads.bots[].listed`.
  */
 export interface DeskThreadsRead {
   bot: string;
@@ -1406,6 +1406,9 @@ export interface DeskThreadsRead {
       };
   find?: string | null;
   from?: null | DeskThreadSpot;
+  until?: null | DeskThreadSpot;
+  unread?: boolean;
+  search?: DeskThreadsSearch;
 }
 /**
  * A place in a bot's threads by when each last moved. A read goes on after it; with `part`, a find goes on inside that same thread.
@@ -1416,12 +1419,21 @@ export interface DeskThreadSpot {
   part?: number;
 }
 /**
- * The answer to `threads`. `rows` are `desk_threads` rows (`DeskThreadRow`). A find reads a bounded part of the record at a time, so a page can hold few rows or none and still name a `next`, the place to go on from; null once every thread was read.
+ * One turn of one list on one screen: `list` is a name no other list has, and `turn` grows each time it is asked for something else. Calls are answered side by side, so a later one can come first: a turn that ended or was passed never reads again, and a stop never reaches a later turn. The lists a socket named end with it.
+ */
+export interface DeskThreadsSearch {
+  list: string;
+  turn: number;
+}
+/**
+ * The answer to `threads`. `rows` are `desk_threads` rows (`DeskThreadRow`). A find reads a bounded part of the record at a time, so a page can hold few rows or none and still name a `next`, the place to go on from; null once every thread was read. `newest` is the thread of the list that moved last, found or not, null in an empty list, and `unreadable` the threads a find could not read whole and found nothing in, so the words may still be there.
  */
 export interface DeskThreadsPage {
   rows: DeskThreadRowLabel[];
   hits: DeskThreadHit[];
   next: null | DeskThreadSpot;
+  newest: null | DeskThreadSpot;
+  unreadable: number[];
 }
 /**
  * The fields of a `desk_threads` row (`DeskThreadRow` in `hide-core/src/model/desk.rs`) that name the thread and say what its turn does now (PRD bot-thread-analysis D-05 to D-07); the row's other fields are outside this contract. The phone's row (`PhoneThreadRow`) carries the same `title` and `working_line`.
@@ -1454,7 +1466,7 @@ export interface DeskThreadHit {
   text: string;
 }
 /**
- * One place a bot's talk from outside came from (`desk_threads.bots[].outside`, the hotkey first, then the one that moved last first, at most 32 with `outside_more` counting the rest): `id` is a connection's, the one its threads' `opener` names, and `name` a connection's or a program's. A connection that was cut stays while it has a thread.
+ * One place a bot's talk from outside came from (`desk_threads.bots[].outside`, the hotkey first, then the one that moved last first, at most 32 with `outside_more` counting the rest, the quietest, never a connection that stands; their threads are still read by `threads`): `id` is a connection's, the one its threads' `opener` names, and `name` a connection's or a program's. A connection that was cut stays while it has a thread.
  */
 export interface DeskOutsidePlace {
   place: DeskThreadPlace;

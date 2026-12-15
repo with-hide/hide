@@ -744,12 +744,31 @@ pub(crate) fn set_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String
     Ok(aside)
 }
 
+/// What a read held to a cap came to.
+pub(crate) enum Capped {
+    Missing,
+    /// It holds more than the cap, this much when it was last measured.
+    Over(u64),
+    Bytes(Vec<u8>),
+}
+
 /// The file's bytes, or `None` when there is no file; a file past `cap` is
 /// refused rather than read.
 pub(crate) fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
+    match read_within(path, cap)? {
+        Capped::Missing => Ok(None),
+        Capped::Over(length) => Err(format!("is {length} bytes, past the {cap} byte cap")),
+        Capped::Bytes(bytes) => Ok(Some(bytes)),
+    }
+}
+
+/// [`read_capped`], saying a file past `cap` apart from one that cannot be
+/// read. The open file is measured and the read itself held to the cap, so
+/// one that grows or is replaced meanwhile costs no more.
+pub(crate) fn read_within(path: &Path, cap: u64) -> Result<Capped, String> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Capped::Missing),
         Err(error) => return Err(format!("could not be opened: {error}")),
     };
     let length = file
@@ -757,12 +776,20 @@ pub(crate) fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, Stri
         .map_err(|error| format!("could not be measured: {error}"))?
         .len();
     if length > cap {
-        return Err(format!("is {length} bytes, past the {cap} byte cap"));
+        return Ok(Capped::Over(length));
     }
     let mut bytes = Vec::with_capacity(length as usize);
-    std::io::Read::read_to_end(&mut std::io::Read::take(file, cap), &mut bytes)
-        .map_err(|error| format!("could not be read: {error}"))?;
-    Ok(Some(bytes))
+    std::io::Read::read_to_end(
+        &mut std::io::Read::take(file, cap.saturating_add(1)),
+        &mut bytes,
+    )
+    .map_err(|error| format!("could not be read: {error}"))?;
+    let read = bytes.len() as u64;
+    Ok(if read > cap {
+        Capped::Over(read)
+    } else {
+        Capped::Bytes(bytes)
+    })
 }
 
 #[cfg(test)]

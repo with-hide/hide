@@ -4,14 +4,18 @@
 //! under the lock; a thread's own record is read after it, on the caller's
 //! thread ([`ThreadsRead::run`]), a bounded number of files at a time.
 
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Weak};
 
 use super::passes_filter;
-use crate::desk::thread_store::{ThreadBody, ThreadLine, read_body};
+use crate::desk::thread_store::{ThreadBody, ThreadLine, Within, read_body_within};
 use crate::handle::FindThreads;
 use crate::model::{
-    DESK_FIND_CHARS, DESK_FOUND_CHARS, DESK_THREAD_ROWS, DeskItem, DeskThreadHit, DeskThreadRow,
-    DeskThreadSpot, DeskThreadsPage, DeskThreadsPlace, DeskThreadsRead,
+    DESK_FIND_CHARS, DESK_FOUND_CHARS, DESK_SEARCH_CHARS, DESK_THREAD_ROWS, DeskItem, DeskNotice,
+    DeskThreadHit, DeskThreadRow, DeskThreadSpot, DeskThreadsPage, DeskThreadsPlace,
+    DeskThreadsRead, DeskThreadsSearch,
 };
 use crate::runtime::Runtime;
 use crate::runtime::desk::threads::{Facts, shown_title};
@@ -21,11 +25,102 @@ use crate::runtime::desk::threads::{Facts, shown_title};
 /// twenty-one answers, each short enough that words typed on meanwhile leave
 /// little behind them.
 const FIND_FILES: usize = 48;
-/// The words one find reads at most before it answers, in bytes. A file
-/// holds at most 8 MiB, so this is two full ones.
-const FIND_BYTES: usize = 16 * 1024 * 1024;
+/// The bytes one find takes in at most before it answers, read from disk or
+/// looked through in memory: a read is held to what is left of them. The
+/// first of an answer is held to a file's own cap alone, 8 MiB, so every
+/// answer moves on.
+const FIND_BYTES: u64 = 16 * 1024 * 1024;
+/// The lists whose last turn is kept at most, the longest quiet leaving
+/// first: more than every window and phone of one machine shows at a time.
+const FIND_LISTS: usize = 64;
 /// The characters kept before the words in a found line too long for a row.
 const FOUND_BEFORE: usize = 24;
+/// What a find answers once its list wants it no more; no window draws it.
+const STOPPED: &str = "desk_threads_stopped";
+
+/// The last turn of each list that asked (`DeskThreadsSearch`): a list
+/// reads one thing at a time, and what it wants no more stops before its
+/// next file. The find itself holds the flag, so an ended one leaves its
+/// turn alone, which keeps a call that comes late from reading for nobody.
+#[derive(Default)]
+pub(in crate::runtime::desk) struct Finds(VecDeque<ListTurn>);
+
+struct ListTurn {
+    list: String,
+    turn: u64,
+    ended: bool,
+    find: Weak<AtomicBool>,
+}
+
+impl Finds {
+    /// The flag of a find `search` starts, in place of the one its list
+    /// still has; stopped from the start when its turn is over.
+    fn begin(&mut self, search: Option<&DeskThreadsSearch>) -> Arc<AtomicBool> {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let Some(search) = search else {
+            return stopped;
+        };
+        let held = self.take(&search.list);
+        let over = held.as_ref().is_some_and(|held| {
+            held.turn > search.turn || (held.turn == search.turn && held.ended)
+        });
+        if over {
+            stopped.store(true, Ordering::SeqCst);
+            self.0.extend(held);
+            return stopped;
+        }
+        if let Some(held) = held {
+            held.stop();
+        }
+        self.keep(ListTurn {
+            list: search.list.clone(),
+            turn: search.turn,
+            ended: false,
+            find: Arc::downgrade(&stopped),
+        });
+        stopped
+    }
+
+    /// Ends turn `search` of its list, and no later one.
+    pub(super) fn stop(&mut self, search: &DeskThreadsSearch) {
+        let held = self.take(&search.list);
+        if let Some(held) = held {
+            if held.turn > search.turn {
+                self.0.push_back(held);
+                return;
+            }
+            held.stop();
+        }
+        self.keep(ListTurn {
+            list: search.list.clone(),
+            turn: search.turn,
+            ended: true,
+            find: Weak::new(),
+        });
+    }
+
+    fn take(&mut self, list: &str) -> Option<ListTurn> {
+        let at = self.0.iter().position(|held| held.list == list)?;
+        self.0.remove(at)
+    }
+
+    fn keep(&mut self, turn: ListTurn) {
+        self.0.push_back(turn);
+        while self.0.len() > FIND_LISTS {
+            if let Some(quiet) = self.0.pop_front() {
+                quiet.stop();
+            }
+        }
+    }
+}
+
+impl ListTurn {
+    fn stop(&self) {
+        if let Some(find) = self.find.upgrade() {
+            find.store(true, Ordering::SeqCst);
+        }
+    }
+}
 
 /// A page decided under the lock, its threads' records still to be read.
 struct ThreadsRead {
@@ -33,8 +128,10 @@ struct ThreadsRead {
     threads: Vec<Thread>,
     /// A thread stands past the last of `threads`.
     more: bool,
+    newest: Option<DeskThreadSpot>,
     needle: String,
     dir: Option<PathBuf>,
+    stopped: Arc<AtomicBool>,
 }
 
 struct Thread {
@@ -59,11 +156,22 @@ enum Found {
 impl Runtime {
     /// Reads what `read` asks for as far as the threads' lines say, and
     /// answers the read of the records that say the rest.
-    pub(crate) fn desk_threads_read(&self, read: &DeskThreadsRead) -> Result<FindThreads, String> {
+    pub(crate) fn desk_threads_read(
+        &mut self,
+        read: &DeskThreadsRead,
+    ) -> Result<FindThreads, String> {
         if self.desk.worker.is_none() {
             return Err("desk_unavailable".into());
         }
+        if read
+            .search
+            .as_ref()
+            .is_some_and(|search| search.list.chars().count() > DESK_SEARCH_CHARS)
+        {
+            return Err("invalid_request".into());
+        }
         let bot = self.desk.bots.live(Some(&read.bot))?.id.clone();
+        let stopped = self.desk.threads.finds.begin(read.search.as_ref());
         let needle: String = read
             .find
             .as_deref()
@@ -74,6 +182,13 @@ impl Runtime {
             .collect::<String>()
             .to_lowercase();
         let order = |line: &ThreadLine| (line.last_at_ms, line.number);
+        let place = |spot: DeskThreadSpot| (spot.at_unix_ms, spot.thread);
+        let unread: Option<HashSet<u64>> = read.unread.then(|| {
+            let section = self.snapshot.desk_threads.as_deref();
+            section.map_or_else(HashSet::new, |section| {
+                section.reads.iter().copied().collect()
+            })
+        });
         let mut lines: Vec<&ThreadLine> = self
             .desk
             .threads
@@ -86,14 +201,30 @@ impl Runtime {
             .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
             .filter(|line| passes_filter(line, read.filter.as_ref()))
             .filter(|line| {
-                read.from.is_none_or(|from| {
-                    let from_at = (from.at_unix_ms, from.thread);
-                    order(line) < from_at || (from.part.is_some() && order(line) == from_at)
-                })
+                unread
+                    .as_ref()
+                    .is_none_or(|unread| unread.contains(&line.number))
             })
             .collect();
         lines.sort_unstable_by_key(|line| std::cmp::Reverse(order(line)));
-        let facts = self.desk_all_thread_facts();
+        let spot = |line: &ThreadLine| DeskThreadSpot {
+            at_unix_ms: line.last_at_ms,
+            thread: line.number,
+            part: None,
+        };
+        let newest = lines.first().map(|line| spot(line));
+        lines.retain(|line| {
+            read.until.is_none_or(|until| order(line) > place(until))
+                && read.from.is_none_or(|from| {
+                    order(line) < place(from) || (from.part.is_some() && order(line) == place(from))
+                })
+        });
+        // A list that only catches up most often finds nothing has moved.
+        let facts = if lines.is_empty() {
+            Default::default()
+        } else {
+            self.desk_all_thread_facts()
+        };
         let none = Facts::default();
         let ai = self.agent_summary();
         let mut threads = Vec::new();
@@ -128,19 +259,17 @@ impl Runtime {
             };
             threads.push(Thread {
                 row: self.desk_thread_row_of(line, facts.get(&line.number).unwrap_or(&none)),
-                spot: DeskThreadSpot {
-                    at_unix_ms: line.last_at_ms,
-                    thread: line.number,
-                    part: None,
-                },
+                spot: spot(line),
                 found,
             });
         }
         let page = ThreadsRead {
             threads,
             more,
+            newest,
             needle,
             dir: self.desk.threads.dir(),
+            stopped,
         };
         Ok(Box::new(move || page.run()))
     }
@@ -149,32 +278,78 @@ impl Runtime {
 impl ThreadsRead {
     /// Reads the records the lines could not answer for and makes the page.
     /// Blocks on the disk, so never on the owner thread.
-    fn run(self) -> DeskThreadsPage {
-        let mut page = DeskThreadsPage::default();
+    fn run(self) -> Result<DeskThreadsPage, String> {
+        let dir = self.dir.as_deref();
+        let mut page = DeskThreadsPage {
+            newest: self.newest,
+            ..DeskThreadsPage::default()
+        };
         let mut budget = Budget::default();
         let mut done: Option<DeskThreadSpot> = None;
         for thread in self.threads {
-            if page.rows.len() == DESK_THREAD_ROWS || budget.spent() {
+            let number = thread.spot.thread;
+            if page.rows.len() == DESK_THREAD_ROWS {
                 page.next = done;
-                return page;
+                return Ok(page);
             }
             let hit = match thread.found {
                 Found::Listed(hit) => Some(hit),
                 Found::Record { held, part } => {
-                    let number = thread.spot.thread;
-                    let body = held.or_else(|| read_file(self.dir.as_deref(), number));
-                    budget.files += 1;
-                    match body.map(|body| {
-                        record_found(&body, self.dir.as_deref(), &self.needle, part, &mut budget)
-                    }) {
-                        None | Some(Walked::Nothing) => None,
-                        Some(Walked::Found(hit)) => Some(Some(hit)),
-                        Some(Walked::Until(part)) => {
+                    if self.stopped.load(Ordering::SeqCst) {
+                        return Err(STOPPED.into());
+                    }
+                    let Some(allowed) = budget.left() else {
+                        page.next = done;
+                        return Ok(page);
+                    };
+                    let mut whole = true;
+                    // A record memory holds is paid for as it is looked
+                    // through, part by part; one from disk as it is read.
+                    let paid = held.is_none();
+                    let body = match held {
+                        Some(body) => Some(body),
+                        None => match read_file(dir, number, allowed) {
+                            Some(Within::Over) => {
+                                page.next = done;
+                                return Ok(page);
+                            }
+                            Some(Within::Read { value, bytes }) => {
+                                budget.charge(bytes);
+                                Some(value)
+                            }
+                            None => {
+                                budget.charge(0);
+                                None
+                            }
+                        },
+                    };
+                    let walked = match body {
+                        None => {
+                            whole = false;
+                            Walked::Nothing
+                        }
+                        Some(body) => Walk {
+                            body: &body,
+                            paid,
+                            dir,
+                            needle: &self.needle,
+                            stopped: &self.stopped,
+                            whole: &mut whole,
+                        }
+                        .back(part, &mut budget)?,
+                    };
+                    if !whole && !matches!(walked, Walked::Found(_)) {
+                        page.unreadable.push(number);
+                    }
+                    match walked {
+                        Walked::Nothing => None,
+                        Walked::Found(hit) => Some(Some(hit)),
+                        Walked::Until(part) => {
                             page.next = Some(DeskThreadSpot {
                                 part: Some(part),
                                 ..thread.spot
                             });
-                            return page;
+                            return Ok(page);
                         }
                     }
                 }
@@ -186,27 +361,47 @@ impl ThreadsRead {
             done = Some(thread.spot);
         }
         page.next = done.filter(|_| self.more);
-        page
+        Ok(page)
     }
 }
 
 #[derive(Default)]
 struct Budget {
     files: usize,
-    bytes: usize,
+    bytes: u64,
 }
 
 impl Budget {
-    fn spent(&self) -> bool {
-        self.files >= FIND_FILES || self.bytes >= FIND_BYTES
+    /// The bytes the next read may take: any a file can hold for the first,
+    /// none once the files or the bytes are used up.
+    fn left(&self) -> Option<u64> {
+        if self.files == 0 {
+            return Some(u64::MAX);
+        }
+        let left = FIND_BYTES.saturating_sub(self.bytes);
+        (self.files < FIND_FILES && left > 0).then_some(left)
+    }
+
+    fn charge(&mut self, bytes: u64) {
+        self.files += 1;
+        self.bytes = self.bytes.saturating_add(bytes);
     }
 }
 
-/// Thread `number`'s record from its file. One that cannot be read holds no
-/// words, said in the log: the rest of the list is still found.
-fn read_file(dir: Option<&Path>, number: u64) -> Option<Box<ThreadBody>> {
-    match read_body(dir?, number) {
-        Ok(body) => body.map(Box::new),
+/// Thread `number`'s record from its file, unless it takes more than
+/// `allowed`. One that is gone or cannot be read is said in the log and in
+/// the page: the rest of the list is still found.
+fn read_file(dir: Option<&Path>, number: u64, allowed: u64) -> Option<Within<Box<ThreadBody>>> {
+    let read = dir
+        .ok_or_else(|| "no threads folder".to_owned())
+        .and_then(|dir| read_body_within(dir, number, allowed))
+        .and_then(|body| body.ok_or_else(|| "no file".to_owned()));
+    match read {
+        Ok(Within::Over) => Some(Within::Over),
+        Ok(Within::Read { value, bytes }) => Some(Within::Read {
+            value: Box::new(value),
+            bytes,
+        }),
         Err(reason) => {
             crate::diagnostic!(serde_json::json!({
                 "component": "desk", "kind": "desk.threads_find_unread",
@@ -251,46 +446,84 @@ enum Walked {
     Until(u64),
 }
 
-/// The newest message of `body` that holds `needle`, the operator's or the
-/// bot's, as [`super::desk_body_hits`] finds them, from part `from` back.
-fn record_found(
-    body: &ThreadBody,
-    dir: Option<&Path>,
-    needle: &str,
-    from: Option<u64>,
-    budget: &mut Budget,
-) -> Walked {
-    let hit = |item, text| {
-        Walked::Found(DeskThreadHit {
-            thread: body.number,
-            item: Some(item),
-            text,
-        })
-    };
-    let newest = body.conversation.archive.parts + 1;
-    let first = from.unwrap_or(newest).min(newest);
-    for number in (1..=first).rev() {
-        // The part asked for is read whatever it costs, so each page moves.
-        if number != first && budget.spent() {
-            return Walked::Until(number);
-        }
-        // The newest part is the record itself, already counted.
-        if number != newest {
-            budget.files += 1;
-        }
-        for item in body.history_part(dir, number).iter().rev() {
-            let (DeskItem::User { text, .. } | DeskItem::Reply { text, .. }) = item else {
-                continue;
+/// One thread's record searched from its newest message back.
+struct Walk<'a> {
+    body: &'a ThreadBody,
+    /// The record was read for this find, so its newest part costs no more.
+    paid: bool,
+    dir: Option<&'a Path>,
+    needle: &'a str,
+    stopped: &'a AtomicBool,
+    /// Turned off by a part that could not be read.
+    whole: &'a mut bool,
+}
+
+impl Walk<'_> {
+    /// The newest message that holds the words, the operator's or the
+    /// bot's, as [`super::desk_body_hits`] finds them, from part `from`
+    /// back.
+    fn back(self, from: Option<u64>, budget: &mut Budget) -> Result<Walked, String> {
+        let Self { body, needle, .. } = self;
+        let hit = |item, text| {
+            Walked::Found(DeskThreadHit {
+                thread: body.number,
+                item: Some(item),
+                text,
+            })
+        };
+        let newest = body.conversation.archive.parts + 1;
+        let first = from.unwrap_or(newest).min(newest);
+        for number in (1..=first).rev() {
+            if self.stopped.load(Ordering::SeqCst) {
+                return Err(STOPPED.into());
+            }
+            let paid = self.paid && number == newest;
+            // The part a page goes on from is read whatever is left, so
+            // each page moves on.
+            let allowed = if paid || (from.is_some() && number == first) {
+                u64::MAX
+            } else {
+                match budget.left() {
+                    Some(left) => left,
+                    None => return Ok(Walked::Until(number)),
+                }
             };
-            budget.bytes = budget.bytes.saturating_add(text.len());
-            if item.id() != body.head.item
-                && let Some(text) = found_line(text, needle)
-            {
-                return hit(item.id(), text);
+            let part = match body.history_part_within(self.dir, number, allowed) {
+                Some(Within::Over) => return Ok(Walked::Until(number)),
+                Some(Within::Read { value, bytes }) => {
+                    if !paid {
+                        budget.charge(bytes);
+                    }
+                    value
+                }
+                None => {
+                    budget.charge(0);
+                    *self.whole = false;
+                    continue;
+                }
+            };
+            for item in part.iter().rev() {
+                let text = match item {
+                    DeskItem::User { text, .. } | DeskItem::Reply { text, .. } => text,
+                    DeskItem::Notice {
+                        notice: DeskNotice::HistoryGap,
+                        ..
+                    } => {
+                        *self.whole = false;
+                        continue;
+                    }
+                    _ => continue,
+                };
+                if item.id() != body.head.item
+                    && let Some(text) = found_line(text, needle)
+                {
+                    return Ok(hit(item.id(), text));
+                }
             }
         }
+        let head = found_line(&body.head.text, needle);
+        Ok(head.map_or(Walked::Nothing, |text| hit(body.head.item, text)))
     }
-    found_line(&body.head.text, needle).map_or(Walked::Nothing, |text| hit(body.head.item, text))
 }
 
 /// The line of `text` that holds `needle` (lowercase), from a little before
@@ -592,6 +825,239 @@ mod tests {
         );
     }
 
+    /// A thread that moves while a find goes on stands ahead of where it
+    /// goes on from, so the list reads what moved past the newest it saw,
+    /// and the words written meanwhile are found in no line the window has.
+    #[test]
+    fn what_moved_while_a_list_was_read_is_read_again_by_itself() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let made: Vec<u64> = (1..=super::FIND_FILES as u64 + 2)
+            .map(|at| thread(&mut runtime, "조용한 글", at, |_| {}))
+            .collect();
+        let find = |more: Value| {
+            let mut read = json!({"bot": "hide", "find": "찾을 말"});
+            read.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            read
+        };
+        let first = read(&mut runtime, find(json!({})));
+        assert!(numbers(&first).is_empty());
+        assert_eq!(
+            first["newest"],
+            json!({"at_unix_ms": made.len(), "thread": made.last()})
+        );
+        // The oldest, not read yet, takes the words and a later one on.
+        say(&mut runtime, made[0], &["찾을 말", "다른 말"]);
+        runtime.desk.threads.line_mut(made[0]).unwrap().last_at_ms = 1_000;
+        let rest = read(&mut runtime, find(json!({"from": first["next"]})));
+        assert_eq!((numbers(&rest), &rest["next"]), (vec![], &Value::Null));
+        let moved = read(&mut runtime, find(json!({"until": first["newest"]})));
+        assert_eq!(numbers(&moved), [made[0]]);
+        assert_eq!(
+            moved["newest"],
+            json!({"at_unix_ms": 1_000, "thread": made[0]})
+        );
+        let still = read(&mut runtime, find(json!({"until": moved["newest"]})));
+        assert_eq!((numbers(&still), &still["next"]), (vec![], &Value::Null));
+    }
+
+    /// Bot contract B17, B19: 읽을 것 counts the threads started in Hide and
+    /// is read whole past the rows a window holds; an answer to something
+    /// outside counts in its place alone.
+    #[test]
+    fn every_thread_to_read_is_listed_and_an_outside_one_is_not_counted_there() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let answered = |line: &mut ThreadLine| {
+            line.last_reply = Some(2);
+            line.last_reply_at_ms = Some(line.last_at_ms);
+        };
+        let many = DESK_THREAD_ROWS as u64 + crate::model::DESK_LIVE_ROWS as u64 + 5;
+        let made: Vec<u64> = (1..=many)
+            .map(|at| thread(&mut runtime, "글", at, answered))
+            .collect();
+        let quiet = thread(&mut runtime, "다 읽은 글", 5_000, |_| {});
+        let away = thread(&mut runtime, "조회수", 6_000, |line| {
+            from_connection("Hermes")(line);
+            answered(line);
+        });
+        runtime.compose_desk_threads();
+        let section = serde_json::to_value(runtime.snapshot.desk_threads.as_deref()).unwrap();
+        assert!(
+            section["reads"].as_array().unwrap().contains(&json!(away)),
+            "the sidebar still lists it"
+        );
+        assert_eq!(section["bots"][0]["counts"]["reads"], many);
+        assert_eq!(section["bots"][0]["outside_unread"], true);
+        let mut from = Value::Null;
+        let mut listed = Vec::new();
+        loop {
+            let page = read(
+                &mut runtime,
+                json!({"bot": "hide", "unread": true, "from": from}),
+            );
+            listed.extend(numbers(&page));
+            from = page["next"].clone();
+            if from.is_null() {
+                break;
+            }
+        }
+        let newest: Vec<u64> = made.into_iter().rev().collect();
+        assert_eq!(listed, newest);
+        assert!(!listed.contains(&quiet));
+    }
+
+    /// A record that cannot be read, or an older part of one, may hold the
+    /// words, so the answer names its thread; what could be read is found.
+    #[test]
+    fn a_find_names_the_threads_it_could_not_read_whole() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let broken = thread(&mut runtime, "깨진 글", 10, |_| {});
+        let cut = thread(&mut runtime, "긴 글", 20, |_| {});
+        let mut words = vec!["찾을 말"];
+        words.resize(1_300, "다른 말");
+        say(&mut runtime, cut, &words);
+        let sound = thread(&mut runtime, "성한 글", 30, |_| {});
+        say(&mut runtime, sound, &["찾을 말"]);
+        for number in [broken, cut, sound] {
+            rest_on_disk(&mut runtime, number);
+        }
+        let dir = runtime.desk.threads.dir().unwrap();
+        std::fs::write(hide_kit::layout::desk_thread_file(&dir, broken), "{").unwrap();
+        let parts = dir.join(format!("{cut}.parts"));
+        for part in std::fs::read_dir(&parts).unwrap() {
+            std::fs::write(part.unwrap().path(), "{").unwrap();
+        }
+        let page = read(&mut runtime, json!({"bot": "hide", "find": "찾을 말"}));
+        assert_eq!(numbers(&page), [sound]);
+        assert_eq!(page["unreadable"], json!([cut, broken]));
+        assert_eq!(page["next"], Value::Null);
+    }
+
+    /// A list has one find at a time. Its next turn, or a stop, ends the one
+    /// still reading whatever order the calls come in, and never a later
+    /// turn's or another list's.
+    #[test]
+    fn a_find_no_list_wants_any_more_stops() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let quiet = thread(&mut runtime, "글", 1, |_| {});
+        rest_on_disk(&mut runtime, quiet);
+        let find = |runtime: &mut Runtime, list: &str, turn: u64| {
+            let read =
+                json!({"bot": "hide", "find": "찾을 말", "search": {"list": list, "turn": turn}});
+            runtime
+                .desk_threads_read(&serde_json::from_value(read).unwrap())
+                .unwrap()
+        };
+        let stop = |runtime: &mut Runtime, list: &str, turn: u64| {
+            let stop = json!({"threads_stop": {"list": list, "turn": turn}});
+            call(runtime, stop).unwrap();
+        };
+        let ends = |find: crate::handle::FindThreads| find().err();
+        let stopped = Some("desk_threads_stopped".to_owned());
+
+        let replaced = find(&mut runtime, "a", 1);
+        let newer = find(&mut runtime, "a", 2);
+        let other = find(&mut runtime, "b", 1);
+        stop(&mut runtime, "a", 1);
+        assert_eq!(ends(replaced), stopped);
+        assert_eq!(
+            ends(newer),
+            None,
+            "a stop that comes late ends its own turn"
+        );
+        assert_eq!(ends(other), None, "another list reads on");
+        let late = find(&mut runtime, "a", 1);
+        assert_eq!(ends(late), stopped, "a read that comes late reads nothing");
+        let left = find(&mut runtime, "b", 2);
+        stop(&mut runtime, "b", 2);
+        assert_eq!(ends(left), stopped);
+        let after = find(&mut runtime, "b", 2);
+        assert_eq!(ends(after), stopped, "nor one whose stop came first");
+        for list in 0..=super::FIND_LISTS {
+            stop(&mut runtime, &format!("c-{list}"), 1);
+        }
+        assert_eq!(runtime.desk.threads.finds.0.len(), super::FIND_LISTS);
+    }
+
+    /// A find takes in no more than its share, whatever is in the records:
+    /// from disk, or looked through where memory still holds them.
+    #[test]
+    fn a_find_takes_in_a_bounded_number_of_bytes_at_a_time() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let heavy = "가".repeat(super::FIND_BYTES as usize / 3 / 3);
+        let made: Vec<u64> = (1..=4)
+            .map(|at| {
+                let number = thread(&mut runtime, "무거운 글", at, |_| {});
+                let body = runtime.desk.threads.body_mut(number).unwrap();
+                body.head.text = heavy.clone();
+                rest_on_disk(&mut runtime, number);
+                number
+            })
+            .collect();
+        let first = read(&mut runtime, json!({"bot": "hide", "find": "찾을 말"}));
+        assert_eq!(first["next"]["thread"], made[2], "two files, not three");
+        let rest = read(
+            &mut runtime,
+            json!({"bot": "hide", "find": "찾을 말", "from": first["next"]}),
+        );
+        assert_eq!(rest["next"], Value::Null);
+
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let made: Vec<u64> = (1..=4)
+            .map(|at| {
+                let number = thread(&mut runtime, "들고 있는 글", at, |_| {});
+                say(&mut runtime, number, &[&heavy]);
+                number
+            })
+            .collect();
+        let first = read(&mut runtime, json!({"bot": "hide", "find": "찾을 말"}));
+        assert_eq!(
+            first["next"],
+            json!({"at_unix_ms": 1, "thread": made[0], "part": 1}),
+            "three records in memory, not four"
+        );
+        let rest = read(
+            &mut runtime,
+            json!({"bot": "hide", "find": "찾을 말", "from": first["next"]}),
+        );
+        assert_eq!(rest["next"], Value::Null);
+    }
+
+    /// The places past the cap leave the longest at rest first, and one a
+    /// connection still stands in never.
+    #[test]
+    fn the_quietest_places_leave_the_outside_list_and_a_standing_connection_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        thread(&mut runtime, "가장 오래된 말", 1, from_connection("Hermes"));
+        for at in 2..=crate::model::DESK_OUTSIDE_PLACES as u64 + 2 {
+            thread(&mut runtime, "말", at, |line| {
+                line.opener = DeskThreadOpener::Operator {
+                    from: Some(format!("program-{at}")),
+                };
+                line.source = Some(DeskThreadSource::Program);
+            });
+        }
+        let compose = |stands: bool| {
+            let mut outside = super::super::super::overview::Outside::default();
+            for line in runtime.desk.threads.lines() {
+                outside.add(line);
+            }
+            let (places, more) = outside.compose(|id| stands && id == "id-Hermes");
+            assert_eq!((places.len(), more), (crate::model::DESK_OUTSIDE_PLACES, 2));
+            places.last().unwrap().name.clone().unwrap()
+        };
+        assert_eq!(compose(false), "program-3");
+        assert_eq!(compose(true), "Hermes");
+    }
+
     /// The call and its answer are what `contracts/hided-ws.schema.json` says.
     #[test]
     fn the_contract_names_what_the_call_takes_and_answers() {
@@ -619,6 +1085,8 @@ mod tests {
         let every = json!({
             "bot": "hide", "place": "room", "filter": {"kind": "no_project"}, "find": "말",
             "from": {"at_unix_ms": 99, "thread": 99, "part": 1},
+            "until": {"at_unix_ms": 1, "thread": 1}, "unread": false,
+            "search": {"list": "list-1", "turn": 1},
         });
         assert_eq!(names(&every), names(&defs["deskThreadsRead"]["properties"]));
         let page = read(&mut runtime, json!({"bot": "hide", "find": "첫"}));

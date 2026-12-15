@@ -101,6 +101,9 @@ pub(super) struct Threads {
     /// The one owner-thread call reading this body or its older parts
     /// outside the lock. Reports can still change or delete the thread.
     pub(super) reading: Option<u64>,
+    /// The finds over many threads that still read outside the lock
+    /// (`thread_call/moved.rs`).
+    pub(super) finds: super::thread_call::Finds,
     /// Why the folder could not be read, which refuses every post: the
     /// files stay for the build that can read them.
     unreadable: Option<String>,
@@ -231,6 +234,7 @@ impl Default for Threads {
             lines: BTreeMap::new(),
             bodies: BTreeMap::new(),
             reading: None,
+            finds: Default::default(),
             unreadable: None,
             revs: HashMap::new(),
             next_rev: 0,
