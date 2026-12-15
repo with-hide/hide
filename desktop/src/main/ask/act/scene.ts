@@ -1,0 +1,151 @@
+// What a screen step was asked about (mission-156 takeover): the operator
+// allows one exact action on one exact screen. `sceneOf` takes that screen's
+// fingerprint from one read: the window, what the mouse is for and what is
+// around it, and what else stands at the point. The act host takes it when
+// it asks (`ActHost.askAbout`), and the screen step takes it again, the same
+// way, right before the mouse acts (`../physical/step.ts`): any difference
+// means the screen is not the one that was allowed, so nothing is done and
+// the agent asks again. Nothing here looks for an element that moved.
+
+import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
+import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
+import { hiddenByState } from "../roles";
+import { holds, intersect } from "../rect";
+import { isSendControl, type PhysicalPoint, type PhysicalTarget } from "./contract";
+import { alike, effectScope, isNodeVisible, nodesWhere, PRESSED_ROLES, scrolls, scrollsOnly, shownWhole } from "./ladders";
+
+export type SceneRead = { window: { pid: number; bounds?: AdRect }; snapshot: AdSnapshot };
+
+/** One read's fingerprint of what a step is for, and where the mouse goes there. */
+export type Scene = { target: PhysicalTarget; point: PhysicalPoint };
+
+/**
+ * Why a read gives no screen step: what it is for does not show (`moved`),
+ * another of its name shows too (`ambiguous`), something stands over the
+ * point (`covered`), or a click there sends (`sends`).
+ */
+export type SceneRefusal = "moved" | "ambiguous" | "covered" | "sends";
+
+/** The parts a fingerprint is compared by, for the log: which one changed, never what it held. */
+export const SCENE_PARTS = ["frame", "around", "line", "beside", "complete"] as const;
+export type ScenePart = (typeof SCENE_PARTS)[number];
+
+/** Parts of a window drawn over the rest of it. */
+const OVER_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog", "alert", "sheet", "popover", "menu"]);
+/** Controls that take a press meant for what is drawn inside them. */
+const BUTTON_ROLES: ReadonlySet<string> = new Set(["button", "menubutton"]);
+
+const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+/**
+ * All a read says of one node by itself, but its ref, which is new in every
+ * read, and the keyboard focus, which Hide itself moves when it brings the
+ * window forward for the step.
+ */
+const own = (node: AdNode): unknown[] => [
+  node.role,
+  node.subrole,
+  node.name,
+  node.value,
+  node.description,
+  (node.states ?? []).filter((state) => state !== "focused").sort(),
+  [...(node.available_actions ?? [])].sort(),
+  node.bounds,
+];
+const whole = (node: AdNode): unknown[] => [own(node), node.children_count, node.subtree_truncated, (node.children ?? []).map(whole)];
+
+/** Where `node` stands in `tree`, as the place of each child on the way down to it, or null when it is not in it. */
+export function placeIn(tree: AdNode, node: AdNode): number[] | null {
+  if (tree === node) return [];
+  for (const [index, child] of (tree.children ?? []).entries()) {
+    const rest = placeIn(child, node);
+    if (rest) return [index, ...rest];
+  }
+  return null;
+}
+
+/** The nodes from `tree` down to `place`, both ends included, or null when nothing stands there. */
+function lineTo(tree: AdNode, place: readonly number[]): AdNode[] | null {
+  const line = [tree];
+  for (const index of place) {
+    const next = line[line.length - 1]!.children?.[index];
+    if (!next) return null;
+    line.push(next);
+  }
+  return line;
+}
+
+/**
+ * The middle of `shown` as a whole screen unit the mouse can go to, strictly
+ * inside it: rounding never takes it onto or past an edge, and what shows
+ * one unit or less is too little to point at.
+ */
+export function pointIn(shown: AdRect | null, unit: "point" | "pixel"): PhysicalPoint | null {
+  if (!shown || !(shown.width > 1) || !(shown.height > 1)) return null;
+  return { x: Math.round(shown.x + shown.width / 2), y: Math.round(shown.y + shown.height / 2), unit };
+}
+
+/** The part of `frame` that shows every one of `nodes` at once, or null when none does or where one stands is not known. */
+export function shownPart(frame: AdRect, nodes: readonly AdNode[]): AdRect | null {
+  let shown: AdRect | null = frame;
+  for (const node of nodes) shown = shown && node.bounds ? intersect(node.bounds, shown) : null;
+  return shown;
+}
+
+/** Whether `node` may be what stands at `point`: its place holds it, or it is drawn over the window at a place the read does not know. */
+const standsAt = (node: AdNode, point: PhysicalPoint): boolean => !hiddenByState(node.states) && (node.bounds ? holds(node.bounds, point) : OVER_ROLES.has(node.role));
+const takesPress = (node: AdNode): boolean => PRESSED_ROLES.has(node.role) || (node.available_actions ?? []).includes("Click");
+
+/**
+ * The fingerprint of the step at `places`: the element to click, or the pane
+ * and the list in it the wheel is for (none: the whole window). Around a
+ * click is the container it sits in (`effectScope`), around a wheel what it
+ * scrolls, each whole.
+ */
+export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: readonly (readonly number[])[], unit: "point" | "pixel"): Scene | SceneRefusal {
+  const { tree } = read.snapshot;
+  const frame = read.window.bounds;
+  const lines = places.map((place) => lineTo(tree, place));
+  if (!frame || lines.includes(null)) return "moved";
+  const parts = lines.map((line) => line![line!.length - 1]!);
+  if (parts.some((part) => alike(tree, part).filter((node) => shownWhole(node, frame)).length > 1)) return "ambiguous";
+  if (parts.some((part) => !(kind === "click" ? shownWhole(part, frame) : isNodeVisible(part, frame)))) return "moved";
+  const [first, list] = parts;
+  if (first && list && !scrollsOnly(first, list)) return "moved";
+  // Every part on the way down, the window first: what holds the target, never what stands over it.
+  const line = [...new Set([tree, ...lines.flatMap((nodes) => nodes!)])];
+  const point = pointIn(shownPart(frame, [...line.filter((node) => node.bounds && scrolls(node)), ...parts]), unit);
+  if (!point) return "moved";
+
+  const around = !first ? tree : kind === "click" ? effectScope(tree, first) : first;
+  const inAround = new Set(nodesWhere(around, () => true));
+  const standing = nodesWhere(tree, (node) => standsAt(node, point));
+  const beside = standing.filter((node) => !line.includes(node) && !inAround.has(node));
+  if (standing.some((node) => OVER_ROLES.has(node.role) && !line.includes(node))) return "covered";
+  if (kind === "click") {
+    const sends = (node: AdNode): boolean => isSendControl(node.name, node.description) && (node === first || (line.includes(node) ? BUTTON_ROLES.has(node.role) : takesPress(node)));
+    if (standing.some(sends)) return "sends";
+    // Another control at the same point, not inside the one asked about: which of the two a click reaches is not known.
+    const inside = new Set(nodesWhere(first!, () => true));
+    if (standing.some((node) => takesPress(node) && !line.includes(node) && !inside.has(node))) return "covered";
+  }
+  return {
+    point,
+    target: {
+      pid: read.window.pid,
+      frame,
+      parts: parts.map(({ role, name, description, bounds }) => ({ role, name, description, bounds })),
+      at: places.map((place) => [...place]),
+      around: digest(whole(around)),
+      line: digest(line.filter((node) => !inAround.has(node)).map(own)),
+      beside: digest(beside.map(own)),
+      complete: read.snapshot.complete,
+    },
+  };
+}
+
+/** The first part of the fingerprint that is not as it was asked about, or null when the screen is the one that was. */
+export function changedPart(asked: PhysicalTarget, now: PhysicalTarget): ScenePart | null {
+  return SCENE_PARTS.find((part) => !isDeepStrictEqual(asked[part], now[part])) ?? null;
+}

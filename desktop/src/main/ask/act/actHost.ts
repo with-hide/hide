@@ -18,6 +18,7 @@
 import type { LogFields } from "../../log";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
 import { addressOf } from "../bundle";
+import { holds } from "../rect";
 import { pickable, type PickWindow } from "../pick";
 import { stackWindows, type MacStack } from "../stack";
 import type { HostCall } from "../../browserCdp";
@@ -46,7 +47,6 @@ import {
 } from "./contract";
 import {
   buildReadView,
-  centerOf,
   detectScrollChange,
   detectUiChange,
   directionToward,
@@ -67,7 +67,6 @@ import {
   fitReadView,
   followList,
   heldOnOneLine,
-  identify,
   indexNodes,
   isNodeVisible,
   nextScrollbarValue,
@@ -76,14 +75,15 @@ import {
   readBox,
   readFieldText,
   resolveTargetWindow,
+  sameBox,
   scrollsOnly,
-  shownPart,
   shownWhole,
   type PickedTarget,
   type BoxRead,
   type PinnedList,
   type WindowHolds,
 } from "./ladders";
+import { placeIn, pointIn, sceneOf, shownPart, type Scene } from "./scene";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 
 type Log = { event(name: string, fields: LogFields): void };
@@ -246,6 +246,12 @@ const outOfFrame = (): ActResult =>
 
 const notABox = (): ActResult =>
   refused("element_not_found", "The element is not a box that takes text: Hide writes only into a box", "Run `hide app read` and pass the ref of an input field");
+
+const twoAlike = (): ActResult =>
+  refused("element_not_found", "Another of the same name shows in the window too, so a screen step cannot be told which one is meant", "Ask the operator to do this step themselves");
+
+const coveredOver = (): ActResult =>
+  refused("element_not_found", "Something else stands over the place a screen step would go, such as a dialog or another control", "Run `hide app read`, deal with what stands over it first, or ask the operator to do this step themselves");
 
 const noListAround = (): ActResult =>
   refused("element_not_found", "No list around the element scrolled it into view, and no other list is guessed", "Run `hide app read` and scroll the list it is in by direction");
@@ -737,18 +743,34 @@ export class ActHost {
     return !insideFrame(node, after.window.bounds) || findSameNode(after.snapshot.tree, node) !== undefined;
   }
 
-  /** Where a screen step may go for `node` in the latest read `after`: its fresh ref and its center, or why it may not (gone, or not showing whole in the window's frame). */
+  /** Where a screen step may go for `node` in the latest read `after`: its fresh ref and its middle, or why it may not (gone, or not showing whole in the window's frame). */
   private locate(after: ReadSession, node: AdNode): { at: { ref?: string; point: PhysicalPoint }; node: AdNode } | { refusal: ActResult } {
     const matched = findSameNode(after.snapshot.tree, node, after.window.bounds);
     if (!matched?.bounds) return { refusal: this.outOfView(after, node) ? outOfFrame() : gone() };
-    if (!shownWhole(matched, after.window.bounds)) return { refusal: outOfFrame() };
-    return { at: { ...(matched.ref_id ? { ref: matched.ref_id } : {}), point: centerOf(matched.bounds, this.unit()) }, node: matched };
+    const point = shownWhole(matched, after.window.bounds) ? pointIn(matched.bounds, this.unit()) : null;
+    if (!point) return { refusal: outOfFrame() };
+    return { at: { ...(matched.ref_id ? { ref: matched.ref_id } : {}), point }, node: matched };
+  }
+
+  /**
+   * The screen a click on, or a wheel over, `nodes` of the latest read is
+   * asked about (`sceneOf`), or why the operator is not asked: a step that
+   * could not go right now is refused here and never put to them. Its point
+   * must be on a display, since the mouse stops at a display's edge.
+   */
+  private askAbout(after: ReadSession, kind: "click" | "scroll", nodes: readonly AdNode[]): Scene | { refusal: ActResult } {
+    const places = nodes.map((node) => placeIn(after.snapshot.tree, node));
+    const scene = places.includes(null) ? "moved" : sceneOf({ window: after.window, snapshot: after.snapshot }, kind, places as number[][], this.unit());
+    if (scene === "ambiguous") return { refusal: twoAlike() };
+    if (scene === "covered") return { refusal: coveredOver() };
+    if (scene === "sends") return { refusal: sendByUser("A control that sends stands where the click would go") };
+    if (scene === "moved" || !this.deps.displays().some((display) => holds(display, scene.point))) return { refusal: outOfFrame() };
+    return scene;
   }
 
   /** The middle of what shows in the window of every one of `lists` at once (`shownPart`; the window's own middle with none), or null. */
   private middleOf(at: ReadSession, lists: readonly AdNode[]): PhysicalPoint | null {
-    const shown = shownPart(at.window.bounds, lists);
-    return shown ? centerOf(shown, this.unit()) : null;
+    return pointIn(shownPart(at.window.bounds, lists), this.unit());
   }
 
   private window(after: ReadSession) {
@@ -909,16 +931,17 @@ export class ActHost {
       return this.ok("ax_press", false, "the field has the focus", attempts, pressed.after);
     }
     const at = this.locate(pressed.after, node);
+    const asked = "refusal" in at ? at : this.askAbout(pressed.after, "click", [at.node]);
     // Unless the app refused it, the press may have run: with nowhere to point a screen step, what it did is unknown, never "not done", so it is not pressed twice (principle 11).
-    if ("refusal" in at) {
-      return pressed.error && pressed.error.outcome !== "failed"
-        ? at.refusal
-        : refused("unconfirmed", "The press ran, but its effect did not show and the element does not show whole in its window", "Run `hide app read` and check what changed before pressing again");
+    if ("refusal" in at || "refusal" in asked) {
+      return pressed.error && pressed.error.outcome !== "failed" && "refusal" in asked
+        ? asked.refusal
+        : refused("unconfirmed", "The press ran, but its effect did not show, and the element does not show whole and alone where a screen step could go", "Run `hide app read` and check what changed before pressing again");
     }
     return this.needsPhysical(
       "Background accessibility press did not activate the element; physical click is needed",
       attempts,
-      { kind: "click", ...this.window(pressed.after), target: identify(pressed.after.window, [at.node]), ...at.at, label: elementLabel(node, "button") },
+      { kind: "click", ...this.window(pressed.after), ...at.at, ...asked, label: elementLabel(node, "button") },
       pressed.after,
     );
   }
@@ -1050,8 +1073,8 @@ export class ActHost {
 
     const container = scrolledNode() ?? null;
     // A screen step scrolls the whole window only when no list stood there from the start (`whole` below): one that went meanwhile ended the act above (review S9).
-    const point = this.middleOf(current, pins.map((pin) => pin.node));
-    if (!point) return listGone();
+    const asked = this.askAbout(current, "scroll", pins.map((pin) => pin.node));
+    if ("refusal" in asked) return asked.refusal;
     const reason: ActPhysicalReason = attempts.length === 0 ? "no_scrollable_container" : physicalReasonFrom(attempts);
     return this.needsPhysical(
       "Background scroll did not bring the view where it was asked; physical wheel scroll is needed",
@@ -1059,10 +1082,9 @@ export class ActHost {
       {
         kind: "scroll",
         ...this.window(current),
-        target: identify(current.window, pins.map((pin) => pin.node)),
+        ...asked,
         ...(container?.ref_id ? { ref: container.ref_id } : {}),
         label: elementLabel(container ?? target, `${direction} scroll`),
-        point,
         direction,
         amount,
         ...(container ? {} : { whole: true as const }),
@@ -1165,9 +1187,11 @@ export class ActHost {
   /**
    * The box typed text goes into, while it can be written over whole: the
    * same box (`boxNow`), holding exactly the words it held before, all of
-   * them read both times. Words another hand changed stop the act; words that cannot be
-   * rebuilt (a link's name, a part cut from the read) are never written
-   * over, and the keyboard would add to them instead.
+   * them read both times. Words another hand changed stop the act; words
+   * that cannot be rebuilt (a link's name, a part cut from the read), or
+   * that its value and its insides no longer say as they did (`sameBox`: an
+   * edit one of the two does not show yet), are never written over, and the
+   * keyboard would add to them instead.
    */
   private untouched(after: ReadSession, node: AdNode, held: BoxRead, attempts: ActStepAttempt[], text: string): { node: AdNode } | { stop: ActResult } {
     const box = this.boxNow(after, node);
@@ -1177,7 +1201,7 @@ export class ActHost {
     if (now.text !== held.text && !blank) {
       return { stop: refused("unconfirmed", "The field changed while typing and does not hold the text", "Run `hide app read` and check the field before writing more") };
     }
-    return held.exact && now.exact ? { node: box.node } : { stop: this.physicalType(attempts, after, node, text) };
+    return held.exact && now.exact && sameBox(box.node, node) ? { node: box.node } : { stop: this.physicalType(attempts, after, node, text) };
   }
 
   /** What a box holds in one read; a read that stopped short may have left words of it out, whatever the box itself says, so none of its words are exact. */

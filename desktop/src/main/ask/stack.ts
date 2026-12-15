@@ -8,7 +8,7 @@
 // macOS's alone.
 
 import { SerialChild } from "./serial";
-import type { PickWindow } from "./pick";
+import type { AdWindow } from "./agentDesktop";
 
 /** Window numbers of the normal windows on the screen (layer 0), front to back, as one JSON array. */
 const STACK_SCRIPT = 'ObjC.import("CoreGraphics"); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly | $.kCGWindowListExcludeDesktopElements, 0))).filter((w) => w.kCGWindowLayer === 0).map((w) => w.kCGWindowNumber))';
@@ -28,11 +28,17 @@ export function parseStack(stdout: string): number[] | null {
  * The windows in the order they stand, front first, and only those on the
  * screen; with no stack (Windows, or a read that failed) as listed.
  */
-export function stackWindows(windows: readonly PickWindow[], stack: readonly number[] | null): PickWindow[] {
+export function stackWindows<W extends AdWindow>(windows: readonly W[], stack: readonly number[] | null): W[] {
   if (!stack) return [...windows];
   const at = new Map(stack.map((number, index) => [number, index]));
-  const place = (window: PickWindow) => at.get(Number(/^w-(\d+)$/.exec(window.id)?.[1] ?? NaN));
+  const place = (window: W) => at.get(Number(/^w-(\d+)$/.exec(window.id)?.[1] ?? NaN));
   return windows.filter((window) => place(window) !== undefined).sort((a, b) => place(a)! - place(b)!);
+}
+
+/** Every window, those on the screen in the order they stand, front first, then the rest. */
+export function frontToBack<W extends AdWindow>(windows: readonly W[], stack: readonly number[] | null): W[] {
+  const standing = stackWindows(windows, stack);
+  return [...standing, ...windows.filter((window) => !standing.includes(window))];
 }
 
 export class MacStack {

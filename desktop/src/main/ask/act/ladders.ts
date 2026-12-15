@@ -4,8 +4,8 @@
 // rule is pinned by fast unit tests on every OS.
 
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot } from "../agentDesktop";
-import { buildBundle } from "../bundle";
-import { innerText, isTextRole, nodeRole, ownText } from "../roles";
+import { buildBundle, isAddress } from "../bundle";
+import { hiddenByState, innerText, isTextRole, nodeRole, ownText } from "../roles";
 import type { PickWindow } from "../pick";
 import { contains, intersect } from "../rect";
 import {
@@ -16,8 +16,6 @@ import {
   type ActReadView,
   type ActTargetSelector,
   type ElementIdentity,
-  type PhysicalPoint,
-  type PhysicalTarget,
 } from "./contract";
 
 export type PickedTarget = {
@@ -197,15 +195,6 @@ export function fitReadView(view: ActReadView, max: number): ActReadView {
   return out;
 }
 
-/** Center point of a rectangle in screen coordinates. */
-export function centerOf(rect: AdRect, unit: "point" | "pixel"): PhysicalPoint {
-  return {
-    x: Math.round(rect.x + rect.width / 2),
-    y: Math.round(rect.y + rect.height / 2),
-    unit,
-  };
-}
-
 /** Human-readable short label for an element (used in `needs_physical` for the permission mini). */
 export function elementLabel(node: AdNode | undefined, fallback: string): string {
   const raw = (node?.name || node?.description || node?.role || fallback).replace(/[\u200b\ufeff\s]+/g, " ").trim();
@@ -268,8 +257,8 @@ const readWhole = (node: AdNode): boolean => !isCut(node) && (node.children ?? [
  * empty, and for a password box with no value, which the reader withholds:
  * such a box is unread, never taken for an empty one. `exact` is false when
  * the words cannot be rebuilt as the box holds them (a link's name, a run
- * said twice, a part the read left out): nothing is written over the whole
- * box then. A page hands each box's words as its value or what is inside,
+ * said twice, a part the read left out, a value and insides that disagree,
+ * spaces included): nothing is written over the whole box then. A page hands each box's words as its value or what is inside,
  * so a page's box (`inPage`) with neither is an empty one (review S2 of
  * round 3).
  */
@@ -284,8 +273,21 @@ export function readBox(node: AdNode | undefined, inPage = false): BoxRead {
   const nothingHanded = value === undefined && !node.children?.length && !isCut(node);
   const read = fromInside || (value !== undefined && (fromValue || !isSecure(node))) || (inPage && nothingHanded && !isSecure(node));
   // One rule for all three: nothing withheld, nothing cut, and no words beside these.
-  const exact = read && !isSecure(node) && readWhole(node) && (fromInside ? runsOnly(node) : agrees(text, inside));
+  // Spaces are words too: a value of spaces alone beside other words inside is an edit one of the two does not show yet.
+  const agreed = fromInside ? runsOnly(node) && (!isFilled(value ?? "") || agrees(value!, inside)) : agrees(text, inside);
+  const exact = read && !isSecure(node) && readWhole(node) && agreed;
   return { text, read, exact };
+}
+
+/**
+ * Whether a box says the same in two reads in both ways a box says its
+ * words, its value and what is inside it, since an edit may show in one of
+ * them first; the marks of an empty one (nothing, a lone line break) are the
+ * same.
+ */
+export function sameBox(a: AdNode, b: AdNode): boolean {
+  const same = (one: string, other: string) => one === other || (normalizeFieldValue(one) === "" && normalizeFieldValue(other) === "");
+  return same(a.value ?? "", b.value ?? "") && same(innerText(a), innerText(b));
 }
 
 /** A box's text as `readBox` reads it. */
@@ -381,7 +383,7 @@ function samePlace(a: AdRect | undefined, b: AdRect | undefined): boolean {
 }
 
 /** Every node of `tree` that `matches`, in order: the one walk each way of finding an element goes by. */
-function nodesWhere(tree: AdNode, matches: (node: AdNode) => boolean): AdNode[] {
+export function nodesWhere(tree: AdNode, matches: (node: AdNode) => boolean): AdNode[] {
   return [...(matches(tree) ? [tree] : []), ...(tree.children ?? []).flatMap((child) => nodesWhere(child, matches))];
 }
 
@@ -389,7 +391,7 @@ function nodesWhere(tree: AdNode, matches: (node: AdNode) => boolean): AdNode[] 
  * The nodes of `tree` that could be `like`: its role, name and description.
  * The one rule of who an element is; a caller adds where it stands.
  */
-function candidates(tree: AdNode, like: ElementIdentity): AdNode[] {
+export function alike(tree: AdNode, like: ElementIdentity): AdNode[] {
   const name = (like.name ?? "").trim();
   const description = (like.description ?? "").trim();
   return nodesWhere(tree, (node) => node.role === like.role && (node.name ?? "").trim() === name && (node.description ?? "").trim() === description);
@@ -404,7 +406,7 @@ function candidates(tree: AdNode, like: ElementIdentity): AdNode[] {
  * Return or physical point goes to it (review N2, S9).
  */
 export function findSameNode(afterTree: AdNode, before: ElementIdentity, frame?: AdRect): AdNode | undefined {
-  const found = candidates(afterTree, before).filter((node) => samePlace(node.bounds, before.bounds) && (!frame || insideFrame(node, frame)));
+  const found = alike(afterTree, before).filter((node) => samePlace(node.bounds, before.bounds) && (!frame || insideFrame(node, frame)));
   return found.length === 1 ? found[0] : undefined;
 }
 
@@ -428,48 +430,6 @@ export function shownWhole(node: AdNode, frame: AdRect): boolean {
   return insideFrame(node, frame) && isNodeVisible(node, frame);
 }
 
-/** Who `nodes` of one read of `window` are, for a screen step asked about them (`PhysicalTarget`). */
-export function identify(window: { pid: number; bounds: AdRect }, nodes: readonly AdNode[]): PhysicalTarget {
-  return { pid: window.pid, frame: window.bounds, parts: nodes.map(({ role, name, description, bounds }) => ({ role, name, description, bounds })) };
-}
-
-/** The part of the window that shows every one of `nodes` at once, or null when none does or where one stands is not known. */
-export function shownPart(frame: AdRect, nodes: readonly AdNode[]): AdRect | null {
-  let shown: AdRect | null = frame;
-  for (const node of nodes) shown = shown && node.bounds ? intersect(node.bounds, shown) : null;
-  return shown;
-}
-
-/**
- * What a screen step was asked about, found again in `window` as it is now
- * by the rules the act host finds it by (`findSameNode`, `scrollsOnly`): the
- * same app's window, each part the one of its role, name and description at
- * its place in the window (which may have moved with it), and a pane still
- * holding its list alone; with the part of the window that shows them, where
- * the mouse may go. `ambiguous` when two of one part show whole anywhere in
- * the frame, since a page handed twice cannot be told apart; `moved` when
- * anything else is not as it was. What is missing is never replaced by
- * another of its name.
- */
-export function findTarget(tree: AdNode, window: { pid: number; bounds?: AdRect }, target: PhysicalTarget): { nodes: AdNode[]; shown: AdRect } | "moved" | "ambiguous" {
-  const frame = window.bounds;
-  if (!frame || window.pid !== target.pid) return "moved";
-  const nodes: AdNode[] = [];
-  for (const part of target.parts) {
-    if (!part.bounds) return "moved";
-    const asked = { ...part, bounds: { ...part.bounds, x: part.bounds.x + frame.x - target.frame.x, y: part.bounds.y + frame.y - target.frame.y } };
-    if (candidates(tree, asked).filter((node) => shownWhole(node, frame)).length > 1) return "ambiguous";
-    // A list larger than the window never stood wholly inside it; anything that did must still, so no copy beside the window is taken.
-    const node = findSameNode(tree, asked, insideFrame(part, target.frame) ? frame : undefined);
-    if (!node || !isNodeVisible(node, frame)) return "moved";
-    nodes.push(node);
-  }
-  const [moved, list] = nodes;
-  if (moved && list && !scrollsOnly(moved, list)) return "moved";
-  const shown = shownPart(frame, nodes);
-  return shown ? { nodes, shown } : "moved";
-}
-
 /**
  * A list fixed before a scroll: the node as read last, and whether any read
  * since it was fixed held another of its role, name and description, so only
@@ -479,7 +439,7 @@ export type PinnedList = { node: AdNode; twins: boolean };
 
 /** Fixes `node` of `tree` as the list a scroll moves. */
 export function pinList(tree: AdNode, node: AdNode): PinnedList {
-  return { node, twins: candidates(tree, node).length > 1 };
+  return { node, twins: alike(tree, node).length > 1 };
 }
 
 /**
@@ -492,7 +452,7 @@ export function pinList(tree: AdNode, node: AdNode): PinnedList {
  * twin seen once is remembered.
  */
 export function followList(afterTree: AdNode, pin: PinnedList): { pin: PinnedList; here: boolean } {
-  const found = candidates(afterTree, pin.node);
+  const found = alike(afterTree, pin.node);
   const twins = pin.twins || found.length > 1;
   const node = twins ? findSameNode(afterTree, pin.node) : found[0];
   // A list that had a place and has none now is not told for sure either.
@@ -614,7 +574,7 @@ export function isEditable(node: AdNode): boolean {
 }
 
 /** Roles a press acts on: one of these is never written into, whatever values it takes. */
-const PRESSED_ROLES: ReadonlySet<string> = new Set(["button", "menubutton", "disclosure", "link", "tab", "menuitem", "option", "listitem", "treeitem"]);
+export const PRESSED_ROLES: ReadonlySet<string> = new Set(["button", "menubutton", "disclosure", "link", "tab", "menuitem", "option", "listitem", "treeitem"]);
 
 /**
  * Whether Hide may write into `node` now: narrower than `isEditable`, which
@@ -665,35 +625,59 @@ export type BoxesHold = "empty" | "text" | "unknown";
 export type WindowHolds = BoxesHold | "written";
 
 /**
+ * The field a browser's own toolbar shows its page's address in: in a
+ * toolbar outside the page and above it, holding an address and nothing
+ * else. Undefined in a window that shows no page, and in an app that only
+ * draws part of itself as one (Slack, a chat with a composer of its own).
+ */
+function addressBar(tree: AdNode): AdNode | undefined {
+  const pages = nodesWhere(tree, (node) => PAGE_ROLES.has(node.role));
+  const above = ({ bounds }: AdNode) => !bounds || bounds.height <= 0 || pages.some((page) => page.bounds && bounds.y + bounds.height <= page.bounds.y);
+  const walk = (node: AdNode, inToolbar: boolean): AdNode | undefined => {
+    if (PAGE_ROLES.has(node.role)) return undefined;
+    if (inToolbar && EDITABLE_ROLES.has(node.role) && isAddress(node.value) && above(node)) return node;
+    for (const child of node.children ?? []) {
+      const found = walk(child, inToolbar || node.role === "toolbar");
+      if (found) return found;
+    }
+    return undefined;
+  };
+  return pages.length > 0 ? walk(tree, false) : undefined;
+}
+
+/**
  * What the writable boxes of a window hold now, whoever wrote it: `text`
- * when one holds any; `unknown` when that cannot be told: the read stopped
- * short (its tree incomplete, or any part of it cut at the depth limit, where
- * a box could sit unseen) or a box's value cannot be read (no value, and
- * nothing or only a cut part inside it); `empty` only when every box was
- * read whole and holds nothing. In a window that shows a page, only the
- * page's boxes count: the browser's own (its address bar holds the page's
- * address) are no message, and a page hands each box's words as its value or
- * its text runs, so a page's box with neither and nothing inside is an empty
- * one (review S2 of round 3). While a box holds a draft, a click
- * or a key in that window could send it (an unlabelled send button, Space,
- * an app's shortcut), and this round sending is the operator's own
- * (review S4): neither runs then, nor when it cannot be told.
+ * when one holds any, a space included; `unknown` when that cannot be told:
+ * the read stopped short (its tree incomplete, or any part of it cut at the
+ * depth limit, where a box could sit unseen) or a box's value cannot be read
+ * (no value, and nothing or only a cut part inside it); `empty` only when
+ * every box was read whole and holds nothing but an editor's empty mark.
+ * Every box in the window counts, in its page and beside it (an app may draw
+ * its messages as a page and its composer itself), but for what is known to
+ * be no draft: in a browser's window, told by its address bar (`addressBar`),
+ * that bar, and the browser's own menus and tab names, which hand no words
+ * at all; one that does hold words counts there too. A page hands each box's
+ * words as its value or its text runs, so a page's box with neither and
+ * nothing inside is an empty one (review S2 of round 3). While a box holds a
+ * draft, a click or a key in that window could send it (an unlabelled send
+ * button, Space, an app's shortcut), and this round sending is the
+ * operator's own (review S4): neither runs then, nor when it cannot be told.
  */
 export function boxesHold(snapshot: AdSnapshot): BoxesHold {
   let held: BoxesHold = snapshot.complete ? "empty" : "unknown";
-  const roots = boxRoots(snapshot.tree);
-  const inPage = PAGE_ROLES.has(roots[0]!.role);
-  const walk = (node: AdNode) => {
+  const bar = addressBar(snapshot.tree);
+  const walk = (node: AdNode, page: boolean) => {
     if (held === "text") return;
     if (isCut(node)) held = "unknown";
-    if (isEditable(node)) {
-      const box = readBox(node, inPage);
-      if (normalizeFieldValue(box.text).trim() !== "") held = "text";
-      else if (!box.read || isCut(node)) held = "unknown";
+    if (isEditable(node) && node !== bar) {
+      const box = readBox(node, page);
+      const wordless = node.value === undefined && !node.children?.length;
+      if (normalizeFieldValue(box.text) !== "") held = "text";
+      else if (!box.read && !(bar && !page && wordless)) held = "unknown";
     }
-    for (const child of node.children ?? []) walk(child);
+    for (const child of node.children ?? []) walk(child, page || PAGE_ROLES.has(node.role));
   };
-  roots.forEach(walk);
+  walk(snapshot.tree, false);
   return held;
 }
 
@@ -759,7 +743,7 @@ const LIST_ROLES: ReadonlySet<string> = new Set(["list", "table", "grid", "outli
 const SCROLL_CONTAINER_ROLES = new Set(["scrollarea", "list", "table", "grid", "outline", "feed", "webarea", "document"]);
 
 /** Whether `node` is a part that scrolls on its own, whether or not a ref lets it be scrolled. */
-const scrolls = (node: AdNode): boolean => (node.available_actions ?? []).includes("Scroll") || SCROLL_CONTAINER_ROLES.has(node.role);
+export const scrolls = (node: AdNode): boolean => (node.available_actions ?? []).includes("Scroll") || SCROLL_CONTAINER_ROLES.has(node.role);
 
 const isScrollContainer = (node: AdNode): boolean => Boolean(node.ref_id) && scrolls(node);
 
@@ -901,9 +885,9 @@ export function directionToward(target: AdRect | undefined, windowBounds: AdRect
   return "down";
 }
 
-/** Checks whether `node` is currently visible within `windowBounds` and not marked offscreen. */
+/** Checks whether `node` is currently visible within `windowBounds` and not hidden by its own states (`hiddenByState`). */
 export function isNodeVisible(node: AdNode, windowBounds: AdRect): boolean {
-  if (!node.bounds || (node.states ?? []).includes("offscreen")) return false;
+  if (!node.bounds || hiddenByState(node.states)) return false;
   if (node.bounds.width <= 1 || node.bounds.height <= 1) return false;
   return (
     node.bounds.x < windowBounds.x + windowBounds.width &&

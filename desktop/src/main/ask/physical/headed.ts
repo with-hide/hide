@@ -6,8 +6,10 @@
 // Its state folder is its own and goes when the app quits.
 
 import fs from "node:fs";
-import { parseSnapshot, parseWindows, readEnvelope, type AdSnapshot, type AdWindow } from "../agentDesktop";
+import { AgentDesktopError, parseSnapshot, parseWindows, readEnvelope, type AdSnapshot, type AdWindow } from "../agentDesktop";
+import { ASK_LIMITS } from "../../../../../web/src/hostAsk";
 import { Cancelled, SerialChild } from "../serial";
+import { frontToBack, type MacStack } from "../stack";
 import type { PhysicalPoint } from "../act/contract";
 import type { HeadedTool } from "./step";
 
@@ -16,8 +18,8 @@ const COMMAND_DEADLINE_MS = 4_000;
 const CHILD_SLACK_MS = 2_000;
 /** A window's tree can be large (`agentDesktop.ts`); past this it is refused, never cut. */
 const OUTPUT_CAP_BYTES = 8 * 1024 * 1024;
-/** How deep a step reads a window to find its target. */
-const SNAPSHOT_DEPTH = 60;
+/** As deep as the act host read the window when it asked: the two reads are held against each other. */
+const SNAPSHOT_DEPTH = ASK_LIMITS.depth;
 
 const xy = (point: PhysicalPoint) => `--xy=${Math.round(point.x)},${Math.round(point.y)}`;
 
@@ -37,10 +39,15 @@ export class HeadedAgentDesktop implements HeadedTool {
     private readonly file: string,
     private readonly env: () => Record<string, string | undefined>,
     private readonly home: string,
+    /** The order of the windows on the screen, which macOS's list does not give; null where the list has it (Windows). */
+    private readonly stack: Pick<MacStack, "read" | "cancel" | "stop"> | null,
   ) {}
 
-  windows(): Promise<AdWindow[]> {
-    return this.run(["list-windows"]).then(parseWindows);
+  /** Front to back; with the order unread, whether a window stands over the point is unknown, and the call fails. */
+  async windows(): Promise<AdWindow[]> {
+    const [windows, stack] = await Promise.all([this.run(["list-windows"]).then(parseWindows), this.stack?.read() ?? null]);
+    if (this.stack && !stack) throw new AgentDesktopError("read", "stack_unread");
+    return frontToBack(windows, stack);
   }
 
   snapshot(windowId: string): Promise<AdSnapshot> {
@@ -67,11 +74,12 @@ export class HeadedAgentDesktop implements HeadedTool {
   /** Ends the command in flight and refuses the rest of this step. */
   cancel(): void {
     this.child.cancel();
+    this.stack?.cancel();
   }
 
   /** On quit: ends any child and removes the state folder once it exited. */
   async stop(): Promise<void> {
-    await this.child.stop();
+    await Promise.all([this.child.stop(), this.stack?.stop()]);
     fs.rmSync(this.home, { recursive: true, force: true });
   }
 
