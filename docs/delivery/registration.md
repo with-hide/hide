@@ -101,7 +101,9 @@ For an unlisted folder each spawn reads the current origin before it uses a host
 When a spawn or a device worktree update first sees the repository connection change, Hide discards the old host id before publishing the new name.
 A late response cannot restore the old id, so a new worker or checker binding waits for the new answer.
 While the new read is pending, retry the same intent (`mission_projects_loading`).
-The CLI sends `--repo` and `--path` in the machine's own spelling of the folders they name, as `hide diff open` sends its path; with `--device` they are paths on that device, and for a folder start the core converts Windows drive paths to the device wire spelling.
+The CLI sends `--repo` and `--path` in the machine's own spelling of the folders they name, as `hide diff open` sends its path.
+For a plain folder reached through a link out of home it keeps the link so the node can refuse it on every machine.
+With `--device` they are paths on that device, and for a folder start the core converts Windows drive paths to the device wire spelling.
 The `windows check` lane runs these spawn tests on every pull request that plans it, since the case they guard is Windows' own spelling of a folder.
 The destination a mission records at its creation is the branch the worktree catalog last read for the checkout, with no Git call of its own: with no window showing the project, or right after a `git switch`, that can be the branch from before, so the guide has the Conductor compare `도착` with the checkout's branch and name the right one in the plan.
 With `--beside` the child opens in the caller's own tab instead: its pane is split right of the caller's (the engine's split, unfocused, the call Fork agent to the side uses), drawn at once on this machine's screen and replaced by the engine's layout when it arrives (a runtime that cannot draw it logs `beside.draw_skipped` and the spawn goes on), and the rest of the start (the agent, its brief, its session and the child record) is the tab path's.

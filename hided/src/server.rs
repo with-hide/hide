@@ -1704,10 +1704,10 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
             "There is no folder at that path on the target computer. Check --repo or choose an existing folder, then retry"
         }
         "spawn_outside_home" => {
-            "This path is outside the home folder. Ask a person to add it once with Add a project, then retry with the same intent"
+            "This path is outside the home folder. Ask a person to open Add a project, select this computer and add the folder once, then retry with the same intent"
         }
         "spawn_home_confirmation" => {
-            "Adding the home folder requires a person's confirmation. Ask them to add it with Add a project or choose a folder inside it"
+            "Adding the home folder requires a person's confirmation. Ask them to open Add a project, select this computer and add home, then retry with the same intent"
         }
         "spawn_desk_folder" => {
             "Desk manages this folder. Choose a folder outside Desk, or omit --repo for a mission in its own bot folder"
@@ -2011,7 +2011,7 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
             let how = if target == "paired" {
                 "open the paired computer's Hide screen and use Add a project there"
             } else {
-                "use Add a project in this window and select that SSH device"
+                "open Add a project on the computer connected to the SSH device, select that SSH device and add the folder"
             };
             (
                 code.to_owned(),

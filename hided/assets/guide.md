@@ -65,7 +65,7 @@ hide agent end <id> [--actor <id>] [--keep-pane]
   Hide opens an unlisted folder inside home as a temporary project and removes it from the list when no one works there.
   It never creates the folder.
   For home itself or a folder outside home, ask a person to add it once in Add a project, then repeat the same intent.
-  For SSH, select that device here. For a paired computer, use its own Hide screen.
+  Select this computer or the SSH device in Add a project. For a paired computer, use its own Hide screen.
   If the agent has started but the paired computer is still waiting for its folder, repeat the command with the same intent.
   For Git, pass both `--repo` and `--branch`.
 - See current panes and agents with `hide ps`: one tree of the live panes and the agents in them; `--here` keeps this project, `--all` adds ended registrations, `--json` gives the flat list.
