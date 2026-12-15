@@ -1,5 +1,5 @@
 // Screen control for an app step that needs the real mouse, a click or a
-// wheel scroll (mission-156 takeover): the request and its answer (`takeover.ts`), the
+// wheel scroll: the request and its answer (`takeover.ts`), the
 // step itself (`step.ts`) and the headed agent-desktop it drives (`headed.ts`).
 
 import type { TFunction } from "i18next";

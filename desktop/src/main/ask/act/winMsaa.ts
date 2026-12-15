@@ -1,8 +1,8 @@
 // Windows background fallbacks for apps that ignore or steal focus on UIA:
 //   1. MSAA `IAccessible.set_accValue` for writing an edit box (KakaoTalk,
-//      report-round4-apps.md: 0/934 foreground/focus/pointer changes).
+//      (0/934 foreground/focus/pointer changes).
 //   2. `PostMessage(hwnd, WM_MOUSEWHEEL / WM_MOUSEHWHEEL)` for scrolling a
-//      window that exposes no UIA ScrollPattern or scrollbar (report-round4-apps.md).
+//      window that exposes no UIA ScrollPattern or scrollbar.
 //
 // Both run through the system PowerShell via `SerialChild` -> `spawn.ts` with a
 // tight deadline. The script goes as `-EncodedCommand` (UTF-16LE, base64) and
@@ -18,7 +18,7 @@ import type { ActDirection } from "./contract";
 
 export const WIN_ACT_DEADLINE_MS = 4_000;
 
-/** Bounds tolerance in physical pixels when matching the MSAA edit control (report-round4-apps.md). */
+/** Bounds tolerance in physical pixels when matching the MSAA edit control. */
 const BOUNDS_TOLERANCE_PX = 4;
 
 /**

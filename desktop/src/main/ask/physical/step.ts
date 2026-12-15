@@ -1,4 +1,4 @@
-// One screen step the operator allowed (mission-156 takeover, T2): Hide uses
+// One screen step the operator allowed: Hide uses
 // the real mouse for the exact `PhysicalAction` an act call came back with, a
 // click or a wheel scroll, through `agent-desktop --headed` (`headed.ts`).
 // Real keyboard input is not done in this round (operator decision): a step
@@ -79,14 +79,13 @@ export type StepOptions = {
   stop: StopSignal;
   /** What a click on `target` of `window` could send, by the act host's own judge (`ActHost.reach`): Hide's write this turn, or a draft. */
   holds: (window: AdWindow, snapshot: AdSnapshot, target: AdNode, ask: AskBox) => Promise<Reach>;
-  /** Moves the mini off `point` before anything else (review S8). */
+  /** Moves the mini off `point` before anything else. */
   avoid?: (point: PhysicalPoint) => Promise<void>;
 };
 
 /**
  * The step a `needs_physical` result asks for when the real mouse may run it, or null when the operator does it
- * themselves: typing and a key are not done with the real keyboard in this round (operator decision, review S2, S3:
- * keys go out whatever the draft or the conversation became while the operator was asked). Hide never sends at all.
+ * themselves: typing and a key are not done with the real keyboard in this round (operator decision). Hide never sends at all.
  */
 export function screenStep(action: PhysicalAction): ScreenAction | null {
   return action.kind === "click" || action.kind === "scroll" ? action : null;
@@ -119,7 +118,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
   const cursor = options.cursor();
   const front = (await tool.windows()).find((window) => window.is_focused) ?? null;
   let refocused = 0;
-  /** The click or the wheel is in flight: a stop then cannot say it did not happen (review S3). */
+  /** The click or the wheel is in flight: a stop then cannot say it did not happen. */
   let acting = false;
   const { point, target: asked } = action;
   const check = () => {
@@ -213,7 +212,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
   return { ...result, restored, refocused };
 }
 
-/** A failure's code: agent-desktop's (`AgentDesktopError.code`, a fixed set) or `unknown`, never an error's free text (review M1). */
+/** A failure's code: agent-desktop's (`AgentDesktopError.code`, a fixed set) or `unknown`, never an error's free text. */
 function failureCode(error: unknown): string {
   if (error && typeof error === "object" && "code" in error && typeof (error as { code: unknown }).code === "string") return (error as { code: string }).code;
   return error instanceof Error && error.message === "stopped" ? "stopped" : "unknown";

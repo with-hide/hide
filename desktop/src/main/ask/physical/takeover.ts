@@ -1,4 +1,4 @@
-// Screen control, asked before anything moves (mission-156 takeover, T1-T2).
+// Screen control, asked before anything moves.
 //
 // Wraps the act host's `POST /app-act`: when a step comes back
 // `needs_physical`, a screen request opens with an id and one line of what
@@ -39,27 +39,27 @@ type Log = { event(name: string, fields: LogFields): void };
 export const MAX_ASKING = 4;
 /** Conversations whose last screen outcome waits for their next act result; past it the oldest is dropped, logged. */
 export const MAX_OUTCOMES = 32;
-/** Requests whose answer this host already took, so an answer delivered again changes nothing (review S6). */
+/** Requests whose answer this host already took, so an answer delivered again changes nothing. */
 const MAX_SETTLED = 64;
 /**
  * How long a request waits for `hided` to say where it was asked, which `hided` tries again until this host answers;
  * past it `hided` is taken as gone, and the request ends failed, nothing moved. A note that comes after is answered as
- * unknown, and `hided` takes the request's question down (review S5, S6).
+ * unknown, and `hided` takes the request's question down.
  */
 export const ASKED_WAIT_MS = 60_000;
-/** How long a step waits for the mini to draw its `화면 쓰는 중 · 멈추기` before it gives up, nothing moved (review S8). */
+/** How long a step waits for the mini to draw its `화면 쓰는 중 · 멈추기` before it gives up, nothing moved. */
 export const SHOWING_WAIT_MS = 2_000;
-/** How long quitting waits for a running step to put the window and the pointer back (review O4). */
+/** How long quitting waits for a running step to put the window and the pointer back. */
 export const QUIT_WAIT_MS = 3_000;
 
 /** The host call `hided` makes with a request's news (`hided/src/app_cli.rs`, `SCREEN_PATH`). */
 export const SCREEN_PATH = "/app-screen";
 
 export type TakeoverDeps = {
-  /** This app's process id, which every request id carries, so `hided` takes down only a gone host's questions (review S7). */
+  /** This app's process id, which every request id carries, so `hided` takes down only a gone host's questions. */
   ownPid: number;
   act: { handle(raw: unknown): Promise<unknown>; exclusive<T>(job: () => Promise<T>): Promise<T> };
-  /** Whether the mini draws request `id`'s `using` view, 멈추기 in it, waiting up to `ms`; a step runs only then (review S8). */
+  /** Whether the mini draws request `id`'s `using` view, 멈추기 in it, waiting up to `ms`; a step runs only then. */
   miniShowing(id: string, ms: number): Promise<boolean>;
   /** Runs one allowed click or scroll with the real mouse (`step.ts` over `headed.ts`). */
   run(action: ScreenAction, stop: StopSignal): Promise<StepOutcome>;
@@ -114,7 +114,7 @@ export class Takeover {
   async handle(raw: unknown): Promise<unknown> {
     if (this.quitting) return refusal("host_unavailable", "Hide desktop app is shutting down", "Reopen the Hide desktop app and retry");
     const result = (await this.deps.act.handle(raw)) as ActResult;
-    // The app began to quit while the act ran: no request opens now (review O4).
+    // The app began to quit while the act ran: no request opens now.
     if (this.quitting) return refusal("host_unavailable", "Hide desktop app is shutting down", "Reopen the Hide desktop app and retry");
     const conversationId = isRecord(raw) && typeof raw.conversationId === "string" ? raw.conversationId : null;
     if (!conversationId || !isRecord(result)) return result;
@@ -197,7 +197,7 @@ export class Takeover {
   }
 
   /**
-   * On quit (review O4): no new request opens and nothing waiting runs; a running step is stopped, and the promise
+   * On quit: no new request opens and nothing waiting runs; a running step is stopped, and the promise
    * ends once it put the window and the pointer back, or after `QUIT_WAIT_MS` (logged), so the headed child that
    * restores them is ended only then.
    */
@@ -279,7 +279,7 @@ export class Takeover {
     this.askedTimers.delete(request.id);
   }
 
-  /** `hided` could not ask request `id` anywhere, or never said where it did: it ends failed, nothing moved (review S5). */
+  /** `hided` could not ask request `id` anywhere, or never said where it did: it ends failed, nothing moved. */
   private unplaced(request: Request, why: "failed" | "unheard"): void {
     const at = this.asking.indexOf(request);
     if (at < 0) return;
@@ -300,11 +300,11 @@ export class Takeover {
       line: this.deps.line(action).slice(0, SCREEN_LINE_MAX),
       openedAt: Date.now(),
       // Every request waits for `hided` to say where it was asked, a pane's too (only the mini asks it): one `hided`
-      // refused is never answered in the mini (review round 4).
+      // refused is never answered in the mini.
       asked: "pending",
     };
     this.asking.push(request);
-    // `hided` says where it asked once it has; past the wait no screen decides in its place (review S5).
+    // `hided` says where it asked once it has; past the wait no screen decides in its place.
     this.askedTimers.set(
       request.id,
       this.setTimer(() => {
@@ -327,14 +327,14 @@ export class Takeover {
     this.refresh();
     const started = Date.now();
     let outcome: StepOutcome;
-    // Its own `화면 쓰는 중 · 멈추기` must stand before anything moves, whichever request ran before it (review S8).
+    // Its own `화면 쓰는 중 · 멈추기` must stand before anything moves, whichever request ran before it.
     if (!(await this.deps.miniShowing(request.id, SHOWING_WAIT_MS))) {
       outcome = { outcome: "failed", did: "failed (mini_unavailable): the screen mini that stops the step could not show; nothing was done", restored: true, refocused: 0, code: "mini_unavailable" };
     } else {
       try {
         outcome = await this.deps.run(request.action, stop);
       } catch (error) {
-        // A code from a fixed set, never an error's own words (review M1).
+        // A code from a fixed set, never an error's own words.
         const code = isRecord(error) && typeof error.code === "string" ? error.code : "unknown";
         outcome = { outcome: stop.stopped ? "stopped" : "failed", did: `failed (${code})`, restored: false, refocused: 0, code };
       }

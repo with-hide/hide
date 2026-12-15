@@ -1,6 +1,5 @@
 // The real mouse, through the agent-desktop the app ships, run
-// only for a screen step the operator allowed (`step.ts`, mission-156
-// takeover). It has a child of its own, one at a time, so a stop ends the
+// only for a screen step the operator allowed (`step.ts`). It has a child of its own, one at a time, so a stop ends the
 // command in flight at once without touching the act host's reader; the act
 // host's queue keeps the two from running together (`ActHost.exclusive`).
 // Its state folder is its own and goes when the app quits.

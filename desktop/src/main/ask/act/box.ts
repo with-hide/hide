@@ -196,8 +196,8 @@ export function readFieldText(node: AdNode | undefined): string {
 
 /**
  * Normalizes text for field value verification: removes zero-width characters
- * and treats a bare trailing newline in rich text composers (report-round3-actions:
- * Slack's empty box is `"\n"`) as empty when comparing against `""`.
+ * and treats a bare trailing newline in rich text composers (Slack's empty
+ * box is `"\n"`) as empty when comparing against `""`.
  */
 export function normalizeFieldValue(text: string): string {
   const cleaned = text.replace(/[\u200b\ufeff]/g, "").replace(/\r\n/g, "\n");

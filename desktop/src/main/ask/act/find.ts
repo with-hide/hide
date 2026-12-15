@@ -86,7 +86,7 @@ export function samePlace(a: AdRect | undefined, b: AdRect | undefined): boolean
  * stands wholly inside the window as it is now (`insideFrame`). Anything
  * else (it is gone, it moved away, another of the same name covers the place
  * too, or a box of another name took its place) is undefined, and no write,
- * Return or physical point goes to it (review N2, S9).
+ * Return or physical point goes to it.
  */
 export function findSameNode(afterTree: AdNode, before: ElementIdentity, frame?: AdRect): AdNode | undefined {
   const found = alike(afterTree, before).filter((node) => samePlace(node.bounds, before.bounds) && (!frame || insideFrame(node, frame)));
@@ -140,7 +140,7 @@ export function pinList(tree: AdNode, node: AdNode): PinnedList {
 /**
  * Looks for the pinned list in the next read: the one node of its role, name
  * and description. Its place is no part of who it is, since a list that is
- * part of a scrolling page moves with each scroll (review O4); place only
+ * part of a scrolling page moves with each scroll; place only
  * tells apart lists that share all three, and once a read held a twin the
  * list is told by its place alone, so a twin left behind is never taken for
  * it. `here` says whether this read holds it; every read is followed, so a

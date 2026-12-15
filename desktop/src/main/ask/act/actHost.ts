@@ -1,4 +1,4 @@
-// Ask with a hotkey, round 2: the desktop host's app-action runner.
+// Ask with a hotkey: the desktop host's app-action runner.
 //
 // Receives `ActRequest` from `hided` over the existing loopback host gateway
 // (`POST /app-act`), resolves the target window (the window the conversation
@@ -124,7 +124,7 @@ const STEP_MS = 4_000;
 const CHILD_RESERVE_MS = 2_000;
 /** Too little time to start one more child. */
 const MIN_STEP_MS = 300;
-/** Re-read poll delays after an action (report-round3-actions.md: immediate, 100, 250, 500 ms, capped at 3 s). */
+/** Re-read poll delays after an action (immediate, 100, 250, 500 ms, capped at 3 s). */
 const VERIFY_POLL_DELAYS_MS = [0, 100, 250, 500] as const;
 const VERIFY_BUDGET_MS = 3_000;
 const DEFAULT_SCROLL_AMOUNT = 3;
@@ -786,7 +786,7 @@ export class ActHost {
   /**
    * Re-reads `window` across bounded poll intervals (`waits`) until `judge`
    * observes the expected effect, the verification budget ends, or no whole
-   * read fits in the act's time left (report-round3-actions.md). The first
+   * read fits in the act's time left. The first
    * read always runs: without it the step's result is unknown, and the act
    * ends `unconfirmed`.
    */
@@ -809,7 +809,7 @@ export class ActHost {
   /**
    * The one step runner: runs `run` with the act's time left, then reads the
    * window again whatever it answered (an agent-desktop error can come after
-   * the effect, report-round3-actions.md), and judges that read. `waits`
+   * the effect), and judges that read. `waits`
    * says how often it is read again, by the child's error.
    */
   private async attempt(
@@ -985,7 +985,7 @@ export class ActHost {
 
   /**
    * A page shows a box's value written from outside only once the box has
-   * the page's focus (Chromium, measured in round 4: the read stays one write
+   * the page's focus (Chromium, measured: the read stays one write
    * behind for seconds): a write into a page's box that the read does not
    * show yet is read again after that box is focused, so the write is judged
    * by what the box holds and a draft it left is seen by the next press. A
@@ -1192,7 +1192,7 @@ export class ActHost {
       current = scrolled.after;
       const list = scrolledNode();
       if (!list) return noListAround();
-      // That list, found again for sure; one that left the window is never replaced by another, its twin or the window's middle (review S9).
+      // That list, found again for sure; one that left the window is never replaced by another, its twin or the window's middle.
       if (lost) return lost;
       direction = directionToward(this.rowIn(list, target)?.bounds, list.bounds ?? current.window.bounds);
     } else {
@@ -1270,7 +1270,7 @@ export class ActHost {
     }
 
     const container = scrolledNode() ?? null;
-    // A screen step scrolls the whole window only when no list stood there from the start (`whole` below): one that went meanwhile ended the act above (review S9).
+    // A screen step scrolls the whole window only when no list stood there from the start (`whole` below): one that went meanwhile ended the act above.
     const asked = this.askAbout(current, "scroll", pins.map((pin) => pin.node));
     if ("refusal" in asked) return asked.refusal;
     const reason: ActPhysicalReason = attempts.length === 0 ? "no_scrollable_container" : physicalReasonFrom(attempts);
@@ -1370,7 +1370,7 @@ export class ActHost {
       },
     ];
     for (const write of writes) {
-      // Each goes only while the box is the same, takes text, and still holds every word the write is built on, in the read right before it (review S7).
+      // Each goes only while the box is the same, takes text, and still holds every word the write is built on, in the read right before it.
       const box = await this.untouched(after, node, held, attempts, text);
       if ("stop" in box) return box.stop;
       if (!write.fits()) continue;
@@ -1515,7 +1515,7 @@ export class ActHost {
   // --- press (keys that do not send) ------------------------------------------
 
   private async runPress(key: string, ref: string | undefined, request: ActRequest): Promise<ActResult> {
-    // A key goes to what has the focus now, whatever ref names: the window is read now, and the focused element is the key's receiver (review S4).
+    // A key goes to what has the focus now, whatever ref names: the window is read now, and the focused element is the key's receiver.
     const named = ref ? await this.requireLatestRef(ref, request) : null;
     if (named && "refusal" in named) return named.refusal;
     const base = named ? { session: await this.readNow(named.window, request.conversationId) } : await this.baseline(request);

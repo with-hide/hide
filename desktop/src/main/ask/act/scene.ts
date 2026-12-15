@@ -1,4 +1,4 @@
-// What a screen step was asked about (mission-156 takeover): the operator
+// What a screen step was asked about: the operator
 // allows one exact action on one exact screen. `sceneOf` takes that screen's
 // fingerprint from one read: the window, what the mouse is for and what is
 // around it, and what else stands at the point. The act host takes it when

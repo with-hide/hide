@@ -1,4 +1,4 @@
-// Ask with a hotkey, round 2: the contract between `hided` (`hide app`) and
+// Ask with a hotkey: the contract between `hided` (`hide app`) and
 // the desktop host's act module (`desktop/src/main/ask/act/`), and the
 // `needs_physical` payload that `takeover` turns into the permission mini.
 //
