@@ -232,6 +232,8 @@ pub(crate) struct ThreadLine {
     /// which reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::model::DeskThreadSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued: Option<(String, u64)>,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -596,6 +598,20 @@ pub(crate) fn first_line(text: &str) -> String {
 }
 
 impl ThreadLine {
+    pub(crate) fn is_conversation(&self) -> bool {
+        self.source == Some(crate::model::DeskThreadSource::Conversation)
+    }
+
+    pub(crate) fn lasting(&self) -> bool {
+        matches!(
+            self.source,
+            Some(
+                crate::model::DeskThreadSource::Conversation
+                    | crate::model::DeskThreadSource::Hotkey
+            )
+        )
+    }
+
     /// A thread's line as it is posted: its first post cut at
     /// [`LINE_TEXT_BYTES`] on a character, its files counted and the first
     /// [`ROW_ATTACHMENTS`] kept, and nothing else yet.
@@ -615,6 +631,7 @@ impl ThreadLine {
             intent: None,
             opener: ThreadOpener::default(),
             source: None,
+            continued: None,
             head_item: None,
             at_ms,
             last_at_ms: at_ms,
@@ -1056,9 +1073,11 @@ impl ThreadLine {
     /// Whether Hide AI read the last reply as a question still open: the
     /// thread asks until its next turn starts (D-11).
     pub(crate) fn asks(&self) -> bool {
-        self.verdict
-            .as_ref()
-            .is_some_and(|verdict| verdict.question)
+        !self.is_conversation()
+            && self
+                .verdict
+                .as_ref()
+                .is_some_and(|verdict| verdict.question)
     }
 
     /// Hide AI's one line about the reply the preview shows (D-30): only

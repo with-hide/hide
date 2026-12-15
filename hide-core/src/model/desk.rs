@@ -1444,7 +1444,12 @@ pub enum DeskItem {
     /// The thread's profile changed (mission-132): its next turn opens a
     /// new session in that profile's account, carrying the conversation.
     /// `name` is the profile's name then; none for the built-in one.
-    Profile { id: u64, name: Option<String> },
+    Profile {
+        id: u64,
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<AdapterId>,
+    },
     Approval {
         id: u64,
         card: DeskCardKind,

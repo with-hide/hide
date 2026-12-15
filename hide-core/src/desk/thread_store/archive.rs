@@ -383,7 +383,7 @@ pub(super) fn companions(path: &Path, file: Option<&ThreadFile>) -> Result<(), S
             let number = path
                 .file_stem()
                 .and_then(|s| s.to_str())
-                .and_then(|s| s.parse().ok())
+                .and_then(|s| s.strip_prefix("room-").unwrap_or(s).parse().ok())
                 .ok_or("invalid thread file")?;
             remove(dir, number)
         }

@@ -368,6 +368,7 @@ fn a_thread_reads_on_after_a_restart_and_stays_one_conversation_across_a_profile
         harness.backend.answer("로그인 오류 수정", "done", "");
         bench.turn(&harness, false, 1, 1);
         desk.push(DeskItem::Profile {
+            agent: None,
             id: 12,
             name: Some("work".into()),
         });

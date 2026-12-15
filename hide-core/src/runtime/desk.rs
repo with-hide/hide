@@ -22,6 +22,7 @@ mod bot_files;
 pub(super) mod bots;
 mod conducting;
 mod connections;
+mod conversation;
 mod glance;
 pub(super) mod jobs;
 pub(crate) mod labels;
@@ -1584,6 +1585,7 @@ impl Runtime {
         if let Some(code) = Self::desk_message_refusal(text, &files, &mentions) {
             return Err(code);
         }
+        let centre = source == Some(crate::model::DeskThreadSource::Conversation);
         let agent = selection.agent.ok_or("no_agent")?;
         // A profile a bot cannot take refuses the post with why, never
         // falling back to another (mission-132).
@@ -1609,7 +1611,7 @@ impl Runtime {
             .lines()
             .filter(|line| line.line_since_ms.is_some() && line.last_reply.is_none())
             .count();
-        if waiting >= threads::POSTS_WAITING_MAX {
+        if !centre && waiting >= threads::POSTS_WAITING_MAX {
             return Err("desk_posts_full");
         }
         let at_ms = crate::links::now_ms();
@@ -1631,10 +1633,16 @@ impl Runtime {
             settled_ask: 0,
         };
         let id = body.conversation.next_id();
-        body.head.item = id;
-        let named = crate::desk::named_text(text, &mentions);
-        // Counted once the thread is on disk (D-48, B52).
-        if let Some(sink) = self.product_analytics.clone() {
+        let named = if centre {
+            body.head.text.clear();
+            body.head.mentions.clear();
+            body.head.attachments.clear();
+            self.desk_bot_name(bot).ok_or("desk_bot_unknown")?
+        } else {
+            body.head.item = id;
+            crate::desk::named_text(text, &mentions)
+        };
+        if !centre && let Some(sink) = self.product_analytics.clone() {
             let event = crate::product_analytics::Event::DeskThreadStarted {
                 bot: self.desk_bot_kind(named_bot.as_deref()),
                 opener: crate::product_analytics::ThreadOpener::of(&opener),
@@ -2889,7 +2897,11 @@ impl Runtime {
         line.profile_name.clone_from(&name);
         line.session = None;
         let id = body.conversation.next_id();
-        body.conversation.push(DeskItem::Profile { id, name });
+        body.conversation.push(DeskItem::Profile {
+            id,
+            name,
+            agent: None,
+        });
         self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
         Ok(true)

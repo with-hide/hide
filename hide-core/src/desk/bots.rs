@@ -36,7 +36,7 @@ pub(crate) fn made_id(number: u64) -> String {
 }
 
 /// The canonical decimal spelling a made bot receives, and one folder name.
-fn made_number(id: &str) -> Option<u64> {
+pub(crate) fn made_number(id: &str) -> Option<u64> {
     let decimal = id.strip_prefix(MADE_BOT_PREFIX)?;
     if !matches!(decimal.as_bytes().first(), Some(b'1'..=b'9')) {
         return None;

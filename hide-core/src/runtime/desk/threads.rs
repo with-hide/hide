@@ -321,7 +321,12 @@ impl Threads {
     }
 
     pub(super) fn newest(&self) -> Option<u64> {
-        self.lines.keys().next_back().copied()
+        self.lines
+            .values()
+            .rev()
+            .find(|line| !line.is_conversation())
+            .map(|line| line.number)
+            .or_else(|| self.lines.keys().next_back().copied())
     }
 
     pub(super) fn rev(&self, number: u64) -> u64 {
@@ -352,8 +357,13 @@ impl Threads {
     /// A new thread from its line and body, numbered here: the number only
     /// grows (D-17).
     pub(super) fn create(&mut self, mut line: ThreadLine, mut body: ThreadBody) -> u64 {
-        let number = self.next_number;
-        self.next_number += 1;
+        let number = if line.is_conversation() {
+            super::conversation::number(line.bot.as_deref())
+        } else {
+            let number = self.next_number;
+            self.next_number += 1;
+            number
+        };
         line.number = number;
         body.number = number;
         self.lines.insert(number, line);
@@ -888,7 +898,12 @@ impl Threads {
     /// index line first and then the file; with none to let go the index
     /// grows past it and says so.
     pub(super) fn sweep(&mut self, works: impl Fn(&ThreadLine) -> bool) -> bool {
-        let over = self.lines.len().saturating_sub(MAX_THREADS);
+        let over = self
+            .lines
+            .values()
+            .filter(|line| !line.is_conversation())
+            .count()
+            .saturating_sub(MAX_THREADS);
         if over == 0 {
             self.over_cap = false;
             return false;
@@ -898,7 +913,7 @@ impl Threads {
             .values()
             // A source conversation is one per bot and source, so it never
             // makes the index grow and never goes (mission-156, E2).
-            .filter(|line| line.source.is_none() && !works(line))
+            .filter(|line| !line.lasting() && !works(line))
             .take(over)
             .map(|line| line.number)
             .collect();
@@ -959,6 +974,9 @@ pub(super) fn thread_title(line: &ThreadLine) -> String {
 /// ([`thread_title`]) before then, with them off, and for an automation's
 /// thread, which its name and day title.
 pub(super) fn shown_title(line: &ThreadLine, ai: bool) -> String {
+    if line.is_conversation() {
+        return line.text.clone();
+    }
     let automation = matches!(
         line.opener,
         crate::model::DeskThreadOpener::Automation { .. }
@@ -1949,12 +1967,13 @@ impl Runtime {
             .collect();
         // The center list's rows are counted among the threads a person
         // started in Hide; a source conversation rides in `sources` (E3).
-        let listed = shown.iter().filter(|line| line.source.is_none()).count();
+        let listed = shown.iter().filter(|line| !line.lasting()).count();
         let newest = listed.saturating_sub(DESK_THREAD_ROWS);
         let total = shown.len();
         let mut rows = Vec::new();
         let mut live = Vec::new();
         let mut sources = Vec::new();
+        let mut conversations = Vec::new();
         let mut at = 0;
         let mut states = Vec::with_capacity(total);
         let mut asks = Vec::new();
@@ -1973,14 +1992,16 @@ impl Runtime {
             // does, in one alone (operator decision 2026-12-10, thread #85):
             // its 내 차례 line (`asks`) and its line to read come before its
             // work, an asking thread's state being none of the working ones.
-            if reads_as_finished(&row, ask.as_ref()) {
+            if !line.is_conversation() && reads_as_finished(&row, ask.as_ref()) {
                 if calls {
                     reads.push((read_since(&row), row.number));
                 }
-            } else if matches!(
-                row.state,
-                DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
-            ) {
+            } else if !line.is_conversation()
+                && matches!(
+                    row.state,
+                    DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
+                )
+            {
                 active.push(row.number);
             }
             match ask {
@@ -1988,7 +2009,11 @@ impl Runtime {
                 Some((ask, Some(_))) => resting.push(ask),
                 None => {}
             }
-            if line.source.is_some() {
+            if line.is_conversation() {
+                conversations.push(row);
+                continue;
+            }
+            if line.lasting() {
                 sources.push(row);
                 continue;
             }
@@ -2025,7 +2050,12 @@ impl Runtime {
         let asking: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
         let reads: Vec<u64> = reads.into_iter().map(|(_, number)| number).collect();
         let counts = desk_thread_counts(&asking, &reads, &active, |_| true);
-        let bots = self.desk_bot_threads(&asking, &reads, &active, calls, newest);
+        let mut bots = self.desk_bot_threads(&asking, &reads, &active, calls, newest);
+        for row in conversations {
+            if let Some(bot) = bots.iter_mut().find(|bot| bot.bot == row.bot) {
+                bot.conversation = Some(row);
+            }
+        }
         // Said once each time live rows start to be left out.
         let cut_before = self
             .snapshot
@@ -2636,6 +2666,16 @@ impl Runtime {
         for (ordinary, _, number) in wanting {
             let seat = match self.desk.seats.of(number) {
                 Some(seat) => seat,
+                None if self
+                    .desk
+                    .threads
+                    .line(number)
+                    .is_some_and(ThreadLine::is_conversation) =>
+                {
+                    let seat = self.desk.seats.empty();
+                    self.desk_seat_take(seat, number);
+                    seat
+                }
                 None => {
                     let keeps = |thread| self.desk_keeps_seat(thread);
                     let cap = self.desk.stored.settings.threads_cap;
@@ -3241,6 +3281,7 @@ mod tests {
             intent: None,
             opener: Default::default(),
             source: None,
+            continued: None,
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,

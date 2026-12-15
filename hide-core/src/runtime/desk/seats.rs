@@ -207,6 +207,13 @@ impl Seat {
     }
 
     /// Whether it holds a thread or a box written in.
+    /// A conversation still rests and closes on sleep like any other
+    /// seat. Only admission and pressure exclude it.
+    fn limited(&self) -> bool {
+        self.thread
+            .is_none_or(|n| n < hide_kit::layout::DESK_CONVERSATION_BASE)
+    }
+
     fn held(&self) -> bool {
         self.thread.is_some() || self.preload.is_some()
     }
@@ -278,7 +285,10 @@ impl Seats {
 
     /// The seats a thread sits in or a box written in holds.
     pub(super) fn occupied(&self) -> usize {
-        self.seats.iter().filter(|seat| seat.held()).count()
+        self.seats
+            .iter()
+            .filter(|seat| seat.held() && seat.limited())
+            .count()
     }
 
     /// The seat holding bot `bot`'s box for a new post (mission-132).
@@ -300,7 +310,11 @@ impl Seats {
 
     /// The memory every seat's process holds, as last measured.
     pub(super) fn rss_total(&self) -> u64 {
-        self.seats.iter().filter_map(|seat| seat.rss_bytes).sum()
+        self.seats
+            .iter()
+            .filter(|seat| seat.limited())
+            .filter_map(|seat| seat.rss_bytes)
+            .sum()
     }
 
     /// The seat a thread waiting in line takes, when one is free or quiet:
@@ -388,7 +402,10 @@ impl Seats {
             .iter()
             .enumerate()
             .filter(|(_, seat)| {
-                seat.held() && !seat.busy() && seat.thread.is_none_or(|thread| !keeps(thread))
+                seat.limited()
+                    && seat.held()
+                    && !seat.busy()
+                    && seat.thread.is_none_or(|thread| !keeps(thread))
             })
             .min_by_key(|(at, seat)| (seat.preload.is_none(), seat.quiet_since_ms, *at))
             .map(|(at, _)| at)
@@ -420,6 +437,16 @@ mod tests {
             said: 0,
             due: false,
         });
+    }
+
+    #[test]
+    fn a_conversation_never_takes_a_thread_slot_or_its_memory_but_still_sleeps() {
+        let room = hide_kit::layout::DESK_CONVERSATION_BASE;
+        let mut seats = seated(&[(room, 1)]);
+        seats.seats[0].rss_bytes = Some(u64::MAX);
+        assert_eq!(seats.free(Some(1), |_| false), Some(1));
+        assert_eq!(seats.to_close(Some(1), |_| false), None);
+        assert_eq!(seats.rested(10, 12, |_| false), [0]);
     }
 
     #[test]

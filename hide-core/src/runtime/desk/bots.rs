@@ -942,6 +942,20 @@ impl Runtime {
             .photo
             .clone()
             .filter(|photo| bot.photo.as_ref() != Some(photo));
+        if let Some(number) = self
+            .desk
+            .threads
+            .by_source(&id, crate::model::DeskThreadSource::Conversation)
+            && let Some(line) = self.desk.threads.line_mut(number)
+        {
+            line.text.clone_from(&bot.name);
+            if bot.agent == line.agent && (bot.model != before.model || bot.effort != before.effort)
+            {
+                line.model.clone_from(&bot.model);
+                line.effort.clone_from(&bot.effort);
+            }
+            self.desk.threads.line_changed(number);
+        }
         if let Some(kept) = self.desk.bots.list.get_mut(&id) {
             *kept = bot;
         }
@@ -1477,7 +1491,7 @@ impl Runtime {
             // revision, but stands in none of the list's rows and none of
             // its project parts, whose rows a press filters the list to
             // (mission-156, E3; review S5).
-            if line.source.is_some() {
+            if line.lasting() {
                 continue;
             }
             entry.more |= at < newest;

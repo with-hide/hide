@@ -339,6 +339,16 @@ impl Runtime {
         // A source message joins its bot's one conversation from there,
         // which the first one makes (mission-156, E2); it names no thread.
         let source = send.source;
+        let hotkey = source == Some(crate::model::DeskThreadSource::Hotkey);
+        if source == Some(crate::model::DeskThreadSource::Conversation)
+            && (send.picked.is_some() || send.context.is_some())
+            || surface.is_some()
+                && source.is_some()
+                && !hotkey
+                && source != Some(crate::model::DeskThreadSource::Conversation)
+        {
+            return Err("invalid_request");
+        }
         if let Some(source) = source {
             if send.thread.is_some() {
                 return Err("invalid_request");
@@ -382,11 +392,17 @@ impl Runtime {
             return Err("desk_thread_unsaved");
         }
         let text = send.text.trim().to_owned();
-        let mut files = send.files;
         // Read from their hold, and taken out of it only once the message
         // is taken, so a refusal leaves them for the box (review round 2,
         // S4).
-        files.extend(self.desk_kept_files(&send.kept, true)?);
+        let kept = self.desk_kept_files(&send.kept, true)?;
+        if let Some(agent) = send.continue_with
+            && let Some(sent) = self.desk_continue_conversation(&send, agent)?
+        {
+            return Ok(sent);
+        }
+        let mut files = send.files;
+        files.extend(kept);
         if send.check {
             let again = match (send.thread, send.again) {
                 (Some(thread), Some(again)) if files.is_empty() => self
@@ -398,10 +414,11 @@ impl Runtime {
             };
             self.desk_thread_admits(
                 send.thread,
-                (send.bot.as_deref(), source.is_some()),
+                (send.bot.as_deref(), source),
                 &text,
                 &send.mentions,
                 files.len() + send.staged + again,
+                None,
             )?;
             // A source message's thread is found again on its send, so a
             // check names none: a check naming a thread answers a post sent
@@ -444,7 +461,11 @@ impl Runtime {
                         context: send.context.as_deref(),
                     },
                 )?;
-                let item = self.desk.threads.body(thread).map(|body| body.head.item);
+                let item = self
+                    .desk
+                    .threads
+                    .line(thread)
+                    .and_then(|line| line.head_item);
                 (thread, item)
             }
         };
@@ -455,7 +476,7 @@ impl Runtime {
         // The message just taken is the last in the line (no turn starts
         // before `desk_dispatch` below); a reply that did not join the line
         // (a command left out) carries nothing.
-        if source.is_some()
+        if hotkey
             && let Some(body) = self.desk.threads.body_mut(thread)
             && let Some(message) = body
                 .queued
@@ -489,7 +510,8 @@ impl Runtime {
         // The conversation used last is the one its bot opens on (E4): a
         // source message is sent from outside the room, so its bot's kept
         // side moves to it here, as a window's room names its own.
-        if source.is_some()
+        if hotkey
+            && send.open
             && let Some(bot) = send.bot.clone()
         {
             self.desk.stored.lane.change_side(bot, |side| {
@@ -522,6 +544,15 @@ impl Runtime {
                 Some(DeskThreadSent { thread, item })
             }
             Some(thread) => {
+                if let Some((key, item)) = self.desk.threads.line(thread)?.continued.as_ref()
+                    && key == intent
+                    && send.continue_with.is_some()
+                {
+                    return Some(DeskThreadSent {
+                        thread,
+                        item: Some(*item),
+                    });
+                }
                 // A source message's first one made its thread: sent again,
                 // it finds the thread by its source and answers its head.
                 if let Some(line) = self.desk.threads.line(thread)
@@ -556,13 +587,14 @@ impl Runtime {
 
     /// Whether a message would be taken now, with nothing changed: the
     /// checks a post or a reply makes before it changes anything.
-    fn desk_thread_admits(
+    pub(super) fn desk_thread_admits(
         &self,
         thread: Option<u64>,
-        (bot, source): (Option<&str>, bool),
+        (bot, source): (Option<&str>, Option<crate::model::DeskThreadSource>),
         text: &str,
         mentions: &[crate::model::DeskMention],
         files: usize,
+        switching: Option<crate::desk::AdapterId>,
     ) -> Result<(), &'static str> {
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable");
@@ -586,6 +618,7 @@ impl Runtime {
         // `desk.json` that named none, on the default bot's pick); a post on
         // its bot's pick.
         let (agent, profile) = match parts {
+            Some(_) if switching.is_some() => (switching, None),
             Some((line, _)) => (
                 line.agent.or(self.desk.stored.selection.agent),
                 line.profile.clone(),
@@ -594,7 +627,7 @@ impl Runtime {
                 let bot = &self.desk.bots.live(bot)?.id;
                 // A source conversation runs on the bot's own settings, never
                 // the room box's pick for its next post (review S3).
-                let selection = if source {
+                let selection = if source.is_some() {
                     self.desk_post_selection(bot, None)
                 } else {
                     self.desk_box_selection(bot)
@@ -634,7 +667,9 @@ impl Runtime {
                 .lines()
                 .filter(|line| line.line_since_ms.is_some() && line.last_reply.is_none())
                 .count();
-            if waiting >= threads::POSTS_WAITING_MAX {
+            if source != Some(crate::model::DeskThreadSource::Conversation)
+                && waiting >= threads::POSTS_WAITING_MAX
+            {
                 return Err("desk_posts_full");
             }
         }
@@ -1011,7 +1046,7 @@ impl Runtime {
             .threads
             .lines()
             // The center list's pages hold no source conversation (E3).
-            .filter(|line| line.number < list.before && line.source.is_none())
+            .filter(|line| line.number < list.before && !line.lasting())
             .filter(|line| {
                 list.bot
                     .as_deref()
@@ -1083,6 +1118,7 @@ impl Runtime {
             Some(line) if self.desk.bots.leaving(line.bot.as_deref()) => {
                 return Err("thread_not_found");
             }
+            Some(line) if line.is_conversation() => return Err("invalid_request"),
             listed => listed.is_some(),
         };
         // A number no thread ever took is refused before anything is
@@ -1158,7 +1194,12 @@ impl Runtime {
     }
 
     fn desk_thread_cancel(&mut self, thread: u64) -> Result<DeskThreadCancelled, String> {
-        let waits = self.desk.seats.of(thread).is_none()
+        let waits = !self
+            .desk
+            .threads
+            .line(thread)
+            .is_some_and(ThreadLine::is_conversation)
+            && self.desk.seats.of(thread).is_none()
             && self.desk.threads.body(thread).is_some_and(|body| {
                 body.conversation.items.is_empty()
                     && body
@@ -2441,6 +2482,48 @@ pub(super) mod tests {
         );
     }
 
+    #[test]
+    fn a_room_keeps_its_conversation_outside_the_full_thread_line() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"busy"}})).unwrap();
+        let busy = sent(&received);
+        let centre =
+            |words: &str| json!({"send":{"text":words,"source":"conversation","intent":words}});
+        let first = call(&mut runtime, centre("first")).unwrap();
+        let room = first["thread"].as_u64().unwrap();
+        assert_ne!(room, busy.thread);
+        let taken = sent(&received);
+        assert_eq!(taken.thread, room);
+        assert_eq!(taken.text, "first");
+        assert_eq!(call(&mut runtime, centre("first")).unwrap(), first);
+        assert_eq!(
+            call(&mut runtime, centre("second")).unwrap()["thread"],
+            room
+        );
+        let section = runtime.snapshot.desk_threads.as_ref().unwrap();
+        assert_eq!(section.rows.len(), 1);
+        assert!(section.sources.is_empty());
+        assert_eq!(section.active, [busy.thread]);
+        let row = section.bots[0].conversation.as_ref().unwrap();
+        assert_eq!(row.title, "Hide");
+        assert_eq!(row.number, room);
+        let page = call(&mut runtime, json!({"read":{"thread":room}})).unwrap();
+        assert_eq!(page["items"][0]["text"], "first");
+        assert_eq!(
+            call(&mut runtime, json!({"delete":{"thread":room}})),
+            Err("invalid_request".into())
+        );
+        assert!(runtime.desk.threads.line(room).is_some());
+        assert_eq!(
+            call(
+                &mut runtime,
+                json!({"send":{"text":"x","source":"conversation","continue_with":"codex"}})
+            ),
+            Err("agent_not_ready".into())
+        );
+    }
+
     /// Mission-156, E2 to E4: every hotkey message to a bot joins its one
     /// source conversation, made by the first; its agent reads where it was
     /// asked after the words, which the conversation alone shows; the
@@ -2508,10 +2591,15 @@ pub(super) mod tests {
             .cloned()
             .unwrap_or_default();
         assert_eq!(
-            side.thread,
-            Some(1),
-            "the bot opens on the conversation used last"
+            side.thread, None,
+            "a send without open leaves the side alone"
         );
+        call(
+            &mut runtime,
+            json!({"send":{"text":"open", "source":"hotkey", "open":true}}),
+        )
+        .unwrap();
+        assert_eq!(runtime.desk.stored.lane.bot_sides["hide"].thread, Some(1));
     }
 
     /// Mission-156: a source message names no thread, refused when it does;
