@@ -207,13 +207,6 @@ impl Seat {
     }
 
     /// Whether it holds a thread or a box written in.
-    /// A conversation still rests and closes on sleep like any other
-    /// seat. Only admission and pressure exclude it.
-    fn limited(&self) -> bool {
-        self.thread
-            .is_none_or(|n| n < hide_kit::layout::DESK_CONVERSATION_BASE)
-    }
-
     fn held(&self) -> bool {
         self.thread.is_some() || self.preload.is_some()
     }
@@ -284,10 +277,15 @@ impl Seats {
     }
 
     /// The seats a thread sits in or a box written in holds.
+    #[cfg(test)]
     pub(super) fn occupied(&self) -> usize {
+        self.counted(|_| false)
+    }
+
+    fn counted(&self, exempt: impl Fn(u64) -> bool) -> usize {
         self.seats
             .iter()
-            .filter(|seat| seat.held() && seat.limited())
+            .filter(|seat| seat.held() && seat.thread.is_none_or(|n| !exempt(n)))
             .count()
     }
 
@@ -309,10 +307,10 @@ impl Seats {
     }
 
     /// The memory every seat's process holds, as last measured.
-    pub(super) fn rss_total(&self) -> u64 {
+    pub(super) fn rss_total(&self, exempt: impl Fn(u64) -> bool) -> u64 {
         self.seats
             .iter()
-            .filter(|seat| seat.limited())
+            .filter(|seat| seat.thread.is_none_or(|n| !exempt(n)))
             .filter_map(|seat| seat.rss_bytes)
             .sum()
     }
@@ -322,11 +320,16 @@ impl Seats {
     /// thread (always, with no cap) and the seats hold no more memory than
     /// the seats' memory total ([`max_seats_rss_bytes`]), else the one [`Seats::quietest`] names,
     /// which keeps the count (D-07, D-08).
-    pub(super) fn free(&self, cap: Option<u16>, keeps: impl Fn(u64) -> bool) -> Option<usize> {
-        if under(self.occupied(), cap) && self.rss_total() <= max_seats_rss_bytes() {
+    pub(super) fn free(
+        &self,
+        cap: Option<u16>,
+        keeps: impl Fn(u64) -> bool,
+        exempt: impl Fn(u64) -> bool,
+    ) -> Option<usize> {
+        if under(self.counted(&exempt), cap) && self.rss_total(&exempt) <= max_seats_rss_bytes() {
             return Some(self.empty());
         }
-        self.quietest(&keeps)
+        self.quietest(&keeps, &exempt)
     }
 
     /// The empty seat a box being written in may open its process in ahead
@@ -337,10 +340,15 @@ impl Seats {
     /// preload's among them; at the cap the box opens nothing, takes no
     /// quiet seat and closes none, and its post takes a seat as any post
     /// does once it is sent.
-    pub(super) fn preload_room(&self, cap: Option<u16>, line_waits: bool) -> Option<usize> {
+    pub(super) fn preload_room(
+        &self,
+        cap: Option<u16>,
+        line_waits: bool,
+        exempt: impl Fn(u64) -> bool,
+    ) -> Option<usize> {
         if line_waits
-            || !under(self.occupied() + 1, cap)
-            || self.rss_total() > max_seats_rss_bytes()
+            || !under(self.counted(&exempt) + 1, cap)
+            || self.rss_total(&exempt) > max_seats_rss_bytes()
         {
             return None;
         }
@@ -380,15 +388,16 @@ impl Seats {
         &self,
         cap: Option<u16>,
         keeps: impl Fn(u64) -> bool,
+        exempt: impl Fn(u64) -> bool,
     ) -> Option<(usize, Close)> {
-        let why = if cap.is_some_and(|cap| self.occupied() > usize::from(cap)) {
+        let why = if cap.is_some_and(|cap| self.counted(&exempt) > usize::from(cap)) {
             Close::CapLowered
-        } else if self.rss_total() > max_seats_rss_bytes() {
+        } else if self.rss_total(&exempt) > max_seats_rss_bytes() {
             Close::MemoryTotal
         } else {
             return None;
         };
-        self.quietest(&keeps).map(|seat| (seat, why))
+        self.quietest(&keeps, &exempt).map(|seat| (seat, why))
     }
 
     /// The held seat to give up first: one opened ahead of a post before
@@ -397,12 +406,16 @@ impl Seats {
     /// (the earliest last answer or preload, then the lowest number); never
     /// one that is [`Seat::busy`] or whose thread `keeps` says still needs
     /// it, as one with waiting messages does (D-08).
-    fn quietest(&self, keeps: &impl Fn(u64) -> bool) -> Option<usize> {
+    fn quietest(
+        &self,
+        keeps: &impl Fn(u64) -> bool,
+        exempt: &impl Fn(u64) -> bool,
+    ) -> Option<usize> {
         self.seats
             .iter()
             .enumerate()
             .filter(|(_, seat)| {
-                seat.limited()
+                seat.thread.is_none_or(|n| !exempt(n))
                     && seat.held()
                     && !seat.busy()
                     && seat.thread.is_none_or(|thread| !keeps(thread))
@@ -441,11 +454,11 @@ mod tests {
 
     #[test]
     fn a_conversation_never_takes_a_thread_slot_or_its_memory_but_still_sleeps() {
-        let room = hide_kit::layout::DESK_CONVERSATION_BASE;
+        let room = 7;
         let mut seats = seated(&[(room, 1)]);
         seats.seats[0].rss_bytes = Some(u64::MAX);
-        assert_eq!(seats.free(Some(1), |_| false), Some(1));
-        assert_eq!(seats.to_close(Some(1), |_| false), None);
+        assert_eq!(seats.free(Some(1), |_| false, |n| n == room), Some(1));
+        assert_eq!(seats.to_close(Some(1), |_| false, |n| n == room), None);
         assert_eq!(seats.rested(10, 12, |_| false), [0]);
     }
 
@@ -453,31 +466,34 @@ mod tests {
     fn a_waiting_thread_takes_an_empty_seat_under_the_cap_then_the_quietest_and_never_a_busy_one() {
         let seats = seated(&[]);
         assert_eq!(
-            seats.free(Some(1), |_| true),
+            seats.free(Some(1), |_| true, |_| false),
             Some(0),
             "an empty seat first"
         );
         let seats = seated(&[(1, 30), (2, 10), (3, 10)]);
         assert_eq!(
-            seats.free(Some(8), |_| true),
+            seats.free(Some(8), |_| true, |_| false),
             Some(3),
             "under the cap, a new seat"
         );
         assert_eq!(
-            seats.free(Some(3), |_| false),
+            seats.free(Some(3), |_| false, |_| false),
             Some(1),
             "at the cap, the earliest rest, then the lowest seat"
         );
-        assert_eq!(seats.free(Some(3), |thread| thread != 1), Some(0));
         assert_eq!(
-            seats.free(Some(3), |_| true),
+            seats.free(Some(3), |thread| thread != 1, |_| false),
+            Some(0)
+        );
+        assert_eq!(
+            seats.free(Some(3), |_| true, |_| false),
             None,
             "a seat whose thread has more to send is never taken"
         );
         let mut seats = seated(&[(1, 30), (2, 10)]);
         busy(&mut seats, 1);
         assert_eq!(
-            seats.free(Some(2), |_| false),
+            seats.free(Some(2), |_| false, |_| false),
             Some(0),
             "a busy seat is never taken"
         );
@@ -489,25 +505,25 @@ mod tests {
     fn a_lowered_cap_closes_the_quietest_seat_and_a_busy_one_only_after_its_work() {
         let mut seats = seated(&[(1, 30), (2, 10), (3, 20)]);
         busy(&mut seats, 1);
-        assert_eq!(seats.to_close(Some(3), |_| false), None);
+        assert_eq!(seats.to_close(Some(3), |_| false, |_| false), None);
         assert_eq!(
-            seats.to_close(Some(1), |_| false),
+            seats.to_close(Some(1), |_| false, |_| false),
             Some((2, Close::CapLowered))
         );
         seats.get_mut(2).unwrap().thread = None;
         assert_eq!(
-            seats.to_close(Some(1), |_| false),
+            seats.to_close(Some(1), |_| false, |_| false),
             Some((0, Close::CapLowered))
         );
         seats.get_mut(0).unwrap().thread = None;
         assert_eq!(
-            seats.to_close(Some(1), |_| false),
+            seats.to_close(Some(1), |_| false, |_| false),
             None,
             "the busy seat stays"
         );
         seats.get_mut(1).unwrap().refusal = None;
         assert_eq!(
-            seats.to_close(Some(1), |_| false),
+            seats.to_close(Some(1), |_| false, |_| false),
             None,
             "now within the cap"
         );
@@ -521,28 +537,28 @@ mod tests {
         for (seat, gib) in [(0, 3), (1, 3), (2, 2)] {
             seats.get_mut(seat).unwrap().rss_bytes = Some(gib * GIB);
         }
-        assert_eq!(seats.rss_total(), 8 * GIB);
+        assert_eq!(seats.rss_total(|_| false), 8 * GIB);
         assert_eq!(
-            seats.to_close(Some(8), |_| false),
+            seats.to_close(Some(8), |_| false, |_| false),
             None,
             "at the total, nothing closes"
         );
-        assert_eq!(seats.free(Some(8), |_| true), Some(3));
+        assert_eq!(seats.free(Some(8), |_| true, |_| false), Some(3));
         seats.get_mut(2).unwrap().rss_bytes = Some(3 * GIB);
         assert_eq!(
-            seats.to_close(Some(8), |_| false),
+            seats.to_close(Some(8), |_| false, |_| false),
             Some((1, Close::MemoryTotal))
         );
         for seat in 0..3 {
             busy(&mut seats, seat);
         }
         assert_eq!(
-            seats.to_close(Some(8), |_| false),
+            seats.to_close(Some(8), |_| false, |_| false),
             None,
             "every seat is busy"
         );
         assert_eq!(
-            seats.free(Some(8), |_| false),
+            seats.free(Some(8), |_| false, |_| false),
             None,
             "the line waits for a seat"
         );
@@ -554,21 +570,25 @@ mod tests {
     #[test]
     fn with_no_cap_a_thread_opens_a_seat_past_eight_until_the_memory_total() {
         let mut seats = seated(&(1..=8).map(|thread| (thread, 10)).collect::<Vec<_>>());
-        assert_eq!(seats.free(None, |_| true), Some(8), "a ninth seat");
+        assert_eq!(
+            seats.free(None, |_| true, |_| false),
+            Some(8),
+            "a ninth seat"
+        );
         let ninth = seats.opened(8);
         ninth.thread = Some(9);
         ninth.quiet_since_ms = 20;
         assert_eq!(seats.occupied(), 9);
-        assert_eq!(seats.to_close(None, |_| false), None);
-        assert_eq!(seats.preload_room(None, false), Some(9));
+        assert_eq!(seats.to_close(None, |_| false, |_| false), None);
+        assert_eq!(seats.preload_room(None, false, |_| false), Some(9));
         seats.get_mut(0).unwrap().rss_bytes = Some(9 * GIB);
         assert_eq!(
-            seats.free(None, |_| true),
+            seats.free(None, |_| true, |_| false),
             None,
             "past the memory total the line waits"
         );
         assert_eq!(
-            seats.to_close(None, |_| false),
+            seats.to_close(None, |_| false, |_| false),
             Some((0, Close::MemoryTotal))
         );
     }
@@ -606,17 +626,17 @@ mod tests {
     fn a_preload_leaves_the_last_empty_seat_to_a_sent_post_and_is_the_first_given_up() {
         let mut seats = seated(&[(1, 30), (2, 10)]);
         assert_eq!(
-            seats.preload_room(Some(4), false),
+            seats.preload_room(Some(4), false, |_| false),
             Some(2),
             "two empty seats"
         );
         assert_eq!(
-            seats.preload_room(Some(4), true),
+            seats.preload_room(Some(4), true, |_| false),
             None,
             "a thread waits in line"
         );
         assert_eq!(
-            seats.preload_room(Some(3), false),
+            seats.preload_room(Some(3), false, |_| false),
             None,
             "the last empty seat"
         );
@@ -624,28 +644,28 @@ mod tests {
         assert_eq!(seats.occupied(), 3, "the preload counts");
         assert_eq!(seats.of_post("hide"), Some(2));
         assert_eq!(
-            seats.preload_room(Some(4), false),
+            seats.preload_room(Some(4), false, |_| false),
             None,
             "it took the room it had"
         );
         assert_eq!(
-            seats.free(Some(4), |_| false),
+            seats.free(Some(4), |_| false, |_| false),
             Some(3),
             "a sent post takes the empty seat"
         );
         assert_eq!(
-            seats.free(Some(3), |_| false),
+            seats.free(Some(3), |_| false, |_| false),
             Some(2),
             "at the cap the newest preload goes before threads that rested longer"
         );
         seats.get_mut(2).unwrap().rss_bytes = Some(9 * GIB);
         assert_eq!(
-            seats.preload_room(Some(8), false),
+            seats.preload_room(Some(8), false, |_| false),
             None,
             "past the memory total"
         );
         assert_eq!(
-            seats.to_close(Some(8), |_| false),
+            seats.to_close(Some(8), |_| false, |_| false),
             Some((2, Close::MemoryTotal)),
             "past the memory total the preload closes, not a thread's"
         );

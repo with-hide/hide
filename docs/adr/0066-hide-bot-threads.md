@@ -25,10 +25,14 @@ Only a message or reply of that bot's conversation qualifies.
 A retry gets the same thread.
 Its `origin` names the message, opener and place of the request, the conversation for a shortcut, the thread for a draft.
 A page links the lines under its items and a thread reads its starting words even after they move to a part.
-Every adapter receives the same text handover, up to 64 KiB of the latest words through that message in placement order, with a read command for earlier words.
+Every adapter receives the same text handover, up to 64 KiB of the latest words through that message in placement order, with a read command when earlier words were left out.
 A draft omits current previews that could reveal later words.
+If a session opened while the operator was typing, its first prompt takes the handover at send time.
 Only a blocked conversation can continue on another ready agent by explicit choice, keeping its queue and marking the switch like a profile change.
 Agent and profile defaults govern new threads, while a compatible model and effort follow the bot.
+The conversation includes the bot's words, default project and enabled Memory in the existing guide digest.
+The next ordinary turn gives a changed guide even on a running session.
+A completed turn records the version it actually took, so an edit during an answer waits for the following message.
 Only a question card or permission calls the operator from the conversation.
 The bot's unread dot and mark-all-read include it, as does weekly cost, outside thread counts.
 
@@ -90,8 +94,18 @@ The room uses a reserved read address from 2^52 and `room-<n>` filenames so an o
 `rooms.json` keeps the lines and links an older build cannot retain, written after bodies and before the post index by the same writer.
 On restore, `thread_store/rooms.rs` joins these into one index, keeps the original index as `posts.before-rooms.json` and reserves destination item ids before copying unlinked posts.
 Restart resumes at the first missing item, including posts made on a downgrade.
+The next post number in that file distinguishes a removed link from a later post written by an older build.
+A shortcut keeps its intent on the placed message so a retry after the body write can complete the link.
+An unreadable or missing old post contributes its saved title and keeps its original file if present.
+An unreadable room retains its file and pending placements until the next start after repair.
+Its sends, direct posts and drafts refuse with `desk_conversation_unreadable`.
+Existing threads and other bots continue.
+The link also says whether the post was itself the starting message.
+A thread quotes the item at that address in the conversation, so a reply saved by an older host cannot replace the quotation with the thread's first request.
 The existing thread keeps its work and session.
 Connections, named programs and hotkey talk stay outside.
+An older terminal post without a `--from` label has the same stored author as an operator post and moves with it.
+New terminal posts carry their own source and stay outside.
 The first new turn starts the room session.
 
 ### The move from one conversation

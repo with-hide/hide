@@ -56,14 +56,20 @@ impl Runtime {
         read: &DeskThreadRead,
         budget: usize,
     ) -> Option<impl FnOnce() -> Result<Window, String> + use<>> {
-        let body = self.desk.threads.body(thread?)?;
-        if body.conversation.archive.empty() {
+        let thread = thread?;
+        let body = self.desk.threads.body(thread)?;
+        let start = self.desk_starting_message(self.desk.threads.line(thread)?);
+        if body.conversation.archive.empty() && start.is_none() {
             return None;
         }
         let dir = self.desk.threads.dir();
         let body = body.clone();
         let read = read.clone();
-        Some(move || body.window(dir.as_deref(), &read, budget))
+        Some(move || {
+            let mut window = body.window(dir.as_deref(), &read, budget)?;
+            window.start = start.and_then(|load| load());
+            Ok(window)
+        })
     }
 
     pub(crate) fn desk_command_history(
@@ -398,6 +404,16 @@ impl Runtime {
                 sent.item = None;
             }
             return Ok(sent);
+        }
+        if let Some(thread) = send.thread
+            && self
+                .desk
+                .threads
+                .line(thread)
+                .is_some_and(ThreadLine::is_conversation)
+            && self.desk.threads.body(thread).is_none()
+        {
+            return Err("desk_conversation_unreadable");
         }
         if let Some(thread) = send.thread
             && self.desk.threads.retry_full_history(thread)
@@ -920,6 +936,7 @@ impl Runtime {
         let body = self.desk.threads.body(thread).ok_or("thread_not_found")?;
         let facts = self.desk_thread_facts_of(thread);
         let Window {
+            start,
             items: mut page_items,
             more,
             newer,
@@ -1014,7 +1031,6 @@ impl Runtime {
             .collect();
         let cleared = self.desk.cleared.get(&thread);
         let asked = self.desk_thread_page_question(line, &facts);
-        let (start, is_start) = super::conversation::starting_message(line, body);
         let (threads, threads_more) = self.desk_page_threads(line, &page_items, budget);
         Ok(DeskThreadPage {
             start,
@@ -1034,7 +1050,7 @@ impl Runtime {
             ),
             head: DeskThreadHeadSnapshot {
                 author: line.opener.clone(),
-                is_start,
+                is_start: line.head_is_start,
                 item: body.head.item,
                 text: body.head.text.clone(),
                 mentions: body.head.mentions.clone(),
@@ -3354,12 +3370,22 @@ pub(super) mod tests {
             json!({"send":{"text":"draft","intent":"draft","start":{"conversation":n,"item":1}}}),
         )
         .unwrap();
-        assert_eq!(
-            call(&mut runtime, json!({"read":next})).unwrap()["start"]["text"],
-            "anchor word"
-        );
-        runtime.desk.threads.drop_body(n);
+        // An older host re-saves known body fields only when replying.
+        // The quotation must still be the origin in the first part.
+        let draft = next["thread"].as_u64().unwrap();
+        runtime
+            .desk
+            .threads
+            .body_mut(draft)
+            .unwrap()
+            .conversation
+            .initial = None;
+        let reopened = call(&mut runtime, json!({"read":next})).unwrap();
+        assert_eq!(reopened["start"]["text"], "anchor word");
+        assert!(reopened["head"]["is_start"].is_null());
+        drop(runtime);
         std::fs::remove_file(hide_kit::layout::desk_thread_file(&dir, n)).unwrap();
+        let (mut runtime, _received) = started(root.path());
         let page = call(&mut runtime, read).unwrap();
         assert_eq!(page["items"][0]["text"], "anchor word");
         assert_eq!(page["threads"].as_array().unwrap().len(), 2);
@@ -4218,7 +4244,13 @@ pub(super) mod tests {
             }
             let (b, b_seat, ..) = seats[1];
             assert_eq!(ended(&received), [b_seat], "only b's seat, the quietest");
-            assert_eq!(runtime.desk.seats.rss_total(), 6 * GIB);
+            assert_eq!(
+                runtime
+                    .desk
+                    .seats
+                    .rss_total(|n| runtime.desk.threads.exempt(n)),
+                6 * GIB
+            );
             assert_eq!(runtime.desk.seats.of(b), None);
             assert_eq!(row(&runtime, b)["state"], "done");
 

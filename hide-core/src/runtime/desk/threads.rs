@@ -278,6 +278,12 @@ impl Threads {
         self.next_number
     }
 
+    /// A conversation sleeps like every other seat. Only admission and
+    /// the memory limit exclude it from the ordinary count.
+    pub(super) fn exempt(&self, number: u64) -> bool {
+        self.line(number).is_some_and(ThreadLine::is_conversation)
+    }
+
     pub(super) fn unreadable(&self) -> bool {
         self.unreadable.is_some()
     }
@@ -365,7 +371,7 @@ impl Threads {
     /// Keep a new room and the thread opened in it in the same index write.
     pub(super) fn insert(&mut self, mut line: ThreadLine, mut body: ThreadBody) -> u64 {
         let number = if line.is_conversation() {
-            super::conversation::number(line.bot.as_deref())
+            line.number
         } else {
             let number = self.next_number;
             self.next_number += 1;
@@ -442,9 +448,11 @@ impl Threads {
         true
     }
 
-    /// Lets go of thread `number`'s body once it is on disk.
+    /// A conversation's tail stays available for its threads' quotations
+    /// and automation posts. A thread's own body can leave once saved.
     pub(super) fn drop_body(&mut self, number: u64) {
-        if self.reading != Some(number)
+        if !self.line(number).is_some_and(ThreadLine::is_conversation)
+            && self.reading != Some(number)
             && self
                 .store
                 .as_ref()
@@ -2171,22 +2179,6 @@ impl Runtime {
             DeskBox::Thread(thread) => self.desk.threads.parts(*thread),
             DeskBox::Post(_) => None,
         };
-        let (carried, resume, retell, known) = match line {
-            Some((line, body)) => (
-                if line.is_conversation() {
-                    let mut carry = crate::desk::Carry::default();
-                    carry.take(&body.conversation.items);
-                    carry.finish(Some(line.number))
-                } else {
-                    body.conversation.carried()
-                },
-                line.session.clone(),
-                line.session.is_some()
-                    && line.guide.as_deref() != Some(hide_desk::instructions_digest().as_str()),
-                line.profile_name.clone(),
-            ),
-            None => (None, None, false, None),
-        };
         let (recent, bot) = match of {
             DeskBox::Thread(thread) => (
                 self.desk_recent_threads(*thread),
@@ -2197,7 +2189,30 @@ impl Runtime {
                 self.desk_bot_seat_of(bot),
             ),
         };
+        let guide = if line.is_some_and(|(line, _)| line.is_conversation()) {
+            bot.brief
+                .conversation_digest(bot.memory.as_ref().map(|m| m.memory.id.as_str()))
+        } else {
+            hide_desk::instructions_digest()
+        };
+        let (carried, resume, retell, known) = match line {
+            Some((line, body)) => (
+                if line.is_conversation() {
+                    let mut carry = crate::desk::Carry::default();
+                    let cut =
+                        !carry.take(&body.conversation.items) || !body.conversation.archive.empty();
+                    carry.finish(cut.then_some(line.number))
+                } else {
+                    body.conversation.carried()
+                },
+                line.session.clone(),
+                line.session.is_some() && line.guide.as_deref() != Some(guide.as_str()),
+                line.profile_name.clone(),
+            ),
+            None => (None, None, false, None),
+        };
         Opening {
+            guide,
             carried,
             recent,
             resume,
@@ -2213,12 +2228,7 @@ impl Runtime {
         match self.desk.threads.line(thread) {
             // The latest titles and previews could repeat words placed after
             // a draft's starting message, outside the prefix it was given.
-            Some(line)
-                if line.origin.is_some_and(|origin| {
-                    origin.asked_in == crate::model::DeskThreadAskedIn::Thread
-                        && origin.opened_by == crate::model::DeskThreadOpenedBy::Operator
-                }) =>
-            {
+            Some(line) if line.origin.is_some() && !line.head_is_start => {
                 hide_desk::Recent::default()
             }
             Some(line) => {
@@ -2687,7 +2697,7 @@ impl Runtime {
             })
             .map(|line| {
                 (
-                    !self.desk_mission_running(line.number),
+                    !(line.is_conversation() || self.desk_mission_running(line.number)),
                     line.line_since_ms.unwrap_or(u64::MAX),
                     line.number,
                 )
@@ -2697,12 +2707,8 @@ impl Runtime {
         for (ordinary, _, number) in wanting {
             let seat = match self.desk.seats.of(number) {
                 Some(seat) => seat,
-                None if self
-                    .desk
-                    .threads
-                    .line(number)
-                    .is_some_and(ThreadLine::is_conversation) =>
-                {
+                None if !ordinary => {
+                    // A conversation or a Conductor can always open a seat.
                     let seat = self.desk.seats.empty();
                     self.desk_seat_take(seat, number);
                     seat
@@ -2710,14 +2716,12 @@ impl Runtime {
                 None => {
                     let keeps = |thread| self.desk_keeps_seat(thread);
                     let cap = self.desk.stored.settings.threads_cap;
-                    match self.desk.seats.free(cap, keeps) {
+                    match self
+                        .desk
+                        .seats
+                        .free(cap, keeps, |n| self.desk.threads.exempt(n))
+                    {
                         Some(seat) => {
-                            self.desk_seat_take(seat, number);
-                            seat
-                        }
-                        None if !ordinary => {
-                            // A Conductor takes a seat above both limits.
-                            let seat = self.desk.seats.empty();
                             self.desk_seat_take(seat, number);
                             seat
                         }
@@ -2798,7 +2802,11 @@ impl Runtime {
         loop {
             let keeps = |thread| self.desk_keeps_seat(thread);
             let cap = self.desk.stored.settings.threads_cap;
-            let Some((seat, why)) = self.desk.seats.to_close(cap, keeps) else {
+            let Some((seat, why)) = self
+                .desk
+                .seats
+                .to_close(cap, keeps, |n| self.desk.threads.exempt(n))
+            else {
                 return changed;
             };
             self.desk_seat_close(seat, why);
@@ -2843,7 +2851,7 @@ impl Runtime {
             // Sessions the thread had not told its agent of yet are not
             // told it now (review m11).
             "untold_dropped": untold,
-            "bytes": self.desk.seats.rss_total(),
+            "bytes": self.desk.seats.rss_total(|n| self.desk.threads.exempt(n)),
         }));
         if let Some(thread) = thread {
             self.desk.threads.line_changed(thread);
@@ -3127,6 +3135,7 @@ impl Runtime {
 
 /// What a new process opens with ([`Runtime::desk_opening`]).
 pub(super) struct Opening {
+    pub(super) guide: String,
     pub(super) carried: Option<String>,
     pub(super) recent: hide_desk::Recent,
     pub(super) resume: Option<String>,
@@ -3314,6 +3323,8 @@ mod tests {
             source: None,
             continued: None,
             origin: None,
+            head_is_start: false,
+            moving: false,
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,

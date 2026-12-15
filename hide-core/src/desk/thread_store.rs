@@ -236,6 +236,11 @@ pub(crate) struct ThreadLine {
     pub continued: Option<(String, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<crate::model::DeskThreadOrigin>,
+    /// Kept beside the origin, even when an older host rewrites the post.
+    #[serde(skip)]
+    pub head_is_start: bool,
+    #[serde(skip)]
+    pub moving: bool,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -635,6 +640,8 @@ impl ThreadLine {
             source: None,
             continued: None,
             origin: None,
+            head_is_start: false,
+            moving: false,
             head_item: None,
             at_ms,
             last_at_ms: at_ms,
@@ -1495,21 +1502,14 @@ impl ThreadBody {
             "thread": line.number,
             "queued": lost,
         }));
-        let mut body = Self {
-            number: line.number,
-            bot: line.bot.clone(),
-            head: ThreadHead {
-                item: 0,
-                text: line.text.clone(),
-                mentions: Vec::new(),
-                attachments: Vec::new(),
-                at_ms: line.at_ms,
-            },
-            conversation: Conversation::default(),
-            queued: Vec::new(),
-            settled_ask: 0,
-        };
+        let mut body = Self::from_title(line);
         line.settle_ask(&mut body);
+        body
+    }
+
+    fn from_title(line: &ThreadLine) -> Self {
+        let mut body = Self::centre(line);
+        body.head.text.clone_from(&line.text);
         body
     }
 }
@@ -1574,7 +1574,6 @@ pub(crate) fn restore(
             "message": reason,
         }));
     }
-    sweep_orphans(dir, &index);
     let marked = !index.bots;
     if marked {
         recover_bots(dir, &mut index, first_thread);
@@ -1584,11 +1583,7 @@ pub(crate) fn restore(
     }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();
-    for line in index
-        .lines
-        .iter_mut()
-        .filter(|line| line.has_own_work() || line.is_conversation())
-    {
+    for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
         match read_body(dir, line.number) {
             Ok(Some(mut body)) => {
                 if line.settle_ask(&mut body) {
@@ -1817,34 +1812,49 @@ fn write(path: &Path, file: &ThreadFile) -> Result<(), String> {
 
 /// Removes thread files no line names: a body written before an index that
 /// never landed, or one a sweep's removal did not reach.
-fn sweep_orphans(dir: &Path, index: &ThreadIndex) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+/// An older host can remove a bot without knowing its conversation.
+/// Keep rooms by bot identity and return the ones a body write may
+/// have committed before the corresponding index write.
+fn sweep_orphans(
+    dir: &Path,
+    index: &ThreadIndex,
+    bots: &super::bots::BotList,
+) -> Result<std::collections::BTreeSet<u64>, String> {
+    use hide_kit::layout;
+    let mut rooms = std::collections::BTreeSet::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(rooms),
+        Err(e) => return Err(e.to_string()),
     };
-    for entry in entries.flatten() {
+    let posts: std::collections::BTreeSet<_> = index.lines.iter().map(|line| line.number).collect();
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();
-        if let Some(number) = name
-            .to_str()
-            .and_then(|name| name.strip_suffix(".parts"))
-            .and_then(|stem| stem.parse::<u64>().ok())
-        {
-            if !index.lines.iter().any(|line| line.number == number)
-                && let Err(reason) = archive::remove(dir, number)
-            {
+        let Some((stem, ext @ ("parts" | "json"))) = name.to_str().and_then(|s| s.rsplit_once('.'))
+        else {
+            continue;
+        };
+        let Some(number) = layout::desk_thread_number(stem) else {
+            continue;
+        };
+        if let Some(id) = number.checked_sub(layout::DESK_CONVERSATION_BASE) {
+            if id == 0 || bots.get(&super::bots::made_id(id)).is_some() {
+                rooms.insert(number);
+                continue;
+            }
+            if id >= bots.next_id {
+                continue;
+            }
+        } else if posts.contains(&number) {
+            continue;
+        }
+        if ext == "parts" {
+            if let Err(reason) = archive::remove(dir, number) {
                 crate::diagnostic!(
                     serde_json::json!({"component":"desk", "kind":"desk.history_removal_failed","thread":number,"message":reason})
                 );
             }
-            continue;
-        }
-        let Some(number) = name
-            .to_str()
-            .and_then(|name| name.strip_suffix(".json"))
-            .and_then(|number| number.parse::<u64>().ok())
-        else {
-            continue;
-        };
-        if index.lines.iter().any(|line| line.number == number) {
             continue;
         }
         let removed = std::fs::remove_file(entry.path());
@@ -1855,6 +1865,7 @@ fn sweep_orphans(dir: &Path, index: &ThreadIndex) {
             "removed": removed.is_ok(),
         }));
     }
+    Ok(rooms)
 }
 
 pub(super) mod rooms;
@@ -1897,7 +1908,15 @@ impl ThreadBody {
         }
     }
 
-    pub(crate) fn place(&mut self, head: &ThreadHead, opener: &ThreadOpener) -> u64 {
+    pub(crate) fn place(&mut self, head: &ThreadHead, line: &ThreadLine) -> u64 {
+        // The body may have landed just before an interrupted index write.
+        // Retrying that post completes its link at the original item.
+        if line.origin.is_none()
+            && let Some(key) = line.intent.as_deref()
+            && let Some(item) = self.sent_with(&line.opener, key)
+        {
+            return item;
+        }
         let id = self.conversation.next_id();
         self.conversation.push(DeskItem::User {
             id,
@@ -1905,8 +1924,8 @@ impl ThreadBody {
             at_ms: head.at_ms,
             mentions: head.mentions.clone(),
             attachments: head.attachments.clone(),
-            author: opener.clone(),
-            intent: None,
+            author: line.opener.clone(),
+            intent: line.intent.clone(),
         });
         id
     }

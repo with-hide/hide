@@ -1477,6 +1477,12 @@ describe("Hide Bot's room", () => {
     expect(document.body.querySelector("[data-desk-composer-notice]")?.textContent).toBe("Eight new posts already wait for a seat");
     expect(useUiStore.getState().deskRoom.thread).toBeNull();
 
+    sendAnswer = () => ({ ok: false, code: "desk_conversation_unreadable" });
+    await press("[data-desk-composer-send]");
+    await settle();
+    expect(document.body.querySelector("[data-desk-composer-notice]")?.textContent).toBe("Hide can’t read this bot’s conversation. Restore it and restart Hide.");
+    expect(useUiStore.getState().deskDrafts.hide?.text).toBe("ask @session(w1:p2 fixer)");
+
     sendAnswer = () => ({ ok: true, value: { thread: 1 } });
     await press("[data-desk-composer-send]");
     await settle();

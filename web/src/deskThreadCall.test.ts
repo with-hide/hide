@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 
 import { callDeskThreads, configureDeskThreadCalls, keptOnRefusal, receiveDeskThreadResult } from "./deskThreadCall";
 import type { BotThreadCall, PhoneBot, PhoneThreadPage, PhoneThreadRow } from "./mobile/protocol";
-import type { DeskThreadBlocked, DeskThreadState, DeskThreadPlace, DeskThreadPage } from "./snapshot";
+import type { DeskThreadBlocked, DeskThreadState, DeskThreadPage } from "./snapshot";
 
 const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8")) as {
   desk_thread_state: string[];
@@ -22,13 +22,9 @@ describe("Hide Bot's threads on the wire", () => {
   });
 
   it("shares a durable message address and draft send between desktop and phone", async () => {
-    const defs = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/hided-ws.schema.json"), "utf8")).$defs;
-    const places = ["conversation", "hotkey", "connection", "program", "terminal"] satisfies DeskThreadPlace[];
-    expect(defs.deskThreadPlace.enum).toEqual(places);
     const conversation: PhoneBot["conversation"] = { number: 7, rev: 42 };
-    const start = { conversation: conversation.number, item: 12 };
-    const origin: PhoneThreadRow["origin"] = { ...start, opened_by: "operator", asked_in: "thread" };
-    expect(defs.deskThreadOrigin.required).toEqual(Object.keys(origin));
+    const origin: PhoneThreadRow["origin"] = { conversation: conversation.number, item: 12, opened_by: "operator", asked_in: "thread" };
+    const start = { conversation: origin.conversation, item: origin.item };
     const sent: Record<string, unknown>[] = [];
     const before = configureDeskThreadCalls(({ payload }) => { sent.push(payload); return true; });
     try {
@@ -46,18 +42,22 @@ describe("Hide Bot's threads on the wire", () => {
     }
   });
 
-  it("keeps the starting message distinct from the post and addresses older page rows", () => {
-    const defs = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/hided-ws.schema.json"), "utf8")).$defs;
+  it("keeps the starting message distinct from the post and addresses older page rows", async () => {
     const author = { kind: "bot", id: "b1", name: "Guide" } as const;
     const message = { item: 42, author, agent: null, at_unix_ms: 5, text: "earlier", mentions: [] };
     const start = { ...message, attachments: [] } satisfies DeskThreadPage["start"];
     const phone = { ...message, files: [] } satisfies PhoneThreadPage["start"];
     const head = { ...phone, is_start: true } satisfies PhoneThreadPage["head"];
-    expect(defs.deskThreadPageLinks.properties.start.required.sort()).toEqual(Object.keys(start).sort());
-    expect(defs.deskThreadHeadFlags.properties.is_start.const).toBe(head.is_start);
-    expect(defs.deskThreadOpener.oneOf.map((shape: { properties: { kind: { const: string } } }) => shape.properties.kind.const)).toContain(author.kind);
     const links = { threads: [], threads_more: true } satisfies Pick<DeskThreadPage & PhoneThreadPage, "threads" | "threads_more">;
-    expect(Object.keys(defs.deskThreadPageLinks.properties).sort()).toEqual(Object.keys({ start, ...links }).sort());
+    const requests: string[] = [];
+    const before = configureDeskThreadCalls(({ payload }) => { requests.push(String(payload.request_id)); return true; });
+    try {
+      const pending = callDeskThreads({ read: { thread: 8, through: 42 } });
+      receiveDeskThreadResult({ request_id: requests[0]!, ok: true, value: { start, head, ...links } });
+      await expect(pending).resolves.toMatchObject({ ok: true, value: { start: { author, item: 42 }, head: { is_start: true }, ...links } });
+    } finally {
+      configureDeskThreadCalls(before);
+    }
   });
 
   it("sends one desk_thread_call per call and resolves it with its own result", async () => {

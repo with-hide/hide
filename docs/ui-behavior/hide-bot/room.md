@@ -25,6 +25,7 @@ The centre is the bot's lasting conversation, read and written as a thread is, w
 Its page is the core's (`bots[].conversation` names it and its `rows_rev`; `desk_thread_call` `read` reads it), the newest 100 items first and earlier ones as the operator reads up; posts Hide kept before it are its first messages, each with its thread's line, as the core moved them in (`hide-core/src/desk/thread_store/rooms.rs`).
 A bot never talked to shows its face, `무엇을 맡길까요?`, one line of what talking to it does and four first tasks, with no mark on them (drawing 11); a press sends one into the conversation, or writes it in the box while the bot's agent cannot take it.
 Each tool record and each letter in the bot's answer is one folded line inside its message that opens in place, `전함`, `받음` or `보냄`, then the other side, then a letter's first line or whether it was read (contract B15, drawing 17; `RailLetterLine`); a letter to a thread names the thread, and its press opens it at the right.
+If the bot's conversation cannot be read, a send leaves the words in the box and asks the operator to restore the conversation and restart Hide; existing threads still take replies.
 The conversation never calls the operator: only a question card or a permission in it does (contract, Q-13), and its context ring stands in its box only past 80 % (`contextShown`, Q-8).
 
 ### A thread's line

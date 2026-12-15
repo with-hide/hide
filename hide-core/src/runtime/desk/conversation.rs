@@ -1,13 +1,18 @@
 //! A room is a source thread. Its stable number also keeps old hosts
 //! allocating their own post numbers when they reopen the same store.
-use crate::desk::AdapterId;
+use crate::desk::{
+    AdapterId, Initial,
+    thread_store::{ThreadBody, ThreadLine},
+};
 use crate::model::{
-    DeskAgentState, DeskItem, DeskThreadBlocked, DeskThreadSend, DeskThreadSent, DeskThreadSource,
+    DeskAgentState, DeskItem, DeskStartingMessage, DeskThreadAskedIn, DeskThreadBlocked,
+    DeskThreadCall, DeskThreadOpenedBy, DeskThreadOpener, DeskThreadOrigin, DeskThreadRow,
+    DeskThreadSend, DeskThreadSent, DeskThreadSource, DeskThreadStart,
 };
 use crate::runtime::Runtime;
 
-pub(super) fn number(bot: Option<&str>) -> u64 {
-    crate::desk::bots::checked_conversation_number(bot).expect("a live bot has a number")
+pub(super) fn number(bot: Option<&str>) -> Result<u64, &'static str> {
+    crate::desk::bots::checked_conversation_number(bot).ok_or("desk_bot_unknown")
 }
 
 impl Runtime {
@@ -107,18 +112,7 @@ impl Runtime {
         }
         Ok(None)
     }
-}
 
-use crate::desk::{
-    Initial,
-    thread_store::{ThreadBody, ThreadLine},
-};
-use crate::model::{
-    DeskStartingMessage, DeskThreadAskedIn, DeskThreadCall, DeskThreadOpenedBy, DeskThreadOpener,
-    DeskThreadOrigin, DeskThreadRow, DeskThreadStart,
-};
-
-impl Runtime {
     /// Capture the tail while the owner holds it. Even a draft started far
     /// back reads the location map and the older parts off the runtime lock.
     pub(crate) fn desk_initial(
@@ -136,27 +130,24 @@ impl Runtime {
             .desk
             .threads
             .by_source(&bot.id, DeskThreadSource::Conversation);
-        let body = room.and_then(|n| self.desk.threads.body(n)).cloned();
-        let author = DeskThreadOpener::Bot {
-            id: bot.id.clone(),
-            name: bot.name.clone(),
+        let (item, valid) = match send.start {
+            Some(DeskThreadStart::Message { conversation, item }) => {
+                (Some(item), room == Some(conversation))
+            }
+            _ => (None, true),
         };
-        let start = send.start;
         let dir = self.desk.threads.dir();
+        let prepared = room
+            .and_then(|n| self.desk.threads.body(n))
+            .map(|body| body.initial(item, send.check));
         Some(move || {
-            let item = match start {
-                Some(DeskThreadStart::Message { conversation, item }) => {
-                    if room != Some(conversation) {
-                        return Err("thread_not_found".into());
-                    }
-                    Some(item)
-                }
-                _ => None,
-            };
-            match body {
-                Some(body) => body.initial(dir.as_deref(), item, author),
+            if !valid {
+                return Err("thread_not_found".into());
+            }
+            match prepared {
+                Some(load) => load(dir.as_deref()),
                 None if room.is_none() => Ok(Initial::default()),
-                None => Err("desk_thread_unsaved".into()),
+                None => Err("desk_conversation_unreadable".into()),
             }
         })
     }
@@ -170,15 +161,16 @@ impl Runtime {
         initial: Initial,
     ) -> Result<(), &'static str> {
         let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
-        let room = number(line.bot.as_deref());
+        let room = number(line.bot.as_deref())?;
         let automation = line.opener.automation().is_some();
-        let (item, asked_in) = if let Some(message) = &initial.start {
-            (message.item, DeskThreadAskedIn::Thread)
+        let (item, asked_in) = if let Some(item) = initial.start {
+            (item, DeskThreadAskedIn::Thread)
         } else {
             if self.desk.threads.line(room).is_none() {
                 let name = self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?;
                 let own = self.desk_post_selection(&bot, None);
                 let mut centre = ThreadLine::centre(line.bot.clone(), &name, own, body.head.at_ms);
+                centre.number = room;
                 centre.profile_name = centre
                     .agent
                     .zip(centre.profile.as_deref())
@@ -193,8 +185,8 @@ impl Runtime {
                 .desk
                 .threads
                 .body_mut(room)
-                .ok_or("desk_thread_unsaved")?;
-            let item = centre.place(&body.head, &line.opener);
+                .ok_or("desk_conversation_unreadable")?;
+            let item = centre.place(&body.head, line);
             self.desk.threads.save_body(room);
             (
                 item,
@@ -215,7 +207,8 @@ impl Runtime {
                 DeskThreadOpenedBy::Operator
             },
         });
-        body.conversation.initial = Some(Box::new(initial));
+        line.head_is_start = initial.start.is_none();
+        body.conversation.initial = initial.carried;
         Ok(())
     }
 
@@ -252,38 +245,41 @@ impl Runtime {
         }
         (rows, false)
     }
-}
 
-pub(super) fn starting_message(
-    line: &ThreadLine,
-    body: &ThreadBody,
-) -> (Option<DeskStartingMessage>, bool) {
-    let Some(origin) = line.origin else {
-        return (None, false);
-    };
-    if let Some(start) = body
-        .conversation
-        .initial
-        .as_ref()
-        .and_then(|initial| initial.start.as_ref())
-    {
-        return (Some(start.clone()), false);
+    /// The origin is the only address. Keep it independent of any copy
+    /// of the first request an older host may have rewritten.
+    pub(super) fn desk_starting_message(
+        &self,
+        line: &ThreadLine,
+    ) -> Option<impl FnOnce() -> Option<DeskStartingMessage> + use<>> {
+        let origin = line.origin?;
+        let room = self.desk.threads.body(origin.conversation)?;
+        let id = self.desk.bots.owner(line.bot.as_deref());
+        if room.bot != line.bot
+            || !self
+                .desk
+                .threads
+                .line(origin.conversation)?
+                .is_conversation()
+        {
+            return None;
+        }
+        let author = DeskThreadOpener::Bot {
+            id: id.to_owned(),
+            name: self.desk_bot_name(id)?,
+        };
+        let live = room
+            .conversation
+            .items
+            .iter()
+            .any(|item| item.id() == origin.item);
+        let recent = live.then(|| room.starting_message(None, origin.item, author.clone()));
+        let older = (!live).then(|| room.parts_only());
+        let dir = self.desk.threads.dir();
+        Some(move || {
+            recent.unwrap_or_else(|| older?.starting_message(dir.as_deref(), origin.item, author))
+        })
     }
-    if body.head.item == 0 && body.head.text.is_empty() {
-        return (None, false);
-    }
-    (
-        Some(DeskStartingMessage {
-            item: origin.item,
-            author: line.opener.clone(),
-            agent: None,
-            at_unix_ms: body.head.at_ms,
-            text: body.head.text.clone(),
-            mentions: body.head.mentions.clone(),
-            attachments: body.head.attachments.clone(),
-        }),
-        true,
-    )
 }
 
 #[cfg(test)]
@@ -291,6 +287,48 @@ mod tests {
     use super::super::tests::sent;
     use super::super::thread_call::tests::{call, started};
     use serde_json::json;
+
+    #[test]
+    fn a_damaged_conversation_refuses_new_work_but_keeps_its_threads_writable() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let first = call(&mut runtime, json!({"send":{"text":"earlier"}})).unwrap();
+        sent(&received);
+        let thread = first["thread"].as_u64().unwrap();
+        let room = hide_kit::layout::DESK_CONVERSATION_BASE;
+        let path = hide_kit::layout::desk_thread_file(&runtime.desk.threads.dir().unwrap(), room);
+        drop(runtime);
+        let original = std::fs::read(&path).unwrap();
+        std::fs::write(&path, b"{").unwrap();
+        for turn in 1..=2 {
+            let (mut runtime, _received) = started(root.path());
+            for send in [
+                json!({"text":"here","source":"conversation"}),
+                json!({"text":"direct","start":"new"}),
+                json!({"text":"older","intent":"draft","start":{"conversation":room,"item":1}}),
+                json!({"text":"reply","thread":room}),
+            ] {
+                assert_eq!(
+                    call(&mut runtime, json!({"send":send})),
+                    Err("desk_conversation_unreadable".into())
+                );
+            }
+            let page = call(&mut runtime, json!({"read":{"thread":thread}})).unwrap();
+            assert_eq!(page["head"]["text"], "earlier");
+            call(
+                &mut runtime,
+                json!({"send":{"thread":thread,"text":format!("answer {turn}")}}),
+            )
+            .unwrap();
+            drop(runtime);
+            assert_eq!(std::fs::read(&path).unwrap(), b"{");
+        }
+        std::fs::write(&path, original).unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let page = call(&mut runtime, json!({"read":{"thread":room}})).unwrap();
+        assert_eq!(page["items"][0]["text"], "earlier");
+        assert_eq!(page["threads"].as_array().unwrap().len(), 1);
+    }
 
     #[test]
     fn a_rooms_dot_and_settings_follow_its_bot() {
@@ -328,12 +366,49 @@ mod tests {
     }
 
     #[test]
+    fn editing_words_during_an_answer_refreshes_the_same_session_once() {
+        use super::super::seat::{SeatReport, TurnOutcome};
+        use super::super::tests::opened;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        let send = |runtime: &mut super::Runtime, text| {
+            call(
+                runtime,
+                json!({"send":{"source":"conversation","text":text}}),
+            )
+            .unwrap();
+            sent(&rx)
+        };
+        let first = send(&mut runtime, "first");
+        opened(&mut runtime, first.adapter);
+        call(
+            &mut runtime,
+            json!({"bot_edit":{"id":"hide","words":"use short answers"}}),
+        )
+        .unwrap();
+        let finish = |runtime: &mut super::Runtime, tag| {
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag,
+                outcome: TurnOutcome::Done,
+            });
+        };
+        finish(&mut runtime, first.tag);
+        let next = send(&mut runtime, "next");
+        assert_eq!(next.thread, first.thread);
+        assert_eq!(next.resume.as_deref(), Some("claude-session"));
+        assert!(next.retell);
+        assert_eq!(next.bot.brief.words, "use short answers");
+        finish(&mut runtime, next.tag);
+        assert!(!send(&mut runtime, "third").retell);
+    }
+
+    #[test]
     fn cancelling_a_bot_draft_removes_its_line_without_returning_its_words() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, rx) = started(root.path());
         call(&mut runtime, json!({"send":{"text":"busy"}})).unwrap();
         sent(&rx);
-        let room = super::number(None);
+        let room = super::number(None).unwrap();
         let send = |text: &str| json!({"send":{"text":text,"start":{"conversation":room,"item":1},"intent":text}});
         call(&mut runtime, send("bot words")).unwrap();
         runtime
@@ -370,6 +445,45 @@ mod tests {
         let origin = &page["row"]["origin"];
         assert_eq!(origin["asked_in"], "conversation");
         assert_eq!(page["head"]["is_start"], true);
+        let schema: serde_json::Value =
+            serde_json::from_str(include_str!("../../../../contracts/hided-ws.schema.json"))
+                .unwrap();
+        let defs = &schema["$defs"];
+        let keys = |object: &serde_json::Value| {
+            object
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<std::collections::BTreeSet<_>>()
+        };
+        let required = |object: &serde_json::Value| {
+            serde_json::from_value::<std::collections::BTreeSet<String>>(object["required"].clone())
+                .unwrap()
+        };
+        let links = &defs["deskThreadPageLinks"]["properties"];
+        assert_eq!(
+            keys(links),
+            keys(&json!({"start":null,"threads":[],"threads_more":true}))
+        );
+        assert_eq!(keys(&page["start"]), required(&links["start"]));
+        assert_eq!(keys(origin), required(&defs["deskThreadOrigin"]));
+        assert_eq!(
+            page["head"]["is_start"],
+            defs["deskThreadHeadFlags"]["properties"]["is_start"]["const"]
+        );
+        use crate::model::DeskThreadSource::*;
+        assert_eq!(
+            defs["deskThreadPlace"]["enum"],
+            json!([Conversation, Hotkey, Connection, Program, Terminal])
+        );
+        assert!(
+            defs["deskThreadOpener"]["oneOf"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|shape| shape["properties"]["kind"]["const"] == "bot")
+        );
         let room = origin["conversation"].as_u64().unwrap();
         assert!(runtime.desk.seats.of(room).is_none());
         let item = origin["item"].as_u64().unwrap();
@@ -385,7 +499,7 @@ mod tests {
         let draft = sent(&rx);
         assert!(runtime.desk_recent_threads(draft.thread).threads.is_empty());
         let carry = draft.carried.unwrap();
-        assert!(carry.contains("start here") && carry.contains("hide thread read"));
+        assert!(carry.contains("start here") && !carry.contains("Earlier messages"));
         assert!(!carry.contains("later"));
         let page = call(&mut runtime, json!({"read":second})).unwrap();
         assert_eq!(page["start"]["text"], "start here");

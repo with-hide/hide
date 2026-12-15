@@ -3319,8 +3319,8 @@ pub struct DeskThreadHeadSnapshot {
     pub at_unix_ms: u64,
 }
 
-/// An immutable copy of the message a draft was opened on. It stays
-/// readable if that message has since moved to an older part.
+/// A quotation from the message a thread was opened on, read from its
+/// conversation even if the message is now in an older part.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DeskStartingMessage {
     pub item: u64,

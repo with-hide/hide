@@ -101,6 +101,7 @@ async fn a_bot_connection_reads_its_own_bots_threads_and_is_refused_another_bots
             "--json",
         ]);
         write.refused(hide_core::access::BOT_TALK_ONLY);
+        assert!(write.out.contains("conversation is read-only"));
         assert!(write.out.contains("hide bot send"));
         let read = tool.run(&["thread", "read", "1", "--json"]);
         assert!(read.ok, "{name}: {}", read.out);

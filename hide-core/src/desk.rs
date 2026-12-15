@@ -888,7 +888,7 @@ impl TurnLines {
 /// waits for a seat or its process must be opened again.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Initial {
-    pub start: Option<crate::model::DeskStartingMessage>,
+    pub start: Option<u64>,
     pub carried: Option<String>,
 }
 
@@ -896,7 +896,7 @@ pub(crate) struct Initial {
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Conversation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initial: Option<Box<Initial>>,
+    pub initial: Option<String>,
     pub generation: u64,
     pub items: Vec<DeskItem>,
     /// Loss already reported by older builds, never incremented for paging.
@@ -919,7 +919,7 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
     #[derive(Deserialize)]
     struct Loose {
         #[serde(default)]
-        initial: Option<Box<Initial>>,
+        initial: Option<String>,
         generation: u64,
         items: Vec<serde_json::Value>,
         dropped: u64,
@@ -1107,9 +1107,7 @@ impl Conversation {
     pub(crate) fn carried(&self) -> Option<String> {
         let mut carry = Carry::default();
         carry.take(&self.items);
-        carry
-            .finish(None)
-            .or_else(|| self.initial.as_ref()?.carried.clone())
+        carry.finish(None).or_else(|| self.initial.clone())
     }
 }
 
@@ -1117,30 +1115,32 @@ impl Conversation {
 /// message has a lower id than the reply that preceded it.
 #[derive(Default)]
 pub(crate) struct Carry {
-    lines: Vec<String>,
+    lines: Vec<(&'static str, String)>,
     bytes: usize,
 }
 
 impl Carry {
     pub(crate) fn take(&mut self, items: &[DeskItem]) -> bool {
         for item in items.iter().rev() {
-            let line = match item {
-                DeskItem::User { text, .. } => format!("Operator: {text}"),
+            let (author, text) = match item {
+                DeskItem::User { text, .. } => ("Operator", text),
                 DeskItem::Reply { agent, text, .. } if !item.holds_only_its_end() => {
-                    format!("{}: {text}", agent.label())
+                    (agent.label(), text)
                 }
                 _ => continue,
             };
-            let remaining = MAX_CARRIED_BYTES.saturating_sub(self.bytes + 1);
-            if line.len() > remaining {
-                let start = line.ceil_char_boundary(line.len() - remaining);
-                if self.lines.is_empty() && start < line.len() {
-                    self.lines.push(line[start..].to_owned());
+            let prefix = author.len() + 2 + usize::from(!self.lines.is_empty());
+            let size = prefix + text.len();
+            if self.bytes + size > MAX_CARRIED_BYTES {
+                if self.lines.is_empty() {
+                    let start = text.ceil_char_boundary(size - MAX_CARRIED_BYTES);
+                    self.lines.push((author, text[start..].to_owned()));
+                    self.bytes = prefix + text.len() - start;
                 }
                 return false;
             }
-            self.bytes += line.len() + 1;
-            self.lines.push(line);
+            self.bytes += size;
+            self.lines.push((author, text.clone()));
         }
         true
     }
@@ -1149,15 +1149,27 @@ impl Carry {
         if self.lines.is_empty() {
             return None;
         }
-        self.lines.reverse();
-        let mut text = self.lines.join("\n");
-        if let Some(number) = earlier {
-            let note = format!("Earlier messages: hide thread read {number}\n");
-            let cut = text
-                .ceil_char_boundary((text.len() + note.len()).saturating_sub(MAX_CARRIED_BYTES));
-            text.replace_range(..cut, &note);
+        let mut out = earlier
+            .map(|number| format!("Earlier messages: hide thread read {number}\n"))
+            .unwrap_or_default();
+        // Leave out whole earlier messages. For a single long message
+        // keep the speaker and the latest complete characters.
+        while self.lines.len() > 1 && self.bytes + out.len() > MAX_CARRIED_BYTES {
+            if let Some((author, text)) = self.lines.pop() {
+                self.bytes -= author.len() + 3 + text.len();
+            }
         }
-        Some(text)
+        for (i, (author, text)) in self.lines.into_iter().rev().enumerate() {
+            if i != 0 {
+                out.push('\n');
+            }
+            out.push_str(author);
+            out.push_str(": ");
+            let cut =
+                text.ceil_char_boundary((out.len() + text.len()).saturating_sub(MAX_CARRIED_BYTES));
+            out.push_str(&text[cut..]);
+        }
+        Some(out)
     }
 }
 
@@ -2713,7 +2725,7 @@ mod tests {
         assert!(!carry.take(&[user(8, "earlier"), user(5, &latest)]));
         let text = carry.finish(Some(123)).unwrap();
         assert!(text.len() <= 64 * 1024);
-        assert!(text.starts_with("Earlier messages: hide thread read 123\n"));
+        assert!(text.starts_with("Earlier messages: hide thread read 123\nOperator: "));
         assert!(text.ends_with("끝"));
         assert!(!text.contains("earlier"));
     }

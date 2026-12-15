@@ -309,6 +309,9 @@ struct Ended {
 
 struct Turn {
     tag: u64,
+    /// What this prompt was given. An edit while it runs belongs to
+    /// the next turn, even if this one finishes successfully.
+    guide: String,
     /// The thread it answers in.
     thread: u64,
     agent: AdapterId,
@@ -1059,7 +1062,11 @@ impl Runtime {
         thread: Option<u64>,
     ) -> Option<(u64, std::path::PathBuf)> {
         let thread = thread.or_else(|| self.desk.threads.newest())?;
-        if self.desk.threads.line(thread).is_none() || self.desk.threads.body(thread).is_some() {
+        // A conversation stays resident. Its absence means restore failed.
+        // Only a new start can finish its pending placements after repair.
+        if self.desk.threads.line(thread)?.is_conversation()
+            || self.desk.threads.body(thread).is_some()
+        {
             return None;
         }
         Some((thread, self.desk.threads.dir()?))
@@ -1707,6 +1714,9 @@ impl Runtime {
             hotkey: None,
             turn: None,
         });
+        if centre {
+            line.number = conversation::number(line.bot.as_deref())?;
+        }
         if let Some(initial) = initial {
             self.desk_place_post(&mut line, &mut body, *initial)?;
         }
@@ -2258,7 +2268,12 @@ impl Runtime {
         if held.is_some() && !open {
             self.order(Order::Seat(seat, SeatOrder::End));
         }
-        let (carried, recent) = if open {
+        // A process opened before a draft knew neither its starting
+        // message nor the limit that puts on its recent previews.
+        let first_post = self.desk.threads.body(thread).is_some_and(|body| {
+            body.conversation.items.is_empty() && body.conversation.initial.is_some()
+        });
+        let (carried, recent) = if open && !first_post {
             (None, hide_desk::Recent::default())
         } else {
             (opening.carried, opening.recent)
@@ -2324,6 +2339,7 @@ impl Runtime {
             tag,
             thread,
             agent,
+            guide: opening.guide,
             message,
             order,
             to_agent,
@@ -2423,6 +2439,7 @@ impl Runtime {
             tag,
             thread,
             agent,
+            guide: String::new(),
             message: None,
             order: None,
             to_agent: None,
@@ -2717,11 +2734,11 @@ impl Runtime {
         let Some(held) = self.desk.seats.get_mut(seat) else {
             return;
         };
-        let Some((thread, agent)) = held
+        let Some((thread, agent, guide)) = held
             .turn
             .as_ref()
             .filter(|turn| turn.kind == hide_desk::commands::Kind::Message)
-            .map(|turn| (turn.thread, turn.agent))
+            .map(|turn| (turn.thread, turn.agent, turn.guide.clone()))
         else {
             return;
         };
@@ -2749,7 +2766,6 @@ impl Runtime {
         // An ordinary message's turn that ended done handed the session the
         // current instructions, with it or before it, new or replacing older
         // ones; only now does the thread keep that its session has them.
-        let guide = hide_desk::instructions_digest();
         if line.guide.as_deref() != Some(guide.as_str()) {
             line.guide = Some(guide);
             changed = true;
@@ -3049,6 +3065,7 @@ impl Runtime {
             .map(|line| super::bot_week::BotThread {
                 bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
                 number: line.number,
+                conversation: line.is_conversation(),
                 title: threads::shown_title(line, self.agent_summary()),
                 last_at_ms: line.last_at_ms,
                 replies: line.replies,
@@ -4019,7 +4036,7 @@ impl Runtime {
                     "component": "desk",
                     "kind": "desk.memory_total",
                     "seat": seat,
-                    "bytes": self.desk.seats.rss_total(),
+                    "bytes": self.desk.seats.rss_total(|n| self.desk.threads.exempt(n)),
                     "seats": self.desk.seats.measured(),
                 }));
                 // Past the total, `desk_dispatch` closes the quietest seat.
@@ -4700,6 +4717,7 @@ impl Runtime {
         let thread = self.test_thread();
         self.desk.test_seat_mut().turn = Some(Turn {
             tag: 1,
+            guide: hide_desk::instructions_digest(),
             thread,
             agent: AdapterId::CLAUDE,
             message: None,

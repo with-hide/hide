@@ -306,22 +306,7 @@ fn save_recovery(dir: &Path, body: &ThreadBody) -> Result<(), String> {
     }
     let thread = body.number;
     let path = folder(dir, thread, true)?.join(RECOVERY);
-    let reduced = ThreadBody {
-        number: thread,
-        bot: body.bot.clone(),
-        head: body.head.clone(),
-        conversation: super::Conversation {
-            generation: live.generation,
-            initial: live.initial.clone(),
-            next_id: live.next_id,
-            turns: live.turns,
-            dropped: live.dropped,
-            archive: live.archive.clone(),
-            items: live.items[..live.archive.pins.len()].to_vec(),
-        },
-        queued: Vec::new(),
-        settled_ask: body.settled_ask,
-    };
+    let reduced = body.parts_only();
     let bytes = super::encode(&ThreadFile::Body(Box::new(reduced)))?;
     match read_capped(&path, super::BODY_READ_CAP) {
         Ok(None) => {}
@@ -446,6 +431,7 @@ fn gap(id: u64) -> DeskItem {
 
 #[derive(Default)]
 pub(crate) struct Window {
+    pub start: Option<crate::model::DeskStartingMessage>,
     pub items: Vec<DeskItem>,
     pub more: bool,
     pub newer: bool,
@@ -641,79 +627,132 @@ impl ThreadBody {
     }
 }
 
+fn starts_thread(item: &DeskItem) -> bool {
+    matches!(item, DeskItem::User { .. } | DeskItem::Reply { .. }) && !item.holds_only_its_end()
+}
+
 impl ThreadBody {
-    /// The current item and preceding words in placement order. Never use
-    /// numeric id order, a message can spend time in the queue.
+    /// The same bounded snapshot serves recovery and unlocked reads of
+    /// older parts. Pending files are shared with the writer.
+    pub(crate) fn parts_only(&self) -> Self {
+        let live = &self.conversation;
+        ThreadBody {
+            number: self.number,
+            bot: self.bot.clone(),
+            head: self.head.clone(),
+            conversation: super::Conversation {
+                generation: live.generation,
+                initial: live.initial.clone(),
+                next_id: live.next_id,
+                turns: live.turns,
+                dropped: live.dropped,
+                archive: live.archive.clone(),
+                items: live.items[..live.archive.pins.len()].to_vec(),
+            },
+            queued: Vec::new(),
+            settled_ask: self.settled_ask,
+        }
+    }
+
+    /// Take just the needed live words. The caller resolves older cursors
+    /// and reads their parts after releasing the runtime lock.
     pub(crate) fn initial(
         &self,
-        dir: Option<&Path>,
         through: Option<u64>,
-        bot: crate::model::DeskThreadOpener,
-    ) -> Result<crate::desk::Initial, String> {
-        use crate::model::DeskStartingMessage;
-        let last = match through {
-            Some(id) => self.location(dir, id)?,
-            None => self.conversation.archive.parts + 1,
-        };
+        check: bool,
+    ) -> impl FnOnce(Option<&Path>) -> Result<crate::desk::Initial, String> + use<> {
         let mut carry = crate::desk::Carry::default();
-        let mut start = None;
-        for n in (1..=last).rev() {
-            let part = self.history_part(dir, n);
-            let mut slice = &part[..];
-            if n == last
-                && let Some(id) = through
-            {
-                let at = slice
-                    .iter()
-                    .position(|i| i.id() == id)
-                    .ok_or("item_not_found")?;
-                slice = &slice[..=at];
-                let (author, agent, at_unix_ms, text, mentions, attachments) = match &slice[at] {
-                    DeskItem::User {
-                        author,
-                        at_ms,
-                        text,
-                        mentions,
-                        attachments,
-                        ..
-                    } => (
-                        author.clone(),
-                        None,
-                        *at_ms,
-                        text,
-                        mentions.clone(),
-                        attachments.clone(),
-                    ),
-                    DeskItem::Reply {
-                        agent, at_ms, text, ..
-                    } if !slice[at].holds_only_its_end() => (
-                        bot.clone(),
-                        Some(*agent),
-                        *at_ms,
-                        text,
-                        Vec::new(),
-                        Vec::new(),
-                    ),
-                    _ => return Err("item_not_found".into()),
+        let tail = self.conversation.archive.parts + 1;
+        let items = self.history_part(None, tail);
+        let at = through.and_then(|id| items.iter().position(|item| item.id() == id));
+        let archived = through.is_some() && at.is_none();
+        let invalid = at.is_some_and(|at| !starts_thread(&items[at]));
+        let mut cut =
+            !check && !archived && !carry.take(&items[..at.map_or(items.len(), |at| at + 1)]);
+        let older = (!cut && tail > 1 && (archived || !check)).then(|| self.parts_only());
+        let number = self.number;
+        move |dir: Option<&Path>| {
+            if invalid {
+                return Err("item_not_found".into());
+            }
+            if let Some(body) = older {
+                let last = match through.filter(|_| archived) {
+                    Some(id) => body.location(dir, id)?,
+                    None => tail - 1,
                 };
-                let end = text.floor_char_boundary(text.len().min(crate::desk::MAX_MESSAGE_BYTES));
-                start = Some(DeskStartingMessage {
-                    item: id,
-                    author,
-                    agent,
-                    at_unix_ms,
-                    text: text[..end].to_owned(),
-                    mentions,
-                    attachments,
-                });
+                for n in (1..=last).rev() {
+                    let part = body.history_part(dir, n);
+                    let mut slice = &part[..];
+                    if archived
+                        && n == last
+                        && let Some(id) = through
+                    {
+                        let at = slice
+                            .iter()
+                            .position(|item| item.id() == id && starts_thread(item))
+                            .ok_or("item_not_found")?;
+                        slice = &slice[..=at];
+                    }
+                    if check {
+                        break;
+                    }
+                    if !carry.take(slice) || (n > 1 && n + 31 <= last) {
+                        cut = true;
+                        break;
+                    }
+                }
+            } else if archived {
+                return Err("item_not_found".into());
             }
-            if !carry.take(slice) || n + 32 <= last {
-                break;
-            }
+            Ok(crate::desk::Initial {
+                start: through,
+                carried: carry.finish(cut.then_some(number)),
+            })
         }
-        Ok(crate::desk::Initial {
-            start,
-            carried: carry.finish(Some(self.number)),
+    }
+
+    /// Read one placement, including when the post was edited on a host
+    /// that knows nothing about the conversation. A gap has no quotation.
+    pub(crate) fn starting_message(
+        &self,
+        dir: Option<&Path>,
+        id: u64,
+        bot: crate::model::DeskThreadOpener,
+    ) -> Option<crate::model::DeskStartingMessage> {
+        let part = self.history_part(dir, self.location(dir, id).ok()?);
+        let item = part.iter().find(|item| item.id() == id)?;
+        let (author, agent, at_unix_ms, text, mentions, attachments) = match item {
+            DeskItem::User {
+                author,
+                at_ms,
+                text,
+                mentions,
+                attachments,
+                ..
+            } => (
+                author.clone(),
+                None,
+                *at_ms,
+                text,
+                mentions.clone(),
+                attachments.clone(),
+            ),
+            DeskItem::Reply {
+                agent, at_ms, text, ..
+            } if !item.holds_only_its_end() => {
+                (bot, Some(*agent), *at_ms, text, Vec::new(), Vec::new())
+            }
+            _ => return None,
+        };
+        let end = text.floor_char_boundary(text.len().min(crate::desk::MAX_MESSAGE_BYTES));
+        Some(crate::model::DeskStartingMessage {
+            item: id,
+            author,
+            agent,
+            at_unix_ms,
+            text: text[..end].to_owned(),
+            mentions,
+            attachments,
         })
     }
 }

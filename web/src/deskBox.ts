@@ -36,6 +36,7 @@ export function deskSendRefusal(code: string, agent: string | null, t: TFunction
     case "desk_posts_full":
     case "desk_queued_full":
     case "desk_thread_blocked":
+    case "desk_conversation_unreadable":
     case "desk_threads_unreadable":
     case "desk_ask_not_waiting":
       return t(`desk.send.${code}`);

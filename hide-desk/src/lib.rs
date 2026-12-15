@@ -30,11 +30,13 @@ pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 /// the current instructions once ([`Guide::replacing`]). FNV-1a over the
 /// text, so any change of the words is a new name.
 pub fn instructions_digest() -> String {
-    let hash = INSTRUCTIONS
-        .bytes()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
-        });
+    digest(INSTRUCTIONS.bytes())
+}
+
+fn digest(bytes: impl Iterator<Item = u8>) -> String {
+    let hash = bytes.fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+        (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+    });
     format!("{hash:016x}")
 }
 
@@ -126,6 +128,17 @@ impl Guide {
         self
     }
 
+    /// A box may have opened this session before the first message
+    /// selected its history. Replace both inputs while the guide is owed.
+    pub fn handover(&mut self, words: String, recent: Recent) {
+        if !self.replaces
+            && let Some((carried, previews, _)) = &mut self.pending
+        {
+            *carried = Some(words);
+            *previews = recent;
+        }
+    }
+
     /// A session loaded again, which was told the guide when it was new.
     pub fn resumed() -> Self {
         Self::default()
@@ -207,6 +220,22 @@ pub struct BotBrief {
     /// What the bot's Memory gives a new session, already in Memory's own
     /// envelope; none while its Memory is off or holds nothing.
     pub memory: Option<String>,
+}
+
+impl BotBrief {
+    /// A lasting conversation follows the bot's settings on its next turn.
+    /// Compare the same words the guide uses, plus which Memory is enabled.
+    /// Reading cards stays on the worker, only when the guide is due.
+    pub fn conversation_digest(&self, memory: Option<&str>) -> String {
+        let block = bot_block(self).unwrap_or_default();
+        digest(
+            INSTRUCTIONS
+                .bytes()
+                .chain(block.bytes())
+                .chain([0])
+                .chain(memory.unwrap_or_default().bytes()),
+        )
+    }
 }
 
 /// A bot's default project as its brief names it.
@@ -429,6 +458,31 @@ mod tests {
     }
 
     #[test]
+    fn an_early_open_takes_the_selected_message_history_only_once() {
+        let mut guide = Guide::new_session(
+            None,
+            Recent {
+                threads: vec![RecentThread {
+                    number: 2,
+                    state: "done".into(),
+                    title: "later title".into(),
+                    result: None,
+                }],
+                ..Recent::default()
+            },
+        );
+        guide.handover("early words".into(), Recent::default());
+        let sent = guide.message(Placement::Worktree, Kind::Message, "draft");
+        assert!(sent.contains("early words") && !sent.contains("later title"));
+        guide.told();
+        guide.handover("again".into(), Recent::default());
+        assert_eq!(
+            guide.message(Placement::Worktree, Kind::Message, "next"),
+            "next"
+        );
+    }
+
+    #[test]
     fn a_new_session_s_first_message_carries_the_guide() {
         let mut guide = Guide::new_session(None, Recent::default());
         let first = guide.message(Placement::PerTask, Kind::Message, "hello");
@@ -546,6 +600,20 @@ mod tests {
         // The digest names the text: the same text, the same name.
         assert_eq!(instructions_digest(), instructions_digest());
         assert_eq!(instructions_digest().len(), 16);
+    }
+
+    #[test]
+    fn the_conversations_guide_follows_its_project_and_memory() {
+        let mut bot = BotBrief::default();
+        let plain = bot.conversation_digest(None);
+        bot.project = Some(BriefProject {
+            name: "Work".into(),
+            path: "work".into(),
+        });
+        let project = bot.conversation_digest(None);
+        assert_ne!(plain, project);
+        assert_ne!(project, bot.conversation_digest(Some("m1")));
+        assert_eq!(project, bot.conversation_digest(None));
     }
 
     #[test]
