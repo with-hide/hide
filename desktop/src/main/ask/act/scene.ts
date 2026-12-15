@@ -56,13 +56,13 @@ const own = (node: AdNode): unknown[] => [
 /**
  * `node` and all inside it that shows in `frame`, how much the read left out
  * included: what is hidden or beside the window is no part of the screen.
- * Which of them the step is for (`parts`) is written down with them, since
- * two reads may show the same and mean another of two that look alike.
+ * A hidden part that goes moves the places of those beside it, so what the
+ * step is for is held by itself too (`PhysicalTarget.parts`).
  */
-function shownIn(frame: AdRect, node: AdNode, parts: readonly AdNode[]): unknown[] {
-  const inside = (node.children ?? []).flatMap((child) => shownIn(frame, child, parts));
+function shownIn(frame: AdRect, node: AdNode): unknown[] {
+  const inside = (node.children ?? []).flatMap((child) => shownIn(frame, child));
   if (hiddenByState(node.states) || (node.bounds && !intersect(node.bounds, frame))) return inside;
-  return [[parts.indexOf(node), own(node), node.children_count, node.subtree_truncated, inside]];
+  return [[own(node), node.children_count, node.subtree_truncated, inside]];
 }
 
 /** Where `node` stands in `tree`, as the place of each child on the way down to it, or null when it is not in it. */
@@ -155,7 +155,7 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
       frame,
       parts: parts.map(({ role, name, value, description, states, available_actions, bounds }) => ({ role, name, value, description, states: lasting(states), available_actions, bounds })),
       at: places.map((place) => [...place]),
-      around: digest(shownIn(frame, around, parts)),
+      around: digest(shownIn(frame, around)),
       line: digest(line.filter((node) => !inAround.has(node)).map(own)),
       beside: digest(beside.map(own)),
       complete: read.snapshot.complete,

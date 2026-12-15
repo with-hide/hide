@@ -1834,7 +1834,7 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     "a send button is drawn inside it, where the click would go": [(snapshot) => void (composerRow(snapshot).children![1]!.children = [{ role: "button", name: "Send", bounds: { x: 650, y: 510, width: 20, height: 20 } }]), "send_by_user"],
     // Reviews S4 and S5 of round 1.
     "what holds it shows one unit of it": [(snapshot) => void (composerRow(snapshot).bounds!.width = 621), "element_not_found"],
-    "the place of the pane that scrolls it is not known": [(snapshot) => void (Object.assign(composerRow(snapshot), { role: "scrollarea" }), delete composerRow(snapshot).bounds), "element_not_found"],
+    "the place of the pane that scrolls it is not known": [(snapshot) => void (composerRow(snapshot).children![1] = { role: "scrollarea", children: [{ role: "group", bounds: { x: 640, y: 500, width: 40, height: 40 }, children: [composerRow(snapshot).children![1]!] }] }), "element_not_found"],
     "what holds it is hidden": [(snapshot) => void (composerRow(snapshot).states = ["hidden"]), "element_not_found"],
     "a send button in it stands at a place not known": [(snapshot) => void (composerRow(snapshot).children![1]!.children = [{ role: "button", name: "Send" }]), "send_by_user"],
     "another control stands at a part of it, where the click would go": [(snapshot) => void snapshot.tree.children!.push({ role: "group", name: "Veil", available_actions: ["Click"], bounds: { x: 655, y: 515, width: 10, height: 10 } }), "element_not_found"],
