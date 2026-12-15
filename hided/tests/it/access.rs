@@ -387,8 +387,8 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     assert!(!blocked.ok, "{}", blocked.out);
     assert_eq!(blocked.json()["error"]["code"], "bot_join_pending");
     assert!(
-        blocked.out.contains(&format!("hide bot join {code}")),
-        "{}",
+        !blocked.out.contains(&code),
+        "pending error must not echo the invite code: {}",
         blocked.out
     );
     let joined = tool.run(&["access", "join", &code, "--json"]);
