@@ -666,32 +666,45 @@ const showsAddress = (shown: string | undefined, own: string | undefined): boole
  * outside the page and above it, in no form or dialog of its own, holding an
  * address and nothing else, the page's when that tells it), that one
  * toolbar, and whether a part stands above the page. Null in a window that
- * shows no page, and in an app that only draws part of itself as one (Slack,
+ * shows no page, or more than one, since which one a bar is of is not known
+ * then, and in an app that only draws part of itself as one (Slack,
  * a chat with a composer of its own). A link written before the step was
  * asked about, alone in a box of a plain toolbar above a page that tells no
  * address (Chrome's does not on macOS), cannot be told from an address bar.
  */
 type BrowserFrame = { address: AdNode; toolbar: AdNode; above: (node: AdNode) => boolean };
 
+/** The pages a window shows, each whole: not a frame inside another, nor one that is hidden (another tab's), has no area or lies beside the window. */
+function shownPages(tree: AdNode): AdNode[] {
+  const walk = (node: AdNode): AdNode[] => {
+    if (hiddenByState(node.states)) return [];
+    if (!PAGE_ROLES.has(node.role)) return (node.children ?? []).flatMap(walk);
+    const { bounds } = node;
+    return !bounds || (bounds.width > 1 && bounds.height > 1 && (!tree.bounds || intersect(bounds, tree.bounds))) ? [node] : [];
+  };
+  return walk(tree);
+}
+
 /** The address a browser's own bar shows in this read (`browserFrame`), or null. */
 export const barAddress = (tree: AdNode): string | null => browserFrame(tree)?.address.value ?? null;
 
 function browserFrame(tree: AdNode): BrowserFrame | null {
-  const pages = nodesWhere(tree, (node) => PAGE_ROLES.has(node.role));
-  const above = ({ bounds }: AdNode): boolean => bounds !== undefined && pages.some((page) => page.bounds && bounds.y + bounds.height <= page.bounds.y);
-  const told = pages.map((page) => page.value).filter(isAddress);
+  const pages = shownPages(tree);
+  const [page] = pages;
+  if (!page || pages.length > 1) return null;
+  const above = ({ bounds }: AdNode): boolean => bounds !== undefined && page.bounds !== undefined && bounds.y + bounds.height <= page.bounds.y;
   const walk = (node: AdNode, toolbar: AdNode | null): BrowserFrame | null => {
     if (PAGE_ROLES.has(node.role) || REGION_ROLES.has(node.role)) return null;
     // An address bar Aside gives no size says nothing of where it stands.
     const placed = !node.bounds || node.bounds.height <= 0 || above(node);
-    if (toolbar && EDITABLE_ROLES.has(node.role) && placed && isAddress(node.value) && (told.length === 0 || told.some((own) => showsAddress(node.value, own)))) return { address: node, toolbar, above };
+    if (toolbar && EDITABLE_ROLES.has(node.role) && placed && isAddress(node.value) && (!isAddress(page.value) || showsAddress(node.value, page.value))) return { address: node, toolbar, above };
     for (const child of node.children ?? []) {
       const found = walk(child, node.role === "toolbar" ? node : toolbar);
       if (found) return found;
     }
     return null;
   };
-  return pages.length > 0 ? walk(tree, null) : null;
+  return walk(tree, null);
 }
 
 /** A pop-up menu's button, which agent-desktop calls a combobox too: pressed, it opens its choices; one with the keyboard in it may be typed into. */

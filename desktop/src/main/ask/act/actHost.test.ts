@@ -1847,6 +1847,30 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
       expect(await harness.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "draft_pending" });
     });
 
+    // The check before the last push: a hidden page or a frame inside the shown one told the link's address.
+    it("holds a bar's address to the one page shown, not to a hidden page's, an inner frame's or one beside the window's, and knows no bar with two", async () => {
+      const others: Record<string, [(snapshot: AdSnapshot) => void, boolean]> = {
+        "a hidden page": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, states: ["hidden"], bounds: { x: 0, y: 30, width: 770, height: 570 } }), true],
+        "a page in a hidden tab": [(snapshot) => void snapshot.tree.children!.push({ role: "group", states: ["offscreen"], children: [{ role: "webarea", value: link, bounds: { x: 0, y: 30, width: 770, height: 570 } }] }), true],
+        "a page of no size": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 0, y: 30, width: 0, height: 0 } }), true],
+        "a page beside the window": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 900, y: 30, width: 770, height: 570 } }), true],
+        "an inner frame": [(snapshot) => void snapshot.tree.children![0]!.children!.push({ role: "document", value: link, bounds: { x: 400, y: 100, width: 100, height: 100 } }), true],
+        "a second page shown": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 780, y: 30, width: 20, height: 570 } }), false],
+      };
+      for (const [what, [add, bar]] of Object.entries(others)) {
+        for (const [shown, clicks] of [[link, false], [own, bar]] as const) {
+          const { harness } = preview(toolbar, own, shown);
+          const drawn = harness.world.change!;
+          harness.world.change = (snapshot) => {
+            drawn(snapshot);
+            add(snapshot);
+          };
+          ok(await harness.act({ ...conversation, action: { kind: "read" } }));
+          expect((await harness.act({ ...conversation, action: click })).status, `${what}, ${shown}`).toBe(clicks ? "needs_physical" : "refused");
+        }
+      }
+    });
+
     it("does nothing once what reads as the address bar came up or says another address than when it asked", async () => {
       expect((await preview(toolbar).ask(link)).mouse).toEqual([]);
       expect((await preview(toolbar, undefined, "https://page.test/b").ask(link)).mouse).toEqual([]);
