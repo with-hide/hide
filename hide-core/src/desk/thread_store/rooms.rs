@@ -128,7 +128,7 @@ pub(in crate::desk) fn restore(
     let links: BTreeMap<_, _> = rooms
         .links
         .into_iter()
-        .map(|link| ((link.number, link.at_ms), link))
+        .map(|link| (link.number, link))
         .collect();
     // If only the body made it to disk, adopt it before placing anything.
     // This includes the very first shortcut, before either index existed.
@@ -137,13 +137,15 @@ pub(in crate::desk) fn restore(
         if rooms.lines.iter().any(|line| line.number == n) {
             continue;
         }
+        // If the file cannot be inspected, let the per-room read below
+        // report the error. Never create an empty room over that file.
         if layout::desk_thread_file(dir, n)
             .try_exists()
-            .map_err(|e| e.to_string())?
+            .unwrap_or(true)
             || dir
                 .join(layout::desk_thread_parts(n))
                 .try_exists()
-                .map_err(|e| e.to_string())?
+                .unwrap_or(true)
         {
             let owner = (!bot.is_default()).then(|| bot.id.clone());
             let mut line = centre(bot, owner, selection, 0);
@@ -213,7 +215,7 @@ pub(in crate::desk) fn restore(
     index.lines.retain(|line| {
         line.number >= rooms.next_number
             || line.source == Some(Source::Hotkey)
-            || links.keys().any(|(number, _)| *number == line.number)
+            || links.contains_key(&line.number)
     });
     if before != index.lines.len() {
         restored.marked = true;
@@ -226,7 +228,10 @@ pub(in crate::desk) fn restore(
         .filter_map(|n| Some((*n, bodies.get(n)?.conversation.next_id)))
         .collect();
     for line in &mut index.lines {
-        if let Some(link) = links.get(&(line.number, line.at_ms)) {
+        if let Some(link) = links
+            .get(&line.number)
+            .filter(|link| link.at_ms == line.at_ms)
+        {
             line.origin = link.origin;
             line.head_is_start = link.head_is_start;
             line.source = link.source;
@@ -265,7 +270,6 @@ pub(in crate::desk) fn restore(
             continue;
         }
         let n = checked_conversation_number(line.bot.as_deref()).ok_or("invalid bot number")?;
-        changed = true;
         centres.entry(n).or_insert_with(|| {
             let mut centre = centre(bot, line.bot.clone(), selection, line.at_ms);
             centre.number = n;
@@ -274,9 +278,11 @@ pub(in crate::desk) fn restore(
         });
         if !bodies.contains_key(&n) {
             // A repair can finish this bot's move on the next start.
+            changed |= !links.contains_key(&line.number);
             line.moving = true;
             continue;
         }
+        changed = true;
         let item = last.entry(n).or_default();
         *item += 1;
         line.head_is_start = true;
@@ -425,6 +431,9 @@ mod tests {
             let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), text, &[]);
             line.number = posts.next_number;
             line.opener = opener;
+            // An old post can reuse a key after a delete. Its reserved
+            // placement belongs to that post, not a shortcut retry.
+            line.intent = Some("same key".into());
             line.seen = 11;
             line.session = Some("existing".into());
             posts.next_number += 1;
@@ -472,9 +481,26 @@ mod tests {
         append(&mut posts, "on the older computer", Default::default());
         assert_eq!(start().index.lines[2].origin.unwrap().item, 2);
         assert!(start().index.lines[0].head_is_start);
-        assert_eq!(start().bodies[&n].conversation.next_id, 2);
+        let latest = start();
+        assert_eq!(latest.bodies[&n].conversation.next_id, 2);
+        assert!(
+            matches!(&latest.bodies[&n].conversation.items[1], DeskItem::User {text,..} if text == "on the older computer")
+        );
         assert_eq!(fs::read(layout::desk_posts_backup(&dir)).unwrap(), old);
+
+        // A newer host can add a kind this build cannot display. It
+        // must not disable the bot or cause an already linked post to move.
+        let path = layout::desk_rooms_index(&dir);
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        saved["links"][0]["origin"]["opened_by"] = "future".into();
+        saved["links"][1]["source"] = "future".into();
+        fs::write(path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        let compatible = start();
+        assert_eq!(compatible.bodies[&n].conversation.next_id, 2);
+        assert_eq!(compatible.index.lines[2].origin.unwrap().item, 2);
     }
+
     #[test]
     fn a_bad_post_and_a_missing_one_keep_their_titles_and_a_bad_room_only_stops_its_bot() {
         let root = tempfile::tempdir().unwrap();

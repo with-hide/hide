@@ -1903,7 +1903,8 @@ impl ThreadBody {
     pub(crate) fn place(&mut self, head: &ThreadHead, line: &ThreadLine) -> u64 {
         // The body may have landed just before an interrupted index write.
         // Retrying that post completes its link at the original item.
-        if let Some(key) = line.intent.as_deref()
+        if line.origin.is_none()
+            && let Some(key) = line.intent.as_deref()
             && let Some(item) = self.sent_with(&line.opener, key)
         {
             return item;
