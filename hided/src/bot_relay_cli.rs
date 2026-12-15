@@ -36,6 +36,10 @@ const WAIT_ANSWER_DEADLINE: Duration = Duration::from_secs(45);
 /// Keeps NATs and relay idle timers alive while `read --wait` is open.
 const PING_INTERVAL: Duration = Duration::from_secs(15);
 
+/// The relay's close reason when the other end ended this session
+/// (`hide-relay/src/server.rs`).
+const PEER_CLOSED: &str = "peer_closed";
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RelayTarget {
     pub room: String,
@@ -241,6 +245,11 @@ async fn exchange_async(
                 .await;
             }
             Some(Ok(Message::Pong(_))) => {}
+            // The Mac itself ended the session before its handshake answer:
+            // it cannot read a handshake made for another Noise key.
+            Some(Ok(Message::Close(Some(frame)))) if frame.reason.as_str() == PEER_CLOSED => {
+                return Err(RelayRefusal::known("bot_invite_stale", false));
+            }
             // The relay or the network let go of this socket; that says
             // nothing about whether Hide runs.
             _ => return Err(RelayRefusal::lost(false)),

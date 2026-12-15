@@ -7,6 +7,7 @@
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
 use hide_relay_protocol::admission::{ClientMessage, Refusal, ServerMessage};
 use hide_relay_protocol::bot::{
@@ -342,6 +343,28 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
             .run_with(non_bot, &relay_env)
             .refused(hide_core::access::BOT_TALK_ONLY);
     }
+
+    // A failure on the way says what to do about it: no network to the relay,
+    // or a Mac that no longer holds the key the invite named.
+    outside
+        .run_with(
+            &["bot", "list", "--json"],
+            &[("HIDE_RELAY_URL", "ws://127.0.0.1:1/ws")],
+        )
+        .refused("relay_unreachable");
+    let mut stale_key = saved_key.clone();
+    stale_key["relay"]["noise_key"] = json!(
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+            hide_relay_protocol::noise::NoiseKeypair::from_secret(&[0x22u8; 32])
+                .unwrap()
+                .public_key()
+        )
+    );
+    std::fs::write(&key_path, stale_key.to_string()).unwrap();
+    outside
+        .run_with(&["bot", "list", "--json"], &relay_env)
+        .refused("bot_invite_stale");
+    std::fs::write(&key_path, saved_key.to_string()).unwrap();
 
     // Revoking (`끊기`) refuses the next command and closes the relay once no bot remains.
     window.send("access_revoke", json!({"id": invite_id})).await;
@@ -782,9 +805,8 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
     assert_eq!(wait_reply, unauthorized);
     assert!(revoke_at.elapsed() < Duration::from_secs(5));
 
-    // A second daemon on another Mac (different relay room) refuses the first
-    // Mac's invite with `access_other_host`, so `hide bot join` falls back to
-    // the relay and joins the first Mac cleanly.
+    // A second Mac running its own Hide, which says the first Mac's invite is
+    // not of its room, joins the first one through the relay.
     let second_root = tempfile::tempdir().unwrap();
     let mut env_b = daemon_env(second_root.path());
     env_b.relay_url = relay.url.clone();
@@ -808,6 +830,54 @@ async fn relay_door_enforces_uniform_auth_refusals_closes_live_wait_and_rejects_
         serde_json::from_slice(&std::fs::read(tool_on_b.key_file("from-mac-b", "key")).unwrap())
             .unwrap();
     assert_eq!(saved_on_b["relay"]["room"], parsed.room);
+
+    // There, a join the first Mac accepted but whose answer was lost is asked
+    // after on the first Mac, never of this computer's own Hide, which knows
+    // no such key: it stays, and the same invite run again finishes it.
+    let mut codes = Vec::new();
+    for name in ["lost-answer", "next"] {
+        let frame = window
+            .call(json!({"call": "invite", "name": name, "mode": {"kind": "bot", "bot": "hide"}}))
+            .await;
+        codes.push(
+            frame["payload"]["value"]["code"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        );
+    }
+    let lost = BotInvite::decode(&codes[0]).unwrap();
+    let lost_key = "9".repeat(64);
+    raw_relay_exchange(
+        &relay.url,
+        &parsed.room,
+        &noise_key,
+        &BotClientMessage::Join {
+            code: lost.code.clone(),
+            key: lost_key.clone(),
+        }
+        .encode()
+        .unwrap(),
+    )
+    .await
+    .unwrap();
+    let pending = tool_on_b.key_file("join", "pending");
+    std::io::Write::write_all(
+        &mut hide_platform::fs::private::create_new_file(&pending).unwrap(),
+        json!({"schema_version": 1, "code": lost.code, "key": lost_key, "invite": codes[0]})
+            .to_string()
+            .as_bytes(),
+    )
+    .unwrap();
+    let relay_env = [("HIDE_RELAY_URL", relay.url.as_str())];
+    tool_on_b
+        .run_with(&["bot", "join", &codes[1], "--json"], &relay_env)
+        .refused("access_join_pending");
+    assert!(pending.exists());
+    let finished = tool_on_b.run_with(&["bot", "join", &codes[0], "--json"], &relay_env);
+    assert!(finished.ok, "{}", finished.out);
+    assert_eq!(finished.json()["value"]["name"], "lost-answer");
+    assert!(!pending.exists());
 
     running_b.stop();
     running.stop();
