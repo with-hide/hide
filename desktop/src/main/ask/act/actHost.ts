@@ -54,6 +54,7 @@ import {
   boxesHold,
   findComposer,
   findSameNode,
+  findScrolledNode,
   isEditable,
   isFocused,
   findMatchingNode,
@@ -710,7 +711,7 @@ export class ActHost {
       const matchedTarget = findMatchingNode(current.snapshot.tree, target);
       if (!container) return noListAround();
       // That list, found again for sure; one that left the window is never replaced by another or by the window's middle (review S9).
-      const kept = findSameNode(current.snapshot.tree, container);
+      const kept = findScrolledNode(current.snapshot.tree, container);
       if (!kept) return listGone();
       container = kept;
       direction = directionToward(matchedTarget?.bounds, kept.bounds ?? current.window.bounds);
@@ -767,7 +768,7 @@ export class ActHost {
         last = attempted;
         current = attempted.after;
         if (box) {
-          const kept = findSameNode(current.snapshot.tree, box);
+          const kept = findScrolledNode(current.snapshot.tree, box);
           if (!kept) return listGone();
           container = kept;
         }
@@ -809,7 +810,7 @@ export class ActHost {
   private inView(after: ReadSession, target: AdNode, container: AdNode | null): string | null {
     const matched = findMatchingNode(after.snapshot.tree, target);
     if (!matched || !isNodeVisible(matched, after.window.bounds)) return null;
-    const box = container ? findSameNode(after.snapshot.tree, container) : undefined;
+    const box = container ? findScrolledNode(after.snapshot.tree, container) : undefined;
     if (container && (!box?.bounds || !isNodeVisible(matched, box.bounds))) return null;
     return "element is in view";
   }

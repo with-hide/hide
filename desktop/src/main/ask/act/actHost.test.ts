@@ -62,6 +62,10 @@ type FakeWorld = {
   fieldNewlineWordsInName: boolean;
   /** The composer's value is empty and its text is runs split at each space, as some editors draw words. */
   fieldRuns: boolean;
+  /** As a browser draws it: the page in a web area, beside the browser's own address bar holding the page's address. */
+  browser: boolean;
+  /** The list is part of a page that scrolls as a whole, as a browser page's list is: it moves with each scroll, a screen at a time. */
+  pageScrolls: boolean;
   /** After the first act child, the message list is replaced by another list in another place. */
   listSwapAfterAct: boolean;
   listSwapped: boolean;
@@ -122,6 +126,8 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     sendKeepsDraft: false,
     impostor: false,
     listSwapAfterAct: false,
+    browser: false,
+    pageScrolls: false,
     rowOutsideList: false,
     fieldUnread: false,
     fieldCut: false,
@@ -168,7 +174,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       ref_id: `@${s}:e1`,
       role: "list",
       name: world.listSwapped ? "Threads" : "Messages",
-      bounds: world.listSwapped ? { x: 20, y: 40, width: 300, height: 200 } : { x: 20, y: 40, width: 700, height: 420 },
+      bounds: world.listSwapped ? { x: 20, y: 40, width: 300, height: 200 } : world.pageScrolls ? { x: 20, y: 40 - world.scrollTop, width: 700, height: 1200 } : { x: 20, y: 40, width: 700, height: 420 },
       available_actions: ["Scroll"],
       children: [
         ...world.messages.map((text, index) => ({ role: "statictext", value: text, bounds: { x: 40, y: 60 + index * 40 - world.scrollTop, width: 500, height: 30 } })),
@@ -207,7 +213,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       children: Array.from({ length: world.manyButtons }, (_, index) => ({ ref_id: `@${s}:t${index}`, role: "button", name: `Tool ${index}`, available_actions: ["Click"], bounds: { x: 20 + (index % 70) * 10, y: 470, width: 9, height: 20 } })),
     });
   }
-  if (world.noisyStrip) {
+  if (world.noisyStrip || world.browser) {
     // As a browser draws it: the page in a web area, the browser's own tab strip beside it.
     const page: AdNode = { ref_id: `@${s}:page`, role: "webarea", name: "Page", bounds: { x: 0, y: 30, width: 770, height: 570 }, children: children.splice(0) };
     children.push(page, {
@@ -217,6 +223,7 @@ function buildSnapshot(world: FakeWorld, windowId: string): AdSnapshot {
       bounds: { x: 780, y: 40, width: 20, height: 400 },
       children: [{ role: "statictext", value: `Tab - Memory usage - ${100 + world.snapshotSeq} MB`, bounds: { x: 780, y: 40 + world.snapshotSeq, width: 20, height: 20 } }],
     });
+    if (world.browser) children.unshift({ ref_id: `@${s}:addr`, role: "textfield", name: "Address and search bar", value: "127.0.0.1:8765/index.html", available_actions: ["SetValue"], bounds: { x: 0, y: 0, width: 800, height: 30 } });
   }
   return { app, snapshot_id: s, complete: true, tree: { ref_id: `@${s}:root`, role: "window", name: app, bounds: { x: 0, y: 0, width: 800, height: 600 }, children } };
 }
@@ -312,7 +319,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     actScroll: async (_ref, _direction, _amount, _home, ms) => {
       await acting(ms ?? 0);
       if (world.scrollContainerMode === "unsupported") throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
-      world.scrollTop += 100;
+      world.scrollTop += world.pageScrolls ? 700 : 100;
       return {};
     },
     actType: async (ref, text, _home, ms) => {
@@ -499,6 +506,14 @@ describe("ActHost", () => {
     expect(result).toMatchObject({ status: "needs_physical", reason: "unchanged_after_background", physical: { kind: "scroll", direction: "down" } });
   });
 
+  it("follows a list that moves with its page as it scrolls, by its name, and answers the move it made", async () => {
+    const byRef = makeHarness({ pageScrolls: true, scrollToMode: "unsupported" });
+    const read = ok(await byRef.act({ conversationId: "thread:5", action: { kind: "read" } }));
+    expect(ok(await byRef.act({ conversationId: "thread:5", action: { kind: "scroll", ref: refOf(read.read, "Old Message") } }))).toMatchObject({ via: "scroll_container", changed: true });
+    const down = makeHarness({ pageScrolls: true });
+    expect(ok(await down.act({ conversationId: "thread:5", action: { kind: "scroll", direction: "down", amount: 3 } }))).toMatchObject({ via: "scroll_container", changed: true });
+  });
+
   it("stops a scroll whose list left the window, and never moves another list or points at the window's middle", async () => {
     const { act, world } = makeHarness({ scrollToMode: "unsupported", listSwapAfterAct: true });
     const read = ok(await act({ conversationId: "thread:5", action: { kind: "read" } }));
@@ -619,6 +634,16 @@ describe("ActHost", () => {
     const { act, world } = makeHarness({ fieldRuns: true, fieldValue: "앞 뒤", typeMode: "unsupported" });
     expect(ok(await act({ conversationId: "thread:11", action: { kind: "type", text: "!" } }))).toMatchObject({ via: "set_value" });
     expect(world.fieldValue).toBe("앞 뒤!");
+  });
+
+  it("counts only the page's boxes in a browser: its address bar is no draft, and an input the page hands with no value and nothing inside is empty", async () => {
+    const empty = makeHarness({ browser: true, fieldUnread: true });
+    const read = ok(await empty.act({ conversationId: "thread:11", action: { kind: "read" } }));
+    expect(ok(await empty.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(read.read, "Emoji") } }))).toMatchObject({ status: "ok" });
+    const drafted = makeHarness({ browser: true, fieldValue: "페이지 칸의 초안" });
+    const again = ok(await drafted.act({ conversationId: "thread:11", action: { kind: "read" } }));
+    expect(await drafted.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(again.read, "Emoji") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    expect(drafted.world.clickCalls).toEqual([]);
   });
 
   it("presses nothing whose words changed since the agent's read: the node read now is the one checked", async () => {

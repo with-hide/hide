@@ -322,6 +322,24 @@ export function findSameNode(afterTree: AdNode, before: AdNode): AdNode | undefi
 }
 
 /**
+ * The list a scroll moved, found again after it: the same role, name and
+ * description. Its place is no part of who it is, since a list that is part
+ * of a scrolling page moves with each scroll (review O4); place only tells
+ * apart two lists that share all three.
+ */
+export function findScrolledNode(afterTree: AdNode, before: AdNode): AdNode | undefined {
+  const name = (before.name ?? "").trim();
+  const description = (before.description ?? "").trim();
+  const found: AdNode[] = [];
+  const walk = (node: AdNode) => {
+    if (node.role === before.role && (node.name ?? "").trim() === name && (node.description ?? "").trim() === description) found.push(node);
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(afterTree);
+  return found.length === 1 ? found[0] : findSameNode(afterTree, before);
+}
+
+/**
  * Where an act on `target` shows its effect: the sheet, dialog or form it is
  * in, else the nearest container that holds more than the element (single
  * child wrappers skipped), so a label beside a button is seen and a change
@@ -401,13 +419,20 @@ export function isEditable(node: AdNode): boolean {
   return EDITABLE_ROLES.has(node.role) && !states.includes("readonly") && !states.includes("disabled");
 }
 
+/** Roles of the page a browser or a web app shows (a web area on macOS, a document on Windows). */
+const PAGE_ROLES: ReadonlySet<string> = new Set(["webarea", "document"]);
+
 /**
  * What the writable boxes of a window hold now, whoever wrote it: `text`
  * when one holds any; `unknown` when that cannot be told: the read stopped
  * short (its tree incomplete, or any part of it cut at the depth limit, where
  * a box could sit unseen) or a box's value cannot be read (no value, and
  * nothing or only a cut part inside it); `empty` only when every box was
- * read whole and holds nothing. While a box holds a draft, a click
+ * read whole and holds nothing. In a window that shows a page, only the
+ * page's boxes count: the browser's own (its address bar holds the page's
+ * address) are no message, and a page hands each box's words as its value or
+ * its text runs, so a page's box with neither and nothing inside is an empty
+ * one (review S2 of round 3). While a box holds a draft, a click
  * or a key in that window could send it (an unlabelled send button, Space,
  * an app's shortcut), and this round sending is the operator's own
  * (review S4): neither runs then, nor when it cannot be told.
@@ -415,17 +440,25 @@ export function isEditable(node: AdNode): boolean {
 export function boxesHold(snapshot: AdSnapshot): "empty" | "text" | "unknown" {
   let held: "empty" | "text" | "unknown" = snapshot.complete ? "empty" : "unknown";
   const cut = (node: AdNode) => node.subtree_truncated === true || (node.children_count ?? 0) > (node.children ?? []).length;
+  const pages: AdNode[] = [];
+  const findPages = (node: AdNode) => {
+    if (PAGE_ROLES.has(node.role)) pages.push(node);
+    else for (const child of node.children ?? []) findPages(child);
+  };
+  findPages(snapshot.tree);
+  const inPage = pages.length > 0;
   const walk = (node: AdNode) => {
     if (held === "text") return;
     if (cut(node)) held = "unknown";
     if (isEditable(node)) {
       const box = readBox(node);
+      const handedNothing = inPage && node.value === undefined && !node.children?.length && !node.children_count;
       if (normalizeFieldValue(box.text).trim() !== "") held = "text";
-      else if (!box.read || cut(node)) held = "unknown";
+      else if ((!box.read && !handedNothing) || cut(node)) held = "unknown";
     }
     for (const child of node.children ?? []) walk(child);
   };
-  walk(snapshot.tree);
+  for (const root of inPage ? pages : [snapshot.tree]) walk(root);
   return held;
 }
 
