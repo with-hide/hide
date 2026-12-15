@@ -273,6 +273,8 @@ export type AskBundle = {
     /** Why there is no picture, when there is none. */
     image: "captured" | "permission" | "failed";
   };
+  /** What earlier tries in this app taught, as lines the agent reads, and how to leave another (`desktop/src/main/ask/notes/`). */
+  known?: string[];
 };
 
 /** The chip's words for the pick, before the bundle is read. */
@@ -449,7 +451,7 @@ function isAskBundle(value: unknown): value is AskBundle {
   // A region has its rectangle, an element its picked record, and a window pick neither.
   if (kind === "region" ? !(isRecord(value.region) && isRect(value.region.screen) && isRect(value.region.window)) : value.region !== undefined) return false;
   if (kind === "element" ? !isPickedElement(value.picked) : value.picked !== undefined) return false;
-  if (!isImage(value.image)) return false;
+  if (!isImage(value.image) || !optional(value.known, isStrings)) return false;
   // A bundle with neither text nor a picture says nothing; the host sends `failed` for it.
   if (isRecord(completeness) && completeness.text === "unavailable" && value.image === null) return false;
   return isCompleteness(completeness);
@@ -458,7 +460,8 @@ function isAskBundle(value: unknown): value is AskBundle {
 /**
  * The bundle as lines an agent reads: the window, then each piece indented by
  * depth with its role, ref, value and states, marked when it was off screen or
- * only partly inside the region, then what was left out.
+ * only partly inside the region, then what was left out, and what is known
+ * about the app.
  */
 export function askBundleText(bundle: AskBundle): string {
   const head = [`${bundle.app.name} · ${bundle.window.title}`];
@@ -498,5 +501,6 @@ export function askBundleText(bundle: AskBundle): string {
   if (bundle.completeness.text === "unavailable") notes.push("the window's text could not be read; only its picture is attached");
   if (bundle.image && !bundle.image.complete) notes.push("the picture shows only part of what was picked");
   else if (!bundle.completeness.complete) notes.push("the read stopped before the end of the window");
-  return [...head, ...lines, ...notes.map((note) => `(${note})`)].join("\n");
+  const known = bundle.known?.length ? ["", ...bundle.known] : [];
+  return [...head, ...lines, ...notes.map((note) => `(${note})`), ...known].join("\n");
 }

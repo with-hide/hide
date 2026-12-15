@@ -16,6 +16,8 @@ import { registerRemoteScheme } from "./remoteScreens";
 import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
+import { AppNotes, appNotesFile } from "./ask/notes/appNotes";
+import { AppSystem } from "./ask/notes/appSystem";
 import { MiniWindow } from "./ask/mini/miniWindow";
 import { HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
@@ -86,6 +88,7 @@ if (!app.requestSingleInstanceLock()) {
   let hotkey: AskHotkey | null = null;
   let tray: HostTray | null = null;
   let arrow: PressArrow | null = null;
+  let appSystem: AppSystem | null = null;
   const arrowItem = (): AskArrowItem | undefined => (arrow && hotkey?.on ? { on: arrow.on, toggle: (on) => (arrow?.set(on), showMenu(current, true)) } : undefined);
   const askItem = (): AskHotkeyItem | undefined => (hotkey ? { on: hotkey.on, chord, toggle: (on) => setHotkey(on) } : undefined);
   const setHotkey = (on: boolean) => {
@@ -103,6 +106,7 @@ if (!app.requestSingleInstanceLock()) {
   app.on("before-quit", () => {
     hotkey?.stop();
     arrow?.stop();
+    if (appSystem) host.holdQuitFor(appSystem.stop());
     // The quit waits (bounded) for the pick's children to exit and the reader's state to go; the host's own hold carries it.
     if (act) host.holdQuitFor(act.stop());
     // A running screen step puts the window and the pointer back before its headed child ends (review O4).
@@ -169,6 +173,8 @@ if (!app.requestSingleInstanceLock()) {
           return screen.getAllDisplays().map((display) => coords.toNative(display.bounds));
         };
         arrow = new PressArrow(arrowFile(app.getPath("userData")), makeArrowWindow, (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point));
+        appSystem = new AppSystem(process.platform, () => readerEnvironment(env.inherited));
+        const notes = new AppNotes({ file: appNotesFile(app.getPath("userData")), on: () => hotkey?.on ?? false, system: appSystem, log });
         act = new ActHost({
           on: () => hotkey?.on ?? false,
           platform: process.platform,
@@ -179,6 +185,7 @@ if (!app.requestSingleInstanceLock()) {
           displays,
           log,
           marker: arrow,
+          notes,
         });
         // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
         const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`, process.platform === "darwin" ? new MacStack() : null, displays);
@@ -224,6 +231,7 @@ if (!app.requestSingleInstanceLock()) {
           reader,
           frames: process.platform === "win32" ? new WindowFrames(() => readerEnvironment(env.inherited)) : null,
           stack,
+          notes,
           daemonUrl: () => host.daemonUrl(),
           openHide: () => host.openHideBot(),
           language: () => ({ code: language.language, t: language.t }),

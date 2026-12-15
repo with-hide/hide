@@ -38,6 +38,7 @@ import { CardPointer } from "./cardPointer";
 import { coordsFor, type Coords } from "./coords";
 import { dragRegion, extractPickElements, frontWindow, MAX_PICK_ELEMENTS, inFrontOf, pickable, windowAt, type PickElement, type PickTargetState, type PickWindow } from "./pick";
 import { buildOverlayState } from "./pickPage";
+import type { AppNotes } from "./notes/appNotes";
 import { stackWindows, type MacStack } from "./stack";
 import type { WindowFrames } from "./winFrames";
 
@@ -50,6 +51,8 @@ export type AskHostDeps = {
   frames: Pick<WindowFrames, "read" | "cancel" | "stop"> | null;
   /** macOS's stacking order (`stack.ts`); null on Windows, whose list is in that order. */
   stack: Pick<MacStack, "read" | "cancel" | "stop"> | null;
+  /** What is known about each app from earlier acts, which goes with the pick (`notes/`); none in tests. */
+  notes?: Pick<AppNotes, "known"> | null;
   /** The daemon URL the main window loads (its token in the hash), or null while no core answers. */
   daemonUrl: () => string | null;
   language: () => { code: string; t: TFunction<"translation"> };
@@ -478,6 +481,7 @@ export class AskHost {
       this.sendPick(session, picked.window, { state: "reading", target: chip, preview: image });
     };
     reading(this.pictureOf(session, target, target.window, null), target.window.bounds);
+    const knowing = this.deps.notes?.known(target.window);
     let answered = false;
     if (needsWindowPicture) void session.pictures.then((pictures) => {
       if (answered || !current()) return;
@@ -525,6 +529,9 @@ export class AskHost {
       this.sendPick(session, window, { state: "failed", target: chip, failure: "read" });
       return;
     }
+    const known = await knowing;
+    if (!current()) return;
+    if (known && known.length > 0) bundle.known = known;
     this.deps.log.event("ask.read", { kind: target.kind, pieces: bundle.pieces.length, elements: bundle.elements.length, picture: image?.source ?? "none", text: bundle.completeness.text, frame: bundle.window.frame, read_after_ms: read.readAt - session.capturedAt });
     this.sendPick(session, window, { state: "ready", target: chip, bundle });
   }

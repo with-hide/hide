@@ -699,5 +699,9 @@
   "app press": {
     "line": "Sends a key combo (such as escape or tab) to the target app window and re-reads to confirm; Return/Enter, and Space on a send control, are refused: sending is the operator's own.",
     "example": "hide app press escape"
+  },
+  "app note": {
+    "line": "Leaves one short line about how the target app works, kept on this computer, which the next hotkey conversation over that app starts with.",
+    "example": "hide app note 'The + button opens a box; type the title there'"
   }
 }

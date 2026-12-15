@@ -125,6 +125,10 @@ describe("one send", () => {
     const call = askCall({ bot: "hide", text: "이거 뭐야?", bundle, stages: ["r-0"], intent: "k", open: false });
     expect(call.send).toMatchObject({ bot: "hide", text: "이거 뭐야?", source: "hotkey", stages: ["r-0"], intent: "k" });
     expect(call.send.context).toContain('"배포 몇 시?"');
+    // What earlier tries in that app taught goes last, after what was on the screen; with none nothing is said.
+    const known = ["What is known about this app:", '- an earlier agent noted: "the + button opens a box"'];
+    const taught = askCall({ bot: "hide", text: "", bundle: { ...bundle, known }, stages: [], intent: "k", open: false }).send.context!;
+    expect(taught).toBe(`${call.send.context}\n\n${known.join("\n")}`);
     // The window it was asked over goes with it, the default for `hide app` in that conversation.
     expect(call.send.picked).toEqual({ app: bundle.app.name, pid: bundle.app.pid, window_id: bundle.window.id, title: bundle.window.title });
     expect(call.send).not.toHaveProperty("open");

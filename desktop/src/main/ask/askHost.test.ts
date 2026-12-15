@@ -73,7 +73,7 @@ const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", comp
 const CHAT = win("w-1", "Chat", { x: 100, y: 100, width: 600, height: 400 });
 const BROWSER = win("w-2", "Browser", { x: 800, y: 100, width: 600, height: 600 }, true);
 
-function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void> } = {}) {
+function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void>; known?: (window: { app_name: string }) => Promise<string[]> } = {}) {
   const logged: [string, unknown][] = [];
   const reads = new Map<string, ReturnType<typeof deferred<AdSnapshot>>>();
   const order: string[] = [];
@@ -93,6 +93,7 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
     log: { event: (event: string, fields: unknown) => void logged.push([event, fields]) },
     reader,
     frames: { read: () => frames.promise, cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
+    notes: stops.known ? { known: stops.known } : null,
     stack: { read: () => Promise.resolve([1, 2]), cancel: vi.fn(), stop: () => Promise.resolve() },
     daemonUrl: () => "http://127.0.0.1:4100/#token=t",
     language: () => ({ code: "en", t: ((key: string) => key) as never }),
@@ -150,6 +151,21 @@ describe("a press", () => {
     await flush();
     expect(updates().at(-1)!.state).toBe("ready");
     expect((updates().at(-1)!.bundle as unknown as { image: { source: string } }).image.source).toBe("window");
+  });
+
+  it("sends what is known about the picked app with the pick, and nothing of an app with no lines", async () => {
+    const { host, reads, frames, updates, click } = setup({ known: (window) => Promise.resolve(window.app_name === "Chat" ? ["the + button opens a box"] : []) });
+    await host.press();
+    frames.resolve(new Map());
+    reads.get("w-1")!.resolve(tree("hello"));
+    await flush();
+    expect(updates().at(-1)).toMatchObject({ state: "ready", bundle: { known: ["the + button opens a box"] } });
+    click(900, 200, "w-2");
+    reads.get("w-2")!.resolve(tree("page"));
+    await flush();
+    expect(updates().at(-1)).toMatchObject({ state: "ready", target: { app: "Browser" } });
+    expect(updates().at(-1)!.bundle).not.toHaveProperty("known");
+    host.cool();
   });
 
   // Operator, 2026-12-15: the pick shows as the picture the press took, before its text is read.
