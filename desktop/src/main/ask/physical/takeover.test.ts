@@ -285,7 +285,8 @@ describe("screen control asks before anything moves", () => {
     const second = await opened(h, "thread:7", 7);
     h.takeover.note(answer(first, true));
     await tick();
-    h.takeover.off();
+    // The question still waiting is handed back, to be taken off its thread.
+    expect(h.takeover.off()).toEqual([second]);
     expect(h.runs[0]!.stop.stopped).toBe(true);
     expect(h.takeover.note(answer(second, true, "choice", 7))).toEqual({ known: false });
     h.runs[0]!.finish({ ...done, outcome: "stopped" });

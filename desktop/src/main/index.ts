@@ -75,7 +75,7 @@ if (!app.requestSingleInstanceLock()) {
   let mini: MiniWindow | null = null;
   let headed: HeadedAgentDesktop | null = null;
   let screenControl: Takeover | null = null;
-  const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false), () => host.installOnWindowClose(), () => app.quit());
+  const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false) || (arrow?.owns(window) ?? false), () => host.installOnWindowClose(), () => app.quit());
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
   const readerFile = askSupported(process.platform)
@@ -95,7 +95,7 @@ if (!app.requestSingleInstanceLock()) {
     if (outcome === "on") ask?.warm();
     else {
       ask?.cool();
-      screenControl?.off();
+      host.endScreenAsks(screenControl?.off() ?? []);
       arrow?.stop();
     }
     showMenu(current, true);

@@ -681,7 +681,7 @@
     "example": "hide app read --app Calendar"
   },
   "app fill": {
-    "line": "Writes text into an input field by its ref using background-first accessibility steps, re-reads to verify, and stops at the box without sending. Words Hide did not write are replaced only with --replace.",
+    "line": "Writes text into an input field by its ref using background-first accessibility steps, re-reads to verify, and stops at the box without sending.",
     "example": "hide app fill @s1:e2 'Hello'"
   },
   "app click": {

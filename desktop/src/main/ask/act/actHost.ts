@@ -167,7 +167,7 @@ class PermissionDenied extends Error {}
 
 /**
  * A write the check right before it stopped, with nothing written: the box
- * is a password box or protected now, or what it holds could not be told.
+ * takes no text now, or what it holds could not be told.
  */
 class Guarded extends Error {
   constructor(
@@ -1579,8 +1579,8 @@ export class ActHost {
 
   /**
    * One write as one turn of the reader's line (`ActReader.actUnit`): the
-   * box's own states read live, refused as a password box or protected; its
-   * words asked when the read said nothing of them (`BoxRead.asks`), refused
+   * box's own states read live, refused when they say read-only or disabled
+   * or cannot be read; its words asked when the read said nothing of them (`BoxRead.asks`), refused
    * unless it answers that it is empty; then `write`, with no other read of
    * this app between them (`Guarded` when the check stops it).
    */
@@ -1591,15 +1591,15 @@ export class ActHost {
   /**
    * A step that writes as one turn of the reader's line, within the act's
    * time left as a whole (`ActReader.actUnit`): `node`'s own states read
-   * live and refused as a password box or protected, read-only or disabled,
-   * and, for a key, its very receiver (`receiver`) refused once it no longer
-   * holds the focus or is a password box; its words asked
+   * live and refused as read-only or disabled, and, for a key, its very
+   * receiver (`receiver`) refused once it no longer holds the focus; its
+   * words asked
    * when the read said nothing of them (`asks`), refused unless it answers an
    * empty text; the write lock taken (`lock`) only now that the write is
    * tried; then `write`, with no other read of this app between them
    * (`Guarded` when anything stops it, nothing written). The reader gives no
-   * check and write in one call, so an app that turns the box into a
-   * password box in the instant between the two is not caught.
+   * check and write in one call, so a box that changes in the instant
+   * between the two is not caught.
    */
   private checked(at: ReadSession, node: AdNode, how: { asks: boolean; lock: boolean; receiver?: AdNode }, write: Write): (ms: number) => Promise<unknown> {
     return (ms) => {
@@ -1621,7 +1621,7 @@ export class ActHost {
           const said = new Set(states.map(String));
           return said;
         };
-        // A key's own receiver, the very element with the focus, first: it must still have it and be no password box.
+        // A key's own receiver, the very element with the focus, first: it must still have it.
         let receiver: Set<string> | null = null;
         if (how.receiver) {
           if (!how.receiver.ref_id) throw new Guarded("moved");
