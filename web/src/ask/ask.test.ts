@@ -54,10 +54,10 @@ describe("targetWords", () => {
     expect(targetWords(update({}), t)).toEqual({ name: 'ask.target.region:{"app":"Slack"}', detail: 'ask.target.read:{"count":1}' });
     // Windows names a process with its `.exe`, which the chip leaves out.
     expect(targetWords(update({ state: "reading", bundle: null, target: { kind: "window", app: "Aside.exe", title: "" } }), t).name).toBe('ask.target.window:{"app":"Aside"}');
-    expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t)).toMatchObject({ detail: "ask.target.failed", reason: "ask.target.permission" });
+    expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t)).toMatchObject({ detail: "ask.target.failed", reason: "ask.target.permission", next: "settings" });
     // The element pointed at left the window's list before it was picked: the chip asks to pick again.
     expect(targetWords(update({ state: "failed", bundle: null, failure: "gone" }), t).detail).toBe("ask.target.gone");
-    expect(targetWords(update({ state: "failed", bundle: null, failure: "read" }), t).detail).toBe("ask.target.failed");
+    expect(targetWords(update({ state: "failed", bundle: null, failure: "read" }), t)).toMatchObject({ detail: "ask.target.failed", reason: "ask.target.noText", next: "drag" });
     expect(targetWords(update({ bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.pictureOnly");
     expect(targetWords(update({ bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.failed");
   });

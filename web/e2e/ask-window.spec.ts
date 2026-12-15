@@ -64,16 +64,18 @@ test("a question from the small window joins the hotkey conversation, answers th
     await expect(page.locator("[data-desk-chat-column] [data-desk-composer-input]")).toBeVisible();
 
     const ask = await page.context().newPage();
-    // The small window opens at its first height, and takes each height its page asks for as the host does.
-    await ask.setViewportSize({ width: ASK_WINDOW.width, height: ASK_WINDOW.initialHeight });
+    // The system window holds the card and the room its shadow takes; it opens at its first height, and takes each
+    // height its page asks for its card as the host does.
+    const windowOf = (height: number) => ({ width: ASK_WINDOW.width + ASK_WINDOW.shadow.side * 2, height: height + ASK_WINDOW.shadow.top + ASK_WINDOW.shadow.bottom });
+    await ask.setViewportSize(windowOf(ASK_WINDOW.initialHeight));
     const host = await standInHost(ask);
     const follow = async () => {
       for (let step = 0; step < 6; step += 1) {
         const asked = (await host.heights()).at(-1);
         if (asked === undefined) return;
         const height = Math.min(Math.max(asked, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight);
-        if (height === ask.viewportSize()?.height) return;
-        await ask.setViewportSize({ width: ASK_WINDOW.width, height });
+        if (windowOf(height).height === ask.viewportSize()?.height) return;
+        await ask.setViewportSize(windowOf(height));
         await ask.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       }
     };

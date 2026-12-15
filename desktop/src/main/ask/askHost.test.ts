@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL } from "../../channel";
+import { ASK_CLOSE_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL } from "../../channel";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[] }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[] }));
 type FakeWindow = { options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
@@ -49,7 +49,7 @@ vi.mock("electron", () => {
     screen: { getAllDisplays: () => Array.from({ length: world.displays }, (_, index) => ({ ...display, id: index + 1, bounds: { ...display.bounds, x: index * display.bounds.width } })), getDisplayMatching: () => display, on: () => undefined, screenToDipRect: same, dipToScreenRect: same },
     globalShortcut: { register: () => true, unregister: () => undefined },
     systemPreferences: { isTrustedAccessibilityClient: () => true, getMediaAccessStatus: () => "granted" },
-    shell: { openExternal: () => Promise.resolve() },
+    shell: { openExternal: (url: string) => (world.opened.push(url), Promise.resolve()) },
     // Windows' own pictures answer when a test says so (`world.windowSources`), else at once with none.
     desktopCapturer: { getSources: (options: { types: string[] }) => (options.types[0] === "window" && world.windowSources) || Promise.resolve([]) },
   };
@@ -110,7 +110,8 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
   const askEvent = () => ({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } });
   const endPicking = () => world.ipc.get(ASK_END_PICKING_CHANNEL)!(askEvent());
   const closePick = () => world.ipc.get(ASK_CLOSE_CHANNEL)!(askEvent());
-  return { host, reads, order, frames, updates, hover, click, drag, endPicking, closePick, logged };
+  const openSettings = () => world.ipc.get(ASK_OPEN_SETTINGS_CHANNEL)!(askEvent());
+  return { host, reads, order, frames, updates, hover, click, drag, endPicking, closePick, openSettings, ask, logged };
 }
 
 beforeEach(() => {
@@ -119,6 +120,7 @@ beforeEach(() => {
   world.overlaysMade = 0;
   world.overlaysFail = false;
   world.notified = [];
+  world.opened = [];
   world.windows.length = 0;
   world.ipc.clear();
   world.windowSources = null;
@@ -347,6 +349,35 @@ describe("a press", () => {
     closePick();
     expect(live()).toEqual(next);
     host.cool();
+  });
+
+  // Mission-156 round 2, node ask-window-look: the system's own shadow comes with a black line around the window on macOS.
+  it("makes the small window see-through with no shadow of the system's, so only the page's card shows", async () => {
+    const { host, ask } = setup();
+    await host.press();
+    expect(ask().options).toMatchObject({ transparent: true, hasShadow: false });
+    expect(ask().options).not.toHaveProperty("backgroundColor");
+    host.cool();
+  });
+
+  // The overlay stands over every window, the settings among them, so the pick ends first.
+  it("ends the pick and opens Accessibility's settings on macOS, and does nothing elsewhere", async () => {
+    const system = process.platform;
+    const on = (platform: string) => Object.defineProperty(process, "platform", { value: platform });
+    try {
+      const { host, updates, openSettings } = setup();
+      await host.press();
+      on("win32");
+      openSettings();
+      expect([world.opened, (updates().at(-1) as unknown as { picking: boolean }).picking]).toEqual([[], true]);
+      on("darwin");
+      openSettings();
+      expect(world.opened).toEqual([expect.stringContaining("Privacy_Accessibility")]);
+      expect((updates().at(-1) as unknown as { picking: boolean }).picking).toBe(false);
+      host.cool();
+    } finally {
+      on(system);
+    }
   });
 
   it("destroys the pick overlay at the end of each pick and pre-creates a fresh hidden one for the next press (d1)", async () => {

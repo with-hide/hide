@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { AskBundle, AskUpdate, HideAskBridge } from "../hostAsk";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useShellStore } from "../store";
-import { AskApp, askHeight } from "./AskApp";
+import { AskApp } from "./AskApp";
 
 // Mission-156, E1 (the brief's decisions): the box has the keyboard at once with the pick as its chip; an empty Enter
 // sends nothing; Enter sends to the bot's hotkey conversation and keeps the window for the answer; ⌘Enter sends and
@@ -340,25 +340,10 @@ it("leaves the next press's words, pick and window alone when an earlier send's 
   expect(bridge.close).toHaveBeenCalledOnce();
 });
 
-// Verify round 1, finding 1: the window grows with its answer: the page as drawn plus what its conversation holds past
-// the room it has now.
-it("asks for the page's height with its conversation whole", () => {
-  const page = document.createElement("div");
-  const scroller = document.createElement("div");
-  scroller.setAttribute("data-ask-conversation", "4");
-  page.append(scroller);
-  page.getBoundingClientRect = () => ({ height: 200 }) as DOMRect;
-  Object.defineProperty(scroller, "scrollHeight", { value: 500 });
-  Object.defineProperty(scroller, "clientHeight", { value: 100 });
-  expect(askHeight(page)).toBe(600);
-  scroller.remove();
-  expect(askHeight(page)).toBe(200);
-});
-
 // Verify round 1, finding 4: ⌘Enter on an empty box sends nothing, and opens the conversation drawn here in Hide.
 /** The store holding the default bot's hotkey conversation #4, and its page as the core reads it. */
 function withConversation() {
-  useShellStore.setState({ deskThreads: { rows: [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: 0 }, asking: [], active: [], unread: false, asks: [], unreadable: false, sources: [{ number: 4, bot: "hide", source: "hotkey", rev: 1, replies: 1, opener: { kind: "operator" }, agent: "claude", state: "done", title: "t" }] } as never });
+  useShellStore.setState({ deskThreads: { rows: [], more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: 0, reads: 0, active: 0 }, asking: [], active: [], unread: false, asks: [], unreadable: false, sources: [{ number: 4, bot: "hide", source: "hotkey", rev: 1, replies: 1, opener: { kind: "operator" }, agent: "claude", state: "done", wait: null, blocked: null, title: "t" }] } as never });
   calls.page = {
     row: { number: 4 }, agent: "claude", model: null, effort: null, choice: {}, head: { item: 1, text: "질문", mentions: [], attachments: [], at_unix_ms: 1 },
     items: [], more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, spawned: [], cards: [], gone_threads: [],
@@ -465,17 +450,104 @@ it("drops a waiting send when the host ends the pick on its own", async () => {
 // Verify round 2, finding 5: the page asks the host for a height only when it changes, since each ask moves the window.
 it("asks the host for a height only when it changes", async () => {
   vi.stubGlobal("requestAnimationFrame", (run: FrameRequestCallback) => (run(0), 0));
+  // The browser says the card's box changed; the card measures itself then.
+  let resized: () => void = () => undefined;
+  vi.stubGlobal("ResizeObserver", class { constructor(run: () => void) { resized = run; } observe() {} unobserve() {} disconnect() {} });
   const heights: number[] = [];
   bridge.setHeight = (height) => heights.push(height);
   await render();
   const page = document.querySelector<HTMLElement>("[data-ask-page]")!;
   let tall = 200;
   page.getBoundingClientRect = () => ({ height: tall }) as DOMRect;
-  await act(async () => push(ready("p1")));
+  resized();
   await type("한 글자씩");
-  await type("한 글자씩 더");
+  resized();
   tall = 260;
-  await act(async () => push(ready("p2", "KakaoTalk")));
+  resized();
   expect(heights.filter((height) => height === 200)).toHaveLength(1);
   expect(heights.at(-1)).toBe(260);
+});
+
+// Mission-156 round 2, node ask-window-look: the window draws Hide's appearance, and nothing before it knows it.
+it("draws in Hide's own theme, and draws nothing until Hide told it", async () => {
+  useShellStore.setState({ connection: "connecting", rest: null });
+  await render();
+  const shown = () => document.querySelector("[data-ask-page]")!.parentElement!.classList.contains("opacity-0") === false;
+  expect(shown()).toBe(false);
+  await act(async () => useShellStore.setState({ connection: "live", rest: { ui_state: { theme: "light", color_theme: "neutral" } } as never }));
+  expect(shown()).toBe(true);
+  const root = document.documentElement.classList;
+  expect([root.contains("light"), root.contains("dark"), root.contains("palette-hide")]).toEqual([true, false, false]);
+  await act(async () => useShellStore.setState({ rest: { ui_state: { theme: "dark", color_theme: "hide" } } as never }));
+  expect([root.contains("light"), root.contains("dark"), root.contains("palette-hide")]).toEqual([false, true, true]);
+});
+
+/** The default bot's hotkey conversation #4 holding `items`, as the core lists it and reads its page. */
+function conversationOf(items: unknown[], queued: unknown[] = []) {
+  withConversation();
+  calls.page = { ...(calls.page as object), items, queued };
+}
+const OLD = [
+  { kind: "user", id: 2, text: "지난 질문", at_ms: 2, mentions: [], attachments: [] },
+  { kind: "reply", id: 3, agent: "claude", text: "지난 답", at_ms: 3, state: "done", thought_ms: null, mentions: [], missions: [] },
+];
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+it("starts each press with its pick and no talk, and goes on from the bot's last answer once the chip's × was pressed", async () => {
+  conversationOf(OLD);
+  await render();
+  await act(async () => push(ready("p1")));
+  await settle();
+  expect(document.querySelector("[data-ask-conversation]")).toBeNull();
+  expect(box().placeholder).toBe("Ask about it");
+  await act(async () => document.querySelector<HTMLElement>("[data-ask-target-remove]")!.click());
+  await settle();
+  const talk = () => document.querySelector("[data-ask-conversation]");
+  expect(talk()!.querySelector("[data-desk-reply]")).not.toBeNull();
+  expect(talk()!.textContent).not.toContain("지난 질문");
+  expect(box().placeholder).toBe("Continue the conversation");
+  // The next press is its own again.
+  await act(async () => push(ready("p2")));
+  expect(talk()).toBeNull();
+});
+
+it("draws the sent message as a bubble under its pick, its answer under the bot's one line, and leaves the steps to Hide", async () => {
+  const call = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "t", title: "Bash", kind: "execute", status: "completed", rawInput: { command: "hide app read" } } };
+  conversationOf([
+    { kind: "user", id: 7, text: "이거 뭐야?", at_ms: 7, mentions: [], attachments: [{ name: "Slack · window.jpg", bytes: 3, path: "/state/attachments/6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b-0-Slack · window.jpg" }] },
+    { kind: "reply", id: 8, agent: "claude", text: "배포 시간이에요.", at_ms: new Date(2026, 11, 22, 14, 14).getTime(), state: "done", thought_ms: 1200, lines: [call], mentions: [], missions: [] },
+  ]);
+  calls.answers.push({ ok: true, value: { thread: 4, item: 7 } });
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("이거 뭐야?");
+  await press("Enter");
+  await settle();
+  const talk = document.querySelector("[data-ask-conversation]")!;
+  const mine = talk.querySelector('[data-desk-message="me"]')!;
+  expect(mine.querySelector("[data-ask-picked]")!.textContent).toBe("Slack · window");
+  expect(mine.querySelector("[data-my-face], time")).toBeNull();
+  expect(talk.querySelector('[data-desk-message="bot"] [data-desk-message-head]')!.textContent).toBe("Hide2:14 PM");
+  // The call it made is Hide's window's to show.
+  expect(talk.querySelector("[data-thread-row] button, [data-tool-run]")).toBeNull();
+});
+
+it("says it is thinking from the moment the message stands, one that waits for another's turn included", async () => {
+  conversationOf([], [{ id: 9, text: "다음 질문", at_ms: 9, mentions: [] }]);
+  calls.answers.push({ ok: true, value: { thread: 4, item: 9 } });
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("다음 질문");
+  await press("Enter");
+  await settle();
+  const talk = document.querySelector("[data-ask-conversation]")!;
+  expect(talk.textContent).toContain("다음 질문");
+  expect(talk.querySelector("[data-working-line]")!.textContent).toBe("Thinking");
+});
+
+it("opens macOS's settings from a pick that Accessibility kept from being read", async () => {
+  await render();
+  await act(async () => push({ ...ready("p1"), state: "failed", bundle: null, failure: "permission" }));
+  await act(async () => document.querySelector<HTMLElement>("[data-ask-settings]")!.click());
+  expect(bridge.openSettings).toHaveBeenCalledOnce();
 });
