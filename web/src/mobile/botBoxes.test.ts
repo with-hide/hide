@@ -4,7 +4,7 @@ import { beforeEach, expect, it } from "vitest";
 import { bindBotThreads, boxKey, clearStart, onBotThreadResult, refuseWaitingBotCalls, sendBot, type BotBox } from "./botThreads";
 import type { PhoneMessage } from "./protocol";
 import { patch, setBotDraft, usePhone } from "./store";
-import { addFile, BATCH_BYTES, bindUploads, FILE_BYTES, onAttachAck, REPLY_BAR, reserveFile, resetUploads } from "./uploads";
+import { addFile, BATCH_BYTES, bindUploads, FILE_BYTES, onAttachAck, removeFile, REPLY_BAR, reserveFile, resetUploads } from "./uploads";
 
 const START = { kind: "start" as const, bot: "deploy", start: { conversation: 90, item: 5 } };
 const TALK: BotBox = { kind: "talk", bot: "deploy" };
@@ -92,6 +92,25 @@ it("sends only what the press held once the first is known not to have come, and
   expect(last()).toMatchObject({ text: "Draft the notes, short", stages: [uploads[0]!.stage] });
   answer({ ok: true, value: { thread: 42 } });
   expect([filesOf("thread:42"), draftOf("thread:42")?.text]).toEqual([["next.txt"], "And the title"]);
+});
+
+it("sends no part of a press whose file left the box while it asked, even for another of the same name", () => {
+  setBotDraft(start, { text: "Draft the notes" });
+  press(START);
+  refuseWaitingBotCalls();
+  setBotDraft(start, { text: "Draft the notes, short" });
+  pick(start, "pressed.txt");
+  press(START);
+  removeFile(usePhone.getState().files[0]!.id);
+  pick(start, "pressed.txt");
+  const asked = calls.length;
+  answer({ ok: false, code: "message_size" });
+  expect(calls).toHaveLength(asked);
+  expect(usePhone.getState()).toMatchObject({ botSending: null, botRefusal: { box: start, code: "files_changed" } });
+  expect([draftOf(start)?.text, filesOf(start)]).toEqual(["Draft the notes, short", ["pressed.txt"]]);
+  // The next press is a whole one, with what the box holds now.
+  press(START);
+  expect(last()).toMatchObject({ text: "Draft the notes, short", stages: [uploads[1]!.stage] });
 });
 
 it("takes what was written and picked while a new thread was sent to its reply box", () => {

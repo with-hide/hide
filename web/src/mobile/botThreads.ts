@@ -426,6 +426,8 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       // Only this refusal says the press was never taken; after any other answer the key and the words wait for the next press.
       if (frame.ok || frame.code !== "message_size") return patch({ botRefusal: { box: pending.box, code: frame.code ?? "uncertain" } });
       unanswered.delete(pending.unanswered);
+      // The press goes whole or not at all: with a file of it gone from the box since, the box says so and waits for another press.
+      if (replyFiles(pending.box, pending.then.files)?.ids.length !== pending.then.files.length) return patch({ botRefusal: { box: pending.box, code: "files_changed" } });
       sendBot(pending.from, pending.then.text, pending.then.draft, pending.then.agent, pending.then.files);
       return;
     }

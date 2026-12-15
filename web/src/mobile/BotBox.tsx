@@ -39,6 +39,8 @@ export function botRefusalText(code: string, agent: string | null, t: T): string
       return t("mobile.bots.refusal.unansweredFull");
     case "busy":
       return t("mobile.bots.refusal.busy");
+    case "files_changed":
+      return t("mobile.bots.refusal.filesChanged");
     case "gone":
     case "thread_not_found":
     case "desk_bot_unknown":
