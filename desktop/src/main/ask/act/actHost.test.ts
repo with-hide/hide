@@ -1216,6 +1216,36 @@ describe("ActHost", () => {
       }
     });
 
+    it("goes from words just written in a dialog's search to the result in it, and to no button beside them", async () => {
+      const finder = (words: string, part: string, choice: string): AdNode => ({ role: part, bounds: at(100, 50, 600, 500), children: [
+        // What a finder shows moves its box once it has results.
+        { ref_id: "@x:find", role: "textfield", name: "찾기", value: words, available_actions: ["SetValue", "TypeText"], bounds: at(120, words ? 60 : 250, 500, 30) },
+        { role: "listbox", bounds: at(120, 100, 560, 400), children_count: 40, children: ["알림", "일반"].map((name, n) => ({ ref_id: `@x:hit${n}`, role: choice, name, available_actions: ["Click"], bounds: at(120, 100 + n * 30, 560, 30) })) },
+        { ref_id: "@x:apply", role: "button", name: "적용", available_actions: ["Click"], bounds: at(640, 60, 50, 30) },
+        { ref_id: "@x:drawn", role: "group", name: "적용", available_actions: ["Click"], bounds: at(640, 510, 50, 30) },
+      ] });
+      const finding = async (ref: string, part = "dialog", choice = "option") => {
+        const harness: Harness = makeHarness({ focus: "none", clickMode: "silent_noop", change: (snapshot) => {
+          // The result pressed, the finder goes and what it named stands in its place.
+          snapshot.tree.children = harness.world.clickCalls.length > 0 ? [{ role: "group", name: "알림", bounds: at(0, 0, 800, 600) }] : [finder(harness.world.writes.length > 0 ? "알림" : "", part, choice)];
+        } }, platform);
+        ok(await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "read" } }));
+        await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "fill", ref: "@x:find", text: "알림" } });
+        ok(await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "read" } }));
+        const result = await harness.act({ conversationId: "thread:12", turn: 1, action: { kind: "click", ref } });
+        return [result.status === "refused" ? result.code : result.status, harness.world.clickCalls.length];
+      };
+      for (const choice of ["option", "row", "listitem", "treeitem", "link", "tab", "menuitem"]) expect(await finding("@x:hit0", "dialog", choice), choice).toEqual(["ok", 1]);
+      for (const part of ["form", "search", "popover", "group"]) expect(await finding("@x:hit0", part), part).toEqual(["ok", 1]);
+      // A button in the same part, and a drawn control whose kind says nothing, may send the words.
+      for (const part of ["dialog", "form", "search"]) for (const ref of ["@x:apply", "@x:drawn"]) expect(await finding(ref, part), `${part} ${ref}`).toEqual(["draft_pending", 0]);
+    });
+
+    it("presses no link inside the box a draft is in", async () => {
+      const box: AdNode = { ref_id: "@x:q", role: "textfield", name: "Message", value: "초안 링크", available_actions: ["SetValue", "TypeText"], bounds: at(20, 500, 600, 40), children: [{ ref_id: "@x:in", role: "link", name: "링크", available_actions: ["Click"], bounds: at(60, 505, 60, 20) }] };
+      expect(await pressing({}, [box], "@x:in")).toMatchObject({ code: "draft_pending", presses: 0 });
+    });
+
     it("takes a control with no name or description beside a box it shares only the window with as one that may send it", async () => {
       const loose: AdNode = { ref_id: "@x:note", role: "textfield", name: "Note", value: "초안", available_actions: ["SetValue"], bounds: at(220, 500, 200, 22) };
       expect(await pressing({}, calendar({ search: { value: "" }, extra: [loose] }), "@x:add")).toMatchObject({ code: "pressed" });

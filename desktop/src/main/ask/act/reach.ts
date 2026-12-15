@@ -2,26 +2,31 @@
 //
 // A draft is a box that holds words, one whose words were not read, a box
 // Hide wrote into in a turn still under way, or a part a read left out. A
-// press reaches every draft in the part that is sent alone with it (a form, a
-// search, a dialog, a sheet, a popover, a menu), whatever else the box is in.
-// Where no such part holds both, it reaches a draft unless the read shows the
-// two apart:
+// press reaches one when it may send it, which a button may, and anything
+// whose kind does not say; a link, an entry of a list, a tab and a menu's
+// item go somewhere or pick something and send no box's words, wherever they
+// stand (`CHOOSING_ROLES`; one whose name speaks of sending is refused by
+// that, `pressSends`). What may send reaches every draft in the part that is
+// sent alone with it (a form, a search, a dialog, a sheet, a popover, a
+// menu), whatever else the box is in. Where no such part holds both, it
+// reaches a draft unless the read shows the two apart:
 //
 // - the box sits in such a part, and so the press is outside it;
 // - the press is in a page the box is not in;
-// - the box is the one-line box of a row of an
-//   app's own list, as its name is, and the press is outside that row; or the two share nothing but the window, or a page, as a
-//   whole, and the press is on a control that says what it is.
+// - the box is the one-line box of a row of an app's own list, as its name
+//   is, and the press is outside that row;
+// - or the two share nothing but the window, or a page, as a whole, and the
+//   press is on a control that says what it is.
 //
-// A press on a row, or a part of one, that holds the box selects the row. A
-// press inside the box, on anything else that holds it, or on a control with
-// no name is never apart. A key goes to what has the focus, and one with a
-// modifier is an app's shortcut, which may reach anything in the window.
+// A press inside the box, on anything else that holds it, or on a control
+// with no name is never apart. A key goes to what has the focus, and one with
+// a modifier is an app's shortcut, which may reach anything in the window.
 
 import type { AdNode, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
 import { hasWords, isEditable, isRowsOwn, normalizeFieldValue, readBox, saysNothing } from "./box";
 import { ENTRY_ROLES, isCut, PAGE_ROLES, pathTo, SENT_ALONE } from "./find";
+import { CHOOSING_ROLES } from "./press";
 
 /** What a press reaches, worst first: a box Hide wrote into this turn, words, something not read, or nothing. */
 export type Reach = "written" | "text" | "unknown" | "clear";
@@ -47,8 +52,13 @@ function whole(line: readonly AdNode[]): boolean {
 export function apart(box: readonly AdNode[], target: readonly AdNode[]): boolean {
   let shared = 0;
   while (shared < box.length && shared < target.length && box[shared] === target[shared]) shared += 1;
+  const pressed = target[target.length - 1]!;
+  const inside = shared === box.length;
   // They are not of one window, or the press is in the box.
-  if (shared === 0 || shared === box.length) return false;
+  if (shared === 0 || (inside && isEditable(box.at(-1)!))) return false;
+  if (CHOOSING_ROLES.has(pressed.role)) return true;
+  // In a part the read left something out of.
+  if (inside) return false;
   // Both in one part that is sent alone come first: its button sends every box of it, whatever else the box is in.
   if (box.slice(0, shared).some((node) => SENT_ALONE.has(node.role))) return false;
   // An app's own list keeps a row's name to its row, and a part the read left out of a row is that row's. In a page a row's box may be a reply a button outside the list sends.
@@ -58,7 +68,6 @@ export function apart(box: readonly AdNode[], target: readonly AdNode[]): boolea
   if (box.slice(shared).some((node) => SENT_ALONE.has(node.role))) return true;
   if (target.slice(shared).some((node) => PAGE_ROLES.has(node.role))) return true;
   if (rowsName && box.slice(shared).some((node) => ENTRY_ROLES.has(node.role))) return true;
-  const pressed = target[target.length - 1]!;
   return whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => hasWords(words ?? ""));
 }
 
@@ -85,7 +94,7 @@ function draftsIn(tree: AdNode): Draft[] {
  * What a press on `target` of `snapshot` reaches, or a key with a modifier
  * when `target` is null. `written` are the boxes Hide wrote into in this
  * turn as the read has them; null when one of them is not found for sure, so
- * every press in the window reaches it. A read that stopped short may hide a
+ * every press in the window that may send reaches it. A read that stopped short may hide a
  * draft anywhere. `writing` is a box the act writes into itself, no draft
  * of it.
  */
@@ -93,7 +102,8 @@ export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, writt
   const { tree } = snapshot;
   const at = target ? pathTo(tree, target) : null;
   const reaches = (line: readonly AdNode[] | null): boolean => !at || !line || !apart(line, at);
-  if (written === null || written.some((box) => reaches(pathTo(tree, box)))) return "written";
+  // Where Hide wrote is not told for sure: whatever may send might send it.
+  if (written === null ? !target || !CHOOSING_ROLES.has(target.role) : written.some((box) => reaches(pathTo(tree, box)))) return "written";
   let reach: Reach = snapshot.complete ? "clear" : "unknown";
   const asked: AdNode[] = [];
   for (const draft of draftsIn(tree)) {
