@@ -5167,6 +5167,7 @@ pub(crate) mod tests {
                 .to_owned();
             let mut steps = vec![
                 Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: spawn.clone(),
                     path: Some("/checkouts/fixture.worktrees/topic".into()),

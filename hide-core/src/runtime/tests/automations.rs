@@ -1064,6 +1064,7 @@ fn lay_start(
     apply(
         &mut ledger,
         &Mutation::Advance {
+            open_folder: false,
             seed_tab: None,
             id: spawn.clone(),
             path: Some(format!("{REPO}.worktrees/{name}")),

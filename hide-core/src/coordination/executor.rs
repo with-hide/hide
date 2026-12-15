@@ -1291,7 +1291,7 @@ pub(crate) fn register_code_owned(
 }
 
 /// How long the device's node may take to answer one of the spawn's checks.
-const TARGET_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
+pub(super) const TARGET_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Whether `folder` is a folder on the machine `node` runs, asked of that
 /// machine now and off the runtime lock: one that is gone is refused as
@@ -1814,16 +1814,19 @@ fn spawn(
         && bot_folder.is_none()
         && !earlier.as_ref().is_some_and(|record| record.completed)
     {
-        crate::runtime::spawn_folder::prepare(
-            &client.runtime.upgrade().ok_or("delivery_unavailable")?,
-            machine.as_deref().unwrap_or(&actor.device_id),
-            earlier
-                .as_ref()
-                .and_then(|r| r.path.as_ref())
-                .unwrap_or(repo),
-            !*beside,
-            TARGET_CHECK_TIMEOUT,
-        )?
+        let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+        let device = machine.as_deref().unwrap_or(&actor.device_id);
+        if let Some(record) = earlier.as_ref().filter(|r| r.placed()) {
+            crate::runtime::spawn_folder::resume(&runtime, device, record)?
+        } else {
+            crate::runtime::spawn_folder::prepare(
+                &runtime,
+                device,
+                repo,
+                !*beside,
+                TARGET_CHECK_TIMEOUT,
+            )?
+        }
     } else {
         None
     };
@@ -2303,6 +2306,7 @@ fn spawn(
                 authority,
                 actor,
                 Mutation::Advance {
+                    open_folder: opening.is_some(),
                     seed_tab,
                     id: reserved.id.clone(),
                     path: Some(checkout),
@@ -4092,6 +4096,7 @@ mod tests {
                     &mut self.ledger,
                     &self.actor,
                     &Mutation::Advance {
+                        open_folder: false,
                         seed_tab: None,
                         id: reserved["id"].as_str().unwrap().into(),
                         path: Some("/fixture.worktrees/801".into()),
@@ -4356,6 +4361,7 @@ mod tests {
                 &mut state,
                 &actor,
                 &Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: spawn.clone(),
                     path: Some("/fixture/topic".into()),

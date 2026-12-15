@@ -150,6 +150,7 @@ struct Device {
     owners: Vec<(String, Option<String>)>,
     /// Each tab the engine launched: its workspace and folder.
     launched: Vec<(String, String)>,
+    launched_label: Option<String>,
     /// What the engine says of the started agent each time it is asked
     /// whether it takes input (`delivery_agent`), in turn, the last one
     /// standing; with none, [`child_row`], ready.
@@ -181,8 +182,11 @@ fn device_engine(device: Arc<Mutex<Device>>) -> Fake {
             }
             "worktree_path" => reply(Some(checkout)),
             "session" => reply(fake::session(json!({
+                "tabs": device.launched_label.iter().map(|label| json!({
+                    "tab_id":"w2:t2", "workspace_id":"w2", "label":label
+                })).collect::<Vec<_>>(),
                 "panes": device.panes.iter().map(|(pane, label)| json!({
-                    "pane_id": pane, "workspace_id": "w2", "tab_id": "w2:t1",
+                    "pane_id": pane, "workspace_id": "w2", "tab_id": if pane=="w2:p1" && device.launched_label.is_some() { "w2:t2" } else { "w2:t1" },
                     "terminal_id": format!("terminal-{pane}"),
                     "agent_status": "idle", "cwd": checkout,
                     "label": label})).collect::<Vec<_>>(),
@@ -212,6 +216,7 @@ fn device_engine(device: Arc<Mutex<Device>>) -> Fake {
                     let workspace = params["workspace"].as_str().unwrap().to_owned();
                     let cwd = params["cwd"].as_str().unwrap().to_owned();
                     device.launched.push((workspace, cwd));
+                    device.launched_label = params["label"].as_str().map(str::to_owned);
                 }
                 device.panes.push(("w2:p1".into(), None));
                 reply(("w2:t2".to_owned(), "w2:p1".to_owned()))

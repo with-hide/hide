@@ -16,7 +16,7 @@ enum Owner {
     Here {
         runtime: Arc<Mutex<Runtime>>,
         device: String,
-        _slot: OpenSlot,
+        _slot: Option<OpenSlot>,
     },
     There(ProjectAsk),
 }
@@ -53,9 +53,32 @@ pub(crate) fn prepare(
         owner: Owner::Here {
             runtime: runtime.clone(),
             device: device.into(),
-            _slot: slot,
+            _slot: Some(slot),
         },
     }))
+}
+
+/// The admission and canonical path travel together on the placement
+/// receipt. A late identity may arrive after the engine lists its pane.
+pub(crate) fn resume(
+    runtime: &Arc<Mutex<Runtime>>,
+    device: &str,
+    record: &crate::coordination::SpawnRecord,
+) -> Result<Option<Opening>, String> {
+    if !record.open_folder {
+        return Ok(None);
+    }
+    let path = record.path.clone().ok_or("spawn_incomplete")?;
+    let core = runtime.lock().map_err(|_| "delivery_unavailable")?;
+    let owner = match core.host_project_ask(device, &path)? {
+        Some(ask) => Owner::There(ask),
+        None => Owner::Here {
+            runtime: runtime.clone(),
+            device: device.into(),
+            _slot: None,
+        },
+    };
+    Ok(Some(Opening { path, owner }))
 }
 
 impl Opening {

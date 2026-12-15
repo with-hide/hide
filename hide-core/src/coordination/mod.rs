@@ -789,6 +789,10 @@ pub struct SpawnRecord {
     /// (with-hide/hide#2479).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub folder: bool,
+    /// The start admitted an unregistered folder. A retry and a late
+    /// identity still owe the child its project after the engine lists it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub open_folder: bool,
     pub requested_path: Option<String>,
     pub args: Vec<String>,
     /// Part of the intent like `args`; a record written before it existed
@@ -1211,6 +1215,7 @@ pub(crate) enum Mutation {
         attempt: u8,
     },
     Advance {
+        open_folder: bool,
         seed_tab: Option<naming::SeedTab>,
         id: String,
         path: Option<String>,
@@ -2299,6 +2304,7 @@ pub(crate) fn apply_with(
                 repo: repo.clone(),
                 branch: branch.clone().unwrap_or_else(|| repo.clone()),
                 folder: branch.is_none(),
+                open_folder: false,
                 requested_path: path.clone(),
                 args: args.clone(),
                 launch: launch.clone(),
@@ -2496,6 +2502,7 @@ pub(crate) fn apply_with(
             Ok(json!(record))
         }
         Mutation::Advance {
+            open_folder,
             seed_tab,
             id,
             path,
@@ -2556,6 +2563,7 @@ pub(crate) fn apply_with(
             if path.is_some() {
                 record.path = path.clone();
                 record.made |= *made;
+                record.open_folder |= *open_folder;
             };
             if pane.is_some() {
                 record.pane = pane.clone()
@@ -4447,6 +4455,7 @@ mod tests {
                 .to_owned();
             for step in [
                 Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: id.clone(),
                     path: Some("/fixture/topic".into()),
@@ -4663,6 +4672,7 @@ mod tests {
     fn rest_unregistered(ledger: &mut Ledger, caller: &Actor, id: &str, pane: &str, at: u64) {
         for mutation in [
             Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.into(),
                 path: Some("/fixture/topic".into()),
@@ -5378,6 +5388,7 @@ mod tests {
             &mut restored,
             &caller_one,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.clone(),
                 path: Some("/fixture/topic".into()),
@@ -5399,6 +5410,7 @@ mod tests {
                 &mut restored,
                 &caller_two,
                 &Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id,
                     path: None,
@@ -5529,6 +5541,7 @@ mod tests {
             &mut ledger,
             &actor,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.clone(),
                 path: Some("/fixture/topic".into()),
@@ -6103,6 +6116,7 @@ mod tests {
             &mut ledger,
             &actor,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: id.clone(),
                 path: Some("/fixture/topic".into()),
@@ -6171,6 +6185,7 @@ mod tests {
                 &mut ledger,
                 &actor,
                 &Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: spawn.clone(),
                     path: Some("/fixture/topic".into()),
@@ -6317,6 +6332,7 @@ mod tests {
         );
         for mutation in [
             Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: spawn.clone(),
                 path: Some("/fixture/topic".into()),
@@ -6484,6 +6500,7 @@ mod tests {
             &mut ledger,
             &actor,
             &Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: spawn.clone(),
                 path: Some("/fixture/topic".into()),
@@ -7095,6 +7112,7 @@ mod tests {
                 command: command("once"),
             },
             Mutation::Advance {
+                open_folder: false,
                 seed_tab: None,
                 id: spawn.clone(),
                 path: Some("/fixture/topic".into()),
@@ -7984,6 +8002,7 @@ mod tests {
             repo: "/repo".into(),
             branch: "feat/child".into(),
             folder: false,
+            open_folder: false,
             requested_path: None,
             args: Vec::new(),
             launch: Default::default(),

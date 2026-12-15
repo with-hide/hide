@@ -251,6 +251,17 @@ pub(crate) fn settle(
         super::executor::close_refused_pane(context.engine.as_ref(), spawn, pane, reason);
     }
     if let Some(agent) = answer["bound"].as_str() {
+        if let Some(wait) = ledger.identity_waits.iter().find(|wait| wait.id == id)
+            && let Owed::Spawn { spawn } = &wait.owed
+            && let Some(record) = ledger.spawns.iter().find(|r| r.id == *spawn)
+            && let Some(open) = crate::runtime::spawn_folder::resume(
+                &runtime.upgrade().ok_or("delivery_unavailable")?,
+                device,
+                record,
+            )?
+        {
+            open.finish(&wait.pane, super::executor::TARGET_CHECK_TIMEOUT)?;
+        }
         // The lineage writer's own plan writes the same tokens when this
         // first write fails; the registration it describes is made.
         if let Err(error) = super::executor::publish_tokens(&client, context.engine.as_ref(), agent)

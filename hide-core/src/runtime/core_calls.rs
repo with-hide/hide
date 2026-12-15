@@ -807,7 +807,18 @@ impl Runtime {
         device: &str,
         folder: &str,
     ) -> Result<Option<ProjectAsk>, String> {
-        if device == self.node.as_str() || self.checkout_kind(device, folder).is_some() {
+        if self.checkout_kind(device, folder).is_some() {
+            return Ok(None);
+        }
+        self.host_project_ask(device, folder)
+    }
+
+    pub(super) fn host_project_ask(
+        &self,
+        device: &str,
+        folder: &str,
+    ) -> Result<Option<ProjectAsk>, String> {
+        if device == self.node.as_str() {
             return Ok(None);
         }
         let Some(key) = self
