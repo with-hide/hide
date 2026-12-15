@@ -433,6 +433,15 @@ mod tests {
         (before, id)
     }
 
+    fn owner_of_first(runtime: &mut Runtime) -> String {
+        let tool = bot_connection(runtime, "hide");
+        let line = runtime.desk.threads.line_mut(1).unwrap();
+        line.opener = hermes(tool.trim_start_matches("access:"));
+        line.source = Some(crate::model::DeskThreadSource::Connection);
+        line.origin = None;
+        tool
+    }
+
     fn hermes(id: &str) -> DeskThreadOpener {
         DeskThreadOpener::Connection {
             id: id.into(),
@@ -807,7 +816,7 @@ mod tests {
             let tool = if from.is_some() {
                 access_caller_id(crate::access::LOCAL, None)
             } else {
-                bot_connection(&mut bot.runtime, "hide")
+                owner_of_first(&mut bot.runtime)
             };
             let id = tool.trim_start_matches("access:").to_owned();
             assert!(send(&mut bot.runtime, Some(1), json!({"text": "merge?"})));
@@ -907,7 +916,7 @@ mod tests {
     fn a_wait_goes_on_while_its_thread_works_though_a_session_it_started_asks() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let tool = bot_connection(&mut bot.runtime, "hide");
+        let tool = owner_of_first(&mut bot.runtime);
         talk(
             &mut bot.runtime,
             &tool,
@@ -967,7 +976,7 @@ mod tests {
     fn a_waiting_message_keeps_the_number_its_connection_was_answered_with() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let tool = bot_connection(&mut bot.runtime, "hide");
+        let tool = owner_of_first(&mut bot.runtime);
         let user_ids = |runtime: &Runtime, thread: u64, text: &str| -> Vec<u64> {
             runtime
                 .desk
@@ -1212,7 +1221,7 @@ mod tests {
     fn a_wait_ends_on_a_newer_reply_and_on_hide_bot_switched_off() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let tool = bot_connection(&mut bot.runtime, "hide");
+        let tool = owner_of_first(&mut bot.runtime);
         let (_, reply) = place_reply(&mut bot.runtime, 1);
         let last = Some(reply);
         assert_eq!(
