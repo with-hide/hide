@@ -201,11 +201,11 @@ impl Runtime {
                             Some(origin.item) == turn.anchor && origin.conversation == room
                         });
                     if !same_turn
-                        || !self
+                        || self
                             .desk
                             .threads
                             .body(thread)
-                            .is_some_and(|body| body.head.text == *brief)
+                            .is_none_or(|body| body.head.text != *brief)
                     {
                         return Err("intent_conflict".into());
                     }
@@ -256,6 +256,12 @@ mod tests {
 
     #[test]
     fn a_letter_reopens_the_same_thread_once_and_its_answer_waits_for_a_room_turn() {
+        check_letter("request", true);
+        check_letter("request", false);
+        check_letter("report", false);
+    }
+
+    fn check_letter(kind: &str, reply: bool) {
         use crate::delivery::{mailbox, worker::Worker};
         use crate::handle::ChangeNotifier;
         use crate::model::DeskItem;
@@ -291,7 +297,7 @@ mod tests {
                 target: target.pane_id.clone(),
                 intent: "tell".into(),
                 body: "recheck the file".into(),
-                kind: "request".into(),
+                kind: kind.into(),
                 now: false,
                 force: false,
             };
@@ -331,27 +337,65 @@ mod tests {
             })
             .count();
         assert_eq!(count, 1);
-        let mut ledger = runtime.delivery_state().unwrap().as_ref().clone();
-        mailbox::send(
-            &mut ledger,
-            &target,
-            &sender,
-            "checked",
-            "checked twice",
-            "reply",
-            Some(id.into()),
-            crate::links::now_ms(),
-        )
-        .unwrap();
-        runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
-        runtime.desk_note_letters(&ledger);
-        assert!(!runtime.desk_owes(runtime.desk.threads.line(room.thread).unwrap()));
+        if reply {
+            let mut ledger = runtime.delivery_state().unwrap().as_ref().clone();
+            mailbox::send(
+                &mut ledger,
+                &target,
+                &sender,
+                "checked",
+                "checked twice",
+                "reply",
+                Some(id.into()),
+                crate::links::now_ms(),
+            )
+            .unwrap();
+            runtime.delivery_ledger = Ok(Arc::new(ledger.clone()));
+            runtime.desk_note_letters(&ledger);
+            assert!(!runtime.desk_owes(runtime.desk.threads.line(room.thread).unwrap()));
+            assert!(
+                runtime
+                    .test_thread_input(room.thread)
+                    .unwrap()
+                    .contains("checked twice")
+            );
+        }
+        let seat = runtime.desk.seats.of(thread).unwrap();
+        runtime.desk_report(super::super::Report::Seat(
+            seat,
+            SeatReport::Text {
+                tag: work.tag,
+                text: "done checking".into(),
+            },
+        ));
+        runtime.desk_report(super::super::Report::Seat(
+            seat,
+            SeatReport::TurnEnded {
+                tag: work.tag,
+                outcome: TurnOutcome::Done,
+            },
+        ));
         assert!(
             runtime
-                .test_thread_input(room.thread)
+                .snapshot
+                .desk_threads
+                .as_ref()
                 .unwrap()
-                .contains("checked twice")
+                .asks
+                .is_empty()
         );
+        assert_eq!(runtime.tick_desk_results(u64::MAX), kind == "request");
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: room.tag,
+            outcome: TurnOutcome::Done,
+        });
+        if kind == "request" {
+            let summary = sent(&rx);
+            assert_eq!(summary.thread, room.thread);
+            assert_eq!(summary.text.matches("[Result #1] done checking").count(), 1);
+        } else {
+            assert!(!runtime.desk_has_results(runtime.desk.threads.line(room.thread).unwrap()));
+        }
     }
 
     #[test]

@@ -83,6 +83,7 @@ pub(super) struct Parent {
 struct Owed {
     id: String,
     wakes: bool,
+    from_conversation: bool,
     at_ms: u64,
     from: String,
     /// Its sender waits for an answer (a `request` or a `block`).
@@ -386,6 +387,10 @@ impl Runtime {
             };
             let owed = || Owed {
                 id: letter.id.clone(),
+                from_conversation: letter
+                    .sender
+                    .desk_thread_on(node)
+                    .is_some_and(|n| self.desk.threads.exempt(n)),
                 // Replies to a conversation's instructions are background
                 // context. Only the result receipt can call the room back.
                 wakes: letter.kind != "progress"
@@ -1118,7 +1123,7 @@ impl Runtime {
             .chain(handed)
             // A conversation request is answered by the result receipt,
             // never by asking the operator for a reply to the bot itself.
-            .filter(|owed| !owed.from.starts_with("hide:thread:"))
+            .filter(|owed| !owed.from_conversation)
             .min_by_key(|owed| owed.at_ms)
             .map(|owed| SessionCall::letter(owed, false))
     }
@@ -4286,6 +4291,63 @@ pub(super) mod tests {
     /// once and wakes the resting thread, which reads it with the note a pane
     /// parent gets; another read changes nothing, and once a turn that read
     /// it ended done the line wakes nothing, after a restart too (c3).
+    #[test]
+    fn a_result_waits_for_the_child_end_and_the_threads_final_words() {
+        use super::super::thread_call::tests::call;
+        use super::super::threads::SpawnedFacts;
+        use crate::model::TurnEnd;
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::stored(root.path());
+        let child = bot.child.clone();
+        call(
+            &mut bot.runtime,
+            json!({"send":{"source":"conversation","text":"hello"}}),
+        )
+        .unwrap();
+        let room = sent(&bot.received);
+        let seat = bot.runtime.desk.seats.of(room.thread).unwrap();
+        ended(&mut bot.runtime, seat, room.tag);
+        assert!(say(&mut bot.runtime, json!({"text":"edit it"})));
+        let job = sent(&bot.received);
+        assert_eq!(job.thread, 1);
+        bot.runtime.desk.threads.line_mut(1).unwrap().reporting = true;
+        bot.runtime.desk.threads.read_spawned(
+            [(
+                1,
+                SpawnedFacts {
+                    open: true,
+                    working: true,
+                    cancelled: 0,
+                },
+            )]
+            .into(),
+        );
+        bot.runtime.test_seat_report(SeatReport::Text {
+            tag: job.tag,
+            text: "started a session".into(),
+        });
+        ended(&mut bot.runtime, 0, job.tag);
+        assert!(!bot.runtime.tick_desk_results(u64::MAX));
+        bot.runtime.desk.threads.read_spawned(Default::default());
+        bot.runtime.compose_desk_threads();
+        assert!(!bot.runtime.tick_desk_results(crate::links::now_ms()));
+        bot.ends(&[(CHILD_PANE, &child, Some(TurnEnd::Done), 20)]);
+        let reply = sent(&bot.received);
+        assert_eq!(reply.thread, 1);
+        assert!(!bot.runtime.tick_desk_results(u64::MAX));
+        bot.runtime.test_seat_report(SeatReport::Text {
+            tag: reply.tag,
+            text: "fixed".into(),
+        });
+        ended(&mut bot.runtime, 0, reply.tag);
+        assert!(bot.runtime.tick_desk_results(u64::MAX));
+        let result = sent(&bot.received);
+        assert_eq!(result.thread, room.thread);
+        assert!(result.text.contains("[Result #1] fixed"), "{}", result.text);
+        assert!(!result.text.contains("[Result #1] started"));
+        assert!(!bot.runtime.tick_desk_results(u64::MAX));
+    }
+
     #[test]
     fn a_session_that_ends_without_a_letter_leaves_one_line_and_wakes_its_resting_thread() {
         use crate::model::{SessionEnd, TurnEnd};

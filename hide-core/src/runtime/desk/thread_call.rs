@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 
 use super::super::Runtime;
 use super::jobs::item_panes;
-use super::threads::{self, Facts};
+use super::threads::Facts;
 use super::{DeskCleared, refused};
 use crate::desk::thread_store::{ThreadBody, ThreadLine, archive::Window};
 use crate::model::{
@@ -1466,6 +1466,7 @@ pub(in crate::runtime) fn desk_body_hits(
 
 #[cfg(test)]
 pub(super) mod tests {
+    use super::super::threads;
     use std::path::Path;
     use std::sync::mpsc::Receiver;
 
@@ -3023,7 +3024,7 @@ pub(super) mod tests {
         let (mut runtime, received) = started(root.path());
         call(&mut runtime, json!({"send": {"text": "runs"}})).unwrap();
         sent(&received);
-        for at in 0..super::threads::POSTS_WAITING_MAX as u64 {
+        for at in 0..threads::POSTS_WAITING_MAX as u64 {
             let post = json!({"send": {"text": format!("p{at}")}});
             assert_eq!(call(&mut runtime, post), Ok(json!({"thread": at + 2})));
         }
@@ -3031,7 +3032,7 @@ pub(super) mod tests {
             let post = json!({"send": {"text": "one more", "check": check}});
             assert_eq!(call(&mut runtime, post), Err("desk_posts_full".into()));
         }
-        assert_eq!(rows(&runtime).len(), super::threads::POSTS_WAITING_MAX + 1);
+        assert_eq!(rows(&runtime).len(), threads::POSTS_WAITING_MAX + 1);
         let reply = json!({"send": {"thread": 2, "text": "and this"}});
         assert_eq!(call(&mut runtime, reply), Ok(json!({"thread": 2})));
     }
@@ -3263,7 +3264,7 @@ pub(super) mod tests {
         );
         let taken = taken.unwrap()["thread"].clone();
         call(&mut runtime, json!({"cancel": {"thread": taken}})).unwrap();
-        for at in 0..super::threads::POSTS_WAITING_MAX {
+        for at in 0..threads::POSTS_WAITING_MAX {
             call(&mut runtime, json!({"send": {"text": format!("p{at}")}})).unwrap();
         }
 

@@ -7245,6 +7245,7 @@ mod tests {
             let asks = &runtime.snapshot.desk_threads.as_ref().unwrap().asks;
             assert_eq!(asks.len(), 1);
             assert_eq!(asks[0].thread, first.thread);
+            let previous = asks[0].id.clone();
             assert!(
                 received
                     .try_iter()
@@ -7274,6 +7275,15 @@ mod tests {
                     .asks
                     .is_empty()
             );
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag: resumed.tag,
+                outcome: TurnOutcome::Done,
+            });
+            kit_on(&mut runtime, &["claude-code"]);
+            assert!(say(&mut runtime, json!({"text":"later","intent":"later"})));
+            let calls = &runtime.snapshot.desk_threads.as_ref().unwrap().asks;
+            assert_eq!(calls.len(), 1);
+            assert_ne!(calls[0].id, previous);
         }
     }
 

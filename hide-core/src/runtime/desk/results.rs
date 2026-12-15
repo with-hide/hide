@@ -269,11 +269,15 @@ impl Runtime {
             return sent;
         };
         let facts = self.desk_all_thread_facts();
-        let pending = self
+        let pending: std::collections::BTreeSet<_> = self
             .desk
             .threads
             .body(room)
-            .map(|body| &body.conversation.results);
+            .into_iter()
+            .flat_map(|body| &body.conversation.results)
+            .filter(|r| r.text.is_some())
+            .map(|r| r.thread)
+            .collect();
         let mut seen = Vec::new();
         let mut updates = String::new();
         let mut count = 0;
@@ -292,13 +296,7 @@ impl Runtime {
                 continue;
             }
             seen.push((line.number, mark));
-            if !resumed
-                || pending.is_some_and(|receipts| {
-                    receipts
-                        .iter()
-                        .any(|r| r.thread == line.number && r.text.is_some())
-                })
-            {
+            if !resumed || pending.contains(&line.number) {
                 continue;
             }
             count += 1;
@@ -532,6 +530,11 @@ mod tests {
 
     #[test]
     fn a_failure_before_any_word_is_unread_and_never_wakes_the_room() {
+        check_recovery(TurnOutcome::Failed(None));
+        check_recovery(TurnOutcome::Ended);
+    }
+
+    fn check_recovery(outcome: TurnOutcome) {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, rx) = started(root.path());
         call(&mut runtime, json!({"send":{"text":"job","start":"new"}})).unwrap();
@@ -539,7 +542,7 @@ mod tests {
         opened(&mut runtime, job.adapter);
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: job.tag,
-            outcome: TurnOutcome::Failed(None),
+            outcome,
         });
         let section = runtime.snapshot.desk_threads.as_ref().unwrap();
         assert_eq!(section.reads, [job.thread]);
@@ -560,6 +563,54 @@ mod tests {
         let report = sent(&rx);
         assert_eq!(report.thread, ROOM);
         assert_eq!(report.text.matches("[Result #1] recovered").count(), 1);
+    }
+
+    #[test]
+    fn a_deleted_result_is_not_offered_after_the_room_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"first","start":"new"}})).unwrap();
+        let job = sent(&rx);
+        opened(&mut runtime, job.adapter);
+        call(
+            &mut runtime,
+            json!({"send":{"text":"quick","source":"conversation"}}),
+        )
+        .unwrap();
+        let _quick = sent(&rx);
+        finish(&mut runtime, job.tag, "answer one");
+        assert!(runtime.tick_desk_results(u64::MAX));
+        assert!(
+            runtime
+                .desk_pending_result(runtime.desk.threads.line(ROOM).unwrap())
+                .is_some()
+        );
+        call(&mut runtime, json!({"delete":{"thread":job.thread}})).unwrap();
+        assert!(runtime.desk_take_results(ROOM).0.is_empty());
+    }
+
+    #[test]
+    fn passive_updates_are_bounded_and_index_touches_do_not_repeat_them() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"text":"quick","source":"conversation"}}),
+        )
+        .unwrap();
+        let _quick = sent(&rx);
+        for _ in 0..=hide_desk::RECENT_THREADS {
+            runtime.test_new_thread();
+        }
+        let update = runtime.desk_with_changes(ROOM, "hi".into(), true);
+        assert_eq!(update.matches('#').count(), hide_desk::RECENT_THREADS);
+        assert!(update.contains("1 older changes omitted"));
+        assert!(!update.contains("#1 "));
+        runtime.desk.threads.line_changed(1);
+        assert_eq!(
+            runtime.desk_with_changes(ROOM, "again".into(), true),
+            "again"
+        );
     }
 
     #[test]

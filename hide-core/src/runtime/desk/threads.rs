@@ -595,7 +595,7 @@ impl Threads {
     /// Takes a pass's read of what each thread's sessions do; a thread whose
     /// read moved moves its `rev`, so a window holding it reads its tabs
     /// again (review S2). Whether any moved.
-    fn read_spawned(&mut self, read: BTreeMap<u64, SpawnedFacts>) -> bool {
+    pub(super) fn read_spawned(&mut self, read: BTreeMap<u64, SpawnedFacts>) -> bool {
         if read == self.spawned {
             return false;
         }
@@ -799,14 +799,17 @@ impl Threads {
     /// Removing a line also changes the page under its starting message,
     /// even if a more recent row already has the highest revision.
     fn forget(&mut self, number: u64) -> Option<()> {
-        if let Some(origin) = self.lines.remove(&number)?.origin {
-            self.moved(origin.conversation);
-            if let Some(room) = self.body_mut(origin.conversation) {
+        let removed = self.lines.remove(&number)?;
+        if !removed.is_conversation()
+            && let Ok(owner) = super::conversation::number(removed.bot.as_deref())
+        {
+            self.moved(owner);
+            if let Some(room) = self.body_mut(owner) {
                 let results = &mut room.conversation.results;
                 let before = results.len();
                 results.retain(|result| result.thread != number);
                 if before != results.len() {
-                    self.save_body(origin.conversation);
+                    self.save_body(owner);
                 }
             }
         }
