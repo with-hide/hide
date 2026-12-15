@@ -937,7 +937,7 @@ impl ThreadLine {
     /// its seat and sessions hold; at a start, before any seat, this is the
     /// whole rule.
     pub(crate) fn has_own_work(&self) -> bool {
-        self.reporting
+        (self.reporting && self.last_reply.is_some())
             || self.queued > 0
             || self.stopped.is_some()
             || self.line_since_ms.is_some()

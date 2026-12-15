@@ -897,8 +897,8 @@ pub(crate) struct Initial {
 pub(crate) struct Conversation {
     /// A conversation's received results. A present key with no text is a
     /// receipt, kept across paging until the originating thread is removed.
-    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-    pub results: std::collections::BTreeMap<u64, Option<String>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<(u64, Option<String>)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub initial: Option<String>,
     pub generation: u64,
@@ -923,7 +923,7 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
     #[derive(Deserialize)]
     struct Loose {
         #[serde(default)]
-        results: std::collections::BTreeMap<u64, Option<String>>,
+        results: Vec<(u64, Option<String>)>,
         #[serde(default)]
         initial: Option<String>,
         generation: u64,

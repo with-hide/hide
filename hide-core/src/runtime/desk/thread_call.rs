@@ -4729,7 +4729,7 @@ pub(super) mod tests {
                     "thread {thread}"
                 );
                 assert_eq!(notices(&mut runtime, thread, "resume_failed"), 0);
-                assert_eq!(row(&runtime, thread)["state"], "stopped");
+                assert_eq!(row(&runtime, thread)["state"], "asking");
             }
 
             // The operator signs in and posts again: that answered turn says
@@ -4834,7 +4834,7 @@ pub(super) mod tests {
                         1,
                         "{agent:?}, thread {thread}"
                     );
-                    assert_eq!(row(&runtime, thread)["state"], "stopped");
+                    assert_eq!(row(&runtime, thread)["state"], "asking");
                     assert_eq!(row(&runtime, thread)["blocked"], "signed_out", "{agent:?}");
                 }
 

@@ -1127,6 +1127,7 @@ impl Runtime {
         };
         let facts = self.desk_thread_facts_of(thread);
         if let Some(line) = self.desk.threads.line(thread)
+            && !line.reporting
             && !threads::has_work(line, &facts)
         {
             self.desk.threads.drop_body(thread);

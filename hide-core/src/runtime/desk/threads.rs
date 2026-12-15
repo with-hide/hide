@@ -458,9 +458,7 @@ impl Threads {
     /// A conversation's tail stays available for its threads' quotations
     /// and automation posts. A thread's own body can leave once saved.
     pub(super) fn drop_body(&mut self, number: u64) {
-        if !self
-            .line(number)
-            .is_some_and(|line| line.is_conversation() || line.reporting)
+        if !self.line(number).is_some_and(ThreadLine::is_conversation)
             && self.reading != Some(number)
             && self
                 .store
@@ -780,6 +778,7 @@ impl Threads {
         if let Some(origin) = self.lines.remove(&number)?.origin {
             self.moved(origin.conversation);
         }
+        self.told_rev.remove(&number);
         self.revs.remove(&number);
         self.spawned.remove(&number);
         self.context.remove(&number);
@@ -2179,7 +2178,9 @@ impl Runtime {
                 .writing
                 .holds(&super::preload::DeskBox::Thread(number))
                 || self.desk.threads.line(number).is_some_and(|line| {
-                    line.is_conversation() || line.reporting || has_work(line, fact(number))
+                    line.is_conversation()
+                        || (line.reporting && line.last_reply.is_some())
+                        || has_work(line, fact(number))
                 })
         };
         let kept: Vec<u64> = self

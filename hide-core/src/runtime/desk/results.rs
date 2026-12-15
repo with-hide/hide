@@ -17,11 +17,12 @@ const SETTLE_MS: u64 = 1000;
 impl Runtime {
     pub(super) fn desk_has_results(&self, line: &ThreadLine) -> bool {
         line.is_conversation()
-            && self
-                .desk
-                .threads
-                .body(line.number)
-                .is_some_and(|body| body.conversation.results.values().any(Option::is_some))
+            && self.desk.threads.body(line.number).is_some_and(|body| {
+                body.conversation
+                    .results
+                    .iter()
+                    .any(|(_, result)| result.is_some())
+            })
     }
 
     // The same pass that wakes a resting room also runs at the start of
@@ -108,7 +109,12 @@ impl Runtime {
             let id = format!("thread-{thread}-result-{reply}");
             let source = Actor::desk_thread(thread, self.node.as_str());
             let recipient = Actor::desk_thread(room, self.node.as_str());
-            if !target.conversation.results.contains_key(&thread) {
+            if !target
+                .conversation
+                .results
+                .iter()
+                .any(|(n, _)| *n == thread)
+            {
                 let retired: Vec<_> = target
                     .conversation
                     .results
@@ -121,10 +127,8 @@ impl Runtime {
                     continue;
                 };
                 let centre = &mut target.conversation;
-                for n in retired {
-                    centre.results.remove(&n);
-                }
-                centre.results.insert(thread, Some(text.clone()));
+                centre.results.retain(|(n, _)| !retired.contains(n));
+                centre.results.push((thread, Some(text.clone())));
                 let item = centre.next_id();
                 centre.push(DeskItem::Letter {
                     thread: Some(thread),
