@@ -2881,7 +2881,41 @@ pub struct DeskBotThreads {
     /// while none is.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub parts_more: u32,
+    /// How many threads `모든 스레드` lists: every one started in Hide, so
+    /// neither its lasting conversations nor what was written from outside.
+    pub listed: u32,
+    /// Where talk from outside came from, its hotkey first, then the one
+    /// that moved last first (`외부 대화`, bot contract B17), at most
+    /// [`DESK_OUTSIDE_PLACES`].
+    pub outside: Vec<DeskOutsidePlace>,
+    /// Places left out past [`DESK_OUTSIDE_PLACES`], the quietest first.
+    /// Absent while none is.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub outside_more: u32,
 }
+
+/// One place a bot's talk from outside comes from, with how many of its
+/// threads came from there. A connection that was cut stays while it has a
+/// thread.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskOutsidePlace {
+    /// The hotkey, a connection, a program of this computer or a terminal.
+    pub place: DeskThreadSource,
+    /// A connection's id, the same one its threads' `opener` names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// A connection's or a program's name, as its newest thread says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub threads: u32,
+    pub last_at_unix_ms: u64,
+}
+
+/// The outside places one bot's `외부 대화` lists. A core holds 16 live
+/// connections, and use adds only the cut ones and the programs' names, so
+/// twice that shows every place in use and the newest of the rest; past it
+/// the quietest places go and `outside_more` counts them.
+pub const DESK_OUTSIDE_PLACES: usize = 32;
 
 /// One part of a bot room's 개요: a project, or no project for the threads
 /// that worked in none, with how many of the bot's threads worked there and
@@ -2892,7 +2926,7 @@ pub struct DeskBotPart {
     pub project: Option<DeskThreadProject>,
     /// The project is the bot's start folder (`시작 폴더`).
     pub start: bool,
-    /// Every thread of the bot that worked there.
+    /// Every thread `listed` counts that worked there.
     pub threads: u32,
     /// The newest of them by when each last moved, newest first, at most
     /// [`DESK_PART_THREADS`]: `threads` past its length were cut, which the
@@ -2969,6 +3003,9 @@ pub enum DeskThreadCall {
     Send(DeskThreadSend),
     Read(DeskThreadRead),
     List(DeskThreadListCall),
+    /// One bot's threads, the one that moved last first, or those a word
+    /// finds (bot contract B20): 개요's `모든 스레드` and `외부 대화`.
+    Threads(DeskThreadsRead),
     Cancel(DeskThreadCancel),
     /// ■ on a thread's turn, answered with the message it gives back to the
     /// box when the agent had done nothing yet (mission-135).
@@ -3223,6 +3260,84 @@ pub struct DeskThreadListCall {
     #[serde(default)]
     pub through: Option<u64>,
 }
+
+/// One bot's threads by when each last moved, newest first, at most
+/// [`DESK_THREAD_ROWS`] a page (bot contract B17, B20). Its lasting
+/// conversation and its hotkey's stand in the section, never here.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadsRead {
+    pub bot: String,
+    #[serde(default)]
+    pub place: DeskThreadsPlace,
+    #[serde(default)]
+    pub filter: Option<DeskBotFilter>,
+    /// Words to find, in either case: in a thread's title, its first post,
+    /// the line under its title or anything the operator and the bot wrote
+    /// in it, or its number (`#12` finds 12 and 120).
+    #[serde(default)]
+    pub find: Option<String>,
+    /// Where the page before ended (its `next`); none from the newest.
+    #[serde(default)]
+    pub from: Option<DeskThreadSpot>,
+}
+
+/// Which of a bot's threads a read takes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskThreadsPlace {
+    /// `모든 스레드`: every one started in Hide, by the operator, the bot or
+    /// an automation.
+    #[default]
+    Room,
+    /// `외부 대화`: those a connection, a program or a terminal wrote.
+    Outside,
+}
+
+/// A place in a bot's threads by when each last moved. Reading goes on after
+/// it; with `part`, a find goes on in that same thread, from that part of
+/// its record back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadSpot {
+    pub at_unix_ms: u64,
+    pub thread: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<u64>,
+}
+
+/// A page of [`DeskThreadsRead`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct DeskThreadsPage {
+    /// The one that moved last first.
+    pub rows: Vec<DeskThreadRow>,
+    /// Where the words of a find stand, for a row they stand in past its
+    /// title and number.
+    pub hits: Vec<DeskThreadHit>,
+    /// Where to go on reading; none once every thread was read. A find
+    /// reads a bounded part of the record at a time, so a page can hold few
+    /// rows or none and still have a `next`.
+    pub next: Option<DeskThreadSpot>,
+}
+
+/// The line of a thread a find's words stand in.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskThreadHit {
+    pub thread: u64,
+    /// The message it is in, which a press opens the thread at; none for a
+    /// first post from before its item was kept.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
+    /// That line as it was written, cut around the words, at most
+    /// [`DESK_FOUND_CHARS`] characters.
+    pub text: String,
+}
+
+/// The characters of a found line a hit carries: what one row draws.
+pub const DESK_FOUND_CHARS: usize = 200;
+
+/// The characters of a find's words that count.
+pub const DESK_FIND_CHARS: usize = 256;
 
 /// A post that still waits for a seat, taken back (B24).
 #[derive(Clone, Debug, Deserialize)]

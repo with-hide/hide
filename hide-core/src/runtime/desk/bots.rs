@@ -1481,6 +1481,8 @@ impl Runtime {
             .collect();
         let mut parts_by_bot: Vec<super::overview::Parts> =
             by_bot.iter().map(|_| Default::default()).collect();
+        let mut outside_by_bot: Vec<super::overview::Outside> =
+            by_bot.iter().map(|_| Default::default()).collect();
         // Each thread's bot, by its place in `by_bot`.
         let mut owners: HashMap<u64, usize> = HashMap::new();
         // The lines the section's lists were read from: a leaving bot's are not there.
@@ -1503,15 +1505,23 @@ impl Runtime {
             // A source conversation counts in its bot's dot, groups and
             // revision, but stands in none of the list's rows and none of
             // its project parts, whose rows a press filters the list to
-            // (mission-156, E3; review S5).
+            // (mission-156, E3; review S5). What was written from outside
+            // is a row and counts in its place alone (bot contract B17).
+            outside_by_bot[index].add(line);
             if line.lasting() {
                 continue;
             }
             entry.more |= at < newest;
             at += 1;
-            parts_by_bot[index].add(line);
+            if line.source.is_none() {
+                entry.listed = entry.listed.saturating_add(1);
+                parts_by_bot[index].add(line);
+            }
         }
         let filters = &self.desk.stored.lane.bot_filters;
+        for (entry, outside) in by_bot.iter_mut().zip(outside_by_bot) {
+            (entry.outside, entry.outside_more) = outside.compose();
+        }
         for (index, (entry, parts)) in by_bot.iter_mut().zip(parts_by_bot).enumerate() {
             entry.counts = super::threads::desk_thread_counts(asking, reads, active, |number| {
                 owners.get(&number) == Some(&index)
