@@ -27,8 +27,8 @@ export type Scene = { target: PhysicalTarget; point: PhysicalPoint };
  */
 export type SceneRefusal = "moved" | "ambiguous" | "covered" | "sends";
 
-/** The parts a fingerprint is compared by, for the log: which one changed, never what it held. */
-export const SCENE_PARTS = ["frame", "around", "line", "beside", "complete"] as const;
+/** The parts a fingerprint is compared by beside the window's own process and frame, for the log: which one changed, never what it held. */
+export const SCENE_PARTS = ["around", "line", "beside", "complete"] as const;
 export type ScenePart = (typeof SCENE_PARTS)[number];
 
 /** Parts of a window drawn over the rest of it. */

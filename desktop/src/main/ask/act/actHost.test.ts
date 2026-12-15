@@ -1769,6 +1769,10 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
       Object.assign(composerRow(snapshot), { role: "toolbar" }).children![0]!.value = "https://example.test/a";
       snapshot.tree.children!.push({ role: "webarea", bounds: { x: 0, y: 0, width: 800, height: 450 }, children: [] });
     },
+    "an address alone in the app's own box above the page it shows": (snapshot) => {
+      Object.assign(composerRow(snapshot).children![0]!, { value: "https://example.test/a", bounds: { x: 20, y: 0, width: 600, height: 30 } });
+      snapshot.tree.children!.push({ role: "webarea", bounds: { x: 0, y: 30, width: 800, height: 450 }, children: [] });
+    },
     "the window around a page cut short": (snapshot) => {
       snapshot.tree.subtree_truncated = true;
       snapshot.tree.children!.push({ role: "webarea", bounds: { x: 0, y: 0, width: 800, height: 450 }, children: [] });
@@ -1831,6 +1835,18 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
       expect(await allowed(scrollable(), scroll, change)).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: "target_moved" } });
     });
   }
+
+  it("points at the middle of what its scrolling pane shows of a control, and at none of which it shows one unit", async () => {
+    const clipped = (width: number) => (snapshot: AdSnapshot) => {
+      const row = composerRow(snapshot);
+      Object.assign(row, { role: "scrollarea", bounds: { x: 20, y: 500, width, height: 40 } });
+    };
+    const half = await allowed(makeHarness({ clickMode: "unsupported", change: clipped(640) }), click);
+    expect(half.mouse).toEqual([[650, 520]]);
+    const sliver = makeHarness({ clickMode: "unsupported", change: clipped(621) });
+    ok(await sliver.act({ ...conversation, action: { kind: "read" } }));
+    expect(await sliver.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "element_not_found" });
+  });
 
   it("scrolls on whatever a box of the window holds, and after a write there: a wheel sends nothing", async () => {
     const harness = scrollable();

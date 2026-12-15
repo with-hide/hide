@@ -384,7 +384,7 @@ describe("a screen that is not the one the operator was asked about", () => {
       expect(acts(w)).toEqual([]);
     }
     // What changed elsewhere in the window is nothing to a wheel.
-    expect((await run(scroll, world({ twin: true }))).outcome).toBe("unconfirmed");
+    expect((await run(scroll, world({ description: "Delete" }))).outcome).toBe("unconfirmed");
   });
 
   it("clicks nothing while another window stands over the point, and goes on when one stands elsewhere or behind", async () => {

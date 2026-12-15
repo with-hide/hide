@@ -57,7 +57,7 @@ export type StepOutcome = {
 };
 
 /** The checks a step makes before it acts; a halt names the one that did not hold, so a system where one never holds shows which. */
-export const STEP_CHECKS = ["title", "address", "process", "shown", "covered", ...SCENE_PARTS] as const;
+export const STEP_CHECKS = ["title", "address", "process", "frame", "shown", "covered", ...SCENE_PARTS] as const;
 export type StepCheck = (typeof STEP_CHECKS)[number];
 
 /** The step's own failure codes; anything else in `code` is agent-desktop's error code (`AgentDesktopError.code`) or `unknown`. */
