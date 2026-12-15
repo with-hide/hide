@@ -998,7 +998,6 @@ export class ActHost {
   private async runType(text: string, ref: string | undefined, request: ActRequest): Promise<ActResult> {
     let session: ReadSession;
     let node: AdNode;
-    let targetRef: string;
     if (ref) {
       const named = await this.requireLatestRef(ref, request);
       if ("refusal" in named) return named.refusal;
@@ -1016,7 +1015,7 @@ export class ActHost {
       if (findSameNode(session.snapshot.tree, composer) !== composer) return notOneBox();
       node = composer;
     }
-    targetRef = node.ref_id!;
+    const targetRef = node.ref_id!;
     const { window } = session;
     const full = this.lockWindow(request, window);
     if (full) return full;
