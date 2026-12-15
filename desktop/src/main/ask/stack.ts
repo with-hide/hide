@@ -60,9 +60,11 @@ export function stackWindows<W extends AdWindow>(windows: readonly W[], stack: r
 
 /**
  * Every window, those on the screen in the order they stand, front first,
- * then the rest. One agent-desktop does not name, drawn over the apps' own
- * (a menu, a panel, Hide's small windows), stands in the order too, by its
- * number and place alone; but not one as large as a display, which says
+ * then the rest, marked as not on it (`visible`). Where a window stands and
+ * whose it is is what the screen says, whatever agent-desktop's own list
+ * read a moment apart says. One that list does not name (a menu, a panel,
+ * Hide's small windows, any other window) stands in the order too, by its
+ * number, process and place alone; but not one above the apps' layer as large as a display, which says
  * nothing of where it draws: the system keeps clear ones over everything
  * (Notification Center's, measured on macOS 15.1), so a notification's
  * banner, drawn in it, cannot be told.
@@ -71,11 +73,10 @@ export function frontToBack(windows: readonly AdWindow[], standing: readonly Sta
   const ordered = standing.flatMap(({ number, layer, pid, bounds }): AdWindow[] => {
     if (layer > 0 && displays.some((display) => contains(bounds, display))) return [];
     const id = `w-${number}`;
-    const listed = windows.find((window) => window.id === id);
-    if (listed) return [listed];
-    return layer > 0 ? [{ id, title: "", app_name: "", pid, bounds, is_focused: false }] : [];
+    const listed = windows.find((window) => window.id === id) ?? { title: "", app_name: "", is_focused: false };
+    return [{ ...listed, id, pid, bounds, visible: true }];
   });
-  return [...ordered, ...windows.filter((window) => !ordered.includes(window))];
+  return [...ordered, ...windows.filter((window) => !ordered.some((one) => one.id === window.id)).map((window) => ({ ...window, visible: false }))];
 }
 
 export class MacStack {

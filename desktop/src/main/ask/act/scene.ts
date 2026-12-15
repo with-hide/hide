@@ -13,7 +13,7 @@ import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
 import { holds, intersect } from "../rect";
 import { isSendControl, type PhysicalPoint, type PhysicalTarget } from "./contract";
-import { alike, isNodeVisible, nodesWhere, PAGE_ROLES, PRESSED_ROLES, scrolls, scrollsOnly, shownWhole } from "./ladders";
+import { alike, isNodeVisible, nodesWhere, PAGE_ROLES, pressSends, scrolls, scrollsOnly, shownWhole, takesPress } from "./ladders";
 
 export type SceneRead = { window: { pid: number; bounds?: AdRect }; snapshot: AdSnapshot };
 
@@ -28,15 +28,15 @@ export type Scene = { target: PhysicalTarget; point: PhysicalPoint };
 export type SceneRefusal = "moved" | "ambiguous" | "covered" | "sends";
 
 /** The parts a fingerprint is compared by beside the window's own process and frame, for the log: which one changed, never what it held. */
-export const SCENE_PARTS = ["around", "line", "beside", "complete"] as const;
+export const SCENE_PARTS = ["parts", "around", "line", "beside", "complete"] as const;
 export type ScenePart = (typeof SCENE_PARTS)[number];
 
 /** Parts of a window drawn over the rest of it. */
 const OVER_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog", "alert", "sheet", "popover", "menu"]);
-/** Controls that take a press meant for what is drawn inside them. */
-const BUTTON_ROLES: ReadonlySet<string> = new Set(["button", "menubutton"]);
 
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
+
+const lasting = (states: readonly string[] | undefined): string[] => (states ?? []).filter((state) => state !== "focused").sort();
 
 /**
  * All a read says of one node by itself, but its ref, which is new in every
@@ -49,15 +49,20 @@ const own = (node: AdNode): unknown[] => [
   node.name,
   node.value,
   node.description,
-  (node.states ?? []).filter((state) => state !== "focused").sort(),
+  lasting(node.states),
   [...(node.available_actions ?? [])].sort(),
   node.bounds,
 ];
-/** `node` and all inside it that shows in `frame`, how much the read left out included: what is hidden or beside the window is no part of the screen. */
-function shownIn(frame: AdRect, node: AdNode): unknown[] {
-  const inside = (node.children ?? []).flatMap((child) => shownIn(frame, child));
+/**
+ * `node` and all inside it that shows in `frame`, how much the read left out
+ * included: what is hidden or beside the window is no part of the screen.
+ * Which of them the step is for (`parts`) is written down with them, since
+ * two reads may show the same and mean another of two that look alike.
+ */
+function shownIn(frame: AdRect, node: AdNode, parts: readonly AdNode[]): unknown[] {
+  const inside = (node.children ?? []).flatMap((child) => shownIn(frame, child, parts));
   if (hiddenByState(node.states) || (node.bounds && !intersect(node.bounds, frame))) return inside;
-  return [[own(node), node.children_count, node.subtree_truncated, inside]];
+  return [[parts.indexOf(node), own(node), node.children_count, node.subtree_truncated, inside]];
 }
 
 /** Where `node` stands in `tree`, as the place of each child on the way down to it, or null when it is not in it. */
@@ -100,7 +105,6 @@ export function shownPart(frame: AdRect, nodes: readonly AdNode[]): AdRect | nul
 
 /** Whether `node` may be what stands at `point`: its place holds it, or it is drawn over the window at a place the read does not know. */
 const standsAt = (node: AdNode, point: PhysicalPoint): boolean => !hiddenByState(node.states) && (node.bounds ? holds(node.bounds, point) : OVER_ROLES.has(node.role));
-const takesPress = (node: AdNode): boolean => PRESSED_ROLES.has(node.role) || (node.available_actions ?? []).includes("Click");
 
 /**
  * The fingerprint of the step at `places`: the element to click, or the pane
@@ -123,7 +127,12 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
   if (first && list && !scrollsOnly(first, list)) return "moved";
   // Every part on the way down, the window first: what holds the target, never what stands over it.
   const line = [...new Set([tree, ...lines.flatMap((nodes) => nodes!)])];
-  const point = pointIn(shownPart(frame, [...line.filter((node) => node.bounds && scrolls(node)), ...parts]), unit);
+  // None of them hidden, and the mouse only where the target shows in what directly holds it and in everything that
+  // scrolls it: one of those whose place is not known may hide it (`shownPart`).
+  if (line.some((node) => hiddenByState(node.states))) return "moved";
+  const holder = first ? lines[0]![lines[0]!.length - 2] : undefined;
+  const limits = line.filter((node) => scrolls(node) || (node === holder && node !== tree) || (node === tree && node.bounds));
+  const point = pointIn(shownPart(frame, [...limits, ...parts]), unit);
   if (!point) return "moved";
 
   const around = kind === "click" ? (line.find((node) => PAGE_ROLES.has(node.role)) ?? tree) : (first ?? tree);
@@ -132,10 +141,11 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
   const beside = standing.filter((node) => !line.includes(node) && !inAround.has(node));
   if (standing.some((node) => OVER_ROLES.has(node.role) && !line.includes(node))) return "covered";
   if (kind === "click") {
-    const sends = (node: AdNode): boolean => isSendControl(node.name, node.description) && (node === first || (line.includes(node) ? BUTTON_ROLES.has(node.role) : takesPress(node)));
-    if (standing.some(sends)) return "sends";
-    // Another control at the same point, not inside the one asked about: which of the two a click reaches is not known.
     const inside = new Set(nodesWhere(first!, () => true));
+    // The press reaches what it is drawn in (`pressSends`), and what is drawn at the point, in it or over it; one in it whose place is not known may be there.
+    const reached = (node: AdNode): boolean => !line.includes(node) && takesPress(node) && isSendControl(node.name, node.description) && !hiddenByState(node.states) && (standing.includes(node) || (inside.has(node) && !node.bounds));
+    if (pressSends(line) || nodesWhere(tree, reached).length > 0) return "sends";
+    // Another control at the same point, not inside the one asked about: which of the two a click reaches is not known.
     if (standing.some((node) => takesPress(node) && !line.includes(node) && !inside.has(node))) return "covered";
   }
   return {
@@ -143,9 +153,9 @@ export function sceneOf(read: SceneRead, kind: "click" | "scroll", places: reado
     target: {
       pid: read.window.pid,
       frame,
-      parts: parts.map(({ role, name, description, bounds }) => ({ role, name, description, bounds })),
+      parts: parts.map(({ role, name, value, description, states, available_actions, bounds }) => ({ role, name, value, description, states: lasting(states), available_actions, bounds })),
       at: places.map((place) => [...place]),
-      around: digest(shownIn(frame, around)),
+      around: digest(shownIn(frame, around, parts)),
       line: digest(line.filter((node) => !inAround.has(node)).map(own)),
       beside: digest(beside.map(own)),
       complete: read.snapshot.complete,

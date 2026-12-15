@@ -3,6 +3,7 @@ import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
 import type { PhysicalAction, PhysicalPoint } from "../act/contract";
 import { boxesHold, nodesWhere } from "../act/ladders";
 import { placeIn, sceneOf, type Scene } from "../act/scene";
+import { frontToBack, parseStanding } from "../stack";
 import { REFOCUS_LIMIT, runScreenStep, screenStep, type HeadedTool, type ScreenAction } from "./step";
 
 // A desktop the step drives: the windows and which is in front, the pointer, and the target window's page.
@@ -355,10 +356,10 @@ describe("what a screen step never does", () => {
 describe("a screen that is not the one the operator was asked about", () => {
   const search = (root: AdNode) => root.children!.find((node) => node.name === "Search")!;
   const changes: Record<string, [(root: AdNode) => void, string]> = {
-    "a label changed": [(root) => void (search(root).name = "Find"), "around"],
-    "a description changed": [(root) => void (search(root).description = "Delete"), "around"],
-    "its state changed": [(root) => void (search(root).states = ["disabled"]), "around"],
-    "it moved by one point": [(root) => void (search(root).bounds!.x += 1), "around"],
+    "a label changed": [(root) => void (search(root).name = "Find"), "parts"],
+    "a description changed": [(root) => void (search(root).description = "Delete"), "parts"],
+    "its state changed": [(root) => void (search(root).states = ["disabled"]), "parts"],
+    "it moved by one point": [(root) => void (search(root).bounds!.x += 1), "parts"],
     "a neighbour moved": [(root) => void (root.children!.find((node) => node.name === "Chats")!.bounds!.y += 1), "around"],
     "a neighbour appeared": [(root) => void root.children!.push({ role: "statictext", value: "New", bounds: { x: 120, y: 110, width: 40, height: 20 } }), "around"],
     "a neighbour went": [(root) => void root.children!.pop(), "around"],
@@ -402,6 +403,37 @@ describe("a screen that is not the one the operator was asked about", () => {
     }
     for (const windows of [[{ ...over, bounds: { x: 110, y: 600, width: 50, height: 50 } }, TARGET, OTHER], [{ ...over, minimized: true }, TARGET, OTHER], [TARGET, over, OTHER]]) {
       expect((await run(click, world({ windows }))).outcome).toBe("unconfirmed");
+    }
+  });
+
+  // Review S2 of round 1: macOS tells where a window stands, whose it is and whether it is on the screen apart from
+  // agent-desktop's own list, which says the same as ever here.
+  describe("by the screen's own order on macOS", () => {
+    const display = { x: 0, y: 0, width: 1728, height: 1117 };
+    const row = (number: number, layer: number, pid: number, { x, y, width, height }: { x: number; y: number; width: number; height: number }) => [number, layer, pid, 1, x, y, width, height];
+    const listed: AdWindow = { ...TARGET, id: "w-100", is_focused: true };
+    const target = row(100, 0, listed.pid, listed.bounds!);
+    const over = { x: 460, y: 120, width: 50, height: 50 };
+    const cases: Record<string, [number[][], AdWindow[], boolean]> = {
+      "it alone": [[target], [listed], true],
+      "a window behind it": [[target, row(9, 0, 13, over)], [listed], true],
+      "a menu over it": [[row(9, 101, 13, over), target], [listed], false],
+      "a window no list names over it": [[row(9, 0, 13, over), target], [listed], false],
+      "one listed elsewhere over it": [[row(9, 3, 13, over), target], [listed, { ...OTHER, id: "w-9", is_focused: false }], false],
+      "it on another space": [[row(9, 0, 13, { x: 900, y: 0, width: 50, height: 50 })], [listed], false],
+      "its number another app's": [[row(100, 0, 99, listed.bounds!)], [listed], false],
+      "it moved meanwhile": [[row(100, 0, listed.pid, { ...listed.bounds!, x: 900 })], [listed], false],
+    };
+    for (const [what, [rows, windows, clicks]] of Object.entries(cases)) {
+      it(`${clicks ? "clicks" : "clicks nothing"} with ${what}`, async () => {
+        const w = world({ front: "w-100" });
+        const stop = { stopped: false, restoring: false };
+        let looks = 0;
+        // Only the last look before the click differs: the first notes the front, the second starts the read.
+        const look = () => frontToBack(windows, parseStanding(JSON.stringify((looks += 1) >= 3 ? rows : [target]))!, [display]);
+        await runScreenStep({ ...click, windowId: "w-100" }, { ...tool(w, stop), windows: async () => look() }, { cursor: () => w.cursor, stop, holds: () => "empty" });
+        expect(acts(w)).toEqual(clicks ? ["click 470,130"] : []);
+      });
     }
   });
 

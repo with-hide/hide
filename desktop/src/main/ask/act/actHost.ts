@@ -30,7 +30,6 @@ import {
   ACT_SOCKET_MS,
   hasLineBreak,
   isActivatingKey,
-  isSendControl,
   isSendKey,
   parseActRequest,
   type ActAction,
@@ -71,7 +70,9 @@ import {
   isNodeVisible,
   nextScrollbarValue,
   normalizeFieldValue,
+  pathTo,
   pinList,
+  pressSends,
   readBox,
   readFieldText,
   resolveTargetWindow,
@@ -738,6 +739,11 @@ export class ActHost {
     return { status: "needs_physical", changed: false, reason, message, attempts, physical, read: after.view };
   }
 
+  /** Whether a press on `node` of the read `at` sends: it does, or a control it sits in does (`pressSends`). */
+  private sends(at: ReadSession, node: AdNode): boolean {
+    return pressSends(pathTo(at.snapshot.tree, node) ?? [node]);
+  }
+
   /** Whether `node` is missed only because it does not stand in the window's frame, as it was or as the latest read has it. */
   private outOfView(after: ReadSession, node: AdNode): boolean {
     return !insideFrame(node, after.window.bounds) || findSameNode(after.snapshot.tree, node) !== undefined;
@@ -903,9 +909,7 @@ export class ActHost {
   private async runClick(ref: string, request: ActRequest): Promise<ActResult> {
     const found = await this.requireLatestRef(ref, request);
     if ("refusal" in found) return found.refusal;
-    if (isSendControl(found.node.name, found.node.description)) {
-      return sendByUser("This control sends");
-    }
+    if (this.sends(found.session, found.node)) return sendByUser("This control sends");
     // The window as it is now, right before the press: a draft any box holds, or one that cannot be told, stops it (review S4).
     const session = await this.readWindow(found.window, request.conversationId);
     const pending = this.windowHolds(session.window, session.snapshot);
@@ -914,7 +918,7 @@ export class ActHost {
     const node = findSameNode(session.snapshot.tree, found.node, session.window.bounds);
     if (!node?.ref_id) return this.outOfView(session, found.node) ? outOfFrame() : gone();
     // What is pressed is the node read now: its own words are checked again.
-    if (isSendControl(node.name, node.description)) return sendByUser("This control sends");
+    if (this.sends(session, node)) return sendByUser("This control sends");
     const before = { tree: session.snapshot.tree, view: session.view };
     const pressed = await this.attempt(
       (ms) => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms),
@@ -1234,7 +1238,7 @@ export class ActHost {
     if (named && (!node || findSameNode(session.snapshot.tree, named.node) !== node)) {
       return refused("not_focused", "The key would go to the element that has the focus, not to the one named", "Click the element first, or press the key with no ref");
     }
-    if (node && isActivatingKey(key) && isSendControl(node.name, node.description)) {
+    if (node && isActivatingKey(key) && this.sends(session, node)) {
       return sendByUser("That key presses the control that sends, which has the focus");
     }
     // A window Hide wrote into this turn, or one whose boxes hold a draft, takes no key, wherever the focus is or whether it was read.

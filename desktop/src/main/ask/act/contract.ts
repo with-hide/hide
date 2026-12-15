@@ -157,7 +157,8 @@ export type ElementIdentity = Pick<AdNode, "role" | "name" | "description" | "bo
 export type PhysicalTarget = {
   pid: number;
   frame: AdRect;
-  parts: ElementIdentity[];
+  /** Each part by itself: who it is, what it takes and its states, but for the keyboard focus. */
+  parts: (ElementIdentity & Pick<AdNode, "value" | "states" | "available_actions">)[];
   /** Each part's place in the tree: the index of each child on the way down to it. */
   at: number[][];
   /** All that shows of the page, or the window, a click's element is on, or of what the wheel scrolls. */

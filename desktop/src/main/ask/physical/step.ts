@@ -57,7 +57,7 @@ export type StepOutcome = {
 };
 
 /** The checks a step makes before it acts; a halt names the one that did not hold, so a system where one never holds shows which. */
-export const STEP_CHECKS = ["title", "address", "process", "frame", "shown", "covered", ...SCENE_PARTS] as const;
+export const STEP_CHECKS = ["title", "address", "process", "frame", "shown", "covered", "point", ...SCENE_PARTS] as const;
 export type StepCheck = (typeof STEP_CHECKS)[number];
 
 /** The step's own failure codes; anything else in `code` is agent-desktop's error code (`AgentDesktopError.code`) or `unknown`. */
@@ -133,8 +133,10 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     if (window.pid !== asked.pid) throw new Halt("target_moved", "process");
     if (window.title !== action.windowTitle) throw new Halt("target_changed", "title");
     if (!isDeepStrictEqual(window.bounds, asked.frame)) throw new Halt("target_moved", "frame");
-    const covered = window.is_focused && coveredBy(windows, window, point);
-    return { window, ready: window.is_focused && !covered, covered };
+    // Said to have the front but not drawn on the screen (another space), it cannot be clicked.
+    const front = window.is_focused && window.visible !== false;
+    const covered = front && coveredBy(windows, window, point);
+    return { window, ready: front && !covered, covered };
   };
   /** Reads the window and holds it against what the operator was asked about, part by part. */
   const unchanged = async (window: AdWindow) => {
@@ -148,7 +150,8 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     if (now === "sends") throw new Halt("send_by_user");
     if (now === "ambiguous") throw new Halt("target_ambiguous");
     if (now === "moved" || now === "covered") throw new Halt("target_moved", now === "covered" ? "covered" : "shown");
-    const changed = changedPart(asked, now.target);
+    // The point last looked at is the point pressed: what stands over another says nothing of it.
+    const changed = changedPart(asked, now.target) ?? (isDeepStrictEqual(now.point, point) ? null : "point");
     if (changed) throw new Halt("target_moved", changed);
   };
   /**

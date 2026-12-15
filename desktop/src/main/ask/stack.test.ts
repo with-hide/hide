@@ -29,8 +29,9 @@ describe("the macOS window stack", () => {
     ];
     const standing = parseStanding(JSON.stringify(rows))!;
     const windows = frontToBack([win("w-41"), win("w-7"), win("w-300"), win("w-12")], standing, [{ x: 0, y: 0, width: 1728, height: 1117 }]);
-    // One that is not on the screen (another space) is still found, behind all that are.
-    expect(windows.map((window) => window.id)).toEqual(["w-77", "w-41", "w-12", "w-300", "w-7"]);
+    // One that is not on the screen (another space) is still found, behind all that are, and said not to be.
+    expect(windows.map((window) => window.id)).toEqual(["w-77", "w-41", "w-22726", "w-12", "w-300", "w-7"]);
+    expect(windows.filter((window) => window.visible === false).map((window) => window.id)).toEqual(["w-7"]);
     expect(windows[0]).toMatchObject({ pid: 500, is_focused: false, bounds: { x: 40, y: 60, width: 200, height: 300 } });
     expect(parseStanding("execution error")).toBeNull();
     expect(parseStanding("[12,300]")).toBeNull();

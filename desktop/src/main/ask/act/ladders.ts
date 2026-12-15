@@ -5,7 +5,7 @@
 
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot } from "../agentDesktop";
 import { buildBundle, isAddress } from "../bundle";
-import { hiddenByState, innerText, isTextRole, nodeRole, ownText } from "../roles";
+import { hiddenByState, innerText, isTextRole, nodeRole, ownText, repeatsInnerText } from "../roles";
 import type { PickWindow } from "../pick";
 import { contains, intersect } from "../rect";
 import {
@@ -361,7 +361,7 @@ export function findMatchingNode(afterTree: AdNode, before: AdNode): AdNode | un
 const REGION_ROLES = new Set(["dialog", "sheet", "alert", "form", "popover", "menu"]);
 
 /** The nodes from `tree` down to `target`, both ends included, or null when it is not in the tree. */
-function pathTo(tree: AdNode, target: AdNode): AdNode[] | null {
+export function pathTo(tree: AdNode, target: AdNode): AdNode[] | null {
   const path: AdNode[] = [];
   const walk = (node: AdNode): boolean => {
     path.push(node);
@@ -591,6 +591,28 @@ export function isWritable(node: AdNode): boolean {
   return !PRESSED_ROLES.has(node.role) && !(node.available_actions ?? []).includes("Click") && !isSendControl(node.name, node.description);
 }
 
+/** Whether `node` takes a press, whatever it is called. */
+export const takesPress = (node: AdNode): boolean => PRESSED_ROLES.has(node.role) || (node.available_actions ?? []).includes("Click");
+
+/** Roles of one entry of a list, which a reader names by the words in it. */
+const ENTRY_ROLES: ReadonlySet<string> = new Set(["listitem", "treeitem", "option"]);
+
+/**
+ * Whether a press on the last of `line` (the nodes from the window down to
+ * it) sends: it speaks of sending itself, or anything it sits in that takes
+ * a press does, since the press reaches that too. A list's entry that is
+ * only named by the words in it (a message that says "send") speaks of
+ * nothing.
+ */
+export function pressSends(line: readonly AdNode[]): boolean {
+  return line.some((node, index) => {
+    if (!isSendControl(node.name, node.description)) return false;
+    if (index === line.length - 1) return true;
+    const entry = ENTRY_ROLES.has(node.role) && !isSendControl(node.description) && repeatsInnerText(node, node.name ?? "");
+    return takesPress(node) && !entry;
+  });
+}
+
 /** Roles of the page a browser or a web app shows (a web area on macOS, a document on Windows). */
 export const PAGE_ROLES: ReadonlySet<string> = new Set(["webarea", "document"]);
 
@@ -644,6 +666,9 @@ function addressBar(tree: AdNode): AdNode | undefined {
   return pages.length > 0 ? walk(tree, false) : undefined;
 }
 
+/** A pop-up menu's button, which agent-desktop calls a combobox too: pressed, it opens its choices. */
+const isMenu = (node: AdNode): boolean => node.role === "combobox" && ["Click", "Expand"].every((action) => (node.available_actions ?? []).includes(action));
+
 /**
  * What the writable boxes of a window hold now, whoever wrote it: `text`
  * when one holds any, a space included; `unknown` when that cannot be told:
@@ -654,8 +679,10 @@ function addressBar(tree: AdNode): AdNode | undefined {
  * Every box in the window counts, in its page and beside it (an app may draw
  * its messages as a page and its composer itself), but for what is known to
  * be no draft: in a browser's window, told by its address bar (`addressBar`),
- * that bar, and the browser's own menus and tab names, which hand no words
- * at all; one that does hold words counts there too. A page hands each box's
+ * that bar, and of the browser's own boxes that hand no words at all, a menu
+ * (`isMenu`) and one with no size, which nobody can type into (the tab names
+ * Windows' Aside lists); any other there that cannot be read counts as any
+ * box does. A page hands each box's
  * words as its value or its text runs, so a page's box with neither and
  * nothing inside is an empty one (review S2 of round 3). While a box holds a
  * draft, a click or a key in that window could send it (an unlabelled send
@@ -670,7 +697,7 @@ export function boxesHold(snapshot: AdSnapshot): BoxesHold {
     if (isCut(node)) held = "unknown";
     if (isEditable(node) && node !== bar) {
       const box = readBox(node, page);
-      const wordless = node.value === undefined && !node.children?.length;
+      const wordless = node.value === undefined && !node.children?.length && !isSecure(node) && (isMenu(node) || (node.bounds !== undefined && node.bounds.width <= 0 && node.bounds.height <= 0));
       if (normalizeFieldValue(box.text) !== "") held = "text";
       else if (!box.read && !(bar && !page && wordless)) held = "unknown";
     }
