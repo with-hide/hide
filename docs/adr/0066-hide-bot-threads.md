@@ -15,26 +15,25 @@ This record holds the core side: the store, the seat a thread runs in, the one p
 
 ### The room conversation
 
-Each bot has one lasting conversation on its computer, a thread with `source: conversation` named after the bot.
-The first message creates it.
-Only deleting its bot removes it.
-A window sends to that source to continue, or sends `start: "new"` to place the words once and open a thread in the same call.
-A post from a window or phone without either field takes the latter path too.
-A draft sends `start: {conversation, item}` and an intent on its first send.
-Only a message or reply of that bot's conversation qualifies.
-A retry gets the same thread.
-Its `origin` names the message, opener and place of the request, the conversation for a shortcut, the thread for a draft.
-A page links the lines under its items and a thread reads its starting words even after they move to a part.
-Every adapter receives the same text handover, up to 64 KiB of the latest words through that message in placement order, with a read command when earlier words were left out.
-A draft omits current previews that could reveal later words.
-If a session opened while the operator was typing, its first prompt takes the handover at send time.
-A conversation or a thread whose agent is signed out, switched off or missing can continue on another ready agent by explicit choice.
-The choice keeps the queue, marks the switch like a profile change, carries the available text and changes only that thread.
-An empty `continue_with` send resumes the waiting message once per intent, while a send with words places them behind it.
+The first message creates a thread named for the bot with `source: conversation`.
+It lasts until the bot is deleted.
+Send to that source to continue, or use `start: "new"` to place a message and open a thread together.
+A window or phone post without either field also opens a thread.
+A draft sends `start: {conversation, item}` and an intent with its first words.
+Only a message or reply in that bot's conversation qualifies.
+Retries return the same thread.
+Its `origin` records the item, opener and request location (conversation for a shortcut, thread for a draft).
+Pages link items to threads, which can quote a start even after it moves to a part.
+Every adapter gets the latest 64 KiB of text through that message in placement order, with a read command if cut.
+A draft omits previews that could reveal later words.
+A session opened while typing gets this handover with its first prompt.
+If the agent signs out, is disabled or goes missing, the operator can choose another ready agent for that conversation or thread alone.
+This marks the switch like a profile change and carries the text and queue.
+An empty `continue_with` send resumes waiting work once per intent.
+New words go behind it.
 Agent and profile defaults govern new threads, while a compatible model and effort follow the bot.
-The conversation includes the bot's words, default project and enabled Memory in the existing guide digest.
-The next ordinary turn gives a changed guide even on a running session.
-A completed turn records the version it actually took, so an edit during an answer waits for the following message.
+The conversation's guide digest includes the bot's words, default project and enabled Memory.
+A turn records the guide it used, so even mid-turn edits reach the next ordinary prompt on a running session.
 Only a question card or permission calls the operator from the conversation.
 The bot's unread dot and mark-all-read include it, as does weekly cost, outside thread counts.
 
