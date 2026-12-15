@@ -747,7 +747,8 @@ describe("ActHost", () => {
     await moved.act({ conversationId: "thread:9", action: { kind: "fill", ref: refOf(r4.read, "Message"), text: "초안" } });
     expect(moved.world.fieldValue).toBe("초안");
     const r5 = ok(await moved.act({ conversationId: "thread:9", action: { kind: "read" } }));
-    expect(await moved.act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(r5.read, "↑") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    // Its send button moved out of the window with it: nothing is pressed there either way.
+    expect(await moved.act({ conversationId: "thread:9", action: { kind: "click", ref: refOf(r5.read, "↑") } })).toMatchObject({ status: "refused" });
     // A box whose value cannot be read.
     const unread = makeHarness({ fieldUnread: true });
     const r6 = ok(await unread.act({ conversationId: "thread:9", action: { kind: "read" } }));
@@ -790,7 +791,7 @@ describe("ActHost", () => {
     expect(native.world.focusCalls).toEqual([]);
   });
 
-  it("counts only the page's boxes in a browser: its address bar is no draft, and an input the page hands with no value and nothing inside is empty", async () => {
+  it("presses in a browser's page whatever its own bars hold, and stops beside a draft of the page's box", async () => {
     const empty = makeHarness({ browser: true, fieldUnread: true });
     const read = ok(await empty.act({ conversationId: "thread:11", action: { kind: "read" } }));
     expect(ok(await empty.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(read.read, "Emoji") } }))).toMatchObject({ status: "ok" });
@@ -798,10 +799,10 @@ describe("ActHost", () => {
     const again = ok(await drafted.act({ conversationId: "thread:11", action: { kind: "read" } }));
     expect(await drafted.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(again.read, "Emoji") } })).toMatchObject({ status: "refused", code: "draft_pending" });
     expect(drafted.world.clickCalls).toEqual([]);
-    // Words someone is typing into the address bar are no address: they are kept as a draft is, and so is a blank one read as no browser's.
+    // Words someone is typing into the address bar are the browser's own: a press in the page sends none of them.
     const typing = makeHarness({ browser: true, address: "hide 단축키" });
     const bar = ok(await typing.act({ conversationId: "thread:11", action: { kind: "read" } }));
-    expect(await typing.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(bar.read, "Emoji") } })).toMatchObject({ status: "refused", code: "draft_pending" });
+    expect(await typing.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(bar.read, "Emoji") } })).toMatchObject({ status: "ok" });
     const local = makeHarness({ browser: true, address: "localhost:5173/app" });
     const served = ok(await local.act({ conversationId: "thread:11", action: { kind: "read" } }));
     expect(ok(await local.act({ conversationId: "thread:11", action: { kind: "click", ref: refOf(served.read, "Emoji") } }))).toMatchObject({ status: "ok" });
@@ -827,10 +828,10 @@ describe("ActHost", () => {
     };
     expect(await pressing({ change: aside() })).toEqual(["ok", 1]);
     expect(await pressing({ change: aside(), fieldValue: "페이지 칸의 초안" })).toEqual(["draft_pending", 0]);
-    // Anything to act on or read in the document that comes first makes it a page of its own, a box that tells neither name nor ref too: which one the bar is of is not known.
-    const box: AdNode = { role: "textfield", value: "", available_actions: ["SetValue"], bounds: { x: 20, y: 500, width: 100, height: 20 } };
-    for (const held of [{ ...box, ref_id: "@x:box", name: "Note" }, box, { role: "button", bounds: box.bounds }, { role: "group", available_actions: ["Click"] }, { role: "group", subtree_truncated: true }] as AdNode[]) {
-      expect(await pressing({ change: aside([held]) }), JSON.stringify(held)).toEqual(["draft_pending", 0]);
+    // What another document holds, a draft or a part read in part, is no part of the page pressed in.
+    const box: AdNode = { role: "textfield", value: "다른 문서의 글", available_actions: ["SetValue"], bounds: { x: 20, y: 500, width: 100, height: 20 } };
+    for (const held of [box, { role: "group", subtree_truncated: true }] as AdNode[]) {
+      expect(await pressing({ change: aside([held]) }), JSON.stringify(held)).toEqual(["ok", 1]);
     }
     const wrote = async (harness: Harness) => {
       const read = ok(await harness.act({ conversationId: "thread:11", action: { kind: "read" } }));
@@ -954,67 +955,89 @@ describe("ActHost", () => {
     for (const child of world.childBudgets) expect(child.at + child.ms + 2_000).toBeLessThanOrEqual(14_000);
   });
 
-  // As macOS Calendar reads (measured): each calendar in its sidebar is a box in a cell of an outline's row, and its empty search box holds only its own button.
-  describe("in an app whose list names its rows with boxes", () => {
-    const at = (y: number): AdRect => ({ x: 30, y, width: 120, height: 18 });
-    const edits = ["Click", "RightClick", "SetValue", "SetFocus"];
-    const nameBox = (more: Partial<AdNode> = {}): AdNode => ({ ref_id: "@x:name", role: "textfield", name: "Account", value: "Hide 시험", available_actions: edits, bounds: at(60), ...more });
-    const cell = (...inside: AdNode[]): AdNode => ({ ref_id: "@x:cell", role: "cell", name: "Account", states: ["focused"], available_actions: ["Click"], bounds: at(60), children: inside });
-    const outline = (inside: AdNode): AdNode => ({ role: "outline", name: "Calendars", bounds: { x: 0, y: 40, width: 186, height: 300 }, children: [{ ref_id: "@x:row", role: "treeitem", states: ["collapsed"], available_actions: ["Click"], bounds: at(60), children: [inside] }] });
-    const search = (more: Partial<AdNode> = {}): AdNode => ({ ref_id: "@x:find", role: "textfield", name: "Search", available_actions: edits, bounds: at(5), children: [{ ref_id: "@x:go", role: "button", name: "Search", available_actions: ["Click"], bounds: { ...at(5), width: 25 } }], ...more });
-    const pressing = async (...parts: AdNode[]) => {
-      const harness = makeHarness({ focus: "none", change: (snapshot) => void snapshot.tree.children!.push(...structuredClone(parts)) });
-      const read = ok(await harness.act({ conversationId: "thread:12", action: { kind: "read" } }));
-      const result = await harness.act({ conversationId: "thread:12", action: { kind: "click", ref: refOf(read.read, "Emoji") } });
-      return [result.status === "refused" ? result.code : result.status, harness.world.clickCalls.length];
-    };
-    const key = async (part: AdNode) => {
-      const harness = makeHarness({ change: (snapshot) => void snapshot.tree.children!.push(structuredClone(part)) });
-      const result = await harness.act({ conversationId: "thread:12", action: { kind: "press", key: "tab" } });
-      return [result.status === "refused" ? result.code : result.status, harness.world.pressCalls.length];
+  // What a press reaches decides it, never the window as a whole. Calendar as macOS reads it (measured): a toolbar with
+  // its add button and a search box that holds only its magnifier, a sidebar whose calendars are each a box in a row.
+  describe("judging a press by what it reaches", () => {
+    const at = (x: number, y: number, width = 120, height = 18): AdRect => ({ x, y, width, height });
+    const nameBox = (row: number, more: Partial<AdNode> = {}): AdNode => ({ ref_id: `@x:name${row}`, role: "textfield", name: `Calendar ${row}`, value: `달력 ${row}`, available_actions: ["Click", "SetValue", "SetFocus"], bounds: at(40, 60 + row * 20), ...more });
+    const row = (n: number, box: Partial<AdNode> = {}): AdNode => ({ role: "treeitem", bounds: at(10, 60 + n * 20, 180), children: [{ role: "cell", bounds: at(10, 60 + n * 20, 180), children: [{ ref_id: `@x:check${n}`, role: "checkbox", name: `Show ${n}`, available_actions: ["Click"], bounds: at(12, 60 + n * 20, 16) }, nameBox(n, box)] }] });
+    const search = (more: Partial<AdNode> = {}): AdNode => ({ ref_id: "@x:find", role: "textfield", name: "Search", available_actions: ["SetValue", "TypeText"], bounds: at(500, 5, 200, 22), children: [{ role: "button", name: "Search", bounds: at(500, 5, 20, 22) }], ...more });
+    const calendar = (parts: { search?: Partial<AdNode>; rows?: Partial<AdNode>[]; extra?: AdNode[]; addName?: string } = {}): AdNode[] => [
+      { role: "toolbar", bounds: at(0, 0, 800, 30), children: [{ ref_id: "@x:add", role: "button", name: parts.addName ?? "", description: parts.addName === undefined ? "Add" : "", available_actions: ["Click"], bounds: at(300, 5, 24, 22) }, search(parts.search)] },
+      { role: "group", bounds: at(0, 30, 800, 570), children: [{ role: "outline", name: "Calendars", bounds: at(0, 40, 200, 500), children: (parts.rows ?? [{}, {}]).map((box, n) => row(n, box)) }, { role: "grid", name: "Month", bounds: at(210, 40, 580, 540), children: [{ ref_id: "@x:day", role: "button", name: "15", available_actions: ["Click"], bounds: at(220, 60, 60, 60) }] }] },
+      ...(parts.extra ?? []),
+    ];
+    const pressing = async (world: Partial<FakeWorld>, children: AdNode[], ref: string, action: "click" | string = "click") => {
+      const harness = makeHarness({ focus: "none", clickMode: "silent_noop", ...world, change: (snapshot) => void (snapshot.tree.children = structuredClone(children)) });
+      ok(await harness.act({ conversationId: "thread:12", action: { kind: "read" } }));
+      const result = await harness.act({ conversationId: "thread:12", action: action === "click" ? { kind: "click", ref } : { kind: "press", key: action } });
+      return { code: result.status === "refused" ? result.code : "pressed", asked: harness.world.asked.length, presses: harness.world.clickCalls.length + harness.world.pressCalls.length };
     };
 
-    it("presses beside row names no one is editing and an empty search box", async () => {
-      expect(await pressing(outline(cell(nameBox())), { role: "toolbar", children: [search()] })).toEqual(["ok", 1]);
-      expect(await pressing(search({ states: ["focused"] }))).toEqual(["ok", 1]);
-      for (const role of ["row", "listitem", "option"]) expect(await pressing({ role: "list", children: [{ role, children: [nameBox()] }] }), role).toEqual(["ok", 1]);
+    it("presses Calendar's add button beside a calendar's name and an empty search box, asking the search box once", async () => {
+      expect(await pressing({ ownValue: "words", fieldValue: "" }, calendar(), "@x:add")).toEqual({ code: "pressed", asked: 1, presses: 1 });
+      // The search box is beside it in the toolbar: words in it, or a box that cannot say, stop it.
+      expect(await pressing({ ownValue: "words", fieldValue: "회의" }, calendar(), "@x:add")).toMatchObject({ code: "draft_pending", presses: 0 });
+      expect(await pressing({ ownValue: "fails" }, calendar(), "@x:add")).toMatchObject({ code: "draft_pending", presses: 0 });
+      expect(await pressing({}, calendar({ search: { value: "회의" } }), "@x:add")).toMatchObject({ code: "draft_pending", asked: 0, presses: 0 });
+      // The month's day sits apart from the toolbar's box: it is pressed whatever the box holds.
+      expect(await pressing({}, calendar({ search: { value: "회의" } }), "@x:day")).toMatchObject({ code: "pressed", presses: 1 });
     });
 
-    const drafts: Record<string, AdNode> = {
-      "a row's name being edited": outline(cell(nameBox({ states: ["focused"] }))),
-      "a row's name whose inside has the keyboard": outline(cell(nameBox({ children: [{ role: "group", states: ["focused"] }] }))),
-      "a new event's box, outside any row": { role: "popover", children: [nameBox({ name: "New Event" })] },
-      "a box of more lines in a row": outline(cell(nameBox({ role: "textarea" }))),
-      "a password box in a row": outline(cell(nameBox({ states: ["secure"] }))),
-      "a form in a row": outline(cell({ role: "form", children: [nameBox()] })),
-      "a box in a row of a page": { role: "webarea", children: [outline(cell(nameBox()))] },
-      "a page in a row": outline(cell({ role: "webarea", children: [nameBox()] })),
-      "a search box with words in it": search({ value: "회의" }),
-      "a box that holds a button of another name": search({ name: "Message" }),
-      "a box that holds words beside its button": search({ children: [...search().children!, { role: "statictext", value: "글" }] }),
-      "a page's box that holds a button of its name": { role: "webarea", children: [search()] },
-    };
-    for (const [what, part] of Object.entries(drafts)) {
-      it(`presses nothing beside ${what}`, async () => {
-        expect(await pressing(part)).toEqual(["draft_pending", 0]);
-        expect(await key(part)).toEqual(["draft_pending", 0]);
-      });
-    }
+    it("presses ten links of a page beside a search box that still holds its words, asking nothing", async () => {
+      const links = Array.from({ length: 10 }, (_, n): AdNode => ({ ref_id: `@x:link${n}`, role: "link", name: `결과 ${n + 1}`, available_actions: ["Click"], bounds: at(20, 100 + n * 30, 400, 24) }));
+      const page: AdNode = { role: "webarea", bounds: at(0, 30, 800, 570), children: [{ role: "group", bounds: at(0, 30, 800, 60), children: [{ ref_id: "@x:q", role: "textfield", name: "Search", value: "단축키 묻기", available_actions: ["SetValue", "TypeText"], bounds: at(20, 40, 400, 24) }, { role: "button", name: "", available_actions: ["Click"], bounds: at(430, 40, 30, 24) }] }, { role: "list", bounds: at(0, 90, 800, 500), children: links.map((link) => ({ role: "listitem", bounds: link.bounds, children: [link] })) }] };
+      const answers = [];
+      for (let n = 0; n < 10; n += 1) answers.push(await pressing({}, [page], `@x:link${n}`));
+      expect(answers).toEqual(Array.from({ length: 10 }, () => ({ code: "pressed", asked: 0, presses: 1 })));
+    });
 
-    // A form and a dialog are parts of their own to the last thing in them, whichever of it and a row holds the other.
-    for (const region of ["form", "dialog", "alertdialog", "sheet", "alert", "popover", "menu"]) {
-      it(`presses nothing beside words in a row of a ${region}`, async () => {
-        const link = nameBox({ value: "https://draft.test/item" });
-        const within = (role: string, child: AdNode): AdNode => ({ role, children: [child] });
-        for (const part of [within(region, cell(link)), within(region, within("row", link)), within(region, outline(cell(link))), outline(cell(within(region, link))), outline(cell(within(region, within("group", cell(link)))))]) {
-          expect([await pressing(part), await key(part)], JSON.stringify(part)).toEqual([["draft_pending", 0], ["draft_pending", 0]]);
-        }
-      });
-    }
+    it("keeps a box in a row to that row: what is pressed in another row or outside the list is apart, what is in its row is not", async () => {
+      // The other row's own box is empty: what is in a row reaches that row's box too.
+      const editing = calendar({ rows: [{ states: ["focused"], value: "고치는 중" }, { value: "" }] });
+      expect(await pressing({ ownValue: "words", fieldValue: "" }, editing, "@x:check1")).toMatchObject({ code: "pressed" });
+      expect(await pressing({ ownValue: "words", fieldValue: "" }, editing, "@x:check0")).toMatchObject({ code: "draft_pending", presses: 0 });
+    });
 
-    it("never takes a row's name for the box a message goes in", async () => {
-      const harness = makeHarness({ composerGone: true, focus: "none", change: (snapshot) => void snapshot.tree.children!.push(outline(cell(nameBox()))) });
-      expect(await harness.act({ conversationId: "thread:12", action: { kind: "type", text: "글" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    it("keeps a box in a form or a dialog to it: what is pressed outside is apart, its own buttons are not", async () => {
+      const form: AdNode = { role: "form", bounds: at(210, 300, 300, 100), children: [{ ref_id: "@x:q", role: "textfield", name: "Query", value: "검색어", available_actions: ["SetValue"], bounds: at(220, 310, 200, 22) }, { ref_id: "@x:go", role: "button", name: "", available_actions: ["Click"], bounds: at(430, 310, 40, 22) }] };
+      for (const region of ["form", "search", "dialog", "sheet", "popover"]) {
+        const children = calendar({ search: { value: "" }, extra: [{ ...form, role: region }] });
+        expect(await pressing({}, children, "@x:day"), region).toMatchObject({ code: "pressed" });
+        expect(await pressing({}, children, "@x:go"), region).toMatchObject({ code: "draft_pending", presses: 0 });
+      }
+    });
+
+    it("takes a control with no name or description beside a box it shares only the window with as one that may send it", async () => {
+      const loose: AdNode = { ref_id: "@x:note", role: "textfield", name: "Note", value: "초안", available_actions: ["SetValue"], bounds: at(220, 500, 200, 22) };
+      expect(await pressing({}, calendar({ search: { value: "" }, extra: [loose] }), "@x:add")).toMatchObject({ code: "pressed" });
+      expect(await pressing({}, calendar({ search: { value: "" }, addName: "", extra: [loose] }), "@x:add")).toMatchObject({ code: "draft_pending", presses: 0 });
+    });
+
+    it("presses in a Windows window whose title bar reads as a box with words", async () => {
+      const titleBar: AdNode = { role: "group", value: "ACT forms", available_actions: ["SetValue", "TypeText", "SetFocus"], bounds: at(0, 0, 800, 30), children: [{ role: "button", name: "닫기", available_actions: ["Click"], bounds: at(770, 0, 30, 30) }] };
+      expect(await pressing({}, [titleBar, ...calendar({ search: { value: "" } }).slice(1)], "@x:day")).toMatchObject({ code: "pressed" });
+    });
+
+    it("sends a plain key to what has the focus alone, and a shortcut nowhere beside a draft", async () => {
+      const focused = calendar({ search: { value: "" }, rows: [{ value: "초안" }, {}] });
+      (focused[1]!.children![1]!.children![0]! as AdNode).states = ["focused"];
+      expect(await pressing({}, focused, "", "escape")).toMatchObject({ code: "pressed" });
+      expect(await pressing({}, focused, "", "cmd+n")).toMatchObject({ code: "draft_pending", presses: 0 });
+    });
+
+    it("presses nothing while the read stopped short, wherever the press is", async () => {
+      const harness = makeHarness({ focus: "none", clickMode: "silent_noop", change: (snapshot) => void Object.assign(snapshot, { tree: { ...snapshot.tree, children: calendar({ search: { value: "" } }) }, complete: harness.world.snapshotSeq === 1 }) });
+      ok(await harness.act({ conversationId: "thread:12", action: { kind: "read" } }));
+      expect(await harness.act({ conversationId: "thread:12", action: { kind: "click", ref: "@x:day" } })).toMatchObject({ status: "refused", code: "draft_pending" });
+      expect(harness.world.clickCalls).toEqual([]);
+    });
+
+    it("never picks a box for a message from several none has the keyboard in, and names each", async () => {
+      const harness = makeHarness({ composerGone: true, focus: "none", change: (snapshot) => void snapshot.tree.children!.push(...calendar({ rows: [{}, {}] })[1]!.children!) });
+      const result = await harness.act({ conversationId: "thread:12", action: { kind: "type", text: "글" } });
+      expect(result).toMatchObject({ status: "refused", code: "element_not_found" });
+      expect(result.status === "refused" && result.nextAction).toContain("@x:name1");
       expect(harness.world.typeRefs).toEqual([]);
     });
   });
@@ -2268,160 +2291,14 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
     expect((await allowed(alike, click, (snapshot) => void snapshot.tree.children!.find((node) => node.role === "webarea")!.children![2]!.children!.unshift({ role: "group", states: ["hidden"] }))).mouse).toEqual([]);
   });
 
-  // Review S3 of round 1: in a browser's window only what is known to be no draft is left out.
-  const boxes: [string, Partial<AdNode>][] = [
-    ["gives no value", {}],
-    ["is a password's", { states: ["focused", "secure"] }],
-    ["is a password's of no size", { states: ["secure"], bounds: { x: 0, y: 0, width: 0, height: 0 } }],
-    ["takes typed text and opens no menu", { role: "combobox" }],
-    ["opens a menu but stands in none of its bars", { role: "combobox", available_actions: ["Click", "SetValue", "TypeText", "Expand", "Collapse"] }],
-    ["has no size but is no tab's", { bounds: { x: 0, y: 0, width: 0, height: 0 } }],
-  ];
-  for (const [what, box] of boxes) {
-    it(`clicks nothing beside a box of a browser's window, outside its page, that ${what}`, async () => {
-      const native: AdNode = { role: "textfield", name: "Native input", available_actions: ["Click", "TypeText"], bounds: { x: 5, y: 550, width: 600, height: 40 }, ...box };
-      const { mouse, outcome } = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push(native));
-      expect([mouse, outcome.code]).toEqual([[], "draft_pending"]);
-    });
-  }
-
-  // Review S3 of round 3: a link is what a person writes too, and alone in a box above a page it reads as a page's address.
-  describe("beside a link written in a box above the page", () => {
-    const strip = { x: 0, y: 0, width: 300, height: 25 };
-    /** An app that shows a page under parts of its own, as `around` draws them about its link box; the page tells its address or does not. */
-    const preview = (around: (box: AdNode) => AdNode, own?: string, before = "") => {
-      const shown = { value: before, focused: false };
-      const harness = makeHarness({
-        noisyStrip: true,
-        clickMode: "unsupported",
-        change: (snapshot) => {
-          const [page] = snapshot.tree.children!;
-          if (own) page!.value = own;
-          const box: AdNode = { role: "textfield", name: "Link", states: shown.focused ? ["focused"] : [], value: shown.value, available_actions: ["TypeText", "SetValue"], bounds: strip };
-          snapshot.tree.children!.push(around(box));
-        },
-      });
-      const ask = (after: string, focused = false) => allowed(harness, click, undefined, {}, async () => Object.assign(shown, { value: after, focused }));
-      return { harness, ask };
-    };
-    const part = (role: string, child: AdNode): AdNode => ({ role, bounds: strip, children: [child] });
-    const own = "https://page.test/a";
-    const link = "https://draft.test/item";
-
-    for (const region of ["form", "dialog"]) {
-      const orders: Record<string, (box: AdNode) => AdNode> = {
-        [`a toolbar in a ${region}`]: (box) => part(region, part("toolbar", box)),
-        [`a ${region} in a toolbar`]: (box) => part("toolbar", part(region, box)),
-      };
-      for (const [where, around] of Object.entries(orders)) {
-        // With the page's own address the same as the link, only where the box stands tells it from an address bar.
-        for (const address of [own, undefined, link]) {
-          it(`clicks nothing once one is written in ${where}, its page ${address === link ? "at that link" : address ? "elsewhere" : "telling no address"}`, async () => {
-            for (const focused of [false, true]) {
-              const { mouse, outcome } = await preview(around, address).ask(link, focused);
-              expect([mouse, outcome.outcome]).toEqual([[], "failed"]);
-            }
-            // One that stood there already is a draft when the click is asked for.
-            const { harness } = preview(around, address, link);
-            ok(await harness.act({ ...conversation, action: { kind: "read" } }));
-            expect(await harness.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "draft_pending" });
-          });
-        }
-      }
-    }
-
-    const toolbar = (box: AdNode) => part("toolbar", box);
-    it("takes no box for the address bar that holds another address than its page tells", async () => {
-      expect(await preview(toolbar, own).ask(link)).toMatchObject({ mouse: [], outcome: { code: "draft_pending" } });
-      const { harness } = preview(toolbar, own, link);
-      ok(await harness.act({ ...conversation, action: { kind: "read" } }));
-      expect(await harness.act({ ...conversation, action: click })).toMatchObject({ status: "refused", code: "draft_pending" });
-    });
-
-    // The check before the last push: a hidden page or a frame inside the shown one told the link's address.
-    it("holds a bar's address to the one page shown, not to a hidden page's, an inner frame's or one beside the window's, and knows no bar with two", async () => {
-      const others: Record<string, [(snapshot: AdSnapshot) => void, boolean]> = {
-        "a hidden page": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, states: ["hidden"], bounds: { x: 0, y: 30, width: 770, height: 570 } }), true],
-        "a page in a hidden tab": [(snapshot) => void snapshot.tree.children!.push({ role: "group", states: ["offscreen"], children: [{ role: "webarea", value: link, bounds: { x: 0, y: 30, width: 770, height: 570 } }] }), true],
-        "the sliver of a page": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 0, y: 30, width: 1, height: 570 } }), true],
-        "a page beside the window": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 900, y: 30, width: 770, height: 570 } }), true],
-        "an inner frame": [(snapshot) => void snapshot.tree.children![0]!.children!.push({ role: "document", value: link, bounds: { x: 400, y: 100, width: 100, height: 100 } }), true],
-        "a second page shown": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 780, y: 30, width: 20, height: 570 } }), false],
-        "a second page in the same place": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 0, y: 30, width: 770, height: 570 } }), false],
-        "an empty page in another place": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", bounds: { x: 780, y: 30, width: 20, height: 570 } }), false],
-      };
-      for (const [what, [add, bar]] of Object.entries(others)) {
-        for (const [shown, clicks] of [[link, false], [own, bar]] as const) {
-          const { harness } = preview(toolbar, own, shown);
-          const drawn = harness.world.change!;
-          harness.world.change = (snapshot) => {
-            drawn(snapshot);
-            add(snapshot);
-          };
-          ok(await harness.act({ ...conversation, action: { kind: "read" } }));
-          expect((await harness.act({ ...conversation, action: click })).status, `${what}, ${shown}`).toBe(clicks ? "needs_physical" : "refused");
-        }
-      }
-    });
-
-    it("does nothing once what reads as the address bar came up or says another address than when it asked", async () => {
-      expect((await preview(toolbar).ask(link)).mouse).toEqual([]);
-      expect((await preview(toolbar, undefined, "https://page.test/b").ask(link)).mouse).toEqual([]);
-      // The page tells its address, so that of the window is the same: the bar alone came up.
-      expect(await preview(toolbar, own).ask(own)).toMatchObject({ mouse: [], outcome: { code: "target_moved", check: "bar" } });
-    });
-
-    it("clicks on under a browser's own address bar, as each browser shortens it, and beside an empty box", async () => {
-      for (const [address, bar] of [[undefined, "127.0.0.1:8765/index.html"], ["https://www.page.test/%ED%95%9C/", "page.test/한"], ["https://page.test/", "page.test"], ["https://page.test/a?b=1#c", "https://page.test/a?b=1#c"], ["https://page.test/a/b", "page.test"]] as const) {
-        expect((await preview(toolbar, address, bar).ask(bar)).mouse, `${address} ${bar}`).toEqual([[660, 520]]);
-      }
-      for (const around of [toolbar, (box: AdNode) => part("form", part("toolbar", box))]) expect((await preview(around, own).ask("")).mouse).toEqual([[660, 520]]);
-    });
-  });
-
-  it("clicks on beside a tab's name box of no size, as Windows' Aside lists one for each tab", async () => {
-    const tab: AdNode = { role: "textfield", name: "Tab name", available_actions: ["SetValue", "TypeText"], bounds: { x: 0, y: 0, width: 0, height: 0 } };
-    const harness = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ role: "tab", name: "Page", children: [{ ...tab }] }] }) });
-    expect((await allowed(harness, click)).mouse).toEqual([[660, 520]]);
-    // Chrome's tab search stands beside its row of tabs, in no toolbar: the part that holds both is as tall as the tabs.
-    const tabRow = (beside: AdNode[], tabs = 30): AdNode => ({ role: "group", bounds: { x: 0, y: 0, width: 800, height: 30 }, children: [{ role: "group", bounds: { x: 0, y: 0, width: 300, height: tabs }, children: [{ role: "tablist", bounds: { x: 0, y: 0, width: 300, height: tabs } }] }, ...beside] });
-    const search: AdNode = { role: "combobox", name: "Tab search", available_actions: ["Click", "SetValue", "Select", "SetFocus", "TypeText", "Expand", "Collapse"], bounds: { x: 0, y: 0, width: 28, height: 28 } };
-    const strip = makeHarness({ clickMode: "unsupported", browser: true, change: (snapshot) => void snapshot.tree.children!.push(tabRow([search])) });
-    expect((await allowed(strip, click)).mouse).toEqual([[660, 520]]);
-    // A password box is never known to be none, wherever it stands.
-    const secure = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push({ role: "tablist", children: [{ role: "tab", children: [{ ...tab, states: ["secure"] }] }] }));
-    expect([secure.mouse, secure.outcome.code]).toEqual([[], "draft_pending"]);
-    // Nor is one in a bar that has a size, or opens no menu.
-    for (const box of [{ ...tab, bounds: { x: 0, y: 0, width: 90, height: 20 } }, { ...search, available_actions: ["Click", "SetValue", "TypeText"] }]) {
-      const unread = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children![0]!.children!.push(box));
-      expect([unread.mouse, unread.outcome.code]).toEqual([[], "draft_pending"]);
-    }
-    // Review S3 of round 2: what is beside the tabs is no bar of the browser's for that, with the keyboard in it or not.
-    const focused = (box: AdNode): AdNode => ({ ...box, states: ["focused"] });
-    const places: ((box: AdNode) => AdNode)[] = [
-      // A side panel with tabs of its own over a form, a part taller than its tabs, a row of tabs under the page, a form in the row.
-      (box) => ({ role: "group", bounds: { x: 0, y: 30, width: 300, height: 570 }, children: [{ role: "tablist", bounds: { x: 0, y: 30, width: 300, height: 40 } }, { role: "form", bounds: { x: 0, y: 120, width: 300, height: 470 }, children: [box] }] }),
-      (box) => tabRow([box], 29),
-      (box) => ({ ...tabRow([box]), bounds: { x: 0, y: 20, width: 800, height: 30 } }),
-      (box) => tabRow([{ role: "form", children: [box] }]),
-      (box) => tabRow([{ role: "dialog", children: [{ role: "toolbar", children: [box] }] }]),
-      (box) => ({ role: "toolbar", bounds: { x: 0, y: 0, width: 300, height: 30 }, children: [box] }),
-      (box) => ({ role: "tab", children: [{ role: "form", children: [box] }] }),
-      (box) => ({ role: "dialog", children: [{ role: "tab", children: [box] }] }),
-    ];
-    for (const [index, place] of places.entries()) {
-      for (const box of [search, tab]) {
-        for (const state of [box, focused(box)]) {
-          const beside = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push(place(state)));
-          expect([beside.mouse, beside.outcome.code], `${index} ${state.name} ${state.states}`).toEqual([[], "draft_pending"]);
-        }
-      }
-    }
-    // The keyboard in one that is known otherwise, or a size a tab's name has, says it may be typed into.
-    for (const known of [tabRow([focused(search)]), { role: "tab", children: [focused(tab)] }, { role: "tab", children: [{ ...tab, bounds: { x: 0, y: 0, width: 90, height: 20 } }] }]) {
-      const typed = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push(known));
-      expect([typed.mouse, typed.outcome.code]).toEqual([[], "draft_pending"]);
-    }
+  // The screen step judges by what its click reaches, as the act host does.
+  it("clicks on beside words the page's click does not reach, and nothing once a box beside it holds some", async () => {
+    const native = (value: string): AdNode => ({ role: "textfield", name: "Native input", value, available_actions: ["Click", "TypeText"], bounds: { x: 5, y: 550, width: 600, height: 40 } });
+    const apart = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void snapshot.tree.children!.push(native("앱의 초안")));
+    expect(apart.mouse).toEqual([[660, 520]]);
+    const row = (snapshot: AdSnapshot) => snapshot.tree.children!.find((node) => node.role === "webarea")!.children!.find((node) => node.name === "Composer")!;
+    const beside = await allowed(makeHarness({ clickMode: "unsupported", browser: true }), click, (snapshot) => void (row(snapshot).children![0]!.value = "그 사이 쓴 글"));
+    expect([beside.mouse, beside.outcome.code]).toEqual([[], "draft_pending"]);
   });
 
   const drafts: Record<string, (snapshot: AdSnapshot) => void> = {
@@ -2449,7 +2326,8 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
   };
   for (const [what, change] of Object.entries(drafts)) {
     it(`clicks nothing beside ${what}`, async () => {
-      expect(await allowed(clickable(), click, change)).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: "draft_pending" } });
+      // An address in a toolbar box reads as the page's address too: the page is another then, and nothing is clicked either way.
+      expect(await allowed(clickable(), click, change)).toMatchObject({ mouse: [], outcome: { outcome: "failed", code: what.includes("toolbar") || what.includes("under the page") ? expect.stringMatching(/draft_pending|target_changed/) : "draft_pending" } });
     });
   }
 

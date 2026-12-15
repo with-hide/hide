@@ -41,6 +41,8 @@ type World = {
   sliver: { height: number; states?: string[] } | null;
   /** Where the fake `avoid` leaves the front: the mini that moved gave it to this window. */
   miniGivesFrontTo: string | null;
+  /** The window's parts stand in one group, so a click on the button reaches the message box. */
+  reaches: boolean;
   /** Reshapes the target window's tree on each read. */
   change: ((tree: AdNode) => void) | null;
   /** What happens right after a read of the target window, before the windows are looked at again. */
@@ -51,8 +53,10 @@ const TARGET: AdWindow = { id: "w-kakao", title: "Friends", app_name: "KakaoTalk
 const OTHER: AdWindow = { id: "w-hide", title: "Hide", app_name: "Hide", pid: 12, bounds: { x: 600, y: 0, width: 800, height: 900 }, is_focused: true };
 
 function world(overrides: Partial<World> = {}): World {
-  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], stealAfterReads: null, stuck: false, stopOn: null, cutOn: null, gone: false, twin: false, pointerStuck: false, address: null, draft: "", description: null, copy: null, written: false, sliver: null, miniGivesFrontTo: null, change: null, afterRead: null, ...overrides };
+  return { windows: [TARGET, OTHER], front: OTHER.id, cursor: { x: 5, y: 6, unit: "point" }, log: [], stealAfterReads: null, stuck: false, stopOn: null, cutOn: null, gone: false, twin: false, pointerStuck: false, address: null, draft: "", description: null, copy: null, written: false, sliver: null, miniGivesFrontTo: null, reaches: false, change: null, afterRead: null, ...overrides };
 }
+
+const message = (w: World, dx: number, dy: number): AdNode => ({ role: "textfield", name: "Message", ref_id: "@s1:e5", ...(w.draft === "unread" ? {} : { value: w.draft ?? "" }), bounds: { x: 120 + dx, y: 700 + dy, width: 300, height: 24 } });
 
 /** The target window's tree where the window stands now: the Search button and a list move with it. */
 function tree(w: World): AdNode {
@@ -68,11 +72,12 @@ function tree(w: World): AdNode {
     ...copy,
     ...(w.address ? [{ role: "webarea", value: w.address }] : []),
     { role: "button", name: "Search", ...(w.description ? { description: w.description } : {}), ref_id: "@s1:e2", bounds: { x: 455 + dx, y: 115 + dy, width: 30, height: w.sliver?.height ?? 30 }, states: w.sliver?.states ?? [] },
-    { role: "textfield", name: "Message", ref_id: "@s1:e5", ...(w.draft === "unread" ? {} : { value: w.draft ?? "" }), bounds: { x: 120 + dx, y: 700 + dy, width: 300, height: 24 } },
+    // The message box stands in the same part as the button only where a check needs a click to reach it (`reaches`).
+    ...(w.reaches ? [] : [message(w, dx, dy)]),
     ...(w.twin ? [{ role: "button", name: "Search", ref_id: "@s1:e3", bounds: { x: 420 + dx, y: 115 + dy, width: 30, height: 30 } }] : []),
     { role: "list", name: "Chats", ref_id: "@s1:e4", bounds: { x: 120 + dx, y: 200 + dy, width: 360, height: 400 } },
   ];
-  const root: AdNode = { role: "window", children: w.gone ? [] : nodes };
+  const root: AdNode = { role: "window", children: w.gone ? [] : w.reaches ? [{ role: "group", bounds: { x: 100 + dx, y: 100 + dy, width: 400, height: 640 }, children: [message(w, dx, dy), ...nodes] }, { role: "group", name: "Status" }] : nodes };
   w.change?.(root);
   return root;
 }
@@ -220,12 +225,13 @@ describe("a screen step the operator allowed", () => {
     taken = 0;
     const changed = world({
       front: TARGET.id,
+      reaches: true,
       afterRead: (w) => {
         steal(w);
         w.draft = "a draft";
       },
     });
-    expect(await run(click, changed)).toMatchObject({ code: "draft_pending" });
+    expect(await run(clickIn(world({ reaches: true })), changed)).toMatchObject({ code: "draft_pending" });
     expect(acts(changed)).toEqual([]);
   });
 });
@@ -266,10 +272,12 @@ describe("what a screen step never does", () => {
   // Review round 4 (S1): a click goes by the act's own rules on the window as it is right before it.
   it("clicks nothing while a box holds a draft, written before the ask or while the operator was asked, or one it cannot read", async () => {
     for (const draft of ["a draft", "unread"] as const) {
-      const w = world({ draft });
-      expect(await run(click, w)).toMatchObject({ outcome: "failed", code: "draft_pending", restored: true });
+      const w = world({ draft, reaches: true });
+      expect(await run(clickIn(world({ reaches: true })), w)).toMatchObject({ outcome: "failed", code: "draft_pending", restored: true });
       expect(w.log.filter((line) => line.startsWith("click"))).toEqual([]);
     }
+    // A box in a part of the window the click does not reach is no matter to it.
+    expect((await run(clickIn(world({ draft: "a draft" })), world({ draft: "a draft" }))).outcome).toBe("unconfirmed");
     // A scroll sends nothing: it goes on whatever the box holds.
     expect((await run(scroll, world({ draft: "a draft" }))).outcome).toBe("unconfirmed");
   });
