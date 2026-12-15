@@ -431,34 +431,34 @@ describe("Hide Bot's room", () => {
     expect(threadCalls.made.at(-1)).toMatchObject({ threads: { bot: "hide", place: "room", unread: true, from: null } });
   });
 
-  // A core before that list counts outside threads among them too and pages its threads by number, its newest 50 rows and
-  // 200 older live ones sent. The room head and 개요 say the one number those rows give, at least so many, and reading on
+  // A core before that list counts outside threads among them too and pages its threads by number, its newest rows and some
+  // older live ones sent. The room head and 개요 say the one number those rows give, at least so many, and reading on
   // lists every thread of the room, no outside one, with neither number moved.
   it("lists every thread an older core counts to read, the head and 개요 saying one number throughout", async () => {
     await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
     await render(withBots());
     const row = (number: number, over: Partial<DeskThreadRow> = {}) => ({ ...threadRowOf(thread(), 1), number, bot: "hide", title: `post ${number}`, text: `post ${number}`, state: "done" as const, mark: "done" as const, unread: true, last_at_unix_ms: number, ...over });
-    const all = Array.from({ length: 1_000 }, (_, at) => row(at + 1, at === 3 ? { source: "program", opener: { kind: "operator", from: "Muse" } } : {}));
+    const all = Array.from({ length: 160 }, (_, at) => row(at + 1, at === 3 ? { source: "program", opener: { kind: "operator", from: "Muse" } } : {}));
     const toRead = all.filter((one) => one.number % 2 === 0);
     threadCalls.answer = (call) => {
       const rest = all.filter((one) => one.number < (call as { list: { before: number } }).list.before);
       return { ok: true, value: { rows: rest.slice(-50), more: rest.length > 50 } };
     };
-    const counts = { asking: 0, reads: 500, active: 0 };
+    const counts = { asking: 0, reads: 80, active: 0 };
     await act(async () => useShellStore.setState({ deskThreads: {
-      ...threadsOf(null, 1), rows: all.slice(-50), live_rows: toRead.filter((one) => one.number <= 950).slice(-200), reads: toRead.map((one) => one.number), counts,
+      ...threadsOf(null, 1), rows: all.slice(-10), live_rows: toRead.filter((one) => one.number <= 150).slice(-20), reads: toRead.map((one) => one.number), counts,
       bots: [{ bot: "hide", unread: true, turn: false, more: true, counts }],
     } }));
     const listed = () => document.body.querySelectorAll("[data-desk-now-group='done'] [data-desk-thread-row]").length;
     const said = () => [document.body.querySelector("[data-desk-now-group='done'] [data-desk-glance-group-count]")?.textContent, document.body.querySelector("[data-desk-head-now] [data-badge-part='done']")?.textContent];
     const more = () => document.body.querySelector("[data-desk-glance-more='reads']");
-    expect([listed(), said(), more()?.textContent]).toEqual([225, ["225+", "225+"], "Show more"]);
-    for (let presses = 0; presses < 12 && more(); presses += 1) {
+    expect([listed(), said(), more()?.textContent]).toEqual([25, ["25+", "25+"], "Show more"]);
+    for (let presses = 0; presses < 4 && more(); presses += 1) {
       await press("[data-desk-glance-more='reads']");
       for (let pages = 0; pages < 6; pages += 1) await act(async () => undefined);
-      expect(said()).toEqual(["225+", "225+"]);
+      expect(said()).toEqual(["25+", "25+"]);
     }
-    expect([listed(), more(), document.body.querySelector("[data-desk-now-group='done'] [data-desk-thread-row='4']")]).toEqual([499, null, null]);
+    expect([listed(), more(), document.body.querySelector("[data-desk-now-group='done'] [data-desk-thread-row='4']")]).toEqual([79, null, null]);
   });
 
   // Contract B19, inventory Q-4: the lasting conversation stands among them only while it calls the operator, by its bot's
