@@ -120,7 +120,7 @@ function told(app: App): string[] {
 }
 
 const HOW_TO_NOTE =
-  'When you find out how something here works that is not noted yet and would save the next agent tries (where a control is, what a press opens, which way works), leave one short line with `hide app note "<line>"`. Write only what you saw work, never what you did not find, with the names of the app's own controls; and never what it shows or holds, what the operator wrote, names of people or rooms, titles or addresses.';
+  'When you find out how something here works that is not noted yet and would save the next agent tries (where a control is, what a press opens, which way works), leave one short line with `hide app note "<line>"`. Write only what you saw work, never what you did not find, with the names of its own controls; and never what it shows or holds, what the operator wrote, names of people or rooms, titles or addresses.';
 
 export class AppNotes {
   private apps: App[] | null = null;
