@@ -92,7 +92,7 @@ const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", comp
 const CHAT = win("w-1", "Chat", { x: 100, y: 100, width: 600, height: 400 });
 const BROWSER = win("w-2", "Browser", { x: 800, y: 100, width: 600, height: 600 }, true);
 
-function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean } = {}) {
+function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true } = {}) {
   world.windows.length = 0;
   world.ipc.clear();
   const logged: [string, unknown][] = [];
@@ -113,7 +113,8 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
   const host = new AskHost({
     log: { event: (event: string, fields: unknown) => void logged.push([event, fields]) },
     reader,
-    frames: { read: () => frames.promise, cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
+    // Windows alone reads its windows' visible frames.
+    frames: stops.noFrames ? null : { read: () => frames.promise, cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
     stack: { windows: () => stops.list ?? Promise.resolve([CHAT, BROWSER]), cancel: vi.fn(), stop: () => Promise.resolve() },
     daemonUrl: () => "http://127.0.0.1:4100/#token=t",
     language: () => ({ code: "en", t: ((key: string) => key) as never }),
@@ -322,18 +323,20 @@ describe("a press", () => {
 
   it("takes a click and a drag made before the window list is in, and names their windows once it is", async () => {
     const listing = deferred<AdWindow[]>();
-    const { host, updates, click } = setup({ list: listing.promise });
+    const { host, updates, click, drawn } = setup({ list: listing.promise, noFrames: true });
     const pressing = host.press();
     await shown();
     click(300, 300, null, null);
-    expect(updates().at(-1)).toMatchObject({ state: "choosing", folded: true });
+    // The input opens at the click; nothing dims and no window is named until it is known which.
+    expect(updates().at(-1)).toMatchObject({ state: "reading", folded: false, pick: 1, target: { kind: "window", app: "" } });
+    expect(drawn().at(-1)!.target).toBeNull();
     listing.resolve([CHAT, BROWSER]);
     await pressing;
-    expect(updates().at(-1)).toMatchObject({ state: "reading", folded: false, target: { kind: "window", app: "Chat" } });
+    expect(updates().at(-1)).toMatchObject({ state: "reading", folded: false, pick: 1, target: { kind: "window", app: "Chat" } });
     host.cool();
 
     const late = deferred<AdWindow[]>();
-    const second = setup({ list: late.promise });
+    const second = setup({ list: late.promise, noFrames: true });
     const pressed = second.host.press();
     await shown();
     second.drag(900, 200, 1000, 300);
@@ -357,6 +360,7 @@ describe("a press", () => {
     listing.resolve([CHAT, BROWSER]);
     await pressing;
     frames.resolve(new Map());
+    await flush();
     reads.get("w-2")!.resolve(tree("hi"));
     await flush();
     await flush();
@@ -364,9 +368,9 @@ describe("a press", () => {
     host.cool();
   });
 
-  // Windows' list reaches past the frame a person sees, so a region beside a window was read as that
-  // window's while its picture showed the one behind.
-  it("gives a region, or a click before the list, to the window seen there once Windows' frames are in, as the same pick", async () => {
+  // Windows' list reaches past the frame a person sees, so a region beside a window was read as that window's while its
+  // picture showed the one behind. Which window it is is decided once, by the frames.
+  it("gives a region, or a click before the list, to the window seen there once Windows' frames are in, and to none before", async () => {
     const back = win("w-3", "Behind", { x: 400, y: 100, width: 700, height: 400 });
     for (const how of ["region", "click"] as const) {
       world.windows.length = 0;
@@ -379,12 +383,12 @@ describe("a press", () => {
       else click(695, 160);
       listing.resolve([CHAT, back]);
       await pressing;
-      expect(updates().at(-1)!.target!.app).toBe("Chat");
+      expect(updates().at(-1)!.target!.app).toBe("");
       const pick = updates().at(-1)!.pick;
       frames.resolve(new Map([["w-1", { x: 109, y: 100, width: 582, height: 391 }]]));
       await flush();
       expect([how, updates().at(-1)!.target!.app, updates().at(-1)!.pick === pick]).toEqual([how, "Behind", true]);
-      reads.get("w-1")!.resolve(tree("front"));
+      expect([...reads.keys()]).toEqual(["w-3"]);
       reads.get("w-3")!.resolve(tree("behind"));
       await flush();
       await flush();
@@ -410,7 +414,7 @@ describe("a press", () => {
       click(695, 160);
       listing.resolve(before === "behind" ? [CHAT, behind] : [CHAT, BROWSER]);
       await pressing;
-      expect(updates().at(-1)!.target!.app).toBe("Chat");
+      expect(updates().at(-1)!.target!.app).toBe("");
       ask().focused = false;
       frames.resolve(frame);
       await flush();
@@ -425,6 +429,8 @@ describe("a press", () => {
       }[before]);
       expect([before, ask().focused, drawn().at(-1)!.target?.windowId ?? null]).toEqual([before, false, { nothing: null, region: "w-2", behind: "w-3" }[before]]);
       if (before === "region") expect(ask().bounds).toEqual(place);
+      // As before the click: the face again, the card folded over nothing.
+      expect([before, last.folded, drawn().at(-1)!.choosing]).toEqual([before, before === "nothing", before === "nothing"]);
       host.cool();
     }
   });
@@ -533,7 +539,7 @@ describe("a press", () => {
 
   it("hands the small window the press's picture and the app's icon under the same pick while the text is still read, and the icon alone where there is no picture", async () => {
     world.windowSources = Promise.resolve([{ id: "window:1:0", thumbnail: picture("window"), appIcon: picture("icon") }]);
-    const { host, updates, click, drag } = setup();
+    const { host, updates, click, drag } = setup({ noFrames: true });
     await host.press();
     await flush();
     click(300, 300, "w-1");
@@ -821,6 +827,7 @@ describe("a press", () => {
     const { host, reads, frames, updates, drag } = setup();
     await host.press();
     frames.resolve(new Map());
+    await flush();
     drag(110, 110, 300, 200);
     reads.get("w-1")!.resolve(tree("hello"));
     await flush();

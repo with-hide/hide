@@ -114,8 +114,6 @@ type Session = {
   target: Target | null;
   /** What the overlay outlines under the pointer now, which typing without a pick asks about. */
   outlined: { window: string; element: string | null } | null;
-  /** A click made before the window list was in: the window under it is picked once the list says which it is. */
-  clickedAt: Point | null;
   /** Hide's face may show: on macOS once the screen's picture has begun (`FACE_AFTER_CAPTURE_MS`), at once on Windows. */
   face: boolean;
   /** A drag is under way: the card folds so nothing of it covers what is dragged over. */
@@ -130,7 +128,9 @@ type Session = {
   pick: number;
   /** Bumped by each read that begins: only the newest one's answer is the pick's. */
   turn: number;
-  /** A click whose window the list decided with nothing outlined, and what it took the place of, for Windows' frames to settle (`settle`). */
+  /** The windows are known as a person sees them: the list is in, and on Windows their visible frames too. */
+  seen: boolean;
+  /** A click made before the list was in: where, and the region it stood for, kept until its window is decided, once (`settle`). */
   early: { at: Point; region: (Target & { kind: "region" }) | null; place: AskPlace | null } | null;
   /** What this press still waits for before the operator can pick and type. */
   awaiting: Set<"overlay" | "page">;
@@ -309,7 +309,7 @@ export class AskHost {
     const session: Session = {
       id: `ask-${capturedAt}-${(sessions += 1)}`, generation: this.generation, capturedAt, coords, pointer: screen.getCursorScreenPoint(),
       windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, displays: displays.map((display) => coords.toNative(display.bounds)),
-      target: null, outlined: null, clickedAt: null, face: false, dragging: false, place: null, above: false, voided: false, pick: 0, turn: 0, early: null, awaiting: new Set(["overlay", "page"]), reads: new Map(), snapshots: new Map(), elements: new Map(),
+      target: null, outlined: null, face: false, dragging: false, place: null, above: false, voided: false, pick: 0, turn: 0, seen: false, early: null, awaiting: new Set(["overlay", "page"]), reads: new Map(), snapshots: new Map(), elements: new Map(),
     };
     this.session = session;
     this.late = setTimeout(() => this.neverReady(session), READY_DEADLINE_MS);
@@ -400,44 +400,39 @@ export class AskHost {
     if (this.deps.frames) {
       session.frames = this.deps.frames.read(windows.map((window) => window.id));
       // Windows' frames come later than the list; the outline and the hits follow them once they are in.
-      void session.frames.then((map) => this.applyFrames(session, map));
-    }
-    // What the operator did before the list was in is decided by it: the window they clicked, or whose region they
-    // dragged; a click that turns out to be on no window leaves the region as it was.
-    const { clickedAt, target } = session;
-    session.clickedAt = null;
-    const under = clickedAt && windowAt(windows, this.native(session, clickedAt));
-    if (under) {
-      this.nextPick(session);
-      session.early = { at: clickedAt!, region: target?.kind === "region" ? target : null, place: session.place };
-      this.retarget(session, { kind: "window", window: under }, clickedAt!);
-    } else if (target?.kind === "region") this.own(session, target, windows);
+      void session.frames.then((map) => {
+        if (this.session === session) this.deps.log.event("ask.frames", { frames: map.size, after_ms: Date.now() - session.capturedAt });
+        this.applyFrames(session, map);
+        this.settle(session);
+      });
+    } else this.settle(session);
     this.drawOverlays(session);
   }
 
-  /** Whose window a region is over, by the windows as they stand in `windows`, and its read from there: still the operator's one pick. */
-  private own(session: Session, target: Target & { kind: "region" }, windows: readonly PickWindow[]): void {
-    session.target = { ...target, window: regionWindow(windows, target.from, target.region) };
-    void this.read(session);
-  }
-
   /**
-   * An early click by the windows as a person sees them: on another window than the list said, or on none, which picks
-   * nothing and gives back the region it stood for. The operator did nothing new, so the keyboard stays where it is now.
+   * The windows are known as a person sees them, so what the operator did before is decided, once: the window under an
+   * early click, or whose region they dragged. A click that was on no window picks nothing, and all is as before it. The
+   * operator did nothing new, so the keyboard stays where it is now.
    */
-  private settle(session: Session, early: NonNullable<Session["early"]>, windows: readonly PickWindow[]): void {
-    const under = windowAt(windows, this.native(session, early.at));
-    if (under && under.id === session.target?.window.id) return;
-    if (under) {
-      session.target = { kind: "window", window: under };
-      void this.read(session);
-      return;
+  private settle(session: Session): void {
+    if (this.session !== session || !session.windows) return;
+    session.seen = true;
+    const { early } = session;
+    session.early = null;
+    if (early) {
+      const window = windowAt(session.windows, this.native(session, early.at));
+      session.target = window ? { kind: "window", window } : early.region;
+      if (!window && early.place) this.stand(session, early.place);
+      else if (!window) {
+        session.place = null;
+        this.pointer?.pass();
+      }
     }
-    if (early.place) this.stand(session, early.place);
-    if (early.region) return this.own(session, early.region, windows);
-    session.target = null;
-    session.turn += 1;
-    this.sendChoosing(session);
+    const { target } = session;
+    if (target?.kind === "region") session.target = { ...target, window: regionWindow(session.windows, target.from, target.region) };
+    if (early && !target) this.sendChoosing(session);
+    else if (early || target?.window === NO_WINDOW) void this.read(session);
+    this.drawOverlays(session);
   }
 
   /** The windows' own pictures and icons, kept only for the windows a pick can take. */
@@ -586,14 +581,19 @@ export class AskHost {
    * A click picks what the overlay outlined under it, by the ids it names: the
    * page tests the point against what it drew, in DIPs, and testing it again
    * here in native units could land on a neighbour at an edge (125 %, 150 %).
-   * Before the window list is in nothing is outlined, and the click waits for
-   * it; a click on no window (the desktop) picks nothing. Every click is a pick of its own, on what is picked already
+   * Before the window list is in nothing is outlined: the input opens at the
+   * click and its window is decided later (`settle`); a click on no window (the desktop) picks nothing. Every click is a pick of its own, on what is picked already
    * too: its picture may have been left out with `✕`, or a send may wait on it. What was read of its window stands.
    */
   private clicked(at: Point, windowId: string | null, elementId: string | null): void {
     const session = this.session!;
-    session.clickedAt = session.windows ? null : at;
-    const window = session.windows?.find((candidate) => candidate.id === windowId);
+    if (!session.windows) {
+      const before = session.early ?? { region: session.target?.kind === "region" ? session.target : null, place: session.place };
+      this.nextPick(session);
+      session.early = { ...before, at };
+      return this.retarget(session, { kind: "window", window: NO_WINDOW }, at);
+    }
+    const window = session.windows.find((candidate) => candidate.id === windowId);
     if (!window) return;
     const hit = elementId !== null ? session.elements.get(window.id)?.find((element) => element.id === elementId) : undefined;
     if (elementId !== null && !hit) return this.voidPick(session, window, "", at);
@@ -621,7 +621,6 @@ export class AskHost {
   private nextPick(session: Session): void {
     session.pick += 1;
     session.turn += 1;
-    session.clickedAt = null;
     session.early = null;
     session.voided = false;
   }
@@ -646,7 +645,7 @@ export class AskHost {
     const start = this.native(session, from);
     const region = dragRegion(start, this.native(session, to));
     session.dragging = false;
-    this.retarget(session, { kind: "region", from: start, window: session.windows ? regionWindow(session.windows, start, region) : NO_WINDOW, region }, to);
+    this.retarget(session, { kind: "region", from: start, window: session.seen ? regionWindow(session.windows!, start, region) : NO_WINDOW, region }, to);
   }
 
   /** The operator picked: the small window unfolds where they let go, or moves there with its words, and the pick is read. */
@@ -759,8 +758,8 @@ export class AskHost {
     const turn = (session.turn += 1);
     const current = () => this.session === session && session.turn === turn && session.generation === this.generation;
     this.sendReading(session, target);
-    // Whose window a region is over waits for the window list, which reads it again (`list`).
-    if (!session.windows) return;
+    // Whose window it is waits until the windows are known as a person sees them, and is read then (`settle`).
+    if (!session.windows || (target.window === NO_WINDOW && !session.seen)) return;
     const bare = target.window === NO_WINDOW;
     const [read, frames] = await Promise.all([
       bare ? Promise.resolve<WindowRead>({ snapshot: null, failure: null, readAt: session.capturedAt }) : this.readWindow(session, target.window),
@@ -837,15 +836,7 @@ export class AskHost {
         const refreshed = session.elements.get(window.id)?.find((el) => el.id === target.element.id);
         if (!refreshed) return this.voidPick(session, window, target.element.role, null);
         session.target = { kind: "element", window, element: refreshed };
-      } else if (target.kind === "region") {
-        // The list's bounds reach past the frame a person sees, so a region or a click beside a window was taken for its.
-        const owner = regionWindow(windows, target.from, target.region);
-        if (owner.id !== window.id) this.own(session, target, windows);
-        else session.target = { ...target, window };
-      } else {
-        session.target = { ...target, window };
-        if (session.early) this.settle(session, session.early, windows);
-      }
+      } else session.target = { ...target, window };
     }
     this.drawOverlays(session);
   }
@@ -1091,7 +1082,8 @@ export class AskHost {
         choosing: session.place === null && session.face,
         windows: session.windows ?? [],
         elementsByWindow: session.elements,
-        target: session.target,
+        // An early click has no window to clear yet, so nothing dims for it.
+        target: session.early ? session.early.region : session.target,
         cardAbove: session.above,
         t: this.deps.language().t,
       }),
