@@ -606,12 +606,18 @@ it("draws a room with the desktop's list: one dot per thread, the core's mark le
   }
 });
 
+it("recovers outside sources while reading older rows with no source", async () => {
+  const { deskRowOf } = await import("./botDesk");
+  expect(deskRowOf(row(1)).source).toBeUndefined();
+  expect(deskRowOf(row(2, { outside: "terminal" })).source).toBe("terminal");
+});
+
 // Mission-156, E3 and Doop frame ⑨: a bot's hotkey conversation is no post of its room's list; one line over the list
 // names where talk came from, its dot lit while an answer waits, and a press opens that conversation.
 it("keeps a bot's hotkey conversation off its room's list and opens it from the line over the list", async () => {
   const { q, all, serve, click, calls, unmount } = await connect();
   try {
-    await serve({ ...BOTS, rows: [row(11, { state: "done", mark: "done" }), row(15, { source: "hotkey", title: "캘린더에 넣기", unread: true, state: "done", mark: "done" })] });
+    await serve({ ...BOTS, rows: [row(11, { outside: "connection", connection: "Calendar", state: "done", mark: "done" }), row(15, { source: "hotkey", title: "캘린더에 넣기", unread: true, state: "done", mark: "done" })] });
     await click('[data-phone-tab="agents"]');
     await click('[data-phone-bot="deploy"] button');
     expect(all("[data-desk-thread-row]").map((one) => one.getAttribute("data-desk-thread-row"))).toEqual(["11"]);

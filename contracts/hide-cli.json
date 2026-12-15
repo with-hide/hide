@@ -4953,7 +4953,7 @@
             "bot_request_expired": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
             "bot_revoked": "This bot connection has ended. Run hide bot leave to clear its key. To reconnect, get a new code from the bot overview and run hide bot join <code>.",
             "bot_spawn_parent": "A tool is no agent's parent; run hide agent spawn without --parent and follow the agent with hide agent show and hide inbox",
-            "bot_talk_only": "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, omit --from on both, see where it stands with hide bot status and end it with hide bot leave; for anything else run hide directly on this computer",
+            "bot_talk_only": "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, start a new thread with hide bot send <bot> and use hide bot reply <n> only in a thread you started. The conversation is read-only. Omit --from on both, see where it stands with hide bot status and end it with hide bot leave; for anything else run hide directly on this computer",
             "bot_unavailable": "Start Hide on this machine, then run the same command again",
             "bot_unknown": "This machine has no Hide Bot bot with that id or name; ask the operator for the bot's id or name, then run the same command with it",
             "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes",
@@ -14036,7 +14036,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:c5524323d6cac71349464facffdb031ded098716cd3a48b8b91ffa0b4c8e729a",
+    "digest": "sha256:28057f9f058bbdc803715377422d6549709a49f13df038edc119ae77cf9a6687",
     "envelopes": {
         "access": {
             "answer": "value",
