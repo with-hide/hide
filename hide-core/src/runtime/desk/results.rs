@@ -35,13 +35,14 @@ impl Runtime {
         true
     }
 
-    fn desk_collect_results(&mut self, only: Option<u64>, now: u64) -> bool {
+    pub(super) fn desk_collect_results(&mut self, only: Option<u64>, now: u64) -> bool {
         let mut facts = None;
         let ready: Vec<_> = self
             .desk
             .threads
-            .lines()
-            .filter_map(|line| {
+            .bodies()
+            .filter_map(|body| {
+                let line = self.desk.threads.line(body.number)?;
                 if !line.reporting
                     || line.queued > 0
                     || line.stopped.is_some()
@@ -74,13 +75,14 @@ impl Runtime {
         if ready.is_empty() {
             return false;
         }
+        let settled: std::collections::BTreeSet<_> = ready
+            .iter()
+            .filter(|(_, _, _, end)| only.is_some() || end.saturating_add(SETTLE_MS) <= now)
+            .map(|(room, ..)| *room)
+            .collect();
         let mut changed = false;
         for &(room, thread, reply, at) in &ready {
-            if only.is_none()
-                && !ready.iter().any(|&(other, _, _, end)| {
-                    room == other && end.saturating_add(SETTLE_MS) <= now
-                })
-            {
+            if !settled.contains(&room) {
                 continue;
             }
             let Some(body) = self.desk.threads.body(thread) else {
@@ -219,6 +221,10 @@ impl Runtime {
         for line in self.desk.threads.lines().filter(|line| {
             line.bot == owner.bot
                 && line.source.is_none()
+                && !matches!(
+                    line.opener,
+                    crate::model::DeskThreadOpener::Connection { .. }
+                )
                 && self.desk.threads.rev(line.number) > since
         }) {
             let state =
@@ -275,6 +281,12 @@ mod tests {
         assert!(runtime.tick_desk_results(u64::MAX));
         let summary = sent(&rx);
         assert_eq!(summary.thread, ROOM);
+        summary
+            .receipt
+            .as_ref()
+            .unwrap()
+            .wait(crate::latest_file::DISK_WAIT)
+            .unwrap();
         assert!(
             summary.text.contains("completed alpha") && summary.text.contains("completed beta"),
             "{}",
@@ -380,6 +392,31 @@ mod tests {
             runtime.desk_with_changes(ROOM, "again".into(), true),
             "again"
         );
+    }
+
+    #[test]
+    fn a_follow_up_before_the_wake_does_not_replace_the_first_answer() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"first","start":"new"}})).unwrap();
+        let job = sent(&rx);
+        opened(&mut runtime, job.adapter);
+        finish(&mut runtime, job.tag, "first result");
+        call(
+            &mut runtime,
+            json!({"send":{"thread":job.thread,"text":"more"}}),
+        )
+        .unwrap();
+        let prompts = [sent(&rx), sent(&rx)];
+        let summary = prompts.iter().find(|send| send.thread == ROOM).unwrap();
+        assert!(summary.text.contains("[Result #1] first result"));
+        let work = prompts
+            .iter()
+            .find(|send| send.thread == job.thread)
+            .unwrap();
+        finish(&mut runtime, work.tag, "second result");
+        assert!(!runtime.tick_desk_results(u64::MAX));
+        assert!(runtime.desk.threads.line(job.thread).unwrap().unread());
     }
 
     #[test]

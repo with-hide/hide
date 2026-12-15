@@ -1842,6 +1842,16 @@ impl Runtime {
         if !left_out && !body.reply_room(line) {
             return Err("desk_queued_full");
         }
+        // A follow-up in the thread can arrive before the room's
+        // settling interval ends. Preserve the answer to the first ask.
+        if line.reporting
+            && let Some(origin) = line.origin
+        {
+            self.desk_collect_results(Some(origin.conversation), crate::links::now_ms());
+        }
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return Err("thread_not_found");
+        };
         line.agent = Some(agent);
         // A reply can release a process stop, but words alone cannot
         // prove that the account signed in again.
@@ -2350,6 +2360,7 @@ impl Runtime {
         // A message came: what was opened ahead of it is its thread's
         // ordinary seat from now (mission-132).
         held.preload = None;
+        let reporting = read.results;
         held.turn = Some(Turn {
             anchor: None,
             tag,
@@ -2379,9 +2390,13 @@ impl Runtime {
             DeskHostState::Starting
         });
         held.host.detail = None;
+        // Keep the prompt in seat order, including a stop sent right
+        // behind it. Only the seat waits for the room's receipt on disk.
+        let saved = self.desk.threads.changed_written(thread);
         self.order(Order::Seat(
             seat,
             SeatOrder::Send(seat::Send {
+                receipt: if reporting { saved } else { None },
                 tag,
                 thread,
                 adapter: agent,
@@ -2405,7 +2420,6 @@ impl Runtime {
                 bot: opening.bot,
             }),
         ));
-        self.desk.threads.changed(thread);
         // Hide AI reads the turn's start as a session's (PRD
         // bot-thread-analysis D-01, D-03).
         self.desk_label_turn(thread, true);

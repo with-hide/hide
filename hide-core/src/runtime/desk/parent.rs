@@ -177,6 +177,7 @@ pub(super) struct Fold {
 /// intake, and its end lines, marked read.
 #[derive(Default)]
 pub(in crate::runtime) struct Read {
+    pub(super) results: bool,
     pub(super) letters: Vec<String>,
     pub(super) ends: Vec<(String, u64)>,
     asks: Vec<(String, u64)>,
@@ -1232,6 +1233,7 @@ impl Runtime {
         {
             return None;
         }
+        let reporting = !results.is_empty();
         let mut text = results;
         let mut letters = Vec::new();
         if letters_open && let Ok(ledger) = self.delivery_state() {
@@ -1292,6 +1294,7 @@ impl Runtime {
         Some(Fold {
             text,
             read: Read {
+                results: reporting,
                 letters,
                 ends: ends
                     .into_iter()
