@@ -3,7 +3,8 @@
 - Code: `web/src/settings/ConnectDialog.tsx`, `web/src/settings/BotsTab.tsx`, `web/src/settings/deviceWays.css`, `web/src/externalTools.ts`, `web/src/accessCall.ts`, `web/src/components/desk/glance-connections.tsx`, `web/src/components/desk/post-author.tsx`, `web/src/components/sidebar-bots.tsx`, `web/src/mobile/BotsScreen.tsx`, `web/src/mobile/BotThread.tsx`, `web/src/mobile/botDesk.ts`, `hide-core/src/runtime/access.rs`, `hide-core/src/agent_state/tally/phone/bot_thread.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
-An outside program can join one bot to hand it work, read that bot's threads and answer its questions.
+An outside program can join one bot to hand it work and read its conversation and threads.
+It can reply only in threads it opened.
 A program on the same computer can also run Hide directly as the operator.
 The core keeps bot connections and waiting codes in its `access` section.
 Only this computer's own window can make or copy a code or disconnect a program.
