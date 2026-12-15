@@ -4,12 +4,13 @@
 // with the same words or someone else's new line says nothing, and then the
 // person is asked to look; nothing is ever pressed again for it.
 
+import { isDeepStrictEqual } from "node:util";
 import type { AdNode } from "../agentDesktop";
 import { hiddenByState, nodeRole, ownText } from "../roles";
 import { hasWords, isEditable, readFieldText } from "./box";
 import type { ElementIdentity } from "./contract";
-import { alike, entriesIn, findSameNode, nodesWhere, pathTo, readWhole, ROWS_ROLES } from "./find";
-import { entryWords, squash, type FinalCard } from "./final";
+import { alike, findSameNode, nodesWhere, pathTo, readWhole, ROWS_ROLES } from "./find";
+import { entryWords, itemIn, squash, type FinalCard } from "./final";
 import { saysNot } from "./finalWords";
 
 /** Parts drawn over a window that ask something, which an app may open before it does a step. */
@@ -24,37 +25,22 @@ function shown(tree: AdNode, skip: (node: AdNode) => boolean = () => false): AdN
   return [tree, ...(tree.children ?? []).flatMap((child) => shown(child, skip))];
 }
 
-/** How many of each `one` there are. */
-function counted(all: readonly string[]): Map<string, number> {
-  const out = new Map<string, number>();
-  for (const one of all) out.set(one, (out.get(one) ?? 0) + 1);
-  return out;
-}
-
-/** What is in `now` more often than in `then`. */
-function added(then: readonly string[], now: readonly string[]): string[] {
-  const left = counted(then);
-  return now.filter((one) => {
-    const had = left.get(one) ?? 0;
-    if (had > 0) left.set(one, had - 1);
-    return had === 0;
-  });
-}
-
 /** The innermost parts of `tree` that say `words` and nothing else. */
 const saying = (tree: AdNode, words: string): AdNode[] => {
   const says = (node: AdNode): boolean => squash(entryWords(node)) === words;
   return shown(tree).filter((node) => says(node) && !(node.children ?? []).some((child) => !hiddenByState(child.states) && says(child)));
 };
 
+/** The rows of `part` that say anything. */
+const rowsIn = (part: AdNode): AdNode[] => (part.children ?? []).filter((child) => !isBar(child) && !hiddenByState(child.states) && hasWords(entryWords(child)));
+
 /** What holds the line `node` as one of its rows: the list it is in, else the nearest part with more than one row of words. */
 function rowsAround(tree: AdNode, node: AdNode): { list: AdNode; rows: AdNode[]; at: number } | null {
   const line = pathTo(tree, node)!;
-  const worded = (part: AdNode): AdNode[] => (part.children ?? []).filter((child) => !isBar(child) && !hiddenByState(child.states) && hasWords(entryWords(child)));
   const holders = line.slice(0, -1).reverse();
-  const list = holders.find((part) => ROWS_ROLES.has(part.role)) ?? holders.find((part) => worded(part).length > 1);
+  const list = holders.find((part) => ROWS_ROLES.has(part.role)) ?? holders.find((part) => rowsIn(part).length > 1);
   if (!list) return null;
-  const rows = worded(list);
+  const rows = rowsIn(list);
   return { list, rows, at: rows.findIndex((row) => line.includes(row)) };
 }
 
@@ -90,13 +76,30 @@ function isMine(title: string, tree: AdNode, node: AdNode, around: { list: AdNod
   return right >= 0 && left > list.width * 0.2 && left > right * 2;
 }
 
+/** What a row says, times and read marks left out, since an app moves them from row to row by itself; `words` always counts. */
+const rowSays = (row: AdNode, words: string): string =>
+  shown(row).filter((one) => !(one.children ?? []).length).map((one) => ownText(one, nodeRole(one)).trim()).filter((one) => squash(one) === words || !NO_ONE.test(one)).map(squash).join("\n");
+
 /**
- * The words sent show as the person's own new line: said once more than
- * before, in the last row of their list or with only new rows after it, with
- * no mark in that row that it failed or still goes, and no longer in the
- * box. A line that stood there before, or that came into view because the
- * list moved, has old rows after it; a list either read shows only part of
- * may have held it all along.
+ * The rows `now` has after the ones `then` ended with: its first rows are
+ * the last of `then`, one by one, as a list keeps them when it only grew.
+ * Null when they are not, so nothing tells which of them are new.
+ */
+function grownBy(then: readonly string[], now: readonly AdNode[], says: (row: AdNode) => string): AdNode[] | null {
+  const rows = now.filter((row) => says(row) !== "");
+  const was = then.filter((one) => one !== "");
+  if (was.length === 0) return rows;
+  for (let kept = Math.min(was.length, rows.length); kept > 0; kept -= 1) {
+    if (rows.slice(0, kept).every((row, n) => says(row) === was[was.length - kept + n])) return rows.slice(kept);
+  }
+  return null;
+}
+
+/**
+ * The words sent show as the person's own new line: in the one row that says
+ * them among those their list grew by (`grownBy`), which says neither that
+ * it failed nor that it still goes, and no longer in the box. A list either
+ * read shows only part of may have held it all along.
  */
 function newLine(card: FinalCard, boxes: readonly ElementIdentity[], title: string, before: AdNode, after: AdNode): string | null {
   const sent = card.texts.map((one) => squash(one.text ?? "")).filter(Boolean);
@@ -104,33 +107,31 @@ function newLine(card: FinalCard, boxes: readonly ElementIdentity[], title: stri
   // Of a form's boxes the longest is what was written; the rest name who wrote it.
   const words = sent.reduce((a, b) => (b.length > a.length ? b : a));
   if (boxes.some((box) => squash(readFieldText(findSameNode(after, box))) === words)) return null;
-  const lines = saying(after, words);
-  if (lines.length !== saying(before, words).length + 1) return null;
-  const stood = new Set(shown(before).map((node) => squash(entryWords(node))).filter(Boolean));
-  const isNew = lines.some((node) => {
+  const isNew = saying(after, words).some((node) => {
     const around = rowsAround(after, node);
-    if (!around || around.at < 0 || !readWhole(around.list) || alike(before, around.list).some((list) => !readWhole(list))) return false;
+    if (!around || around.at < 0) return false;
+    const was = alike(before, around.list);
+    if (was.length !== 1 || !readWhole(around.list) || !readWhole(was[0]!)) return false;
+    const says = (row: AdNode): string => rowSays(row, words);
+    const grown = grownBy(rowsIn(was[0]!).map(says), around.rows, says);
     const row = around.rows[around.at]!;
+    if (!grown?.includes(row) || grown.filter((one) => says(one).split("\n").includes(words)).length !== 1) return false;
     // What the row says beside the words: a name, a time, or that it did not go.
     const beside = shown(row).filter((one) => !(one.children ?? []).length && squash(ownText(one, nodeRole(one))) !== words).map((one) => ownText(one, nodeRole(one)));
-    return !saysNot(beside) && around.rows.slice(around.at + 1).every((one) => !stood.has(squash(entryWords(one)))) && isMine(title, after, node, around, words);
+    return !saysNot(beside) && isMine(title, after, node, around, words);
   });
   return isNew ? "the words show as a new line of the operator's own" : null;
 }
 
-const entries = (tree: AdNode): string[] => entriesIn(tree).filter((node) => !hiddenByState(node.states) && !isBar(node)).map((node) => squash(entryWords(node))).filter(Boolean);
-
-/** Whether every list of `tree` was read whole: one that leaves rows out tells none of them gone. */
-const listsWhole = (tree: AdNode): boolean => nodesWhere(tree, (node) => ROWS_ROLES.has(node.role) && !hiddenByState(node.states)).every(readWhole);
-
-/** The item is gone from its list while everything that stood beside it is still there. */
+/** The item is gone from its very list, whose other rows all stand as they did, in order. */
 function itemGone(card: FinalCard, before: AdNode, after: AdNode): string | null {
-  if (!card.item || openedOver(before, after) || !listsWhole(before) || !listsWhole(after)) return null;
-  const then = entries(before);
-  const now = entries(after);
-  if (!then.includes(card.item)) return null;
-  const gone = added(now, then);
-  return gone.length === 1 && gone[0] === card.item && then.length > 1 ? "the item is no longer in its list" : null;
+  const held = itemIn(before, card.item);
+  if (!held || openedOver(before, after)) return null;
+  const lists = alike(after, held.list);
+  if (lists.length !== 1 || !readWhole(held.list) || !readWhole(lists[0]!)) return null;
+  const rows = (list: AdNode): string[] => rowsIn(list).map((row) => squash(entryWords(row)));
+  const left = rows(held.list).filter((one) => one !== card.item);
+  return left.length > 0 && left.length === rows(held.list).length - 1 && isDeepStrictEqual(rows(lists[0]!), left) ? "the item is no longer in its list" : null;
 }
 
 /** A dialog or a sheet that was not there before the press, when the app asks something of its own first. */
@@ -144,10 +145,11 @@ export function openedOver(before: AdNode, after: AdNode): AdNode | null {
  * known. Only the person's own new line or the one item gone tells it; a
  * page's words about a form or a payment are the person's to read. `boxes`
  * are the ones its words were in; `room`: both reads show the same room,
- * without which a line in the last row may be another room's; `title`: the
+ * without which a line or a list may be another room's; `title`: the
  * window's now.
  */
 export function receiptOf(card: FinalCard, boxes: readonly ElementIdentity[], before: AdNode, after: AdNode, room: boolean, title = ""): string | null {
+  if (!room) return null;
   if (card.kind === "delete") return itemGone(card, before, after);
-  return room && (card.kind === "send" || card.kind === "submit") ? newLine(card, boxes, title, before, after) : null;
+  return (card.kind === "send" || card.kind === "submit") ? newLine(card, boxes, title, before, after) : null;
 }

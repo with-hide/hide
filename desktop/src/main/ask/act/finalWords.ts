@@ -41,12 +41,19 @@ export function namedIn(label: string | undefined): FinalKind | null {
 /** An amount of money, as a button, a total or a receipt writes it. */
 const AMOUNT = /[₩$€£¥]\s*\d|\d[\d,.]*\s*(원|만원|천원|won|krw|usd|eur|円|元|块|달러)|(krw|usd|eur|jpy|cny)\s*\d/i;
 export const saysAmount = (text: string): boolean => AMOUNT.test(text);
+/** Every amount in `text`, as it is written there. */
+const amountsIn = (text: string): string[] => [...text.matchAll(new RegExp(AMOUNT.source, "gi"))].map((match) => match[0]);
+/** The one amount an approval is for: the button's own, else the only one beside it; none where several could be meant. */
+export function amountFor(label: string, about: string): string[] {
+  const found = new Set(saysAmount(label) ? amountsIn(label) : amountsIn(about));
+  return found.size === 1 ? [...found] : [];
+}
 
 /** Acts whose English word is a verb alone, and those that are a noun as often ("Post history", "New post"). */
 const VERBS = /^(pay|buy|check ?out|place|delete|remove|erase|send|submit|publish)$/;
 const NOUNS = /^(purchase|post)$/;
-/** What may stand after a noun that is meant as a verb. */
-const OBJECTS = /^(now|it|this|all|to|for|as|a|an|the|my|your|and|&)$/;
+/** What such a noun leads to when one of these ends the label; with anything else after it, it is the verb ("Post comment"). */
+const PLACES = /^(history|list|lists|settings?|options?|details?|office|card|board|status|method|methods|type|types|id|number|numbers|code|page|pages|archive|log|logs|info|information|preview|views?|stats|statistics|insights|activity|order|orders|내역|목록|기록|설정|정보)$/;
 
 const ASCII = /^[ -~]+$/;
 /** The label's own words, marks at their edges and any amount, count or shortcut beside them ("결제 10,000원", "전송 ⌘↩", "Pay $10") left out. */
@@ -57,29 +64,62 @@ const wordsIn = (said: string): string[] =>
  * The act a control called `label` does, or null when the label only
  * mentions one and leads somewhere ("결제 내역", "게시판 목록", "삭제된 항목",
  * "Post history"). One rule for every kind of control, since the same words
- * lead to the same place from a button as from a link: Korean, Japanese and
- * Chinese say the act last ("메시지 삭제", "12,000원 결제"), English first
- * ("Delete message", "Pay $10") or last ("Confirm and pay").
+ * lead to the same place from a button as from a link: English says the act
+ * first ("Delete message", "Pay $10", "Send to 김하나") or last ("Confirm and
+ * pay"), Korean, Japanese and Chinese say it last ("메시지 삭제", "12,000원
+ * 결제"), whatever language the rest is in.
  */
 export function namedAct(label: string | undefined): FinalKind | null {
   const all = wordsIn(bare(label));
   if (all.length === 0) return null;
-  if (all.every((word) => ASCII.test(word))) {
-    const [first, next] = [all[0]!, all[1]];
-    const last = all.at(-1)!;
-    const does = VERBS.test(first) || /^check out$/.test(`${first} ${next}`) || (NOUNS.test(first) && (next === undefined || OBJECTS.test(next)));
-    const ends = all.length > 1 && (VERBS.test(last) || last === "purchase" || /^check out$/.test(all.slice(-2).join(" ")));
-    return does || ends ? namedIn(all.join(" ")) : null;
-  }
-  const last = all.filter((word) => !ASCII.test(word)).at(-1)!;
-  const act = last.match(/(결제|구매|송금|이체|주문|삭제|지우기|보내기|보내줘|전송|제출|게시|발행|등록|支払う?|購入|決済|削除|送信|提出|投稿|支付|付款|购买|購買|下单|转账|删除|刪除|发送|發送|提交|发布|發佈)(する|します|하기)?$/);
+  const first = all[0]!;
+  const end = all.at(-1)!;
+  const ends = all.length > 1 && (VERBS.test(end) || end === "purchase");
+  if (VERBS.test(first) || (NOUNS.test(first) && !(all.length > 1 && PLACES.test(end)))) return namedIn(first) ?? namedIn(all.join(" "));
+  if (ends) return namedIn(end);
+  if (/^check out( |$)|(^| )check out$/.test(all.join(" "))) return "pay";
+  const act = all.filter((word) => !ASCII.test(word)).at(-1)?.match(/(결제|구매|송금|이체|주문|삭제|지우기|보내기|보내줘|전송|제출|게시|발행|등록|支払う?|購入|決済|削除|送信|提出|投稿|支付|付款|购买|購買|下单|转账|删除|刪除|发送|發送|提交|发布|發佈)(する|します|하기)?$/);
   return act ? (act[1] === "주문" ? "pay" : namedIn(act[1])) : null;
+}
+
+/** Keys a label or a description may name, which say nothing of what is done. */
+const KEYS = /^(ctrl|control|cmd|command|alt|option|opt|shift|meta|win|enter|return|space|tab|esc|escape|delete|backspace|[a-z0-9]|f\d{1,2}|[⌘⌃⌥⇧↩⏎⌫]+[a-z0-9]?)$/;
+/** Whether `label` is only keys ("Ctrl+Enter", "⌘↩", "Return"); a lone letter is a name ("B"). */
+export function isShortcut(label: string | undefined): boolean {
+  const parts = plain(label).split(/[\s+()-]+/).filter(Boolean);
+  return parts.every((part) => KEYS.test(part)) && parts.some((part) => /^(enter|return)$|[⌘⌃⌥⇧↩⏎]/.test(part) || (parts.length > 1 && /^(ctrl|control|cmd|command|alt|option|opt|shift|meta|win)$/.test(part)));
 }
 
 /** What a label that only counts beside something written does there. */
 export function namedBeside(label: string | undefined): FinalKind | null {
-  const said = bare(label);
+  const said = bare(label).replace(/^(reply|answer|comment) .*$/, (all, act: string) => (PLACES.test(all.split(" ").at(-1)!) ? all : act));
   return BESIDE.find(([, pattern]) => pattern.test(said))?.[0] ?? null;
+}
+
+/** What an app's own "are you sure" is made of, word by word, and nothing that names a thing: what it deletes, whom it sends to, how much. */
+const REASKS: readonly RegExp[] = [
+  /^(정말|정말로|진짜|이|해당|선택한|이대로|영구적으로|영구히|완전히|다시|후|후에는|한번|번|수|을|를|은|는|가|의|것)$/,
+  /^(항목|파일|메시지|메세지|대화|글|사진|작업|내용|동작|삭제|결제|전송|제출|게시|등록|주문|확인|알림)(을|를|이|가|은|는|의|도|에|후|후에는)?$/,
+  /^(삭제|결제|전송|제출|게시|등록|주문|진행|계속|복구|취소|확인)(하면|하기|하는|하시겠\S*|하겠\S*|하려면|할까요|할|한|합니다|해요|해도|됩니다|되며|되면|돼요|된)$/,
+  /^(할까요|하시겠습니까|하시겠어요|보낼까요|보내시겠\S*|보내면|지울까요|지우시겠\S*|지우면|되돌릴|되돌리기|없습니다|없어요|없고|없으며|됩니다|돼요)$/,
+  /^(are|you|sure|want|wish|like|would|to|do|really|delete|deleting|remove|removing|erase|send|sending|submit|pay|post|publish|this|the|that|item|file|message|photo|order|payment|entry|conversation|it|cannot|can|can't|not|be|undone|undo|reversed|recovered|restored|action|is|will|permanently|permanent|forever|deleted|removed|sent|continue|proceed|confirm|and|or|selected|once|again|a|an|if|from|here|please|warning|s|t|won|won't)$/,
+];
+/** The same for languages that put no space between words: what is left once these are taken out names something. */
+const REASKS_JOINED = /本当に|この|その|選択した|項目|ファイル|メッセージ|写真|操作|削除|送信|支払い?|購入|提出|投稿|実行|確認|しても?|よろしいです|しますか?|ですか|元に戻せません|取り消せません|できません|[をはがもか]|确定|確定|确认|確認|是否|删除|刪除|发送|發送|支付|付款|提交|发布|發佈|这个|這個|[此该該这這]|项目|項目|文件|照片|消息|信息|无法|無法|不能|不可|撤销|撤銷|恢复|恢復|永久|[要将將被后後吗嗎]/g;
+const PARTICLE = "(?:을|를|이|가|은|는|의|에|에게|께|로|으로|님|님을|님에게)?";
+
+/**
+ * Whether `said`, the words of a dialog, only asks again about what was
+ * confirmed: with `told` (names and amounts the operator saw) taken out,
+ * every word left is one such a question is made of. Any other word may name
+ * another thing, so this lists what may stand there and never what may not.
+ */
+export function onlyReasks(said: string, told: readonly string[]): boolean {
+  const escaped = (text: string): string => plain(text).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const left = [...told].filter((one) => /[\p{L}\p{N}]/u.test(one)).sort((a, b) => b.length - a.length)
+    .reduce((text, one) => text.replace(new RegExp(`(?<![\\p{L}\\p{N}]|\\p{N}[.,])${escaped(one)}${PARTICLE}(?![\\p{L}\\p{N}]|[.,]\\p{N})`, "gu"), " "), plain(said).replace(/’/g, "'"));
+  return left.split(/[^\p{L}\p{N}']+/u).map((word) => word.replace(/^'+|'+$/g, "")).filter(Boolean)
+    .every((word) => REASKS.some((known) => known.test(word)) || (!ASCII.test(word) && !/\p{Script=Hangul}/u.test(word) && word.replace(REASKS_JOINED, "") === ""));
 }
 
 export const saysYes = (label: string | undefined): boolean => YES.test(plain(label));

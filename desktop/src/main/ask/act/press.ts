@@ -2,8 +2,8 @@
 // control is called by.
 
 import type { AdNode } from "../agentDesktop";
-import { repeatsInnerText } from "../roles";
-import { namedAct, namedBeside, namedIn, plain, saysYes, type FinalKind } from "./finalWords";
+import { innerText, repeatsInnerText } from "../roles";
+import { isShortcut, namedAct, namedBeside, namedIn, plain, saysYes, type FinalKind } from "./finalWords";
 
 /** Roles a press acts on: one of these is never written into, whatever values it takes. */
 export const PRESSED_ROLES: ReadonlySet<string> = new Set(["button", "menubutton", "disclosure", "link", "tab", "menuitem", "option", "listitem", "treeitem"]);
@@ -34,12 +34,21 @@ export const actOf = (node: AdNode): FinalKind | null => (node.role === "tab" ||
 /** What a control that could mean anything sends when something is written beside it ("확인", "답장"), by its name. */
 export const besideOf = (node: AdNode): FinalKind | null => namedBeside(node.name) ?? namedBeside(node.description);
 
+const isName = (label: string | undefined): boolean => /[\p{L}\p{N}]/u.test(label ?? "") && !isShortcut(label);
+
+/** What a control is called: its name, or its description where that is a sign or a shortcut alone. */
+export const called = (node: AdNode): string => ([node.name, node.description].find(isName) ?? "").replace(/\s+/g, " ").trim();
+
 /**
- * Whether a control called `label` says what it does: a sign ("↑", "➤") is
- * no name, and one that could mean anything ("확인", "OK") says nothing. The
+ * Whether `node` says what it does, by what it is called or, with no name,
+ * the words in it: a sign ("↑", "➤") and a shortcut are no name, and one that
+ * could mean anything ("확인", "OK") says nothing, whatever describes it. The
  * one judge of it, for what a press reaches and for what is asked.
  */
-export const tellsItself = (label: string): boolean => /[\p{L}\p{N}]/u.test(label) && namedBeside(label) === null && !saysYes(label);
+export function tellsItself(node: AdNode): boolean {
+  const label = called(node) || innerText(node);
+  return isName(label) && namedBeside(label) === null && !saysYes(label);
+}
 
 /**
  * The hard-to-undo act a press on the last of `line` (the nodes from the

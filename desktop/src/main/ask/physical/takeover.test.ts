@@ -318,7 +318,7 @@ describe("screen control asks before anything moves", () => {
 });
 
 const CONFIRM: ActConfirm = {
-  kind: "send", press: { kind: "click" }, control: { role: "button", name: "전송" }, label: "전송", texts: [{ name: "메시지", text: "내일 봐요" }], whole: true, missing: false, near: "", about: "", item: null,
+  kind: "send", press: { kind: "click" }, control: { role: "button", name: "전송" }, label: "전송", texts: [{ name: "메시지", text: "내일 봐요" }], whole: true, missing: false, told: [], near: "", about: "", item: null,
   facts: { window: "w", room: "r", text: "t", control: "c", around: "" }, app: "KakaoTalk", windowId: "w-1", windowTitle: "나와의 채팅", pid: 11, said: false,
 };
 const needsConfirm = (over: Partial<ActConfirm> = {}) => ({ status: "needs_confirm", changed: false, message: "m", confirm: { ...CONFIRM, ...over }, read: {} });

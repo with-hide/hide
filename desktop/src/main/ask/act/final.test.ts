@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
-import { cardOf, changedFact, finalOf, type Final, type FinalPress } from "./final";
+import { cardOf, changedFact, finalOf, sameRoom, type Final, type FinalPress } from "./final";
 import { reachOf } from "./reach";
 import { openedOver, receiptOf } from "./receipt";
 import { confirmWords } from "../physical";
@@ -53,14 +53,17 @@ describe("which steps are hard to undo", () => {
   it("tells an act from a place that is called after one, by the same rule for a button as for a link", async () => {
     for (const role of ["button", "link", "menuitem", "group"]) {
       const on = (name: string) => kindOf(page(node(role, name, [], { available_actions: ["Click"] })), name);
-      for (const name of ["게시판 목록", "결제 내역", "결제 수단", "삭제된 항목", "대화를 삭제하는 방법", "Post history", "New post", "Purchase history"]) expect(await on(name), `${role} ${name}`).toBeNull();
-      for (const [name, kind] of [["결제 10,000원", "pay"], ["10,000원 결제하기", "pay"], ["Pay $10", "pay"], ["Confirm and pay", "pay"], ["전송 ⌘↩", "send"], ["Delete", "delete"], ["Post now", "submit"], ["선택한 파일 삭제", "delete"]] as const) expect(await on(name), `${role} ${name}`).toBe(kind);
+      for (const name of ["게시판 목록", "결제 내역", "결제 수단", "삭제된 항목", "대화를 삭제하는 방법", "Post history", "Post list", "New post", "Purchase history", "게시 목록"]) expect(await on(name), `${role} ${name}`).toBeNull();
+      for (const [name, kind] of [["결제 10,000원", "pay"], ["10,000원 결제하기", "pay"], ["Pay $10", "pay"], ["Confirm and pay", "pay"], ["전송 ⌘↩", "send"], ["Delete", "delete"], ["Post now", "submit"], ["Post comment", "submit"], ["Send to 김하나", "send"], ["Delete 사진 2", "delete"], ["김하나에게 send", "send"], ["선택한 파일 삭제", "delete"]] as const) expect(await on(name), `${role} ${name}`).toBe(kind);
     }
   });
 
   it("asks for a sign and for a name that could mean anything though only the page holds both it and what is written", async () => {
     for (const name of ["➤", "OK", "확인"]) expect(await kindOf(page(box("", "쓴 글", { role: "textarea" }), button(name)), name), name).toBe("submit");
     expect(await kindOf(page(box("", "쓴 글", { role: "textarea" }), button("도구")), "도구")).toBeNull();
+    // What describes it says nothing more: a shortcut, or anything beside a name that could mean anything.
+    for (const name of ["OK", "➤"]) for (const description of ["Ctrl+Enter", "⌘↩", "Return"]) expect(await kindOf(page(box("", "쓴 글", { role: "textarea" }), button(name, { description })), name), `${name} ${description}`).toBe("submit");
+    expect(await kindOf(page(box("", "쓴 글", { role: "textarea" }), button("B", { description: "Ctrl+B" })), "B")).toBeNull();
   });
 
   it("keeps a Return the key itself, called by what the one kind of button beside it does", async () => {
@@ -206,6 +209,16 @@ describe("who and how much a card is about", () => {
       expect(changedFact(asked.facts, (await cardFor(letter(one), "전송")).facts)).toBeNull();
       expect(changedFact(asked.facts, (await cardFor(letter(other), "전송")).facts)).toBe("room");
     }
+    // Other lines before it, or a header around it, leave no one out.
+    for (const around of [(who: AdNode) => [text("새 메시지"), who], (who: AdNode) => [node("group", "", [node("group", "", [text("새 메시지")]), node("group", "", [who])])], (who: AdNode) => [node("group", "", [node("group", "", [text("메일")])]), who]]) {
+      const asked = await cardFor(letter(...around(text("김하나"))), "전송");
+      expect(asked.near).toContain("김하나");
+      expect(changedFact(asked.facts, (await cardFor(letter(...around(text("박둘"))), "전송")).facts)).toBe("room");
+    }
+    // However far down: it is compared, and a card with no room for it says so.
+    const far = (who: string) => letter(...Array.from({ length: 12 }, (_, n) => text(`안내 ${n} ${"가".repeat(30)}`)), text(who));
+    const cut = await cardFor(far("김하나"), "전송");
+    expect([cut.whole, changedFact(cut.facts, (await cardFor(far("박둘"), "전송")).facts)]).toEqual([false, "room"]);
     // A search or a menu at the head of a page names no one.
     expect((await cardFor(letter({ role: "search", bounds: at(), children: [box("q", ""), node("group", "", [text("검색")])] }, text("김하나")), "전송")).near).toBe("김하나");
     // A new message is no other room, in a history drawn as plain groups too.
@@ -219,6 +232,12 @@ describe("who and how much a card is about", () => {
     expect(await cardFor(page(button("59,000원 결제")), "59,000원 결제")).toMatchObject({ label: "59,000원 결제", whole: true });
     expect(await cardFor(page(text("결제 수단"), button("결제하기")), "결제하기")).toMatchObject({ whole: false, missing: true });
     expect(await cardFor(page(button("삭제")), "삭제")).toMatchObject({ whole: false, missing: true });
+    // An amount the card has no room for is not on it.
+    for (const [long, missing] of [[35, false], [70, true]] as const) {
+      const card = await cardFor(page(button(`Pay for ${"a".repeat(long)} $10`)), `Pay for ${"a".repeat(long)} $10`);
+      const said = confirmWords({ ...card, app: "A", windowId: "w", windowTitle: "주문", pid: 1, said: false }, ((key: string, values?: { label?: string }) => `${key} ${values?.label ?? ""}`) as never);
+      expect([card.missing, `${said.line}${said.text}`.includes("$10"), said.note !== ""]).toEqual([missing, !missing, missing]);
+    }
     expect(await cardFor(page(node("group", "", [text("여행 계획"), button("삭제")])), "삭제")).toMatchObject({ about: "여행 계획", whole: true });
   });
 
@@ -260,6 +279,10 @@ describe("whether it was seen to be done", () => {
       "someone else's, by name": line("left", "내일 봐요", text("박둘")),
       "not told whose": line("left", "내일 봐요"),
     })) expect(await ends(room("", row)), what).toBeNull();
+    // The line it says is mine is an older one; the new one of the same words did not go.
+    const had = room("내일 봐요", line("right", "내일 봐요", text("오후 3:11")));
+    expect(await seen(had, "전송", room("", line("right", "내일 봐요", text("오후 3:11")), line("right", "내일 봐요", text("전송 실패"))))).toBeNull();
+    expect(await seen(had, "전송", room("", line("right", "내일 봐요"), line("right", "내일 봐요", text("오후 3:12"))))).toContain("own");
     // A list that leaves rows out may have held the line all along.
     const cut = room("", line("right", "내일 봐요"));
     nodesOf(cut, "list")[0]!.children_count = 9;
@@ -275,10 +298,21 @@ describe("whether it was seen to be done", () => {
   it("believes a delete by the one item gone, while the others are still there", async () => {
     const list = (...names: string[]) => page(node("list", "파일", names.map((name) => node("listitem", "", [text(name), button("삭제")]))));
     expect(await seen(list("가", "나", "다"), "삭제", list("나", "다"))).toContain("no longer");
+    // Another folder that holds the same others, another order, or two of the same name tell nothing.
+    expect(await seen(list("가", "나", "다"), "삭제", list("나", "다"), false)).toBeNull();
+    expect(await seen(list("가", "나", "다"), "삭제", list("다", "나"))).toBeNull();
+    expect(await seen(list("가", "가", "다"), "삭제", list("가", "다"))).toBeNull();
     // Rows the list says it has and the read does not give are not gone.
     const part = list("나", "다");
     nodesOf(part, "list")[0]!.children_count = 3;
     for (const after of [list("가", "나", "다"), list("다"), list(), page(), part]) expect(await seen(list("가", "나", "다"), "삭제", after)).toBeNull();
+  });
+
+  it("tells two rooms apart by a number alone, and takes the app's next pick in the list a delete was made in for no other room", () => {
+    const room = (title: string, head: string) => ({ title, tree: page(node("heading", head)) });
+    expect([sameRoom(room("상담", "상담"), room("상담", "상담")), sameRoom(room("상담 101", "상담"), room("상담 102", "상담")), sameRoom(room("상담", "101호"), room("상담", "102호"))]).toEqual([true, false, false]);
+    const folder = (side: string, on: string, ...names: string[]) => ({ title: "파일", tree: page(node("outline", "폴더", ["A", "B"].map((name) => node("treeitem", name, [], name === side ? { states: ["selected"] } : {}))), node("list", "파일", names.map((name) => node("listitem", name, [], name === on ? { states: ["selected"] } : {})))) });
+    expect([sameRoom(folder("A", "가", "가", "나", "다"), folder("A", "나", "나", "다"), "가"), sameRoom(folder("A", "가", "가", "나", "다"), folder("B", "나", "나", "다"), "가")]).toEqual([true, false]);
   });
 
   it("finds the app's own question that came up, and none that stood there before", () => {

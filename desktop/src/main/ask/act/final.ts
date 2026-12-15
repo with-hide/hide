@@ -21,9 +21,9 @@ import { hiddenByState, innerText, ownText, nodeRole, repeatsInnerText } from ".
 import type { PickWindow } from "../pick";
 import { hasWords, isEditable, isSecure, isSetting, normalizeFieldValue, pageAddress, readBox, searches } from "./box";
 import { isActivatingKey, isSendKey, normalizeKeyCombo, type ElementIdentity } from "./contract";
-import { entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo, ROWS_ROLES } from "./find";
-import { namedIn, saysAmount, saysYes, type FinalKind } from "./finalWords";
-import { actOf, besideOf, namedFinal, opens, takesPress, tellsItself } from "./press";
+import { alike, entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo, ROWS_ROLES } from "./find";
+import { amountFor, namedIn, onlyReasks, saysAmount, saysYes, type FinalKind } from "./finalWords";
+import { actOf, besideOf, called, namedFinal, opens, takesPress, tellsItself } from "./press";
 import { apart, plainKey, sharedParts, type Reached, type ReachedBox } from "./reach";
 import { digest, shownIn } from "./scene";
 
@@ -41,8 +41,6 @@ const ASKING_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog", "ale
 const DELETE_KEYS: ReadonlySet<string> = new Set(["delete", "backspace", "forwarddelete"]);
 /** Shortcuts every app keeps for editing, saving or looking something up, which send nothing. */
 const EDITING_KEYS: ReadonlySet<string> = new Set(["a", "b", "c", "f", "i", "k", "s", "u", "v", "x", "y", "z", "up", "down", "left", "right", "home", "end", "pageup", "pagedown", "tab", "escape", "esc", "backspace", "delete"]);
-
-const called = (node: AdNode): string => (hasWords(node.name ?? "") ? node.name! : (node.description ?? "")).replace(/\s+/g, " ").trim();
 
 /**
  * What a Return in the box at the end of `box` does, told by the buttons of
@@ -76,30 +74,25 @@ const askedAbout = (line: readonly AdNode[]): FinalKind | null => {
   return dialog ? asksAbout(dialog) : null;
 };
 
-/** Words that make a step reach more than one thing. */
-const MANY = /모든|모두|전체|전부|[2-9]\d* ?(개|건|장|명|곳)|1\d+ ?(개|건|장|명|곳)|(^|[^a-z])(all|every|everything|([2-9]\d*|1\d+) (items|files|messages|photos|people))([^a-z]|$)|すべて|全て|全部|所有/i;
-/** Words a dialog puts in quotes: what it asks about, by name. */
-const quoted = (words: string): string[] => [...words.matchAll(/[‘“"'「『]([^’”"'」』]+)[’”"'」』]/g)].map((match) => squash(match[1]!)).filter(Boolean);
-
 /**
  * The yes of `dialog`, which an app put up right as it was told to do the
  * step of `card`: its one control that says yes or is called by that act, in
- * a dialog that asks about the same act and names nothing else. Null when
- * any of that is not told, such as another entry of the list, another name
- * in quotes, or more than the one thing in its words.
+ * a dialog that only asks again about the same act (`onlyReasks`). Null when
+ * any of that is not told, such as one that names another thing, more than
+ * the one, or another amount than the card did.
  */
-export function yesOf(dialog: AdNode, card: FinalCard, before: AdNode): AdNode | null {
+export function yesOf(dialog: AdNode, card: FinalCard): AdNode | null {
   const about = asksAbout(dialog);
-  const yes = nodesWhere(dialog, (node) => takesPress(node) && Boolean(node.ref_id) && !hiddenByState(node.states) && !(node.states ?? []).includes("disabled") && (saysYes(node.name) || actOf(node) === card.kind));
+  const controls = nodesWhere(dialog, (node) => takesPress(node) && Boolean(node.ref_id) && !hiddenByState(node.states));
+  const yes = controls.filter((node) => !(node.states ?? []).includes("disabled") && (saysYes(node.name) || actOf(node) === card.kind));
   if (yes.length !== 1 || !(about === card.kind || (about === null && actOf(yes[0]!) === card.kind))) return null;
-  const words = [dialog.name ?? "", dialog.description ?? "", ...wordsOf(dialog)].join(" ");
-  const asked = [card.about, card.item ?? "", card.label, ...card.texts.map((one) => one.text ?? "")].join(" ");
-  const told = squash(asked);
-  // "삭제할까요?" about one thing is no yes to all of them.
-  const more = !saysAmount(words) && MANY.test(words) && !MANY.test(asked);
-  const others = entriesIn(before).map((entry) => squash(entryName(entry))).filter((name) => /\p{L}/u.test(name) && name.length > 1 && !told.includes(name));
-  return !more && quoted(words).every((name) => told.includes(name)) && !others.some((name) => squash(words).includes(name)) ? yes[0]! : null;
+  const words = (node: AdNode): string[] => (controls.includes(node) || hiddenByState(node.states) ? [] : [node.name ?? "", node.description ?? "", ownText(node, nodeRole(node)), ...(node.children ?? []).flatMap(words)]);
+  // The yes itself may name the thing too ("2장 삭제").
+  return onlyReasks([...words(dialog), yes[0]!.name ?? ""].join(" "), card.told) ? yes[0]! : null;
 }
+
+/** What `dialog` says and offers, wherever it stands: told before its answer to be still the one that came up. */
+export const askedWords = (dialog: AdNode): string => digest(nodesWhere(dialog, (node) => !hiddenByState(node.states)).map((node) => [node.role, node.name, node.description, ownText(node, nodeRole(node))]));
 
 /** A dialog as it stands, all that shows in it, so its answer goes to that very one. */
 export const dialogFact = (window: PickWindow, dialog: AdNode): string => digest(shownIn(window.bounds, dialog));
@@ -116,8 +109,7 @@ async function ofControl(tree: AdNode, control: AdNode, reaching: Reaching): Pro
     return { kind: named.kind, control, label: called(named.node) || label, boxes, more };
   }
   const beside = besideOf(control);
-  // An entry with no name of its own is told by the words in it.
-  if (beside || !tellsItself(label || wordsOf(control).join(" "))) {
+  if (beside || !tellsItself(control)) {
     const { reach, boxes, more } = await reaching(control, false);
     if (reach !== "clear") return { kind: beside ?? "submit", control, label, boxes, more };
   }
@@ -161,10 +153,12 @@ export async function finalOf(tree: AdNode, press: FinalPress, control: AdNode, 
   return { kind: boxes.length > 0 ? "submit" : "step", press, control, label: called(control) || (press.kind === "press" ? press.key : ""), boxes, more };
 }
 
-/** The most shown of what stands in the window beside its title. */
-const NEAR_MAX = 120;
+/** The most shown of what stands in the window beside its title; a card that leaves some out says so. */
+const NEAR_MAX = 300;
 /** The most shown of what a delete or a payment is about. */
 const ABOUT_MAX = 300;
+/** The most of the control's name the card's sentence says. */
+const LABEL_MAX = 60;
 
 /** One box's words on the card: what the box is called, its words, or null for a password box, which shows none. */
 export type FinalText = { name: string; text: string | null };
@@ -203,6 +197,8 @@ export type FinalCard = {
   near: string;
   /** The entry of a list that a delete takes away, as its words alone. */
   item: string | null;
+  /** The names and the one amount the card showed, which an app's own question may say again. */
+  told: string[];
   facts: FinalFacts;
 };
 
@@ -218,8 +214,8 @@ export const entryWords = (node: AdNode): string => {
 const entryName = (node: AdNode): string => wordsOf(node).find(hasWords) ?? ownText(node, nodeRole(node));
 const identityOf = ({ role, name, description, bounds }: AdNode): ElementIdentity => ({ role, name, description, bounds });
 
-/** The entries of the window's lists that are picked. */
-const picked = (tree: AdNode): AdNode[] => entriesIn(tree).filter((node) => (node.states ?? []).includes("selected"));
+/** The entries of the window's lists that are picked, those of the list `but` left out. */
+const picked = (tree: AdNode, but?: AdNode): AdNode[] => entriesIn(tree).filter((node) => (node.states ?? []).includes("selected") && !(but && pathTo(but, node)));
 
 const RECIPIENT = /^(to|cc|bcc|recipients?|send to|받는 ?(사람|이|분)|수신(인|자)?|참조|보낼 ?(곳|사람)|宛先|送信先|收件人|发送给)\s*:?$|^(to|받는 ?사람|宛先|收件人)\s*:/i;
 const own = (node: AdNode): string[] => [node.name, node.description, ownText(node, nodeRole(node))].map((one) => (one ?? "").replace(/\s+/g, " ").trim()).filter(Boolean);
@@ -228,9 +224,9 @@ const own = (node: AdNode): string[] => [node.name, node.description, ownText(no
  * What tells the room, the person or the document a window shows beside its
  * title, and nothing of what is said in it: its headings outside lists and
  * dialogs, everything beside a label that names recipients (a list of chips
- * too), and the first words of the page or the window, where an app puts a
- * name with no heading. The history, a status line and a page's answer are
- * none of these.
+ * too), and the lines at the head of the page or the window, where an app
+ * puts a name with no heading. The history and what is written are none of
+ * these.
  */
 function standing(tree: AdNode): string[] {
   const root = nodesWhere(tree, (node) => PAGE_ROLES.has(node.role) && wordsOf(node).length > 0)[0] ?? tree;
@@ -241,27 +237,44 @@ function standing(tree: AdNode): string[] {
     const labelled = children.some((child) => !isEditable(child) && own(child).some((one) => RECIPIENT.test(one)));
     return labelled ? children.flatMap((child) => [...own(child), ...nodesWhere(child, () => true).slice(1).flatMap(own)]) : children.flatMap(recipients);
   };
-  const first = (node: AdNode): string[] => {
-    const said = (node.children ?? []).filter((child) => !hiddenByState(child.states) && !ASIDE_ROLES.has(child.role) && !isEditable(child) && !isSetting(child) && !takesPress(child) && worded([ownText(child, nodeRole(child)), ...wordsOf(child)]).length > 0);
-    const [head] = said;
-    if (!head || ROWS_ROLES.has(head.role) || ASKING_ROLES.has(head.role)) return [];
-    return said.length === 1 && wordsOf(head).length > 0 ? first(head) : worded([ownText(head, nodeRole(head)), ...wordsOf(head)]).slice(0, HEAD_WORDS);
-  };
-  return [...headings(tree), ...recipients(root), ...first(root)].map((one) => one.replace(/\s+/g, " ").trim());
+  // The lines before the first list, box or part of parts, where what is said or written starts.
+  const lines: string[] = [];
+  const head = (node: AdNode): boolean =>
+    (node.children ?? []).filter((child) => !hiddenByState(child.states) && !ASIDE_ROLES.has(child.role) && !isSetting(child) && (isEditable(child) || !takesPress(child))).every((child) => {
+      const said = worded([ownText(child, nodeRole(child)), ...wordsOf(child)]);
+      if (endsHead(child)) return false;
+      if (said.length === 0) return (child.children ?? []).length === 0 || head(child);
+      // A header or a wrapper that comes first holds those lines; a part of parts after a line is where what is said starts.
+      if (!isLine(child)) return lines.length === 0 && head(child);
+      lines.push(said.join(" "));
+      return true;
+    });
+  head(root);
+  return [...headings(tree), ...recipients(root), ...lines].map((one) => one.replace(/\s+/g, " ").trim());
 }
 /** Parts at the head of a page that name no one: what finds something, or leads elsewhere. */
 const ASIDE_ROLES: ReadonlySet<string> = new Set(["search", "navigation", "toolbar", "menu", "tablist"]);
-/** The most words the head of a page is told by; more is a part of its text. */
-const HEAD_WORDS = 4;
+const endsHead = (node: AdNode): boolean => isEditable(node) || ROWS_ROLES.has(node.role) || ASKING_ROLES.has(node.role);
+/** Whether `node` is one line: words, or parts that each are words. */
+const isLine = (node: AdNode): boolean => (node.children ?? []).every((child) => !isEditable(child) && worded(wordsOf(child)).length === 0);
+
+/** The entry of the one list that says `item`, as its words alone, and that list; null when none or more than one does. */
+export function itemIn(tree: AdNode, item: string | null): { list: AdNode; entry: AdNode } | null {
+  const found = item === null ? [] : entriesIn(tree).filter((node) => !hiddenByState(node.states) && squash(entryWords(node)) === item);
+  return found.length === 1 ? { entry: found[0]!, list: pathTo(tree, found[0]!)!.at(-2) ?? tree } : null;
+}
 
 /**
  * Whether two reads of a window show the same room or document after a step
- * in it: its title, its page, the entries picked and what stands in it, but
- * for the counts among them, which the step itself moves.
+ * in it: its title, its page, the entries picked and what stands in it, word
+ * for word, since a number may be all that tells two rooms apart. With
+ * `item`, the entry a delete takes away, what is picked in that list is left
+ * out: the app picks another one there.
  */
-export function sameRoom(a: { title: string; tree: AdNode }, b: { title: string; tree: AdNode }): boolean {
-  const told = ({ title, tree }: { title: string; tree: AdNode }) => [title, ...standing(tree), ...picked(tree).map(entryName)].map((one) => one.replace(/\d+/g, ""));
-  return pageAddress(a.tree) === pageAddress(b.tree) && isDeepStrictEqual(told(a), told(b));
+export function sameRoom(a: { title: string; tree: AdNode }, b: { title: string; tree: AdNode }, item: string | null = null): boolean {
+  const list = itemIn(a.tree, item)?.list;
+  const told = ({ title, tree }: { title: string; tree: AdNode }, but?: AdNode) => [title, ...standing(tree), ...picked(tree, but).map(entryName)];
+  return pageAddress(a.tree) === pageAddress(b.tree) && isDeepStrictEqual(told(a, list), told(b, list && alike(b.tree, list)[0]));
 }
 
 /** The card and the facts of `final` in the read it was found in. */
@@ -288,21 +301,23 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
   // A send or a submit with no words to show is told as such, never by what is said around it.
   const about = final.kind === "send" || final.kind === "submit" ? "" : worded(part ? wordsOf(part, final.control) : item ? wordsOf(item) : []).join(" ").replace(/\s+/g, " ").trim();
   // What a person must see before they say yes, and this read does not give.
-  const missing = final.kind === "send" || final.kind === "submit" ? texts.length === 0 : final.kind === "pay" ? !saysAmount(`${about.slice(0, ABOUT_MAX)} ${final.label}`) : final.kind === "delete" && about === "";
+  const label = final.label.slice(0, LABEL_MAX);
+  const missing = final.kind === "send" || final.kind === "submit" ? texts.length === 0 : final.kind === "pay" ? !saysAmount(about.slice(0, ABOUT_MAX)) && !saysAmount(label) : final.kind === "delete" && about === "";
   const title = window.title.replace(/\s+/g, " ");
-  const near = [...new Set(standing(tree))].filter((one) => !title.includes(one) && !about.includes(one)).join(" · ");
+  const near = byWords ? [...new Set(standing(tree))].filter((one) => !title.includes(one) && !about.includes(one)).join(" · ") : "";
   const page = line.find((node) => PAGE_ROLES.has(node.role)) ?? tree;
   return {
     kind: final.kind,
     press: final.press,
     control: identityOf(final.control),
-    label: final.label.slice(0, 60),
+    label,
     texts,
-    whole: !missing && (final.kind === "delete" || (!final.more && boxes.every((box) => box.exact))),
+    whole: !missing && near.length <= NEAR_MAX && (final.kind === "delete" || (!final.more && boxes.every((box) => box.exact))),
     missing,
     about: clipped(about, ABOUT_MAX),
-    near: byWords ? clipped(near, NEAR_MAX) : "",
+    near: clipped(near, NEAR_MAX),
     item: final.kind === "delete" && item && !(asking && held === asking) ? squash(entryWords(item)) : null,
+    told: [...(item ?? part ? worded(wordsOf((item ?? part)!, final.control)) : []).filter((one) => !saysAmount(one)), ...texts.map((one) => one.text ?? ""), ...amountFor(label, about.slice(0, ABOUT_MAX))].map((one) => one.replace(/\s+/g, " ").trim()).filter(Boolean),
     facts: {
       window: digest([window.id, window.pid]),
       room: digest([window.title, pageAddress(tree), standing(tree), chosen.map(entryName)]),

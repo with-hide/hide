@@ -3145,6 +3145,13 @@ describe("a step the operator confirmed", () => {
     refusedFirst.world.change = () => void (refusedFirst.world.clickCalls.length > 0 && (refusedFirst.world.windows = other));
     expect(await confirmed(refusedFirst, asked)).toMatchObject({ outcome: "failed", code: "room" });
     expect(refusedFirst.world.posted).toEqual([]);
+    // The second way holds the words in the very turn it goes, after the arrow was drawn.
+    const edited = chat({ clickMode: "unsupported", postMode: "took" }, "win32");
+    const draft = await asks(edited);
+    let reads = 0;
+    edited.world.change = () => void (edited.world.clickCalls.length > 0 && (reads += 1) > 1 && (edited.world.fieldValue = "그 사이 고친 글"));
+    expect(await confirmed(edited, draft)).toMatchObject({ outcome: "failed", code: "text" });
+    expect(edited.world.posted).toEqual([]);
     const moved = chat();
     const card = await asks(moved);
     moved.world.change = () => void (moved.world.clickCalls.length > 0 && (moved.world.windows = other));
@@ -3203,6 +3210,34 @@ describe("a step the operator confirmed", () => {
       }
     });
 
+    it("goes on only with a question of the very amount that was allowed", async () => {
+      for (const [says, outcome, presses] of [["10,000원을 결제할까요?", "unconfirmed", 2], ["결제할까요?", "unconfirmed", 2], ["20,000원을 결제할까요?", "unconfirmed", 1], ["110,000원을 결제할까요?", "unconfirmed", 1], ["10,000달러를 결제할까요?", "unconfirmed", 1]] as const) {
+        const harness: Harness = makeHarness({
+          focus: "none",
+          change: (snapshot) => {
+            snapshot.tree.children = [{ role: "statictext", value: "정가 20,000원", bounds: at(10) }, { ref_id: "@x:pay", role: "button", name: "10,000원 결제", available_actions: ["Click"], bounds: at(60, 20, 120) }];
+            if (harness.world.clickCalls.length !== 1) return;
+            snapshot.tree.children.push({ role: "sheet", bounds: { x: 200, y: 200, width: 300, height: 200 }, children: [{ role: "statictext", value: says, bounds: at(210, 210, 200) }, ...["확인", "취소"].map((name, n) => ({ ref_id: `@x:yes${n}`, role: "button", name, available_actions: ["Click"], bounds: at(330, 210 + n * 100, 80) }))] });
+          },
+        });
+        expect(await confirmed(harness, await asks(harness, () => ({ kind: "click", ref: "@x:pay" }))), says).toMatchObject({ outcome });
+        expect(harness.world.clickCalls.length, says).toBe(presses);
+      }
+    });
+
+    it("stays stopped once it was told to, though the switch is on again by then", async () => {
+      const early = chat();
+      const asked = await asks(early);
+      let stopped = false;
+      early.world.change = () => void (stopped = true);
+      expect(await early.host.exclusive(() => early.host.confirmed(asked, conversation.conversationId, () => true, () => stopped))).toMatchObject({ outcome: "failed", code: "off" });
+      const late: Harness = deleting({ change: () => void (stopped = true) });
+      const card = await asks(late, () => ({ kind: "click", ref: "@x:del1" }));
+      stopped = false;
+      expect(await late.host.exclusive(() => late.host.confirmed(card, conversation.conversationId, () => true, () => stopped))).toMatchObject({ outcome: "unconfirmed" });
+      expect([received(early), late.world.clickCalls]).toEqual([0, ["@x:del1"]]);
+    });
+
     it("answers none once Ask with a hotkey is off, and presses nothing that was allowed before it", async () => {
       const harness: Harness = deleting({ change: () => void (harness.world.on = false) });
       expect(await confirmed(harness, await asks(harness, () => ({ kind: "click", ref: "@x:del1" })))).toMatchObject({ outcome: "unconfirmed" });
@@ -3223,6 +3258,10 @@ describe("a step the operator confirmed", () => {
         "something else": { says: ["12,000원을 결제할까요?"] },
         "everything": { says: ["모든 사진을 삭제할까요?"] },
         "more than the one": { says: ["사진 12장을 삭제할까요?"] },
+        "an item that was not in the list": { says: ["사진 4를 삭제할까요?"] },
+        "an item whose name holds the one's": { says: ["사진 22를 삭제할까요?"] },
+        "a person in plain words": { says: ["이하나 대화를 삭제할까요?"] },
+        "other words as soon as it stands": { change: (dialog, reads) => void (reads > 1 && (dialog.children![0]!.value = "이 항목을 삭제할까요?")) },
         "other words by then": { change: (dialog, reads) => void (reads > 2 && (dialog.children![0]!.value = "삭제할까요?")) },
       };
       for (const [what, asking] of Object.entries(others)) {

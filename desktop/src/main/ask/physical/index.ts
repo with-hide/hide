@@ -45,7 +45,7 @@ function placeOf(confirm: ActConfirm, t: TFunction<"translation">): string {
  */
 export function confirmWords(confirm: ActConfirm, t: TFunction<"translation">): { line: string } & ConfirmWords {
   const { kind, texts } = confirm;
-  const values = { place: placeOf(confirm, t), label: confirm.label.slice(0, 40) };
+  const values = { place: placeOf(confirm, t), label: confirm.label };
   const said = (text: string | null): string => text ?? t("native.ask.final.secret");
   const written = texts.length === 1 && texts[0]!.text !== null && kind === "send" ? texts[0]!.text : texts.map(({ name, text }) => (name ? `${name}: ${said(text)}` : said(text))).join("\n");
   // A payment's button may be the one place that says how much.

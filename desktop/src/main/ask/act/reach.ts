@@ -79,7 +79,7 @@ export function apart(box: readonly AdNode[], target: readonly AdNode[], sends =
   // A form's button sends that form's boxes alone, and a dialog's own answer none behind it, unless it says that it sends.
   if (target.slice(shared).some((node) => node.role === "form" || node.role === "search" || (!sends && OVER_PAGE.has(node.role)))) return true;
   if (rowsName && box.slice(shared).some((node) => ENTRY_ROLES.has(node.role))) return true;
-  return !sends && whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => tellsItself(words ?? ""));
+  return !sends && whole(box.slice(0, shared)) && tellsItself(pressed);
 }
 
 type Draft = { line: AdNode[]; reach: Exclude<Reach, "clear">; ask?: AdNode };

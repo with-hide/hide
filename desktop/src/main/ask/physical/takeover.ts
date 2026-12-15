@@ -71,7 +71,7 @@ export const SCREEN_PATH = "/app-screen";
 export type TakeoverDeps = {
   /** This app's process id, which every request id carries, so `hided` takes down only a gone host's questions. */
   ownPid: number;
-  act: { handle(raw: unknown): Promise<unknown>; exclusive<T>(job: () => Promise<T>): Promise<T>; confirmed(asked: ActConfirm, conversationId: string, begin: () => boolean): Promise<FinalOutcome> };
+  act: { handle(raw: unknown): Promise<unknown>; exclusive<T>(job: () => Promise<T>): Promise<T>; confirmed(asked: ActConfirm, conversationId: string, begin: () => boolean, halted: () => boolean): Promise<FinalOutcome> };
   /** Whether the mini draws request `id`'s `using` view, 멈추기 in it, waiting up to `ms`; a step runs only then. */
   miniShowing(id: string, ms: number): Promise<boolean>;
   /** Runs one allowed click or scroll with the real mouse (`step.ts` over `headed.ts`). */
@@ -406,8 +406,9 @@ export class Takeover {
 
   /** One confirmed step: pressed at most once, by the act host, after the journal has that it starts. */
   private async runFinal(request: Request, confirm: ActConfirm): Promise<void> {
-    if (!this.start(request)) return;
-    const ended = await this.deps.act.confirmed(confirm, request.conversationId, () => !this.quitting && this.deps.journal.begin(request.id, request.conversationId));
+    const stop = this.start(request);
+    if (!stop) return;
+    const ended = await this.deps.act.confirmed(confirm, request.conversationId, () => !this.quitting && this.deps.journal.begin(request.id, request.conversationId), () => stop.stopped || this.quitting);
     this.running = null;
     const outcome: ActScreenOutcome = { id: request.id, outcome: ended.outcome, did: ended.did };
     this.deps.journal.end(request.conversationId, outcome);
