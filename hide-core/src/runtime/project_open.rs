@@ -29,6 +29,7 @@ const MAX_OPENS: usize = 32;
 #[derive(Default)]
 pub(super) struct ProjectOpens {
     entries: VecDeque<ProjectOpen>,
+    pub(super) spawn: hide_node_link::panes::ProjectOpenLimit,
 }
 
 /// The longest request id an add may carry.
@@ -472,6 +473,10 @@ impl Runtime {
     }
 
     /// The deepest registered checkout on `device` that holds `path`.
+    pub(super) fn project_holds(&self, device: &str, path: &str) -> bool {
+        self.open_target(device, path).is_some()
+    }
+
     fn open_target(&self, device: &str, path: &str) -> Option<Target> {
         self.catalog_workspaces()
             .filter(|workspace| workspace.device_id == device && workspace.registered)

@@ -308,6 +308,18 @@ pub fn is_wire_absolute(path: &str) -> bool {
     path.starts_with('/') || windows::drive_rest(path).is_some()
 }
 
+/// A drive path copied on another machine, as its node spells it. Leave
+/// Unix paths alone: a backslash can be part of a file name there.
+pub fn device_folder(path: String) -> String {
+    if !path.starts_with('/')
+        && let Ok(wire) = windows::to_wire(&path)
+        && windows::drive_rest(&wire).is_some()
+    {
+        return wire;
+    }
+    path
+}
+
 /// The Windows path a POSIX shell word names on Windows, where Git Bash
 /// (MSYS2) and Cygwin mount each drive at `/c` and `/cygdrive/c`:
 /// `/c/work/x` is `C:\work\x`. `None` for a word that names no drive mount.

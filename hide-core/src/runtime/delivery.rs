@@ -1886,6 +1886,7 @@ impl Runtime {
         machine: Option<&str>,
         repo: Option<String>,
         branch: Option<&str>,
+        open: bool,
     ) -> Result<String, String> {
         use super::CheckoutKind;
         if branch.is_some() && bot_folder.is_some() {
@@ -1915,7 +1916,7 @@ impl Runtime {
             Some(CheckoutKind::Folder)
         } else if device == self.node.as_str() && self.desk_folder_holds(&folder) {
             // A worker's engine row never lends its folder to another thread.
-            None
+            return Err("spawn_desk_folder".into());
         } else {
             self.checkout_kind(device, &folder)
         };
@@ -1932,7 +1933,10 @@ impl Runtime {
         {
             return Err("spawn_project_loading".into());
         }
-        CheckoutKind::admit_spawn(kind, &folder)?;
+        // Only an explicit folder may need a node read, off this lock.
+        if kind.is_some() || !open {
+            CheckoutKind::admit_spawn(kind, &folder)?;
+        }
         Ok(folder)
     }
 
@@ -2282,6 +2286,18 @@ impl Runtime {
         {
             *name = self.machine_named(name)?;
         }
+        if let Command::Agents {
+            command:
+                crate::coordination::Command::Spawn {
+                    machine: Some(_),
+                    repo: Some(path),
+                    branch: None,
+                    ..
+                },
+        } = &mut command
+        {
+            *path = hide_platform::path::device_folder(std::mem::take(path));
+        }
         // A read or a start another machine's core runs is asked of it,
         // and nothing of it is prepared here (D-59, D-72).
         if let Some((forward, start)) = self.core_delivery_forward(&actor, &command)? {
@@ -2381,6 +2397,7 @@ impl Runtime {
                 .map(|record| record.repo.clone());
             // A retry keeps its admitted folder. For a new start, the
             // node's repository comes before any thread default.
+            let open = repo.is_some() && !*beside;
             let asked = match (admitted.as_ref(), repo.take()) {
                 (None, asked) => self
                     .prepare_worker_place(&actor, machine.as_deref(), intent, asked)?
@@ -2400,6 +2417,7 @@ impl Runtime {
                     machine.as_deref(),
                     asked,
                     branch.as_deref(),
+                    open,
                 )?,
             };
             *repo = Some(place);
