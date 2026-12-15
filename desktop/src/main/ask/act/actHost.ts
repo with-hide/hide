@@ -46,7 +46,7 @@ import {
   type PhysicalAction,
   type PhysicalPoint,
 } from "./contract";
-import { fieldValueMatches, findComposer, heldOnOneLine, inSecure, isEditable, isWritable, mayHideBox, normalizeFieldValue, pageAddress, readBox, readFieldText, sameBox, saysNothing, type BoxRead } from "./box";
+import { fieldValueMatches, findComposer, heldOnOneLine, inSecure, insertedInto, isEditable, isWritable, mayHideBox, normalizeFieldValue, pageAddress, readBox, readFieldText, sameBox, saysNothing, type BoxRead } from "./box";
 import { detectScrollChange, detectUiChange } from "./change";
 import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFocused, isNodeVisible, isWhole, pathTo, pinList, shownWhole, type PinnedList } from "./find";
 import { pressSends } from "./press";
@@ -1466,8 +1466,8 @@ export class ActHost {
     const typedJudge = async (after: ReadSession): Promise<string | null> => {
       const now = await this.wordsNow(after, node);
       if (now === null || now === beforeText || !now.includes(typed)) return null;
-      // Words that came in beside the typed ones are another hand's.
-      if (owned && now.length === beforeText.length + typed.length) this.keepMine(request, after, node, now);
+      // Hide's alone only when it is the words before with the typed ones put in: any other change is another hand's.
+      if (owned && insertedInto(beforeText, typed, now)) this.keepMine(request, after, node, now);
       return "typed text verified";
     };
     const first = await this.settle(await this.attempt(this.written(session, node, held, (run, ms) => run(timed(["type"], [targetRef, text], ms))), window, id, typedJudge), node, window, id, typedJudge);

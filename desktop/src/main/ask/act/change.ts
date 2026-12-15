@@ -3,10 +3,7 @@
 import type { AdNode, AdRect } from "../agentDesktop";
 import { normalizeFieldValue, readFieldText } from "./box";
 import type { ActReadView } from "./contract";
-import { findSameNode, isWhole, nodesWhere, pathTo } from "./find";
-
-/** Containers an element's effect shows inside: a sheet, a dialog or a form it belongs to. */
-export const REGION_ROLES = new Set(["dialog", "alertdialog", "sheet", "alert", "form", "popover", "menu"]);
+import { findSameNode, isWhole, nodesWhere, pathTo, REGION_ROLES } from "./find";
 
 /**
  * Where an act on `target` shows its effect: the sheet, dialog or form it is

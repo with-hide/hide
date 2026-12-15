@@ -2,29 +2,30 @@
 //
 // A draft is a box that holds words, one whose words were not read, a box
 // Hide wrote into in a turn still under way, or a part a read left out. A
-// press reaches a draft unless the read shows the two apart: the box sits in
-// a part that is sent alone (a form, a search, a dialog, a sheet, a popover,
-// a menu) or in a row of a list, and the press is outside it; the press is in
-// a page the box is not in; or the two share nothing but the window, or a
-// page, as a whole, in no such part together, and the press is on a control that says what it is. A
-// press on a row, or a part of one, that holds the box selects the row. A
+// press reaches a draft unless the read shows the two apart:
+//
+// - the box sits in a part that is sent alone (a form, a search, a dialog, a
+//   sheet, a popover, a menu) and the press is outside it;
+// - the press is in a page the box is not in;
+// - no such part holds both, and the box sits in a row of a list the press is
+//   outside of; or the two share nothing but the window, or a page, as a
+//   whole, and the press is on a control that says what it is.
+//
+// A press on a row, or a part of one, that holds the box selects the row. A
 // press inside the box, on anything else that holds it, or on a control with
-// no name is never apart. A key goes to what has the focus, and one with a modifier is
-// an app's shortcut, which may reach anything in the window.
+// no name is never apart. A key goes to what has the focus, and one with a
+// modifier is an app's shortcut, which may reach anything in the window.
 
 import type { AdNode, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
 import { hasWords, isEditable, normalizeFieldValue, readBox, saysNothing } from "./box";
-import { REGION_ROLES } from "./change";
-import { ENTRY_ROLES, isCut, PAGE_ROLES, pathTo } from "./find";
+import { ENTRY_ROLES, isCut, PAGE_ROLES, pathTo, SENT_ALONE } from "./find";
 
 /** What a press reaches, worst first: a box Hide wrote into this turn, words, something not read, or nothing. */
 export type Reach = "written" | "text" | "unknown" | "clear";
 const RANK: Record<Reach, number> = { clear: 0, unknown: 1, text: 2, written: 3 };
 const worse = (a: Reach, b: Reach): Reach => (RANK[a] >= RANK[b] ? a : b);
 
-/** Parts a box is sent from alone: a form, a search, and what is drawn over the window. */
-const SENT_ALONE: ReadonlySet<string> = new Set([...REGION_ROLES, "search"]);
 /** Boxes a read says nothing of are asked themselves, at most this many for one press; past it they stay unread. */
 export const MAX_ASKED = 4;
 
@@ -33,14 +34,8 @@ export type AskBox = (box: AdNode) => Promise<string | null>;
 
 const shown = (node: AdNode): AdNode[] => (node.children ?? []).filter((child) => !hiddenByState(child.states));
 
-/**
- * Whether `line`, from the window down, is the window or a page as a whole:
- * each part after the last page the one part shown in what holds it, and
- * none of them a part that is sent alone (a form that fills its page is
- * still one form).
- */
+/** Whether `line`, from the window down, is the window or a page as a whole: each part after the last page the one part shown in what holds it. */
 function whole(line: readonly AdNode[]): boolean {
-  if (line.some((node) => SENT_ALONE.has(node.role))) return false;
   let from = 0;
   line.forEach((node, index) => void (PAGE_ROLES.has(node.role) && (from = index)));
   return line.slice(from + 1).every((node, index) => shown(line[from + index]!).length === 1 && shown(line[from + index]!)[0] === node);
@@ -54,8 +49,11 @@ export function apart(box: readonly AdNode[], target: readonly AdNode[]): boolea
   if (shared === target.length && shared < box.length) return target.some((node) => ENTRY_ROLES.has(node.role));
   // One holds the other, or they are not of one window.
   if (shared === 0 || shared === box.length || shared === target.length) return false;
-  if (box.slice(shared).some((node) => SENT_ALONE.has(node.role) || ENTRY_ROLES.has(node.role))) return true;
+  if (box.slice(shared).some((node) => SENT_ALONE.has(node.role))) return true;
   if (target.slice(shared).some((node) => PAGE_ROLES.has(node.role))) return true;
+  // Both in one part that is sent alone: its button sends every box of it, one in a row of a list in it too.
+  if (box.slice(0, shared).some((node) => SENT_ALONE.has(node.role))) return false;
+  if (box.slice(shared).some((node) => ENTRY_ROLES.has(node.role))) return true;
   const pressed = target[target.length - 1]!;
   return whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => hasWords(words ?? ""));
 }
