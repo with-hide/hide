@@ -125,7 +125,8 @@ It lists every one of them, the one that moved last first, under the day it last
 It reads 50 at a time as the list nears its end (`useThreadPages`, `desk_thread_call` `threads`), draws every row the window's section holds as the section has it now, and makes no call for a bot whose every thread the section holds.
 The field finds threads by their title, by words said in them and by `#n`: what the window holds is judged at once, and the core reads the rest, the one that moved last first, a bounded part at a time and off its lock, archived parts included, the page saying `찾는 중…` until it has read them all.
 A row found by words said in it shows the line that holds them, lit, in place of its own, and its press opens the thread at that message.
-A thread that moves while the list is read or searched stands ahead of what is still to be read, so what moved since is read by itself and none is passed over (`until`).
+A thread that moves while the list is read or searched stands ahead of what is still to be read, so what changed since is read by itself and none is passed over (`since`, by the core's count of changes, since two can move in one millisecond).
+A list whose connection closed is read again from its top once it is back.
 Another word or leaving the page ends the search at the part under way, and closing the window does too.
 A thread whose record could not be read whole is never taken for one without the words: the list ends in `스레드 n개는 다 읽지 못했어요` with `다시 시도`, which searches again from the top.
 Over the list stand the chips `전체`, each project the bot's threads worked in and `프로젝트 없음`, with how many threads each lists, once there is something to choose between; the picked one is the room's filter the core keeps (`desk.lane.bot_filters`), which a press on a project in 개요's `프로젝트` picks too.

@@ -1,3 +1,4 @@
+import type { TFunction } from "i18next";
 import type { DeskJob } from "../../desk";
 import type { NowPart, NowSection } from "../../deskNow";
 import type { ThreadPages } from "../../useThreadPages";
@@ -10,10 +11,15 @@ import { ReadState } from "./all-threads";
 import { GlanceGroup, MoreLine } from "./glance-panel";
 import { ThreadRow, type ThreadRowPresses } from "./thread-row";
 
+/** A group's number as it is drawn: `12+` while there can be more of them. */
+const countWords = (part: NowPart): string => `${part.count}${part.atLeast ? "+" : ""}`;
+
+const groupWords = (part: NowPart, t: TFunction<"translation">): string => `${t("desk.now.count", { group: agentGroupTitle(part.group, t), count: part.count })}${part.atLeast ? "+" : ""}`;
+
 /** The counts in words, for a control's name: `내 차례 2, 읽을 것 1, 작업 중 3`. */
 function useNowWords(parts: readonly NowPart[]): string {
   const { t } = useInterfaceTranslation();
-  return parts.map((part) => t("desk.now.count", { group: agentGroupTitle(part.group, t), count: part.count })).join(", ");
+  return parts.map((part) => groupWords(part, t)).join(", ");
 }
 
 /**
@@ -28,7 +34,7 @@ export function NowButton({ parts, onOpen }: { parts: readonly NowPart[]; /** No
   return (
     <Hint label={`${words} · ${t("desk.now.open")}`}>
       <Button variant="outline" size="sm" aria-label={`${words}, ${t("desk.now.open")}`} className="h-(--size-control-compact) gap-sm rounded-full px-sm font-mono text-caption font-normal tabular-nums text-subtle-foreground" data-desk-head-now={parts.map((part) => `${part.group}:${part.count}`).join(" ")} onClick={onOpen}>
-        <BadgeMarks parts={parts.map((part) => ({ state: part.mark as "turn" | "done" | "going", mark: part.mark, count: part.count }))} />
+        <BadgeMarks parts={parts.map((part) => ({ state: part.mark as "turn" | "done" | "going", mark: part.mark, count: countWords(part) }))} />
       </Button>
     </Hint>
   );
@@ -54,10 +60,10 @@ export function NowGroups({ sections, rest = null, conversation, jobs, presses }
   return (
     <>
       {sections.map((section) => (
-        <GlanceGroup key={section.group} name={agentGroupTitle(section.group, t)} count={section.count} label={t("desk.now.count", { group: agentGroupTitle(section.group, t), count: section.count })} data-desk-now-group={section.group}>
+        <GlanceGroup key={section.group} name={agentGroupTitle(section.group, t)} count={countWords(section)} label={groupWords(section, t)} data-desk-now-group={section.group}>
           {section.lines.map((line) => <ThreadRow key={line.thread} thread={line.thread} row={line.row} ask={line.ask} jobs={jobs} end={line.thread === conversation ? "ago" : section.group === "working" ? "worked" : "number"} presses={presses} />)}
-          {section.group === "done" && rest && section.count > section.lines.length ? (
-            rest.pages.state === "ready" ? <MoreLine label={t("desk.glance.more", { count: section.count - section.lines.length })} open={false} onToggle={rest.onMore} data="reads" /> : <ReadState pages={rest.pages} empty={null} />
+          {section.group === "done" && rest && (section.atLeast || section.count > section.lines.length) ? (
+            rest.pages.state === "ready" ? <MoreLine label={section.atLeast ? t("desk.list.postMore") : t("desk.glance.more", { count: section.count - section.lines.length })} open={false} onToggle={rest.onMore} data="reads" /> : <ReadState pages={rest.pages} empty={null} />
           ) : null}
         </GlanceGroup>
       ))}

@@ -43,8 +43,8 @@ type Pages = {
   rows: DeskThreadRow[];
   hits: ReadonlyMap<number, DeskThreadHit>;
   next: DeskThreadSpot | null;
-  /** The thread that had moved last when the list was read: what moved after it is read by itself (`until`). */
-  newest: DeskThreadSpot | null;
+  /** How far the threads had changed when the list was first read: what changed after is read by itself (`since`). */
+  rev: number | null;
   /** Threads a find could not read whole and has found nothing in. */
   unreadable: ReadonlySet<number>;
   state: "reading" | "ready" | "failed";
@@ -73,6 +73,9 @@ function joined(pages: Pages, { rows, hits, unreadable }: DeskThreadsPage): Page
   return { ...pages, rows: all, hits: new Map([...pages.hits, ...hits.map((hit) => [hit.thread, hit] as const)]), unreadable: new Set([...pages.unreadable, ...unreadable].filter((thread) => !found.has(thread))) };
 }
 
+/** The threads in 읽을 것, as the core lists them now. */
+const toRead = (): ReadonlySet<number> => new Set(useShellStore.getState().deskThreads?.reads);
+
 /** The next older rows of `bot` on a core that pages them by number, those `keep` takes; where it goes on says the number alone. */
 async function olderRows(bot: string, from: DeskThreadSpot | null, keep: (row: DeskThreadRow) => boolean): Promise<CallAnswer<DeskThreadsPage>> {
   const before = from?.thread ?? useShellStore.getState().deskThreads?.rows[0]?.number ?? Number.MAX_SAFE_INTEGER;
@@ -80,13 +83,14 @@ async function olderRows(bot: string, from: DeskThreadSpot | null, keep: (row: D
   if (!answer.ok) return answer;
   const { rows, more } = answer.value;
   const oldest = rows[0];
-  return { ok: true, value: { rows: rows.filter(keep), hits: [], next: more && oldest ? { at_unix_ms: 0, thread: oldest.number } : null, newest: null, unreadable: [] } };
+  return { ok: true, value: { rows: rows.filter(keep), hits: [], next: more && oldest ? { at_unix_ms: 0, thread: oldest.number } : null, rev: 0, unreadable: [] } };
 }
 
 /**
  * The list `bot`, `outside`, `filter`, `find` and `unread` (only what is in 읽을 것) name, read while `on`. A thread that
- * moves stands ahead of every page read later, so a list that moved is caught up from its top: a find reads only what
- * moved since, and any other list is read again as far as it stood.
+ * moves stands ahead of every page read later, so a list that changed is caught up from its top: a find reads only what
+ * changed since, and any other list is read again as far as it stood. A list that comes back after its socket closed is
+ * another to the core, which may be another core, and is read from its top.
  */
 export function useThreadPages({ bot, outside = false, filter = null, find = "", unread = false, on = true }: { bot: string; outside?: boolean; filter?: DeskBotFilter | null; find?: string; unread?: boolean; on?: boolean }): ThreadPages {
   const section = useShellStore((s) => s.deskThreads);
@@ -94,26 +98,28 @@ export function useThreadPages({ bot, outside = false, filter = null, find = "",
   const own = botThreads(section, bot);
   // A core before `threads` pages its threads by number alone (`list`), so its older rows are read on that way.
   const legacy = own !== null && own.listed === undefined;
-  const asks = on && own !== null && (legacy ? own.more && !unread : words !== "" || unread || own.more);
+  const asks = on && own !== null && (legacy ? own.more : words !== "" || unread || own.more);
+
   const want = JSON.stringify([bot, outside, filter, words, unread]);
-  const fresh = useMemo((): Pages => ({ of: want, rows: [], hits: NO_HITS, next: null, newest: null, unreadable: NONE, state: "reading" }), [want]);
+  const fresh = useMemo((): Pages => ({ of: want, rows: [], hits: NO_HITS, next: null, rev: null, unreadable: NONE, state: "reading" }), [want]);
   const [pages, setPages] = useState<Pages>({ ...fresh, of: "" });
   // The reading under way: another want, or this list gone, lets it go, and its answer changes nothing.
   const reading = useRef<object | null>(null);
   // This list to the core, and the turn of it that reads (`deskThreadsSearch`).
-  const [list] = useState(() => crypto.randomUUID());
+  const list = useRef("");
+  if (list.current === "") list.current = crypto.randomUUID();
   const turn = useRef(0);
   // What the snapshot said when the list was last read or caught up.
   const readAt = useRef({ want: "", rev: 0, sweep: 0 });
 
   /** Asks until `enough`, from `cursor` on, and gives each answer to `take`; whether it came to its end, neither refused nor let go. */
-  const ask = useCallback(async (cursor: DeskThreadSpot | null, until: DeskThreadSpot | null, take: (page: DeskThreadsPage) => { enough: boolean }): Promise<"done" | "failed" | "gone"> => {
+  const ask = useCallback(async (cursor: DeskThreadSpot | null, since: number | null, take: (page: DeskThreadsPage) => { enough: boolean }): Promise<"done" | "failed" | "gone"> => {
     const mine = {};
     reading.current = mine;
     for (let from = cursor; ; ) {
       const answer = legacy
-        ? await olderRows(bot, from, (row) => fromOutside(row) === outside && passesFilter(row, filter) && (words === "" || says(row, words)))
-        : await callDeskThreads({ threads: { bot, place: outside ? "outside" : "room", filter, find: words, from, ...(until ? { until } : {}), ...(unread ? { unread } : {}), search: { list, turn: turn.current } } });
+        ? await olderRows(bot, from, (row) => fromOutside(row) === outside && passesFilter(row, filter) && (words === "" || says(row, words)) && (!unread || toRead().has(row.number)))
+        : await callDeskThreads({ threads: { bot, place: outside ? "outside" : "room", filter, find: words, from, ...(since === null ? {} : { since }), ...(unread ? { unread } : {}), search: { list: list.current, turn: turn.current } } });
       if (reading.current !== mine) return "gone";
       if (!answer.ok) {
         useShellStore.getState().noteDiagnostic(`desk threads: ${answer.code}`);
@@ -126,7 +132,7 @@ export function useThreadPages({ bot, outside = false, filter = null, find = "",
         return "done";
       }
     }
-  }, [want, legacy, list]);
+  }, [want, legacy]);
 
   /** Reads on from `base` until `least` more threads came or none is left; each answer is drawn as it comes unless it replaces what stands (`quiet`). */
   const read = useCallback(async (base: Pages, least: number, quiet: boolean) => {
@@ -134,8 +140,8 @@ export function useThreadPages({ bot, outside = false, filter = null, find = "",
     let now = base;
     if (!quiet) setPages({ ...now, state: "reading" });
     const came = await ask(base.next, null, (page) => {
-      // The first page alone says what had moved last before anything was read.
-      now = { ...joined(now, page), next: page.next, newest: now.newest ?? page.newest };
+      // The first page alone says how far the threads had changed before anything was read.
+      now = { ...joined(now, page), next: page.next, rev: now.rev ?? page.rev };
       const enough = now.rows.length >= end;
       if (!quiet) setPages({ ...now, state: enough || !page.next ? "ready" : "reading" });
       return { enough };
@@ -146,19 +152,19 @@ export function useThreadPages({ bot, outside = false, filter = null, find = "",
     } else if (came === "done" && quiet) setPages({ ...now, state: "ready" });
   }, [ask, fresh]);
 
-  /** Reads what moved since `base` was read, whatever is still left of it to read on. */
-  const catchUp = useCallback(async (base: Pages, until: DeskThreadSpot) => {
+  /** Reads what changed since `base` was read, whatever is still left of it to read on. */
+  const catchUp = useCallback(async (base: Pages, since: number) => {
     let now = base;
-    let newest: DeskThreadSpot | null = null;
-    const came = await ask(null, until, (page) => {
+    let rev: number | null = null;
+    const came = await ask(null, since, (page) => {
       now = joined(now, page);
-      newest ??= page.newest;
+      rev ??= page.rev;
       return { enough: false };
     });
     if (came === "failed") {
       readAt.current = { ...readAt.current, rev: -1 };
       setPages({ ...base, state: "failed" });
-    } else if (came === "done") setPages({ ...now, newest: newest ?? until, state: "ready" });
+    } else if (came === "done") setPages({ ...now, rev: rev ?? since, state: "ready" });
   }, [ask]);
 
   useEffect(() => {
@@ -170,7 +176,7 @@ export function useThreadPages({ bot, outside = false, filter = null, find = "",
     return () => {
       if (typing !== null) window.clearTimeout(typing);
       // The core stops a find nobody waits for before its next file; any other read is over by then.
-      if (words !== "" && !legacy && reading.current !== null) void callDeskThreads({ threads_stop: { list, turn: turn.current } });
+      if (words !== "" && !legacy && reading.current !== null) void callDeskThreads({ threads_stop: { list: list.current, turn: turn.current } });
       reading.current = null;
     };
   }, [fresh, asks, legacy, read]);
@@ -192,10 +198,25 @@ export function useThreadPages({ bot, outside = false, filter = null, find = "",
     const at = readAt.current;
     if (!asks || !mine || pages.state !== "ready" || reading.current !== null || (at.rev === rev && at.sweep === sweep)) return;
     readAt.current = { want, rev, sweep };
-    // A find is read again whole only for a deleted thread: every word again would follow each turn of a thread.
-    if (words !== "" && at.sweep === sweep && pages.newest) void catchUp(pages, pages.newest);
+    // A find is read again whole only for a deleted thread, or by a core that counts its changes anew: every word again
+    // would follow each turn of a thread.
+    if (words !== "" && !legacy && at.sweep === sweep && at.rev <= rev && pages.rev !== null) void catchUp(pages, pages.rev);
     else if (words !== "" || partial) void read(fresh, Math.max(pages.rows.length, 1), true);
-  }, [asks, mine, partial, rev, sweep, fresh, pages, read, catchUp]);
+  }, [asks, legacy, mine, partial, rev, sweep, fresh, pages, read, catchUp]);
+
+  // The core that answers, none while the socket or a screen's link to its core is down. One ends a socket's lists with it
+  // and takes none of their names again, and another one, behind the same socket too, counts changes from its own start.
+  const core = useShellStore((s) => (s.connection === "live" && s.coreLink === null ? (s.daemon?.core_instance ?? "") : null));
+  const asked = useRef(core);
+  useEffect(() => {
+    if (asked.current === core) return;
+    asked.current = core;
+    list.current = crypto.randomUUID();
+    if (core === null || !asks || !mine) return;
+    readAt.current = { want, rev, sweep };
+    setPages((shown) => ({ ...shown, state: "reading" }));
+    void read(fresh, Math.max(pages.rows.length, PAGE), true);
+  }, [core]);
 
   const rows = useMemo(() => {
     if (!asks) return (words === "" ? [...held] : held.filter((row) => says(row, words))).sort(later);
@@ -212,9 +233,11 @@ export function useThreadPages({ bot, outside = false, filter = null, find = "",
   const onMore = useCallback(() => { if (mine && pages.next && pages.state === "ready" && reading.current === null) void read(pages, PAGE, false); }, [mine, pages, read]);
   const onRetry = useCallback(() => {
     if (!mine) return;
+    list.current = crypto.randomUUID();
     // What failed behind a list that stands is tried again as it was started, by what moved since.
     if (pages.state === "failed" && readAt.current.rev === -1) setPages({ ...pages, state: "ready" });
-    else void read(pages.state === "failed" ? pages : fresh, PAGE, false);
+    else if (pages.state === "failed") void read(pages, PAGE, false);
+    else void read(fresh, Math.max(pages.rows.length, PAGE), false);
   }, [mine, pages, read, fresh]);
   if (!asks) return { rows, hits: NO_HITS, more: false, unreadable: 0, state: "ready", onMore, onRetry };
   return { rows, hits: mine ? pages.hits : NO_HITS, more: mine && pages.next !== null, unreadable: mine ? pages.unreadable.size : 0, state: mine ? pages.state : "reading", onMore, onRetry };
