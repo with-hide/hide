@@ -107,6 +107,7 @@ pub(super) struct Threads {
     /// restart.
     revs: HashMap<u64, u64>,
     next_rev: u64,
+    pub(super) told_rev: HashMap<u64, u64>,
     /// Moves when the sweep deletes threads.
     sweep_rev: u64,
     /// What the sessions each thread started do, as the last pass of
@@ -227,6 +228,7 @@ impl Default for Threads {
             unreadable: None,
             revs: HashMap::new(),
             next_rev: 0,
+            told_rev: HashMap::new(),
             sweep_rev: 0,
             spawned: BTreeMap::new(),
             made: BTreeMap::new(),
@@ -334,6 +336,10 @@ impl Threads {
             .find(|line| !line.is_conversation())
             .map(|line| line.number)
             .or_else(|| self.lines.keys().next_back().copied())
+    }
+
+    pub(super) fn take_changes(&mut self, room: u64) -> u64 {
+        self.told_rev.insert(room, self.next_rev).unwrap_or(0)
     }
 
     pub(super) fn rev(&self, number: u64) -> u64 {
@@ -452,7 +458,9 @@ impl Threads {
     /// A conversation's tail stays available for its threads' quotations
     /// and automation posts. A thread's own body can leave once saved.
     pub(super) fn drop_body(&mut self, number: u64) {
-        if !self.line(number).is_some_and(ThreadLine::is_conversation)
+        if !self
+            .line(number)
+            .is_some_and(|line| line.is_conversation() || line.reporting)
             && self.reading != Some(number)
             && self
                 .store
@@ -1202,6 +1210,42 @@ pub(super) fn desk_thread_state(line: &ThreadLine, facts: &Facts) -> DeskThreadS
     }
 }
 
+fn blocked_words(
+    reason: DeskThreadBlocked,
+    language: crate::model::InterfaceLanguage,
+) -> Option<&'static str> {
+    use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
+    let words = match reason {
+        DeskThreadBlocked::SignedOut => [
+            "Sign in to continue",
+            "로그인하면 이어서 진행합니다",
+            "ログインすると再開します",
+            "登录后继续",
+        ],
+        DeskThreadBlocked::NotInstalled => [
+            "Install the agent to continue",
+            "에이전트를 설치하면 이어서 진행합니다",
+            "エージェントをインストールすると再開します",
+            "安装代理后继续",
+        ],
+        DeskThreadBlocked::AgentOff => [
+            "Enable the agent to continue",
+            "에이전트를 켜면 이어서 진행합니다",
+            "エージェントを有効にすると再開します",
+            "启用代理后继续",
+        ],
+        DeskThreadBlocked::NodeMissing | DeskThreadBlocked::InstallFailed => return None,
+    };
+    Some(
+        words[match language {
+            English => 0,
+            Korean => 1,
+            Japanese => 2,
+            SimplifiedChinese => 3,
+        }],
+    )
+}
+
 /// Whether thread `row` is a line to read (mission-132 bot-reads): a session
 /// whose parent is its bot, it stands there as a session's finished turn
 /// does, with a reply no window has read while it asks nothing and nothing
@@ -1300,6 +1344,8 @@ impl Runtime {
             if known.is_none()
                 && line.ask.is_none()
                 && line.verdict.is_none()
+                && line.queued == 0
+                && !self.desk_has_results(line)
                 && line.missions.is_empty()
             {
                 continue;
@@ -2132,11 +2178,9 @@ impl Runtime {
             self.desk
                 .writing
                 .holds(&super::preload::DeskBox::Thread(number))
-                || self
-                    .desk
-                    .threads
-                    .line(number)
-                    .is_some_and(|line| line.is_conversation() || has_work(line, fact(number)))
+                || self.desk.threads.line(number).is_some_and(|line| {
+                    line.is_conversation() || line.reporting || has_work(line, fact(number))
+                })
         };
         let kept: Vec<u64> = self
             .desk
@@ -2354,6 +2398,23 @@ impl Runtime {
             };
             return Some((
                 self.desk_thread_ask_line(line, facts, approval.item, approval.since_ms, kind),
+                None,
+            ));
+        }
+        if (line.queued > 0 || self.desk_has_results(line) || self.desk_owes(line))
+            && let Some(blocked) = self.desk_thread_blocked(line)
+            && let Some(words) = blocked_words(blocked, self.interface_language())
+        {
+            // Keep the first waiting message's key as further words queue.
+            let item = self
+                .desk
+                .threads
+                .body(line.number)
+                .and_then(|b| b.queued.first())
+                .map_or(line.at_ms, |m| m.id);
+            let kind = DeskThreadAskKind::Bot { line: words.into() };
+            return Some((
+                self.desk_thread_ask_line(line, facts, item, line.at_ms, kind),
                 None,
             ));
         }
@@ -3004,9 +3065,9 @@ impl Runtime {
     pub(super) fn desk_threads_sweep(&mut self) {
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
-        self.desk
-            .threads
-            .sweep(|line| has_work(line, facts.get(&line.number).unwrap_or(&none)));
+        self.desk.threads.sweep(|line| {
+            line.reporting || has_work(line, facts.get(&line.number).unwrap_or(&none))
+        });
     }
 
     /// The `@` menu's threads (D-14): each bot's newest
@@ -3322,6 +3383,7 @@ mod tests {
             source: None,
             continued: None,
             origin: None,
+            reporting: false,
             head_is_start: false,
             moving: false,
             head_item: None,

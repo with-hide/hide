@@ -267,6 +267,7 @@ impl Runtime {
                 },
             )
         };
+        line.reporting = asked_in == DeskThreadAskedIn::Conversation;
         line.origin = Some(DeskThreadOrigin {
             conversation: room,
             item,

@@ -2590,12 +2590,19 @@ pub(super) mod tests {
             error: hide_desk::session::OpenError::Login,
             turn: sent_before.tag,
         });
+        let blocked = runtime.snapshot.desk_threads.as_ref().unwrap().asks.clone();
+        assert_eq!(blocked.len(), 1);
+        assert_eq!(blocked[0].thread, 1);
         let after = json!({"send":{"thread":1,"text":"after","intent":"after"}});
         let mut check = after.clone();
         check["send"]["check"] = json!(true);
         assert!(call(&mut runtime, check).is_ok());
         call(&mut runtime, after.clone()).unwrap();
         call(&mut runtime, after).unwrap();
+        assert_eq!(
+            runtime.snapshot.desk_threads.as_ref().unwrap().asks[0].id,
+            blocked[0].id
+        );
         assert!(
             received
                 .try_iter()
@@ -2603,6 +2610,15 @@ pub(super) mod tests {
         );
         assert_eq!(call(&mut runtime, choose.clone()), Ok(json!({"thread":1})));
         let resumed = sent(&received);
+        assert!(
+            runtime
+                .snapshot
+                .desk_threads
+                .as_ref()
+                .unwrap()
+                .asks
+                .is_empty()
+        );
         assert_eq!(
             (resumed.adapter, resumed.text.as_str()),
             (AdapterId::PI, "waiting")

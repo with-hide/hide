@@ -294,10 +294,11 @@ mod tests {
             .is_err()
         );
         let mut last = n;
-        for i in 2..=8 {
+        // The room is exempt from the seat limit. One runs and eight wait.
+        for i in 2..=9 {
             last = run(&mut runtime, open(i)).unwrap();
         }
-        assert_eq!(run(&mut runtime, open(9)), Err("desk_posts_full".into()));
+        assert_eq!(run(&mut runtime, open(10)), Err("desk_posts_full".into()));
         assert_eq!(
             run(&mut runtime, DeskThreadCommand::Stop { thread: last }),
             Ok(last)

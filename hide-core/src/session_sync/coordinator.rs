@@ -302,6 +302,7 @@ fn run_coordinator(
                                 SessionSyncTarget::Local { .. } => {
                                     guard.tick_agent_sleep(now_unix_ms)
                                         | guard.tick_desk_mission_inputs()
+                                        | guard.tick_desk_results(now_unix_ms)
                                         | guard.tick_automations(now_unix_ms)
                                         | guard.tick_pane_viewing(now_unix_ms)
                                         // A pane move asked again once its

@@ -36,6 +36,7 @@ mod parent;
 mod preload;
 mod profiles;
 mod record;
+mod results;
 mod seat;
 mod seats;
 mod thread_call;
@@ -2286,6 +2287,11 @@ impl Runtime {
         } else {
             (opening.carried, opening.recent)
         };
+        let sent = if opening.bot.brief.conversation && kind == hide_desk::commands::Kind::Message {
+            self.desk_with_changes(thread, sent, open || opening.resume.is_some())
+        } else {
+            sent
+        };
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return;
         };
@@ -3245,10 +3251,8 @@ impl Runtime {
             agent,
             detail,
         });
-        // The failure notice itself calls for attention even when a
-        // mission wake failed before the agent wrote its first word.
+        // The notice is the read mark even if no reply was written.
         if notice == DeskNotice::TurnFailed
-            && self.desk_mission_running(thread)
             && let Some(line) = self.desk.threads.line_mut(thread)
         {
             line.mark_for_reading(id);
@@ -3277,6 +3281,11 @@ impl Runtime {
         held.quiet_since_ms = crate::links::now_ms();
         let thread = turn.thread;
         let conducting = self.desk_mission_running(thread);
+        if cut.is_some()
+            && let Some(line) = self.desk.threads.line_mut(thread)
+        {
+            line.reporting = false;
+        }
         // The agent took the letters and end lines it was handed once its
         // turn ended done (`parent.rs`); a turn that failed leaves them for
         // the next.

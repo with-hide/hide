@@ -1002,6 +1002,7 @@ impl Runtime {
         // the thread no more, after a restart too, until the answer.
         let asked = line.ask.as_ref().and_then(|ask| ask.pane());
         letter
+            || self.desk_has_results(line)
             || self.desk_ends_owed(line.number)
             || parent.mission_owed.get(&line.number).is_some_and(|inputs| {
                 inputs
@@ -1200,6 +1201,7 @@ impl Runtime {
     /// for the first time joins the conversation as its sender's line. None
     /// when it owes nothing.
     pub(super) fn desk_fold(&mut self, number: u64) -> Option<Fold> {
+        let results = self.desk_take_results(number);
         let parent = &self.desk.parent;
         let letters_open = parent.letters.contains_key(&number);
         let asks: Vec<SessionAsk> = parent
@@ -1222,10 +1224,15 @@ impl Runtime {
         } else {
             Vec::new()
         };
-        if !letters_open && asks.is_empty() && ends.is_empty() && missions.is_empty() {
+        if results.is_empty()
+            && !letters_open
+            && asks.is_empty()
+            && ends.is_empty()
+            && missions.is_empty()
+        {
             return None;
         }
-        let mut text = String::new();
+        let mut text = results;
         let mut letters = Vec::new();
         if letters_open && let Ok(ledger) = self.delivery_state() {
             let thread = Actor::desk_thread(number, self.node.as_str());

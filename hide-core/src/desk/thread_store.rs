@@ -240,6 +240,10 @@ pub(crate) struct ThreadLine {
     pub continued: Option<(String, u64)>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<crate::model::DeskThreadOrigin>,
+    /// Only new work requested in the conversation owes it one result.
+    /// Old posts and later requests within the thread never acquire this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reporting: bool,
     /// Kept beside the origin, even when an older host rewrites the post.
     #[serde(skip)]
     pub head_is_start: bool,
@@ -644,6 +648,7 @@ impl ThreadLine {
             source: None,
             continued: None,
             origin: None,
+            reporting: false,
             head_is_start: false,
             moving: false,
             head_item: None,
@@ -932,7 +937,8 @@ impl ThreadLine {
     /// its seat and sessions hold; at a start, before any seat, this is the
     /// whole rule.
     pub(crate) fn has_own_work(&self) -> bool {
-        self.queued > 0
+        self.reporting
+            || self.queued > 0
             || self.stopped.is_some()
             || self.line_since_ms.is_some()
             || self.ask.is_some()
