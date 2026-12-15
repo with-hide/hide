@@ -206,6 +206,14 @@ enum Command {
         caller: String,
         reply: Sender<Option<hide_core::DeskCallerConversation>>,
     },
+    DeskScreenAsk {
+        device: String,
+        caller: String,
+        id: String,
+        host: String,
+        line: String,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
     Automation {
         call: hide_core::automations::Call,
         /// The screen a window's or a view's call was sent from; none for a
@@ -576,6 +584,27 @@ impl CoreHandle {
             })))
             .map_err(|_| "delivery_unavailable".to_owned())?;
         result.recv().map_err(|_| "delivery_unavailable".to_owned())
+    }
+
+    /// Hands each settled screen question to `callback`, off the owner
+    /// thread's lock (`Core::on_screen_answer`, mission-156 takeover).
+    pub fn on_screen_answer(
+        &self,
+        callback: impl Fn(hide_core::ScreenAnswer) + Send + Sync + 'static,
+    ) {
+        let _ = self.on_owner(move |core| core.on_screen_answer(callback));
+    }
+
+    /// Takes down the screen questions still waiting (`Core::desk_withdraw_screen_asks`).
+    pub fn desk_withdraw_screen_asks(&self, live: Vec<String>, before_ms: u64) -> usize {
+        self.on_owner(move |core| core.desk_withdraw_screen_asks(&live, before_ms))
+            .unwrap_or(0)
+    }
+
+    /// Takes down screen request `id`'s question (`Core::desk_withdraw_screen_ask`).
+    pub fn desk_withdraw_screen_ask(&self, id: String) -> usize {
+        self.on_owner(move |core| core.desk_withdraw_screen_ask(&id))
+            .unwrap_or(0)
     }
 
     /// Gives the core its connection to the other machines' cores.
@@ -1181,6 +1210,31 @@ impl CoreHandle {
             })
             .ok()?;
         result.recv().ok().flatten()
+    }
+
+    /// Hide's question for using the screen, on the caller's thread
+    /// (`hide_core::Core::desk_thread_screen_ask`).
+    pub fn desk_thread_screen_ask(
+        &self,
+        device: &str,
+        caller: &str,
+        (id, host): (&str, &str),
+        line: &str,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskScreenAsk {
+                device: device.to_owned(),
+                caller: caller.to_owned(),
+                id: id.to_owned(),
+                host: host.to_owned(),
+                line: line.to_owned(),
+                reply,
+            })
+            .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        result
+            .recv()
+            .map_err(|_| "desk_thread_unavailable".to_owned())?
     }
 
     /// `hide thread list|read|ask`, answered on the core's owner thread; an
@@ -2533,6 +2587,17 @@ fn owner_loop(
             }
             Command::DeskCallerConversation { caller, reply } => {
                 let _ = reply.send(core.desk_caller_conversation(&caller));
+            }
+            Command::DeskScreenAsk {
+                device,
+                caller,
+                id,
+                host,
+                line,
+                reply,
+            } => {
+                let _ =
+                    reply.send(core.desk_thread_screen_ask(&device, &caller, (&id, &host), &line));
             }
             Command::Automation {
                 call,

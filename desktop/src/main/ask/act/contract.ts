@@ -147,6 +147,8 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
@@ -156,6 +158,8 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
@@ -166,6 +170,8 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
@@ -176,6 +182,8 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point?: PhysicalPoint;
@@ -186,11 +194,15 @@ export type PhysicalAction =
       app: string;
       windowId: string;
       windowTitle: string;
+      /** The page's address when the window is a browser's, read with the step (`addressOf`): a screen step acts only on the same page. */
+      address?: string;
       ref?: string;
       label: string;
       point: PhysicalPoint;
       direction: ActDirection;
       amount: number;
+      /** No list to scroll was found: the wheel goes to the whole window, at its center where it stands then. */
+      whole?: true;
     };
 
 export type ActReadElement = {
@@ -285,6 +297,8 @@ export type ActResult =
       attempts: ActStepAttempt[];
       physical: PhysicalAction;
       read: ActReadView;
+      /** The screen request `takeover` holds for it and the line its mini and question show (`../physical/`). */
+      takeover?: ActTakeover;
     }
   | {
       status: "refused";
@@ -293,6 +307,12 @@ export type ActResult =
       message: string;
       nextAction: string;
     };
+
+/** A screen request `takeover` opened for a `needs_physical` result: its id and what the step will do, in the operator's language. */
+export type ActTakeover = { id: string; line: string };
+
+/** Where the conversation's screen step stands: still asked or running on each result, then how it ended, carried once (`../physical/`). */
+export type ActScreenOutcome = { id: string; outcome: "asking" | "running" | "done" | "unconfirmed" | "stopped" | "failed" | "declined" | "expired"; did: string };
 
 export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "no_target",

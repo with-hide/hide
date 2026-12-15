@@ -110,10 +110,10 @@ function automationWorld(item: Automation, lists: { asks?: string[]; looks?: str
  * A thread as the core sends it: the scope names it when it asks (`desk_asks`) or has a reply to read (`desk_reads`),
  * and the notice list holds it there, resting (`rests`) or at work (`works`); off, Hide Bot is on no list.
  */
-function threadWorld(desk: Partial<DeskThreadsSection>, asks: boolean, reads = false, also: { rests?: boolean; works?: boolean } = {}): Fixture {
+function threadWorld(desk: Partial<DeskThreadsSection>, asks: boolean, reads = false, also: { rests?: boolean; works?: boolean; screen?: boolean } = {}): Fixture {
   const place: NoticePlace = { kind: "bot", device: LOCAL, bot: "hide", thread: 1 };
   const notices = [
-    ...(asks ? [listed("bot_thread_asks", place, "needs_you")] : []),
+    ...(asks ? [listed(also.screen ? "bot_thread_screen_asks" : "bot_thread_asks", place, "needs_you")] : []),
     ...(reads ? [listed("bot_thread_unread_reply", place, "done")] : []),
     ...(also.rests ? [listed("bot_thread_read_question", place, "seen")] : []),
     ...(also.works ? [listed("bot_thread_working", place, "working")] : []),
@@ -155,6 +155,8 @@ const FIXTURES: Record<string, () => Fixture> = {
   bot_automation_no_post: () => automationWorld(automation({ once: true, agent: undefined, folder: undefined, bot: { id: "hide" }, look_run: 1, unseen: 1, records: [run(false, { state: "failed", reason: "desk_not_started" })] } as Partial<Automation>), { looks: ["item"] }),
   bot_automation_paused: () => automationWorld(automation({ once: true, agent: undefined, folder: undefined, bot: { id: "hide" }, paused: { reason: "bot_deleted", at_unix_ms: 1 } } as Partial<Automation>), { asks: ["item"] }),
   bot_thread_asks: () => threadWorld({ rows: [threadRow("turn", { state: "asking" })], bots: [{ bot: "hide", unread: false, turn: true }], asks: [asking] } as unknown as DeskThreadsSection, true),
+  // Hide's own question for using the screen (mission-156 takeover): the thread's question line on every screen.
+  bot_thread_screen_asks: () => threadWorld({ rows: [threadRow("turn", { state: "asking" })], bots: [{ bot: "hide", unread: false, turn: true }], asks: [{ ...asking, screen: "s-1-a" }] } as unknown as DeskThreadsSection, true, false, { screen: true }),
   bot_thread_unread_reply: () => threadWorld({ rows: [threadRow("done", { unread: true })], bots: [{ bot: "hide", unread: true, turn: false }], reads: [1] } as unknown as DeskThreadsSection, false, true),
   bot_thread_read_question: () => threadWorld({ rows: [threadRow("turn", { state: "asking", mark_read: true })], bots: [{ bot: "hide", unread: false, turn: false }], resting: [asking] } as unknown as DeskThreadsSection, false, false, { rests: true }),
   bot_thread_working: () => threadWorld({ rows: [threadRow("going", { state: "thinking" })], bots: [{ bot: "hide", unread: false, turn: false }] } as unknown as DeskThreadsSection, false, false, { works: true }),

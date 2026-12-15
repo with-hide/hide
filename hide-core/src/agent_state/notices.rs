@@ -302,11 +302,24 @@ impl Memo {
                 bot: threads.and_then(|section| thread_bot(section, number)),
                 thread: number,
             };
-            items.extend(
-                scope.desk_asks.iter().map(|&number| {
-                    item(NoticeKind::BotThreadAsks, thread(number), groups.desk_asks)
-                }),
-            );
+            // Hide's own question for using the screen is a kind of its own,
+            // which the desktop's screen mini shows too (mission-156 takeover).
+            let screen_ask = |number: u64| {
+                threads.is_some_and(|section| {
+                    section
+                        .asks
+                        .iter()
+                        .any(|ask| ask.thread == number && ask.screen.is_some())
+                })
+            };
+            items.extend(scope.desk_asks.iter().map(|&number| {
+                let kind = if screen_ask(number) {
+                    NoticeKind::BotThreadScreenAsks
+                } else {
+                    NoticeKind::BotThreadAsks
+                };
+                item(kind, thread(number), groups.desk_asks)
+            }));
             items.extend(scope.desk_reads.iter().map(|&number| {
                 item(
                     NoticeKind::BotThreadUnreadReply,

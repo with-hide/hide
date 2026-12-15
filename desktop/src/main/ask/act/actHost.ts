@@ -17,6 +17,7 @@
 
 import type { LogFields } from "../../log";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
+import { addressOf } from "../bundle";
 import { pickable, type PickWindow } from "../pick";
 import { intersect } from "../rect";
 import { stackWindows, type MacStack } from "../stack";
@@ -284,6 +285,18 @@ export class ActHost {
     this.latestRead = null;
     if (held && this.deps.reader) this.deps.reader.releaseActFolder(held.homeDir);
     await this.deps.winFallback?.stop();
+  }
+
+  /**
+   * Runs `job` in this host's one queue, after every act call queued before
+   * it and before any queued after (`../physical/`): a screen step the
+   * operator allowed never runs beside a background step, and a `hide app
+   * read` sent meanwhile answers once it ended.
+   */
+  exclusive<T>(job: () => Promise<T>): Promise<T> {
+    const turn = this.queue.then(job);
+    this.queue = turn.catch(() => undefined);
+    return turn;
   }
 
   /** Entry point of the `POST /app-act` host call (`actHostCall`). */
@@ -726,7 +739,9 @@ export class ActHost {
   }
 
   private window(after: ReadSession) {
-    return { app: after.window.app_name, windowId: after.window.id, windowTitle: after.view.window.title };
+    // The title whole, as the window has it, for a screen step to tell the same conversation (the read's is cut).
+    const address = addressOf(after.snapshot.tree);
+    return { app: after.window.app_name, windowId: after.window.id, windowTitle: after.window.title, ...(address ? { address } : {}) };
   }
 
   private async execute(request: ActRequest): Promise<ActResult> {
@@ -1012,6 +1027,7 @@ export class ActHost {
     }
 
     const container = pin?.node ?? null;
+    // A screen step scrolls the whole window only when no list stood there from the start (`whole` below): one that went meanwhile ended the act above (review S9).
     const point = this.middleOf(current, container);
     if (!point) return listGone();
     const reason: ActPhysicalReason = attempts.length === 0 ? "no_scrollable_container" : physicalReasonFrom(attempts);
@@ -1026,6 +1042,7 @@ export class ActHost {
         point,
         direction,
         amount,
+        ...(container ? {} : { whole: true as const }),
       },
       current,
       reason,

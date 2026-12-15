@@ -1426,6 +1426,12 @@ pub enum DeskItem {
         /// answered: it waits no more.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         replaced: bool,
+        /// Hide's own question for using the screen (mission-156 takeover):
+        /// the desktop host's request id, which its mini binds to, raised
+        /// when the agent's `hide app` step needs a real mouse or keyboard.
+        /// None for the agent's own questions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<String>,
     },
     /// Desk started a job; its card is `jobs`' entry `job_id`.
     Job { id: u64, job_id: String },
@@ -2688,6 +2694,11 @@ pub struct DeskThreadAsk {
     /// cap drops, so the missions' lines and their notices read one fact.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
+    /// Hide's own question for using the screen (`DeskItem::Ask::screen`):
+    /// the desktop host's request, which the notice list names as its own
+    /// kind and the screen mini binds to (mission-156 takeover).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond
@@ -3541,3 +3552,18 @@ pub const DESK_KEPT_MS: u64 = 10 * 60 * 1000;
 /// Cancelled posts whose files are held at once; past it the oldest hold
 /// ends.
 pub const DESK_KEPT_MAX: usize = 8;
+
+/// How a screen question of Hide's settled (mission-156 takeover): the
+/// desktop host's request `id`, and whether its step may run. The core
+/// tells it once the answer is on disk (`Core::on_screen_answer`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ScreenAnswer {
+    pub id: String,
+    /// The thread whose question it was: its conversation is told when the
+    /// host no longer holds the request.
+    pub thread: u64,
+    pub allow: bool,
+    /// `choice`: a choice pressed; `words`: the operator's own words, which
+    /// never allow; `replaced`: the agent asked something else first.
+    pub how: &'static str,
+}

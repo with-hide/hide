@@ -48,6 +48,8 @@ const MIB = MAX_FILE_BYTES / (1024 * 1024);
  * inside, so the files above and the bar under them stay in view.
  */
 const TEXT_HEIGHT = "max-h-(--size-desk-composer-text-max) min-h-[calc(var(--text-body)*1.5*2+var(--spacing-xxs)*2)]";
+/** The small window's one line, growing with the words as the box does (`inline`). */
+const INLINE_TEXT_HEIGHT = "max-h-(--size-desk-composer-text-max)";
 const BATCH_MIB = MAX_BATCH_BYTES / (1024 * 1024);
 
 function useByteSize(): (bytes: number) => string {
@@ -159,7 +161,7 @@ export function SentAttachments({ files, small = false, size, more = 0, onOpen, 
 const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
 const NO_SENT: readonly Recalled[] = [];
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, onChange, onCaret, onRecall, onKeyDown, onSend, onStop, onMenuOpenChange, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, onChange, onCaret, onRecall, onKeyDown, onSend, onStop, onMenuOpenChange, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -174,6 +176,12 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   kept?: readonly { name: string; path: string; size: number | null; onRemove: () => void }[];
   /** What the words are about, on the files' row before them (the small window's picked window or region, `AskTarget`, mission-156). */
   target?: ReactNode;
+  /**
+   * The small window's one-line box (mission-156 round 2, Doop ②): one line of words with send at its end, the send lime
+   * once there is something to send, and the waiting line or the notice inside the frame under the words. A box with
+   * files, a bar or a stop never takes it.
+   */
+  inline?: boolean;
   /** Desk is answering, or a session's agent works: send becomes stop (B7, PRD desk-queue B10); ↵ still sends. */
   answering?: boolean;
   /** The agent the next message goes to is being opened ahead of it (mission-132): `준비 중` with its spinner beside send. */
@@ -260,7 +268,17 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   // Words scrolled past the box's top fade out there, so the line cut under the files reads as more above.
   const [above, setAbove] = useState(false);
   const scrolled = (event: UIEvent<HTMLElement>) => setAbove(event.currentTarget.scrollTop > 0);
-  const text = cn(TEXT_HEIGHT, above && "mask-t-from-75%");
+  const text = cn(inline ? INLINE_TEXT_HEIGHT : TEXT_HEIGHT, above && "mask-t-from-75%");
+  const sendButton = (
+    <Hint label={t("desk.composer.send")} shortcut="↵">
+      <Button variant={inline && !blocked ? "default" : "secondary"} size="icon-sm" className="rounded-full" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send="true" onClick={onSend}><ArrowUpIcon /></Button>
+    </Hint>
+  );
+  // The plain box, in its own row or beside send in the one-line form (`inline`).
+  const plain = (
+    <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto py-xxs", inline && "min-w-0 flex-1", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+  );
+  const under = notice ? <p role="status" className="px-xs text-caption text-warning" data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className="px-xs text-caption text-muted-foreground" data-desk-composer-hint="true">{hint}</p> : null;
   // A notice in the window's corner stands above the box, never over it.
   useNoticeFloor(box);
   return (
@@ -284,12 +302,20 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
                 {files.map((file) => <AttachmentTile key={file.id} name={file.name} size={file.size} preview={file.preview} state={file.state} read={file.read} onRemove={() => tray?.remove(file.id)} />)}
               </ul>
             ) : null}
-            {draft ? (
+            {inline ? (
+              <>
+                <div className="flex min-w-0 items-end gap-xs">
+                  {plain}
+                  {sendButton}
+                </div>
+                {under}
+              </>
+            ) : draft ? (
               <MentionInput ref={inputRef} draft={draft} label={label} menuIds={menuIds} placeholder={placeholder} autoFocus={focused} className={text} onScroll={scrolled} onChange={onChange} onCaret={onCaret} onKeyDown={keyDown} />
             ) : (
-              <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+              plain
             )}
-            <div className="flex min-w-0 items-center gap-xs">
+            {inline ? null : <div className="flex min-w-0 items-center gap-xs">
               {tray ? (
                 <Hint label={t("desk.composer.attach")}>
                   <Button variant="ghost" size="icon-sm" className="-ml-xs text-muted-foreground" aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
@@ -307,11 +333,9 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
                   </Hint>
                 </span>
               ) : (
-                <Hint label={t("desk.composer.send")} shortcut="↵">
-                  <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send="true" onClick={onSend}><ArrowUpIcon /></Button>
-                </Hint>
+                sendButton
               )}
-            </div>
+            </div>}
           </div>
         </PopoverAnchor>
         {menu ? (
@@ -320,7 +344,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           </PopoverContent>
         ) : null}
       </Popover>
-      {notice ? <p role="status" className="px-xs text-caption text-warning" data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className="px-xs text-caption text-muted-foreground" data-desk-composer-hint="true">{hint}</p> : null}
+      {inline ? null : under}
       {tray ? (
         <Input
           ref={picker}

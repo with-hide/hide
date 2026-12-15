@@ -227,6 +227,20 @@ export const ASK_HEIGHT_CHANNEL = "hide-ask:height";
 export const ASK_OPEN_HIDE_CHANNEL = "hide-ask:open-hide";
 
 /**
+ * The screen mini (`web/src/ask/hostMini.ts`, mission-156 takeover): what it
+ * shows, main -> renderer on every change and once more when the page asks
+ * (`MINI_GET_CHANNEL`); the operator's answer to a screen request, 멈추기,
+ * the expand arrow and that a request is drawn (`MINI_SHOWN_CHANNEL`), renderer -> main, heard only from the mini's own top
+ * frame on the daemon origin.
+ */
+export const MINI_VIEW_CHANNEL = "hide-mini:view";
+export const MINI_GET_CHANNEL = "hide-mini:get";
+export const MINI_SETTLE_CHANNEL = "hide-mini:settle";
+export const MINI_STOP_CHANNEL = "hide-mini:stop";
+export const MINI_EXPAND_CHANNEL = "hide-mini:expand";
+export const MINI_SHOWN_CHANNEL = "hide-mini:shown";
+
+/**
  * The pick overlay (`desktop/static/pick.html`), one per display: what it
  * draws (the windows it can pick, the picked target), main -> renderer; the
  * pointer's hover, click and drag in screen coordinates, renderer -> main.

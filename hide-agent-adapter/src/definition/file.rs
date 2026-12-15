@@ -114,8 +114,9 @@ fn check_sign_in(name: &str, sign_in: &SignIn) -> Result<(), String> {
 pub struct Session {
     /// The session records prove which background tasks still run and when
     /// a new process began, so a turn that rests with one running waits on
-    /// it (PRD agent-blocked-state B18, D-26). Claude Code's do; Codex writes
-    /// a command only when it ends, so its records never prove one runs.
+    /// it (PRD agent-blocked-state B18, D-26). Claude Code's and agy's do;
+    /// Codex writes a command only when it ends, so its records never prove
+    /// one runs.
     #[serde(default)]
     pub wake_devices: bool,
     /// The session records say where background work the agent started

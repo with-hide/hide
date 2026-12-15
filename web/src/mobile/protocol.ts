@@ -891,6 +891,7 @@ export type OwnLineKind = (typeof OWN_LINE_KINDS)[number];
  */
 export const OWN_LINE_OF: Record<string, OwnLineKind> = {
   bot_thread_asks: "desk_asks",
+  bot_thread_screen_asks: "desk_asks",
   automation_paused: "automation_asks",
   bot_automation_paused: "automation_asks",
   mission_ask: "mission_asks",

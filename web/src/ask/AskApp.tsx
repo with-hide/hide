@@ -7,7 +7,7 @@
 // (`window.hideAsk`) owns the pick and the window; the core owns the
 // conversation, which this page only reads.
 
-import { AppWindowIcon, SquareDashedIcon, XIcon } from "lucide-react";
+import { AppWindowIcon, LoaderCircleIcon, SquareDashedIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { stageDeskFiles } from "../attachments";
 import { browserClipboard } from "../clipboard";
@@ -29,7 +29,7 @@ import type { DeskJob, DeskThreadRow } from "../snapshot";
 import { useShellStore } from "../store";
 import { useConversationFoot } from "../useConversationFoot";
 import { connectShell, type DispatchFn } from "../ws";
-import { askCall, askKey, bundleFiles, modKey, targetWords } from "./ask";
+import { askCall, askKey, bundleFiles, keyHintsFor, modKey, targetWords } from "./ask";
 
 const NOTHING = () => undefined;
 
@@ -45,7 +45,7 @@ export function askHeight(page: HTMLElement): number {
 
 
 /** The page's own link to Hide: the shell's connection, which brings the store its snapshot, and the calls Hide Bot's threads and files ride on. */
-function useAskConnection(): RefObject<DispatchFn | null> {
+export function useAskConnection(): RefObject<DispatchFn | null> {
   const dispatch = useRef<DispatchFn | null>(null);
   useEffect(() => {
     // The small window opens no room, so a thread a `window_call` names is not its to open (`onThreadCalled` absent).
@@ -135,6 +135,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [shown, setShown] = useState<Shown | null>(null);
+  // The keys under the box, for the first few presses only (mission-156 round 2).
+  const [keys, setKeys] = useState(true);
   // One key per thing sent, kept until the core took it, so a send asked again after a lost answer makes nothing twice
   // (review S10).
   const key = useRef(resendKey());
@@ -147,6 +149,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     () => {
       setSpent(null);
       setNotice(null);
+      setKeys(keyHintsFor(typeof localStorage === "undefined" ? null : localStorage));
       // The box has the keyboard at once on each press (E1).
       requestAnimationFrame(() => textRef.current?.focus());
     },
@@ -305,6 +308,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         held={sending || pending !== null || !live}
         notice={notice}
         hint={pending ? t("ask.waiting") : !live ? t("ask.connecting") : null}
+        keys={keys}
         onChange={setDraft}
         onKeyDown={onKeyDown}
         onSend={() => send(false)}
@@ -318,7 +322,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
  * The small window's box (E1): the pick as its chip, the words, and the keys under it; the page decides what a send and
  * a key do. Drawn alone by the gallery.
  */
-export function AskBox({ update, draft, platform, textRef, held = false, notice = null, hint = null, onChange, onKeyDown, onSend, onRemove }: {
+export function AskBox({ update, draft, platform, textRef, held = false, notice = null, hint = null, keys = true, onChange, onKeyDown, onSend, onRemove }: {
   update: AskUpdate | null;
   draft: string;
   platform: string;
@@ -326,6 +330,8 @@ export function AskBox({ update, draft, platform, textRef, held = false, notice 
   held?: boolean;
   notice?: string | null;
   hint?: string | null;
+  /** The keys under the box, shown the first few presses only (`keyHintsFor`). */
+  keys?: boolean;
   onChange: (value: string) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   onSend: () => void;
@@ -333,6 +339,8 @@ export function AskBox({ update, draft, platform, textRef, held = false, notice 
 }) {
   const { t } = useInterfaceTranslation();
   const mod = modKey(platform);
+  // Why the pick could not be read, when the operator can change it, stands under the words in the warning colour (Doop ② 7).
+  const reason = update ? (targetWords(update, t).reason ?? null) : null;
   return (
     <>
       <DeskComposer
@@ -341,37 +349,41 @@ export function AskBox({ update, draft, platform, textRef, held = false, notice 
         label={t("ask.label")}
         placeholder={t(update ? "ask.placeholder" : "ask.placeholderNone")}
         target={update ? <TargetChip update={update} onRemove={onRemove} /> : null}
+        inline
         focused
         held={held}
-        notice={notice}
+        notice={notice ?? reason}
         hint={hint}
         onChange={(value) => onChange(value)}
         onKeyDown={onKeyDown}
         onSend={onSend}
       />
-      <p className="flex flex-wrap items-center gap-x-md gap-y-xxs px-xs text-caption text-muted-foreground" data-ask-keys="true">
-        <span className="flex items-center gap-xs"><Kbd>Enter</Kbd>{t("ask.keys.send")}</span>
-        <span className="flex items-center gap-xs"><Kbd>{`${mod} Enter`}</Kbd>{t("ask.keys.open")}</span>
-        <span className="flex items-center gap-xs"><Kbd>Esc</Kbd>{t("ask.keys.hide")}</span>
-      </p>
+      {keys ? (
+        <p className="flex flex-wrap items-center gap-x-md gap-y-xxs px-xs text-caption text-muted-foreground" data-ask-keys="true">
+          <span className="flex items-center gap-xs"><Kbd>Enter</Kbd>{t("ask.keys.send")}</span>
+          <span className="flex items-center gap-xs"><Kbd>{`${mod} Enter`}</Kbd>{t("ask.keys.open")}</span>
+          <span className="flex items-center gap-xs"><Kbd>Esc</Kbd>{t("ask.keys.hide")}</span>
+        </p>
+      ) : null}
     </>
   );
 }
 
-/** The picked window, region or element in the box (E1, I4, Doop ①): `<앱> · 창`, `<앱> · 고른 영역`, or `<앱> · <요소>`, what was read, and × to send without it. */
+/**
+ * The picked window, region or element in the box, on one line (E1, I4, Doop ②): its mark, `<앱> · 창`, `<앱> · 고른 영역`
+ * or `<앱> · <요소>`, what was read (a spinner while it reads, a warning when nothing could be), and × to send without it.
+ */
 function TargetChip({ update, onRemove }: { update: AskUpdate; onRemove: () => void }) {
   const { t } = useInterfaceTranslation();
-  const { name, detail } = targetWords(update, t);
+  const { name, detail, failed = false } = targetWords(update, t);
   const Icon = update.target.kind === "window" ? AppWindowIcon : SquareDashedIcon;
-  const failed = update.state === "failed";
   return (
-    <span className="relative flex h-(--size-desk-attach-thumb) min-w-0 max-w-full items-center gap-xs rounded-md border border-border bg-secondary pr-lg pl-xs" data-ask-target={update.target.kind} data-ask-target-state={update.state}>
-      <span className="flex size-(--size-form-control) shrink-0 items-center justify-center rounded-sm bg-background text-muted-foreground [&_svg]:size-(--size-icon-sm)"><Icon aria-hidden="true" /></span>
-      <span className="min-w-0 text-left">
-        <span className="block truncate text-caption text-foreground" data-ask-target-name="true">{name}</span>
-        <span className={failed ? "block truncate text-micro text-warning" : "block truncate text-micro text-muted-foreground"}>{detail}</span>
-      </span>
-      <Button variant="secondary" size="icon-xs" className="absolute -top-xs -right-xs rounded-full border border-border" aria-label={t("ask.target.remove", { name })} onClick={onRemove} data-ask-target-remove="true"><XIcon /></Button>
+    <span className="flex h-(--size-control) min-w-0 max-w-full items-center gap-xs rounded-md bg-secondary pr-xxs pl-xs" data-ask-target={update.target.kind} data-ask-target-state={update.state}>
+      <Icon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground" />
+      <span className="min-w-0 shrink truncate text-caption font-semibold text-foreground" data-ask-target-name="true">{name}</span>
+      {update.state === "reading" ? <LoaderCircleIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-muted-foreground motion-safe:animate-spin" /> : failed ? <TriangleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0 text-warning" /> : null}
+      <span className={failed ? "min-w-0 shrink-[2] truncate text-caption text-warning" : "min-w-0 shrink-[2] truncate text-caption text-muted-foreground"} data-ask-target-detail="true">{detail}</span>
+      <Button variant="ghost" size="icon-xs" className="shrink-0 text-muted-foreground" aria-label={t("ask.target.remove", { name })} onClick={onRemove} data-ask-target-remove="true"><XIcon /></Button>
     </span>
   );
 }

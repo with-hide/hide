@@ -3,7 +3,7 @@
 // the chip says, and what one send carries to the bot's hotkey
 // conversation. The page (`AskApp.tsx`) draws them.
 
-import { askBundleText, askElementLabel, type AskBundle, type AskUpdate } from "../hostAsk";
+import { askBundleText, askElementLabel, shownAppName, type AskBundle, type AskUpdate } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { TFunction } from "i18next";
@@ -32,18 +32,25 @@ const clipSnippet = (text: string): string => {
   return flat.length <= CHIP_SNIPPET_CHARS ? flat : `${flat.slice(0, CHIP_SNIPPET_CHARS - 1)}…`;
 };
 
-/** The chip's two lines: `<app> · 창`, `<app> · 고른 영역`, or `<app> · <요소>` (I4, Doop ①), then what was read of it, or why nothing was. */
-export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string } {
+/**
+ * The chip's words (Doop ②): `<app> · 창`, `<app> · 고른 영역`, or `<app> · <요소>` (I4), then what was read of it, or
+ * that nothing was; and why, when the operator can do something about it (Accessibility), for the line under the words.
+ */
+export function targetWords(update: AskUpdate, t: TFunction<"translation">): { name: string; detail: string; failed?: true; reason?: string } {
   let name: string;
   if (update.target.kind === "element" && update.target.element) {
-    name = t("ask.target.element", { app: update.target.app, element: askElementLabel(update.target.element, t) });
+    name = t("ask.target.element", { app: shownAppName(update.target.app), element: askElementLabel(update.target.element, t) });
   } else {
-    name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: update.target.app });
+    name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: shownAppName(update.target.app) });
   }
   if (update.state === "reading") return { name, detail: t("ask.target.reading") };
-  if (update.state === "failed" || !update.bundle) return { name, detail: t(update.failure === "permission" ? "ask.target.permission" : update.failure === "gone" ? "ask.target.gone" : "ask.target.failed") };
+  if (update.state === "failed" || !update.bundle) {
+    if (update.failure === "permission") return { name, detail: t("ask.target.failed"), failed: true, reason: t("ask.target.permission") };
+    // The element pointed at left the window's list before it was picked: the chip asks to pick again.
+    return { name, detail: t(update.failure === "gone" ? "ask.target.gone" : "ask.target.failed"), failed: true };
+  }
   // The text could not be read: the picture stands for the window, and with none either nothing was read (review S8).
-  if (update.bundle.completeness.text === "unavailable") return { name, detail: t(update.bundle.image ? "ask.target.pictureOnly" : "ask.target.failed") };
+  if (update.bundle.completeness.text === "unavailable") return update.bundle.image ? { name, detail: t("ask.target.pictureOnly") } : { name, detail: t("ask.target.failed"), failed: true };
   if (update.target.kind === "element") {
     const snippet = clipSnippet(update.target.element?.snippet || update.bundle.picked?.text || update.bundle.picked?.name || "");
     if (snippet) return { name, detail: t("ask.target.elementQuote", { text: snippet }) };
@@ -99,4 +106,21 @@ export function askCall({ bot, text, bundle, stages, intent, open }: { bot: stri
       ...(open ? { open: true } : {}),
     },
   };
+}
+
+/** Presses whose small window still shows the keys under the box (mission-156 round 2: shown only the first few times). */
+export const KEY_HINT_PRESSES = 5;
+const KEY_HINT_STORE = "hide.ask.keyHints";
+
+/** Whether this press's window shows the keys, counting the press; a store that cannot be read shows them. */
+export function keyHintsFor(storage: Pick<Storage, "getItem" | "setItem"> | null): boolean {
+  try {
+    const seen = Number(storage?.getItem(KEY_HINT_STORE) ?? "0");
+    const count = Number.isFinite(seen) ? seen : 0;
+    if (count >= KEY_HINT_PRESSES) return false;
+    storage?.setItem(KEY_HINT_STORE, String(count + 1));
+    return true;
+  } catch {
+    return true;
+  }
 }

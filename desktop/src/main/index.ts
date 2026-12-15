@@ -16,6 +16,8 @@ import { registerRemoteScheme } from "./remoteScreens";
 import { AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
+import { MiniWindow } from "./ask/mini/miniWindow";
+import { HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
 import { AskHotkey, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
@@ -71,7 +73,10 @@ if (!app.requestSingleInstanceLock()) {
   // Ask with a hotkey's own windows waiting hidden do not count, so they never keep a ready update from installing (`resident.ts`).
   let ask: AskHost | null = null;
   let act: ActHost | null = null;
-  const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => ask?.owns(window) ?? false, () => host.installOnWindowClose(), () => app.quit());
+  let mini: MiniWindow | null = null;
+  let headed: HeadedAgentDesktop | null = null;
+  let screenControl: Takeover | null = null;
+  const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false), () => host.installOnWindowClose(), () => app.quit());
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.
   const readerFile = askSupported(process.platform)
@@ -94,6 +99,11 @@ if (!app.requestSingleInstanceLock()) {
     hotkey?.stop();
     // The quit waits (bounded) for the pick's children to exit and the reader's state to go; the host's own hold carries it.
     if (act) host.holdQuitFor(act.stop());
+    // A running screen step puts the window and the pointer back before its headed child ends (review O4).
+    const restored = screenControl?.quit() ?? Promise.resolve();
+    mini?.destroy();
+    const stopping = headed;
+    if (stopping) host.holdQuitFor(restored.then(() => stopping.stop()));
     if (ask) host.holdQuitFor(ask.stop());
     tray?.destroy();
     globalShortcut.unregisterAll();
@@ -114,7 +124,7 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(
       Menu.buildFromTemplate(menuTemplate({ appName: app.getName(), send: (id) => host.sendCommand(id), developer: !app.isPackaged, system, registry, desk, t: language.t, askHotkey: askItem() })),
     );
-    tray?.show(trayTemplate({ appName: app.getName(), t: language.t, open: () => host.reopen("tray"), quit: () => app.quit(), askHotkey: askItem() }));
+    tray?.show(trayTemplate({ t: language.t, open: () => host.reopen("tray"), quit: () => app.quit(), askHotkey: askItem() }));
   };
   host.listenDesk((on) => {
     desk = on;
@@ -138,7 +148,11 @@ if (!app.requestSingleInstanceLock()) {
   app.whenReady().then(
     () => {
       // `hide app` reaches the act module through the host's gateway on every system; with none it refuses `unsupported_os`.
-      host.setHostCall(ACT_PATH, actHostCall(() => act));
+      // A step that comes back `needs_physical` asks for the screen first (`ask/physical/`), where the reader runs.
+      const actCall = actHostCall(() => act);
+      host.setHostCall(ACT_PATH, { ...actCall, run: (body) => screenControl?.handle(body) ?? actCall.run(body) });
+      // Where a screen request was asked and how its thread's question settled, from `hided` (`ask/physical/takeover.ts`).
+      host.setHostCall(SCREEN_PATH, { maxBodyBytes: 4 * 1024, timeoutMs: 4_000, run: async (body) => screenControl?.note(body) ?? { known: false } });
       if (readerFile) {
         const reader = new AgentDesktop(readerFile, () => readerEnvironment(env.inherited), readerHome(app.getPath("userData")), {
           cleanupFailed: (fields) => log.event("ask.reader_cleanup_failed", fields),
@@ -156,6 +170,44 @@ if (!app.requestSingleInstanceLock()) {
           },
           log,
         });
+        // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
+        const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`);
+        headed = tool;
+        const actHost = act;
+        let takeover: Takeover | null = null;
+        mini = new MiniWindow({
+          daemonUrl: () => host.daemonUrl(),
+          language: () => language.language,
+          distDir: __dirname,
+          log,
+          settle: (id, allow) => takeover?.settleFromMini(id, allow),
+          stop: () => takeover?.stop(),
+          expand: () => host.openHideBot(),
+          // A mini gone while a step runs takes its 멈추기 with it: the step stops (review S8).
+          gone: () => takeover?.stop(),
+          toDip: (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point),
+        });
+        const shownMini = mini;
+        takeover = new Takeover({
+          ownPid: process.pid,
+          act: actHost,
+          miniShowing: (id, ms) => shownMini.showing(id, "using", ms),
+          run: (action, stop) =>
+            runScreenStep(action, tool, {
+              stop,
+              avoid: (point) => shownMini.avoid(point),
+              cursor: () => {
+                const at = screen.getCursorScreenPoint();
+                const native = process.platform === "win32" ? screen.dipToScreenPoint(at) : at;
+                return { x: native.x, y: native.y, unit: process.platform === "win32" ? "pixel" : "point" };
+              },
+            }),
+          cancel: () => tool.cancel(),
+          line: (action) => screenLine(action, language.t),
+          show: (view) => shownMini.show(view),
+          log,
+        });
+        screenControl = takeover;
         ask = new AskHost({
           log,
           reader,

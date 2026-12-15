@@ -11,7 +11,7 @@ Ask with a hotkey lets the operator press a chord anywhere, pick what is on the 
 The chord is ⌘⇧Space on macOS and Ctrl+Shift+Space on Windows.
 It is off until the operator turns it on with the checkable `⌘⇧Space 단축키로 묻기` item under Settings in the app menu (Windows: the same item in the tray's menu too); the choice is kept in `ask-hotkey.json` in the profile and taken again at the next launch.
 When another app already holds the chord, the item stays unchecked, the stored choice is off, and a system notification says so (`ask.hotkey_taken` in the host log); nothing else changes.
-The app stays running when its last window closes on every system, so the chord answers with no window open: on macOS the Dock icon opens a window again, and on Windows and Linux a tray icon does, with `Hide 열기`, the switch and Quit in its menu.
+The app stays running when its last window closes on every system, so the chord answers with no window open: on macOS the Dock icon opens a window again, and on Windows and Linux a tray icon does, with `Hide 열기` and the switch together, then a line and Quit with `Ctrl+Shift+Q` beside it, the app menu's chord (Doop ⑦).
 Quitting from the menu or the tray still quits, and a ready update is installed when the last window closes on macOS and Windows, as quitting would; the pick's own windows waiting hidden (the overlay, the small window between picks) do not count as open (`desktop/src/main/resident.ts`). A Linux package installs only through Restart, which asks for a password.
 Linux has no chord this round: no menu item, no reader in its package ([INSTALL.md](../INSTALL.md#what-each-system-supports)).
 
