@@ -231,7 +231,14 @@ impl Archive {
                 let id = item.id();
                 let page = id / IDS;
                 if let std::collections::btree_map::Entry::Vacant(slot) = pages.entry(page) {
-                    slot.insert(locations(&folder, page)?);
+                    // Both copies have to be readable before we can replace
+                    // either. A damaged map still permits paging via its peer.
+                    let mut entries = locations(&folder, page, false)?;
+                    let spare = locations(&folder, page, true)?;
+                    if entries.is_empty() {
+                        entries = spare;
+                    }
+                    slot.insert(entries);
                 }
                 pages.get_mut(&page).unwrap().insert(id, number);
             }
@@ -241,7 +248,8 @@ impl Archive {
                 if bytes.len() as u64 > MAP_BYTES {
                     return Err("history cursor page too large".into());
                 }
-                durable(&map_path(&folder, page), &bytes)?;
+                durable(&map_path(&folder, page, false), &bytes)?;
+                durable(&map_path(&folder, page, true), &bytes)?;
             }
             let _ = part.saved.set(());
         }
@@ -286,12 +294,13 @@ fn part_path(folder: &Path, number: u64) -> PathBuf {
     folder.join(format!("{number}.json"))
 }
 
-fn map_path(folder: &Path, page: u64) -> PathBuf {
-    folder.join(format!("ids-{page}.json"))
+fn map_path(folder: &Path, page: u64, spare: bool) -> PathBuf {
+    let prefix = if spare { "copy" } else { "ids" };
+    folder.join(format!("{prefix}-{page}.json"))
 }
 
-fn locations(folder: &Path, page: u64) -> Result<Locations, String> {
-    let Some(bytes) = read_capped(&map_path(folder, page), MAP_BYTES)? else {
+fn locations(folder: &Path, page: u64, spare: bool) -> Result<Locations, String> {
+    let Some(bytes) = read_capped(&map_path(folder, page, spare), MAP_BYTES)? else {
         return Ok(Locations::new());
     };
     let entries: Locations =
@@ -352,11 +361,21 @@ impl ThreadBody {
         }
         let dir = dir.filter(|_| !archive.empty()).ok_or("item_not_found")?;
         let folder = folder(dir, self.number, false)?;
-        locations(&folder, id / IDS)?
-            .get(&id)
-            .copied()
-            .filter(|n| (1..=archive.parts).contains(n))
-            .ok_or_else(|| "item_not_found".into())
+        for spare in [false, true] {
+            match locations(&folder, id / IDS, spare) {
+                Ok(entries) => {
+                    if let Some(&number) = entries.get(&id)
+                        && (1..=archive.parts).contains(&number)
+                    {
+                        return Ok(number);
+                    }
+                }
+                Err(reason) => crate::diagnostic!(serde_json::json!({
+                    "component":"desk","kind":"desk.history_cursor_failed","thread":self.number,"page":id/IDS,"reason":reason
+                })),
+            }
+        }
+        Err("item_not_found".into())
     }
 
     /// A single find step, also the unit of work for paging. No stored
@@ -432,6 +451,9 @@ impl ThreadBody {
             let mut slice = &part[..];
             if number == start
                 && let Some(id) = anchor
+                // An item named before the file disappeared: show its gap
+                // once, then resume from the gap cursor on the next read.
+                && !matches!(slice, [DeskItem::Notice { id: gap, notice:DeskNotice::HistoryGap, .. }] if *gap != id)
             {
                 let at = slice
                     .iter()

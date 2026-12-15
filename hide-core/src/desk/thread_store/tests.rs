@@ -1260,3 +1260,203 @@ fn an_older_index_s_mission_answers_load_and_are_read_past() {
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("mission_answers"), "{text}");
 }
+
+fn archive_body(dir: &Path) -> ThreadBody {
+    written_body(dir, 1, None);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    for id in 1..=900 {
+        body.conversation.push(user(id, &format!("post {id}"), id));
+    }
+    body.conversation.next_id = 901;
+    body
+}
+
+fn read_history(dir: &Path, body: &ThreadBody) -> Vec<DeskItem> {
+    let mut request = crate::model::DeskThreadRead::default();
+    let mut read = Vec::new();
+    loop {
+        let page = body
+            .window(Some(dir), &request, crate::model::DESK_THREAD_PAGE_BYTES)
+            .unwrap();
+        assert!(page.items.len() <= 100);
+        request.before = page.items.first().map(DeskItem::id);
+        read.extend(page.items.into_iter().rev());
+        if !page.more {
+            break;
+        }
+        assert!(request.before.is_some() && read.len() <= 1000);
+    }
+    read.reverse();
+    read
+}
+
+#[test]
+fn parts_are_readable_before_save_and_a_stop_before_the_body_does_not_duplicate_them() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    let body = archive_body(dir);
+    let expected: Vec<_> = (1..=900)
+        .map(|id| user(id, &format!("post {id}"), id))
+        .collect();
+    assert_eq!(read_history(dir, &body), expected);
+    let file = ThreadFile::Body(Box::new(body));
+    archive::companions(&path, Some(&file)).unwrap();
+    let old = read_body(dir, 1).unwrap().unwrap();
+    assert!(old.conversation.archive.empty());
+    assert!(read_history(dir, &old).is_empty());
+    // Replay the uncommitted batch from an older reader's version-one body.
+    let mut replay = old;
+    for item in &expected {
+        replay.conversation.push(item.clone());
+    }
+    write(&path, &ThreadFile::Body(Box::new(replay))).unwrap();
+    assert!(
+        decode::<ThreadBody>(&std::fs::read(&path).unwrap()).is_err(),
+        "schema-one readers refuse this body"
+    );
+    let saved = read_body(dir, 1).unwrap().unwrap();
+    assert_eq!(read_history(dir, &saved), expected);
+    let folder = dir.join("1.parts");
+    std::fs::write(folder.join("ids-0.json"), b"{").unwrap();
+    assert_eq!(
+        read_history(dir, &saved),
+        expected,
+        "the other cursor copy works"
+    );
+    let store = ThreadStore::new(dir.into(), dir.join("bots.json"));
+    store
+        .remove_body_written(1)
+        .wait(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert!(!path.exists() && !folder.exists());
+}
+
+#[test]
+fn missing_and_unreadable_parts_have_pageable_gaps_between_the_readable_ones() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    let body = archive_body(dir);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let folder = dir.join("1.parts");
+    std::fs::remove_file(folder.join("2.json")).unwrap();
+    std::fs::write(folder.join("3.json"), b"{").unwrap();
+    std::fs::remove_file(folder.join("4.json")).unwrap();
+    std::fs::create_dir(folder.join("4.json")).unwrap();
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let items = read_history(dir, &body);
+    assert_eq!(items.len(), 603);
+    assert_eq!(items[99].id(), 100);
+    for gap in &items[100..103] {
+        assert!(matches!(
+            gap,
+            DeskItem::Notice {
+                notice: crate::model::DeskNotice::HistoryGap,
+                ..
+            }
+        ));
+    }
+    assert_eq!(items[103].id(), 401);
+    let read = crate::model::DeskThreadRead {
+        after: Some(150),
+        ..Default::default()
+    };
+    let continued = body.window(Some(dir), &read, 65536).unwrap();
+    assert_eq!(continued.items[0], items[100]);
+    let read = crate::model::DeskThreadRead {
+        after: Some(items[102].id()),
+        ..Default::default()
+    };
+    assert_eq!(
+        body.window(Some(dir), &read, 65536).unwrap().items[0].id(),
+        401
+    );
+    body.conversation.push(user(901, "still writable", 901));
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    assert_eq!(std::fs::read(folder.join("3.json")).unwrap(), b"{");
+    sweep_orphans(dir, &ThreadIndex::default());
+    assert!(!folder.exists());
+}
+
+#[test]
+fn a_failed_part_save_leaves_the_last_body_and_the_pending_conversation_until_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    let mut body = archive_body(dir);
+    let before = std::fs::read(&path).unwrap();
+    let folder = dir.join("1.parts");
+    std::fs::create_dir(&folder).unwrap();
+    let blocked = folder.join("1.json");
+    std::fs::write(&blocked, b"unreadable").unwrap();
+    let store = ThreadStore::new(dir.into(), dir.join("bots.json"));
+    let wait = || {
+        store
+            .files
+            .written(path.clone())
+            .wait(std::time::Duration::from_secs(10))
+    };
+    store.save_body(body.clone());
+    assert!(wait().is_err());
+    assert!(store.body_pending(1));
+    assert_eq!(std::fs::read(&blocked).unwrap(), b"unreadable");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    body.conversation.trim();
+    assert_eq!(read_history(dir, &body).len(), 900);
+    std::fs::remove_file(&blocked).unwrap();
+    store.save_body(body);
+    wait().unwrap();
+    let restored = read_body(dir, 1).unwrap().unwrap();
+    assert_eq!(read_history(dir, &restored).len(), 900);
+}
+
+#[test]
+fn an_open_question_stays_answerable_in_place_across_parts_and_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    written_body(dir, 1, None);
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    body.conversation.push(user(600, "late id placed first", 1));
+    body.conversation.push(DeskItem::Ask {
+        id: 2,
+        question: "Shall we?".into(),
+        choices: vec![],
+        session: None,
+        at_ms: 2,
+        answer: None,
+        replaced: false,
+        screen: None,
+    });
+    for id in 3..=599 {
+        body.conversation.push(user(id, "next", id));
+    }
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let DeskItem::Ask { answer, .. } = &mut body.conversation.items[0] else {
+        panic!("pending card missing")
+    };
+    *answer = Some(crate::model::DeskAskAnswer {
+        choice: None,
+        text: "Yes".into(),
+        at_ms: 700,
+        message: 701,
+        author: Default::default(),
+    });
+    body.conversation.trim();
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let body = read_body(dir, 1).unwrap().unwrap();
+    let items = read_history(dir, &body);
+    assert_eq!(items.len(), 599);
+    assert_eq!(items[0].id(), 600);
+    assert!(matches!(&items[1],DeskItem::Ask{id:2,answer:Some(answer),..} if answer.text=="Yes"));
+    let read = crate::model::DeskThreadRead {
+        after: Some(600),
+        ..Default::default()
+    };
+    assert_eq!(
+        body.window(Some(dir), &read, 65536).unwrap().items[..2],
+        items[1..3]
+    );
+}

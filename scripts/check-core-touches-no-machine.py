@@ -124,6 +124,11 @@ STORES = {
         "through the store's one writer, and at start the thread files no index "
         "line names, listed and removed",
     ),
+    "hide-core/src/desk/thread_store/archive.rs": (
+        1,
+        "Hide Bot's older thread parts and cursor pages (ADR 0066), written "
+        "durably by the existing thread writer and removed under its folder",
+    ),
     "hide-core/src/desk/bots.rs": (
         4,
         "Hide Bot's bots (PRD Hide Bot 2 D-17): each made bot's folder under "
