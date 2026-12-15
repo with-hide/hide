@@ -7,6 +7,13 @@ import { isSendControl } from "./contract";
 /** Roles a press acts on: one of these is never written into, whatever values it takes. */
 export const PRESSED_ROLES: ReadonlySet<string> = new Set(["button", "menubutton", "disclosure", "link", "tab", "menuitem", "option", "listitem", "treeitem"]);
 
+/**
+ * Controls a press on which goes somewhere or picks something, and so sends
+ * no box's words: a link, an entry of a list, a tab, a menu's item. A button,
+ * and anything else whose kind says nothing of it, may.
+ */
+export const CHOOSING_ROLES: ReadonlySet<string> = new Set(["link", "row", "listitem", "treeitem", "option", "tab", "menuitem"]);
+
 /** Whether a read says `node` can be clicked. */
 export const clickable = (node: AdNode): boolean => (node.available_actions ?? []).includes("Click");
 
