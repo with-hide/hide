@@ -45,7 +45,7 @@ pub(in crate::runtime) struct Bots {
     pub(super) list: BotList,
     /// `bots.json` could not be read: no bot is made, changed or deleted,
     /// and the file is never written over.
-    unreadable: Option<String>,
+    pub(super) unreadable: Option<String>,
     /// The workers that change each bot's files and the compatibility copy.
     pub(super) files: BotFiles,
     /// Why a bot's Memory could not be turned on (a code a window shows),
@@ -1294,6 +1294,7 @@ impl Runtime {
             thread,
             session,
             from,
+            ..
         } = room;
         let shown = thread.or(from);
         let bot = shown
@@ -1476,6 +1477,7 @@ impl Runtime {
             .live()
             .map(|bot| DeskBotThreads {
                 bot: bot.id.clone(),
+                desk: super::conversation::number(Some(&bot.id)).expect("live bot id"),
                 ..DeskBotThreads::default()
             })
             .collect();

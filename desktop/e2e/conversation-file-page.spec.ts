@@ -53,7 +53,7 @@ type PageRows = { browser_views?: { view_id: string; path: string; url?: string 
 const pages = (rest: PageRows) => (rest.browser_views ?? []).map((view) => view.view_id);
 
 /** The ids of the pages on Desk's desk that show the fixture's file. */
-const deskPages = (rest: PageRows) => (rest.browser_views ?? []).filter((view) => view.path === "hide:desk" && view.url?.endsWith("/out/mockup.html")).map((view) => view.view_id);
+const deskPages = (rest: PageRows) => (rest.browser_views ?? []).filter((view) => view.path === `hide:desk/thread/${2 ** 52}` && view.url?.endsWith("/out/mockup.html")).map((view) => view.view_id);
 
 test("a page opened by a file path is that file's tile in the conversation, opening its View while open and its file as a page once closed", async () => {
   // The family fixture's agent runs `hide` from inside its pane, as a real agent's call does.

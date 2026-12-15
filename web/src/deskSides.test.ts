@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createActions } from "./actions";
 import { DESK_ROOM_CLOSED } from "./deskRoom";
 import { installDeskRoom, type DeskRoomSide } from "./deskSides";
-import type { DeskBotSide, DeskSection } from "./snapshot";
+import type { DeskBotSide, DeskSection, DeskThreadsSection } from "./snapshot";
 import { useShellStore } from "./store";
 import { useUiStore } from "./ui";
 
@@ -28,7 +28,7 @@ const section = (): DeskSection => ({
 const actions = createActions((event) => {
   if (event.kind === "desk_front") {
     const { bot, thread, session, from } = event.payload as DeskRoomSide & { session: string | null; from: number | null };
-    named.push({ bot, thread, session, from });
+    named.push(event.payload as (typeof named)[number]);
     kept[bot] = { ...(kept[bot]?.glance_folded ? { glance_folded: true } : {}), ...(thread === null ? {} : { thread }), ...(session === null ? {} : { session }), ...(from === null ? {} : { from }) };
   } else if (event.kind === "desk_lane") {
     const fold = (event.payload as { glance_fold?: { bot: string; folded: boolean } }).glance_fold;
@@ -46,7 +46,7 @@ const actions = createActions((event) => {
 const start = () => {
   stop();
   useUiStore.setState({ screen: { kind: "main" }, deskRoom: DESK_ROOM_CLOSED });
-  useShellStore.setState({ connection: "live", desk: null, deskJobs: null } as never);
+  useShellStore.setState({ connection: "live", desk: null, deskThreads: null, deskJobs: null } as never);
   stop = installDeskRoom((room) => actions.noteDeskFront(room));
 };
 const room = () => {
@@ -64,6 +64,26 @@ beforeEach(() => {
 afterEach(() => stop());
 
 describe("each bot room's right side", () => {
+  it.each(["tile", "settings"])("names only the first visible room via %s and keeps its desk on the first message", (via) => {
+    named = [];
+    start();
+    const desk = 2 ** 52 + 1;
+    const threads = (conversation: { number: number } | null) => ({
+      bots: [{ bot: "hide", desk: desk - 1 }, { bot: "b1", desk, conversation }],
+    }) as unknown as DeskThreadsSection;
+    useShellStore.setState({ desk: section(), deskThreads: threads(null) });
+    expect(named).toEqual([]);
+    if (via === "tile") actions.openDeskBot("b1");
+    else actions.openBotSettings({ id: "b1" });
+    useShellStore.setState({ deskThreads: threads({ number: desk }) });
+    expect(named).toEqual([{ bot: "b1", desk, thread: null, session: null, from: null }]);
+    useUiStore.setState({ remoteScreen: "other" });
+    useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED);
+    expect(named).toHaveLength(1);
+    useUiStore.setState({ remoteScreen: null });
+    expect(named.at(-1)).toMatchObject({ bot: "hide", desk: desk - 1 });
+  });
+
   it("comes back as it was left after another bot's room and another screen", () => {
     actions.openDeskThread(4, "hide");
     // A session at the left is no right side (operator decision 2026-12-09, thread #66): the core keeps the thread.
