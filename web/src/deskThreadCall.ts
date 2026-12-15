@@ -82,7 +82,7 @@ export type { CallAnswer } from "./windowCall";
 /** Thread numbers one `gone` call asks about at most (`DESK_THREAD_GONE_MAX` in hide-core). */
 export const DESK_THREAD_GONE_MAX = 100;
 
-const calls = windowCalls("desk_thread_call", "desk_thread_unavailable");
+const calls = windowCalls("desk_thread_call", "desk_thread_unavailable", "not_connected");
 
 /** Sets where calls go and returns where they went before. */
 export const configureDeskThreadCalls = calls.configure;

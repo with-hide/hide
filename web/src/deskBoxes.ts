@@ -27,12 +27,14 @@ export type DeskBox = {
   caret: number | null;
   /** Owned by the box across remounts. After a dropped answer only the same send may go under its key. */
   pending: { sent: DeskSend; waiting: boolean } | null;
+  /** A refusal belongs to the sending box even when the operator is in another room. */
+  refusal: string | null;
   /** The agent picked to go on with while the box's own is blocked and there was nothing to send (contract, Q-5): the next message goes with it. */
   next: DeskAgentId | null;
 };
 
 const NO_DRAFT: DeskDraft = { text: "", mentions: [] };
-export const EMPTY_BOX: DeskBox = { draft: NO_DRAFT, quote: null, kept: [], caret: null, pending: null, next: null };
+export const EMPTY_BOX: DeskBox = { draft: NO_DRAFT, quote: null, kept: [], caret: null, pending: null, refusal: null, next: null };
 
 /** The message a thread starts from: its item in a bot's conversation. */
 export type ThreadStart = { conversation: number; item: number };
@@ -69,7 +71,7 @@ export function boxOf(section: Pick<DeskThreadsSection, "bots"> | null | undefin
  * is held, so files alone (kept in their tray, not here) sent once and sent again still make one thread (contract B6).
  */
 function boxEmpty(box: DeskBox): boolean {
-  return box.draft.text === "" && box.draft.mentions.length === 0 && box.quote === null && box.kept.length === 0 && box.pending === null && box.next === null;
+  return box.draft.text === "" && box.draft.mentions.length === 0 && box.quote === null && box.kept.length === 0 && box.pending === null && box.refusal === null && box.next === null;
 }
 
 /** `boxes` with `change` made to the box `key`, an emptied box let go at once. */

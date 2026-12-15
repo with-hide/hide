@@ -588,7 +588,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
 
 /** Whether the operator's message `item` went straight into a thread of its own (⌘↵): the thread's first post is that message. */
 function ownThread(threads: readonly DeskThreadRow[] | undefined, item: Extract<DeskItem, { kind: "user" }>): boolean {
-  return (threads ?? []).some((row) => row.origin?.item === item.id && row.origin.opened_by === "operator" && item.text.startsWith(row.text));
+  return (threads ?? []).some((row) => row.origin?.item === item.id && row.origin.opened_by === "operator" && row.origin.asked_in === "conversation");
 }
 
 /**

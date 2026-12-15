@@ -2,16 +2,16 @@
 // one of the conversation's messages. The words, the files and the quote leave the box only once the core took them; a
 // refusal keeps them and is said under the box.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { refusalText, stageDeskFiles } from "./attachments";
 import { postHead } from "./components/desk/post-menu";
 import type { DeskAgentId, DeskMention } from "./desk";
-import { botBox, EMPTY_BOX, givenBack, startBox, threadBox, type DeskBox, type DeskDraft, type DeskSend, type ThreadStart } from "./deskBoxes";
+import { botBox, EMPTY_BOX, givenBack, isStartBox, startBox, threadBox, type DeskBox, type DeskDraft, type DeskSend, type ThreadStart } from "./deskBoxes";
 import { dropTrayFiles, keepSent, moveTray, outgoing, trayFiles, type ComposerTray } from "./deskComposer";
 import { deskSendRefusal } from "./deskBox";
 import { quotedText } from "./deskQuote";
 import { sentStart } from "./deskRoom";
-import { callDeskThreads, keptOnRefusal, type AskWay } from "./deskThreadCall";
+import { callDeskThreads, keptOnRefusal, type AskWay, type CallAnswer } from "./deskThreadCall";
 import { useInterfaceTranslation } from "./i18n/client";
 import { sameParts, takenParts } from "./sentParts";
 import { STAGE_LOST } from "./resendKey";
@@ -52,8 +52,6 @@ function stage(files: Picked) {
 /** One message per key. The daemon may answer from its cache without asking the core about this send again. */
 function retry(sent: DeskSend, draft: DeskDraft, quote: DeskBox["quote"], ids: string[], paths: string[], way: SendWay) {
   const { call } = sent;
-  // A message's new thread is a single start until taken, definitely refused or explicitly cleared.
-  if (typeof call.start === "object") return true;
   return sameParts(sent, draft, ids) && sent.quote === quote && call.continue_with === way.agent
     && (call.start === "new") === !!way.apart && (call.kept?.length ?? 0) === paths.length
     && paths.every((path, index) => path === call.kept?.[index]);
@@ -79,38 +77,34 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
   const sending = useUiStore((s) => s.deskBoxes[key]?.pending?.waiting ?? false) || resending;
   const kept = useUiStore((s) => s.deskBoxes[key]?.kept ?? NO_KEPT);
 
-  const deliver = async (sent: DeskSend, files: Picked) => {
+  const refusal = useUiStore((s) => s.deskBoxes[key]?.refusal);
+  // B6: emptying a start and leaving it ends even an unanswered press. Its accepted thread can still arrive as a row.
+  useEffect(() => () => {
+    if (!isStartBox(key)) return;
+    const now = boxNow(key);
+    if (!now.draft.text.trim() && !now.quote && !now.kept.length && !trayFiles(key).length) set(key, EMPTY_BOX);
+  }, [key, set]);
+
+  const settle = (sent: DeskSend, answer: CallAnswer<{ thread: number }>, uncertain: boolean) => {
     const { call } = sent;
-    setNotice(null);
-    set(key, { pending: { sent, waiting: true } });
-    let answer = await callDeskThreads({ send: call });
-    if (boxNow(key).pending?.sent !== sent) return;
-    // A restart lost the stages. Upload the exact picks of the press once, never the tray as edited meanwhile.
-    if (!answer.ok && answer.code === STAGE_LOST && sent.files.length) {
-      const originals = sent.files.flatMap((id) => files.filter((file) => file.id === id));
-      if (originals.length === sent.files.length) {
-        const staged = stage(originals);
-        if ("refused" in staged) answer = { ok: false, code: staged.refused };
-        else answer = await callDeskThreads({ send: { ...call, stages: staged.stages } });
-      }
-    }
     const now = boxNow(key);
     if (now.pending?.sent !== sent) return;
     const taken = takenParts(sent, now.draft, trayFiles(key));
     if (!answer.ok) {
       // A refusal names committed files in upload order. Never put a tile back that the operator removed.
-      const back = keptOnRefusal(answer);
+      const back = uncertain ? [] : keptOnRefusal(answer);
       const held = back.filter((_, index) => taken.files.includes(sent.files[index]!));
       if (held.length) dropTrayFiles(key, taken.files);
       set(key, {
-        pending: answer.code === "socket_closed" ? { sent, waiting: false } : null,
+        pending: uncertain ? { sent, waiting: false } : null,
+        refusal: uncertain ? "uncertain" : answer.code,
         kept: held.length ? [...now.kept, ...held] : now.kept,
       });
-      return setNotice(deskSendRefusal(answer.code, agent, t));
+      return;
     }
 
     const left: DeskBox = {
-      pending: null,
+      pending: null, refusal: null,
       draft: taken.draft ? EMPTY_BOX.draft : now.draft,
       caret: taken.draft ? null : now.caret,
       quote: now.quote === sent.quote ? null : now.quote,
@@ -128,7 +122,26 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
     onSent({ apart: call.start === "new", agent: call.continue_with });
   };
 
-  const send = (words: DeskDraft = boxNow(key).draft, way: SendWay = {}) => {
+  const deliver = async (sent: DeskSend, files: Picked, retrying: boolean) => {
+    const { call } = sent;
+    setNotice(null);
+    set(key, { pending: { sent, waiting: true }, refusal: null });
+    let answer = await callDeskThreads({ send: call });
+    if (boxNow(key).pending?.sent !== sent) return;
+    // A restart lost the stages. Upload the exact picks of the press once, never the tray as edited meanwhile.
+    if (!answer.ok && answer.code === STAGE_LOST && sent.files.length) {
+      const originals = sent.files.flatMap((id) => files.filter((file) => file.id === id));
+      if (originals.length === sent.files.length) {
+        const staged = stage(originals);
+        if ("refused" in staged) answer = { ok: false, code: staged.refused };
+        else answer = await callDeskThreads({ send: { ...call, stages: staged.stages } });
+      }
+    }
+    // Failure to dispatch a retry tells us nothing about the earlier press.
+    settle(sent, answer, !answer.ok && (answer.code === "socket_closed" || (retrying && answer.code === "not_connected")));
+  };
+
+  const send = async (words: DeskDraft = boxNow(key).draft, way: SendWay = {}) => {
     const now = boxNow(key);
     if (now.pending?.waiting || resending) return;
     const files = tray.outgoing();
@@ -139,7 +152,19 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
     const quote = said ? now.quote : null;
     const ids = files.map((file) => file.id);
     const paths = now.kept.map((file) => file.path);
-    if (now.pending && retry(now.pending.sent, words, quote, ids, paths, way)) return void deliver(now.pending.sent, files);
+    const previous = now.pending?.sent;
+    if (previous && retry(previous, words, quote, ids, paths, way)) return deliver(previous, files, true);
+    if (previous && target.kind === "start") {
+      // Ask only for the receipt. desk_sent_before answers an existing intent before validating an empty message.
+      // Only the empty-message refusal proves the key was unused. Nothing else permits sending the edited draft.
+      const { bot, start, intent } = previous.call;
+      setNotice(null);
+      set(key, { pending: { sent: previous, waiting: true }, refusal: null });
+      const receipt = await callDeskThreads({ send: { bot, start, intent, text: "", mentions: [] } });
+      if (boxNow(key).pending?.sent !== previous) return;
+      if (receipt.ok || receipt.code !== "message_size") return settle(previous, receipt, true);
+      set(key, { pending: null });
+    }
 
     const staged = files.length ? stage(files) : null;
     if (staged && "refused" in staged) return setNotice(refusalText(staged.refused, t));
@@ -153,7 +178,7 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
       ...(staged ? { stages: staged.stages } : {}), ...(paths.length ? { kept: paths } : {}),
       ...(way.agent ? { continue_with: way.agent } : {}),
     };
-    void deliver({ draft: words, quote, files: ids, call }, files);
+    return deliver({ draft: words, quote, files: ids, call }, files, false);
   };
   /**
    * `다른 에이전트로 이어 가기` (contract, Q-5): agent `next` goes on with what the box holds and what waits (`waiting`). With
@@ -161,11 +186,12 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
    */
   const goOn = (next: DeskAgentId, waiting: boolean) => {
     const files = tray.outgoing();
-    if (!waiting && files?.length === 0 && boxNow(key).kept.length === 0 && outgoing(boxNow(key).draft).text === "") {
+    const now = boxNow(key);
+    if (!files || now.pending?.waiting || resending || (!waiting && !files.length && !now.kept.length && !outgoing(now.draft).text)) {
       setNotice(null);
-      return set(key, { next });
+      return set(key, { next, refusal: null });
     }
-    send(undefined, { agent: next });
+    void send(undefined, { agent: next });
   };
   /** `다시 시도`: the thread's message `id` again, its files going with it, a refusal said under the box (B34). */
   const again = (message: { id: number; text: string; mentions: readonly DeskMention[] }) => {
@@ -192,7 +218,8 @@ export function useTalkSend({ target, tray, agent, onSent }: { target: TalkTarge
   };
   /** The kept files as the box's tiles draw them, each with its ✕. */
   const keptTiles = kept.map((file) => ({ name: file.name, path: file.path, size: file.bytes, onRemove: () => set(key, { kept: boxNow(key).kept.filter((one) => one.path !== file.path) }) }));
-  return { send, goOn, again, answer, notice, sending, kept: keptTiles };
+  const refused = refusal === "uncertain" ? t("desk.queue.failure.uncertain") : refusal ? deskSendRefusal(refusal, agent, t) : null;
+  return { send, goOn, again, answer, notice: notice ?? refused, sending, kept: keptTiles };
 }
 
 /** A thread's message sent again as it was; the refusal's code, or null once taken. */

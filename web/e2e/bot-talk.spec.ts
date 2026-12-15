@@ -95,6 +95,12 @@ test("typing in the conversation keeps the keyboard, a syllable being composed, 
     const item = Number(await message.getAttribute("data-scroll-anchor"));
     const opened = await deskCall(stack, { send: { bot: "hide", start: { conversation, item }, text: "이 질문만 따로 봐 줘", mentions: [], intent: "bot-talk-typing" } });
     const thread = Number(opened.thread);
+    // An edited draft first asks whether its lost send arrived. No text or files: the core can only return the
+    // thread it made for that intent or refuse the empty message. Neither call may add a line or start another turn.
+    const receipt = (intent: string) => deskCall(stack, { send: { bot: "hide", start: { conversation, item }, text: "", mentions: [], intent } });
+    expect(await receipt("bot-talk-typing")).toEqual({ thread });
+    await expect(receipt("bot-talk-never-sent")).rejects.toThrow(/: message_size$/);
+    await expect(room.locator("[data-desk-line]")).toHaveCount(POSTS + 1);
     await expect(message.locator(`[data-desk-line='${thread}']`)).toBeVisible();
     expect(await held(page, box, scroll)).toEqual(before);
     await screenshot(page, "bot-talk-typing-opened");

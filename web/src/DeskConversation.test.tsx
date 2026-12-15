@@ -68,7 +68,7 @@ describe("a bot's lasting conversation", () => {
   const page = (number: number): DeskThreadPage => {
     const frame = { agent: "claude" as const, model: null, effort: null, more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, spawned: [], cards: [], records: [], gone_threads: [] };
     const [head, ...items] = talk as [Extract<DeskItem, { kind: "user" }>, ...DeskItem[]];
-    if (number === TALK) return { ...frame, row: section().bots![0]!.conversation!, head: { item: head.id, text: head.text, mentions: [], attachments: [], at_unix_ms: head.at_ms }, items };
+    if (number === TALK) return { ...frame, row: section().bots![0]!.conversation!, head: { item: head.id, text: head.text, mentions: [], attachments: [], at_unix_ms: head.at_ms }, items, threads: rows };
     return { ...frame, agent: rows.find((one) => one.number === number)!.agent, row: rows.find((one) => one.number === number)!, head: { item: 1, text: "첫 장면을 정한다", mentions: [], attachments: [], at_unix_ms: 1, author: { kind: "bot", id: BOT, name: "마케팅" } }, start: { item: 2, text: "같이 정하면 좋겠어요", mentions: [], attachments: [], at_unix_ms: 1, author: { kind: "bot", id: BOT, name: "마케팅" }, agent: "claude" }, items: [bot(2, "처음 10초를 생각해 봤어요")], ...side };
   };
   const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
@@ -349,6 +349,23 @@ describe("a bot's lasting conversation", () => {
       expect(box(threadBox(7))?.draft.text, "the thread's words stay for its next open").toBe("실제 사례로");
     });
 
+    it("returns a stopped message to the conversation before newer writing and leaves the reply alone", async () => {
+      talkRow = { state: "thinking", mark: "going" };
+      await open();
+      await draw([], { [TALK]: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+      await act(async () => useUiStore.getState().setDeskBox(threadBox(7), { draft: { text: "답글", mentions: [] } }));
+      const answer = calls.answer;
+      let finish!: (back: unknown) => void;
+      calls.answer = (call) => "stop" in (call as DeskThreadCall) ? new Promise((resolve) => { finish = resolve; }) : answer(call);
+      await press(CENTRE + " [data-desk-composer-stop]");
+      expect(calls.made).toContainEqual({ stop: { thread: TALK } });
+      await type(CENTRE, "다음");
+      await act(async () => finish({ ok: true, value: { back: { text: "처음", mentions: [], kept: [{ name: "a.md", bytes: 1, path: "/p/a.md" }] } } }));
+      expect(box(botBox(BOT))?.draft.text).toBe("처음\n다음");
+      expect(find(CENTRE + " [data-desk-attachment-remove='a.md']")).not.toBeNull();
+      expect(box(threadBox(7))?.draft.text).toBe("답글");
+    });
+
     it("stops a running thread from its folded box without unfolding it", async () => {
       rows = [row(7, "첫 장면 정하기", { state: "thinking", mark: "going" })];
       await open();
@@ -390,6 +407,101 @@ describe("a bot's lasting conversation", () => {
       expect(sends()).toEqual([]);
     });
 
+    const at = "[data-hide-bot-start]";
+    const receipt = () => ({ bot: BOT, start: START, text: "", mentions: [], intent: sends()[0]!.intent });
+    const lostStart = async () => {
+      rows = [row(7, "첫 장면")];
+      await open();
+      await start();
+      await type(at, "이전 지시");
+      const lose = hold();
+      await enter(at);
+      await lose({ ok: false, code: "socket_closed" });
+    };
+
+    it("forgets a first press that never left the window, sending only the corrected words on reconnect", async () => {
+      rows = [row(7, "제목")];
+      await open();
+      await start();
+      await type(at, "이전 지시");
+      const real = await vi.importActual<typeof import("./deskThreadCall")>("./deskThreadCall");
+      const before = real.configureDeskThreadCalls(() => false);
+      const answer = calls.answer;
+      try {
+        calls.answer = (call) => real.callDeskThreads(call as DeskThreadCall);
+        await enter(at);
+      } finally {
+        real.configureDeskThreadCalls(before);
+        calls.answer = answer;
+      }
+      expect(box(startBox(START))?.pending).toBeNull();
+      await type(at, "고친 지시");
+      await enter(at);
+      expect(sends().map((one) => one.text)).toEqual(["이전 지시", "고친 지시"]);
+      expect(sends()[1]?.intent).not.toBe(sends()[0]?.intent);
+      expect(input(SIDE).textContent).toBe("");
+    });
+
+    it("asks about a lost start without repeating it and sends the edit from the press only after a definite miss", async () => {
+      await lostStart();
+      await type(at, "두 번째 지시");
+      const lookup = hold();
+      await enter(at);
+      expect(sends()[1]).toEqual(receipt());
+      await type(at, "더 쓴 말");
+      await enter(at);
+      expect(sends()).toHaveLength(2);
+      await lookup({ ok: false, code: "message_size" });
+      expect(sends()[2]?.text).toBe("두 번째 지시");
+      expect(sends()[2]?.intent).not.toBe(sends()[0]?.intent);
+      expect(input(SIDE).textContent).toBe("더 쓴 말");
+    });
+
+    it("drops an erased start on leaving even when its first answer was lost", async () => {
+      await lostStart();
+      await type(at, "");
+      await press(at + " [data-desk-thread-close]");
+      expect(box(startBox(START))).toBeUndefined();
+      expect(find("[data-desk-line='7']")).not.toBeNull();
+      await start();
+      await type(at, "다른 지시");
+      await enter(at);
+      expect(sends()[1]?.text).toBe("다른 지시");
+      expect(sends()[1]?.intent).not.toBe(sends()[0]?.intent);
+    });
+
+    it("holds the first key through unknown receipt failures, releasing only the original edit on a later receipt", async () => {
+      await lostStart();
+      await type(at, "고친 지시");
+      for (const code of ["socket_closed", "desk_threads_unreadable", "desk_thread_unavailable", "not_connected", "invalid_request"]) {
+        const finish = hold();
+        await enter(at);
+        await finish({ ok: false, code });
+        expect(sends().at(-1)).toEqual(receipt());
+        expect(input(at).textContent).toBe("고친 지시");
+        expect(find(at + " [data-desk-composer-notice]")?.textContent).toBe("보냈는지 확인하지 못했어요");
+      }
+      const found = hold();
+      await enter(at);
+      await type(at, "확인 중에 쓴 말");
+      await found();
+      expect(input(SIDE).textContent).toBe("확인 중에 쓴 말");
+      expect(sends().slice(1)).toEqual(Array(6).fill(receipt()));
+    });
+
+    it("does nothing with a late miss after the operator clears the start during its lookup", async () => {
+      await lostStart();
+      await type(at, "두 번째 지시");
+      const lookup = hold();
+      await enter(at);
+      await press("[data-desk-line-draft='2'] [data-desk-line-action='clear']");
+      await start();
+      await type(at, "두 번째 지시");
+      await lookup({ ok: false, code: "message_size" });
+      expect(sends()).toHaveLength(2);
+      expect(input(at).textContent).toBe("두 번째 지시");
+    });
+
     it("sends once under one key however often it is tried, and becomes the thread where it stands", async () => {
       await open();
       await start();
@@ -422,15 +534,14 @@ describe("a bot's lasting conversation", () => {
       calls.answer = answer;
       await type("[data-hide-bot-start]", "답을 잃은 뒤 새로 고친 말");
       await enter("[data-hide-bot-start]");
-      const [first, again] = sends();
-      expect(again).toEqual(first);
+      expect(sends()[1]).toEqual(receipt());
       expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, start: null });
       expect(box(threadBox(7))?.draft.text).toBe("답을 잃은 뒤 새로 고친 말");
       expect(box(startBox(START))).toBeUndefined();
     });
 
     // Review round 2, S1 again: the first unanswered send is kept as sent, so a second lost answer still counts as edited.
-    it("keeps edited words when the edited send's own answer is lost too", async () => {
+    it("asks again without sending either edit when the receipt itself is lost", async () => {
       rows = [row(7, "영상 제목 정하기", { origin: { ...START, opened_by: "operator", asked_in: "conversation" } })];
       await open();
       await start();
@@ -443,7 +554,7 @@ describe("a bot's lasting conversation", () => {
       await enter("[data-hide-bot-start]");
       calls.answer = answer;
       await enter("[data-hide-bot-start]");
-      expect(sends()).toEqual([sends()[0], sends()[0], sends()[0]]);
+      expect(sends()).toEqual([sends()[0], receipt(), receipt()]);
       expect(box(threadBox(7))?.draft.text).toBe("고친 말");
     });
 
@@ -484,7 +595,7 @@ describe("a bot's lasting conversation", () => {
       };
       await type(at, "고친 말");
       await enter(at);
-      expect(sends()[1]).toEqual(sends()[0]);
+      expect(sends()[1]).toEqual(receipt());
       expect(input(SIDE).textContent).toBe("고친 말");
       await type(SIDE, "기록을 읽는 동안 더 쓴 말");
       await act(async () => give());
@@ -508,7 +619,7 @@ describe("a bot's lasting conversation", () => {
       await lost({ ok: false, code: "socket_closed" });
       await kept([replacement, other]);
       await enter(at);
-      expect(sends()[1]).toEqual(sends()[0]);
+      expect(sends()[1]).toEqual(receipt());
       expect(box(threadBox(7))?.kept).toEqual([replacement]);
       expect(box(threadBox(7))?.draft.text).toBe("");
     });
@@ -539,7 +650,7 @@ describe("a bot's lasting conversation", () => {
         }
       }
       await enter(at);
-      expect(sends()).toEqual([sends()[0], sends()[0], sends()[0]]);
+      expect(sends()).toEqual([sends()[0], receipt(), receipt()]);
       expect(find(SIDE + ' [data-desk-attachment-remove="report.txt"]')).not.toBeNull();
     });
 
@@ -684,8 +795,78 @@ describe("a bot's lasting conversation", () => {
     expect(sends().at(-1)).toEqual({ bot: BOT, source: "conversation", text: "이어서 하자", mentions: [], continue_with: "codex", intent: expect.any(String) });
   });
 
-  // Core: a conversation being restored answers desk_conversation_unreadable to a read; the box says so and keeps the words.
-  // Review round 2, O3: a refusal the core could not save says so, never that a file was refused.
+  it.each(["conversation", "thread"] as const)("retries the last conversation message by its origin when asked in %s", async (asked_in) => {
+    talk.push(me(3, "표로 정리"), { kind: "notice", id: 4, notice: "turn_failed", agent: "claude", detail: null });
+    rows = [row(7, "표", { origin: { conversation: TALK, item: 3, opened_by: "operator", asked_in } })];
+    await open();
+    await press(CENTRE + " [data-desk-notice-action='retry']");
+    expect(sends()[0]?.again).toBe(asked_in === "conversation" ? 1 : 3);
+  });
+
+  it("shows a late refusal in the box that sent it after a trip to another thread", async () => {
+    rows = [row(7, "첫째"), row(8, "둘째")];
+    await open();
+    const visit = async (n: number) => {
+      await act(async () => useUiStore.getState().setDeskRoom((room) => openThread(room, n, BOT)));
+      await settle();
+    };
+    await visit(7);
+    await type(SIDE, "새 답글");
+    const finish = hold();
+    await enter(SIDE);
+    await visit(8);
+    await finish({ ok: false, code: "desk_queued_full" });
+    expect(find("[data-desk-composer-notice]")).toBeNull();
+    await visit(7);
+    expect(input(SIDE).textContent).toBe("새 답글");
+    expect(find(SIDE + " [data-desk-composer-notice]")?.textContent).toBe("대기 줄이 찼어요");
+  });
+
+  it("remembers the agent picked while an earlier message awaits its answer", async () => {
+    talkRow = { blocked: "signed_out" };
+    await open();
+    await type(CENTRE, "먼저");
+    const finish = hold();
+    await enter(CENTRE);
+    await act(async () => find(CENTRE + " [data-desk-talk-continue]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    await press("[data-desk-talk-continue-with='codex']");
+    await finish({ ok: true, value: { thread: TALK } });
+    expect(find(CENTRE + " [data-desk-composer-hint]")?.textContent).toBe("다음 말부터 Codex로 이어 가요");
+    await type(CENTRE, "이어서");
+    await enter(CENTRE);
+    expect(sends()[1]).toMatchObject({ text: "이어서", continue_with: "codex" });
+  });
+
+  it("keeps an agent selected during a file read for the send after the read", async () => {
+    configureAttachments({ dispatch: () => true, sendBinary: () => undefined });
+    talkRow = { blocked: "signed_out" };
+    await open();
+    let finish!: () => void;
+    const file = new File(["a"], "a.txt");
+    file.stream = () => new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) { finish = () => { controller.enqueue(new Uint8Array([97])); controller.close(); }; },
+    });
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [file] } });
+    await act(async () => { input(CENTRE).dispatchEvent(event); });
+    await act(async () => find(CENTRE + " [data-desk-talk-continue]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    await press("[data-desk-talk-continue-with='codex']");
+    expect(sends()).toHaveLength(0);
+    await act(async () => finish());
+    await vi.waitFor(() => expect(find(CENTRE + ' [data-desk-attachment="ready"]')).not.toBeNull());
+    await enter(CENTRE);
+    expect(sends()[0]).toMatchObject({ continue_with: "codex", stages: [expect.any(String)] });
+  });
+
+  it("uses the same Japanese word for login on the blocked box and its action", async () => {
+    await clientI18n.changeLanguage("ja");
+    talkRow = { blocked: "signed_out" };
+    await open();
+    expect(find(CENTRE + " [data-desk-composer-notice]")?.textContent).toContain("ログイン");
+  });
+
   it("says a message the core could not save is to be sent again", async () => {
     rows = [row(7, "첫 장면 정하기")];
     await open();
