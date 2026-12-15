@@ -1118,7 +1118,7 @@ const PROJECT_TOKEN: &str = "@project(";
 /// reply's, a row's, a post typed on the command line. The phone's parts
 /// draw the same chip from it (`markedName`, `web/src/desk.ts`), and the path
 /// stays on this Mac. A token a title's cut left open loses what it holds.
-pub(super) fn pathless(text: &str) -> String {
+pub(crate) fn pathless(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(PROJECT_TOKEN) {

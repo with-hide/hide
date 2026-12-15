@@ -309,6 +309,7 @@ pub mod phone {
     pub use automations::{
         MAX_AUTOMATIONS, MAX_RECORDS, PhoneAutomation, PhoneAutomations, PhoneRecord, PhoneRun,
     };
+    pub(crate) use bot_thread::pathless;
     pub use bot_thread::{
         PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadList,
         PhoneThreadPage, PhoneThreadQuestion, rows_of_wire,
