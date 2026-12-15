@@ -323,7 +323,9 @@ mod tests {
     fn a_host_ends_only_its_own_requests() {
         let asks = EndedAsks {
             owner_pid: 41,
-            ids: ["s-41-a", "s-4-b", "p-1", "s-41-c"].map(str::to_owned).into(),
+            ids: ["s-41-a", "s-4-b", "p-1", "s-41-c"]
+                .map(str::to_owned)
+                .into(),
         };
         assert_eq!(asks.own(), ["s-41-a", "s-41-c"]);
     }
