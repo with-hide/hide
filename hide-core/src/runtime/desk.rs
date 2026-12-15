@@ -1707,6 +1707,9 @@ impl Runtime {
             hotkey: None,
             turn: None,
         });
+        if centre {
+            line.number = conversation::number(line.bot.as_deref())?;
+        }
         if let Some(initial) = initial {
             self.desk_place_post(&mut line, &mut body, *initial)?;
         }

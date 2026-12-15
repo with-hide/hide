@@ -365,7 +365,7 @@ impl Threads {
     /// Keep a new room and the thread opened in it in the same index write.
     pub(super) fn insert(&mut self, mut line: ThreadLine, mut body: ThreadBody) -> u64 {
         let number = if line.is_conversation() {
-            super::conversation::number(line.bot.as_deref())
+            line.number
         } else {
             let number = self.next_number;
             self.next_number += 1;
@@ -2215,12 +2215,7 @@ impl Runtime {
         match self.desk.threads.line(thread) {
             // The latest titles and previews could repeat words placed after
             // a draft's starting message, outside the prefix it was given.
-            Some(line)
-                if line.origin.is_some_and(|origin| {
-                    origin.asked_in == crate::model::DeskThreadAskedIn::Thread
-                        && origin.opened_by == crate::model::DeskThreadOpenedBy::Operator
-                }) =>
-            {
+            Some(line) if line.origin.is_some() && !line.head_is_start => {
                 hide_desk::Recent::default()
             }
             Some(line) => {
@@ -3317,6 +3312,7 @@ mod tests {
             continued: None,
             origin: None,
             head_is_start: false,
+            moving: false,
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,

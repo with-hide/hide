@@ -6,8 +6,8 @@ use crate::model::{
 };
 use crate::runtime::Runtime;
 
-pub(super) fn number(bot: Option<&str>) -> u64 {
-    crate::desk::bots::checked_conversation_number(bot).expect("a live bot has a number")
+pub(super) fn number(bot: Option<&str>) -> Result<u64, &'static str> {
+    crate::desk::bots::checked_conversation_number(bot).ok_or("desk_bot_unknown")
 }
 
 impl Runtime {
@@ -166,7 +166,7 @@ impl Runtime {
         initial: Initial,
     ) -> Result<(), &'static str> {
         let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
-        let room = number(line.bot.as_deref());
+        let room = number(line.bot.as_deref())?;
         let automation = line.opener.automation().is_some();
         let (item, asked_in) = if let Some(item) = initial.start {
             (item, DeskThreadAskedIn::Thread)
@@ -175,6 +175,7 @@ impl Runtime {
                 let name = self.desk_bot_name(&bot).ok_or("desk_bot_unknown")?;
                 let own = self.desk_post_selection(&bot, None);
                 let mut centre = ThreadLine::centre(line.bot.clone(), &name, own, body.head.at_ms);
+                centre.number = room;
                 centre.profile_name = centre
                     .agent
                     .zip(centre.profile.as_deref())
@@ -190,7 +191,7 @@ impl Runtime {
                 .threads
                 .body_mut(room)
                 .ok_or("desk_thread_unsaved")?;
-            let item = centre.place(&body.head, &line.opener);
+            let item = centre.place(&body.head, line);
             self.desk.threads.save_body(room);
             (
                 item,
@@ -335,7 +336,7 @@ mod tests {
         let (mut runtime, rx) = started(root.path());
         call(&mut runtime, json!({"send":{"text":"busy"}})).unwrap();
         sent(&rx);
-        let room = super::number(None);
+        let room = super::number(None).unwrap();
         let send = |text: &str| json!({"send":{"text":text,"start":{"conversation":room,"item":1},"intent":text}});
         call(&mut runtime, send("bot words")).unwrap();
         runtime

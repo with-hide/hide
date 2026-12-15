@@ -12,6 +12,9 @@ use std::collections::BTreeSet;
 
 #[derive(Default, Serialize, Deserialize)]
 struct Rooms {
+    /// Only higher numbers can have been created on an older host.
+    #[serde(default)]
+    next_number: u64,
     lines: Vec<ThreadLine>,
     links: Vec<Link>,
 }
@@ -20,15 +23,34 @@ struct Rooms {
 struct Link {
     number: u64,
     at_ms: u64,
+    #[serde(default, deserialize_with = "known")]
     origin: Option<Origin>,
     #[serde(default)]
     head_is_start: bool,
+    #[serde(default, deserialize_with = "known")]
     source: Option<Source>,
+    #[serde(default, deserialize_with = "known")]
     bot_opener: Option<ThreadOpener>,
     // The destination id is reserved before the first body write. A
     // restart can tell exactly which placements are already on disk.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     moving: bool,
+}
+
+// A later host's new author or place does not invalidate unrelated lines.
+fn known<'de, D: serde::Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    d: D,
+) -> Result<Option<T>, D::Error> {
+    let value = Option::<serde_json::Value>::deserialize(d)?;
+    Ok(value.and_then(|value| match serde_json::from_value(value) {
+        Ok(value) => Some(value),
+        Err(_) => {
+            crate::diagnostic!(
+                serde_json::json!({"component":"desk","kind":"desk.unknown_room_link"})
+            );
+            None
+        }
+    }))
 }
 
 pub(super) fn posts(index: &ThreadIndex) -> ThreadIndex {
@@ -58,11 +80,14 @@ pub(super) fn companions(path: &Path, file: Option<&ThreadFile>) -> Result<(), S
 }
 
 fn save(dir: &Path, index: &ThreadIndex, moving: &BTreeSet<u64>) -> Result<(), String> {
-    let mut rooms = Rooms::default();
+    let mut rooms = Rooms {
+        next_number: index.next_number,
+        ..Default::default()
+    };
     for line in &index.lines {
         if line.is_conversation() {
             rooms.lines.push(line.clone());
-        } else if line.origin.is_some() || line.source.is_some_and(|s| s != Source::Hotkey) {
+        } else if line.source != Some(Source::Hotkey) {
             rooms.links.push(Link {
                 number: line.number,
                 at_ms: line.at_ms,
@@ -71,7 +96,7 @@ fn save(dir: &Path, index: &ThreadIndex, moving: &BTreeSet<u64>) -> Result<(), S
                 source: line.source,
                 bot_opener: matches!(line.opener, ThreadOpener::Bot { .. })
                     .then(|| line.opener.clone()),
-                moving: moving.contains(&line.number),
+                moving: line.moving || moving.contains(&line.number),
             });
         }
     }
@@ -92,7 +117,7 @@ pub(in crate::desk) fn restore(
     selection: &DeskSelection,
     restored: &mut ThreadsRestored,
 ) -> Result<(), String> {
-    let rooms = read_capped(&layout::desk_rooms_index(dir), INDEX_READ_CAP)?
+    let mut rooms = read_capped(&layout::desk_rooms_index(dir), INDEX_READ_CAP)?
         .map(|bytes| decode::<Rooms>(&bytes))
         .transpose()?
         .unwrap_or_default();
@@ -105,6 +130,28 @@ pub(in crate::desk) fn restore(
         .into_iter()
         .map(|link| ((link.number, link.at_ms), link))
         .collect();
+    // If only the body made it to disk, adopt it before placing anything.
+    // This includes the very first shortcut, before either index existed.
+    for bot in bots.live() {
+        let n = checked_conversation_number(Some(&bot.id)).ok_or("invalid bot number")?;
+        if rooms.lines.iter().any(|line| line.number == n) {
+            continue;
+        }
+        if layout::desk_thread_file(dir, n)
+            .try_exists()
+            .map_err(|e| e.to_string())?
+            || dir
+                .join(layout::desk_thread_parts(n))
+                .try_exists()
+                .map_err(|e| e.to_string())?
+        {
+            let owner = (!bot.is_default()).then(|| bot.id.clone());
+            let mut line = centre(bot, owner, selection, 0);
+            line.number = n;
+            rooms.lines.push(line);
+            restored.marked = true;
+        }
+    }
     let mut centres = BTreeMap::new();
     for mut line in rooms.lines {
         let n = line.number;
@@ -113,6 +160,15 @@ pub(in crate::desk) fn restore(
             || centres.contains_key(&n)
         {
             return Err("invalid conversation line".into());
+        }
+        if bots
+            .get(line.bot.as_deref().unwrap_or(DEFAULT_BOT))
+            .is_none()
+        {
+            // The older app removed its bot. Never let its room fall back
+            // to the default bot, even before the next normal save.
+            restored.marked = true;
+            continue;
         }
         let fresh = links.values().any(|link| {
             link.moving
@@ -124,29 +180,50 @@ pub(in crate::desk) fn restore(
         // without a committed tail. Rebuild that first batch from posts,
         // never synthesize a recovery gap in a reserved item range.
         let saved = if fresh {
-            read_capped(&layout::desk_thread_file(dir, n), BODY_READ_CAP)?
-                .map(|bytes| decode_body(&bytes, n))
-                .transpose()?
+            read_capped(&layout::desk_thread_file(dir, n), BODY_READ_CAP)
+                .and_then(|bytes| bytes.map(|bytes| decode_body(&bytes, n)).transpose())
         } else {
-            read_body(dir, n)?
+            read_body(dir, n)
         };
-        let body = if let Some(mut body) = saved {
-            if line.settle_ask(&mut body) {
-                restored.rebuilt.push(n);
+        match saved {
+            Ok(Some(mut body)) => {
+                if line.at_ms == 0 {
+                    line.at_ms = body.head.at_ms;
+                    line.summarize(&body);
+                }
+                if line.settle_ask(&mut body) {
+                    restored.rebuilt.push(n);
+                }
+                bodies.insert(n, body);
             }
-            body
-        } else if fresh {
-            ThreadBody::centre(&line)
-        } else {
-            restored.rebuilt.push(n);
-            ThreadBody::lost(&mut line)
-        };
-        bodies.insert(n, body);
+            Ok(None) if fresh => {
+                bodies.insert(n, ThreadBody::centre(&line));
+            }
+            Ok(None) => {
+                restored.rebuilt.push(n);
+                bodies.insert(n, ThreadBody::lost(&mut line));
+            }
+            Err(reason) => unreadable(n, &reason),
+        }
         centres.insert(n, line);
+    }
+    // A deletion, cancellation or sweep commits the link removal before
+    // the older projection. A stop there cannot resurrect the old post.
+    let before = index.lines.len();
+    index.lines.retain(|line| {
+        line.number >= rooms.next_number
+            || line.source == Some(Source::Hotkey)
+            || links.keys().any(|(number, _)| *number == line.number)
+    });
+    if before != index.lines.len() {
+        restored.marked = true;
+        bodies.retain(|n, _| {
+            centres.contains_key(n) || index.lines.iter().any(|line| line.number == *n)
+        });
     }
     let mut last: BTreeMap<_, _> = centres
         .keys()
-        .map(|n| (*n, bodies[n].conversation.next_id))
+        .filter_map(|n| Some((*n, bodies.get(n)?.conversation.next_id)))
         .collect();
     for line in &mut index.lines {
         if let Some(link) = links.get(&(line.number, line.at_ms)) {
@@ -156,21 +233,29 @@ pub(in crate::desk) fn restore(
             if let Some(opener) = &link.bot_opener {
                 line.opener = opener.clone();
             }
-            if link.moving {
-                moving.insert(line.number);
+            if !link.moving {
+                continue;
             }
-            continue;
+            if let Some(origin) = link.origin {
+                if let Some(high) = last.get_mut(&origin.conversation) {
+                    *high = (*high).max(origin.item);
+                    moving.insert(line.number);
+                } else {
+                    line.moving = true;
+                }
+                continue;
+            }
         }
         if line.source.is_some() || line.origin.is_some() {
             continue;
         }
-        changed = true;
         line.source = match line.opener {
             ThreadOpener::Connection { .. } => Some(Source::Connection),
             ThreadOpener::Operator { from: Some(_) } => Some(Source::Program),
             _ => None,
         };
         if line.source.is_some() {
+            changed = true;
             continue;
         }
         let Some(bot) = bots.get(line.bot.as_deref().unwrap_or(DEFAULT_BOT)) else {
@@ -180,20 +265,18 @@ pub(in crate::desk) fn restore(
             continue;
         }
         let n = checked_conversation_number(line.bot.as_deref()).ok_or("invalid bot number")?;
+        changed = true;
         centres.entry(n).or_insert_with(|| {
-            let mut own = bot.own_selection();
-            if own.agent.is_none() {
-                own = if line.bot.is_some() {
-                    bot.selection.clone()
-                } else {
-                    selection.clone()
-                };
-            }
-            let mut centre = ThreadLine::centre(line.bot.clone(), &bot.name, own, line.at_ms);
+            let mut centre = centre(bot, line.bot.clone(), selection, line.at_ms);
             centre.number = n;
             bodies.insert(n, ThreadBody::centre(&centre));
             centre
         });
+        if !bodies.contains_key(&n) {
+            // A repair can finish this bot's move on the next start.
+            line.moving = true;
+            continue;
+        }
         let item = last.entry(n).or_default();
         *item += 1;
         line.head_is_start = true;
@@ -210,6 +293,7 @@ pub(in crate::desk) fn restore(
         moving.insert(line.number);
     }
     index.lines.extend(centres.into_values());
+    sweep_rooms(dir, bots);
     if changed {
         let bytes = read_capped(&layout::desk_threads_index(dir), INDEX_READ_CAP)?
             .ok_or("post index missing")?;
@@ -220,6 +304,60 @@ pub(in crate::desk) fn restore(
         return Ok(());
     }
     finish(dir, restored, &moving)
+}
+
+fn unreadable(thread: u64, reason: &str) {
+    crate::diagnostic!(
+        serde_json::json!({"component":"desk","kind":"desk.thread_unreadable","thread":thread,"message":reason})
+    );
+}
+
+fn centre(
+    bot: &crate::desk::bots::Bot,
+    owner: Option<String>,
+    selection: &DeskSelection,
+    at_ms: u64,
+) -> ThreadLine {
+    let mut own = bot.own_selection();
+    if own.agent.is_none() {
+        own = if owner.is_some() {
+            bot.selection.clone()
+        } else {
+            selection.clone()
+        };
+    }
+    ThreadLine::centre(owner, &bot.name, own, at_ms)
+}
+
+fn sweep_rooms(dir: &Path, bots: &BotList) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(n) = name
+            .to_str()
+            .and_then(|s| s.strip_suffix(".json").or_else(|| s.strip_suffix(".parts")))
+            .and_then(|s| s.strip_prefix("room-"))
+            .and_then(|s| s.parse::<u64>().ok())
+        else {
+            continue;
+        };
+        let Some(id) = n.checked_sub(layout::DESK_CONVERSATION_BASE) else {
+            continue;
+        };
+        if id == 0 || id >= bots.next_id || bots.get(&crate::desk::bots::made_id(id)).is_some() {
+            continue;
+        }
+        if let Err(reason) = archive::remove(dir, n) {
+            unreadable(n, &reason);
+        }
+        if let Err(e) = std::fs::remove_file(layout::desk_thread_file(dir, n))
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            unreadable(n, &e.to_string());
+        }
+    }
 }
 
 fn finish(
@@ -244,9 +382,13 @@ fn finish(
         if body.conversation.next_id + 1 != origin.item {
             return Err("unexpected message gap".into());
         }
-        let post =
-            read_body(dir, line.number)?.unwrap_or_else(|| ThreadBody::lost(&mut line.clone()));
-        body.place(&post.head, &line.opener);
+        let post = read_body(dir, line.number)
+            .unwrap_or_else(|reason| {
+                unreadable(line.number, &reason);
+                None
+            })
+            .unwrap_or_else(|| ThreadBody::lost(&mut line.clone()));
+        body.place(&post.head, line);
         if body.conversation.archive.full() {
             write(
                 &layout::desk_thread_file(dir, body.number),
@@ -332,5 +474,147 @@ mod tests {
         assert!(start().index.lines[0].head_is_start);
         assert_eq!(start().bodies[&n].conversation.next_id, 2);
         assert_eq!(fs::read(layout::desk_posts_backup(&dir)).unwrap(), old);
+    }
+    #[test]
+    fn a_bad_post_and_a_missing_one_keep_their_titles_and_a_bad_room_only_stops_its_bot() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = layout::desk_threads_dir(root.path());
+        fs::create_dir_all(&dir).unwrap();
+        let mut bots = BotList::of(&Default::default());
+        let mut other = bots.bots[0].clone();
+        other.id = "b1".into();
+        other.name = "Other".into();
+        bots.bots.push(other);
+        bots.next_id = 2;
+        fs::write(
+            layout::desk_bots_store(root.path()),
+            crate::desk::bots::encode_for_test(&bots),
+        )
+        .unwrap();
+        let mut posts = ThreadIndex::default();
+        for n in 1..=1_000 {
+            let mut line = ThreadLine::new(n, Some(AdapterId::CLAUDE), &format!("post {n}"), &[]);
+            line.number = n;
+            if n > 400 {
+                line.bot = Some("b1".into());
+            }
+            match n {
+                1 => line.stopped = Some(ThreadStopped::Failed),
+                2 => {
+                    line.ask = Some(ThreadAsk {
+                        item: 11,
+                        at_ms: 1,
+                        question: "Which?".into(),
+                        choices: vec![],
+                        session: None,
+                        screen: None,
+                        screen_host: None,
+                    })
+                }
+                3 => line.line_since_ms = Some(17),
+                _ => {}
+            }
+            // The affected live lines have bodies; all other missing files
+            // exercise the same recovery path as a missing archived post.
+            if n <= 3 {
+                let mut body = ThreadBody::centre(&line);
+                body.head.text = line.text.clone();
+                write(
+                    &layout::desk_thread_file(&dir, n),
+                    &ThreadFile::Body(Box::new(body)),
+                )
+                .unwrap();
+            }
+            posts.next_number += 1;
+            posts.lines.push(line);
+        }
+        let bad = layout::desk_thread_file(&dir, 41);
+        fs::write(&bad, b"{").unwrap();
+        write(
+            &layout::desk_threads_index(&dir),
+            &ThreadFile::Index(posts.clone()),
+        )
+        .unwrap();
+        let start = || crate::desk::restore(root.path()).threads_restored;
+        let got = start();
+        assert_eq!(got.unreadable, None);
+        let room = layout::DESK_CONVERSATION_BASE;
+        let other = room + 1;
+        assert_eq!(got.index.lines[0].stopped, Some(ThreadStopped::Failed));
+        assert_eq!(got.index.lines[1].ask.as_ref().unwrap().question, "Which?");
+        assert_eq!(got.index.lines[2].line_since_ms, Some(17));
+        assert_eq!(got.bodies[&room].conversation.next_id, 400);
+        assert_eq!(got.bodies[&other].conversation.next_id, 600);
+        assert!(!got.bodies[&other].conversation.archive.empty());
+        for n in [41, 42] {
+            assert!(
+                matches!(&got.bodies[&room].conversation.items[n-1], DeskItem::User{text,..} if text == &format!("post {n}"))
+            );
+        }
+        assert_eq!(fs::read(bad).unwrap(), b"{");
+        fs::write(layout::desk_thread_file(&dir, room), b"{").unwrap();
+        let got = start();
+        assert_eq!(got.unreadable, None);
+        assert!(!got.bodies.contains_key(&room));
+        assert_eq!(got.bodies[&other].conversation.next_id, 600);
+        assert!(got.index.lines.iter().any(|line| line.number == room));
+        // A host before rooms removes the other bot, its posts and no
+        // room files. Returning must not assign its words to the default.
+        bots.bots.pop();
+        fs::write(
+            layout::desk_bots_store(root.path()),
+            crate::desk::bots::encode_for_test(&bots),
+        )
+        .unwrap();
+        posts.lines.truncate(400);
+        write(&layout::desk_threads_index(&dir), &ThreadFile::Index(posts)).unwrap();
+        let got = start();
+        assert!(!got.index.lines.iter().any(|line| line.number == other));
+        assert!(!layout::desk_thread_file(&dir, other).exists());
+        assert!(!dir.join(layout::desk_thread_parts(other)).exists());
+        assert_eq!(
+            fs::read(layout::desk_thread_file(&dir, room)).unwrap(),
+            b"{"
+        );
+    }
+
+    #[test]
+    fn an_interrupted_shortcut_reuses_its_item_and_a_removed_link_stays_removed() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = layout::desk_threads_dir(root.path());
+        fs::create_dir_all(&dir).unwrap();
+        let n = layout::DESK_CONVERSATION_BASE;
+        let mut line = ThreadLine::centre(None, "Hide", Default::default(), 1);
+        line.number = n;
+        let mut room = ThreadBody::centre(&line);
+        let mut post = ThreadLine::new(1, Some(AdapterId::CLAUDE), "straight", &[]);
+        post.number = 1;
+        post.intent = Some("same".into());
+        let mut body = ThreadBody::centre(&post);
+        body.head.text = "straight".into();
+        assert_eq!(room.place(&body.head, &post), 1);
+        write(
+            &layout::desk_thread_file(&dir, n),
+            &ThreadFile::Body(Box::new(room)),
+        )
+        .unwrap();
+        let start = || crate::desk::restore(root.path()).threads_restored;
+        let mut got = start();
+        let room = got.bodies.get_mut(&n).unwrap();
+        assert_eq!(room.place(&body.head, &post), 1);
+        assert_eq!(room.conversation.items.len(), 1);
+        // Stop after removing the link but before the old projection lands.
+        // A deleted terminal post cannot be imported as an operator message.
+        got.index.next_number = 3;
+        save(&dir, &got.index, &BTreeSet::new()).unwrap();
+        let mut terminal = post.clone();
+        terminal.number = 2;
+        terminal.intent = None;
+        let mut old = got.index;
+        old.lines.extend([post, terminal]);
+        write(&layout::desk_threads_index(&dir), &ThreadFile::Index(old)).unwrap();
+        let got = start();
+        assert_eq!(got.index.lines.len(), 1);
+        assert_eq!(got.bodies[&n].conversation.next_id, 1);
     }
 }

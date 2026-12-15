@@ -239,6 +239,8 @@ pub(crate) struct ThreadLine {
     /// Kept beside the origin, even when an older host rewrites the post.
     #[serde(skip)]
     pub head_is_start: bool,
+    #[serde(skip)]
+    pub moving: bool,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -639,6 +641,7 @@ impl ThreadLine {
             continued: None,
             origin: None,
             head_is_start: false,
+            moving: false,
             head_item: None,
             at_ms,
             last_at_ms: at_ms,
@@ -1588,11 +1591,7 @@ pub(crate) fn restore(
     }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();
-    for line in index
-        .lines
-        .iter_mut()
-        .filter(|line| line.has_own_work() || line.is_conversation())
-    {
+    for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
         match read_body(dir, line.number) {
             Ok(Some(mut body)) => {
                 if line.settle_ask(&mut body) {
@@ -1901,7 +1900,14 @@ impl ThreadBody {
         }
     }
 
-    pub(crate) fn place(&mut self, head: &ThreadHead, opener: &ThreadOpener) -> u64 {
+    pub(crate) fn place(&mut self, head: &ThreadHead, line: &ThreadLine) -> u64 {
+        // The body may have landed just before an interrupted index write.
+        // Retrying that post completes its link at the original item.
+        if let Some(key) = line.intent.as_deref()
+            && let Some(item) = self.sent_with(&line.opener, key)
+        {
+            return item;
+        }
         let id = self.conversation.next_id();
         self.conversation.push(DeskItem::User {
             id,
@@ -1909,8 +1915,8 @@ impl ThreadBody {
             at_ms: head.at_ms,
             mentions: head.mentions.clone(),
             attachments: head.attachments.clone(),
-            author: opener.clone(),
-            intent: None,
+            author: line.opener.clone(),
+            intent: line.intent.clone(),
         });
         id
     }
