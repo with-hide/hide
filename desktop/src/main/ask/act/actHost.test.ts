@@ -1335,6 +1335,10 @@ describe("ActHost", () => {
       loose.children![0] = rowed.children![0]!;
       const header: AdNode = { role: "heading", name: "댓글", bounds: at(0, 0, 800, 30) };
       expect(await pressing({}, [{ role: "webarea", bounds: at(0, 0, 800, 600), children: [header, loose] }], "@x:go")).toMatchObject({ code: "draft_pending", presses: 0 });
+      // A part the read left out of one row says nothing of a button outside the list.
+      const cut = structuredClone(loose);
+      cut.children![0]!.children![0]!.children![0] = { role: "group", bounds: at(20, 420, 600, 40), subtree_truncated: true };
+      expect(await pressing({}, [{ role: "webarea", bounds: at(0, 0, 800, 600), children: [header, cut] }], "@x:go")).toMatchObject({ code: "pressed" });
       // Nor is a box of several lines in an app's own row.
       const note = structuredClone(loose);
       note.children![0]!.children![0]!.children![0]!.role = "textarea";

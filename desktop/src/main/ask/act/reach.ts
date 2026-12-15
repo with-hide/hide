@@ -47,16 +47,17 @@ function whole(line: readonly AdNode[]): boolean {
 export function apart(box: readonly AdNode[], target: readonly AdNode[]): boolean {
   let shared = 0;
   while (shared < box.length && shared < target.length && box[shared] === target[shared]) shared += 1;
-  // A press on an entry of a list, or on a part of one, that holds the box selects that entry: the box is its name.
-  if (shared === target.length && shared < box.length) return target.some((node) => ENTRY_ROLES.has(node.role));
-  // One holds the other, or they are not of one window.
-  if (shared === 0 || shared === box.length || shared === target.length) return false;
+  // They are not of one window, or the press is in the box.
+  if (shared === 0 || shared === box.length) return false;
   // Both in one part that is sent alone come first: its button sends every box of it, whatever else the box is in.
   if (box.slice(0, shared).some((node) => SENT_ALONE.has(node.role))) return false;
+  // An app's own list keeps a row's name to its row, and a part the read left out of a row is that row's. In a page a row's box may be a reply a button outside the list sends.
+  const rowsName = !isEditable(box.at(-1)!) || (isRowsOwn(box) && !box.some((node) => PAGE_ROLES.has(node.role)));
+  // A press on what holds the box: on its row, or on a part of one, it selects the row the box names.
+  if (shared === target.length) return rowsName && target.some((node) => ENTRY_ROLES.has(node.role));
   if (box.slice(shared).some((node) => SENT_ALONE.has(node.role))) return true;
   if (target.slice(shared).some((node) => PAGE_ROLES.has(node.role))) return true;
-  // An app's own list keeps a row's name to its row. In a page a row's box may be a reply a button outside the list sends.
-  if (box.slice(shared).some((node) => ENTRY_ROLES.has(node.role)) && isRowsOwn(box) && !box.some((node) => PAGE_ROLES.has(node.role))) return true;
+  if (rowsName && box.slice(shared).some((node) => ENTRY_ROLES.has(node.role))) return true;
   const pressed = target[target.length - 1]!;
   return whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => hasWords(words ?? ""));
 }
