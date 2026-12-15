@@ -10,7 +10,7 @@ import { setAgentCopies } from "../agentAdapters";
 import type { PressedAnswer } from "../missionAnswer";
 import type { InputQueue, ThreadLeftover } from "../snapshot";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
-import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -193,7 +193,10 @@ export type StartSheet = {
 
 export const CLOSED_SHEET: StartSheet = { open: false, text: "", choice: NO_CHOICE, pending: null, error: null };
 
-export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" | "interrupt" };
+export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" | "interrupt" | "leftover" };
+
+/** The most keys that wait behind one on its way: past it the keys are drawn off until one is taken. */
+export const MAX_WAITING_KEYS = 8;
 
 /**
  * A choice picked on an agent's ask (`askIdentity`): sending, sent, or refused with why. `inTerminal` says nothing more is sent
@@ -317,6 +320,8 @@ type PhoneState = {
   sentFiles: boolean;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
+  /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
+  terminalKeys: boolean;
   /** The files on the box they were picked in (`filesFor`), in the order they were picked (`uploads.ts`). */
   files: ComposerFile[];
   /** The box the files belong to: the open detail's reply bar (`REPLY_BAR`) or a bot's box (`boxKey`); null while there are none. */
@@ -408,6 +413,8 @@ type PhoneState = {
   /** The deep link waiting for the first list (B32). */
   pendingOpen: AgentKey | null;
   pendingInput: PendingInput | null;
+  /** The keys tapped in the open detail's terminal behind the one on its way, in order: each is sent once the one before it was taken (`sendKey`). */
+  waitingKeys: readonly QuickKey[];
   inputError: Notice | null;
   /** The choices picked on agents' asks, by the ask each was picked on (`askIdentity`), kept across the detail closing and the link dropping. */
   answers: Record<string, ChoiceState>;
@@ -458,6 +465,7 @@ const initial: PhoneState = {
   takesFiles: false,
   sentFiles: false,
   queues: false,
+  terminalKeys: false,
   files: [],
   filesFor: null,
   fileNotice: null,
@@ -501,6 +509,7 @@ const initial: PhoneState = {
   prDelegated: null,
   pendingOpen: null,
   pendingInput: null,
+  waitingKeys: [],
   inputError: null,
   answers: {},
   answering: {},
@@ -560,6 +569,7 @@ export function applyFrame(frame: ServerFrame): void {
         takesFiles: frame.attachments === true,
         sentFiles: frame.sent_files === true,
         queues: frame.queue === true,
+        terminalKeys: frame.terminal_keys === true,
       });
       return;
     case "queue":

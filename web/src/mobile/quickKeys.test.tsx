@@ -1,0 +1,194 @@
+// @vitest-environment jsdom
+// The keys over the terminal's reply (with-hide/hide#3978): the two rows of a computer whose hello says `terminal_keys`, the five
+// keys of one before it, and keys tapped faster than the computer answers.
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { pairOn, pairingPage } from "./pairingPage";
+import type { PhoneAgent, ServerFrame } from "./protocol";
+
+vi.hoisted(() => {
+  HTMLCanvasElement.prototype.getContext = () => null;
+});
+
+// Each test loads the whole phone app afresh, which a loaded machine takes longer than the default 5 s to do.
+vi.setConfig({ testTimeout: 30_000 });
+
+class FakeSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static instances: FakeSocket[] = [];
+  readyState = 1;
+  sent: Record<string, unknown>[] = [];
+  onopen: (() => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  constructor() {
+    FakeSocket.instances.push(this);
+  }
+  send(data: string) {
+    this.sent.push(JSON.parse(data) as Record<string, unknown>);
+  }
+  close() {}
+}
+
+const agent = (pane: string): PhoneAgent => ({ device_id: "local", pane_id: pane, root_pane_id: pane, group: "seen", mark: "going", wait: null, descendants_working: 0, agent_kind: "claude", title: `리뷰 ${pane}`, place: null, device_label: null, changed_at_unix_ms: null, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false });
+
+let end: (() => Promise<void>) | null = null;
+
+/** A phone connected to a computer that says `terminal_keys` or does not, on the terminal of the first of its two agents. */
+async function onTerminal(terminalKeys: boolean) {
+  vi.resetModules();
+  FakeSocket.instances = [];
+  const { App } = await import("./App");
+  const connection = await import("./connection");
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await pairOn(connection);
+  const socket = () => FakeSocket.instances.at(-1)!;
+  const serve = (frame: ServerFrame) => act(async () => socket().onmessage?.({ data: JSON.stringify(frame) }));
+  const greet = async (says: boolean) => {
+    await act(async () => socket().onopen?.());
+    await serve({ type: "hello", mac_name: "Mac", phone_id: "p", name: null, vapid_public_key: "k", notifications: "off", ...(says ? { terminal_keys: true } : {}) });
+    await serve({ type: "agents", groups: [{ group: "seen", count: 2, rows: [{ kind: "agent", ...agent("w1:p1") }, { kind: "agent", ...agent("w1:p2") }] }], devices: [], interface_language: "en", color_theme: null });
+  };
+  const open = async (pane: string) => {
+    await act(async () => connection.openDetail({ device_id: "local", pane_id: pane }, "terminal"));
+    await serve({ type: "conversation", device_id: "local", pane_id: pane, state: "none", mode: "reset", messages: [], before: null });
+    await serve({ type: "rows", device_id: "local", pane_id: pane, state: "ok", text: "❯ 1. 이메일\n", lines: 1, more: false });
+  };
+  await greet(terminalKeys);
+  await act(async () => root.render(<App />));
+  await open("w1:p1");
+  end = () => act(async () => { root.unmount(); connection.stop(); container.remove(); });
+  const key = (name: string) => container.querySelector<HTMLButtonElement>(`[data-phone-key="${name}"]`)!;
+  const tap = (...names: string[]) => act(async () => { for (const name of names) key(name).click(); });
+  // Every key sent to any pane on any of the page's connections, in order.
+  const pressed = () => FakeSocket.instances.flatMap((one) => one.sent).filter((message) => message.type === "input").map((message) => `${String(message.pane_id)} ${String(message.key)}`);
+  /** The computer's answer to the last key it was sent. */
+  const answer = (ok = true, reason: string | null = null) => serve({ type: "input_result", request_id: String(socket().sent.findLast((message) => message.type === "input")!.request_id), ok, reason });
+  const names = () => [...container.querySelectorAll<HTMLButtonElement>("[data-phone-key], [data-phone-arrows]")].filter((one) => !one.closest("[hidden]")).map((one) => one.getAttribute("aria-label"));
+  return { container, connection, socket, serve, greet, open, key, tap, pressed, answer, names, arrows: () => container.querySelector<HTMLButtonElement>("[data-phone-arrows]")! };
+}
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("WebSocket", FakeSocket);
+  pairingPage();
+});
+
+afterEach(async () => {
+  await end?.();
+  end = null;
+  window.localStorage.clear();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+const ROW = ["Escape", "Tab", "Shift+Tab", "Ctrl-C", "Arrow keys", "Enter"];
+const ARROWS = ["Left arrow", "Up arrow", "Down arrow", "Right arrow"];
+const FIVE = ["Enter", "Escape", "Up arrow", "Down arrow", "Ctrl-C"];
+
+it("opens with the arrow row unfolded, folds it with a key that sends nothing, and keeps that for the next terminal and the next load", async () => {
+  const first = await onTerminal(true);
+  expect(first.names()).toEqual([...ARROWS, ...ROW]);
+  expect(first.arrows().getAttribute("aria-expanded")).toBe("true");
+  await act(async () => first.arrows().click());
+  expect(first.names()).toEqual(ROW);
+  expect(first.arrows().getAttribute("aria-expanded")).toBe("false");
+  expect(first.pressed()).toEqual([]);
+  await first.open("w1:p2");
+  expect(first.names()).toEqual(ROW);
+  await end!();
+  // A load of the page reads what this phone kept, and unfolding is kept the same way.
+  const second = await onTerminal(true);
+  expect(second.names()).toEqual(ROW);
+  await act(async () => second.arrows().click());
+  await end!();
+  const third = await onTerminal(true);
+  expect(third.names()).toEqual([...ARROWS, ...ROW]);
+});
+
+it("sends each new key by the name the computer takes", async () => {
+  const { tap, answer, pressed } = await onTerminal(true);
+  for (const name of ["tab", "shift_tab", "left", "right"]) {
+    await tap(name);
+    await answer();
+  }
+  expect(pressed()).toEqual(["w1:p1 tab", "w1:p1 shift_tab", "w1:p1 left", "w1:p1 right"]);
+});
+
+it("keeps the five keys for a computer that does not say it takes more, judged again on each connection", async () => {
+  const { container, names, socket, greet } = await onTerminal(false);
+  expect(names()).toEqual(FIVE);
+  expect(container.querySelector("[data-phone-arrow-row]")).toBeNull();
+  const reconnect = async (says: boolean) => {
+    vi.useFakeTimers();
+    const before = FakeSocket.instances.length;
+    await act(async () => { socket().readyState = 3; socket().onclose?.(); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(FakeSocket.instances.length).toBeGreaterThan(before);
+    vi.useRealTimers();
+    await greet(says);
+  };
+  await reconnect(true);
+  expect(names()).toEqual([...ARROWS, ...ROW]);
+  await reconnect(false);
+  expect(names()).toEqual(FIVE);
+});
+
+it("sends keys tapped ahead of the answers once each and in order, each after the one before was taken", async () => {
+  const { tap, answer, pressed } = await onTerminal(true);
+  await tap("down", "down", "enter");
+  expect(pressed()).toEqual(["w1:p1 down"]);
+  await answer();
+  expect(pressed()).toEqual(["w1:p1 down", "w1:p1 down"]);
+  await answer();
+  await answer();
+  expect(pressed()).toEqual(["w1:p1 down", "w1:p1 down", "w1:p1 enter"]);
+  // Nothing is left behind them.
+  await answer();
+  expect(pressed()).toHaveLength(3);
+});
+
+it("takes eight keys behind the one on its way, draws the keys off past them, and takes more once one went", async () => {
+  const { container, tap, key, answer, pressed } = await onTerminal(true);
+  await tap(...Array.from({ length: 9 }, () => "down"));
+  expect([...container.querySelectorAll<HTMLButtonElement>("[data-phone-key]")].every((one) => one.disabled)).toBe(true);
+  await tap("enter");
+  await answer();
+  expect(key("enter").disabled).toBe(false);
+  for (let left = 0; left < 8; left += 1) await answer();
+  expect(pressed()).toEqual(Array.from({ length: 9 }, () => "w1:p1 down"));
+});
+
+it("forgets the keys that wait when one is refused, the detail closes, another pane opens or the connection drops", async () => {
+  const { container, connection, tap, answer, open, pressed, socket, greet } = await onTerminal(true);
+  await tap("down", "enter");
+  await answer(false, "in_flight");
+  expect(container.querySelector("[data-phone-input-error]")).not.toBeNull();
+  expect(pressed()).toEqual(["w1:p1 down"]);
+
+  await tap("up", "enter");
+  await open("w1:p2");
+  await answer();
+  expect(pressed().slice(1)).toEqual(["w1:p1 up"]);
+
+  await tap("left", "enter");
+  await act(async () => connection.closeDetail());
+  await answer();
+  await open("w1:p2");
+  await answer();
+  expect(pressed().slice(2)).toEqual(["w1:p2 left"]);
+
+  await tap("right", "enter");
+  vi.useFakeTimers();
+  await act(async () => { socket().readyState = 3; socket().onclose?.(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+  vi.useRealTimers();
+  await greet(true);
+  expect(pressed().slice(3)).toEqual(["w1:p2 right"]);
+  await tap("tab");
+  expect(pressed().slice(4)).toEqual(["w1:p2 tab"]);
+});

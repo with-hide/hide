@@ -24,8 +24,9 @@ import { DetailChildrenChip, PHONE_FACE } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, loadMore, loadOlder, onReplyResult, openDetail, openLook, openPrPage, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
+import { closeDetail, loadMore, loadOlder, onReplyResult, openDetail, openLook, openPrPage, sendChoice, sendInterrupt, sendLeftover, sendReply, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
+import { QuickKeys } from "./QuickKeys";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookViewer, LooksList, ViewingHead, lookOutputs } from "./Looks";
 import { ThreadView } from "../components/desk/thread-view";
@@ -43,7 +44,6 @@ import {
   listedAgents,
   MAX_MESSAGES,
   messageCount,
-  QUICK_KEYS,
   boxDrawingRow,
   inputFailure,
   noticeText,
@@ -578,23 +578,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
   return (
     <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-xs">
       {ask && composing ? <div className="-mx-lg -mt-xs mb-xs"><AskStrip ask={ask} /></div> : null}
-      {keys ? (
-      <div className="grid grid-cols-5 gap-sm" role="group" aria-label={t("mobile.quickKeys")}>
-        {QUICK_KEYS.map((quick) => (
-          <Button
-            key={quick.key}
-            variant="secondary"
-            aria-label={t(quick.name)}
-            disabled={blocked}
-            data-phone-key={quick.key}
-            className="h-(--size-touch-target) min-w-0 rounded-md px-xs font-mono text-body"
-            onClick={() => sendKey(quick.key)}
-          >
-            {quick.label}
-          </Button>
-        ))}
-      </div>
-      ) : null}
+      {keys ? <QuickKeys disabled={disabled} /> : null}
       <div className={`${keys ? "mt-sm" : "mt-xs"} pb-md`}>
         {queue ? <PhoneQueueGroup queue={queue} working={working} disabled={disabled} /> : null}
         {leftover ? (
