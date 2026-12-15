@@ -69,8 +69,8 @@ From then on nothing makes it again: not a second answer from another screen, no
 Only a way the app refused, which did nothing, lets the next one go (the click posted to a window of a measured kind on Windows), after the same check in its own turn.
 A step told to stop stays stopped, whatever the switch says after.
 A control only the real mouse or keyboard reaches is the person's: `마지막은 직접 눌러 주세요`.
-When the app asks something of its own right then, in the same window, Hide answers it as part of the same step only when it names the very thing the card was about (`정말 ‘사진 2’를 삭제할까요?`) and otherwise only asks again (`yesOf`): by its one yes, once, while the room, the dialog and its words are still those it first showed, in the turn of the press.
-A question that names nothing, another thing or more than the one, one with no one yes, and every question after a payment, whose amount may be another, is left unanswered, and its yes is a step of its own with a new card; a card for a question that does not say of what says that it could not be read.
+When the app asks something of its own right then, in the same window, Hide answers it as part of the same step only when it holds words and answers alone (확인, 취소 and the like), names the very thing the card was about (`정말 ‘사진 2’를 삭제할까요?`) and otherwise only asks again (`yesOf`): by its one yes, once, while the room, the dialog and its words are still those it first showed, in the turn of the press.
+A question that names nothing, another thing or more than the one, one with anything else to press, tick or fill in (a check box, a link, an entry of a list), one with no one yes, and every question after a payment, whose amount may be another, is left unanswered, and its yes is a step of its own with a new card; a card for a question that does not say of what says that it could not be read.
 
 ## What counts as done
 
@@ -78,7 +78,7 @@ Rule: `보냈어요` is said only when something new on the screen shows it (`re
 
 | Step | What shows it |
 | --- | --- |
-| A message | The words in exactly one of the rows their list grew by since the read before the press, which still starts with the rows it ended with then (times and read marks aside), in the same room, no longer in the box, in a row that says neither that it failed nor that it still goes, and told to be the person's own: the room holds no one else, the row names them as the app marks them (`김하나 (나)`), or a chat draws it against its right edge |
+| A message | The words in the last row of their list, which is the list of the read before the press with that one row added at its end and nothing else (its first row may have moved out of sight; times and read marks aside), in the same room, no longer in the box, in a row that says neither that it failed nor that it still goes, and told to be the person's own: the room holds no one else, the row names them as the app marks them (`김하나 (나)`), or a chat draws it against its right edge |
 | A form | The same, where what was written shows as the person's own new line, such as a comment; a page that only says it was received is left to the person |
 | A payment | Nothing: the person always checks it |
 | A delete | The item gone from its very list in the same room, while every other row stands there in the same order, in lists both reads give whole |

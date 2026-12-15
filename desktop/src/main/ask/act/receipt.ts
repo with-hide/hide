@@ -81,25 +81,20 @@ const rowSays = (row: AdNode, words: string): string =>
   shown(row).filter((one) => !(one.children ?? []).length).map((one) => ownText(one, nodeRole(one)).trim()).filter((one) => squash(one) === words || !NO_ONE.test(one)).map(squash).join("\n");
 
 /**
- * The rows `now` has after the ones `then` ended with: its first rows are
- * the last of `then`, one by one, as a list keeps them when it only grew.
- * Null when they are not, so nothing tells which of them are new.
+ * Whether `now` is `then` with one new row at its end and nothing else: the
+ * same rows, or all but the first, which the list moved out of sight, then
+ * that one. A list that shows fewer rows, or just the same ones, tells none
+ * of them new, whatever its last one says, nor does one whose rows all say
+ * the same, where a row out of sight and a row changed look alike.
  */
-function grownBy(then: readonly string[], now: readonly AdNode[], says: (row: AdNode) => string): AdNode[] | null {
-  const rows = now.filter((row) => says(row) !== "");
-  const was = then.filter((one) => one !== "");
-  if (was.length === 0) return rows;
-  for (let kept = Math.min(was.length, rows.length); kept > 0; kept -= 1) {
-    if (rows.slice(0, kept).every((row, n) => says(row) === was[was.length - kept + n])) return rows.slice(kept);
-  }
-  return null;
-}
+const grewByOne = (then: readonly string[], now: readonly string[]): boolean =>
+  now.length > 0 && !isDeepStrictEqual(now, then) && [then, ...(then.length > 1 && !isDeepStrictEqual(then.slice(1), then.slice(0, -1)) ? [then.slice(1)] : [])].some((kept) => isDeepStrictEqual(now.slice(0, -1), kept));
 
 /**
- * The words sent show as the person's own new line: in the one row that says
- * them among those their list grew by (`grownBy`), which says neither that
- * it failed nor that it still goes, and no longer in the box. A list either
- * read shows only part of may have held it all along.
+ * The words sent show as the person's own new line: the last row of their
+ * list, which grew by that one row alone (`grewByOne`), says them and neither
+ * that it failed nor that it still goes, and they are no longer in the box. A
+ * list either read shows only part of may have held it all along.
  */
 function newLine(card: FinalCard, boxes: readonly ElementIdentity[], title: string, before: AdNode, after: AdNode): string | null {
   const sent = card.texts.map((one) => squash(one.text ?? "")).filter(Boolean);
@@ -112,10 +107,9 @@ function newLine(card: FinalCard, boxes: readonly ElementIdentity[], title: stri
     if (!around || around.at < 0) return false;
     const was = alike(before, around.list);
     if (was.length !== 1 || !readWhole(around.list) || !readWhole(was[0]!)) return false;
-    const says = (row: AdNode): string => rowSays(row, words);
-    const grown = grownBy(rowsIn(was[0]!).map(says), around.rows, says);
+    const says = (rows: readonly AdNode[]): string[] => rows.map((row) => rowSays(row, words)).filter((one) => one !== "");
     const row = around.rows[around.at]!;
-    if (!grown?.includes(row) || grown.filter((one) => says(one).split("\n").includes(words)).length !== 1) return false;
+    if (!grewByOne(says(rowsIn(was[0]!)), says(around.rows)) || says(around.rows.slice(around.at)).length !== 1) return false;
     // What the row says beside the words: a name, a time, or that it did not go.
     const beside = shown(row).filter((one) => !(one.children ?? []).length && squash(ownText(one, nodeRole(one))) !== words).map((one) => ownText(one, nodeRole(one)));
     return !saysNot(beside) && isMine(title, after, node, around, words);

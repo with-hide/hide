@@ -86,6 +86,10 @@ export function namedBeside(label: string | undefined): FinalKind | null {
   return BESIDE.find(([, pattern]) => pattern.test(said))?.[0] ?? null;
 }
 
+/** A label that answers a question with a no, or puts it away. */
+const NO = /^(취소|아니요|아니오|닫기|나중에|cancel|no|close|not now|キャンセル|いいえ|閉じる|取消|否|关闭|關閉)$/;
+export const saysNo = (label: string | undefined): boolean => NO.test(plain(label));
+
 /** What an app's own "are you sure" is made of, word by word, and nothing that names a thing: what it deletes, whom it sends to, how much. */
 const REASKS: readonly RegExp[] = [
   /^(정말|정말로|진짜|이|해당|선택한|이대로|영구적으로|영구히|완전히|다시|후|후에는|한번|번|수|취소|아니요|아니오|닫기|을|를|은|는|가|의|것)$/,

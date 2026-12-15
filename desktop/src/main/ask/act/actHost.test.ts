@@ -3219,6 +3219,13 @@ describe("a step the operator confirmed", () => {
       "the line is there but the draft stays too": [{}, (world) => void world.messages.push("내일 봐요")],
       // The list moved: the old line came into view over others that stood there before.
       "an old line that came into view": [{ messages: ["hello", "잘 가요"] }, (world) => void ((world.fieldValue = ""), world.messages.splice(0, 2, "내일 봐요", "hello", "잘 가요"))],
+      // Review round 3: no line was added, the last one went away or was edited, and the older one of the same words stands last or not.
+      "the last line gone, an older one of the same words last": [{ messages: ["네", "내일 봐요", "네"] }, (world) => void ((world.fieldValue = ""), world.messages.splice(2, 1))],
+      "the last line edited": [{ messages: ["네", "내일 봐요", "네"] }, (world) => void ((world.fieldValue = ""), world.messages.splice(2, 1, "아니요"))],
+      "the last line edited into the very words": [{ messages: ["네", "내일 봐요", "네"] }, (world) => void ((world.fieldValue = ""), world.messages.splice(2, 1, "내일 봐요"))],
+      "the last of lines all alike edited into the very words": [{ messages: ["네", "네", "네"] }, (world) => void ((world.fieldValue = ""), world.messages.splice(2, 1, "내일 봐요"))],
+      "every line the same words, and none added": [{ messages: ["내일 봐요", "내일 봐요", "내일 봐요"] }, (world) => void (world.fieldValue = "")],
+      "someone else's line after it": [{}, (world) => void ((world.fieldValue = ""), world.messages.push("내일 봐요", "네"))],
       "another room whose last line is the same": [{}, (world) => void ((world.fieldValue = ""), (world.messages = ["내일 봐요"]), (world.windows = [{ ...WINDOW_SLACK, title: "다른 방" }]), (world.change = (snapshot) => void (snapshot.tree.children!.unshift({ role: "heading", name: "다른 방" }))))],
     };
     for (const [what, [start, pressed]] of Object.entries(cases)) {
@@ -3402,6 +3409,13 @@ describe("a step the operator confirmed", () => {
         "an item that was not in the list": { says: ["사진 4를 삭제할까요?"] },
         "an item whose name holds the one's": { says: ["사진 22를 삭제할까요?"] },
         "a person in plain words": { says: ["이하나 대화를 삭제할까요?"] },
+        // Review round 3: the one that was allowed named in words, and another one ticked beside it.
+        "another item ticked beside it": { says: ["삭제할까요?", "사진 2"], change: (dialog) => void dialog.children!.push({ ref_id: "@x:more", role: "checkbox", name: "사진 3", states: ["checked"], available_actions: ["Click"], bounds: at(300, 210, 200) }) },
+        "a setting of its own": { change: (dialog) => void dialog.children!.push({ ref_id: "@x:more", role: "checkbox", name: "휴지통도 비우기", bounds: at(300, 210, 200) }) },
+        "a link": { change: (dialog) => void dialog.children!.push({ ref_id: "@x:more", role: "link", name: "사진 3", available_actions: ["Click"], bounds: at(300, 210, 200) }) },
+        "an entry of a list": { change: (dialog) => void dialog.children!.push({ role: "list", bounds: at(300, 210, 200), children: [{ role: "listitem", name: "사진 3", bounds: at(300, 210, 200) }] }) },
+        "a box": { change: (dialog) => void dialog.children!.push({ ref_id: "@x:more", role: "textfield", name: "이유", available_actions: ["SetValue"], bounds: at(300, 210, 200) }) },
+        "another button": { buttons: ["확인", "취소", "자세히"] },
         "other words as soon as it stands": { change: (dialog, reads) => void (reads > 1 && (dialog.children![0]!.value = "사진 2 파일을 삭제할까요?")) },
         "other words by then": { change: (dialog, reads) => void (reads > 2 && (dialog.children![0]!.value = "사진 2를 삭제할까요?")) },
       };

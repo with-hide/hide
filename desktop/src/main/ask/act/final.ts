@@ -21,8 +21,8 @@ import { hiddenByState, innerText, ownText, nodeRole, repeatsInnerText } from ".
 import type { PickWindow } from "../pick";
 import { hasWords, isEditable, isSecure, isSetting, normalizeFieldValue, pageAddress, readBox, searches } from "./box";
 import { isActivatingKey, isSendKey, normalizeKeyCombo, type ElementIdentity } from "./contract";
-import { alike, entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo, ROWS_ROLES } from "./find";
-import { namedIn, namesOne, onlyReasks, saysAmount, saysYes, type FinalKind } from "./finalWords";
+import { alike, ENTRY_ROLES, entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo, ROWS_ROLES } from "./find";
+import { namedIn, namesOne, onlyReasks, saysAmount, saysNo, saysYes, type FinalKind } from "./finalWords";
 import { actOf, besideOf, called, namedFinal, opens, takesPress, tellsItself } from "./press";
 import { apart, plainKey, sharedParts, type Reached, type ReachedBox } from "./reach";
 import { digest, shownIn } from "./scene";
@@ -80,21 +80,25 @@ const askedAbout = (line: readonly AdNode[]): FinalKind | null => {
 /**
  * The yes of `dialog`, which an app put up right as it was told to do the
  * step of `card`: its one control that says yes or is called by that act, in
- * a dialog that names the very thing the card was about and only asks again
- * about the same act (`onlyReasks`). Null when any of that is not told, such
- * as one that names nothing, another thing or more than the one, and for
+ * a dialog of words and answers alone that names the very thing the card was
+ * about and only asks again about the same act (`onlyReasks`). Null when any
+ * of that is not told, such as one that names nothing, another thing or more
+ * than the one, or holds anything else to press, tick or fill in, and for
  * every payment, since the amount may be another: that yes is a step of its
  * own, with a card of its own.
  */
 export function yesOf(dialog: AdNode, card: FinalCard): AdNode | null {
   if (card.kind === "pay") return null;
   const about = asksAbout(dialog);
-  const controls = nodesWhere(dialog, (node) => takesPress(node) && Boolean(node.ref_id) && !hiddenByState(node.states));
-  const yes = controls.filter((node) => !(node.states ?? []).includes("disabled") && (saysYes(node.name) || actOf(node) === card.kind));
-  if (yes.length !== 1 || !(about === card.kind || (about === null && actOf(yes[0]!) === card.kind))) return null;
-  const words = (node: AdNode): string[] => (controls.includes(node) || hiddenByState(node.states) ? [] : [node.name ?? "", node.description ?? "", ownText(node, nodeRole(node)), ...(node.children ?? []).flatMap(words)]);
+  const answers = (node: AdNode): boolean => takesPress(node) && (saysYes(node.name) || saysNo(node.name) || actOf(node) === card.kind);
+  // Words and answers, and nothing else in it: a check box, a link, a box or an entry may be one more thing it would do.
+  const onlyAnswers = (node: AdNode): boolean => hiddenByState(node.states) || answers(node) || (!takesPress(node) && !isSetting(node) && !isEditable(node) && !ENTRY_ROLES.has(node.role) && (node.children ?? []).every(onlyAnswers));
+  if (!(dialog.children ?? []).every(onlyAnswers)) return null;
+  const yes = nodesWhere(dialog, (node) => node !== dialog && answers(node) && !saysNo(node.name) && !hiddenByState(node.states));
+  if (yes.length !== 1 || !yes[0]!.ref_id || (yes[0]!.states ?? []).includes("disabled") || !(about === card.kind || (about === null && actOf(yes[0]!) === card.kind))) return null;
+  const words = (node: AdNode): string[] => (answers(node) || hiddenByState(node.states) ? [] : [node.name ?? "", node.description ?? "", ownText(node, nodeRole(node)), ...(node.children ?? []).flatMap(words)]);
   // The yes itself may name the thing too ("2장 삭제").
-  const said = [...words(dialog), yes[0]!.name ?? ""].join(" ");
+  const said = [dialog.name ?? "", dialog.description ?? "", ...(dialog.children ?? []).flatMap(words), yes[0]!.name ?? ""].join(" ");
   return namesOne(said, card.names) && onlyReasks(said, card.names) ? yes[0]! : null;
 }
 
