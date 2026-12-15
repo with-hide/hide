@@ -1083,8 +1083,6 @@ export class ActHost {
       if ("changed" in held) return dropped(held.changed);
       if (way === "window_event" && (!before.snapshot.complete || !this.fallbackFits())) break;
       const { node, final } = held;
-      // A press Windows would make with the real mouse is not made: the next way goes.
-      if (way === "ax" && asked.press.kind === "click" && this.byRealMouse(node)) continue;
       const boxes = final.boxes.map((box) => box.line.at(-1)!);
       const run = this.finalPress(before, asked, way, start);
       const mark = asked.press.kind === "click" ? await this.markAt(before, node) : null;
@@ -1196,6 +1194,8 @@ export class ActHost {
       this.finalTurn(at, ms, async (now, press, ask) => {
         const held = await this.holdsStill(asked, now, (target, sends) => this.reach(now.window, now.snapshot, target, ask, sends));
         if ("changed" in held) throw new Dropped(held.changed);
+        // A press Windows would make with the real mouse is not made, told by this last read alone: the next way goes.
+        if (way === "ax" && asked.press.kind === "click" && this.byRealMouse(held.node)) throw new StepFailure({ outcome: "unsupported", detail: "real_mouse" });
         if (way === "window_event") {
           const place = placeIn(now.snapshot.tree, held.node);
           const scene = place && now.snapshot.complete && sceneOf({ window: now.window, snapshot: now.snapshot }, "confirmed", [place], this.unit());

@@ -185,7 +185,7 @@ export type FinalFacts = {
   room: string;
   /** Each box and every word in it. */
   text: string;
-  /** Who the control is, what it does and whether it can be pressed. */
+  /** Who the control is, what it does and whether it can be pressed, and, for a click, what in it takes a press of its own and where, since a click by place lands on that. */
   control: string;
   /** For what is judged by more than its words (a delete, a payment), all that shows of the row, the dialog or the page it is in. */
   around: string;
@@ -288,6 +288,10 @@ export function sameRoom(a: { title: string; tree: AdNode }, b: { title: string;
   return pageAddress(a.tree) === pageAddress(b.tree) && isDeepStrictEqual(told(a, list), told(b, list && alike(b.tree, list)[0]));
 }
 
+/** What in `control` takes a press of its own, each by who it is and where it stands in it. */
+const pressedIn = (control: AdNode): unknown[] =>
+  nodesWhere(control, (node) => node !== control && takesPress(node) && !hiddenByState(node.states)).map(({ role, name, description, bounds }) => [role, name, description, bounds && control.bounds ? [bounds.x - control.bounds.x, bounds.y - control.bounds.y, bounds.width, bounds.height] : null]);
+
 /** The card and the facts of `final` in the read it was found in. */
 export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): FinalCard {
   const { tree } = snapshot;
@@ -334,7 +338,7 @@ export function cardOf(window: PickWindow, snapshot: AdSnapshot, final: Final): 
       room: digest([window.title, pageAddress(tree), standing(tree), chosen.map(entryName)]),
       // Where a box or the control stands is told by finding it again (`findSameNode`): a new message may move both a little.
       text: digest(boxes.map(({ node, text }) => [node.role, node.name, node.description, text ?? (node.value ?? "").length])),
-      control: digest([final.control.role, final.control.name, final.control.description, (final.control.states ?? []).includes("disabled"), final.kind, final.label]),
+      control: digest([final.control.role, final.control.name, final.control.description, (final.control.states ?? []).includes("disabled"), final.kind, final.label, final.press.kind === "click" ? pressedIn(final.control) : []]),
       around: byWords ? "" : digest(shownIn(window.bounds, held ?? page)),
     },
   };

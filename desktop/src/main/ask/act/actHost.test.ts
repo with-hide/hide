@@ -3318,6 +3318,35 @@ describe("a step the operator confirmed", () => {
     expect(await run("button", "took")).toEqual(["unconfirmed", undefined, 1, 0, 1]);
   });
 
+  // Review round 4: what a click by place would land on, and the way a press may go, are told by the last read alone.
+  it("posts no click on a row whose inner button is another by then, and gives the reader no entry Windows would press with the mouse by then", async () => {
+    const row = (name: string, more: Partial<AdNode>): AdNode => ({ ref_id: "@x:row", role: "option", name, available_actions: ["Click"], bounds: { x: 20, y: 100, width: 400, height: 30 }, ...more });
+    const memo = (value: string): AdNode => ({ ref_id: "@x:memo", role: "textfield", name: "메모", value, available_actions: ["SetValue", "TypeText"], bounds: { x: 20, y: 20, width: 400, height: 30 } });
+    const inner = (name: string): AdNode => ({ ref_id: "@x:in", role: "button", name, available_actions: ["Click"], bounds: { x: 20, y: 100, width: 400, height: 30 } });
+    const run = async (draft: string, first: AdNode, then: AdNode, from: number) => {
+      let reads = 0;
+      const harness: Harness = makeHarness({ focus: "none", clickMode: "silent_noop", postMode: "silent", change: (snapshot) => {
+        reads += 1;
+        // Two reads before the operator is asked; then the one right before the press, and the one in its own turn.
+        snapshot.tree.children = structuredClone([memo(draft), reads > 2 + from ? then : first]);
+      } }, "win32");
+      const asked = await asks(harness, () => ({ kind: "click", ref: "@x:row" }));
+      expect([asked.label, asked.texts.map((one) => one.text)]).toEqual([first.name, [draft]]);
+      const ended = await confirmed(harness, asked);
+      return [ended.outcome, ended.code, harness.world.clickCalls.length, harness.world.posted.length];
+    };
+    const result = (children: AdNode[]) => row("결과 줄", { children });
+    expect(await run("알림", result([inner("확인")]), result([inner("확인")]), 0)).toEqual(["unconfirmed", undefined, 0, 1]);
+    for (const then of [result([inner("취소")]), result([]), result([{ ...inner("확인"), bounds: { x: 20, y: 100, width: 80, height: 30 } }])]) {
+      for (const from of [0, 1, 2]) expect(await run("알림", result([inner("확인")]), then, from), String(from)).toEqual(["failed", "control", 0, 0]);
+    }
+    for (const role of ["option", "treeitem"]) {
+      const offers = (...available_actions: string[]) => row("보내기", { role, available_actions });
+      expect(await run("내일 봐요", offers("Click", "Select"), offers("Click", "Select"), 0), role).toEqual(["unconfirmed", undefined, 1, 0]);
+      for (const from of [0, 1]) expect(await run("내일 봐요", offers("Click", "Select"), offers("Click"), from), `${role} ${from}`).toEqual(["unconfirmed", undefined, 0, 1]);
+    }
+  });
+
   describe("when the app asks something of its own first", () => {
     const at = (y: number, x = 20, width = 500): AdRect => ({ x, y, width, height: 30 });
     type Asking = { says?: string[]; buttons?: string[]; change?: (dialog: AdNode, reads: number) => void };
