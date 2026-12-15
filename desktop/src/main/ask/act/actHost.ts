@@ -50,11 +50,11 @@ import { fieldValueMatches, findComposer, heldOnOneLine, inSecure, insertedInto,
 import { detectScrollChange, detectUiChange } from "./change";
 import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFocused, isNodeVisible, isWhole, pathTo, pinList, shownWhole, type PinnedList } from "./find";
 import { pressedByMouse, pressSends } from "./press";
-import { plainKey, reachOf, type AskBox, type Reach } from "./reach";
+import { plainKey, reachOf, type AskBox, type Pressing, type Reach } from "./reach";
 import { directionToward, findScrollbar, findScrollContainer, listAround, nextScrollbarValue, scrollsOnly } from "./scroll";
 import { resolveTargetWindow, type PickedTarget } from "./target";
 import { buildReadView, elementLabel, fitReadView } from "./view";
-import { landsOn, placeIn, pointFor, pointIn, sceneOf, type Scene } from "./scene";
+import { placeIn, pointFor, pointIn, sceneOf, type Scene } from "./scene";
 import { inSight, type PressMarker } from "./arrow";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 
@@ -519,23 +519,23 @@ export class ActHost {
    * nor a draft a box holds or may hold. A box a read says nothing of is
    * asked itself, by `ask`.
    */
-  reach(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode | null, ask?: AskBox, writing?: AdNode): Promise<Reach> {
+  reach(window: { id: string; pid: number }, snapshot: AdSnapshot, target: AdNode | null, ask?: AskBox, how: Pressing = {}): Promise<Reach> {
     const key = windowKey(window);
     const written: AdNode[] = [];
     for (const held of this.locks.values()) {
       const boxes = held.windows.get(key);
-      if (boxes === null) return reachOf(snapshot, target, null);
+      if (boxes === null) return reachOf(snapshot, target, null, ask, how);
       for (const box of boxes ?? []) {
         const found = findSameNode(snapshot.tree, box);
-        if (!found) return reachOf(snapshot, target, null);
+        if (!found) return reachOf(snapshot, target, null, ask, how);
         written.push(found);
       }
     }
-    return reachOf(snapshot, target, written, ask, writing);
+    return reachOf(snapshot, target, written, ask, how);
   }
 
   /** What `at` reaches for a press on `target`, its boxes asked through the act's own reader. */
-  private reachIn(at: ReadSession, target: AdNode | null, writing?: AdNode): Promise<Reach> {
+  private reachIn(at: ReadSession, target: AdNode | null, how: Pressing = {}): Promise<Reach> {
     return this.reach(at.window, at.snapshot, target, async (box) => {
       try {
         return await this.deps.reader!.actValue(box.ref_id!, at.homeDir, this.stepMs());
@@ -543,7 +543,7 @@ export class ActHost {
         if (isPermission(error)) throw error;
         return null;
       }
-    }, writing);
+    }, how);
   }
 
   /**
@@ -1225,8 +1225,8 @@ export class ActHost {
     if ("refusal" in at) return at.refusal;
     const asked = this.askAbout(latest, "click", [at.node]);
     if ("refusal" in asked) return asked.refusal;
-    // What the next press would reach is judged by the read it goes by, as the first one was, and by what stands where it lands.
-    const reached = await this.reachIn(latest, landsOn(at.node, asked.point));
+    // What the next press would reach is judged by the read it goes by, as the first one was, and by all it may land on: from here it goes to a place.
+    const reached = await this.reachIn(latest, at.node, { byPlace: true });
     if (reached !== "clear") return draftPending(reached);
     if (this.deps.platform === "win32" && this.deps.winFallback && this.fallbackFits()) {
       const point = asked.point;
@@ -1714,7 +1714,7 @@ export class ActHost {
       box = fresh;
     }
     // A plain key reaches what has the focus; one with a modifier is an app's shortcut, which may reach any box of the window; a password box a key writes into shows nothing of what it holds, so it is judged as the write it is, never as a draft that cannot be read.
-    const pending = await this.reachIn(session, plainKey(key) && node ? node : null, box?.held.secret ? box.node : undefined);
+    const pending = await this.reachIn(session, plainKey(key) && node ? node : null, box?.held.secret ? { writing: box.node } : {});
     if (pending !== "clear") return draftPending(pending);
     // With no focus read, the key's receiver is unknown: it is never pressed blind (principle 4).
     if (!node) return refused("not_focused", "No element with the focus could be read, so where the key would go is unknown", "Click the element the key is for first, or leave the key to the operator");

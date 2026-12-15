@@ -25,8 +25,8 @@
 import type { AdNode, AdSnapshot } from "../agentDesktop";
 import { hiddenByState } from "../roles";
 import { hasWords, isEditable, isRowsOwn, normalizeFieldValue, readBox, saysNothing } from "./box";
-import { ENTRY_ROLES, isCut, PAGE_ROLES, pathTo, SENT_ALONE } from "./find";
-import { CHOOSING_ROLES } from "./press";
+import { ENTRY_ROLES, isCut, nodesWhere, PAGE_ROLES, pathTo, SENT_ALONE } from "./find";
+import { CHOOSING_ROLES, takesPress } from "./press";
 
 /** What a press reaches, worst first: a box Hide wrote into this turn, words, something not read, or nothing. */
 export type Reach = "written" | "text" | "unknown" | "clear";
@@ -71,6 +71,9 @@ export function apart(box: readonly AdNode[], target: readonly AdNode[]): boolea
   return whole(box.slice(0, shared)) && [pressed.name, pressed.description].some((words) => hasWords(words ?? ""));
 }
 
+/** How a press is made, for what it reaches: the box a key writes into, and whether it goes to a place and not to the element itself. */
+export type Pressing = { writing?: AdNode; byPlace?: boolean };
+
 type Draft = { line: AdNode[]; reach: Exclude<Reach, "clear">; ask?: AdNode };
 
 /** Every draft of a window's read, with its line from the window down. */
@@ -96,14 +99,17 @@ function draftsIn(tree: AdNode): Draft[] {
  * turn as the read has them; null when one of them is not found for sure, so
  * every press in the window that may send reaches it. A read that stopped short may hide a
  * draft anywhere. `writing` is a box the act writes into itself, no draft
- * of it.
+ * of it. `byPlace` is a press on a place and not on the element itself (a
+ * click posted to the window, the real mouse): it may land on anything in
+ * the element that takes a press, so it reaches whatever any of them does.
  */
-export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, written: readonly AdNode[] | null, ask?: AskBox, writing?: AdNode): Promise<Reach> {
+export async function reachOf(snapshot: AdSnapshot, target: AdNode | null, written: readonly AdNode[] | null, ask?: AskBox, { writing, byPlace = false }: Pressing = {}): Promise<Reach> {
   const { tree } = snapshot;
-  const at = target ? pathTo(tree, target) : null;
-  const reaches = (line: readonly AdNode[] | null): boolean => !at || !line || !apart(line, at);
+  const targets = target ? [target, ...(byPlace ? nodesWhere(target, (part) => part !== target && takesPress(part) && !hiddenByState(part.states)) : [])] : null;
+  const lines = targets?.map((one) => pathTo(tree, one)) ?? null;
+  const reaches = (line: readonly AdNode[] | null): boolean => !lines || !line || lines.some((at) => !at || !apart(line, at));
   // Where Hide wrote is not told for sure: whatever may send might send it.
-  if (written === null ? !target || !CHOOSING_ROLES.has(target.role) : written.some((box) => reaches(pathTo(tree, box)))) return "written";
+  if (written === null ? !targets || targets.some((one) => !CHOOSING_ROLES.has(one.role)) : written.some((box) => reaches(pathTo(tree, box)))) return "written";
   let reach: Reach = snapshot.complete ? "clear" : "unknown";
   const asked: AdNode[] = [];
   for (const draft of draftsIn(tree)) {

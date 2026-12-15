@@ -794,21 +794,23 @@ describe("ActHost", () => {
     const inner = (role: string, bounds: AdRect | undefined, name = "삭제"): AdNode => ({ ref_id: "@x:in", role, name, available_actions: ["Click"], ...(bounds ? { bounds } : {}) });
     const middle = { x: 220, y: 115 };
     expect((await press([])).at).toMatchObject([middle]);
-    // A delete button, a link or a box in the middle: the click goes beside it, and the words in the search hold nothing back.
-    for (const role of ["button", "link", "checkbox", "textfield"]) {
-      const beside = await press([inner(role, box(100, 170))], { draft: "알림" });
+    // A control in the middle: the click goes beside it.
+    for (const role of ["button", "link", "checkbox"]) {
+      const beside = await press([inner(role, box(100, 170))]);
       expect(beside, role).toMatchObject({ answer: "ok", reader: 0 });
       expect(beside.at[0]!.x < 170 || beside.at[0]!.x > 270, role).toBe(true);
     }
-    // One that fills the row, or whose place is not known, is what would be pressed: a button may send the search's words, a link does not.
-    for (const bounds of [box(400), undefined]) {
-      expect(await press([inner("button", bounds)], { draft: "알림" })).toEqual({ answer: "draft_pending", at: [], reader: 0 });
-      expect(await press([inner("button", bounds)])).toMatchObject({ answer: "ok", at: [middle] });
-      expect(await press([inner("link", bounds)], { draft: "알림" })).toMatchObject({ answer: "ok", at: [middle] });
+    // One that fills the row, or whose place is not known, is pressed as a person's click would.
+    for (const bounds of [box(400), undefined]) expect(await press([inner("button", bounds)])).toMatchObject({ answer: "ok", at: [middle] });
+    // Beside words someone wrote, the row reaches what anything in it does, wherever the click goes: a button, or a group with no name, may send them.
+    for (const bounds of [box(100, 170), box(400), undefined]) {
+      for (const role of ["button", "group", "image"]) {
+        for (const name of ["", "삭제"]) expect(await press([inner(role, bounds, name)], { draft: "알림" }), `${role} ${name}`).toEqual({ answer: "draft_pending", at: [], reader: 0 });
+      }
+      // A search's result with its link, as most are, goes on.
+      expect(await press([inner("link", bounds, "알림 채널")], { draft: "알림" })).toMatchObject({ answer: "ok", reader: 0 });
     }
-    // A picture or a group says it can be clicked because its row can: another place is taken where there is one, and none needed.
-    expect((await press([inner("image", box(100, 170), "")], { draft: "알림" })).at[0]!.x).not.toBe(220);
-    expect(await press([inner("group", box(400), "")], { draft: "알림" })).toMatchObject({ answer: "ok", at: [middle] });
+    expect(await press([{ role: "statictext", value: "알림 채널", bounds: box(400) }], { draft: "알림" })).toMatchObject({ answer: "ok", at: [middle] });
     // Nothing pressed yet is never answered as done because the cell already had the focus.
     for (const postMode of ["kind", "silent"] as const) {
       const cell = await press([], { postMode, entry: { role: "option", states: ["focused"], available_actions: ["Click", "SetValue", "TypeText"], value: "" } });
@@ -1275,7 +1277,8 @@ describe("ActHost", () => {
       Object.assign(cellOf(named), { ref_id: "@x:cell0", name: "달력 0", available_actions: ["Click"] });
       named[1]!.children![0]!.ref_id = "@x:list";
       named[1]!.children![0]!.available_actions = ["Click"];
-      expect(await pressing({}, named, "@x:cell0")).toMatchObject({ code: "pressed" });
+      // On Windows a cell is pressed by its place, which may land on what is in it: its own check box is beside the name.
+      expect(await pressing({}, named, "@x:cell0")).toMatchObject({ code: platform === "win32" ? "draft_pending" : "pressed" });
       expect(await pressing({}, named, "@x:list")).toMatchObject({ code: "draft_pending", presses: 0 });
     });
 
@@ -2788,7 +2791,7 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
       click: async (point) => void mouse.push([point.x, point.y]),
       wheel: async (point) => void mouse.push([point.x, point.y]),
     };
-    const outcome = await harness.host.exclusive(() => runScreenStep(step, tool, { holds: (at, snapshot, target, ask) => harness.host.reach(at, snapshot, target, ask), cursor: () => ({ x: 2, y: 3, unit: "point" }), stop: { stopped: false, restoring: false } }));
+    const outcome = await harness.host.exclusive(() => runScreenStep(step, tool, { holds: (at, snapshot, target, ask) => harness.host.reach(at, snapshot, target, ask, { byPlace: true }), cursor: () => ({ x: 2, y: 3, unit: "point" }), stop: { stopped: false, restoring: false } }));
     return { step, mouse, outcome };
   }
 

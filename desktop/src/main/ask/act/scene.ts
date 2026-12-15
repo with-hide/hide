@@ -144,27 +144,26 @@ const standsAt = (node: AdNode, point: PhysicalPoint): boolean => !hiddenByState
 const drawnAt = (node: AdNode, point: PhysicalPoint): AdNode[] =>
   nodesWhere(node, (part) => part !== node && (takesPress(part) || isOwnControl(part) || isEditable(part)) && !hiddenByState(part.states) && (!part.bounds || holds(part.bounds, point)));
 
-/** What a click at `point` on `node` presses: the innermost control or box drawn there, else `node` itself. */
-export function landsOn(node: AdNode, point: PhysicalPoint): AdNode {
-  return drawnAt(node, point).filter((part) => isOwnControl(part) || isEditable(part)).at(-1) ?? node;
-}
-
-/** Places tried for a click where the middle holds something else, as parts of what shows, the middle first. */
-const SPOTS = [0.5, 0.25, 0.75].flatMap((down) => [0.5, 0.125, 0.875, 0.25, 0.75].map((along) => [along, down] as const));
+/** Places tried along the middle of what shows where its very middle holds something else. */
+const SPOTS = [0.125, 0.875, 0.25, 0.75] as const;
 
 /**
  * Where a click on `node` goes in `shown`: its middle, unless something that
  * takes a press of its own is drawn there (a delete button in a row) and
  * another place has none, or has only a part that may be the element's own
- * (`isOwnControl`). `refused` says whether a place cannot be clicked at all.
+ * (`isOwnControl`). What it may reach is told by all in it, wherever it goes
+ * (`reachOf`, `byPlace`). `refused` says whether a place cannot be clicked at all.
  */
 function clickPoint(node: AdNode, shown: AdRect, middle: PhysicalPoint, refused: (point: PhysicalPoint) => boolean): PhysicalPoint {
-  const cost = (point: PhysicalPoint): number => (landsOn(node, point) !== node ? 2 : drawnAt(node, point).length > 0 ? 1 : 0);
+  const cost = (point: PhysicalPoint): number => {
+    const drawn = drawnAt(node, point);
+    return drawn.some((part) => isOwnControl(part) || isEditable(part)) ? 2 : drawn.length > 0 ? 1 : 0;
+  };
   let best = { point: middle, cost: cost(middle) };
-  for (const [along, down] of SPOTS) {
+  for (const along of SPOTS) {
     if (best.cost === 0) break;
-    const point = { x: Math.round(shown.x + shown.width * along), y: Math.round(shown.y + shown.height * down), unit: middle.unit };
-    if (!(point.x > shown.x && point.x < shown.x + shown.width && point.y > shown.y && point.y < shown.y + shown.height)) continue;
+    const point = { ...middle, x: Math.round(shown.x + shown.width * along) };
+    if (!(point.x > shown.x && point.x < shown.x + shown.width)) continue;
     const at = cost(point);
     if (at < best.cost && !refused(point)) best = { point, cost: at };
   }
