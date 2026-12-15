@@ -264,6 +264,8 @@ export class ActHost {
   private picked: PickedTarget | null = null;
   private deadline = 0;
   private acted = false;
+  /** How long the running act's latest whole read took: what the next one needs (`timeFor`). */
+  private readMs = 0;
   private latestRead: ReadSession | null = null;
   /** The act under way: what each read it takes is bound to (its conversation's turn and window). */
   private request: ActRequest | null = null;
@@ -356,6 +358,7 @@ export class ActHost {
     this.open = null;
     this.deadline = deadline;
     this.acted = false;
+    this.readMs = 0;
     this.observeTurn(request);
     if (!this.timeFor()) {
       return refused("timed_out", "App action waited too long behind earlier ones and did nothing", "Run the command again");
@@ -460,9 +463,9 @@ export class ActHost {
     this.deps.log.event("ask.act", base);
   }
 
-  /** Whether one more child fits in the act's time left. */
+  /** Whether one more child fits in the act's time left, and a whole read of this window in it. */
   private timeFor(): boolean {
-    return this.deadline - this.now() - CHILD_RESERVE_MS >= MIN_STEP_MS;
+    return this.deadline - this.now() - CHILD_RESERVE_MS >= Math.max(MIN_STEP_MS, this.readMs);
   }
 
   /**
@@ -526,11 +529,21 @@ export class ActHost {
     }
   }
 
-  /** Takes a fresh snapshot of `window` into a new state folder and installs it as `latestRead`. */
+  /**
+   * Takes a fresh snapshot of `window` into a new state folder and installs
+   * it as `latestRead`. agent-desktop answers a read its time cut with what
+   * it had by then and no error, so one given less than a read's full time
+   * that stopped short is the act's time running out: what is missing in it
+   * is never taken for gone.
+   */
   private async readWindow(window: PickWindow, conversationId: string): Promise<ReadSession> {
     const { readId, homeDir } = this.nextReadFolder();
     try {
-      const snapshot = await this.deps.reader!.actSnapshot(window.id, homeDir, this.stepMs());
+      const ms = this.stepMs();
+      const started = this.now();
+      const snapshot = await this.deps.reader!.actSnapshot(window.id, homeDir, ms);
+      if (!snapshot.complete && ms < STEP_MS) throw new AgentDesktopError("read", "timed_out");
+      this.readMs = this.now() - started;
       const view = fitReadView(
         buildReadView({ readId, readAt: this.now(), unit: this.unit(), window, snapshot, displays: this.deps.displays() }),
         ACT_MAX_READ_BYTES,
@@ -675,22 +688,28 @@ export class ActHost {
   }
 
   /**
-   * Re-reads `window` across bounded poll intervals until `judge` observes
-   * the expected effect, the verification budget ends, or no read fits in
-   * the act's time left (report-round3-actions.md). The first read always
-   * runs: without it the step's result is unknown, and the act ends
-   * `unconfirmed`.
+   * Re-reads `window` across bounded poll intervals (`waits`) until `judge`
+   * observes the expected effect, the verification budget ends, or no whole
+   * read fits in the act's time left (report-round3-actions.md). The first
+   * read always runs: without it the step's result is unknown, and the act
+   * ends `unconfirmed`.
    */
-  private async pollVerify(window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null): Promise<{ observed: string | null; after: ReadSession }> {
+  private async pollVerify(window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null, waits: readonly number[]): Promise<{ observed: string | null; after: ReadSession }> {
     const pollEnd = Math.min(this.deadline, this.now() + VERIFY_BUDGET_MS);
     let last: ReadSession | null = null;
-    for (const wait of VERIFY_POLL_DELAYS_MS) {
+    for (const wait of waits) {
       if (last) {
         if (this.now() + wait >= pollEnd || !this.timeFor()) break;
         await this.sleep(wait);
         if (!this.timeFor()) break;
       }
-      last = await this.readWindow(window, conversationId);
+      try {
+        last = await this.readWindow(window, conversationId);
+      } catch (error) {
+        // A repeat the act's time cut says nothing: the whole read before it is the answer.
+        if (last && classifyError(error).timedOut) break;
+        throw error;
+      }
       const observed = judge(last);
       if (observed !== null) return { observed, after: last };
     }
@@ -700,9 +719,16 @@ export class ActHost {
   /**
    * The one step runner: runs `run` with the act's time left, then reads the
    * window again whatever it answered (an agent-desktop error can come after
-   * the effect, report-round3-actions.md), and judges that read.
+   * the effect, report-round3-actions.md), and judges that read. `waits`
+   * says how often it is read again, by the child's error.
    */
-  private async attempt(run: (ms: number) => Promise<unknown>, window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null): Promise<Attempted> {
+  private async attempt(
+    run: (ms: number) => Promise<unknown>,
+    window: PickWindow,
+    conversationId: string,
+    judge: (after: ReadSession) => string | null,
+    waits: (error: Classified | null) => readonly number[] = () => VERIFY_POLL_DELAYS_MS,
+  ): Promise<Attempted> {
     const ms = this.stepMs();
     const actedBefore = this.acted;
     this.acted = true;
@@ -719,7 +745,7 @@ export class ActHost {
       const { outcome, detail } = classifyError(caught);
       error = { outcome, detail };
     }
-    const verified = await this.pollVerify(window, conversationId, judge);
+    const verified = await this.pollVerify(window, conversationId, judge, waits(error));
     return { ...verified, error };
   }
 
@@ -814,14 +840,18 @@ export class ActHost {
    * the page's focus (Chromium, measured in round 4: the read stays one write
    * behind for seconds): a write into a page's box that the read does not
    * show yet is read again after that box is focused, so the write is judged
-   * by what the box holds and a draft it left is seen by the next press.
+   * by what the box holds and a draft it left is seen by the next press. A
+   * focus that was denied (as Windows denies one from behind) moved nothing,
+   * so the window is read once after it and not waited on.
    */
   private async settle(tried: Attempted, node: AdNode, window: PickWindow, conversationId: string, judge: (after: ReadSession) => string | null): Promise<Attempted> {
     if (tried.observed || !this.timeFor()) return tried;
     const fresh = this.boxNow(tried.after, node);
     if ("refusal" in fresh || !inPage(tried.after.snapshot.tree, fresh.node)) return tried;
     const homeDir = tried.after.homeDir;
-    const focused = await this.attempt((ms) => this.deps.reader!.actFocus(fresh.node.ref_id!, homeDir, ms), window, conversationId, judge);
+    const focused = await this.attempt((ms) => this.deps.reader!.actFocus(fresh.node.ref_id!, homeDir, ms), window, conversationId, judge, (error) =>
+      error?.outcome === "denied" ? [0] : VERIFY_POLL_DELAYS_MS,
+    );
     return focused.observed ? focused : { ...tried, after: focused.after };
   }
 

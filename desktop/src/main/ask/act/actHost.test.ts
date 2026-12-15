@@ -21,7 +21,7 @@ type FakeWorld = {
   /** Where each background wheel went. */
   wheelPoints: { x: number; y: number }[];
   /** Focusing a box fails, as on an app that refuses it. */
-  failFocus: boolean;
+  failFocus: boolean | "POLICY_DENIED";
   windows: AdWindow[];
   /** macOS window order front to back, or null when it could not be read. */
   stack: number[] | null;
@@ -349,7 +349,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     actFocus: async (ref, _home, ms) => {
       await acting(ms ?? 0);
       world.focusCalls.push(ref);
-      if (world.failFocus) throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
+      if (world.failFocus) throw new AgentDesktopError("read", world.failFocus === true ? "ACTION_NOT_SUPPORTED" : world.failFocus);
       world.lagShown = undefined;
       if (ref.endsWith(":e2")) world.focus = "field";
       return {};
@@ -876,6 +876,40 @@ describe("ActHost", () => {
     expect(results[2]).toMatchObject({ code: "timed_out" });
     expect(world.childBudgets).toHaveLength(2);
     for (const child of world.childBudgets) expect(child.at + child.ms + 2_000).toBeLessThanOrEqual(14_000);
+  });
+
+  // agent-desktop answers a read its time cut with the part it had and no error (measured on Windows: 6 KB of 149 KB at 250 ms).
+  it("never takes what a read its time cut leaves out for gone: a box a page puts back is left to the keyboard, and a press it did not see is not done", async () => {
+    const whole = 2_000;
+    const late = async (world: Partial<FakeWorld>, action: (read: ActReadView) => unknown) => {
+      const clock = { now: 0 };
+      const harness = makeHarness({ browser: true, readCost: whole, ...world }, "win32", clock);
+      harness.world.change = (snapshot) => {
+        if (harness.world.childBudgets.at(-1)!.ms < whole) Object.assign(snapshot, { complete: false, tree: { ...snapshot.tree, children: snapshot.tree.children!.slice(0, 1) } });
+      };
+      const read = ok(await harness.act({ conversationId: "thread:6", action: { kind: "read" } }));
+      clock.now = 0;
+      const result = await harness.act({ conversationId: "thread:6", action: action(read.read) });
+      return { result, ms: clock.now, world: harness.world };
+    };
+    const fill = (read: ActReadView) => ({ kind: "fill", ref: refOf(read, "Message"), text: "글" });
+    const press = (read: ActReadView) => ({ kind: "click", ref: refOf(read, "Emoji") });
+    const back = await late({ setValueMode: "silent_noop", failFocus: "POLICY_DENIED", actCost: 1_300 }, fill);
+    expect(back.result).toMatchObject({ status: "needs_physical", physical: { kind: "fill" } });
+    // A focus that was denied moved nothing: one read after it, no wait.
+    expect([back.world.focusCalls.length, back.ms]).toEqual([1, 10_600]);
+    expect((await late({ clickMode: "silent_noop", actCost: 6_000 }, press)).result).toMatchObject({ status: "needs_physical" });
+    // With no time for a whole read after the press, what it did is unknown.
+    expect((await late({ clickMode: "silent_noop", actCost: 9_000 }, press)).result).toMatchObject({ status: "refused", code: "unconfirmed" });
+  });
+
+  it("answers a write into a box that left before it with one read, and writes nothing", async () => {
+    const harness = makeHarness({ browser: true }, "win32");
+    const read = ok(await harness.act({ conversationId: "thread:6", action: { kind: "read" } }));
+    harness.world.composerGone = true;
+    const reads = harness.world.snapshotSeq;
+    expect(await harness.act({ conversationId: "thread:6", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "글" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect([harness.world.snapshotSeq - reads, harness.world.writes]).toEqual([1, []]);
   });
 
   it("calls an act whose step ran but whose read after did not fit unconfirmed, never timed out as if nothing happened", async () => {
