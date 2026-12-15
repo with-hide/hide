@@ -15,6 +15,7 @@ import type { DeskThreadCall } from "./deskThreadCall";
 import { clientI18n } from "./i18n/translator";
 import type { DeskAgent, DeskBot, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 import { useShellStore } from "./store";
+import { keySystem } from "./host";
 import { useUiStore } from "./ui";
 
 const calls = vi.hoisted(() => ({ made: [] as unknown[], answer: (call: unknown): unknown => call }));
@@ -28,6 +29,8 @@ vi.mock("./deskThreadCall", async (load) => ({
 Element.prototype.scrollIntoView = () => {};
 
 const BOT = "b1";
+/** ⌘ on macOS, Ctrl elsewhere: the field's own modifier on the system the test runs on. */
+const FIELD: KeyboardEventInit = keySystem() === "mac" ? { metaKey: true } : { ctrlKey: true };
 const TALK = 4_503_599_627_370_498;
 const CENTRE = "[data-desk-chat-column]";
 const SIDE = "[data-hide-bot-thread='7']";
@@ -236,7 +239,7 @@ describe("a bot's lasting conversation", () => {
       await type(CENTRE, "사람들이 뭘 궁금해해?");
       await enter(CENTRE);
       await type(CENTRE, "댓글 모아 줘");
-      await enter(CENTRE, { metaKey: true });
+      await enter(CENTRE, FIELD);
       expect(sends()).toEqual([
         { bot: BOT, source: "conversation", text: "사람들이 뭘 궁금해해?", mentions: [], intent: expect.any(String) },
         { bot: BOT, start: "new", text: "댓글 모아 줘", mentions: [], intent: expect.any(String) },
@@ -251,7 +254,7 @@ describe("a bot's lasting conversation", () => {
       await open();
       await press("[data-desk-line='7'] [data-desk-line-open]");
       await type(SIDE, "실제 사례로 가자");
-      await enter(SIDE, { metaKey: true });
+      await enter(SIDE, FIELD);
       expect(sends()).toEqual([{ thread: 7, text: "실제 사례로 가자", mentions: [] }]);
     });
 
@@ -328,7 +331,7 @@ describe("a bot's lasting conversation", () => {
       expect(input("[data-hide-bot-start]").textContent, "a refused send keeps the words").toBe("제목 세 개만 뽑아 줘");
       calls.answer = answer;
       rows = [row(7, "영상 제목 정하기", { origin: { ...START, opened_by: "operator", asked_in: "conversation" } })];
-      await enter("[data-hide-bot-start]", { metaKey: true });
+      await enter("[data-hide-bot-start]", FIELD);
       const [lost, again] = sends();
       expect(lost).toEqual({ bot: BOT, start: START, text: "제목 세 개만 뽑아 줘", mentions: [], intent: expect.any(String) });
       expect(again).toEqual(lost);
