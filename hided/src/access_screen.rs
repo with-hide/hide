@@ -10,7 +10,7 @@
 use std::sync::Arc;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use hide_core::access::{Call, Mode, valid_relay_code};
+use hide_core::access::{Call, Mode};
 use hide_relay_protocol::bot::BotInvite;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -127,19 +127,19 @@ fn wrap_invite(
     device_key: &[u8; 32],
     noise_key: &[u8; 32],
 ) -> Result<Value, String> {
-    if let Some(code) = value.get("code").and_then(Value::as_str)
-        && valid_relay_code(code)
-    {
-        let raw: [u8; 16] = URL_SAFE_NO_PAD
-            .decode(code)
-            .ok()
-            .and_then(|bytes| bytes.try_into().ok())
-            .ok_or_else(|| "access_unavailable".to_owned())?;
-        let invite = BotInvite::new(device_key, noise_key, &raw)
-            .and_then(|invite| invite.encode())
-            .map_err(|_| "access_unavailable".to_owned())?;
-        value["code"] = json!(invite);
-    }
+    let code = value
+        .get("code")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "access_unavailable".to_owned())?;
+    let raw: [u8; 16] = URL_SAFE_NO_PAD
+        .decode(code)
+        .ok()
+        .and_then(|bytes| bytes.try_into().ok())
+        .ok_or_else(|| "access_unavailable".to_owned())?;
+    let invite = BotInvite::new(device_key, noise_key, &raw)
+        .and_then(|invite| invite.encode())
+        .map_err(|_| "access_unavailable".to_owned())?;
+    value["code"] = json!(invite);
     Ok(value)
 }
 
@@ -212,6 +212,24 @@ mod tests {
             parsed.room,
             hide_relay_protocol::admission::room_id(&device_key)
         );
+    }
+
+    #[test]
+    fn a_missing_or_invalid_core_code_never_reaches_the_window_as_an_invite() {
+        for answer_value in [json!({}), json!({"code": 42}), json!({"code": "bad"})] {
+            let frame = answer(
+                &event(
+                    json!({"request_id": "bad-code", "call": {"call": "code", "id": "00000000000000c1"}}),
+                ),
+                || panic!("a code asks for no new code"),
+                fixed_keys,
+                |_| Ok(answer_value),
+            );
+            assert_eq!(
+                frame["payload"],
+                json!({"request_id": "bad-code", "ok": false, "code": "access_unavailable"})
+            );
+        }
     }
 
     #[test]

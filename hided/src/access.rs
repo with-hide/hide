@@ -11,9 +11,9 @@ use std::path::PathBuf;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hide_agent_hooks::hook_request::install::{AccessAsk, PaneRequest};
 use hide_core::access::{
-    APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, BOT_UNKNOWN, Call, IN_FLIGHT, MODE_REQUIRED,
-    NEEDS_AGENT, OPERATOR_ONLY, RELAY_CODE_BYTES, SPAWN_PARENT, key_hash, normalize_invite_code,
-    valid_key,
+    APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, BOT_UNKNOWN, Call, IN_FLIGHT,
+    INVITE_CODE_BYTES, MODE_REQUIRED, NEEDS_AGENT, OPERATOR_ONLY, SPAWN_PARENT, key_hash,
+    valid_invite_code, valid_key,
 };
 use hide_core::engine::EngineHandle;
 use serde_json::{Value, json};
@@ -85,10 +85,10 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
             "Choose a different name in the bot overview or disconnect the existing connection there."
         }
         "access_code_invalid" => {
-            "The code is unknown, expired or used. On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>."
+            "Copy the code again from the bot overview and run hide bot join <code>."
         }
         "access_join_pending" => {
-            "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one"
+            "This home has a join that did not finish; run hide bot join with that invite again to finish it, then run this one"
         }
         "access_key_exists" => {
             "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again"
@@ -218,12 +218,12 @@ pub(crate) fn answer_bootstrap(
             return (json!({"ok": true, "access": {"ours": ours}}), None);
         }
         AccessAsk::Join { code, key } if valid_key(key) => {
-            let Some(code) = normalize_invite_code(code) else {
+            if !valid_invite_code(code) {
                 note("access.join_refused", None, "access_code_invalid");
                 return (refused("access_code_invalid"), None);
-            };
+            }
             Call::Join {
-                code,
+                code: code.clone(),
                 key_sha256: key_hash(key),
                 program: program_of(peer),
             }
@@ -415,7 +415,7 @@ pub(crate) fn fresh_id() -> Option<String> {
 /// A made bot's one-time code: 16 random bytes in unpadded base64url (22
 /// characters, 128 bits, matching QR v2 and `hide_relay_protocol::bot`).
 pub(crate) fn fresh_code() -> Option<String> {
-    let mut bytes = [0u8; RELAY_CODE_BYTES];
+    let mut bytes = [0u8; INVITE_CODE_BYTES];
     getrandom::getrandom(&mut bytes).ok()?;
     Some(URL_SAFE_NO_PAD.encode(bytes))
 }

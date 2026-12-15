@@ -94,26 +94,20 @@ pub fn valid_key(key: &str) -> bool {
             .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
 
-/// A relay invite's one-time code: 16 random bytes in unpadded base64url
+/// An invite's one-time code: 16 random bytes in unpadded base64url
 /// (22 characters, matching QR v2 and `hide_relay_protocol::bot::valid_code`).
-pub const RELAY_CODE_BYTES: usize = 16;
-pub const RELAY_CODE_LEN: usize = 22;
+pub const INVITE_CODE_BYTES: usize = 16;
+pub const INVITE_CODE_LEN: usize = 22;
 
 /// Whether `code` is a canonical 16-byte unpadded base64url invite code.
-pub fn valid_relay_code(code: &str) -> bool {
-    if code.len() != RELAY_CODE_LEN || !code.is_ascii() {
+pub fn valid_invite_code(code: &str) -> bool {
+    if code.len() != INVITE_CODE_LEN || !code.is_ascii() {
         return false;
     }
     let Ok(bytes) = URL_SAFE_NO_PAD.decode(code) else {
         return false;
     };
-    bytes.len() == RELAY_CODE_BYTES && URL_SAFE_NO_PAD.encode(&bytes) == code
-}
-
-/// Trims the surrounding whitespace of a canonical base64url invite code.
-pub fn normalize_invite_code(text: &str) -> Option<String> {
-    let trimmed = text.trim();
-    valid_relay_code(trimmed).then(|| trimmed.to_owned())
+    bytes.len() == INVITE_CODE_BYTES && URL_SAFE_NO_PAD.encode(&bytes) == code
 }
 
 /// Whether two bot names are the same name: a home keeps `<name>.key`, and
@@ -647,10 +641,7 @@ impl Access {
         mode: Mode,
         now_ms: u64,
     ) -> Result<&Invite, &'static str> {
-        if !reservable_name(name)
-            || !valid_id(&id)
-            || normalize_invite_code(&code).as_deref() != Some(&code)
-        {
+        if !reservable_name(name) || !valid_id(&id) || !valid_invite_code(&code) {
             return Err("invalid_request");
         }
         if self.bot_named(name) {
@@ -681,7 +672,7 @@ impl Access {
     /// A new code for made bot `id`, live for ten minutes from now; one
     /// whose code had ended takes a seat again, if one is free.
     pub fn renew(&mut self, id: &str, code: String, now_ms: u64) -> Result<&Invite, &'static str> {
-        if normalize_invite_code(&code).as_deref() != Some(&code) {
+        if !valid_invite_code(&code) {
             return Err("invalid_request");
         }
         let index = self
@@ -1830,26 +1821,22 @@ mod tests {
         assert!(valid_id("0123456789abcdef"));
         assert!(!valid_id("0123456789ABCDEF"));
         assert!(!valid_id("0123"));
-        let relay_code = URL_SAFE_NO_PAD.encode([0x42u8; RELAY_CODE_BYTES]);
-        assert!(valid_relay_code(&relay_code));
-        assert_eq!(
-            normalize_invite_code(&format!("  {relay_code}\n")),
-            Some(relay_code.clone())
-        );
+        let relay_code = URL_SAFE_NO_PAD.encode([0x42u8; INVITE_CODE_BYTES]);
+        assert!(valid_invite_code(&relay_code));
         // Non-canonical trailing bits are rejected.
         let mut bad = relay_code.clone();
         bad.pop();
         bad.push('B');
-        assert!(!valid_relay_code(&bad));
+        assert!(!valid_invite_code(&bad));
         for old in ["K7Q4MZ2PX3RD", "K7Q4-MZ2P-X3RD", "K7Q4 MZ2P X3RD"] {
-            assert_eq!(normalize_invite_code(old), None, "{old}");
+            assert!(!valid_invite_code(old), "{old}");
         }
     }
 
     #[test]
     fn relay_codes_and_bot_relay_demand_track_invites_and_connections() {
-        let code_a = URL_SAFE_NO_PAD.encode([1u8; RELAY_CODE_BYTES]);
-        let code_b = URL_SAFE_NO_PAD.encode([2u8; RELAY_CODE_BYTES]);
+        let code_a = URL_SAFE_NO_PAD.encode([1u8; INVITE_CODE_BYTES]);
+        let code_b = URL_SAFE_NO_PAD.encode([2u8; INVITE_CODE_BYTES]);
         let key_sha = key_hash(&format!("{:064x}", 7));
         let mut access = Access::default();
         assert!(!access.bot_relay_demand().is_live(100));

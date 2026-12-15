@@ -395,7 +395,8 @@ impl Inner {
         network && self.phone_roads_needed()
     }
 
-    /// A phone road or live bot demand needs relay keys even before networking.
+    /// Whether the relay socket is needed: phone roads or live bot demand.
+    /// Keys are prepared for this demand even before networking is enabled.
     fn relay_socket_needed(
         &self,
         bot_relay_demand: &hide_core::access::BotRelayDemand,
@@ -922,8 +923,7 @@ impl Mobile {
         self.lock().phone_roads_wanted(self.config.network)
     }
 
-    /// Whether phone roads or live bot demand need relay keys, independent
-    /// of whether networking is enabled.
+    /// Whether the relay socket is needed, independent of networking.
     fn relay_socket_needed(&self) -> bool {
         self.lock()
             .relay_socket_needed(&self.bot_relay_demand.borrow(), now_ms())
