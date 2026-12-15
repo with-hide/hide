@@ -198,6 +198,7 @@ mod tests {
 
     fn letter(id: u64, name: &str, body: &str) -> DeskItem {
         DeskItem::Letter {
+            thread: None,
             id,
             agent_id: "a1".into(),
             pane_id: "w1:p1".into(),

@@ -287,7 +287,12 @@ fn draw_list(value: &Value, now: u64, more: &str) -> String {
     for row in &threads {
         let _ = writeln!(
             text,
-            "#{} {} · {} · {} · {} replies · {} sessions · {}  {}",
+            "{}{} {} · {} · {} · {} replies · {} sessions · {}  {}",
+            if row["source"] == "conversation" {
+                "conversation "
+            } else {
+                "#"
+            },
             row["number"],
             row["state"].as_str().unwrap_or("-"),
             opener(row).unwrap_or("-"),
@@ -324,25 +329,32 @@ fn draw_read(page: &Value, thread: u64, now: u64, spelling: Spelling) -> String 
     let row = one_line(&page["row"]);
     let _ = writeln!(
         text,
-        "#{thread} {} · {} · {}",
+        "{}{thread} {} · {} · {}",
+        if row["source"] == "conversation" {
+            "conversation "
+        } else {
+            "#"
+        },
         row["title"].as_str().unwrap_or_default(),
         row["agent"].as_str().unwrap_or("no agent yet"),
         row["state"].as_str().unwrap_or("-"),
     );
-    let head = &page["head"];
-    let _ = writeln!(
-        text,
-        "\n[{}] {} · {}",
-        head["item"],
-        author(&row, "opener"),
-        age(now, &head["at_unix_ms"])
-    );
-    words(
-        &mut text,
-        head["text"].as_str().unwrap_or_default(),
-        &head["mentions"],
-        post_files(head),
-    );
+    if row["source"] != "conversation" {
+        let head = &page["head"];
+        let _ = writeln!(
+            text,
+            "\n[{}] {} · {}",
+            head["item"],
+            author(&row, "opener"),
+            age(now, &head["at_unix_ms"])
+        );
+        words(
+            &mut text,
+            head["text"].as_str().unwrap_or_default(),
+            &head["mentions"],
+            post_files(head),
+        );
+    }
     if page["more"] == true
         && let Some(first) = page["items"].get(0).and_then(|item| item["id"].as_u64())
     {
@@ -739,6 +751,15 @@ mod tests {
              \nRead later replies with hide thread read 12 --after 9\n\
              \noperator · waiting to be sent\n하나 더\n"
         );
+    }
+
+    #[test]
+    fn a_conversation_uses_its_read_address_without_a_post_number() {
+        let row =
+            json!({"number": 123, "title": "Inbox", "source":"conversation", "opener":operator()});
+        let list = draw_list(&json!({"threads":[row]}), 0, "hide bot list");
+        assert!(list.starts_with("conversation 123 "));
+        assert!(!list.contains("#123"));
     }
 
     #[test]

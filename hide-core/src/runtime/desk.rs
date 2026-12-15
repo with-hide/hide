@@ -22,6 +22,7 @@ mod bot_files;
 pub(super) mod bots;
 mod conducting;
 mod connections;
+mod conversation;
 mod glance;
 pub(super) mod jobs;
 pub(crate) mod labels;
@@ -75,6 +76,7 @@ use worker::{Order, Report};
 /// A post's facts besides its words, as `desk_thread_from_post` makes its
 /// thread from them.
 struct Post<'a> {
+    initial: Option<Box<crate::desk::Initial>>,
     bot: &'a str,
     text: &'a str,
     mentions: Vec<DeskMention>,
@@ -705,6 +707,7 @@ pub(super) struct Answering {
 /// Who a window's or a connection's post is from and where it was asked
 /// (`Runtime::desk_thread_post`).
 pub(super) struct PostFrom<'a> {
+    pub initial: Option<Box<crate::desk::Initial>>,
     pub opener: crate::model::DeskThreadOpener,
     /// Where the operator posted it from; none for a connection's.
     pub surface: Option<crate::product_analytics::ActiveSurface>,
@@ -1417,6 +1420,7 @@ impl Runtime {
         from: PostFrom<'_>,
     ) -> Result<u64, &'static str> {
         let PostFrom {
+            initial,
             opener,
             surface,
             source,
@@ -1431,6 +1435,7 @@ impl Runtime {
             self.desk_box_selection(&bot)
         };
         let thread = self.desk_thread_from_post(Post {
+            initial,
             bot: &bot,
             text,
             mentions,
@@ -1486,6 +1491,7 @@ impl Runtime {
         }
         let thread = self.desk_thread_from_post(Post {
             bot: &bot,
+            initial: Some(Box::default()),
             text: &post.task,
             mentions: post.project.into_iter().collect(),
             files: Vec::new(),
@@ -1567,6 +1573,7 @@ impl Runtime {
     /// seat, the one place a thread is made from a post.
     fn desk_thread_from_post(&mut self, post: Post<'_>) -> Result<u64, &'static str> {
         let Post {
+            initial,
             bot,
             text,
             mentions,
@@ -1584,6 +1591,7 @@ impl Runtime {
         if let Some(code) = Self::desk_message_refusal(text, &files, &mentions) {
             return Err(code);
         }
+        let centre = source == Some(crate::model::DeskThreadSource::Conversation);
         let agent = selection.agent.ok_or("no_agent")?;
         // A profile a bot cannot take refuses the post with why, never
         // falling back to another (mission-132).
@@ -1609,7 +1617,7 @@ impl Runtime {
             .lines()
             .filter(|line| line.line_since_ms.is_some() && line.last_reply.is_none())
             .count();
-        if waiting >= threads::POSTS_WAITING_MAX {
+        if !centre && waiting >= threads::POSTS_WAITING_MAX {
             return Err("desk_posts_full");
         }
         let at_ms = crate::links::now_ms();
@@ -1631,10 +1639,16 @@ impl Runtime {
             settled_ask: 0,
         };
         let id = body.conversation.next_id();
-        body.head.item = id;
-        let named = crate::desk::named_text(text, &mentions);
-        // Counted once the thread is on disk (D-48, B52).
-        if let Some(sink) = self.product_analytics.clone() {
+        let named = if centre {
+            body.head.text.clear();
+            body.head.mentions.clear();
+            body.head.attachments.clear();
+            self.desk_bot_name(bot).ok_or("desk_bot_unknown")?
+        } else {
+            body.head.item = id;
+            crate::desk::named_text(text, &mentions)
+        };
+        if !centre && let Some(sink) = self.product_analytics.clone() {
             let event = crate::product_analytics::Event::DeskThreadStarted {
                 bot: self.desk_bot_kind(named_bot.as_deref()),
                 opener: crate::product_analytics::ThreadOpener::of(&opener),
@@ -1693,6 +1707,9 @@ impl Runtime {
             hotkey: None,
             turn: None,
         });
+        if let Some(initial) = initial {
+            self.desk_place_post(&mut line, &mut body, *initial)?;
+        }
         let thread = self.desk.threads.create(line, body);
         self.desk_fetch_adapter(thread, agent);
         self.desk_threads_sweep();
@@ -2889,7 +2906,11 @@ impl Runtime {
         line.profile_name.clone_from(&name);
         line.session = None;
         let id = body.conversation.next_id();
-        body.conversation.push(DeskItem::Profile { id, name });
+        body.conversation.push(DeskItem::Profile {
+            id,
+            name,
+            agent: None,
+        });
         self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
         Ok(true)
@@ -3353,8 +3374,15 @@ impl Runtime {
                     .threads
                     .lines()
                     .rev()
+                    .filter(|line| runs(line.number))
+                    .max_by_key(|line| {
+                        (
+                            line.has_own_work(),
+                            line.last_at_ms,
+                            !line.is_conversation(),
+                        )
+                    })
                     .map(|line| line.number)
-                    .find(|thread| runs(*thread))
             })
     }
 
@@ -8351,7 +8379,7 @@ mod tests {
         let send = sent(&received);
         assert_eq!(send.adapter, AdapterId::PI);
         assert_ne!(send.thread, first.thread, "a new thread, a new session");
-        assert_eq!(send.carried, None);
+        assert!(send.carried.unwrap().contains("Operator: hello"));
         let first_line = runtime.desk.threads.line(first.thread).unwrap();
         assert_eq!(first_line.agent, Some(AdapterId::CLAUDE));
     }

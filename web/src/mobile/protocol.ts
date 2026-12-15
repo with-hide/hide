@@ -757,6 +757,8 @@ export type PhoneThreadRow = Pick<DeskThreadRow, "number" | "at_unix_ms" | "last
   from?: string;
   /** The place it is its bot's source conversation of (`DeskThreadRow::source`, mission-156): the room's list leaves it out and its top line opens it; absent from an older computer. */
   source?: DeskThreadRow["source"];
+  /** Older phones exclude every source from the post list. */
+  outside?: "connection" | "program" | "terminal";
   origin?: DeskThreadRow["origin"];
   /**
    * Its first post's first line, the title it had before Hide AI named it, which the room's list shows as the post while

@@ -321,7 +321,12 @@ impl Threads {
     }
 
     pub(super) fn newest(&self) -> Option<u64> {
-        self.lines.keys().next_back().copied()
+        self.lines
+            .values()
+            .rev()
+            .find(|line| !line.is_conversation())
+            .map(|line| line.number)
+            .or_else(|| self.lines.keys().next_back().copied())
     }
 
     pub(super) fn rev(&self, number: u64) -> u64 {
@@ -351,9 +356,21 @@ impl Threads {
 
     /// A new thread from its line and body, numbered here: the number only
     /// grows (D-17).
-    pub(super) fn create(&mut self, mut line: ThreadLine, mut body: ThreadBody) -> u64 {
-        let number = self.next_number;
-        self.next_number += 1;
+    pub(super) fn create(&mut self, line: ThreadLine, body: ThreadBody) -> u64 {
+        let number = self.insert(line, body);
+        self.changed(number);
+        number
+    }
+
+    /// Keep a new room and the thread opened in it in the same index write.
+    pub(super) fn insert(&mut self, mut line: ThreadLine, mut body: ThreadBody) -> u64 {
+        let number = if line.is_conversation() {
+            super::conversation::number(line.bot.as_deref())
+        } else {
+            let number = self.next_number;
+            self.next_number += 1;
+            number
+        };
         line.number = number;
         body.number = number;
         self.lines.insert(number, line);
@@ -363,7 +380,6 @@ impl Threads {
             "kind": "desk.thread_created",
             "thread": number,
         }));
-        self.changed(number);
         number
     }
 
@@ -448,7 +464,15 @@ impl Threads {
     /// reach the disk; none when no store keeps the threads (a test's) or the
     /// index cannot be written over.
     pub(super) fn changed_written(&mut self, number: u64) -> Option<crate::latest_file::Written> {
-        let line = self.lines.get_mut(&number)?;
+        self.lines.get(&number)?;
+        self.save_body(number);
+        self.save_index_written()
+    }
+
+    pub(super) fn save_body(&mut self, number: u64) {
+        let Some(line) = self.lines.get_mut(&number) else {
+            return;
+        };
         if let Some(body) = self.bodies.get_mut(&number) {
             body.conversation.trim();
             line.summarize(body);
@@ -458,7 +482,6 @@ impl Threads {
         }
         self.next_rev += 1;
         self.revs.insert(number, self.next_rev);
-        self.save_index_written()
     }
 
     /// Only a line moved (`seen`, the seat line): the index is saved.
@@ -734,12 +757,17 @@ impl Threads {
             .map(|line| line.number)
     }
 
-    /// What only memory held of thread `number`, which left.
-    fn forget(&mut self, number: u64) {
+    /// Removing a line also changes the page under its starting message,
+    /// even if a more recent row already has the highest revision.
+    fn forget(&mut self, number: u64) -> Option<()> {
+        if let Some(origin) = self.lines.remove(&number)?.origin {
+            self.moved(origin.conversation);
+        }
         self.revs.remove(&number);
         self.spawned.remove(&number);
         self.context.remove(&number);
         self.choice.remove(&number);
+        Some(())
     }
 
     /// How full thread `number`'s session context is, as its agent last
@@ -813,8 +841,7 @@ impl Threads {
 
     /// Thread `number` leaves: its index line first, then its file.
     pub(super) fn remove(&mut self, number: u64) -> Option<ThreadBody> {
-        self.lines.remove(&number)?;
-        self.forget(number);
+        self.forget(number)?;
         let body = self.bodies.remove(&number);
         self.save_index();
         if let Some(store) = &self.store {
@@ -837,9 +864,8 @@ impl Threads {
         }
         let mut gone = false;
         for number in numbers {
-            if self.lines.remove(number).is_some() {
+            if self.forget(*number).is_some() {
                 self.bodies.remove(number);
-                self.forget(*number);
                 gone = true;
             }
         }
@@ -888,7 +914,12 @@ impl Threads {
     /// index line first and then the file; with none to let go the index
     /// grows past it and says so.
     pub(super) fn sweep(&mut self, works: impl Fn(&ThreadLine) -> bool) -> bool {
-        let over = self.lines.len().saturating_sub(MAX_THREADS);
+        let over = self
+            .lines
+            .values()
+            .filter(|line| !line.is_conversation())
+            .count()
+            .saturating_sub(MAX_THREADS);
         if over == 0 {
             self.over_cap = false;
             return false;
@@ -898,7 +929,7 @@ impl Threads {
             .values()
             // A source conversation is one per bot and source, so it never
             // makes the index grow and never goes (mission-156, E2).
-            .filter(|line| line.source.is_none() && !works(line))
+            .filter(|line| !line.lasting() && !works(line))
             .take(over)
             .map(|line| line.number)
             .collect();
@@ -915,9 +946,8 @@ impl Threads {
             return false;
         }
         for number in &gone {
-            self.lines.remove(number);
-            self.bodies.remove(number);
             self.forget(*number);
+            self.bodies.remove(number);
         }
         self.save_index();
         if let Some(store) = &self.store {
@@ -959,6 +989,9 @@ pub(super) fn thread_title(line: &ThreadLine) -> String {
 /// ([`thread_title`]) before then, with them off, and for an automation's
 /// thread, which its name and day title.
 pub(super) fn shown_title(line: &ThreadLine, ai: bool) -> String {
+    if line.is_conversation() {
+        return line.text.clone();
+    }
     let automation = matches!(
         line.opener,
         crate::model::DeskThreadOpener::Automation { .. }
@@ -1852,7 +1885,7 @@ impl Runtime {
             bot: self.desk.bots.owner(line.bot.as_deref()).to_owned(),
             opener: line.opener.clone(),
             source: line.source,
-            origin: None,
+            origin: line.origin,
             at_unix_ms: line.at_ms,
             last_at_unix_ms: line.last_at_ms,
             moved_at_unix_ms: line.last_at_ms,
@@ -1949,12 +1982,13 @@ impl Runtime {
             .collect();
         // The center list's rows are counted among the threads a person
         // started in Hide; a source conversation rides in `sources` (E3).
-        let listed = shown.iter().filter(|line| line.source.is_none()).count();
+        let listed = shown.iter().filter(|line| !line.lasting()).count();
         let newest = listed.saturating_sub(DESK_THREAD_ROWS);
         let total = shown.len();
         let mut rows = Vec::new();
         let mut live = Vec::new();
         let mut sources = Vec::new();
+        let mut conversations = Vec::new();
         let mut at = 0;
         let mut states = Vec::with_capacity(total);
         let mut asks = Vec::new();
@@ -1973,14 +2007,16 @@ impl Runtime {
             // does, in one alone (operator decision 2026-12-10, thread #85):
             // its 내 차례 line (`asks`) and its line to read come before its
             // work, an asking thread's state being none of the working ones.
-            if reads_as_finished(&row, ask.as_ref()) {
+            if !line.is_conversation() && reads_as_finished(&row, ask.as_ref()) {
                 if calls {
                     reads.push((read_since(&row), row.number));
                 }
-            } else if matches!(
-                row.state,
-                DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
-            ) {
+            } else if !line.is_conversation()
+                && matches!(
+                    row.state,
+                    DeskThreadState::Thinking | DeskThreadState::Waiting | DeskThreadState::Working
+                )
+            {
                 active.push(row.number);
             }
             match ask {
@@ -1988,7 +2024,11 @@ impl Runtime {
                 Some((ask, Some(_))) => resting.push(ask),
                 None => {}
             }
-            if line.source.is_some() {
+            if line.is_conversation() {
+                conversations.push(row);
+                continue;
+            }
+            if line.lasting() {
                 sources.push(row);
                 continue;
             }
@@ -2025,7 +2065,12 @@ impl Runtime {
         let asking: Vec<u64> = asks.iter().map(|ask| ask.thread).collect();
         let reads: Vec<u64> = reads.into_iter().map(|(_, number)| number).collect();
         let counts = desk_thread_counts(&asking, &reads, &active, |_| true);
-        let bots = self.desk_bot_threads(&asking, &reads, &active, calls, newest);
+        let mut bots = self.desk_bot_threads(&asking, &reads, &active, calls, newest);
+        for row in conversations {
+            if let Some(bot) = bots.iter_mut().find(|bot| bot.bot == row.bot) {
+                bot.conversation = Some(row);
+            }
+        }
         // Said once each time live rows start to be left out.
         let cut_before = self
             .snapshot
@@ -2084,7 +2129,7 @@ impl Runtime {
                     .desk
                     .threads
                     .line(number)
-                    .is_some_and(|line| has_work(line, fact(number)))
+                    .is_some_and(|line| line.is_conversation() || has_work(line, fact(number)))
         };
         let kept: Vec<u64> = self
             .desk
@@ -2128,7 +2173,13 @@ impl Runtime {
         };
         let (carried, resume, retell, known) = match line {
             Some((line, body)) => (
-                body.conversation.carried(),
+                if line.is_conversation() {
+                    let mut carry = crate::desk::Carry::default();
+                    carry.take(&body.conversation.items);
+                    carry.finish(Some(line.number))
+                } else {
+                    body.conversation.carried()
+                },
                 line.session.clone(),
                 line.session.is_some()
                     && line.guide.as_deref() != Some(hide_desk::instructions_digest().as_str()),
@@ -2160,6 +2211,16 @@ impl Runtime {
         // A bot's own threads alone: another bot's are not its to recall
         // (PRD Hide Bot 2 D-06).
         match self.desk.threads.line(thread) {
+            // The latest titles and previews could repeat words placed after
+            // a draft's starting message, outside the prefix it was given.
+            Some(line)
+                if line.origin.is_some_and(|origin| {
+                    origin.asked_in == crate::model::DeskThreadAskedIn::Thread
+                        && origin.opened_by == crate::model::DeskThreadOpenedBy::Operator
+                }) =>
+            {
+                hide_desk::Recent::default()
+            }
             Some(line) => {
                 let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
                 self.desk_bot_recent_threads(&bot, Some(thread))
@@ -2636,6 +2697,16 @@ impl Runtime {
         for (ordinary, _, number) in wanting {
             let seat = match self.desk.seats.of(number) {
                 Some(seat) => seat,
+                None if self
+                    .desk
+                    .threads
+                    .line(number)
+                    .is_some_and(ThreadLine::is_conversation) =>
+                {
+                    let seat = self.desk.seats.empty();
+                    self.desk_seat_take(seat, number);
+                    seat
+                }
                 None => {
                     let keeps = |thread| self.desk_keeps_seat(thread);
                     let cap = self.desk.stored.settings.threads_cap;
@@ -3241,6 +3312,8 @@ mod tests {
             intent: None,
             opener: Default::default(),
             source: None,
+            continued: None,
+            origin: None,
             head_item: None,
             at_ms: 0,
             last_at_ms: 0,

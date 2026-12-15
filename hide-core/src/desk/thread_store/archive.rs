@@ -312,6 +312,7 @@ fn save_recovery(dir: &Path, body: &ThreadBody) -> Result<(), String> {
         head: body.head.clone(),
         conversation: super::Conversation {
             generation: live.generation,
+            initial: live.initial.clone(),
             next_id: live.next_id,
             turns: live.turns,
             dropped: live.dropped,
@@ -383,7 +384,7 @@ pub(super) fn companions(path: &Path, file: Option<&ThreadFile>) -> Result<(), S
             let number = path
                 .file_stem()
                 .and_then(|s| s.to_str())
-                .and_then(|s| s.parse().ok())
+                .and_then(|s| s.strip_prefix("room-").unwrap_or(s).parse().ok())
                 .ok_or("invalid thread file")?;
             remove(dir, number)
         }
@@ -637,5 +638,82 @@ impl ThreadBody {
             out.items.reverse();
         }
         Ok(out)
+    }
+}
+
+impl ThreadBody {
+    /// The current item and preceding words in placement order. Never use
+    /// numeric id order, a message can spend time in the queue.
+    pub(crate) fn initial(
+        &self,
+        dir: Option<&Path>,
+        through: Option<u64>,
+        bot: crate::model::DeskThreadOpener,
+    ) -> Result<crate::desk::Initial, String> {
+        use crate::model::DeskStartingMessage;
+        let last = match through {
+            Some(id) => self.location(dir, id)?,
+            None => self.conversation.archive.parts + 1,
+        };
+        let mut carry = crate::desk::Carry::default();
+        let mut start = None;
+        for n in (1..=last).rev() {
+            let part = self.history_part(dir, n);
+            let mut slice = &part[..];
+            if n == last
+                && let Some(id) = through
+            {
+                let at = slice
+                    .iter()
+                    .position(|i| i.id() == id)
+                    .ok_or("item_not_found")?;
+                slice = &slice[..=at];
+                let (author, agent, at_unix_ms, text, mentions, attachments) = match &slice[at] {
+                    DeskItem::User {
+                        author,
+                        at_ms,
+                        text,
+                        mentions,
+                        attachments,
+                        ..
+                    } => (
+                        author.clone(),
+                        None,
+                        *at_ms,
+                        text,
+                        mentions.clone(),
+                        attachments.clone(),
+                    ),
+                    DeskItem::Reply {
+                        agent, at_ms, text, ..
+                    } if !slice[at].holds_only_its_end() => (
+                        bot.clone(),
+                        Some(*agent),
+                        *at_ms,
+                        text,
+                        Vec::new(),
+                        Vec::new(),
+                    ),
+                    _ => return Err("item_not_found".into()),
+                };
+                let end = text.floor_char_boundary(text.len().min(crate::desk::MAX_MESSAGE_BYTES));
+                start = Some(DeskStartingMessage {
+                    item: id,
+                    author,
+                    agent,
+                    at_unix_ms,
+                    text: text[..end].to_owned(),
+                    mentions,
+                    attachments,
+                });
+            }
+            if !carry.take(slice) || n + 32 <= last {
+                break;
+            }
+        }
+        Ok(crate::desk::Initial {
+            start,
+            carried: carry.finish(Some(self.number)),
+        })
     }
 }

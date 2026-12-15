@@ -1795,7 +1795,7 @@ fn a_thread_is_made_unread_a_bot_s_threads_read_and_the_menu_names_their_bot() {
             .filter(|thread| thread.bot == "b1")
             .map(|thread| thread.number)
             .collect::<Vec<_>>(),
-        [3, 2]
+        [hide_kit::layout::DESK_CONVERSATION_BASE + 1, 3, 2]
     );
 }
 
@@ -2073,6 +2073,7 @@ fn thread_projects(runtime: &Runtime) -> Vec<(u64, Vec<String>)> {
         .desk
         .threads
         .lines()
+        .filter(|line| !line.is_conversation())
         .map(|line| {
             (
                 line.number,

@@ -126,7 +126,7 @@ pub fn build(
     for thread in threads {
         let bot = bots.entry(thread.bot.as_str()).or_default();
         if thread.last_at_ms.saturating_add(WEEK_MS) >= now {
-            bot.week.threads += 1;
+            bot.week.threads += u32::from(thread.number < hide_kit::layout::DESK_CONVERSATION_BASE);
             bot.week.replies = bot.week.replies.saturating_add(thread.replies);
         }
     }

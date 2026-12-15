@@ -3724,9 +3724,19 @@ fn handle_client_text(
                     })?),
                     None => return Err("window_thread.thread is required".to_owned()),
                 };
-            state.window_thread_demand.set(connection, thread, |now| {
-                dispatch_window_thread(&state.core, connection, now)
-            });
+            let conversation = match event["payload"].get("conversation") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(
+                    value
+                        .as_u64()
+                        .ok_or("window_thread.conversation must be a thread number")?,
+                ),
+            };
+            state
+                .window_thread_demand
+                .set(connection, [thread, conversation], |now| {
+                    dispatch_window_thread(&state.core, connection, now)
+                });
             return Ok(ClientAction::Replies(Vec::new()));
         }
         // A Hide Bot box a window or a view starts or stops writing in: the

@@ -51,12 +51,15 @@ enum Call {
         #[serde(default)]
         since: Option<u64>,
     },
-    Send(Send),
+    Send(Box<Send>),
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Send {
+    source: Option<String>,
+    start: Option<Value>,
+    continue_with: Option<String>,
     #[serde(default)]
     thread: Option<u64>,
     #[serde(default)]
@@ -103,6 +106,14 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
         }
         Call::List { .. } => return Err("gone"),
         Call::Send(send) => {
+            if send
+                .source
+                .as_deref()
+                .is_some_and(|source| source != "conversation")
+                || send.start.is_some() && (send.thread.is_some() || send.source.is_some())
+            {
+                return Err("invalid_request");
+            }
             // A card's answer names its thread, and says how it was given.
             if send.ask.is_some() && send.thread.is_none() {
                 return Err("invalid_request");
@@ -120,6 +131,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             }
             json!({"send": {
                 "thread": send.thread, "bot": send.thread.map_or(send.bot.as_deref(), |_| None),
+                "source": send.source, "start":send.start,"continue_with":send.continue_with,
                 "text": send.text, "ask": send.ask, "way": send.way, "intent": send.intent,
             }})
         }
@@ -445,6 +457,39 @@ mod tests {
             call(json!({"send": {"thread": 1, "text": "x", "ask": 4, "way": "other"}})).unwrap();
         assert_eq!(
             core_call(&way, &bots(&["hide"])).err(),
+            Some("invalid_request")
+        );
+    }
+
+    #[test]
+    fn a_phone_can_join_the_room_or_start_from_a_message_but_cannot_choose_an_outside_source() {
+        for extra in [
+            json!({}),
+            json!({"source":"conversation","continue_with":"pi"}),
+            json!({"start":"new"}),
+            json!({"start":{"conversation":9,"item":4}}),
+        ] {
+            let mut send = extra.clone();
+            send["bot"] = json!("hide");
+            send["text"] = json!("words");
+            let CoreCall::Call(call) =
+                core_call(&call(json!({"send":send})).unwrap(), &bots(&["hide"])).unwrap()
+            else {
+                panic!()
+            };
+            let hide_core::DeskThreadCall::Send(send) = *call else {
+                panic!()
+            };
+            assert_eq!(send.source.is_some(), extra.get("source").is_some());
+            assert_eq!(send.start.is_some(), extra.get("start").is_some());
+            assert_eq!(
+                send.continue_with.is_some(),
+                extra.get("continue_with").is_some()
+            );
+        }
+        let send = call(json!({"send":{"bot":"hide","source":"hotkey","text":"x"}})).unwrap();
+        assert_eq!(
+            core_call(&send, &bots(&["hide"])).err(),
             Some("invalid_request")
         );
     }

@@ -232,6 +232,10 @@ pub(crate) struct ThreadLine {
     /// which reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::model::DeskThreadSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued: Option<(String, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::model::DeskThreadOrigin>,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -596,6 +600,20 @@ pub(crate) fn first_line(text: &str) -> String {
 }
 
 impl ThreadLine {
+    pub(crate) fn is_conversation(&self) -> bool {
+        self.source == Some(crate::model::DeskThreadSource::Conversation)
+    }
+
+    pub(crate) fn lasting(&self) -> bool {
+        matches!(
+            self.source,
+            Some(
+                crate::model::DeskThreadSource::Conversation
+                    | crate::model::DeskThreadSource::Hotkey
+            )
+        )
+    }
+
     /// A thread's line as it is posted: its first post cut at
     /// [`LINE_TEXT_BYTES`] on a character, its files counted and the first
     /// [`ROW_ATTACHMENTS`] kept, and nothing else yet.
@@ -615,6 +633,8 @@ impl ThreadLine {
             intent: None,
             opener: ThreadOpener::default(),
             source: None,
+            continued: None,
+            origin: None,
             head_item: None,
             at_ms,
             last_at_ms: at_ms,
@@ -1056,9 +1076,11 @@ impl ThreadLine {
     /// Whether Hide AI read the last reply as a question still open: the
     /// thread asks until its next turn starts (D-11).
     pub(crate) fn asks(&self) -> bool {
-        self.verdict
-            .as_ref()
-            .is_some_and(|verdict| verdict.question)
+        !self.is_conversation()
+            && self
+                .verdict
+                .as_ref()
+                .is_some_and(|verdict| verdict.question)
     }
 
     /// Hide AI's one line about the reply the preview shows (D-30): only
@@ -1235,7 +1257,7 @@ fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
         ThreadFile::Index(index) => (
             serde_json::to_vec(&File {
                 schema_version: SCHEMA_VERSION,
-                value: index,
+                value: rooms::posts(index),
             }),
             INDEX_READ_CAP,
         ),
@@ -1290,7 +1312,7 @@ impl ThreadStore {
             dir,
             bots,
             files: LatestFiles::new("hide-desk-threads-save", "desk", "desk_threads", encode)
-                .with_companions(archive::companions, archive::committed),
+                .with_companions(rooms::companions, archive::committed),
         }
     }
 
@@ -1562,7 +1584,11 @@ pub(crate) fn restore(
     }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();
-    for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
+    for line in index
+        .lines
+        .iter_mut()
+        .filter(|line| line.has_own_work() || line.is_conversation())
+    {
         match read_body(dir, line.number) {
             Ok(Some(mut body)) => {
                 if line.settle_ask(&mut body) {
@@ -1831,5 +1857,57 @@ fn sweep_orphans(dir: &Path, index: &ThreadIndex) {
     }
 }
 
+pub(super) mod rooms;
 #[cfg(test)]
 mod tests;
+
+impl ThreadLine {
+    pub(crate) fn centre(
+        bot: Option<String>,
+        name: &str,
+        own: crate::model::DeskSelection,
+        at_ms: u64,
+    ) -> Self {
+        Self {
+            bot,
+            source: Some(crate::model::DeskThreadSource::Conversation),
+            model: own.model,
+            effort: own.effort,
+            profile: own.profile,
+            ..Self::new(at_ms, own.agent, name, &[])
+        }
+    }
+}
+
+impl ThreadBody {
+    pub(crate) fn centre(line: &ThreadLine) -> Self {
+        Self {
+            number: line.number,
+            bot: line.bot.clone(),
+            head: ThreadHead {
+                item: 0,
+                text: String::new(),
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                at_ms: line.at_ms,
+            },
+            conversation: Default::default(),
+            queued: Vec::new(),
+            settled_ask: 0,
+        }
+    }
+
+    pub(crate) fn place(&mut self, head: &ThreadHead, opener: &ThreadOpener) -> u64 {
+        let id = self.conversation.next_id();
+        self.conversation.push(DeskItem::User {
+            id,
+            text: head.text.clone(),
+            at_ms: head.at_ms,
+            mentions: head.mentions.clone(),
+            attachments: head.attachments.clone(),
+            author: opener.clone(),
+            intent: None,
+        });
+        id
+    }
+}

@@ -864,7 +864,12 @@ impl Runtime {
         };
         self.desk_bot_apply(&mut bot, &edit)?;
         let list = &mut self.desk.bots.list;
-        let next_id = list.next_id.checked_add(1).ok_or("desk_bots_full")?;
+        // Both the bot id and its reserved conversation id must round-trip
+        // through the window's number type.
+        if list.next_id >= hide_kit::layout::DESK_CONVERSATION_BASE {
+            return Err("desk_bots_full");
+        }
+        let next_id = list.next_id + 1;
         bot.id = crate::desk::bots::made_id(list.next_id);
         bot.selection = bot.own_selection();
         if list.encoded_bound() + bot.encoded_bound() > crate::desk::bots::READ_CAP as usize {
@@ -942,6 +947,20 @@ impl Runtime {
             .photo
             .clone()
             .filter(|photo| bot.photo.as_ref() != Some(photo));
+        if let Some(number) = self
+            .desk
+            .threads
+            .by_source(&id, crate::model::DeskThreadSource::Conversation)
+            && let Some(line) = self.desk.threads.line_mut(number)
+        {
+            line.text.clone_from(&bot.name);
+            if bot.agent == line.agent && (bot.model != before.model || bot.effort != before.effort)
+            {
+                line.model.clone_from(&bot.model);
+                line.effort.clone_from(&bot.effort);
+            }
+            self.desk.threads.line_changed(number);
+        }
         if let Some(kept) = self.desk.bots.list.get_mut(&id) {
             *kept = bot;
         }
@@ -1379,7 +1398,12 @@ impl Runtime {
     /// The bots as `desk.bots` shows them, the default first.
     pub(super) fn desk_bots_snapshot(&self) -> Vec<DeskBotSnapshot> {
         let mut threads = std::collections::HashMap::<&str, u32>::new();
-        for line in self.desk.threads.lines() {
+        for line in self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| !line.is_conversation())
+        {
             *threads
                 .entry(self.desk.bots.owner(line.bot.as_deref()))
                 .or_default() += 1;
@@ -1477,7 +1501,7 @@ impl Runtime {
             // revision, but stands in none of the list's rows and none of
             // its project parts, whose rows a press filters the list to
             // (mission-156, E3; review S5).
-            if line.source.is_some() {
+            if line.lasting() {
                 continue;
             }
             entry.more |= at < newest;

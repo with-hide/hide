@@ -36,6 +36,12 @@ const QUEUED_CHARS: usize = 200;
 pub struct PhoneThreadPage {
     pub row: PhoneThreadRow,
     pub head: PhoneThreadHead,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<PhoneThreadHead>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<PhoneThreadRow>,
+    #[serde(skip_serializing_if = "is_false")]
+    pub threads_more: bool,
     /// Oldest first.
     pub items: Vec<PhoneItem>,
     /// Older items exist before `items` (the core's, or the phone frame's
@@ -131,6 +137,12 @@ fn capped(text: String) -> (String, bool) {
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct PhoneThreadHead {
+    #[serde(skip_serializing_if = "is_false")]
+    pub is_start: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub author: Option<crate::model::DeskThreadOpener>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agent: Option<Option<AdapterId>>,
     pub item: u64,
     pub text: String,
     /// `text` was cut at [`TEXT_CHARS`].
@@ -205,6 +217,8 @@ pub struct PhoneSession {
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PhoneItem {
     User {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        author: Option<crate::model::DeskThreadOpener>,
         id: u64,
         text: String,
         /// `text` was cut at [`TEXT_CHARS`].
@@ -253,6 +267,8 @@ pub enum PhoneItem {
     },
     /// A letter a session the thread started sent it (B16).
     Letter {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        thread: Option<u64>,
         id: u64,
         name: String,
         letter_kind: String,
@@ -262,6 +278,8 @@ pub enum PhoneItem {
     },
     /// A letter the bot handed a running session.
     Handed {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        thread: Option<u64>,
         id: u64,
         name: String,
         letter_kind: String,
@@ -341,6 +359,11 @@ pub enum PhoneItem {
 struct PageIn {
     row: DeskThreadRow,
     head: HeadIn,
+    start: Option<HeadIn>,
+    #[serde(default)]
+    threads: Vec<DeskThreadRow>,
+    #[serde(default)]
+    threads_more: bool,
     items: Vec<ItemIn>,
     more: bool,
     #[serde(default)]
@@ -371,6 +394,10 @@ struct PageIn {
 
 #[derive(Deserialize)]
 struct HeadIn {
+    #[serde(default)]
+    is_start: bool,
+    author: Option<crate::model::DeskThreadOpener>,
+    agent: Option<AdapterId>,
     item: u64,
     text: String,
     #[serde(default)]
@@ -458,6 +485,7 @@ enum ItemIn {
         end: Option<DeskReplyEnd>,
     },
     Letter {
+        thread: Option<u64>,
         id: u64,
         name: String,
         letter_kind: String,
@@ -467,6 +495,7 @@ enum ItemIn {
         agent_kind: Option<String>,
     },
     Handed {
+        thread: Option<u64>,
         id: u64,
         name: String,
         #[serde(default)]
@@ -564,22 +593,27 @@ impl PhoneThreadPage {
         if forward {
             items.reverse();
         }
-        let (head_text, head_cut) = capped(plain_mentions(&page.head.text, &page.head.mentions));
+        let message = |head: HeadIn, start: bool| {
+            let (text, truncated) = capped(plain_mentions(&head.text, &head.mentions));
+            PhoneThreadHead {
+                is_start: head.is_start,
+                author: head.author,
+                agent: start.then_some(head.agent),
+                item: head.item,
+                text,
+                truncated,
+                mentions: phone_mentions(&head.mentions),
+                files: head.attachments.into_iter().map(PhoneFile::from).collect(),
+                at_unix_ms: head.at_unix_ms,
+            }
+        };
+        let rows = page.threads;
         let mut page = Self {
             row: PhoneThreadRow::of(&page.row),
-            head: PhoneThreadHead {
-                item: page.head.item,
-                text: head_text,
-                truncated: head_cut,
-                mentions: phone_mentions(&page.head.mentions),
-                files: page
-                    .head
-                    .attachments
-                    .into_iter()
-                    .map(PhoneFile::from)
-                    .collect(),
-                at_unix_ms: page.head.at_unix_ms,
-            },
+            head: message(page.head, false),
+            start: page.start.map(|head| message(head, true)),
+            threads: Vec::new(),
+            threads_more: page.threads_more,
             items: Vec::new(),
             more: page.more,
             newer: forward && page.newer,
@@ -611,6 +645,9 @@ impl PhoneThreadPage {
         // (its first item) always reach the phone. A cut that would not
         // shorten a post's JSON (a short post in one-byte characters) leaves
         // it whole.
+        if let Some(start) = &mut page.start {
+            start.truncated |= cut_to(&mut start.text, LIST_BUDGET / 4);
+        }
         let newest = items.last().map_or(0, |item| wire_len(item) + 1);
         let mut over = (wire_len(&page) + newest).saturating_sub(LIST_BUDGET);
         for queued in page.queued.iter_mut() {
@@ -662,6 +699,20 @@ impl PhoneThreadPage {
             items.reverse();
         }
         page.items = items;
+        // A clipped message takes its lines with it. A line too large
+        // for this frame is still available on the list.
+        let mut left = LIST_BUDGET.saturating_sub(wire_len(&page) + 40);
+        for row in rows {
+            if !row.origin.is_some_and(|origin| page.items.iter().any(|item| matches!(item,PhoneItem::User{id,..}|PhoneItem::Reply{id,..} if *id==origin.item))){continue;}
+            let row = PhoneThreadRow::of(&row);
+            let cost = wire_len(&row) + 1;
+            if cost > left {
+                page.threads_more = true;
+                break;
+            }
+            left -= cost;
+            page.threads.push(row);
+        }
         Ok(page)
     }
 
@@ -831,6 +882,12 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
                 files: attachments.into_iter().map(PhoneFile::from).collect(),
                 from: author.program().map(str::to_owned),
                 connection: author.connection_name().map(str::to_owned),
+                author: matches!(
+                    author,
+                    crate::model::DeskThreadOpener::Bot { .. }
+                        | crate::model::DeskThreadOpener::Automation { .. }
+                )
+                .then_some(author),
             }
         }
         ItemIn::Reply {
@@ -889,6 +946,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             }
         }
         ItemIn::Letter {
+            thread,
             id,
             name,
             letter_kind,
@@ -896,6 +954,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             at_ms,
             agent_kind,
         } => PhoneItem::Letter {
+            thread,
             id,
             name,
             letter_kind,
@@ -904,12 +963,14 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             agent_kind,
         },
         ItemIn::Handed {
+            thread,
             id,
             name,
             letter_kind,
             line,
             agent_kind,
         } => PhoneItem::Handed {
+            thread,
             id,
             name,
             letter_kind,
@@ -1163,6 +1224,26 @@ mod tests {
                 "agent_kind": "claude", "mark": "going", "project": {"label": "secret"}, "outputs": [{"path": "/secret/out.png"}]}}],
             "cards": [], "records": [{"pane_id": "secret-pane-2", "cwd": "/secret/cwd"}], "gone_threads": [],
         })
+    }
+
+    #[test]
+    fn starting_words_and_visible_thread_lines_keep_no_paths() {
+        let mut wire = page(
+            json!([{"kind":"user","id":7,"text":"go","at_ms":1},{"kind":"letter","id":8,"thread":2,"name":"bot","letter_kind":"report","line":"done","at_ms":2}]),
+        );
+        wire["head"]["is_start"] = json!(true);
+        wire["start"] = wire["head"].clone();
+        wire["start"]["author"] = json!({"kind":"operator"});
+        let mut child = row(2);
+        child["origin"] =
+            json!({"item":7,"conversation":4,"asked_in":"thread","opened_by":"operator"});
+        wire["threads"] = json!([child]);
+        let got = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        assert_eq!(got["head"]["is_start"], true);
+        assert_eq!(got["start"]["files"][0]["name"], "a.png");
+        assert_eq!(got["threads"][0]["number"], 2);
+        assert_eq!(got["items"][1]["thread"], 2);
+        assert!(!got.to_string().contains("/secret"));
     }
 
     fn progress_line(text: &str) -> Value {
