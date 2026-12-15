@@ -2707,6 +2707,18 @@ mod tests {
     }
 
     #[test]
+    fn a_room_handover_bounds_utf8_and_keeps_the_latest_placed_words_and_read_address() {
+        let mut carry = super::Carry::default();
+        let latest = "가".repeat(24_000) + "끝";
+        assert!(!carry.take(&[user(8, "earlier"), user(5, &latest)]));
+        let text = carry.finish(Some(123)).unwrap();
+        assert!(text.len() <= 64 * 1024);
+        assert!(text.starts_with("Earlier messages: hide thread read 123\n"));
+        assert!(text.ends_with("끝"));
+        assert!(!text.contains("earlier"));
+    }
+
+    #[test]
     fn the_oldest_items_move_to_parts_past_the_item_cap() {
         let mut conversation = Conversation::default();
         for id in 0..(MAX_ITEMS as u64 + 3) {

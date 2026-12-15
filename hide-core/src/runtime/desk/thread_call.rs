@@ -542,9 +542,8 @@ impl Runtime {
             self.desk_preload_sent(from, thread);
         }
         self.desk_kept_files(&send.kept, false)?;
-        // The conversation used last is the one its bot opens on (E4): a
-        // source message is sent from outside the room, so its bot's kept
-        // side moves to it here, as a window's room names its own.
+        // Only an explicit request to open the hotkey conversation moves
+        // the side the operator left in the room.
         if hotkey
             && send.open
             && let Some(bot) = send.bot.clone()
@@ -2652,7 +2651,7 @@ pub(super) mod tests {
     /// source conversation, made by the first; its agent reads where it was
     /// asked after the words, which the conversation alone shows; the
     /// thread stays off the center list and its pages, riding in
-    /// `sources`; and the bot opens on it next.
+    /// `sources`. Only asking to open it moves the kept side.
     #[test]
     fn hotkey_messages_join_one_source_conversation_off_the_center_list() {
         let root = tempfile::tempdir().unwrap();

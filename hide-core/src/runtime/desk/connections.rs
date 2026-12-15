@@ -75,9 +75,8 @@ impl Runtime {
         }
     }
 
-    /// Refuses a bot connection thread `thread` of another bot's room
-    /// (B6-B8): it reads and writes its own bot's threads, the operator's
-    /// among them (D-19, D-26), and no other.
+    /// The read boundary is the bot. Writes also check who opened the
+    /// thread in `desk_thread_talk`.
     pub(super) fn desk_talk_thread(&self, talker: &Talker, thread: u64) -> Result<(), String> {
         let Some(own) = &talker.bot else {
             return Ok(());

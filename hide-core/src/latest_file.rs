@@ -699,7 +699,11 @@ fn write<T>(
     value: &T,
     encode: fn(&T) -> Result<Vec<u8>, String>,
 ) -> Result<(), String> {
-    let bytes = encode(value)?;
+    write_bytes(path, &encode(value)?)
+}
+
+/// A companion file uses the same private replacement as its root.
+pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -707,7 +711,7 @@ fn write<T>(
         hide_platform::fs::private::create_dir_all(parent)
             .map_err(|error| format!("folder could not be prepared: {error}"))?;
     }
-    hide_platform::fs::atomic::write_file(path, &bytes, hide_platform::fs::Access::Private)
+    hide_platform::fs::atomic::write_file(path, bytes, hide_platform::fs::Access::Private)
         .map(|_| ())
         .map_err(|error| format!("could not be replaced: {error}"))
 }

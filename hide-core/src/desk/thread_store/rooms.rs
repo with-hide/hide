@@ -80,17 +80,7 @@ fn save(dir: &Path, index: &ThreadIndex, moving: &BTreeSet<u64>) -> Result<(), S
     if bytes.len() as u64 > INDEX_READ_CAP {
         return Err("room index exceeds read limit".into());
     }
-    if !dir.exists() {
-        hide_platform::fs::private::create_dir_all(dir)
-            .map_err(|e| format!("room folder could not be created: {e}"))?;
-    }
-    hide_platform::fs::atomic::write_file_durable(
-        &layout::desk_rooms_index(dir),
-        &bytes,
-        hide_platform::fs::atomic::DurableAccess::Private,
-    )
-    .map(|_| ())
-    .map_err(|e| format!("room index write failed: {e}"))
+    crate::latest_file::write_bytes(&layout::desk_rooms_index(dir), &bytes)
 }
 
 pub(in crate::desk) fn restore(
@@ -127,17 +117,23 @@ pub(in crate::desk) fn restore(
                     .origin
                     .is_some_and(|o| o.conversation == n && o.item == 1)
         });
-        let body = if fresh
-            && !layout::desk_thread_file(dir, n)
-                .try_exists()
-                .map_err(|e| e.to_string())?
-        {
-            ThreadBody::centre(&line)
-        } else if let Some(mut body) = read_body(dir, n)? {
+        // A stop while the first body is being written can leave parts
+        // without a committed tail. Rebuild that first batch from posts,
+        // never synthesize a recovery gap in a reserved item range.
+        let saved = if fresh {
+            read_capped(&layout::desk_thread_file(dir, n), BODY_READ_CAP)?
+                .map(|bytes| decode_body(&bytes, n))
+                .transpose()?
+        } else {
+            read_body(dir, n)?
+        };
+        let body = if let Some(mut body) = saved {
             if line.settle_ask(&mut body) {
                 restored.rebuilt.push(n);
             }
             body
+        } else if fresh {
+            ThreadBody::centre(&line)
         } else {
             restored.rebuilt.push(n);
             ThreadBody::lost(&mut line)
