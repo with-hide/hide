@@ -12,7 +12,13 @@ vi.mock("electron", () => {
     visible = false;
     destroyed = false;
     bounds: AdRect;
-    webContents = { send: (channel: string, payload: unknown) => this.sent.push([channel, payload]), on: (name: string, run: (...args: unknown[]) => void) => void (this.page[name] = run), once: () => undefined, setWindowOpenHandler: () => undefined };
+    webContents = {
+      send: (channel: string, payload: unknown) => {
+        this.sent.push([channel, payload]);
+        // An overlay shown once unseen, ahead of any press, says it drew nothing at once; the tests answer for a pick's end.
+        if (channel === PICK_STATE_CHANNEL && payload === null && this.opacity === 0) queueMicrotask(() => world.ipc.get(PICK_POINTER_CHANNEL)?.({ sender: this.webContents }, "cleared", 0, 0));
+      },
+      on: (name: string, run: (...args: unknown[]) => void) => void (this.page[name] = run), once: () => undefined, setWindowOpenHandler: () => undefined };
     constructor(options: Record<string, unknown>) {
       // An overlay the test says fails to make (`world.overlayFailsAt`, counted from 1) throws as Electron would.
       // `world.overlaysFail` makes every overlay from then on fail.
@@ -210,6 +216,43 @@ describe("a press", () => {
         expect([platform, order.slice(0, 3)]).toEqual([platform, platform === "darwin" ? ["overlay", "capture:screen", "face"] : ["face", "overlay", "capture:screen"]]);
         host.cool();
       });
+    }
+  });
+
+  it("shows macOS's overlay once ahead of the first press, unseen and letting the mouse through, and puts it away", async () => {
+    const { host } = setup();
+    host.warm();
+    const overlay = world.windows.find((window) => window.options.focusable === false)!;
+    const seen: unknown[] = [];
+    const show = overlay as unknown as { showInactive: () => void };
+    const real = show.showInactive.bind(overlay);
+    show.showInactive = () => (seen.push([overlay.opacity, overlay.ignoring]), real());
+    await flush();
+    expect(seen).toEqual([[0, [true]]]);
+    expect([overlay.visible, overlay.opacity, overlay.ignoring]).toEqual([false, 1, [false]]);
+    host.cool();
+  });
+
+  it("draws the app icon of the window picked and no other, and none for a pick that ended first", async () => {
+    let drawn = 0;
+    const icon = { ...picture("icon"), resize: () => ({ toDataURL: () => `data:image/png;base64,${(drawn += 1)}` }) };
+    const sources = ["1", "2"].map((id) => ({ id: `window:${id}:0`, thumbnail: picture("window"), appIcon: icon }));
+    for (const ended of [true, false]) {
+      drawn = 0;
+      const taking = deferred<unknown[]>();
+      world.windowSources = taking.promise;
+      world.windows.length = 0;
+      world.ipc.clear();
+      const { host, click, closePick, updates } = setup();
+      await host.press();
+      if (ended) closePick();
+      else click(300, 300, "w-1");
+      taking.resolve(sources);
+      await flush();
+      await flush();
+      expect([ended, drawn]).toEqual([ended, ended ? 0 : 1]);
+      if (!ended) expect((updates().at(-1) as unknown as { icon: string }).icon).toBe("data:image/png;base64,1");
+      host.cool();
     }
   });
 
