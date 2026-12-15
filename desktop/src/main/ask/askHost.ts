@@ -37,7 +37,7 @@ import { ASK_WINDOW, readCardBox, type AskImage, type AskTarget, type AskUpdate 
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "./agentDesktop";
-import { askWindowBounds, askWindowResized, askWindowUrl, type AskPlace } from "./askWindow";
+import { askWindowBounds, askWindowResized, askWindowUrl, cardAbove, type AskPlace } from "./askWindow";
 import { buildBundle } from "./bundle";
 import { captureScreens, captureWindowPictures, cropShot, iconUrl, windowImage, windowNumber, type ScreenShot, type WindowPictures } from "./capture";
 import { CardPointer } from "./cardPointer";
@@ -121,6 +121,8 @@ type Session = {
   dragging: boolean;
   /** Where the card stands for this pick; null while it has not unfolded. */
   place: AskPlace | null;
+  /** Whether it opened above what was picked; a card keeps its side as it grows. */
+  above: boolean;
   /** The pick was voided (`voidPick`): the target is the window only for the outline, and no pick stands until the operator points again. */
   voided: boolean;
   /** Bumped by each click or drag of the operator's, never by a frame arriving: a read finishes only for the pick it began for. */
@@ -289,7 +291,7 @@ export class AskHost {
     const session: Session = {
       id: `ask-${capturedAt}-${(sessions += 1)}`, generation: this.generation, capturedAt, coords, pointer: screen.getCursorScreenPoint(),
       windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, displays: displays.map((display) => coords.toNative(display.bounds)),
-      target: null, outlined: null, clickedAt: null, face: false, dragging: false, place: null, voided: false, pick: 0, reads: new Map(), snapshots: new Map(), elements: new Map(),
+      target: null, outlined: null, clickedAt: null, face: false, dragging: false, place: null, above: false, voided: false, pick: 0, reads: new Map(), snapshots: new Map(), elements: new Map(),
     };
     this.session = session;
     try {
@@ -580,7 +582,9 @@ export class AskHost {
     if (!ask || ask.isDestroyed()) return;
     // The screen it opens on is the pick's own: a region or element on another display takes the small window there.
     const display = place.beside ? screen.getDisplayMatching(place.beside) : screen.getDisplayNearestPoint(place.pointer);
-    ask.setBounds(askWindowBounds(place, display.workArea, this.askHeight));
+    const bounds = askWindowBounds(place, display.workArea, this.askHeight);
+    session.above = cardAbove(bounds, place.beside);
+    ask.setBounds(bounds);
     if (!this.deps.showInactive && !ask.isFocused()) ask.focus();
     this.pointer?.follow();
     if (!session.target) {
@@ -954,6 +958,7 @@ export class AskHost {
         windows: session.windows ?? [],
         elementsByWindow: session.elements,
         target: session.target,
+        cardAbove: session.above,
         t: this.deps.language().t,
       }),
     );

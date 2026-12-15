@@ -75,6 +75,12 @@ export function askWindowBounds({ pointer, beside }: AskPlace, workArea: Rectang
   );
 }
 
+/** Whether the small window at `window` stands above the region or element it opened beside, whose name then goes below. */
+export function cardAbove(window: Rectangle, beside: Rectangle | null): boolean {
+  const card = cardOf(window);
+  return beside !== null && card.y + card.height <= beside.y;
+}
+
 /**
  * The small window with its card grown or shrunk to the height its page asked
  * for, keeping the card's top where it is unless the bottom would leave the

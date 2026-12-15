@@ -36,6 +36,8 @@ export type OverlayTarget = {
   rect: Rectangle;
   /** Primary pill text shown on the picked target (Doop ①). */
   tag: string;
+  /** The small window stands above the pick, so its tag goes below, where that covers nothing of it. */
+  tagBelow: boolean;
 };
 
 export type OverlayState = {
@@ -61,7 +63,7 @@ export function formatHoverTag(element: Pick<PickElement, "role" | "name" | "nam
   return element.named && element.name ? label : `${label} · ${t("native.pick.element")}`;
 }
 
-function overlayTarget(target: PickTargetState, coords: Coords, t: TFunction<"translation">): OverlayTarget {
+function overlayTarget(target: PickTargetState, tagBelow: boolean, coords: Coords, t: TFunction<"translation">): OverlayTarget {
   const app = target.window.app_name;
   const tag =
     target.kind === "region"
@@ -69,7 +71,7 @@ function overlayTarget(target: PickTargetState, coords: Coords, t: TFunction<"tr
       : target.kind === "element"
         ? t("ask.target.element", { app, element: askElementLabel({ role: target.element.role, name: target.element.named ? target.element.name : "" }, t) })
         : t("ask.target.window", { app });
-  return { kind: target.kind, windowId: target.window.id, ...(target.kind === "element" ? { elementId: target.element.id } : {}), rect: coords.toDip(targetRect(target)), tag };
+  return { kind: target.kind, windowId: target.window.id, ...(target.kind === "element" ? { elementId: target.element.id } : {}), rect: coords.toDip(targetRect(target)), tag, tagBelow };
 }
 
 export function buildOverlayState(input: {
@@ -84,9 +86,11 @@ export function buildOverlayState(input: {
   windows: readonly PickWindow[];
   elementsByWindow: ReadonlyMap<string, readonly PickElement[]>;
   target: PickTargetState | null;
+  /** Whether the small window stands above the element or region picked (`cardAbove`). */
+  cardAbove: boolean;
   t: TFunction<"translation">;
 }): OverlayState {
-  const { session, display, dark, platform, coords, pointer, choosing, windows, elementsByWindow, target, t } = input;
+  const { session, display, dark, platform, coords, pointer, choosing, windows, elementsByWindow, target, cardAbove, t } = input;
   return {
     session,
     display,
@@ -104,7 +108,7 @@ export function buildOverlayState(input: {
         tag: formatHoverTag(element, t),
       })),
     })),
-    target: target && overlayTarget(target, coords, t),
+    target: target && overlayTarget(target, cardAbove, coords, t),
     words: { window: t("native.pick.window"), face: t("native.pick.face") },
   };
 }

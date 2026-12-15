@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askWindowBounds, askWindowResized, askWindowUrl } from "./askWindow";
+import { askWindowBounds, askWindowResized, askWindowUrl, cardAbove } from "./askWindow";
 
 const SCREEN = { x: 0, y: 25, width: 1728, height: 1092 };
 
@@ -38,6 +38,13 @@ describe("the small window", () => {
       };
       expect(side(250)).toBe(side(128));
     }
+  });
+
+  it("says whether it stands above what was picked, whose name then goes below", () => {
+    const beside = region(500, 600, 500, 230);
+    const above = (pointer: { x: number; y: number }) => cardAbove(askWindowBounds({ pointer, beside }, SCREEN), beside);
+    expect([above({ x: 700, y: 610 }), above({ x: 700, y: 820 }), above({ x: 990, y: 700 })]).toEqual([true, false, false]);
+    expect(cardAbove(askWindowBounds({ pointer: { x: 600, y: 400 }, beside: null }, SCREEN), null)).toBe(false);
   });
 
   it("opens over a window from where the face stood beside the pointer, on the side of it with room", () => {

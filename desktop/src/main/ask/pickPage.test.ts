@@ -232,23 +232,13 @@ describe("the pick overlay page", () => {
     expect(page.elements.get("face")!.hidden).toBe(false);
   });
 
-  // The small window opens at the edge nearest the pointer; a region's tag stood under it there (seen on Windows, 2026-12-15).
-  it("names a region or an element at its edge away from the pointer, and keeps the name there as the pointer moves on", () => {
-    for (const [kind, elementId] of [["region", undefined], ["element", "0"]] as const) {
-      for (const [from, to, top] of [[220, 290, 174], [290, 220, 306]] as const) {
+  // A region's tag stood under the small window, which opens below it (seen on Windows, 2026-12-15).
+  it("names a region or an element above it, and below it where the small window stands above it or the screen ends", () => {
+    for (const [tagBelow, top, above] of [[false, 200, true], [true, 200, false], [false, 10, false]] as const) {
+      for (const kind of ["region", "element"]) {
         const page = loadPage();
-        page.state(pressed());
-        page.mouse("mousedown", 200, from);
-        page.mouse("mousemove", 400, to);
-        page.mouse("mouseup", 400, to);
-        const picked = state("p1", [200, 200, 200, 100], { target: { kind, windowId: "w-1", elementId, rect: { x: 200, y: 200, width: 200, height: 100 }, tag: "Chat" } });
-        const tag = () => Number.parseInt(page.elements.get("target-tag")!.style.top!);
-        page.state(picked);
-        const placed = tag();
-        expect([kind, Math.abs(placed - top) <= 20, placed < 200]).toEqual([kind, true, to === 290]);
-        page.mouse("mousemove", 400, from);
-        page.state(picked);
-        expect(tag()).toBe(placed);
+        page.state(state("p1", undefined, { target: { kind, windowId: "w-1", rect: { x: 200, y: top, width: 200, height: 100 }, tag: "Chat", tagBelow } }));
+        expect([kind, tagBelow, Number.parseInt(page.elements.get("target-tag")!.style.top!) < top]).toEqual([kind, tagBelow, above]);
       }
     }
   });
@@ -310,6 +300,7 @@ describe("the pick overlay page", () => {
       windows: [win],
       elementsByWindow: new Map([["w-1", els]]),
       target: { kind: "window", window: win },
+      cardAbove: false,
       t,
     });
     expect(overlay.target!.tag).toBe("Aside · 창");
