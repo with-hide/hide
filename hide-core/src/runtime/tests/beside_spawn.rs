@@ -1573,11 +1573,6 @@ fn a_refused_folder_or_failed_start_adds_no_project() {
     let start = |path: &str| spawner.spawn_in_folder("notes", false, None, Some(path));
     assert_eq!(start("/somewhere/else"), Err("spawn_folder_missing".into()));
     assert_eq!(start("/home/me"), Err("spawn_home_confirmation".into()));
-    let desk = hide_kit::layout::desk_dir(&spawner._root.path().join("state"));
-    assert_eq!(
-        start(&hide_platform::path::to_wire(&desk).unwrap()),
-        Err("spawn_desk_folder".into())
-    );
     assert_eq!(start("/home/me/repo/src"), Err(is_git("/home/me/repo/src")));
     assert!(spawner.ledger().spawns.is_empty());
     owner(&spawner, crate::node::TEST_NODE, "/home/me/notes");

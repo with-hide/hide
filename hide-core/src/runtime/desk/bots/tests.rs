@@ -1583,6 +1583,17 @@ fn a_bot_s_folder_is_never_a_project() {
     let wire = |path: &Path| hide_platform::path::to_wire_lossy(path);
     let path = wire(&desk.join("bots").join("b1"));
     assert!(runtime.desk_folder_holds(&path));
+    assert_eq!(
+        runtime.spawn_place(
+            &crate::desk::desk_context(crate::node::TEST_NODE),
+            None,
+            None,
+            Some(path.clone()),
+            None,
+            true,
+        ),
+        Err("spawn_desk_folder".into())
+    );
     assert!(runtime.desk_folder_holds(&format!("{}/bots/../bots/b1/", wire(&desk))));
     assert!(!runtime.desk_folder_holds(&format!("{}-notes", wire(&desk))));
     // The folder with its links followed (`/private/var` for `/var` on
