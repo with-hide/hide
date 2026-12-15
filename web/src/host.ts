@@ -188,6 +188,16 @@ export type ExternalBridge = {
 export type ExternalWakeFailure = "missing" | "changed" | "unreadable" | "full" | "gone";
 export type ExternalWake = { awake: true } | { failure: ExternalWakeFailure };
 
+/** One app's notes (`desktop/src/main/ask/notes/`): its name, how many tries its counts are of, and the lines agents left, the newest first. */
+export type AppNotesRow = { key: string; name: string; tries: number; lines: string[] };
+
+export type AppNotesBridge = {
+  /** Every app with notes, the one used last first; none while Ask with a hotkey is off. */
+  list(): Promise<AppNotesRow[]>;
+  /** Forgets one app by its key, or all of them with none, and answers what is left. */
+  forget(key?: string): Promise<AppNotesRow[]>;
+};
+
 export type HostBridge = {
   kind: "electron";
   /** Replays system use once, then reports transitions only; absent on an older host. */
@@ -274,6 +284,8 @@ export type HostBridge = {
   updates: UpdatesBridge;
   /** What each released version brought, from the file built into the app (`desktop/src/main/whatsNew.ts`). */
   whatsNew: WhatsNewBridge;
+  /** What Ask with a hotkey learned about each app, for Settings › Labs; absent from an older host. */
+  appNotes?: AppNotesBridge;
 };
 
 /**

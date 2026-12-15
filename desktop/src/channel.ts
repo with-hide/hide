@@ -122,6 +122,10 @@ export const UPDATE_RESTART_CHANNEL = "hide:update-restart";
 export const UPDATE_PRERELEASE_CHANNEL = "hide:update-prerelease";
 export const UPDATE_DISMISS_CHANNEL = "hide:update-dismiss";
 
+/** What Ask with a hotkey learned about each app (`ask/notes/`): Settings › Labs asks for the list, and forgets one app or all (invoke, answering what is left). */
+export const APP_NOTES_LIST_CHANNEL = "hide:app-notes-list";
+export const APP_NOTES_FORGET_CHANNEL = "hide:app-notes-forget";
+
 /**
  * What each released version brought (docs/UI_BEHAVIOR.md, What's new and
  * Update history): the shell asks for the state once (invoke) and hears every

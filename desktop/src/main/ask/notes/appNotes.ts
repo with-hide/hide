@@ -12,6 +12,7 @@
 // hotkey is off nothing here reads or writes.
 
 import path from "node:path";
+import type { AppNotesRow } from "../../../../../web/src/host";
 import { askRoleKey, shownAppName } from "../../../../../web/src/hostAsk";
 import { readJsonFile, writeJsonFile } from "../../jsonFile";
 import type { LogFields } from "../../log";
@@ -42,9 +43,6 @@ const TRIED: ReadonlySet<string> = new Set<Tried>(["fill", "click", "scroll", "t
 type Try = { action: Tried; kind: string; ways: [way: ActStep, worked: boolean][]; byHand: boolean };
 type Line = { text: string; version: string | null };
 type App = { key: string; name: string; version: string | null; tries: Try[]; reads: number[]; lines: Line[] };
-
-/** One app's notes as the settings list shows them. */
-export type AppNotesRow = { key: string; name: string; tries: number; lines: string[] };
 
 type Log = { event(name: string, fields: LogFields): void };
 

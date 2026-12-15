@@ -175,6 +175,7 @@ if (!app.requestSingleInstanceLock()) {
         arrow = new PressArrow(arrowFile(app.getPath("userData")), makeArrowWindow, (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point));
         appSystem = new AppSystem(process.platform, () => readerEnvironment(env.inherited));
         const notes = new AppNotes({ file: appNotesFile(app.getPath("userData")), on: () => hotkey?.on ?? false, system: appSystem, log });
+        host.serveAppNotes(notes);
         act = new ActHost({
           on: () => hotkey?.on ?? false,
           platform: process.platform,
