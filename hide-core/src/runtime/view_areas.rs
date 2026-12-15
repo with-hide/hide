@@ -3213,11 +3213,11 @@ impl Runtime {
 
     /// Close all views (with-hide/hide#3988): every display named goes as its
     /// own close would take it, but for a run's summary card, which is fixed,
-    /// and a document with unsaved work, which stays as it is, asked about
-    /// only when it is closed alone. One already gone is passed over, so the
-    /// same close sent twice changes nothing the second time. The desk
-    /// settles once, after the last, so no tab about to close comes in front
-    /// on the way.
+    /// and a document with unsaved work, which stays as it is, since only
+    /// its own close carries the save it needs. One already gone is passed
+    /// over, so the same close sent twice changes nothing the second time.
+    /// The desk settles once, after the last, so no tab about to close comes
+    /// in front on the way.
     fn close_view_displays(&mut self, key: &WorkspaceKey, display_ids: &[String]) -> bool {
         let (mut closed, mut kept) = (0, 0);
         for id in display_ids {

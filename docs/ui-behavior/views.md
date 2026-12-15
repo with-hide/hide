@@ -147,7 +147,7 @@ A Split direction the Workspace cannot make stays listed, disabled, with its rea
 The labels say where the view goes, never "Move to Group".
 Close view closes the view and never the file on disk; the menu has no file deletion and never closes a pane or a tab.
 Close all views closes every tab the pressed strip draws, whatever each shows, as its own close would, in one event (`close_many`, `close_view_displays` in `hide-core/src/runtime/view_areas.rs`; with-hide/hide#3988): an agent's leaves its pane's list too, and the views of another area, and those focus mode folded out of the strip, stay.
-A document with unsaved changes, one typed into a moment ago included, stays open as it is and is not asked about, as does a run's summary card; closing that document alone asks as ever.
+A document with unsaved changes, one typed into a moment ago included, stays open as it is, neither saved nor asked about, as does a run's summary card; closed on its own, such a document follows [a document's close](files.md#file-document-toolbar-and-markdown): its close carries the save, and a save that fails or meets a conflict leaves it open.
 When nothing in the strip can close, the item is disabled with the reason (`web/src/stripClose.ts`, which the press reads too).
 Opening the menu moves no focus and changes nothing, and Escape closes it.
 Next and previous View area focus and View area grow and shrink are chordless registry commands like the Agent area ones, and ⌘↵ on a ⌘P result opens that file to the side, so splits, moves, closes and resizes can all be done from the keyboard once the operator binds the area commands.

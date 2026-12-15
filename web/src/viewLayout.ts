@@ -144,8 +144,8 @@ export type ClosableViews = { ids: string[]; unavailable: string | null };
 
 /**
  * The tabs of a strip that Close all views closes: every one it draws but a
- * fixed display and a document with unsaved changes, which stays open and is
- * asked about only when it is closed alone.
+ * fixed display and a document with unsaved changes, which stays open: only
+ * its own close carries the save it needs.
  */
 export function closableViews(strip: readonly ViewDisplaySnapshot[], unsaved: (display: ViewDisplaySnapshot) => boolean): ClosableViews {
   const loose = strip.filter((display) => !isFixedDisplay(display));
