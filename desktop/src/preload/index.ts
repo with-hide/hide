@@ -4,19 +4,19 @@
 // the paths a terminal link names and handing one to macOS, an outside file shown in Hide, and the pages of
 // browser displays (issue 155), and the Factory's and agents' notifications with their clicks,
 // withdrawals, the system's permission for them and the app icon's count, the window frame the
-// top row is drawn inside, the window brought forward after `hide <path>`, a folder handed to VS Code, the app's own updates, its Quit, and the
+// top row is drawn inside, the window brought forward after `hide <path>`, a folder handed to VS Code, the app's own updates, Ask with a hotkey's switch and what it learned about each app, its Quit, and the
 // practice window, and where another machine's Hide screen shows.
 // No Node API, no other channel. Browser pages load in their own session with no preload, so none
 // of this reaches them.
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
 import type { BrowserCommand, BrowserHostEvent, BrowserRect, BrowserSync, RemoteScreenState } from "../../../web/src/host";
-import type { ExternalGrant, ExternalKind, ExternalRead, ExternalWake, FirewallAnswer, FirewallState, NotificationPermission, ProbedPath, UpdateStatus, WhatsNewState, WindowChrome } from "../../../web/src/host";
+import type { AppNotesRow, AskHotkeyStatus, ExternalGrant, ExternalKind, ExternalRead, ExternalWake, FirewallAnswer, FirewallState, NotificationPermission, ProbedPath, UpdateStatus, WhatsNewState, WindowChrome } from "../../../web/src/host";
 import type { DisplayPreferences } from "../../../web/src/displayPreferences";
 import type { RemoteWork, RemoteWorkResult, ShownGuestPane } from "../../../web/src/remoteView";
 import type { RecordUpdate } from "../../../web/src/releases";
 import { withdrawBatches } from "../main/notify";
-import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, EDITOR_OPEN_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { APP_NOTES_CHANNEL, APP_NOTES_FORGET_CHANNEL, APP_NOTES_LIST_CHANNEL, ASK_HOTKEY_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, BROWSER_CAPTURE_CHANNEL, BROWSER_COMMAND_CHANNEL, BROWSER_CYCLE_END_CHANNEL, BROWSER_EVENT_CHANNEL, BROWSER_SYNC_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, EDITOR_OPEN_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
 
 contextBridge.exposeInMainWorld("hideHost", {
   kind: "electron",
@@ -181,6 +181,44 @@ contextBridge.exposeInMainWorld("hideHost", {
     dismiss(version: string): void {
       ipcRenderer.send(UPDATE_DISMISS_CHANNEL, version);
     },
+  },
+  askHotkey: {
+    onStatus(listener: (status: AskHotkeyStatus) => void): () => void {
+      // As onWindowChrome: the asked status is dropped if a change already arrived.
+      let heard = false;
+      const handler = (_event: IpcRendererEvent, status: AskHotkeyStatus) => {
+        heard = true;
+        listener(status);
+      };
+      ipcRenderer.on(ASK_HOTKEY_CHANNEL, handler);
+      void (ipcRenderer.invoke(ASK_HOTKEY_GET_CHANNEL) as Promise<AskHotkeyStatus | null>).then((status) => {
+        if (status !== null && !heard) listener(status);
+      });
+      return () => {
+        ipcRenderer.removeListener(ASK_HOTKEY_CHANNEL, handler);
+      };
+    },
+    set(on: boolean): void {
+      ipcRenderer.send(ASK_HOTKEY_SET_CHANNEL, on);
+    },
+  },
+  appNotes: {
+    onList(listener: (apps: AppNotesRow[]) => void): () => void {
+      // As onWindowChrome: the asked list is dropped if a change already arrived.
+      let heard = false;
+      const handler = (_event: IpcRendererEvent, apps: AppNotesRow[]) => {
+        heard = true;
+        listener(apps);
+      };
+      ipcRenderer.on(APP_NOTES_CHANNEL, handler);
+      void (ipcRenderer.invoke(APP_NOTES_LIST_CHANNEL) as Promise<AppNotesRow[]>).then((apps) => {
+        if (!heard) listener(apps);
+      });
+      return () => {
+        ipcRenderer.removeListener(APP_NOTES_CHANNEL, handler);
+      };
+    },
+    forget: (key?: string) => ipcRenderer.invoke(APP_NOTES_FORGET_CHANNEL, key) as Promise<boolean>,
   },
   whatsNew: {
     onState(listener: (state: WhatsNewState) => void): () => void {

@@ -6,7 +6,7 @@
 // next question, the card folds to one dim line.
 
 import { CornerDownLeftIcon, MessageCircleQuestionIcon } from "lucide-react";
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import type { DeskSessionRef } from "../../desk";
 import { DESK_ANSWER_MAX } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -58,6 +58,36 @@ function attributedAnswer(answer: DeskAskAnswer | null): DeskAskAnswer | null {
   return author?.kind === "connection" || (author?.kind === "operator" && author.from) ? answer : null;
 }
 
+/**
+ * Hide's own question before a step in another app, in its parts: what it asks, what of it could not be shown (a second
+ * line), and, after the first empty line, the words that go with a step hard to undo, exactly as they stand in the app
+ * (`hide-core/src/runtime/desk/ask.rs`).
+ */
+export function askedParts(question: string): { line: string; note: string; words: string } {
+  const at = question.indexOf("\n\n");
+  const [line = "", ...note] = (at < 0 ? question : question.slice(0, at)).split("\n");
+  return { line, note: note.join("\n"), words: at < 0 ? "" : question.slice(at + 2) };
+}
+
+/** What could not be shown of a step, and the words that go with it, whole: a long text scrolls in its own box, which says there is more until its end was reached. */
+export function AskedWords({ note, words }: { note: string; words: string }) {
+  const { t } = useInterfaceTranslation();
+  const box = useRef<HTMLParagraphElement>(null);
+  const [more, setMore] = useState(false);
+  const look = () => {
+    const at = box.current;
+    if (at) setMore(at.scrollHeight - at.clientHeight - at.scrollTop > 1);
+  };
+  useLayoutEffect(look, [words]);
+  return (
+    <>
+      {note ? <p className="text-caption break-keep text-warning" data-ask-note="true">{note}</p> : null}
+      {words ? <p ref={box} tabIndex={0} onScroll={look} className="max-h-(--size-desk-composer-text-max) min-w-0 shrink overflow-y-auto overscroll-contain rounded-md border border-border bg-background px-sm py-xs text-body whitespace-pre-wrap wrap-anywhere text-foreground" data-ask-words="true">{words}</p> : null}
+      {more ? <p className="text-caption text-subtle-foreground" data-ask-more="true">{t("desk.botAsk.more")}</p> : null}
+    </>
+  );
+}
+
 export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, size = "compact" }: {
   item: DeskBotAsk;
   /** The asking bot's name, which heads the card; absent, it is Hide Bot's (PRD Hide Bot 2). */
@@ -79,12 +109,15 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
   const [sending, setSending] = useState(false);
   if (item.answer || item.replaced) {
     const answer = item.answer;
-    return <BotAskFold answered={answer !== null} question={item.question} size={size} by={attributedAnswer(answer)} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
+    return <BotAskFold answered={answer !== null} question={item.screen === undefined ? item.question : askedParts(item.question).line} size={size} by={attributedAnswer(answer)} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
   }
   const session: DeskSessionRef | null = item.session ? { name: item.session.name, mark: null, agent_kind: null, pane_id: item.session.pane_id } : null;
+  // Hide's own question takes one of its two answers; anything else is said in the thread's box, and answers no.
+  const offersOwn = item.screen === undefined;
   const go = onSession && item.session?.pane_id ? () => onSession(item.session!.pane_id) : undefined;
   const touch = size === "touch" ? "min-h-(--size-touch-target)" : undefined;
   const title = who ? t("desk.botAsk.titleBy", { name: who }) : t("desk.botAsk.title");
+  const asked = item.screen === undefined ? { line: item.question, note: "", words: "" } : askedParts(item.question);
   const answer = (text: string, way: AskWay) => {
     const words = text.trim();
     if (sending || !words) return;
@@ -100,7 +133,8 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
         <span className="min-w-0 shrink-0 font-medium text-foreground">{title}</span>
         {session ? <span className="min-w-0 truncate text-caption" data-desk-ask-session="true"><SessionChip session={session} status onPress={go} /></span> : null}
       </p>
-      <p className="min-w-0 whitespace-pre-wrap break-keep text-body text-foreground" data-desk-ask-question="true">{item.question}</p>
+      <p className="min-w-0 whitespace-pre-wrap break-keep text-body text-foreground" data-desk-ask-question="true">{asked.line}</p>
+      {asked.note || asked.words ? <AskedWords note={asked.note} words={asked.words} /> : null}
       {item.choices.length > 0 ? (
         <div className="flex flex-wrap items-center justify-end gap-xs pt-xxs">
           {item.choices.map((choice, at) => (
@@ -133,10 +167,10 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
           </Button>
         </div>
       ) : null}
-      {go || own === null ? (
+      {go || (own === null && offersOwn) ? (
         <div className="flex flex-wrap items-center justify-end gap-sm">
           {go ? <Button variant="text" size="inline" className={cn("text-caption", touch)} data-desk-ask-go="true" onClick={go}>{t("desk.botAsk.session")}</Button> : null}
-          {own === null ? <Button variant="text" size="inline" className={cn("text-caption", touch)} disabled={sending} data-desk-ask-own-open="true" onClick={() => { setPressed(true); setOwn(""); }}>{t("desk.botAsk.own")}</Button> : null}
+          {own === null && offersOwn ? <Button variant="text" size="inline" className={cn("text-caption", touch)} disabled={sending} data-desk-ask-own-open="true" onClick={() => { setPressed(true); setOwn(""); }}>{t("desk.botAsk.own")}</Button> : null}
         </div>
       ) : null}
     </section>

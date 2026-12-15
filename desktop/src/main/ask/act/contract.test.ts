@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  ACT_MAX_NOTE_CHARS,
   ACT_MAX_SCROLL_AMOUNT,
   ACT_MAX_TEXT_BYTES,
   ACT_PHYSICAL_REASONS,
   ACT_REFUSAL_CODES,
   isActRef,
   isActResult,
-  isSendControl,
   isSendKey,
   parseActRequest,
   type ActReadView,
@@ -60,7 +60,8 @@ describe("act contract", () => {
       conversationId: "local",
       action: { kind: "press", key: "escape" },
     });
-    // Sending is the operator's own this round: no request sends.
+    expect(parseActRequest({ conversationId: "thread:7", action: { kind: "note", text: "가".repeat(ACT_MAX_NOTE_CHARS) } })?.action.kind).toBe("note");
+    // A send is a press like any other: there is no second command for it.
     expect(parseActRequest({ conversationId: "thread:7", action: { kind: "submit" } })).toBeNull();
   });
 
@@ -72,6 +73,8 @@ describe("act contract", () => {
     // The cap counts UTF-8 bytes, as `hided` does: 6,000 Korean characters are 18,000 bytes, past it.
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "x".repeat(ACT_MAX_TEXT_BYTES + 1) } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "가".repeat(6_000) } })).toBeNull();
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "x", replace: true } })?.action).toEqual({ kind: "fill", ref: "@e1", text: "x", replace: true });
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "x", replace: "yes" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "가".repeat(5_000) } })).not.toBeNull();
     // A field keeps line breaks and tabs; other control characters are refused.
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "fill", ref: "@e1", text: "a\n\tb" } })).not.toBeNull();
@@ -81,6 +84,7 @@ describe("act contract", () => {
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "scroll", direction: "down", ref: "@e1" } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "scroll", direction: "down", amount: ACT_MAX_SCROLL_AMOUNT + 1 } })).toBeNull();
     expect(parseActRequest({ conversationId: "thread:1", action: { kind: "type", text: "" } })).toBeNull();
+    for (const text of ["", "  ", "two\nlines", "x".repeat(ACT_MAX_NOTE_CHARS + 1)]) expect(parseActRequest({ conversationId: "thread:1", action: { kind: "note", text } }), text.slice(0, 10)).toBeNull();
     expect(isActRef("@1")).toBe(true);
     expect(isActRef("@snap-1:e4")).toBe(true);
     expect(isActRef("1")).toBe(false);
@@ -98,12 +102,10 @@ describe("act contract", () => {
     }
   });
 
-  it("names the controls that send", () => {
-    // A label that only might send counts too: an unclear send is the operator's.
-    for (const label of ["Send", "send now", "보내기", "전송", " Submit ", "Send (Enter)", "메시지 전송", "보내기 예약 목록"]) expect(isSendControl(label), label).toBe(true);
-    for (const label of ["Emoji", "Sender", "Postpone", "Posts", ""]) expect(isSendControl(label), label).toBe(false);
-    // The description counts when the name says nothing of it.
-    expect(isSendControl("↑", "Send message")).toBe(true);
+  it("takes the agent's own word that a press is final, and only as a word", () => {
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "click", ref: "@e1", final: true } })?.action).toEqual({ kind: "click", ref: "@e1", final: true });
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "press", key: "tab", final: false } })?.action).toEqual({ kind: "press", key: "tab" });
+    expect(parseActRequest({ conversationId: "thread:1", action: { kind: "click", ref: "@e1", final: "yes" } })).toBeNull();
   });
 
   it("pins ok, needs_physical, and refused result envelopes", () => {
@@ -126,7 +128,7 @@ describe("act contract", () => {
         app: "Slack",
         windowId: "w-1",
         windowTitle: "Self DM",
-        target: { pid: 1, frame: { x: 0, y: 0, width: 800, height: 600 }, parts: [{ role: "button", name: "Emoji", bounds: { x: 0, y: 0, width: 20, height: 20 } }], at: [[0]], around: "a", line: "l", bar: "r", beside: "b", complete: true },
+        target: { pid: 1, frame: { x: 0, y: 0, width: 800, height: 600 }, parts: [{ role: "button", name: "Emoji", bounds: { x: 0, y: 0, width: 20, height: 20 } }], at: [[0]], around: "a", line: "l", beside: "b", complete: true },
         ref: "@s1:e5",
         label: "Emoji",
         point: { x: 420, y: 680, unit: "point" },
@@ -144,6 +146,7 @@ describe("act contract", () => {
     expect(isActResult(ok)).toBe(true);
     expect(isActResult(physical)).toBe(true);
     expect(isActResult(refused)).toBe(true);
+    expect(isActResult({ status: "noted", changed: false, app: "Slack" })).toBe(true);
     expect(isActResult({ ...physical, changed: true })).toBe(false);
     expect(isActResult({ ...refused, code: "unknown_code" })).toBe(false);
     expect(ACT_REFUSAL_CODES.has("stale_ref")).toBe(true);

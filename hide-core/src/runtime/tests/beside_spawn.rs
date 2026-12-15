@@ -39,6 +39,35 @@ impl NodeLink for Node {
             Call::ShellIntegration => {
                 json!({"command": ["/bin/sh"], "readiness": "plain", "env": {}})
             }
+            Call::Registrable {
+                path,
+                confirmed_outside_home: None,
+            } => match path.as_str() {
+                "/somewhere/else" => {
+                    return Err(LinkError::Refused(hide_node_link::HostError::new(
+                        hide_node_link::ErrorCode::NotFound,
+                        "no such folder",
+                    )));
+                }
+                "/home/me" => {
+                    return Err(LinkError::Refused(
+                        hide_node_link::HostError::home_needs_confirmation("home"),
+                    ));
+                }
+                "C:/ci-runner" => {
+                    return Err(LinkError::Refused(
+                        hide_node_link::HostError::needs_confirmation(None, "outside home"),
+                    ));
+                }
+                "/home/me/link" => {
+                    return Err(LinkError::Refused(hide_node_link::HostError::new(
+                        hide_node_link::ErrorCode::OutsideRoot,
+                        "link out of home",
+                    )));
+                }
+                "/home/me/repo/src" => json!({"root": "/home/me/repo", "is_git": true}),
+                _ => json!({"root": path, "is_git": false}),
+            },
             Call::Directory { path } => {
                 let mut folders = self.folders.lock().unwrap();
                 let there = match folders.len() {
@@ -118,6 +147,7 @@ struct Device {
     checkout: String,
     panes: Vec<(String, Option<String>)>,
     started: bool,
+    late_session: bool,
     split_refused: bool,
     /// Whether the engine refuses to label the split.
     rename_refused: bool,
@@ -132,6 +162,7 @@ struct Device {
     owners: Vec<(String, Option<String>)>,
     /// Each tab the engine launched: its workspace and folder.
     launched: Vec<(String, String)>,
+    launched_label: Option<String>,
     /// What the engine says of the started agent each time it is asked
     /// whether it takes input (`delivery_agent`), in turn, the last one
     /// standing; with none, [`child_row`], ready.
@@ -163,12 +194,15 @@ fn device_engine(device: Arc<Mutex<Device>>) -> Fake {
             }
             "worktree_path" => reply(Some(checkout)),
             "session" => reply(fake::session(json!({
+                "tabs": device.launched_label.iter().map(|label| json!({
+                    "tab_id":"w2:t2", "workspace_id":"w2", "label":label
+                })).collect::<Vec<_>>(),
                 "panes": device.panes.iter().map(|(pane, label)| json!({
-                    "pane_id": pane, "workspace_id": "w2", "tab_id": "w2:t1",
+                    "pane_id": pane, "workspace_id": "w2", "tab_id": if pane=="w2:p1" && device.launched_label.is_some() { "w2:t2" } else { "w2:t1" },
                     "terminal_id": format!("terminal-{pane}"),
                     "agent_status": "idle", "cwd": checkout,
                     "label": label})).collect::<Vec<_>>(),
-                "agents": if device.started { vec![child_row()] } else { Vec::new() }
+                "agents": if device.started && !device.late_session { vec![child_row()] } else { Vec::new() }
             }))),
             "split_beside" if device.split_refused => {
                 refused("pane_not_found", "pane w2:p0 not found")
@@ -194,6 +228,7 @@ fn device_engine(device: Arc<Mutex<Device>>) -> Fake {
                     let workspace = params["workspace"].as_str().unwrap().to_owned();
                     let cwd = params["cwd"].as_str().unwrap().to_owned();
                     device.launched.push((workspace, cwd));
+                    device.launched_label = params["label"].as_str().map(str::to_owned);
                 }
                 device.panes.push(("w2:p1".into(), None));
                 reply(("w2:t2".to_owned(), "w2:p1".to_owned()))
@@ -1008,6 +1043,18 @@ impl Spawner {
         machine: Option<&str>,
         repo: Option<&str>,
     ) -> Result<Value, String> {
+        self.folder_command(intent, beside, machine, repo, !beside, None)
+    }
+
+    fn folder_command(
+        &self,
+        intent: &str,
+        beside: bool,
+        machine: Option<&str>,
+        repo: Option<&str>,
+        parent: bool,
+        task: Option<crate::coordination::SpawnTask>,
+    ) -> Result<Value, String> {
         let prepared = {
             let mut runtime = self.runtime.lock().unwrap();
             runtime.install_delivery_client(self.client.clone());
@@ -1030,7 +1077,7 @@ impl Spawner {
                         mission: None,
                         plan_node: None,
                         plan: None,
-                        parent: (!beside).then(|| "here".to_owned()),
+                        parent: parent.then(|| "here".to_owned()),
                         machine: machine.map(str::to_owned),
                         name: "worker".into(),
                         intent: intent.into(),
@@ -1040,7 +1087,7 @@ impl Spawner {
                         path: None,
                         args: Vec::new(),
                         launch: Default::default(),
-                        task: None,
+                        task,
                         brief: None,
                         beside,
                         profile: None,
@@ -1307,13 +1354,6 @@ fn is_git(folder: &str) -> String {
     crate::coordination::refusal("spawn_repo_required", &format!("{folder} is a Git project"))
 }
 
-fn unheld(folder: &str) -> String {
-    crate::coordination::refusal(
-        "spawn_repo_required",
-        &format!("no project of that machine holds {folder}"),
-    )
-}
-
 impl Spawner {
     /// A start in `folder` of `machine` handed straight to the executor, as
     /// a queued one is.
@@ -1366,7 +1406,7 @@ impl Spawner {
 
 /// A device's projects arrive with its first session: until then a folder
 /// there is still loading, never refused as unheld; once they are listed, a
-/// folder no project of the device holds is refused as that.
+/// folder no project holds may open on the device.
 #[test]
 fn a_folder_of_a_device_whose_projects_have_not_arrived_is_loading() {
     const FOLDER: &str = "/srv/notes";
@@ -1380,8 +1420,270 @@ fn a_folder_of_a_device_whose_projects_have_not_arrived_is_loading() {
         &spawner,
         Fact::Known(project(hide_project::ProjectKind::Folder)),
     );
-    assert_eq!(ask(), Err(unheld(FOLDER)));
+    owner(&spawner, DEVICE, FOLDER);
+    ask().unwrap();
+    assert_temporary(&spawner.runtime, DEVICE, FOLDER);
+}
+
+fn owner(spawner: &Spawner, device: &str, path: &str) {
+    let mark = crate::checkout_owner::owner_mark(device, path);
+    spawner.device.lock().unwrap().owners = vec![("w2".into(), Some(mark))];
+}
+
+fn assert_temporary(runtime: &Arc<Mutex<Runtime>>, device: &str, path: &str) {
+    let runtime = runtime.lock().unwrap();
+    let mut registrations = runtime
+        .snapshot
+        .ui_state
+        .workspace_registrations
+        .iter()
+        .filter(|row| row.device_id == device && row.path == path);
+    let row = registrations.next().expect("the started agent's project");
+    assert!(
+        row.temporary
+            .as_ref()
+            .is_some_and(|temp| temp.opener.is_none())
+    );
+    assert!(registrations.next().is_none());
+}
+
+#[test]
+fn an_unheld_folder_opens_once_where_the_agent_starts() {
+    for device in [None, Some(DEVICE)] {
+        let spawner = if device.is_some() {
+            caller_here_with_device()
+        } else {
+            local_spawner()
+        };
+        let machine = device.unwrap_or(crate::node::TEST_NODE);
+        let (asked, path) = if device.is_some() {
+            (r"C:\Users\me\notes", "C:/Users/me/notes")
+        } else {
+            ("/home/me/notes", "/home/me/notes")
+        };
+        owner(&spawner, machine, path);
+        let start = || spawner.spawn_in_folder("notes", false, device, Some(asked));
+        let child = start().unwrap();
+        assert_eq!(start().unwrap()["id"], child["id"]);
+        assert_eq!(
+            spawner.device.lock().unwrap().launched,
+            [("w2".to_owned(), path.to_owned())]
+        );
+        assert_eq!(spawner.ledger().spawns.len(), 1);
+        assert_temporary(&spawner.runtime, machine, path);
+    }
+}
+
+#[test]
+fn an_independent_start_on_an_older_host_distinguishes_unlisted_from_git() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, ..) = crate::runtime::delivery::tests::fixture(root.path());
+    let spawner = caller_here_with_device();
+    pair_device(&spawner, &host, true);
+    let start =
+        |path| spawner.folder_command("older", false, Some(DEVICE), Some(path), false, None);
+    assert_eq!(start("/home/me/notes"), Err("update_needed".into()));
+    assert_eq!(start(LOCAL_CHECKOUT), Err(is_git(LOCAL_CHECKOUT)));
     assert!(spawner.ledger().spawns.is_empty());
+}
+
+#[test]
+fn an_unlisted_folder_waits_for_a_late_child_and_replays_offline() {
+    use crate::coordination::identity_wait::{self, Step};
+    let spawner = local_spawner();
+    let node = crate::node::TEST_NODE;
+    let path = "/home/me/late";
+    owner(&spawner, node, path);
+    spawner.device.lock().unwrap().late_session = true;
+    let start = || spawner.spawn_in_folder("late", false, None, Some(path));
+    assert_eq!(
+        crate::coordination::split_refusal(&start().unwrap_err()).0,
+        "native_identity_unavailable"
+    );
+    assert!(
+        !spawner
+            .runtime
+            .lock()
+            .unwrap()
+            .snapshot
+            .ui_state
+            .workspace_registrations
+            .iter()
+            .any(|row| row.path == path)
+    );
+    // The shell is already visible while the identity is still unknown.
+    // Neither closing it nor asking again may treat it as a kept project.
+    {
+        let mut core = spawner.runtime.lock().unwrap();
+        let mut row = core.snapshot.navigator.workspaces[0].clone();
+        row.id = "w2".into();
+        row.path = path.into();
+        row.registered = false;
+        row.checkouts[0].path = path.into();
+        let panes = &mut row.checkouts[0].tabs[0].panes;
+        panes.truncate(1);
+        panes[0].id = "w2:p1".into();
+        panes[0].terminal_id = Some("terminal-w2:p1".into());
+        core.snapshot.navigator.workspaces.push(row);
+        core.retain_project_before_last_pane_closes("w2:p1");
+        assert!(core.row_registrations.is_empty());
+        assert!(
+            !core
+                .snapshot
+                .ui_state
+                .workspace_registrations
+                .iter()
+                .any(|r| r.path == path)
+        );
+    }
+    assert!(
+        crate::runtime::spawn_folder::prepare(
+            &spawner.runtime,
+            node,
+            path,
+            crate::coordination::FolderStart::Open,
+            Duration::from_secs(1)
+        )
+        .unwrap()
+        .is_some()
+    );
+    let wait = spawner.ledger().identity_waits[0].id.clone();
+    let agent = fake::session(json!({"agents":[child_row()]}))
+        .agents
+        .remove(0);
+    let settled = identity_wait::settle(
+        &Arc::downgrade(&spawner.runtime),
+        node,
+        &wait,
+        Step::Bind(Box::new(agent)),
+    )
+    .unwrap();
+    assert_temporary(&spawner.runtime, node, path);
+    assert_eq!(start().unwrap()["id"], settled["bound"]);
+    assert_eq!(spawner.count("start_agent"), 1);
+}
+
+#[test]
+fn a_device_caller_cannot_probe_another_machines_folder() {
+    let spawner = spawner();
+    assert_eq!(
+        spawner.spawn_in_folder(
+            "probe",
+            false,
+            Some(crate::node::TEST_NODE),
+            Some("/somewhere/else")
+        ),
+        Err("machine_not_permitted".into())
+    );
+    assert!(spawner.ledger().spawns.is_empty());
+}
+
+#[test]
+fn unlisted_folder_starts_share_the_open_limit_even_when_a_read_fails() {
+    let spawner = local_spawner();
+    let open = || {
+        crate::runtime::spawn_folder::prepare(
+            &spawner.runtime,
+            crate::node::TEST_NODE,
+            "/home/me/notes",
+            crate::coordination::FolderStart::Open,
+            Duration::from_secs(1),
+        )
+    };
+    let held = crate::coordination::executor::hold_start_line("busy");
+    for _ in 0..7 {
+        assert_eq!(
+            spawner.spawn_in_folder("later", false, None, Some("/home/me/notes")),
+            Err("spawn_busy".into())
+        );
+    }
+    drop(held);
+    let reading = spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .project_opens
+        .spawn
+        .claim(std::time::Instant::now())
+        .unwrap();
+    assert_eq!(open().err().as_deref(), Some("project_open_busy"));
+    drop(reading);
+    // A completed judgment no longer occupies the slot while starting.
+    let _first = open().unwrap().unwrap();
+    for _ in 2..6 {
+        assert_eq!(
+            spawner.spawn_in_folder("missing", false, None, Some("/somewhere/else")),
+            Err("spawn_folder_missing".into())
+        );
+    }
+    assert_eq!(open().err().as_deref(), Some("project_open_rate_limited"));
+    assert!(spawner.ledger().spawns.is_empty());
+}
+
+#[test]
+fn an_automation_still_needs_its_project_before_the_folder_is_read() {
+    let spawner = local_spawner();
+    let task = crate::coordination::SpawnTask {
+        kind: crate::coordination::TaskKind::Automation,
+        target: Some("a-1".into()),
+    };
+    let path = "/somewhere/else";
+    assert_eq!(
+        spawner.folder_command("automation", false, None, Some(path), false, Some(task)),
+        Err(CheckoutKind::unheld(path))
+    );
+    // The project can also disappear after the automation was queued.
+    spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .snapshot
+        .navigator
+        .workspaces
+        .clear();
+    assert_eq!(
+        spawner.spawn_for_automation("queued"),
+        Err(CheckoutKind::unheld(LOCAL_CHECKOUT))
+    );
+    assert!(spawner.ledger().spawns.is_empty());
+}
+
+#[test]
+fn a_refused_folder_or_failed_start_adds_no_project() {
+    let spawner = local_spawner();
+    let before = spawner
+        .runtime
+        .lock()
+        .unwrap()
+        .snapshot
+        .ui_state
+        .workspace_registrations
+        .clone();
+    let start = |path: &str| spawner.spawn_in_folder("notes", false, None, Some(path));
+    assert_eq!(start("/somewhere/else"), Err("spawn_folder_missing".into()));
+    assert_eq!(start("/home/me"), Err("spawn_home_confirmation".into()));
+    assert_eq!(
+        start("/home/me/link"),
+        Err(crate::coordination::refusal(
+            "spawn_folder_unreadable",
+            "outside_root"
+        ))
+    );
+    assert_eq!(start("/home/me/repo/src"), Err(is_git("/home/me/repo/src")));
+    assert!(spawner.ledger().spawns.is_empty());
+    owner(&spawner, crate::node::TEST_NODE, "/home/me/notes");
+    spawner.device.lock().unwrap().lost_reads = 1;
+    assert!(start("/home/me/notes").is_err());
+    assert_eq!(
+        spawner
+            .runtime
+            .lock()
+            .unwrap()
+            .snapshot
+            .ui_state
+            .workspace_registrations,
+        before
+    );
 }
 
 /// How the paired machine of these tests and the caller's know each other.
@@ -1393,23 +1695,40 @@ const CALLER_KEY: &str = "a1";
 struct HostCore(Arc<Mutex<Runtime>>, Arc<Mutex<Option<&'static str>>>);
 
 impl crate::core_calls::CoreLink for HostCore {
-    fn project(&self, _: &str, path: &str, _: Duration) -> Result<Value, String> {
+    fn project(&self, _: &str, command: Value, _: Duration) -> Result<Value, String> {
         if let Some(code) = *self.1.lock().unwrap() {
+            if code == "legacy" {
+                return Ok(json!({"kind": null}));
+            }
             return Err(code.to_owned());
         }
-        self.0
-            .lock()
-            .unwrap()
-            .core_project(&CALLER_KEY.repeat(32), &json!({ "path": path }))
+        Runtime::core_project(&self.0, &CALLER_KEY.repeat(32), &command)?.run()
     }
     fn call(
         &self,
         _: &str,
         _: &crate::core_calls::Party,
-        _: &crate::core_calls::Asked,
+        asked: &crate::core_calls::Asked,
         _: Duration,
     ) -> Result<Value, String> {
-        unreachable!("a start with a parent asks only about its folder")
+        let crate::core_calls::Asked::Delivery(command) = asked else {
+            panic!("expected a forwarded start")
+        };
+        let crate::delivery::Command::Agents {
+            command: Command::Spawn {
+                repo: Some(path), ..
+            },
+        } = command.as_ref()
+        else {
+            panic!("expected a folder")
+        };
+        if path == LOCAL_CHECKOUT {
+            return Err(is_git(path));
+        }
+        Err(crate::coordination::refusal(
+            "spawn_repo_required",
+            &format!("no project of that machine holds {path}"),
+        ))
     }
     fn settings(&self, _: &str, _: Duration) -> Result<Value, String> {
         unreachable!("a start with a parent asks only about its folder")
@@ -1482,7 +1801,7 @@ fn pair_device(
 /// Hide, which the caller's core never hears. A child asked for in a
 /// plain-folder project of that machine is judged by its answer: it starts
 /// in the folder there, and a folder it still reads, a Git project, a folder
-/// no project of it holds and a build that cannot answer are refused with
+/// that is missing and a build that cannot answer are refused with
 /// nothing reserved.
 #[test]
 fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
@@ -1490,6 +1809,7 @@ fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
     let root = tempfile::tempdir().unwrap();
     let (host, ..) = crate::runtime::delivery::tests::fixture(root.path());
     host.lock().unwrap().snapshot.git_worktrees_loading = false;
+    host.lock().unwrap().own_node = Arc::new(Node::default());
     let spawner = caller_here_with_device();
     let mark = crate::checkout_owner::owner_mark(DEVICE, LOCAL_CHECKOUT);
     spawner.device.lock().unwrap().owners = vec![("w2".into(), Some(mark))];
@@ -1513,6 +1833,8 @@ fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
             "{code}"
         );
     }
+    *silent.lock().unwrap() = Some("legacy");
+    assert_eq!(ask("there", "/home/me/notes"), Err("update_needed".into()));
     *silent.lock().unwrap() = None;
     assert_eq!(
         ask("there", LOCAL_CHECKOUT),
@@ -1528,24 +1850,26 @@ fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
     host.lock().unwrap().snapshot.git_worktrees_loading = false;
     // It answers only a machine allowed to open it.
     assert_eq!(
-        host.lock()
-            .unwrap()
-            .core_project(&"c3".repeat(32), &json!({ "path": LOCAL_CHECKOUT })),
-        Err(crate::access::MACHINE_NOT_PERMITTED.to_owned())
+        Runtime::core_project(&host, &"c3".repeat(32), &json!({ "path": LOCAL_CHECKOUT })).err(),
+        Some(crate::access::MACHINE_NOT_PERMITTED.to_owned())
     );
     host.lock().unwrap().catalog_paths =
         path_read(LOCAL_CHECKOUT, Some(hide_project::ProjectKind::Git));
     host.lock().unwrap().snapshot.navigator.workspaces[0].is_git = true;
     assert_eq!(ask("there", LOCAL_CHECKOUT), Err(is_git(LOCAL_CHECKOUT)));
     assert_eq!(
+        ask("there", r"C:\ci-runner"),
+        Err(crate::coordination::refusal("spawn_outside_home", "paired"))
+    );
+    assert_eq!(
         ask("there", "/somewhere/else"),
-        Err(unheld("/somewhere/else"))
+        Err("spawn_folder_missing".to_owned())
     );
     // A start run without the core's preparation, as one that waited in a
     // queue is, is judged by the paired machine all the same.
     assert_eq!(
         spawner.run_in_folder("queued", DEVICE, "/somewhere/else"),
-        Err(unheld("/somewhere/else"))
+        Err("spawn_folder_missing".to_owned())
     );
     assert!(spawner.ledger().spawns.is_empty());
     assert_eq!(spawner.count("launch_tab"), 0);
@@ -1565,6 +1889,205 @@ fn a_caller_here_starts_a_child_in_a_paired_machines_own_plain_folder() {
     let record = &spawner.ledger().spawns[0];
     assert!(record.folder);
     assert_eq!(record.repo, LOCAL_CHECKOUT);
+}
+
+#[test]
+fn a_paired_start_can_report_its_pane_before_the_node_reports_its_folder() {
+    const PATH: &str = "C:/Users/me/notes";
+    let root = tempfile::tempdir().unwrap();
+    let (host, ..) = crate::runtime::delivery::tests::fixture(root.path());
+    host.lock().unwrap().snapshot.git_worktrees_loading = false;
+    host.lock().unwrap().own_node = Arc::new(Node::default());
+    let spawner = caller_here_with_device();
+    pair_device(&spawner, &host, true);
+    let key = CALLER_KEY.repeat(32);
+    let tell = |folder: Option<&str>| {
+        let event = json!({
+            "schema_version": SCHEMA_VERSION,
+            "kind": "guest_panes",
+            "payload": {"resumed": true, "guests": [{
+                "device_id": "laptop", "key": key,
+                "panes": [{"id":"guest:laptop:pane:w2:p1","pane":"w2:p1",
+                           "since_unix_ms":1,"folder":folder}]
+            }]}
+        });
+        host.lock()
+            .unwrap()
+            .dispatch_json(&serde_json::to_vec(&event).unwrap());
+    };
+    tell(None);
+    let report = json!({"path": PATH, "open": true, "started": "w2:p1"});
+    assert_eq!(
+        Runtime::core_project(&host, &key, &report)
+            .unwrap()
+            .run_within(std::time::Duration::ZERO),
+        Err("spawn_project_loading".into())
+    );
+    assert!(
+        !host
+            .lock()
+            .unwrap()
+            .snapshot
+            .ui_state
+            .workspace_registrations
+            .iter()
+            .any(|row| row.path == PATH)
+    );
+    let pending = Runtime::core_project(&host, &key, &report).unwrap();
+    std::thread::scope(|scope| {
+        let reply = scope.spawn(move || pending.run());
+        tell(Some(PATH));
+        assert_eq!(reply.join().unwrap().unwrap()["root"], PATH);
+    });
+    assert_temporary(&host, crate::node::TEST_NODE, PATH);
+}
+
+#[test]
+fn a_paired_folder_is_kept_only_by_the_host_and_only_after_a_start() {
+    const PATH: &str = "C:/Users/me/notes";
+    let root = tempfile::tempdir().unwrap();
+    let (host, ..) = crate::runtime::delivery::tests::fixture(root.path());
+    host.lock().unwrap().snapshot.git_worktrees_loading = false;
+    host.lock().unwrap().own_node = Arc::new(Node::default());
+    let spawner = caller_here_with_device();
+    let silent = pair_device(&spawner, &host, true);
+    // Guest requests cannot occupy the host's own opening window.
+    let _held = host
+        .lock()
+        .unwrap()
+        .project_opens
+        .spawn
+        .claim(std::time::Instant::now())
+        .unwrap();
+    owner(&spawner, DEVICE, PATH);
+    let start =
+        || spawner.spawn_in_folder("there", false, Some(DEVICE), Some(r"C:\Users\me\notes"));
+    let registered = |runtime: &Arc<Mutex<Runtime>>| {
+        runtime
+            .lock()
+            .unwrap()
+            .snapshot
+            .ui_state
+            .workspace_registrations
+            .iter()
+            .any(|row| row.path == PATH)
+    };
+    // The folder was admitted, then the device stopped answering before
+    // the pane could be used. Dropping the attempt needs no cleanup call.
+    spawner.device.lock().unwrap().lost_reads = 1;
+    assert!(start().is_err());
+    assert!(!registered(&host));
+    *silent.lock().unwrap() = Some("machine_unavailable");
+    assert_eq!(start(), Err("machine_unavailable".into()));
+    assert!(!registered(&host));
+    *silent.lock().unwrap() = None;
+    let report = json!({"path":PATH, "open":true, "started":"w2:p1"});
+    assert_eq!(
+        Runtime::core_project(&host, &CALLER_KEY.repeat(32), &report)
+            .and_then(|reply| reply.run_within(std::time::Duration::ZERO)),
+        Err("spawn_project_loading".into())
+    );
+    host.lock().unwrap().snapshot.navigator.guest_panes = serde_json::from_value(json!([{
+        "device_id": "laptop", "key": CALLER_KEY.repeat(32),
+        "panes":[{"id":"guest:laptop:pane:w2:p1","pane":"w2:p1","since_unix_ms":1,"folder":PATH}]
+    }]))
+    .unwrap();
+    // A pane with exactly the right name and folder on another guest
+    // cannot be used as proof. Even a valid report loses its authority
+    // when the grant is withdrawn during the check on the node.
+    let key = CALLER_KEY.repeat(32);
+    host.lock().unwrap().snapshot.navigator.guest_panes[0].key = HOST_KEY.repeat(32);
+    assert_eq!(
+        Runtime::core_project(&host, &key, &report)
+            .and_then(|reply| reply.run_within(std::time::Duration::ZERO)),
+        Err("spawn_project_loading".into())
+    );
+    host.lock().unwrap().snapshot.navigator.guest_panes[0].key = key.clone();
+    let pending = Runtime::core_project(&host, &key, &report).unwrap();
+    let grant = host.lock().unwrap().snapshot.navigator.peers[0]
+        .opened_by
+        .take();
+    assert_eq!(pending.run(), Err("machine_not_permitted".into()));
+    assert!(!registered(&host));
+    host.lock().unwrap().snapshot.navigator.peers[0].opened_by = grant;
+    // A late session binds the real child while its host is unreachable.
+    // The original intent still owes the host the folder, never another start.
+    use crate::coordination::identity_wait::{self, Step};
+    spawner.device.lock().unwrap().late_session = true;
+    assert_eq!(
+        crate::coordination::split_refusal(&start().unwrap_err()).0,
+        "native_identity_unavailable"
+    );
+    let wait = spawner.ledger().identity_waits[0].id.clone();
+    let agent = fake::session(json!({"agents":[child_row()]}))
+        .agents
+        .remove(0);
+    *silent.lock().unwrap() = Some("machine_unavailable");
+    assert_eq!(
+        identity_wait::settle(
+            &Arc::downgrade(&spawner.runtime),
+            DEVICE,
+            &wait,
+            Step::Bind(Box::new(agent))
+        ),
+        Err("machine_unavailable".into())
+    );
+    let bound = spawner.ledger().spawns[0].clone();
+    assert!(!bound.completed);
+    assert!(!registered(&host));
+    *silent.lock().unwrap() = Some("spawn_project_loading");
+    spawner.device.lock().unwrap().late_session = false;
+    let refused = start().unwrap_err();
+    assert_eq!(
+        crate::coordination::split_refusal(&refused),
+        ("spawn_project_loading", Some("started"))
+    );
+    assert!(!registered(&host));
+    *silent.lock().unwrap() = None;
+    let child = start().unwrap();
+    assert_eq!(child["id"], bound.child.unwrap());
+    assert_eq!(child["id"], start().unwrap()["id"]);
+    assert_eq!(spawner.count("start_agent"), 1);
+    assert_temporary(&host, crate::node::TEST_NODE, PATH);
+    assert!(!registered(&spawner.runtime));
+    assert_eq!(spawner.device.lock().unwrap().launched.len(), 1);
+}
+
+#[test]
+fn adding_an_outside_folder_allows_the_same_windows_start() {
+    let spawner = caller_here_with_device();
+    let start = || spawner.spawn_in_folder("runner", false, Some(DEVICE), Some(r"C:\ci-runner"));
+    assert_eq!(
+        start(),
+        Err(crate::coordination::refusal("spawn_outside_home", "ssh"))
+    );
+    assert!(spawner.ledger().spawns.is_empty());
+    let path = "C:/ci-runner";
+    {
+        let mut core = spawner.runtime.lock().unwrap();
+        core.ingest_device_registration(
+            DEVICE,
+            path,
+            String::new(),
+            None,
+            Ok(hide_node_link::register::Registrable {
+                root: path.into(),
+                is_git: false,
+            }),
+        );
+        core.device_facts
+            .entry(DEVICE.into())
+            .or_default()
+            .facts
+            .insert(
+                path.into(),
+                Fact::Known(project(hide_project::ProjectKind::Folder)),
+            );
+        core.refresh_device_catalog(DEVICE);
+    }
+    owner(&spawner, DEVICE, path);
+    assert_eq!(start().unwrap()["project"], path);
+    assert_eq!(spawner.device.lock().unwrap().launched.len(), 1);
 }
 
 /// A plain folder's agent opened beside its caller splits the caller's
@@ -1608,6 +2131,8 @@ fn an_automation_spawn_into_a_folder_gone_since_it_was_read_makes_no_pane() {
         "a refused start reserves nothing"
     );
     *spawner.folders.lock().unwrap() = [true].into();
+    // A stale read of the same listed project must not override the node.
+    spawner.runtime.lock().unwrap().catalog_paths = path_read(LOCAL_CHECKOUT, None);
     let child = spawner.spawn_for_automation("run").unwrap();
     assert_eq!(child["pane"], "w2:p1");
     assert_eq!(spawner.count("start_agent"), 1);
@@ -1639,8 +2164,8 @@ fn an_automation_start_is_not_typed_once_its_folder_is_gone() {
 
 /// with-hide/hide#2479: in a Git project `--repo` and `--branch` stay
 /// required, and a folder its machine has not read yet, one it could not
-/// read (a `.git` link to a missing repository, or gone), or one no project
-/// row holds, is refused before anything is reserved or made; a row that is
+/// read (a `.git` link to a missing repository, or gone), or a missing
+/// folder is refused before anything is reserved or made. A row that is
 /// not Git is a plain folder only on the node's own answer.
 #[test]
 fn a_git_project_keeps_repo_and_branch_required() {
@@ -1688,7 +2213,7 @@ fn a_git_project_keeps_repo_and_branch_required() {
         path_read(LOCAL_CHECKOUT, Some(hide_project::ProjectKind::Folder));
     assert_eq!(
         spawner.spawn_in_folder("unknown", false, None, Some("/somewhere/else")),
-        Err(unheld("/somewhere/else"))
+        Err("spawn_folder_missing".into())
     );
     assert!(spawner.ledger().spawns.is_empty());
     for method in [

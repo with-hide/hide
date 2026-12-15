@@ -331,6 +331,10 @@ pub enum PhoneItem {
         at_ms: u64,
         answer: Option<DeskAskAnswer>,
         replaced: bool,
+        /// Hide asks it for a step in another app (`DeskItem::Ask::screen`):
+        /// its card draws what goes with the step apart from its line.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        screen: bool,
     },
     /// A request of the bot's own agent that waits for the Mac's card.
     Approval {
@@ -543,6 +547,8 @@ enum ItemIn {
         answer: Option<DeskAskAnswer>,
         #[serde(default)]
         replaced: bool,
+        #[serde(default)]
+        screen: Option<String>,
     },
     Approval {
         id: u64,
@@ -1028,6 +1034,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             at_ms,
             answer,
             replaced,
+            screen,
         } => PhoneItem::Ask {
             id,
             question: pathless(&question),
@@ -1036,6 +1043,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             at_ms,
             answer,
             replaced,
+            screen: screen.is_some(),
         },
         ItemIn::Approval {
             id,
@@ -1105,7 +1113,7 @@ const PROJECT_TOKEN: &str = "@project(";
 /// reply's, a row's, a post typed on the command line. The phone's parts
 /// draw the same chip from it (`markedName`, `web/src/desk.ts`), and the path
 /// stays on this Mac. A token a title's cut left open loses what it holds.
-pub(super) fn pathless(text: &str) -> String {
+pub(crate) fn pathless(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
     while let Some(at) = rest.find(PROJECT_TOKEN) {
@@ -1458,7 +1466,7 @@ mod tests {
             {"kind": "model", "id": 6, "model": "opus", "effort": null},
             {"kind": "ask", "id": 7, "question": "서명 키를 새로 만들까요?", "choices": ["새로 만들기", "멈추기"],
                 "session": {"agent_id": "a1", "pane_id": "secret-pane-1", "name": "release-check"}, "at_ms": 4,
-                "answer": null},
+                "answer": null, "screen": "s-1-a"},
             {"kind": "session_end", "id": 9, "agent_id": "a1", "pane_id": "secret-pane-1", "name": "release-check",
                 "end": "error", "turn": 1, "at_ms": 5},
             {"kind": "mission_answer", "id": 10, "mission": "mission-148", "question": "목록 열을 어떻게 할까요?",
@@ -1531,11 +1539,15 @@ mod tests {
             }
         );
         let PhoneItem::Ask {
-            session, choices, ..
+            session,
+            choices,
+            screen,
+            ..
         } = &page.items[4]
         else {
             panic!("an ask");
         };
+        assert!(*screen, "Hide's own question is told from the agent's");
         assert_eq!(session.as_deref(), Some("release-check"));
         assert_eq!(choices.len(), 2);
         assert_eq!(page.queued[0].text, "끝나면 알려 줘");

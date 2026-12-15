@@ -15,9 +15,9 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { ASK_LIMITS } from "../../../../web/src/hostAsk";
 import type { ChildResult } from "../spawn";
 import { Cancelled, NotStarted, SerialChild } from "./serial";
+import { BuiltPages, readWindowTree, treeArgs } from "./windowTree";
 
 /** agent-desktop's rectangle, in points on macOS and physical pixels on Windows. */
 export type AdRect = { x: number; y: number; width: number; height: number };
@@ -123,8 +123,14 @@ export function parseWindows(data: unknown): AdWindow[] {
 export function parseSnapshot(data: unknown): AdSnapshot {
   const value = data as Partial<AdSnapshot> | null;
   if (!value || typeof value.tree !== "object" || value.tree === null || typeof value.tree.role !== "string") throw new AgentDesktopError("read", "snapshot_shape");
-  return { app: typeof value.app === "string" ? value.app : "", snapshot_id: typeof value.snapshot_id === "string" ? value.snapshot_id : "", complete: value.complete === true, tree: value.tree };
+  return { app: typeof value.app === "string" ? value.app : "", snapshot_id: typeof value.snapshot_id === "string" ? value.snapshot_id : "", complete: value.complete === true, tree: dialogsIn(value.tree, false) };
 }
+
+/** Windows reads a page's dialog as a window of its own inside the page: called a dialog, as macOS reads it, so one rule tells it on both. */
+const dialogsIn = (node: AdNode, inPage: boolean): AdNode => {
+  const inside = inPage || node.role === "document" || node.role === "webarea";
+  return { ...node, ...(inPage && node.role === "window" ? { role: "dialog" } : {}), ...(node.children ? { children: node.children.map((child) => dialogsIn(child, inside)) } : {}) };
+};
 
 /** What of the app's environment the reader gets: where programs and the account's folders are, and the language; nothing of Hide's own or of another tool's. */
 const READER_KEYS = ["PATH", "HOME", "USERPROFILE", "SystemRoot", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "APPDATA", "LOCALAPPDATA"];
@@ -162,6 +168,7 @@ const errorCode = (error: unknown): string => (error instanceof Error && typeof 
 
 export class AgentDesktop {
   private readonly child = new SerialChild(OUTPUT_CAP_BYTES, MAX_WAITING);
+  private readonly built = new BuiltPages();
   private stopped = false;
   private readonly file: string;
   private readonly env: () => Record<string, string | undefined>;
@@ -192,9 +199,12 @@ export class AgentDesktop {
     return parseWindows(await this.run(["list-windows", "--timeout-ms", String(LIST_DEADLINE_MS)], LIST_DEADLINE_MS));
   }
 
-  /** One window's tree with bounds, as deep as the bundle reads (`ASK_LIMITS.depth`). */
+  /** One window's tree with bounds, as deep as the bundle reads (`treeArgs`). */
   async snapshot(windowId: string): Promise<AdSnapshot> {
-    return parseSnapshot(await this.run(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth), "--timeout-ms", String(SNAPSHOT_DEADLINE_MS)], SNAPSHOT_DEADLINE_MS));
+    return readWindowTree(windowId, async (more, ms) => {
+      const t = within(ms, SNAPSHOT_DEADLINE_MS);
+      return parseSnapshot(await this.run([...treeArgs(windowId), ...more, "--timeout-ms", String(t)], t));
+    }, SNAPSHOT_DEADLINE_MS, this.built);
   }
 
   /** State folder path for one act read session (`<home>-act-<seq>`), owned and cleaned on release or quit. */
@@ -222,10 +232,10 @@ export class AgentDesktop {
 
   /** Window snapshot for an act call, storing its refs in `homeDir` for follow-up actions. */
   async actSnapshot(windowId: string, homeDir: string, ms = SNAPSHOT_DEADLINE_MS): Promise<AdSnapshot> {
-    const t = within(ms, SNAPSHOT_DEADLINE_MS);
-    return parseSnapshot(
-      await this.runAct(["snapshot", "--window-id", windowId, "--include-bounds", "--max-depth", String(ASK_LIMITS.depth), "--timeout-ms", String(t)], t, homeDir),
-    );
+    return readWindowTree(windowId, async (more, left) => {
+      const t = within(left, SNAPSHOT_DEADLINE_MS);
+      return parseSnapshot(await this.runAct([...treeArgs(windowId), ...more, "--timeout-ms", String(t)], t, homeDir));
+    }, within(ms, SNAPSHOT_DEADLINE_MS), this.built);
   }
 
   /** Headless accessibility set-value on a ref from `homeDir`'s latest snapshot. */

@@ -1040,6 +1040,7 @@ fn bot_thread_screen_asks() -> Cells {
                 &crate::runtime::desk::test_desk_caller(),
                 ("s-1-a", "1.1"),
                 "KakaoTalk: press Search",
+                None,
             )
             .expect("Hide asks for the screen");
     })

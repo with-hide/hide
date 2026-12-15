@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChildResult } from "../spawn";
-import { AgentDesktop, AgentDesktopError, readEnvelope, readerEnvironment } from "./agentDesktop";
+import { AgentDesktop, AgentDesktopError, parseSnapshot, readEnvelope, readerEnvironment } from "./agentDesktop";
 
 const answer = (stdout: string, extra: Partial<ChildResult> = {}): ChildResult => ({ code: 0, signal: null, stdout, stderr: "", timedOut: false, truncated: false, spawnError: null, ...extra });
 const dirs: string[] = [];
@@ -28,6 +28,11 @@ describe("the reader", () => {
     fs.writeFileSync(file, '#!/bin/sh\nprintf \'{"ok":true,"data":{"value":null}}\'\n', { mode: 0o755 });
     expect(await reader.actValue("@s1:e2", home, 3_000)).toBeNull();
     await reader.stop();
+  });
+
+  it("calls a page's dialog a dialog where Windows reads it as a window inside the page, and no other window", () => {
+    const { tree } = parseSnapshot({ complete: true, tree: { role: "window", name: "A", children: [{ role: "window", name: "문서" }, { role: "document", children: [{ role: "group", children: [{ role: "window", name: "확인" }] }] }] } });
+    expect([tree.role, tree.children![0]!.role, tree.children![1]!.children![0]!.children![0]!.role]).toEqual(["window", "window", "dialog"]);
   });
 
   it("reads an envelope's data, names a permission refusal, and refuses an answer cut at the cap", () => {

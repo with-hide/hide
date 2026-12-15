@@ -27,6 +27,8 @@ pub(super) type Terminate = Box<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Default)]
 struct TapState {
+    /// A holder scan has supplied the list and read the panes' folders.
+    listed: bool,
     /// The panes whose output passed here, each with the grid it is drawn
     /// at; `(0, 0)` until the service says.
     panes: BTreeMap<String, (u16, u16)>,
@@ -99,6 +101,8 @@ type FolderOf = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
 #[derive(Default)]
 pub(super) struct TapHub {
+    /// The node's watch reads a new pane's folder off the output thread.
+    pub(super) life: Arc<super::Life>,
     state: Mutex<TapState>,
     ready: Condvar,
     node: OnceLock<Weak<NodeTerminals>>,
@@ -121,6 +125,17 @@ impl TapHub {
 
     fn node(&self) -> Option<Arc<NodeTerminals>> {
         self.node.get().and_then(Weak::upgrade)
+    }
+
+    /// The terminal service can draw a new pane before the periodic scan.
+    /// Ask for its folder now so a fast start can report it to its host.
+    fn appeared(&self, state: &mut TapState, pane: &str, rows: u16, cols: u16) {
+        state.fact(ToHost::Pane(PaneSize {
+            pane: pane.to_owned(),
+            rows,
+            cols,
+        }));
+        self.life.look();
     }
 
     /// Tells the connected host the node refused keys it typed into `pane`;
@@ -182,6 +197,7 @@ impl TapHub {
             started
         };
         self.tell_folders(live);
+        lock(&self.state).listed = true;
         self.ready.notify_all();
         if let Some(node) = self.node() {
             for pane in started {
@@ -233,10 +249,23 @@ impl TapHub {
 
     /// Takes each host connection in turn until the listener closes.
     pub(super) fn accept(self: &Arc<Self>, taps: &LocalListener) {
-        while let Ok(stream) = taps.accept() {
+        while let Ok(stream) = self.accept_after_scan(taps) {
             let hub = Arc::clone(self);
             std::thread::spawn(move || hub.attach(stream));
         }
+    }
+
+    /// Welcome replaces the host's saved list. Until the first successful
+    /// scan an empty map says nothing about survivors. Wait here so a slow
+    /// scan holds at most one connection.
+    fn accept_after_scan(&self, taps: &LocalListener) -> std::io::Result<LocalStream> {
+        let stream = taps.accept()?;
+        drop(
+            self.ready
+                .wait_while(lock(&self.state), |state| !state.listed)
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+        );
+        Ok(stream)
     }
 
     /// Reads the host's hello, then replaces the connected host with this
@@ -460,11 +489,7 @@ impl OutputSink for TapHub {
                 Some(size) => *size,
                 None => {
                     state.panes.insert(pane.to_owned(), (0, 0));
-                    state.fact(ToHost::Pane(PaneSize {
-                        pane: pane.to_owned(),
-                        rows: 0,
-                        cols: 0,
-                    }));
+                    self.appeared(&mut state, pane, 0, 0);
                     (0, 0)
                 }
             };
@@ -575,11 +600,7 @@ impl OutputSink for TapHub {
             let mut state = lock(&self.state);
             let known = state.panes.insert(pane.to_owned(), (rows, cols));
             if known.is_none() {
-                state.fact(ToHost::Pane(PaneSize {
-                    pane: pane.to_owned(),
-                    rows,
-                    cols,
-                }));
+                self.appeared(&mut state, pane, rows, cols);
             }
         }
         self.ready.notify_all();
@@ -634,6 +655,7 @@ mod tests {
         let endpoint = root.path().join("tap.sock");
         let listener = LocalListener::bind(&endpoint).unwrap();
         let hub = Arc::new(TapHub::default());
+        hub.live(&[]);
         {
             let hub = Arc::clone(&hub);
             std::thread::spawn(move || hub.accept(&listener));
@@ -661,6 +683,72 @@ mod tests {
         );
     }
 
+    /// A fast child can register before the next periodic holder scan.
+    /// Whichever arrives first, a grid or output, asks the watch for the
+    /// pane's folder. Later frames of that pane need no further scan.
+    #[test]
+    fn a_new_guest_pane_asks_for_its_folder_as_soon_as_it_appears() {
+        let hub = TapHub::default();
+        let asked = || std::mem::take(&mut lock(&hub.life.state).look);
+        hub.grid("w1:p1", 24, 80);
+        assert!(asked());
+        hub.output("w1:p1", b"text", true);
+        hub.grid("w1:p1", 25, 80);
+        assert!(!asked());
+        hub.output("w1:p2", b"text", true);
+        assert!(asked());
+        hub.grid("w1:p2", 24, 80);
+        assert!(!asked());
+    }
+
+    /// The host connects before the replacement node has finished reading
+    /// its holders. Its first list replaces the one saved on the host.
+    #[test]
+    fn a_restarting_node_welcomes_the_host_with_the_surviving_pane() {
+        let root = short_root();
+        let endpoint = root.path().join("tap.sock");
+        let listener = LocalListener::bind(&endpoint).unwrap();
+        let hub = Arc::new(TapHub::default());
+        let server = {
+            let hub = Arc::clone(&hub);
+            std::thread::spawn(move || {
+                let stream = hub.accept_after_scan(&listener).unwrap();
+                hub.attach(stream);
+            })
+        };
+        // Let the host connect while the node is still reading the folder.
+        let (send, receive) = std::sync::mpsc::channel();
+        let _ = hub.folder_of.set(Box::new(move |_| {
+            let mut stream = host(&endpoint);
+            stream
+                .set_read_timeout(Some(Duration::from_millis(100)))
+                .unwrap();
+            let error = stream.read(&mut [0]).expect_err("premature welcome");
+            assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+            send.send(stream).unwrap();
+            Some("/work/notes".to_owned())
+        }));
+        hub.live(&["w1:p1".to_owned()]);
+        let mut host = receive.try_recv().unwrap();
+        host.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(
+            told(&mut host),
+            ToHost::Welcome {
+                version: tap::NEWEST_TAP,
+                panes: vec![pane("w1:p1")],
+            }
+        );
+        assert_eq!(
+            told(&mut host),
+            ToHost::Folder {
+                pane: "w1:p1".to_owned(),
+                folder: "/work/notes".to_owned(),
+            }
+        );
+        drop(host);
+        server.join().unwrap();
+    }
+
     /// D-55: the host is told the folder each pane was started in, once
     /// when the pane joins the list and again to a host that attaches
     /// later; a pane whose record names none is told without one.
@@ -670,6 +758,7 @@ mod tests {
         let endpoint = root.path().join("tap.sock");
         let listener = LocalListener::bind(&endpoint).unwrap();
         let hub = Arc::new(TapHub::default());
+        hub.live(&[]);
         let _ = hub.folder_of.set(Box::new(|pane| {
             (pane == "w1:p1").then(|| "/work/shop-api".to_owned())
         }));
@@ -704,6 +793,7 @@ mod tests {
         let endpoint = root.path().join("tap.sock");
         let listener = LocalListener::bind(&endpoint).unwrap();
         let hub = Arc::new(TapHub::default());
+        hub.live(&[]);
         {
             let hub = Arc::clone(&hub);
             std::thread::spawn(move || hub.accept(&listener));

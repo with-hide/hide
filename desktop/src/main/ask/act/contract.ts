@@ -1,4 +1,4 @@
-// Ask with a hotkey, round 2: the contract between `hided` (`hide app`) and
+// Ask with a hotkey: the contract between `hided` (`hide app`) and
 // the desktop host's act module (`desktop/src/main/ask/act/`), and the
 // `needs_physical` payload that `takeover` turns into the permission mini.
 //
@@ -9,10 +9,14 @@
 //                      re-read observed a change, and `read` holds fresh refs
 //   - `needs_physical` background ladder could not achieve the effect; `reason`
 //                      and `physical` name the exact physical step to ask for
+//   - `needs_confirm`  the step is hard to undo (`final.ts`): nothing was pressed, and
+//                      `confirm` is what the operator is asked about once
+//   - `noted`          a line about the window's app was kept; nothing in the window was read or done
 //   - `refused`        precondition or system error, with a stable `code`
 
 import { ASK_LIMITS, type AskList } from "../../../../../web/src/hostAsk";
 import type { AdNode, AdRect } from "../agentDesktop";
+import type { FinalCard } from "./final";
 
 /**
  * One act call's overall deadline in the desktop host, counted from the
@@ -40,6 +44,9 @@ export const ACT_MAX_TEXT_BYTES = 16_000;
 /** The most one answer's read may take as JSON, in bytes: it is cut to this, oldest lines first, and says so (`dropped.bytes`). */
 export const ACT_MAX_READ_BYTES = 256 * 1024;
 
+/** The longest line `hide app note` leaves about an app, in characters (`MAX_NOTE_CHARS` in `hided/src/app_cli.rs`). */
+export const ACT_MAX_NOTE_CHARS = 200;
+
 /** Maximum scroll amount accepted in one `scroll` call. */
 export const ACT_MAX_SCROLL_AMOUNT = 50;
 
@@ -48,26 +55,12 @@ export const ACT_MAX_ATTEMPTS = 8;
 
 /**
  * Keys that send a message or submit a form, with any modifiers before them
- * (`return`, `cmd+enter`, `alt+shift+return`): `hide app press` refuses
- * them (`send_by_user`). This round, writing stops at the box ("써줘") and
- * sending is the operator's own (the operator's decision of 2026-12-15).
+ * (`return`, `cmd+enter`, `alt+shift+return`): in a box they are its submit,
+ * which the operator confirms (`final.ts`), but for a search.
  */
 const SEND_KEYS: ReadonlySet<string> = new Set(["return", "enter", "kp_enter", "numpadenter"]);
 
-/**
- * Words that name sending in a control's name or description: `click`, and
- * Space while such a control has the focus, are refused (`send_by_user`),
- * since sending is the operator's own. A label that only might send
- * ("보내기 예약", "Send (Enter)", "메시지 전송") counts too.
- */
-const SEND_WORDS = /(^|[^a-z])(send|submit|post|reply)([^a-z]|$)|보내|전송|게시|제출|답장|送信|发送|發送/;
-
-/** Whether a control whose name or description is among `labels` sends (`SEND_WORDS`). */
-export function isSendControl(...labels: readonly (string | undefined)[]): boolean {
-  return labels.some((label) => SEND_WORDS.test((label ?? "").replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase()));
-}
-
-/** Keys that activate the control with the focus (Space presses a button): on a send control they are a send. */
+/** Keys that activate the control with the focus (Space presses a button): judged as a press on it. */
 export function isActivatingKey(key: string): boolean {
   const parts = normalizeKeyCombo(key).split("+");
   return parts[parts.length - 1] === "space";
@@ -110,11 +103,15 @@ export type ActTargetSelector = {
 
 export type ActAction =
   | { kind: "read" }
-  | { kind: "fill"; ref: string; text: string }
-  | { kind: "click"; ref: string }
+  /** `replace`: the operator asked for the words in the box to be replaced, or agreed to it. */
+  | { kind: "fill"; ref: string; text: string; replace?: true }
+  /** `final`: the agent says the step is hard to undo, which can only add the question (`final.ts`). */
+  | { kind: "click"; ref: string; final?: true }
   | { kind: "scroll"; direction?: ActDirection; ref?: string; amount?: number }
   | { kind: "type"; text: string; ref?: string }
-  | { kind: "press"; key: string; ref?: string };
+  | { kind: "press"; key: string; ref?: string; final?: true }
+  /** A line the agent leaves about the target window's app (`../notes/`); nothing in the window is read or done. */
+  | { kind: "note"; text: string };
 
 /** Host call frame sent by `hided` over `POST /app-act`. */
 export type ActRequest = {
@@ -165,8 +162,6 @@ export type PhysicalTarget = {
   around: string;
   /** What that sits in, up to the window, each by itself. */
   line: string;
-  /** For a click, what reads as the browser's address bar, which is no draft (`browserFrame`): one that comes up or changes while the operator is asked may be a link they wrote. */
-  bar: string;
   /** What else in the window stands at the point. */
   beside: string;
   /** Whether the read was whole. */
@@ -186,6 +181,8 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point: PhysicalPoint;
+      /** A background press went and nothing it reaches changed: it may have run, so the operator is told to look first and allow only if it did not. */
+      mayHaveRun?: true;
     }
   | {
       kind: "fill";
@@ -197,7 +194,8 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point: PhysicalPoint;
-      text: string;
+      /** What was to be written; left out for a password box, whose words no answer holds. */
+      text?: string;
     }
   | {
       kind: "type";
@@ -209,7 +207,8 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point: PhysicalPoint;
-      text: string;
+      /** What was to be written; left out for a password box, whose words no answer holds. */
+      text?: string;
     }
   | {
       kind: "press";
@@ -221,7 +220,10 @@ export type PhysicalAction =
       ref?: string;
       label: string;
       point?: PhysicalPoint;
-      key: string;
+      /** The key; left out when it was for a password box. */
+      key?: string;
+      /** The key went and nothing it reaches changed: it may have run, so the operator looks first. */
+      mayHaveRun?: true;
     }
   | {
       kind: "scroll";
@@ -239,6 +241,16 @@ export type PhysicalAction =
       /** No list to scroll was found: the wheel goes to the whole window, at its center where it stands then. */
       whole?: true;
     };
+
+/** A hard-to-undo step waiting for the operator: the window it is in, and the card (`FinalCard`), whose facts stay in the desktop app. */
+export type ActConfirm = FinalCard & {
+  app: string;
+  windowId: string;
+  windowTitle: string;
+  pid: number;
+  /** The agent said it is final, so it is asked about whatever the screen tells. */
+  said: boolean;
+};
 
 export type ActReadElement = {
   /** Fresh ref from this read; valid only until the next read. */
@@ -302,7 +314,7 @@ export type ActRefusalCode =
   | "stale_ref"
   | "element_not_found"
   | "send_by_user"
-  | "draft_pending"
+  | "replaces_text"
   | "use_fill"
   | "permission_denied"
   | "unsupported_os"
@@ -335,6 +347,16 @@ export type ActResult =
       /** The screen request `takeover` holds for it and the line its mini and question show (`../physical/`). */
       takeover?: ActTakeover;
     }
+  /** The line was kept for `app`. */
+  | { status: "noted"; changed: false; app: string }
+  | {
+      status: "needs_confirm";
+      changed: false;
+      message: string;
+      confirm: ActConfirm;
+      read: ActReadView;
+      takeover?: ActTakeover;
+    }
   | {
       status: "refused";
       changed: false;
@@ -343,8 +365,11 @@ export type ActResult =
       nextAction: string;
     };
 
-/** A screen request `takeover` opened for a `needs_physical` result: its id and what the step will do, in the operator's language. */
-export type ActTakeover = { id: string; line: string };
+/** A request `takeover` opened for a `needs_physical` or a `needs_confirm` result: its id and what the step will do, in the operator's language; for a hard-to-undo step the card's words too (`ConfirmWords`). */
+export type ActTakeover = { id: string; line: string; confirm?: ConfirmWords };
+
+/** A confirmation card's words in the operator's language, its first line being the request's `line`: what goes with the step, what could not be shown, and the word of the button that does it. */
+export type ConfirmWords = { text: string; note: string; yes: string };
 
 /** Where the conversation's screen step stands: still asked or running on each result, then how it ended, carried once (`../physical/`). */
 export type ActScreenOutcome = { id: string; outcome: "asking" | "running" | "done" | "unconfirmed" | "stopped" | "failed" | "declined" | "expired"; did: string };
@@ -356,7 +381,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "stale_ref",
   "element_not_found",
   "send_by_user",
-  "draft_pending",
+  "replaces_text",
   "use_fill",
   "permission_denied",
   "unsupported_os",
@@ -403,11 +428,7 @@ export function normalizeKeyCombo(key: string): string {
   return key.replace(/\s+/g, "").toLowerCase();
 }
 
-/**
- * Whether `key` sends, refused on `hide app press` (`send_by_user`): its key,
- * the last part as agent-desktop reads it, whatever the modifiers before it,
- * is Return or Enter.
- */
+/** Whether `key` is Return or Enter: its last part as agent-desktop reads it, whatever the modifiers before it. */
 export function isSendKey(key: string): boolean {
   const parts = normalizeKeyCombo(key).split("+");
   return SEND_KEYS.has(parts[parts.length - 1] ?? "");
@@ -438,6 +459,8 @@ function parseTarget(value: unknown): ActTargetSelector | undefined | null {
   return target;
 }
 
+const isFlag = (value: unknown): value is boolean | undefined => value === undefined || typeof value === "boolean";
+
 function parseAction(value: unknown): ActAction | null {
   if (!isRecord(value) || typeof value.kind !== "string") return null;
   switch (value.kind) {
@@ -445,10 +468,11 @@ function parseAction(value: unknown): ActAction | null {
       return { kind: "read" };
     case "fill":
       if (!isActRef(value.ref) || typeof value.text !== "string" || utf8Bytes(value.text) > ACT_MAX_TEXT_BYTES || hasStrayControl(value.text)) return null;
-      return { kind: "fill", ref: value.ref, text: value.text };
+      if (value.replace !== undefined && typeof value.replace !== "boolean") return null;
+      return { kind: "fill", ref: value.ref, text: value.text, ...(value.replace === true ? { replace: true as const } : {}) };
     case "click":
-      if (!isActRef(value.ref)) return null;
-      return { kind: "click", ref: value.ref };
+      if (!isActRef(value.ref) || !isFlag(value.final)) return null;
+      return { kind: "click", ref: value.ref, ...(value.final ? { final: true as const } : {}) };
     case "scroll": {
       const hasDirection = value.direction !== undefined;
       const hasRef = value.ref !== undefined;
@@ -472,8 +496,11 @@ function parseAction(value: unknown): ActAction | null {
       return { kind: "type", text: value.text, ...(value.ref === undefined ? {} : { ref: value.ref }) };
     case "press":
       if (!isNonEmptyLine(value.key, 64)) return null;
-      if (value.ref !== undefined && !isActRef(value.ref)) return null;
-      return { kind: "press", key: value.key, ...(value.ref === undefined ? {} : { ref: value.ref }) };
+      if ((value.ref !== undefined && !isActRef(value.ref)) || !isFlag(value.final)) return null;
+      return { kind: "press", key: value.key, ...(value.ref === undefined ? {} : { ref: value.ref }), ...(value.final ? { final: true as const } : {}) };
+    case "note":
+      if (typeof value.text !== "string" || value.text.trim() === "" || hasControlChar(value.text) || [...value.text].length > ACT_MAX_NOTE_CHARS) return null;
+      return { kind: "note", text: value.text };
     default:
       return null;
   }
@@ -533,9 +560,9 @@ function isPhysicalAction(value: unknown): value is PhysicalAction {
       return isPoint(value.point);
     case "fill":
     case "type":
-      return isPoint(value.point) && typeof value.text === "string";
+      return isPoint(value.point) && (value.text === undefined || typeof value.text === "string");
     case "press":
-      return typeof value.key === "string" && (value.point === undefined || isPoint(value.point));
+      return (value.key === undefined || typeof value.key === "string") && (value.point === undefined || isPoint(value.point));
     case "scroll":
       return isPoint(value.point) && typeof value.direction === "string" && DIRECTIONS.has(value.direction) && typeof value.amount === "number" && Number.isInteger(value.amount) && value.amount >= 1;
     default:
@@ -579,6 +606,8 @@ export function isActResult(value: unknown): value is ActResult {
       isReadView(value.read)
     );
   }
+  if (value.status === "needs_confirm") return value.changed === false && typeof value.message === "string" && isRecord(value.confirm) && typeof value.confirm.kind === "string" && isReadView(value.read);
+  if (value.status === "noted") return value.changed === false && typeof value.app === "string";
   if (value.status === "refused") {
     return (
       value.changed === false &&

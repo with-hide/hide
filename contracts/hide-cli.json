@@ -7038,6 +7038,12 @@
                 "spawn_repo_required",
                 "spawn_project_loading",
                 "spawn_folder_unreadable",
+                "spawn_folder_missing",
+                "spawn_outside_home",
+                "spawn_home_confirmation",
+                "spawn_desk_folder",
+                "project_open_busy",
+                "project_open_rate_limited",
                 "update_needed",
                 "agent_not_installed",
                 "agent_hook_off",
@@ -13901,6 +13907,12 @@
             "command": "app fill",
             "options": [
                 {
+                    "name": "--replace",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
                     "name": "--app",
                     "required": false,
                     "requires": [],
@@ -13938,6 +13950,12 @@
             ],
             "command": "app click",
             "options": [
+                {
+                    "name": "--final",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
                 {
                     "name": "--app",
                     "required": false,
@@ -14091,6 +14109,50 @@
                     }
                 },
                 {
+                    "name": "--final",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "line",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "app note",
+            "options": [
+                {
                     "name": "--app",
                     "required": false,
                     "requires": [],
@@ -14117,7 +14179,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:5315a575bb583e1f975f48815c892197fa0e604f0e95c9cd85b6a2c6c350f63d",
+    "digest": "sha256:1f504f7fb1a6f68fa2d2558612048af6e70087838ec258ccebfe996b002dbdc4",
     "envelopes": {
         "access": {
             "answer": "value",

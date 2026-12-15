@@ -14,10 +14,10 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, nativeImage, net, Notification, powerMonitor, screen, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage } from "electron";
 import { DebUpdater, MacUpdater, NsisUpdater, RpmUpdater } from "electron-updater";
-import { CHECK_UPDATES_COMMAND, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND, type ExternalGrant } from "../../../web/src/host";
+import { CHECK_UPDATES_COMMAND, OPEN_HIDE_BOT_COMMAND, SETUP_COMMAND, type AppNotesRow, type AskHotkeyStatus, type ExternalGrant } from "../../../web/src/host";
 import { keySystemOf, pageKeepsKeyboard, systemRegistry } from "../../../web/src/shortcuts";
 import type { MenuCommand } from "./menu";
-import { COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
+import { APP_NOTES_CHANNEL, APP_NOTES_FORGET_CHANNEL, APP_NOTES_LIST_CHANNEL, ASK_HOTKEY_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
 import { ComputerUse } from "./computerUse";
 import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { RemoteScreens, type Daemon } from "./remoteScreens";
@@ -67,6 +67,7 @@ import type { FirewallAnswer, FirewallState } from "../../../web/src/host";
 import { allowFirewall, firewallState } from "./firewall";
 import { NOTIFICATION_SETTINGS_URL, NotificationPermissionReader } from "./notificationPermission";
 import { fromPage, toPage, WirePathError } from "./wirePath";
+import { EndedAsks } from "./ask/physical/endedAsks";
 import { WhatsNew, whatsNewIo } from "./whatsNew";
 import { AppUpdates, fetchReleases, macosLocation, readPackageType, readUpdateChoices, saveUpdateChoices, updatesFile, updateSystem, type UpdateSystem, type UpdaterLike } from "./updater";
 
@@ -126,6 +127,7 @@ function mtimeMs(file: string): number | null {
 
 export class DesktopHost {
   private state: HostState = { kind: "connecting" };
+  private onAttached: (() => void) | null = null;
   private window: BrowserWindow | null = null;
   /** The practice window, while one is open; it lives no longer than `window` (`practice.ts`). */
   private practice: BrowserWindow | null = null;
@@ -186,6 +188,7 @@ export class DesktopHost {
   private readonly hostCalls = new Map<string, HostCall>();
   private browserControlAddress: { endpoint: string; token: string } | null = null;
   private browserControlRegistration: { daemon: Attached; credential: string } | null = null;
+  private readonly endedAsks = new EndedAsks((ids) => this.postEndedAsks(ids));
   private browserControlEpoch = 0;
   private browserControlAttempted = -1;
   /** One registration transaction at a time, with one attempt per attach transition. */
@@ -803,6 +806,38 @@ export class DesktopHost {
     });
   }
 
+  /** What Ask with a hotkey learned about each app, for this window's page (Settings › Labs): the list asked for once and told on each change (`tell`), and forgetting one app or all. Only the shell on the daemon origin is heard or told. */
+  serveAppNotes(notes: { list(): AppNotesRow[]; forget(key?: string): boolean }): { tell: () => void } {
+    ipcMain.handle(APP_NOTES_LIST_CHANNEL, (event: IpcMainInvokeEvent) => (this.fromShell(event) ? notes.list() : []));
+    // Only a call with no key at all forgets everything.
+    ipcMain.handle(APP_NOTES_FORGET_CHANNEL, (event: IpcMainInvokeEvent, key: unknown) => this.fromShell(event) && (key === undefined || typeof key === "string") && notes.forget(key));
+    return {
+      tell: () => {
+        const window = this.window;
+        if (window && !window.isDestroyed() && this.isDaemonUrl(window.webContents.getURL())) window.webContents.send(APP_NOTES_CHANNEL, notes.list());
+      },
+    };
+  }
+
+  /** Ask with a hotkey's switch for this window's page (Settings › Labs): its status asked for once and told on each change (`tell`), and the operator's choice. Only the shell on the daemon origin is heard or told. */
+  serveAskHotkey(status: () => AskHotkeyStatus | null, set: (on: boolean) => void): { tell: (status: AskHotkeyStatus) => void } {
+    ipcMain.handle(ASK_HOTKEY_GET_CHANNEL, (event: IpcMainInvokeEvent) => (this.fromShell(event) ? status() : null));
+    ipcMain.on(ASK_HOTKEY_SET_CHANNEL, (event: IpcMainEvent, on: unknown) => {
+      if (this.fromShell(event) && typeof on === "boolean") set(on);
+    });
+    return {
+      tell: (now) => {
+        const window = this.window;
+        if (window && !window.isDestroyed() && this.isDaemonUrl(window.webContents.getURL())) window.webContents.send(ASK_HOTKEY_CHANNEL, now);
+      },
+    };
+  }
+
+  /** Calls `run` each time a core answers, another one included: `daemonUrl` is new then. */
+  listenAttached(run: () => void): void {
+    this.onAttached = run;
+  }
+
   /** The daemon URL the main window loads (its token in the hash), while a core answers; a lost one gives none, so nothing opens a page on it. */
   daemonUrl(): string | null {
     return this.state.kind === "attached" ? this.state.url : null;
@@ -1374,7 +1409,9 @@ export class DesktopHost {
     // A screen another machine shows is opened with this daemon's token: a
     // daemon gone or replaced closes every one, and the shell asks again.
     if (next.kind !== "attached" || this.state.kind !== "attached" || next.url !== this.state.url) this.remote?.closeAll();
+    const arrived = next.kind === "attached" && (this.state.kind !== "attached" || next.url !== this.state.url);
     this.state = next;
+    if (arrived) this.onAttached?.();
     if (next.kind === "attached") return;
     this.clicks.shellGone();
     this.heldCommands.shellGone();
@@ -1442,6 +1479,7 @@ export class DesktopHost {
         await response.arrayBuffer();
         if (!response.ok) { this.log.event("browser.control_register_failed", { status: response.status }); return; }
         this.browserControlRegistration = { daemon: current, credential };
+        void this.endedAsks.tell();
         if (!this.quitting && epoch === this.browserControlEpoch) this.browserCdp?.setAvailable(true);
         this.log.event("browser.control_registered", { owner_pid: process.pid });
       } catch { this.log.event("browser.control_register_failed", { reason: "transport" }); }
@@ -1449,6 +1487,28 @@ export class DesktopHost {
       this.browserControlFlight = null;
       if (epoch !== this.browserControlEpoch) this.syncBrowserControl();
     });
+  }
+
+  /** Screen requests this host let go while it runs on: `hided` takes their questions off their threads (`ask/physical/endedAsks.ts`). */
+  endScreenAsks(ids: readonly string[]): void {
+    void this.endedAsks.end(ids);
+  }
+
+  private async postEndedAsks(ids: readonly string[]): Promise<boolean> {
+    const registration = this.browserControlRegistration;
+    if (!registration) return false;
+    try {
+      const response = await fetch(`${registration.daemon.origin}/browser-control/screens-ended`, {
+        method: "POST", headers: { Authorization: `Bearer ${registration.credential}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ owner_pid: process.pid, ids }), signal: AbortSignal.timeout(3_000),
+      });
+      await response.arrayBuffer();
+      if (!response.ok) this.log.event("ask.screen_end_failed", { status: response.status });
+      return response.ok;
+    } catch {
+      this.log.event("ask.screen_end_failed", { reason: "transport" });
+      return false;
+    }
   }
 
   private async unregisterBrowserControl(registration: { daemon: Attached; credential: string }): Promise<void> {

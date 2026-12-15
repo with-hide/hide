@@ -12,21 +12,21 @@ describe("the tray", () => {
 
   it("opens a window, switches Ask with a hotkey, and quits, each doing its own", () => {
     const done: string[] = [];
-    const template = trayTemplate({ t: korean, open: () => done.push("open"), quit: () => done.push("quit"), askHotkey: { on: false, chord: "Ctrl+Shift+Space", toggle: (on) => done.push(`hotkey:${on}`) } });
+    const template = trayTemplate({ t: korean, open: () => done.push("open"), quit: () => done.push("quit"), askHotkey: { on: true, chord: "Ctrl+Shift+Space", toggle: (on) => done.push(`hotkey:${on}`) } });
     // Doop ⑦: the switch sits right under open, one line parts them from quit, which shows the app menu's chord.
     expect(template.map((item) => item.id ?? item.type)).toEqual(["tray_open", "ask_hotkey", "separator", "tray_quit"]);
     expect(template.at(-1)).toMatchObject({ accelerator: "Control+Shift+Q", registerAccelerator: false });
     const items = template.filter((item) => item.type !== "separator");
     expect(items.map((item) => [item.label, item.type ?? "normal", item.checked])).toEqual([
       ["Hide 열기", "normal", undefined],
-      ["Ctrl+Shift+Space 단축키로 묻기", "checkbox", false],
+      ["Ctrl+Shift+Space 단축키로 묻기", "checkbox", true],
       ["Hide 종료", "normal", undefined],
     ]);
-    for (const item of items) (item.click as (menuItem: { checked: boolean }) => void)({ checked: true });
-    expect(done).toEqual(["open", "hotkey:true", "quit"]);
+    for (const item of items) (item.click as (menuItem: { checked: boolean }) => void)({ checked: false });
+    expect(done).toEqual(["open", "hotkey:false", "quit"]);
   });
 
-  it("leaves the switch out where the system has no Ask with a hotkey", () => {
+  it("leaves the switch out while Ask with a hotkey is off", () => {
     expect(trayTemplate({ t: korean, open: () => undefined, quit: () => undefined }).map((item) => item.id ?? item.type)).toEqual(["tray_open", "separator", "tray_quit"]);
   });
 });
