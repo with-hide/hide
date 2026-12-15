@@ -1209,6 +1209,18 @@ impl Core {
         Ok(value)
     }
 
+    /// The thread a Desk seat caller runs in and the window its
+    /// conversation was last asked over with the hotkey (`hide app`'s
+    /// default window).
+    pub fn desk_caller_conversation(
+        &self,
+        caller: &str,
+    ) -> Option<(u64, Option<crate::model::DeskPicked>)> {
+        let runtime = lock_recover(&self.runtime);
+        let thread = runtime.desk_caller_thread(caller)?;
+        Some((thread, runtime.desk_caller_picked(caller).cloned()))
+    }
+
     /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the
     /// operator; the runtime refuses any caller but a Hide Bot thread's
     /// agent in its seat.

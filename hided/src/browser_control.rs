@@ -43,6 +43,23 @@ const MAX_NODES: usize = 16;
 
 pub type Failure = (&'static str, &'static str);
 
+/// Why a host call (`BrowserControl::host_call`) has no answer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HostCallError {
+    /// No desktop window is registered on this machine.
+    NoWindow,
+    /// The window registry could not say which window (several, or poisoned).
+    Window(Failure),
+    /// Every request slot to the window is taken.
+    Busy,
+    /// The window did not answer within the call's time.
+    TimedOut,
+    /// The window serves no such call (an older desktop app).
+    NotServed,
+    /// The window refused the request or its answer could not be read.
+    Unreachable,
+}
+
 /// The answer to a caller whose window's capability URLs are on another
 /// machine's loopback: its page commands reach the window through Hide.
 const ELSEWHERE: Failure = (
@@ -550,6 +567,32 @@ impl BrowserControl {
         )
     }
 
+    /// A host call on this machine's window (`DesktopHost.setHostCall` in
+    /// `desktop/src/main/host.ts`): `body` posted to `path` of its gateway
+    /// with the control token, answered within `timeout` and read up to
+    /// `limit` bytes. Only this machine's window is asked; what the call
+    /// means is its caller's (`hide app` is `app_cli::forward`).
+    pub fn host_call(
+        &self,
+        path: &str,
+        body: &Value,
+        timeout: Duration,
+        limit: u64,
+    ) -> Result<Value, HostCallError> {
+        let _slot = self.acquire().map_err(|_| HostCallError::Busy)?;
+        let host = self
+            .own_host()
+            .map_err(HostCallError::Window)?
+            .ok_or(HostCallError::NoWindow)?;
+        let response =
+            post_window_with(&host, path, body, timeout).map_err(|error| match error {
+                ureq::Error::Timeout(_) => HostCallError::TimedOut,
+                ureq::Error::StatusCode(404) => HostCallError::NotServed,
+                _ => HostCallError::Unreachable,
+            })?;
+        json_answer_limit(response, limit).map_err(|_| HostCallError::Unreachable)
+    }
+
     /// Whether any desktop window is registered, here or on a linked node.
     pub fn has_window(&self) -> bool {
         matches!(self.own_host(), Ok(Some(_)) | Err(_))
@@ -827,15 +870,6 @@ fn revoke_agent() -> ureq::Agent {
         .into()
 }
 
-fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
-        .timeout_global(Some(REQUEST_TIMEOUT))
-        .max_redirects(0)
-        .proxy(None)
-        .build()
-        .into()
-}
-
 /// Every question hided asks this machine's window: a JSON body posted to
 /// `path` of its gateway with the control token, which the window checks in
 /// one place (`BrowserCdpGateway.controlled`).
@@ -844,7 +878,22 @@ fn post_window(
     path: &str,
     body: &Value,
 ) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
-    agent()
+    post_window_with(host, path, body, REQUEST_TIMEOUT)
+}
+
+fn post_window_with(
+    host: &Host,
+    path: &str,
+    body: &Value,
+    timeout: Duration,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let client: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .max_redirects(0)
+        .proxy(None)
+        .build()
+        .into();
+    client
         .post(format!("{}{path}", host.endpoint))
         .header("Authorization", format!("Bearer {}", host.token))
         .header("Content-Type", "application/json")
@@ -852,11 +901,18 @@ fn post_window(
 }
 
 /// A window's JSON answer, read up to `MAX_ANSWER_BYTES`.
-fn json_answer(mut response: ureq::http::Response<ureq::Body>) -> Result<Value, Failure> {
+fn json_answer(response: ureq::http::Response<ureq::Body>) -> Result<Value, Failure> {
+    json_answer_limit(response, MAX_ANSWER_BYTES)
+}
+
+fn json_answer_limit(
+    mut response: ureq::http::Response<ureq::Body>,
+    limit: u64,
+) -> Result<Value, Failure> {
     let bytes = response
         .body_mut()
         .with_config()
-        .limit(MAX_ANSWER_BYTES)
+        .limit(limit)
         .read_to_vec()
         .map_err(|_| unavailable())?;
     serde_json::from_slice(&bytes).map_err(|_| unavailable())
@@ -1836,5 +1892,50 @@ mod tests {
         assert!(registry.caller(pid, "/checkout").is_ok());
         registry.release(&make(token)).unwrap();
         assert!(registry.caller(pid, "/checkout").is_err());
+    }
+
+    #[test]
+    fn a_host_call_posts_with_the_control_token_and_names_why_it_has_no_answer() {
+        let registry = BrowserControl::default();
+        let body = json!({"conversationId": "thread:7", "action": {"kind": "read"}});
+        let call = |registry: &BrowserControl| {
+            registry.host_call("/echo", &body, Duration::from_secs(2), 1024)
+        };
+        assert_eq!(call(&registry).unwrap_err(), HostCallError::NoWindow);
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let token = "a".repeat(40);
+        let expected_auth = format!("authorization: bearer {token}");
+        let server = std::thread::spawn(move || {
+            use std::io::{Read, Write};
+            let answer = |status: &str, body: &str| {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = stream.read(&mut buf).unwrap();
+                let text = String::from_utf8_lossy(&buf[..n]).to_lowercase();
+                assert!(text.starts_with("post /echo http/1.1"), "{text}");
+                assert!(text.contains(&expected_auth), "{text}");
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).unwrap();
+            };
+            answer("200 OK", r#"{"status":"ok"}"#);
+            answer("404 Not Found", r#"{"error":"Not found"}"#);
+            answer("200 OK", &format!(r#"{{"pad":"{}"}}"#, "x".repeat(2048)));
+        });
+        registry
+            .register(Registration {
+                owner_pid: std::process::id() as i32,
+                endpoint: format!("http://127.0.0.1:{port}"),
+                token,
+            })
+            .unwrap();
+        assert_eq!(call(&registry).unwrap(), json!({"status": "ok"}));
+        assert_eq!(call(&registry).unwrap_err(), HostCallError::NotServed);
+        assert_eq!(call(&registry).unwrap_err(), HostCallError::Unreachable);
+        server.join().unwrap();
     }
 }

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AskBundle, AskUpdate } from "../hostAsk";
+import { safeName } from "../attachments";
 import { askCall, askKey, bundleFiles, targetWords } from "./ask";
 
 // Mission-156, E1 and E2 (the brief's decisions): ⌘Enter on macOS and Ctrl+Enter elsewhere opens Hide, Esc hides, the
@@ -9,7 +10,7 @@ import { askCall, askKey, bundleFiles, targetWords } from "./ask";
 const key = (over: Partial<{ key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing: boolean }>) => ({ key: "Enter", metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, isComposing: false, keyCode: 13, ...over });
 
 const bundle: AskBundle = {
-  v: 1,
+  v: 2,
   kind: "region",
   unit: "point",
   capturedAt: 0, readAt: 0,
@@ -52,9 +53,50 @@ describe("targetWords", () => {
     expect(targetWords(update({ state: "reading", bundle: null, target: { kind: "window", app: "Slack", title: "" } }), t)).toEqual({ name: 'ask.target.window:{"app":"Slack"}', detail: "ask.target.reading" });
     expect(targetWords(update({}), t)).toEqual({ name: 'ask.target.region:{"app":"Slack"}', detail: 'ask.target.read:{"count":1}' });
     expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t).detail).toBe("ask.target.permission");
+    // The element pointed at left the window's list before it was picked: the chip asks to pick again.
+    expect(targetWords(update({ state: "failed", bundle: null, failure: "gone" }), t).detail).toBe("ask.target.gone");
     expect(targetWords(update({ state: "failed", bundle: null, failure: "read" }), t).detail).toBe("ask.target.failed");
     expect(targetWords(update({ bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.pictureOnly");
     expect(targetWords(update({ bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.failed");
+  });
+
+  it("names a picked element by its role and short name or role alone, with a quoted text snippet", () => {
+    const pickedBundle: AskBundle = {
+      ...bundle,
+      kind: "element",
+      region: undefined,
+      picked: {
+        ref: "@s1:e4",
+        role: "button",
+        name: "보내기",
+        text: "보내기",
+        bounds: { screen: [120, 220, 60, 28], window: [20, 120, 60, 28] },
+        fullyVisible: true,
+      },
+    };
+    const named = targetWords(
+      update({
+        target: { kind: "element", app: "Slack", title: "#general", element: { role: "button", name: "보내기", snippet: "보내기" } },
+        bundle: pickedBundle,
+      }),
+      t,
+    );
+    expect(named).toEqual({
+      name: 'ask.target.element:{"app":"Slack","element":"ask.target.elementNamed:{\\"role\\":\\"ask.role.button\\",\\"name\\":\\"보내기\\"}"}',
+      detail: 'ask.target.elementQuote:{"text":"보내기"}',
+    });
+
+    const paragraph = targetWords(
+      update({
+        target: { kind: "element", app: "Aside", title: "Docs", element: { role: "paragraph", name: "", snippet: "다음 주 화요일 7시에 저녁 어때요?" } },
+        bundle: { ...pickedBundle, picked: { ...pickedBundle.picked!, role: "paragraph", name: "", text: "다음 주 화요일 7시에 저녁 어때요?" } },
+      }),
+      t,
+    );
+    expect(paragraph).toEqual({
+      name: 'ask.target.element:{"app":"Aside","element":"ask.role.paragraph"}',
+      detail: 'ask.target.elementQuote:{"text":"다음 주 화요일 7시에 저녁 어때요?"}',
+    });
   });
 });
 
@@ -66,10 +108,23 @@ describe("one send", () => {
     expect(bundleFiles({ ...bundle, image: null }, "x")).toEqual([]);
   });
 
+  // Review S2: an element's chip name (app, role, a 30-character Korean name) made a 113-byte file name, and the daemon
+  // refuses past 96 bytes, so the question was not sent.
+  it("cuts a long chip name whole characters at a time to the daemon's 96 bytes, extension included", () => {
+    const [file] = bundleFiles(bundle, `Slack · 버튼 · ${"가".repeat(30)}`);
+    const bytes = new TextEncoder().encode(file!.name).length;
+    expect(bytes).toBeLessThanOrEqual(96);
+    expect(bytes).toBeGreaterThan(90);
+    expect(file!.name).toMatch(/^Slack · 버튼 · 가+\.jpg$/);
+    expect(safeName(file!.name)).toBe(file!.name);
+  });
+
   it("goes to the bot's hotkey conversation with the bundle's lines for its agent, and opens Hide only when asked", () => {
     const call = askCall({ bot: "hide", text: "이거 뭐야?", bundle, stages: ["r-0"], intent: "k", open: false });
     expect(call.send).toMatchObject({ bot: "hide", text: "이거 뭐야?", source: "hotkey", stages: ["r-0"], intent: "k" });
     expect(call.send.context).toContain('"배포 몇 시?"');
+    // The window it was asked over goes with it, the default for `hide app` in that conversation.
+    expect(call.send.picked).toEqual({ app: bundle.app.name, pid: bundle.app.pid, window_id: bundle.window.id, title: bundle.window.title });
     expect(call.send).not.toHaveProperty("open");
     const bare = askCall({ bot: "hide", text: "이어서", bundle: null, stages: [], intent: "k2", open: true });
     expect(bare.send).toEqual({ bot: "hide", text: "이어서", mentions: [], source: "hotkey", intent: "k2", open: true });

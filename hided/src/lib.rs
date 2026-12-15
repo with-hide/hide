@@ -5,6 +5,7 @@ mod access_screen;
 pub mod agent_cli;
 pub mod agent_exec;
 pub mod always_on;
+pub mod app_cli;
 pub mod attach;
 pub mod attachments;
 pub mod automation_cli;

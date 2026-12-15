@@ -57,6 +57,11 @@ pub const REFUSALS: &[&str] = &[
     "access_core_only",
     "access_unavailable",
     "hide_offline",
+    "relay_unreachable",
+    "relay_answer_lost",
+    "relay_busy",
+    "bot_invite_stale",
+    "relay_version_mismatch",
     "bot_files_unsupported",
     origin::UNAVAILABLE,
 ];
@@ -129,6 +134,21 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
         "access_core_only" => "Run the tool on the machine where Hide's core runs",
         "access_unavailable" => "Start Hide on this machine, then run the same command again",
         "hide_offline" => "Hide is off on that computer; send again once it is on.",
+        "relay_unreachable" => {
+            "Hide's relay could not be reached from this computer; check its network, then run the same command again"
+        }
+        "relay_answer_lost" => {
+            "The command was sent but its answer did not arrive. Run the same command again: a post with the same --intent is not sent twice"
+        }
+        "relay_busy" => {
+            "That computer's relay seats are taken, or this connection already runs a command there; run the same command again in a few seconds"
+        }
+        "bot_invite_stale" => {
+            "That computer's Hide no longer holds this connection's relay key; get a new code from the bot overview and run hide bot join <code>"
+        }
+        "relay_version_mismatch" => {
+            "This hide and that computer's Hide do not read each other; update both to the same version, then run the same command again"
+        }
         "bot_files_unsupported" => {
             "Sending files over the relay is not supported yet; omit --file and send text only."
         }
@@ -193,12 +213,11 @@ pub(crate) fn answer_bootstrap(
         return (refused("access_from_pane"), None);
     }
     let call = match ask {
-        AccessAsk::Join { code, key, room } if valid_key(key) => {
-            if let Some(asked_room) = room.as_deref()
-                && relay_room != Some(asked_room)
-            {
-                return (refused("access_other_host"), None);
-            }
+        AccessAsk::RelayRoom { room } => {
+            let ours = relay_room == Some(room.as_str());
+            return (json!({"ok": true, "access": {"ours": ours}}), None);
+        }
+        AccessAsk::Join { code, key } if valid_key(key) => {
             let Some(code) = normalize_invite_code(code) else {
                 note("access.join_refused", None, "access_code_invalid");
                 return (refused("access_code_invalid"), None);

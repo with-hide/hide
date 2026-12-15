@@ -118,6 +118,26 @@ impl Window {
         }
     }
 
+    /// Waits until this window is sent a phone state (`mobile`) `accept`
+    /// takes; a window is sent the current one as it opens.
+    pub(crate) async fn mobile(&mut self, accept: impl Fn(&Value) -> bool) {
+        use futures_util::StreamExt;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let frame = tokio::time::timeout(left, self.0.next())
+                .await
+                .expect("no such phone state came")
+                .expect("the connection closed")
+                .unwrap();
+            let Message::Text(text) = frame else { continue };
+            let value: Value = serde_json::from_str(&text).unwrap();
+            if value["type"] == "mobile" && accept(&value["payload"]) {
+                return;
+            }
+        }
+    }
+
     /// Sends `kind` with `payload` and waits for the frame of type `answer`.
     pub(crate) async fn ask(&mut self, kind: &str, payload: Value, answer: &str) -> Value {
         use futures_util::StreamExt;

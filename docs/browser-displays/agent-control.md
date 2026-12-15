@@ -16,6 +16,8 @@ The registration is tied to the app PID and process birth, has a four-host cap, 
 An ambiguous multi-window registration refuses discovery instead of choosing another window.
 At most eight discovery and browser action requests are in flight, and discovery has an eight-second deadline with a 16 KiB response cap, no proxy and no redirects.
 The CLI receives only the public capability URLs; it never receives the desktop registration token or the shell's daemon token.
+The same gateway also answers the host calls other parts of the desktop host register by path (`DesktopHost.setHostCall`, `HostCall` in `desktop/src/main/browserCdp.ts`), checked with the control token after every route of its own, so a call never shadows one; each call sets its own body cap and socket wait, and the gateway knows nothing of what it does.
+hided posts one through `BrowserControl::host_call` to this machine's window only, under the same eight requests in flight, with the caller's deadline and answer cap; `hide app` is the one call today (`/app-act`, [ask-window.md, Acting inside another app](../ui-behavior/ask-window.md#acting-inside-another-app-hide-app)).
 
 CDP target creation uses authenticated `/browser-control/action` and the existing Workspace prepare/read/commit contract.
 The core inserts a distinct browser display into the capability's named area even when another area is active or the same address is already open.

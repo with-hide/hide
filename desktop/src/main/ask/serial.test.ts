@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { Cancelled, SerialChild } from "./serial";
+import { Cancelled, NotStarted, SerialChild } from "./serial";
 
 // Node itself is the child, so the test is the same on every system.
 const node = process.execPath;
@@ -12,6 +12,18 @@ describe("a serial child", () => {
     const order: string[] = [];
     await Promise.all([child.run(node, sleeper(150), 5_000, env).then(() => order.push("first")), child.run(node, sleeper(10), 5_000, env).then(() => order.push("second"))]);
     expect(order).toEqual(["first", "second"]);
+  });
+
+  it("starts a run with only what is left of its time, and never one whose time ran out while it waited", async () => {
+    const child = new SerialChild();
+    const first = child.run(node, sleeper(600), 5_000, env);
+    // Asked with 400 ms to go, behind a child that takes 600: its turn comes too late, and nothing starts.
+    const late = child.run(node, sleeper(10), 5_000, env, false, Date.now() + 400);
+    // Asked with 3 s to go: it runs with what is left, under its own cap.
+    const inTime = child.run(node, sleeper(10), 5_000, env, false, Date.now() + 3_000);
+    expect((await first).stdout).toBe("done");
+    await expect(late).rejects.toBeInstanceOf(NotStarted);
+    expect((await inTime).stdout).toBe("done");
   });
 
   it("refuses a run queued before a cancel, checked again once the child before it exited, and runs one queued after", async () => {

@@ -38,7 +38,7 @@ from .journey import STEPS, Journey, token
 from .own_runtime import OwnRuntime
 from .routes import allow_hook_records, allow_hook_route, operator_routing
 from .local import (ROUTES, TRUST, agy_home, allow_one_shot_references, claude_config, claude_session_folders,
-                    disable_hide_ai, operator_trust, pi_started, route, update_check, wrapper)
+                    disable_hide_ai, omp_set_up, operator_trust, pi_started, route, update_check, wrapper)
 from .account import WriteBack, dedicated as journey_account, write_back
 from .report import save, table_lines
 
@@ -307,6 +307,8 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             cells.settle_agent(table, key, f"CLI not installed: {kind} is not on PATH")
             continue
         extra = fake_lane.configure(kind, runtime.home, fake[key], root, local=True, key=fake_key) if fake else None
+        # What a signed-in agent's starts carry for the settings this run gives it.
+        settings = {}
         if extra is not None:
             agent["fake_env"] = sorted(extra)
         elif kind == "claude":
@@ -315,6 +317,8 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             agy_home(runtime.home, operator)
         elif kind == "pi":
             pi_started(runtime.home / entry["config"])
+        elif kind == "omp":
+            settings = omp_set_up(runtime.home)
         private = runtime.home / entry["config"] if entry["config"] else None
         if private is not None and entry["copies"] and not fake:
             # Made before the CLI's first run: any run, `--version` included,
@@ -325,6 +329,7 @@ def prepare_local(runtime, report, table, rows, measured, operator, root, fake, 
             # A fake's account carries the switch already (fake_lane.configure). After the agent's own
             # files above, which a key in one of them goes into, and before the agent first runs.
             extra, left_on = update_check(kind, runtime.home, rows[key]["fake_home"]["auto_update"])
+            extra = {**extra, **settings}
             if left_on:
                 agent["update_check"] = left_on
         launch = wrapper(runtime.bin, executables[key], operator, runtime.state, kind, runtime.home, sandbox,

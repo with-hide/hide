@@ -166,7 +166,17 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
             (&["thread", "read", "1"], &["bot", "read", "1"]),
             (&["thread", "list"], &["bot", "list", "hide"]),
         ] {
-            let (old_ran, new_ran) = (tool.run(old), tool.run(new));
+            // Hide's first check of its agents may land between the two and
+            // move the thread's `blocked`; the pair is then run again, so
+            // both words are read over one state.
+            let mut ran = (tool.run(old), tool.run(new));
+            for _ in 0..2 {
+                if ran.0.out == ran.1.out {
+                    break;
+                }
+                ran = (tool.run(old), tool.run(new));
+            }
+            let (old_ran, new_ran) = ran;
             assert!(
                 old_ran.ok && new_ran.ok,
                 "{name} {old:?}: {}\n{}",

@@ -53,18 +53,6 @@ pub const MAX_ERROR_MESSAGE_BYTES: usize = 1024;
 /// well below the relay's 90-second idle timeout so an outside command never
 /// camps on one of the room's four peer seats.
 pub const RELAY_WAIT_MAX_MS: u64 = 30_000;
-/// Maximum concurrent relay sessions one bot connection key may hold on the Mac.
-pub const MAX_SESSIONS_PER_CONNECTION: usize = 2;
-/// Maximum concurrent authenticated bot relay sessions across all bot keys on
-/// one Mac, leaving room seats for phones.
-pub const MAX_RELAY_SESSIONS: usize = 2;
-/// Each bot Noise session accepts exactly one authentication attempt (its first
-/// message); any failure refuses and closes the session.
-pub const MAX_AUTH_ATTEMPTS_PER_SESSION: usize = 1;
-/// Maximum failed bot join attempts across the relay door in a 60-second window
-/// before further join attempts are refused without touching the core lock.
-pub const MAX_FAILED_JOINS_PER_MINUTE: usize = 30;
-
 /// Whether `code` is a valid one-time invite code: 16 raw bytes in unpadded
 /// base64url (22 characters, matching QR v2).
 pub fn valid_code(code: &str) -> bool {
@@ -517,7 +505,8 @@ fn valid_intent(value: &str) -> bool {
     valid_word(value, MAX_INTENT_BYTES) && !value.starts_with('-')
 }
 
-fn valid_error_code(code: &str) -> bool {
+/// Whether `code` may stand as the code of a [`BotServerMessage::Error`].
+pub fn valid_error_code(code: &str) -> bool {
     !code.is_empty()
         && code.len() <= MAX_ERROR_CODE_BYTES
         && code.as_bytes()[0].is_ascii_lowercase()
