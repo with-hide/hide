@@ -56,6 +56,7 @@ import {
   findComposer,
   findSameNode,
   inPage,
+  insideFrame,
   isEditable,
   isFocused,
   isWritable,
@@ -233,7 +234,7 @@ const notOneBox = (): ActResult =>
   refused("element_not_found", "The box is gone, or another of the same name stands where it is, so which one to write is not certain", "Run `hide app read` and pass the ref of the one box");
 
 const outOfFrame = (): ActResult =>
-  refused("element_not_found", "The element is not wholly inside its window as it is now, so nothing is written or pressed there", "Scroll it into view with `hide app scroll <ref>`, read the window again and use the fresh ref");
+  refused("element_not_found", "The element is not wholly inside its window as it is now, so Hide goes no further there", "Scroll it into view with `hide app scroll <ref>`, read the window again and use the fresh ref");
 
 const notABox = (): ActResult =>
   refused("element_not_found", "The element is not a box that takes text: Hide writes only into a box", "Run `hide app read` and pass the ref of an input field");
@@ -625,7 +626,7 @@ export class ActHost {
    */
   private boxNow(after: ReadSession, node: AdNode): { node: AdNode } | { refusal: ActResult } {
     const same = findSameNode(after.snapshot.tree, node, after.window.bounds);
-    if (!same?.ref_id) return { refusal: findSameNode(after.snapshot.tree, node) ? outOfFrame() : notOneBox() };
+    if (!same?.ref_id) return { refusal: this.outOfView(after, node) ? outOfFrame() : notOneBox() };
     return isWritable(same) ? { node: same } : { refusal: notABox() };
   }
 
@@ -705,10 +706,16 @@ export class ActHost {
     return { status: "needs_physical", changed: false, reason, message, attempts, physical, read: after.view };
   }
 
-  /** Where a screen step may go for `node` in the latest read `after`: its fresh ref and its center, or why it may not (gone, or not wholly in the window's frame). */
+  /** Whether `node` is missed only because it does not stand in the window's frame, as it was or as the latest read has it. */
+  private outOfView(after: ReadSession, node: AdNode): boolean {
+    return !insideFrame(node, after.window.bounds) || findSameNode(after.snapshot.tree, node) !== undefined;
+  }
+
+  /** Where a screen step may go for `node` in the latest read `after`: its fresh ref and its center, or why it may not (gone, or not showing whole in the window's frame). */
   private locate(after: ReadSession, node: AdNode): { ref?: string; point: PhysicalPoint } | { refusal: ActResult } {
     const matched = findSameNode(after.snapshot.tree, node, after.window.bounds);
-    if (!matched?.bounds) return { refusal: findSameNode(after.snapshot.tree, node) ? outOfFrame() : gone() };
+    if (!matched?.bounds) return { refusal: this.outOfView(after, node) ? outOfFrame() : gone() };
+    if (!isNodeVisible(matched, after.window.bounds)) return { refusal: outOfFrame() };
     return { ...(matched.ref_id ? { ref: matched.ref_id } : {}), point: centerOf(matched.bounds, this.unit()) };
   }
 
@@ -854,7 +861,7 @@ export class ActHost {
     const session = await this.readWindow(found.window, request.conversationId);
     // Only what stands in the window's frame is pressed, in the background too: a copy of a page beside the window is never the target, and a row out of view is scrolled to first.
     const node = findSameNode(session.snapshot.tree, found.node, session.window.bounds);
-    if (!node?.ref_id) return findSameNode(session.snapshot.tree, found.node) ? outOfFrame() : gone();
+    if (!node?.ref_id) return this.outOfView(session, found.node) ? outOfFrame() : gone();
     // What is pressed is the node read now: its own words are checked again.
     if (isSendControl(node.name, node.description)) return sendByUser("This control sends");
     const pending = boxesHold(session.snapshot);
@@ -875,7 +882,12 @@ export class ActHost {
       return this.ok("ax_press", false, "the field has the focus", attempts, pressed.after);
     }
     const at = this.locate(pressed.after, node);
-    if ("refusal" in at) return at.refusal;
+    // Unless the app refused it, the press may have run: with nowhere to point a screen step, what it did is unknown, never "not done", so it is not pressed twice (principle 11).
+    if ("refusal" in at) {
+      return pressed.error && pressed.error.outcome !== "failed"
+        ? at.refusal
+        : refused("unconfirmed", "The press ran, but its effect did not show and the element does not show whole in its window", "Run `hide app read` and check what changed before pressing again");
+    }
     return this.needsPhysical(
       "Background accessibility press did not activate the element; physical click is needed",
       attempts,

@@ -1390,6 +1390,49 @@ describe("ActHost after a write and around drafts", () => {
     expect(findSameNode({ role: "window", children: [copy, box] }, box, frame)).toBe(box);
   });
 
+  it("reaches what Chrome leaves as a sliver on the window's edge by its ref alone, and never points a screen step at it", async () => {
+    // Measured in Chrome: a box scrolled past the top reads 1 high on the page's edge, unmarked; one below the view 0 high and `offscreen`.
+    const sliver = (height: number, states: string[]) => (snapshot: AdSnapshot) => {
+      for (const node of snapshot.tree.children!.find((part) => part.name === "Composer")!.children!) Object.assign(node, { bounds: { x: 20, y: 40, width: 147, height }, states });
+    };
+    for (const [over, height, answer, writes] of [
+      [{}, 1, { status: "ok", via: "set_value" }, 1],
+      [{ setValueMode: "unsupported" as const }, 1, { status: "refused", code: "element_not_found" }, 1],
+      [{}, 0, { status: "refused", code: "element_not_found" }, 0],
+    ] as const) {
+      const harness = makeHarness({ ...over, change: sliver(height, height === 0 ? ["offscreen"] : []) });
+      await readNow(harness);
+      const result = await harness.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "x" } });
+      expect(result).toMatchObject(answer);
+      expect(harness.world.writes).toHaveLength(writes);
+      if (result.status === "refused") expect(result.nextAction).toContain("hide app scroll");
+    }
+  });
+
+  it("says a press that ran without a visible effect is unconfirmed when no screen step can be pointed, so it is not pressed twice", async () => {
+    const sliver = (snapshot: AdSnapshot) => {
+      snapshot.tree.children!.find((part) => part.name === "Composer")!.children![1]!.bounds = { x: 640, y: 599, width: 40, height: 1 };
+    };
+    for (const [clickMode, code, clicks] of [["silent_noop", "unconfirmed", 1], ["unsupported", "element_not_found", 1]] as const) {
+      const harness = makeHarness({ clickMode, change: sliver });
+      await readNow(harness);
+      expect(await harness.act({ ...conversation, action: { kind: "click", ref: "@s1:e3" } })).toMatchObject({ status: "refused", code });
+      expect(harness.world.clickCalls).toHaveLength(clicks);
+    }
+  });
+
+  it("types with no ref only into a page's box, never the browser's address bar", async () => {
+    const harness = makeHarness({
+      browser: true,
+      focus: "none",
+      change: (snapshot) => {
+        composer(snapshot).bounds = { x: 20, y: 40, width: 147, height: 0 };
+      },
+    });
+    expect(await harness.act({ ...conversation, action: { kind: "type", text: "글" } })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(harness.world.typeRefs).toEqual([]);
+  });
+
   it("keeps a read within its cap when the window's own address alone would pass it, and says it was cut", async () => {
     const harness = makeHarness({
       browser: true,

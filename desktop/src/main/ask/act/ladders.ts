@@ -388,7 +388,9 @@ export function findSameNode(afterTree: AdNode, before: AdNode, frame?: AdRect):
 /**
  * Whether `node` stands wholly inside the window's own frame: a page's
  * document handed a second time beside the real one (Windows' Aside) does
- * not, nor does what is scrolled out of view.
+ * not. What is scrolled out of view may: Chromium gives it as a sliver (1
+ * high) on the frame's edge, which a background step still reaches by its
+ * ref and a screen step never may (`isNodeVisible`).
  */
 export function insideFrame(node: AdNode, frame: AdRect): boolean {
   return node.bounds !== undefined && node.bounds.width > 0 && node.bounds.height > 0 && contains(frame, node.bounds);
@@ -556,6 +558,21 @@ export function isWritable(node: AdNode): boolean {
 /** Roles of the page a browser or a web app shows (a web area on macOS, a document on Windows). */
 const PAGE_ROLES: ReadonlySet<string> = new Set(["webarea", "document"]);
 
+/**
+ * The parts of a window its message boxes are in: its pages when it shows
+ * any (a browser's own boxes, its address bar first, are no message), else
+ * the whole window.
+ */
+function boxRoots(tree: AdNode): AdNode[] {
+  const pages: AdNode[] = [];
+  const walk = (node: AdNode) => {
+    if (PAGE_ROLES.has(node.role)) pages.push(node);
+    else for (const child of node.children ?? []) walk(child);
+  };
+  walk(tree);
+  return pages.length > 0 ? pages : [tree];
+}
+
 /** Whether `node` sits in a page a browser or a web app shows. */
 export function inPage(tree: AdNode, node: AdNode): boolean {
   return (pathTo(tree, node) ?? []).some((step) => step !== node && PAGE_ROLES.has(step.role));
@@ -578,13 +595,8 @@ export function inPage(tree: AdNode, node: AdNode): boolean {
  */
 export function boxesHold(snapshot: AdSnapshot): "empty" | "text" | "unknown" {
   let held: "empty" | "text" | "unknown" = snapshot.complete ? "empty" : "unknown";
-  const pages: AdNode[] = [];
-  const findPages = (node: AdNode) => {
-    if (PAGE_ROLES.has(node.role)) pages.push(node);
-    else for (const child of node.children ?? []) findPages(child);
-  };
-  findPages(snapshot.tree);
-  const inPage = pages.length > 0;
+  const roots = boxRoots(snapshot.tree);
+  const inPage = PAGE_ROLES.has(roots[0]!.role);
   const walk = (node: AdNode) => {
     if (held === "text") return;
     if (isCut(node)) held = "unknown";
@@ -595,7 +607,7 @@ export function boxesHold(snapshot: AdSnapshot): "empty" | "text" | "unknown" {
     }
     for (const child of node.children ?? []) walk(child);
   };
-  for (const root of inPage ? pages : [snapshot.tree]) walk(root);
+  roots.forEach(walk);
   return held;
 }
 
@@ -605,7 +617,8 @@ export const isFocused = (node: AdNode): boolean => (node.states ?? []).includes
 /**
  * The box a message is written in, looked for in the whole read tree (a
  * read's element list stops at its cap): the focused box Hide may write
- * into (`isWritable`), inside the window's frame, else the
+ * into (`isWritable`), inside the window's frame and, in a window that shows
+ * a page, inside the page (`boxRoots`), else the
  * bottom-most one shown.
  */
 export function findComposer(tree: AdNode, windowBounds: AdRect): AdNode | null {
@@ -618,7 +631,7 @@ export function findComposer(tree: AdNode, windowBounds: AdRect): AdNode | null 
     }
     for (const child of node.children ?? []) walk(child);
   };
-  walk(tree);
+  boxRoots(tree).forEach(walk);
   return focused ?? bottom;
 }
 
