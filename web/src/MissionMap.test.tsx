@@ -235,6 +235,17 @@ it("keeps a put-away mission's decision to answer with no 내 차례 head, as th
     expect(map.q('[data-mission-banner="decision"] [data-mission-question]')?.textContent).toBe("Which base for the screen PR?");
     expect(map.q("[data-mission-option]")).not.toBeNull();
     expect(map.q("[data-mission-turn-head]")).toBeNull();
+    expect(map.q("[data-mission-put-away]")).toBeNull();
+  } finally { await map.unmount(); }
+});
+
+it("puts the mission away from the head of its 내 차례, with the sidebar row's own event (with-hide/hide#3995)", async () => {
+  const map = await mount({ items: [asked()] });
+  try {
+    const put = map.q("[data-mission-put-away]")!;
+    expect(put.textContent).toBe("Put away");
+    await act(async () => put.click());
+    expect(map.events).toEqual([{ schema_version: 2, kind: "mission_put_away", payload: { mission: "mission-1" } }]);
   } finally { await map.unmount(); }
 });
 

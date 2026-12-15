@@ -1035,7 +1035,7 @@ test("a preview alone in its area offers its menu without the splits it cannot m
     // deletion (B11).
     const sentBefore = layoutEvents(stack);
     const alone = await tabMenuRows(page, page, "f01.txt");
-    expect(alone.map((row) => row.id)).toEqual(["new_tab", "keep_open", "split", "copy_path", "select_in_tree", "close_view"]);
+    expect(alone.map((row) => row.id)).toEqual(["new_tab", "keep_open", "split", "copy_path", "select_in_tree", "close_view", "close_all_views"]);
     expect(alone.map((row) => row.label)).toEqual(["New tab", "Keep open", "Split", "Copy path", "Select in File Tree", "Close view"]);
     expect(alone.find((row) => row.id === "split")).toMatchObject({ disabled: true, reason: "This is the only view in its area." });
     expect(layoutEvents(stack)).toBe(sentBefore);
@@ -1060,10 +1060,10 @@ test("a pinned view has no Keep open and, beside another area, can move there", 
     await tabMenu(page, page, "f04.txt", "split_right");
     await expect.poll(() => shape(page)).toBe("(f02.txt >f03.txt) | @(>f04.txt)");
     const left = await tabMenuRows(page, area(page, 0), "f02.txt");
-    expect(left.map((row) => row.id)).toEqual(["new_tab", ...SPLITS, "move_right", "copy_path", "select_in_tree", "close_view"]);
+    expect(left.map((row) => row.id)).toEqual(["new_tab", ...SPLITS, "move_right", "copy_path", "select_in_tree", "close_view", "close_all_views"]);
     expect(left.every((row) => !row.disabled)).toBe(true);
     const right = await tabMenuRows(page, area(page, 1), "f04.txt");
-    expect(right.map((row) => row.id)).toEqual(["new_tab", "split", "move_left", "copy_path", "select_in_tree", "close_view"]);
+    expect(right.map((row) => row.id)).toEqual(["new_tab", "split", "move_left", "copy_path", "select_in_tree", "close_view", "close_all_views"]);
     expect(right.find((row) => row.id === "split")).toMatchObject({ disabled: true, reason: "This is the only view in its area." });
   } finally { stopStack(stack); }
 });

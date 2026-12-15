@@ -224,6 +224,11 @@ enum ViewLayoutAction {
         #[serde(default)]
         discard: bool,
     },
+    /// Close all views: the tabs of the strip the operator pressed, as its
+    /// frame drew them, so a tab that came after it stays.
+    CloseMany {
+        display_ids: Vec<String>,
+    },
     KeepOpen {
         display_id: String,
     },
@@ -2264,6 +2269,9 @@ impl Runtime {
                 // lane-desk-pair-view D-07's move into the list).
                 return self.close_view_display(&key, &display_id, pending_save, discard);
             }
+            ViewLayoutAction::CloseMany { display_ids } => {
+                return self.close_view_displays(&key, &display_ids);
+            }
             ViewLayoutAction::Retry { display_id } => {
                 return self.retry_view_display(&key, &display_id);
             }
@@ -3171,32 +3179,14 @@ impl Runtime {
         pending_save: Option<FileSavePayload>,
         discard: bool,
     ) -> bool {
-        let Some(place) = self.view_place(key, display_id) else {
-            return self.close_absent_display(key, display_id);
-        };
-        let Some(display) = self.view_display(key, display_id) else {
+        let Some(display) = self.view_display(key, display_id).cloned() else {
             return self.close_absent_display(key, display_id);
         };
         if self.refuse_fixed_view(key, display_id, "close") {
             return false;
         }
-        let (path, kind, committed) = (display.path.clone(), display.kind, display.committed);
-        let origin = display.origin.clone();
-        let source = self.display_source_of(key, display);
-        let tab = display.tab_id.clone();
-        // A document can show in another Workspace too, a file a terminal
-        // link opened where the operator was, or on Desk's desk, and stays
-        // open for it (PRD desk-own-desk D-11).
-        let shared = match &tab {
-            Some(tab) => self.every_view().any(|(view, other)| {
-                other.tab_id.as_ref() == Some(tab) && (&view != key || other.id != display_id)
-            }),
-            None => self.view_displays(key).any(|other| {
-                other.id != display_id && other.shows_from(origin.as_ref(), &path, kind, committed)
-            }),
-        };
-        if let Some(tab_id) = tab.as_ref()
-            && !shared
+        if let Some(tab_id) = display.tab_id.as_ref()
+            && !self.view_shared(key, &display)
         {
             if let Some(save) = pending_save {
                 return self.start_file_save_then_close(tab_id.clone(), save, Some(key.clone()));
@@ -3208,29 +3198,104 @@ impl Runtime {
                     .tabs
                     .iter()
                     .find(|held| &held.id == tab_id)
-                    .map_or(path.as_str(), |held| held.label.as_str());
+                    .map_or(display.path.as_str(), |held| held.label.as_str());
                 let message = format!(
                     "{label} has changes that are not saved, so its last view stays open; close it with Save or Don't Save"
                 );
                 self.set_error("view_layout.unsaved", message, false);
                 return true;
             }
-            let changed = self.close_file_tab_now(tab_id);
-            self.close_emptied_lane(key);
-            return changed;
         }
-        let _ = self.change_view_layout(key, &place, |layout, _| {
-            let removed = layout.remove(display_id).is_some();
-            Ok(((), removed))
-        });
-        if tab.is_none()
-            && !shared
-            && kind == DisplayKind::File
-            && let Some((workspace_id, checkout_id)) = source
-        {
-            self.cancel_document_read(&workspace_id, &checkout_id, &path);
+        let changed = self.remove_view_display(key, &display);
+        self.close_emptied_lane(key);
+        changed
+    }
+
+    /// Close all views (with-hide/hide#3988): every display named goes as its
+    /// own close would take it, but for a run's summary card, which is fixed,
+    /// and a document with unsaved work, which stays as it is, asked about
+    /// only when it is closed alone. One already gone is passed over, so the
+    /// same close sent twice changes nothing the second time. The desk
+    /// settles once, after the last, so no tab about to close comes in front
+    /// on the way.
+    fn close_view_displays(&mut self, key: &WorkspaceKey, display_ids: &[String]) -> bool {
+        let (mut closed, mut kept) = (0, 0);
+        for id in display_ids {
+            let Some(display) = self.view_display(key, id).cloned() else {
+                continue;
+            };
+            let unsaved = display
+                .tab_id
+                .as_ref()
+                .is_some_and(|tab| self.document_kept(tab));
+            if unsaved || display.is_run_summary() {
+                kept += 1;
+                continue;
+            }
+            self.remove_view_display(key, &display);
+            closed += 1;
+        }
+        crate::diagnostic!(serde_json::json!({
+            "component": "view_areas",
+            "kind": "view_layout.closed_many",
+            "device": key.0,
+            "asked": display_ids.len(),
+            "closed": closed,
+            "kept": kept,
+        }));
+        if closed == 0 {
+            return false;
         }
         self.close_emptied_lane(key);
+        true
+    }
+
+    /// Whether another display shows the document of `display`. A document
+    /// can show in another Workspace too, a file a terminal link opened where
+    /// the operator was, or on Desk's desk, and stays open for it (PRD
+    /// desk-own-desk D-11).
+    fn view_shared(&self, key: &WorkspaceKey, display: &Display) -> bool {
+        match &display.tab_id {
+            Some(tab) => self.every_view().any(|(view, other)| {
+                other.tab_id.as_ref() == Some(tab) && (&view != key || other.id != display.id)
+            }),
+            None => self.view_displays(key).any(|other| {
+                other.id != display.id
+                    && other.shows_from(
+                        display.origin.as_ref(),
+                        &display.path,
+                        display.kind,
+                        display.committed,
+                    )
+            }),
+        }
+    }
+
+    /// Takes one display out, closing the document no other display shows.
+    /// The callers settled that nothing unsaved goes with it, and settle the
+    /// lane after it (`close_emptied_lane`).
+    fn remove_view_display(&mut self, key: &WorkspaceKey, display: &Display) -> bool {
+        let shared = self.view_shared(key, display);
+        if let Some(tab_id) = display.tab_id.as_ref()
+            && !shared
+        {
+            return self.close_file_tab_now(tab_id);
+        }
+        let Some(place) = self.view_place(key, &display.id) else {
+            return false;
+        };
+        let source = self.display_source_of(key, display);
+        let _ = self.change_view_layout(key, &place, |layout, _| {
+            let removed = layout.remove(&display.id).is_some();
+            Ok(((), removed))
+        });
+        if display.tab_id.is_none()
+            && !shared
+            && display.kind == DisplayKind::File
+            && let Some((workspace_id, checkout_id)) = source
+        {
+            self.cancel_document_read(&workspace_id, &checkout_id, &display.path);
+        }
         true
     }
 
