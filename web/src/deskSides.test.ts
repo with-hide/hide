@@ -153,7 +153,7 @@ describe("each bot room's right side", () => {
     actions.openDeskThread(4, "hide");
     named = [];
     useUiStore.getState().setScreen({ kind: "main" });
-    actions.openDeskThread(4, "hide", { reply: true });
+    actions.openDeskThread(4, "hide");
     expect(named).toEqual([]);
   });
 });

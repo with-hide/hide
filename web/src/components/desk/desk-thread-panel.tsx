@@ -389,7 +389,7 @@ export function ThreadHead(props: DesktopHead | PhoneHead) {
       {files}
       <ThreadPostHint post={props.post ?? null} label={name} reveals>
         <h2 className="flex min-w-0 flex-1 gap-xs truncate pl-xxs text-body font-semibold text-foreground" data-desk-thread-title={thread}>
-          <StartPress onPress={props.onStart ?? null}><span className="shrink-0 text-muted-foreground">#{thread}</span><span className="min-w-0 truncate">{title}</span></StartPress>
+          <StartPress onPress={props.onStart ?? null}><span className="shrink-0 text-muted-foreground">#{thread} </span><span className="min-w-0 truncate">{title}</span></StartPress>
         </h2>
       </ThreadPostHint>
       {/* The chips give way before the title: past their share a mission chip's name is cut short, its whole in its hint. */}

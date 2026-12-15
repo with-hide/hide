@@ -115,9 +115,12 @@ function useMessageLines({ botId, conversation, started, items, head, newer, act
   const drafts = useMemo(() => new Set(`${written} ${attached}`.split(" ").filter(Boolean).map(Number)), [written, attached]);
   const arrived = useArrivals(conversation, started, items, head);
 
+  // Read at the press, so a line's handlers stay the same while other threads move and only a changed line is drawn again.
+  const held = useRef(started);
+  held.current = started;
   const cancel = useCallback((thread: number) => {
     setFailure(null);
-    const row = [...started.values()].flat().find((one) => one.number === thread);
+    const row = [...held.current.values()].flat().find((one) => one.number === thread);
     const origin = row?.origin?.opened_by === "operator" ? { conversation: row.origin.conversation, item: row.origin.item } : null;
     void cancelThread(thread, origin).then((code) => {
       if (code === null) {
@@ -128,7 +131,7 @@ function useMessageLines({ botId, conversation, started, items, head, newer, act
       setFailure({ thread, text: t("desk.list.cancelFailed") });
       useShellStore.getState().noteDiagnostic(`desk thread cancel: ${code}`);
     });
-  }, [actions, started, t]);
+  }, [actions, t]);
   const retry = useCallback((thread: number) => {
     setFailure(null);
     void retryThread(thread).then((code) => {

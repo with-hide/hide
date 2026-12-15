@@ -141,7 +141,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const narrow = useUiStore((s) => s.deskNarrow);
   const bot = botOf(desk, place.bot);
   const botId = bot?.id ?? DEFAULT_BOT;
-  const counts = useShellStore((s) => botThreads(s.deskThreads, botId)?.counts);
+  const counts = useShellStore((s) => (bot ? botThreads(s.deskThreads, botId) : s.deskThreads)?.counts);
   useFollowMoved();
   useAnswerEndsWithItsPane();
   useDeskAgentOpens();

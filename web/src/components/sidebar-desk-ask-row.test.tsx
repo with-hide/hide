@@ -61,7 +61,7 @@ it("opens its thread asking for the reply box's keyboard", async () => {
     root.render(<TooltipProvider><ul><SidebarDeskAskRow ask={ask()} inset="0" actions={actions} /></ul></TooltipProvider>);
   });
   await act(async () => document.querySelector<HTMLElement>("[data-desk-ask-open='7']")!.click());
-  expect(opened).toHaveBeenCalledWith(7, undefined, { reply: true });
+  expect(opened).toHaveBeenCalledWith(7);
 });
 
 const threadRowOf = (unread: boolean): DeskThreadRow => ({ number: 7, opener: { kind: "operator" }, at_unix_ms: 1, last_at_unix_ms: 1, agent: "claude", title: "1.3.1 서명 확인해 줘", text: "1.3.1 서명 확인해 줘", text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 1, state: "asking", wait: null, unread, mark: "turn", mark_read: !unread, blocked: null, rev: 1 });
@@ -182,7 +182,7 @@ it("opens the View at once on the thread's desk from its chip, and the thread's 
   expect(sent.filter((event) => event.kind === "desk_view_open").map((event) => event.payload)).toEqual([{ kind: "output", device_id: "local", checkout: "/work/lecture", id: "v1", thread: 7 }]);
   opened.mockClear();
   await act(async () => document.querySelector<HTMLElement>("[data-desk-read-open='7']")!.click());
-  expect(opened).toHaveBeenCalledWith(7, undefined, { reply: true });
+  expect(opened).toHaveBeenCalledWith(7);
 });
 
 // mission-147 (operator decision 2026-12-11): a mission a thread started has no row of its own; the thread's row stands for
@@ -212,7 +212,7 @@ it("wears a chip for each mission it stands for, edged while one waits on the op
   expect(map).toHaveBeenCalledWith("mission-2");
   expect(opened).not.toHaveBeenCalled();
   await act(async () => document.querySelector<HTMLElement>("[data-desk-work-open='7']")!.click());
-  expect(opened).toHaveBeenCalledWith(7, undefined, { reply: true });
+  expect(opened).toHaveBeenCalledWith(7);
 });
 
 it("wears the chips on the thread's 내 차례 line too, and none on a thread that stands for no mission", async () => {

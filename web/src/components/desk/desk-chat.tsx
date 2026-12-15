@@ -1,4 +1,4 @@
-import { ChevronDownIcon, ChevronUpIcon, CircleHelpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, FileTextIcon, FolderPlusIcon, HouseIcon, LockIcon, RepeatIcon, SearchIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon, WrenchIcon } from "lucide-react";
+import { ChevronDownIcon, ChevronUpIcon, CopyIcon, CornerDownLeftIcon, FilePenIcon, FileSearchIcon, HouseIcon, LockIcon, ShieldIcon, SlidersHorizontalIcon, SquareTerminalIcon, TerminalIcon } from "lucide-react";
 import { createContext, Fragment, memo, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { sameData, useSteady } from "../../steady";
 import { BotFace, HideBotFace, type DeskBotFaceOf } from "../bot-mark";
@@ -856,13 +856,16 @@ function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: {
   const { t } = useInterfaceTranslation();
   const size = useContext(ChatSize);
   // A letter to a thread tells it something; every other one, the conversation's own answer to its bot too, is sent.
-  const toThread = useShellStore((s) => item.thread !== undefined && conversationBot(s.deskThreads, item.thread) === null);
   const sent = item.kind === "handed";
+  const toThread = useShellStore((s) => sent && item.thread !== undefined && conversationBot(s.deskThreads, item.thread) === null);
   const name = item.thread !== undefined
     ? <TalkPeer thread={item.thread} name={item.name} onMention={onMention} />
     : <SessionChip session={letter.peer ?? handedSession(item)} look="plain" status onPress={sessionPress(onOpen, item.pane_id)} />;
   const read = sent ? t(item.read ? "desk.handed.read" : "desk.handed.unread") : null;
   const wants = item.letter_kind === "request" || item.letter_kind === "block" ? t(LETTER_WANTS[item.letter_kind]) : null;
+  // What the line says after the name: whether what it told a thread was read; what an answer to the conversation, or a letter it got, says.
+  const words = mentionWords(letter.first);
+  const note = item.thread === undefined ? [wants, read ?? words] : toThread ? [read] : sent ? [words] : [wants, words];
   const data = sent
     ? { "data-desk-item": "handed", "data-desk-handed": item.letter_kind === "request" ? "request" : "letter", "data-desk-handed-read": item.read ? "true" : "false" }
     : { "data-desk-item": "letter", "data-desk-letter-kind": item.letter_kind };
@@ -871,7 +874,7 @@ function DeskLetter({ item, letter, open, onToggle, onOpen, onMention, link }: {
       {size === "phone" ? (
         <RailLetter letter={letter} open={open} onToggle={onToggle} link={link} size={size} at={sent ? null : item.at_ms} name={name} trail={read} words={markedWords(onMention)} />
       ) : (
-        <RailLetterLine letter={letter} tag={sent ? (toThread ? "told" : "sent") : "received"} open={open} onToggle={onToggle} link={link} name={name} note={[wants, read ?? mentionWords(letter.first)].filter(Boolean).join(" · ")} words={markedWords(onMention)} />
+        <RailLetterLine letter={letter} tag={sent ? (toThread ? "told" : "sent") : "received"} open={open} onToggle={onToggle} link={link} name={name} note={note.filter(Boolean).join(" · ")} words={markedWords(onMention)} />
       )}
     </div>
   );
@@ -1392,17 +1395,6 @@ export function foundIn(rows: readonly DeskRow[], hit: DeskFound): { list: strin
 const HIDE_FACE: DeskBotFaceOf = { default: true, name: "", look: null, photo: null };
 const NO_CHIPS: readonly DeskSessionChip[] = [];
 
-/** Each example's mark, by the example (`deskExamples.ts`). */
-const EXAMPLE_MARKS: Record<(typeof START_EXAMPLES | typeof PROJECT_EXAMPLES)[number]["id"], typeof SearchIcon> = {
-  help: CircleHelpIcon,
-  agents: SearchIcon,
-  add_project: FolderPlusIcon,
-  automation: RepeatIcon,
-  summary: FileTextIcon,
-  find_three: SearchIcon,
-  fix: WrenchIcon,
-};
-
 /**
  * A bot's room with no thread yet (D-68, B2; hide-bot-threads B5; Doop page
  * gXHqHAqJfg ③): the room's bot's face, what to hand it and what it does,
@@ -1422,11 +1414,9 @@ export function DeskEmpty({ bot, project, onExample }: { bot: DeskBotFaceOf | nu
       <p className="mt-xs whitespace-normal break-keep text-body text-muted-foreground">{t(project ? "desk.empty.body" : "desk.empty.bodyStart")}</p>
       <ul className="mt-xl grid w-full min-w-0 grid-cols-1 gap-sm @lg/empty:grid-cols-2">
         {examples.map((example) => {
-          const Mark = EXAMPLE_MARKS[example.id];
           return (
             <li key={example.id} className="flex min-w-0">
               <RowButton className="items-start gap-sm rounded-md border border-border px-md py-sm text-body text-subtle-foreground hover:text-foreground" data-desk-example={example.id} onClick={() => onExample(t(example.text))}>
-                <span className="flex h-lh shrink-0 items-center"><Mark aria-hidden="true" className="size-(--size-icon-sm) text-muted-foreground" /></span>
                 <span className="flex min-w-0 flex-1 flex-col gap-xxs">
                   <span className="whitespace-normal break-keep" data-desk-example-words="true">{t(example.text)}</span>
                   <span className="text-micro text-muted-foreground">{example.readOnly ? `${t(example.kind)} · ${t("desk.empty.readOnly")}` : t(example.kind)}</span>

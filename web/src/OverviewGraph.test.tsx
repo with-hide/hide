@@ -167,7 +167,7 @@ it("lists a Hide Bot thread that asks the operator, whose press opens its replie
     expect(item?.textContent).toContain("compare the gallery captures");
     expect(item?.textContent).toContain("Dark mode too?");
     await act(async () => item!.querySelector("button")!.click());
-    expect(opened).toHaveBeenCalledWith(3, undefined, { reply: true });
+    expect(opened).toHaveBeenCalledWith(3);
   } finally { await act(async () => root.unmount()); }
 });
 

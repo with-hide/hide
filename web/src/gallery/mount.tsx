@@ -47,6 +47,7 @@ import { SharedPartsScene } from "./SharedPartsScene";
 import { DeskScene } from "./DeskScene";
 import { DeskThreadScene } from "./DeskThreadScene";
 import { HideBotScene } from "./HideBotScene";
+import { HideBotTalkScene } from "./HideBotTalkScene";
 import { PracticeScene, practiceSceneParams } from "./PracticeScene";
 import { PALETTE_HIDE_CLASS } from "../theme";
 
@@ -168,6 +169,11 @@ export function mountGallery(root: Root) {
     if (scene === "hide-bot") {
       document.title = "hide · Hide Bot scene";
       root.render(<StrictMode><HideBotScene params={params} /></StrictMode>);
+      return;
+    }
+    if (scene === "hide-bot-talk") {
+      document.title = "hide · Hide Bot conversation scene";
+      root.render(<StrictMode><HideBotTalkScene params={params} /></StrictMode>);
       return;
     }
     if (scene === "desk") {
