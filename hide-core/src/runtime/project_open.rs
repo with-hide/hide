@@ -183,7 +183,6 @@ impl Runtime {
                 confirmed_outside_home: None,
                 request_id: None,
                 temporary: opener.map(|registration| crate::model::TemporaryProject {
-                    guest: false,
                     opener: Some(registration),
                 }),
             }));

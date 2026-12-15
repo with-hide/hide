@@ -2919,11 +2919,10 @@ impl Runtime {
                 false
             }
             Event::GuestPanes(payload) => {
-                if self.guests_resumed && !payload.resumed {
-                    return false;
-                }
+                // A tap can read the flag before resume ends and collect a
+                // newer list afterwards. Keep both the list and readiness.
                 let first = !self.guests_resumed && payload.resumed;
-                self.guests_resumed = payload.resumed;
+                self.guests_resumed |= payload.resumed;
                 let changed = self.snapshot.navigator.guest_panes != payload.guests;
                 if changed {
                     self.snapshot.navigator.guest_panes = payload.guests;
