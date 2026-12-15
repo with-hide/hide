@@ -1855,6 +1855,8 @@ pub enum DeskNotice {
     /// The message starts with a command Desk keeps from this agent (its
     /// definition's `[desk] left_out`), so it was not sent.
     CommandLeftOut,
+    /// An older part of this conversation could not be read.
+    HistoryGap,
     /// A notice this build no longer makes or does not know, read from a
     /// store written by another (`blocked` and `no_ask_mode` before D-92):
     /// reading the store drops it, so it is never sent.

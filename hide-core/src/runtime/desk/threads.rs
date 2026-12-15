@@ -96,6 +96,9 @@ pub(super) struct Threads {
     migrated: Option<ThreadsMigrated>,
     lines: BTreeMap<u64, ThreadLine>,
     bodies: BTreeMap<u64, ThreadBody>,
+    /// The one owner-thread call reading this body or its older parts
+    /// outside the lock. Reports can still change or delete the thread.
+    pub(super) reading: Option<u64>,
     /// Why the folder could not be read, which refuses every post: the
     /// files stay for the build that can read them.
     unreadable: Option<String>,
@@ -220,6 +223,7 @@ impl Default for Threads {
             migrated: None,
             lines: BTreeMap::new(),
             bodies: BTreeMap::new(),
+            reading: None,
             unreadable: None,
             revs: HashMap::new(),
             next_rev: 0,
@@ -405,12 +409,30 @@ impl Threads {
             .is_none_or(|store| !store.body_pending(number) && !store.index_pending())
     }
 
+    pub(super) fn history_full(&self, number: u64) -> bool {
+        self.body(number)
+            .is_some_and(|body| body.conversation.archive.full())
+    }
+
+    /// Retry a stalled writer on admission. Leave the caller's message
+    /// with its owner until the pending batches have been acknowledged.
+    pub(super) fn retry_full_history(&self, number: u64) -> bool {
+        if !self.history_full(number) {
+            return false;
+        }
+        if let (Some(store), Some(body)) = (&self.store, self.body(number)) {
+            store.save_body(body.clone());
+        }
+        true
+    }
+
     /// Lets go of thread `number`'s body once it is on disk.
     pub(super) fn drop_body(&mut self, number: u64) {
-        if self
-            .store
-            .as_ref()
-            .is_none_or(|store| !store.body_pending(number))
+        if self.reading != Some(number)
+            && self
+                .store
+                .as_ref()
+                .is_none_or(|store| !store.body_pending(number))
         {
             self.bodies.remove(&number);
         }
@@ -427,7 +449,8 @@ impl Threads {
     /// index cannot be written over.
     pub(super) fn changed_written(&mut self, number: u64) -> Option<crate::latest_file::Written> {
         let line = self.lines.get_mut(&number)?;
-        if let Some(body) = self.bodies.get(&number) {
+        if let Some(body) = self.bodies.get_mut(&number) {
+            body.conversation.trim();
             line.summarize(body);
             if let Some(store) = &self.store {
                 store.save_body(body.clone());
@@ -855,7 +878,9 @@ impl Threads {
     pub(super) fn evict(&mut self, keep: impl Fn(u64) -> bool) {
         let store = self.store.as_ref();
         self.bodies.retain(|number, _| {
-            keep(*number) || store.is_none_or(|store| store.body_pending(*number))
+            self.reading == Some(*number)
+                || keep(*number)
+                || store.is_none_or(|store| store.body_pending(*number))
         });
     }
 

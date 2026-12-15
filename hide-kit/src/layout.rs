@@ -337,6 +337,11 @@ pub fn desk_thread_file(threads_dir: &Path, number: u64) -> PathBuf {
     threads_dir.join(format!("{number}.json"))
 }
 
+/// The numbered parts beside a thread body, for the store's checked child directory.
+pub fn desk_thread_parts(number: u64) -> String {
+    format!("{number}.parts")
+}
+
 /// Hide Bot's bots (PRD Hide Bot 2 D-06, D-09): each bot's name, face,
 /// agent, default project, words and Memory switch, beside `desk.json` and
 /// outside it, so an older Hide neither reads nor removes it; its owner is

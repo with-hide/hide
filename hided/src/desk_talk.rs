@@ -374,7 +374,7 @@ pub fn talk(
         DeskThreadCommand::Send { .. } | DeskThreadCommand::Reply { .. } => {
             send(core, attachments, keyed, caller, command)
         }
-        DeskThreadCommand::Read { wait, .. } => {
+        DeskThreadCommand::Read { wait, after, .. } => {
             let (left, seat, longest) = match road {
                 Road::Local { left, seat } => (left, seat, DESK_WAIT_MS),
                 Road::Relay { left } => (left, None, RELAY_WAIT_MS),
@@ -392,7 +392,7 @@ pub fn talk(
                 core.desk_thread_command(device, caller, command)?
             };
             if relay {
-                return outside_page(page);
+                return outside_page(page, after.is_some());
             }
             let mut page = page;
             if matches!(
@@ -421,7 +421,7 @@ const UNAVAILABLE: &str = "desk_thread_unavailable";
 /// record), cut to one relay frame with `more` and the oldest items first,
 /// with the wait's end when it has one. Words the operator or the bot wrote
 /// go as they are, a path typed in them included.
-fn outside_page(page: Value) -> Result<Value, String> {
+fn outside_page(page: Value, forward: bool) -> Result<Value, String> {
     let ended = page.get("ended").filter(|ended| !ended.is_null()).cloned();
     // A wait the connection or Hide Bot ended carries no page (B27, B29).
     if page.get("row").is_none_or(Value::is_null) {
@@ -429,8 +429,9 @@ fn outside_page(page: Value) -> Result<Value, String> {
             .map(|ended| json!({ "ended": ended }))
             .ok_or_else(|| UNAVAILABLE.to_owned());
     }
-    let mut out = serde_json::to_value(PhoneThreadPage::of_wire(page).map_err(|_| UNAVAILABLE)?)
-        .map_err(|_| UNAVAILABLE.to_owned())?;
+    let mut out =
+        serde_json::to_value(PhoneThreadPage::project(page, forward).map_err(|_| UNAVAILABLE)?)
+            .map_err(|_| UNAVAILABLE.to_owned())?;
     if let Some(ended) = ended {
         out["ended"] = ended;
     }
@@ -999,9 +1000,9 @@ mod tests {
     #[test]
     fn a_wait_that_ended_without_a_page_leaves_this_machine_as_its_end_alone() {
         assert_eq!(
-            outside_page(json!({"ended": DeskWaitEnd::BotDeleted})).unwrap(),
+            outside_page(json!({"ended": DeskWaitEnd::BotDeleted}), false).unwrap(),
             json!({"ended": DeskWaitEnd::BotDeleted})
         );
-        assert_eq!(outside_page(json!({})).unwrap_err(), UNAVAILABLE);
+        assert_eq!(outside_page(json!({}), false).unwrap_err(), UNAVAILABLE);
     }
 }

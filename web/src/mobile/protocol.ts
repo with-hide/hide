@@ -785,7 +785,7 @@ export type PhoneBotAsk = Omit<DeskThreadAsk, "ask" | "menu"> & { bot: string; a
 
 /** A call on Hide Bot's threads; `send` with `ask` answers that card, `way` saying how. */
 export type BotThreadCall =
-  | { read: { thread: number; before?: number } }
+  | { read: { thread: number; before?: number; after?: number } }
   | { list: { bot: string; before: number; since?: number } }
   | { send: { thread?: number; bot?: string; text: string; ask?: number; way?: "choice" | "direct"; intent?: string; /** The files uploaded for the box (`uploads.ts`), to a computer whose hello says `sent_files`. */ stages?: string[] } };
 
@@ -827,6 +827,7 @@ export type PhoneThreadPage = {
   items: PhoneItem[];
   /** Older items of the thread exist before `items`. */
   more: boolean;
+  newer?: boolean;
   queued: { id: number; text: string; connection?: string; from?: string }[];
   /** How many queued replies were cut to their start (`…`) to fit one frame; each is still listed. */
   queued_cut?: number;

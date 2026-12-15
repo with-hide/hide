@@ -3583,7 +3583,7 @@ export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
 export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener };
 /** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent. */
-export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
+export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "history_gap";
 export type DeskLocation = "desk" | "worktree" | "checkout";
 /**
  * A model or an effort a session offers; for a model, the one a session started with it records where that is not its id
@@ -4348,6 +4348,7 @@ export type DeskThreadPage = {
   /** Oldest first: at most 100 items or 256 KiB; `more` when older items exist, read with `before` the first item's id. */
   items: DeskItem[];
   more: boolean;
+  newer?: boolean;
   queued: DeskQueuedMessage[];
   queued_max: number;
   queued_paused: boolean;

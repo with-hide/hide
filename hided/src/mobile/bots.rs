@@ -42,6 +42,8 @@ enum Call {
         thread: u64,
         #[serde(default)]
         before: Option<u64>,
+        #[serde(default)]
+        after: Option<u64>,
     },
     List {
         bot: String,
@@ -86,7 +88,16 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
     }
     let listed = |bot: &str| bots.bot(bot).is_some();
     let value = match call {
-        Call::Read { thread, before } => json!({"read": {"thread": thread, "before": before}}),
+        Call::Read {
+            before: Some(_),
+            after: Some(_),
+            ..
+        } => return Err("invalid_request"),
+        Call::Read {
+            thread,
+            before,
+            after,
+        } => json!({"read": {"thread": thread, "before": before, "after":after}}),
         Call::List { bot, before, since } if listed(bot) => {
             json!({"list": {"bot": bot, "before": before, "since": since}})
         }
@@ -129,9 +140,9 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
 /// whitelist, a send's thread as it is.
 fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
     let shown = match call {
-        Call::Read { .. } => {
-            serde_json::to_value(PhoneThreadPage::of_wire(value).map_err(|_| "unavailable")?)
-        }
+        Call::Read { after, .. } => serde_json::to_value(
+            PhoneThreadPage::project(value, after.is_some()).map_err(|_| "unavailable")?,
+        ),
         Call::List { .. } => {
             let (rows, more) = rows_of_wire(value).map_err(|_| "unavailable")?;
             Ok(json!({"rows": rows, "more": more}))
@@ -384,6 +395,22 @@ mod tests {
         let read = call(json!({"read": {"thread": 3}})).unwrap();
         assert_eq!(core_call(&read, &bots(&[])).err(), Some("desk_off"));
         assert!(core_call(&read, &bots(&["hide"])).is_ok());
+        let next = call(json!({"read":{"thread":3,"after":12}})).unwrap();
+        let CoreCall::Call(next) = core_call(&next, &bots(&["hide"])).unwrap() else {
+            panic!("a read");
+        };
+        let hide_core::DeskThreadCall::Read(next) = *next else {
+            panic!("a thread page");
+        };
+        assert_eq!(
+            (next.thread, next.after, next.before),
+            (Some(3), Some(12), None)
+        );
+        let both = call(json!({"read":{"thread":3,"after":12,"before":17}})).unwrap();
+        assert_eq!(
+            core_call(&both, &bots(&["hide"])).err(),
+            Some("invalid_request")
+        );
         let list = call(json!({"list": {"bot": "b9", "before": 10}})).unwrap();
         assert_eq!(core_call(&list, &bots(&["hide"])).err(), Some("gone"));
         let refresh = call(json!({"list": {"bot": "hide", "before": 10, "since": 5}})).unwrap();

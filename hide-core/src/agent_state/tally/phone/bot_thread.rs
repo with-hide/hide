@@ -41,6 +41,9 @@ pub struct PhoneThreadPage {
     /// Older items exist before `items` (the core's, or the phone frame's
     /// budget left them out).
     pub more: bool,
+    /// A forward read continues after its last item.
+    #[serde(skip_serializing_if = "is_false")]
+    pub newer: bool,
     /// The replies waiting their turn, with their writer and words.
     pub queued: Vec<PhoneQueued>,
     /// How many of `queued` were cut to their start (`…`) to fit the
@@ -341,6 +344,8 @@ struct PageIn {
     items: Vec<ItemIn>,
     more: bool,
     #[serde(default)]
+    newer: bool,
+    #[serde(default)]
     queued: Vec<QueuedIn>,
     #[serde(default)]
     spawned: Vec<SpawnedIn>,
@@ -535,6 +540,11 @@ impl PhoneThreadPage {
     /// The phone's page from a `read` answer; an answer that is not a page
     /// is refused, never drawn half.
     pub fn of_wire(page: Value) -> Result<Self, serde_json::Error> {
+        Self::project(page, false)
+    }
+
+    /// Keep the edge next to the requested item when fitting a relay frame.
+    pub fn project(page: Value, forward: bool) -> Result<Self, serde_json::Error> {
         let page: PageIn = serde_json::from_value(page)?;
         let cards: Vec<CardIn> = page
             .cards
@@ -551,6 +561,9 @@ impl PhoneThreadPage {
             .into_iter()
             .filter_map(|item| phone_item(item, &cards))
             .collect();
+        if forward {
+            items.reverse();
+        }
         let (head_text, head_cut) = capped(plain_mentions(&page.head.text, &page.head.mentions));
         let mut page = Self {
             row: PhoneThreadRow::of(&page.row),
@@ -569,6 +582,7 @@ impl PhoneThreadPage {
             },
             items: Vec::new(),
             more: page.more,
+            newer: forward && page.newer,
             queued: page
                 .queued
                 .into_iter()
@@ -631,7 +645,11 @@ impl PhoneThreadPage {
             })
             .count();
         if keep < items.len() {
-            page.more = true;
+            if forward {
+                page.newer = true;
+            } else {
+                page.more = true;
+            }
             let mut kept = items.split_off(items.len() - keep);
             if kept.is_empty()
                 && let Some(newest) = items.pop()
@@ -639,6 +657,9 @@ impl PhoneThreadPage {
                 kept.push(page.share_room(newest));
             }
             items = kept;
+        }
+        if forward {
+            items.reverse();
         }
         page.items = items;
         Ok(page)
@@ -1482,6 +1503,18 @@ mod tests {
         let items: Vec<Value> = (10..16)
             .map(|id| json!({"kind": "user", "id": id, "text": long, "at_ms": id, "mentions": []}))
             .collect();
+        let forward = PhoneThreadPage::project(page(Value::Array(items.clone())), true).unwrap();
+        let first: Vec<_> = forward
+            .items
+            .iter()
+            .map(|item| match item {
+                PhoneItem::User { id, .. } => *id,
+                _ => 0,
+            })
+            .collect();
+        assert_eq!(first, [10, 11, 12, 13]);
+        assert!(forward.newer);
+        assert!(wire_len(&forward) <= super::super::FRAME_LIMIT);
         let page = PhoneThreadPage::of_wire(page(Value::Array(items))).unwrap();
         let ids: Vec<u64> = page
             .items

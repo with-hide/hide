@@ -11,6 +11,7 @@ import { ThreadPostHint } from "./thread-post-hint";
 import { ArrowUpRightIcon, ChevronLeftIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ENDED_JOB_STATES, textMentions } from "../../desk";
+import { keepThreadWindow } from "../../threadHistory";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -66,12 +67,13 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * another thread drops it. An earlier read asked before a sweep
  * is dropped when it answers after it, and the next scroll up asks again.
  */
-export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void; reach: (through: number) => void } {
+export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void; later: () => void; reach: (through: number) => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
   // Once earlier replies were loaded, a re-read keeps every item older than the new page, the ones that slid off the
   // newest page between two reads too.
   const earlierLoaded = useRef(false);
   const asked = useRef(0);
+  const paging = useRef<string | null>(null);
   const current = useRef(thread);
   // Which sweep the reads answer for: a read asked under an older one is dropped.
   const swept = useRef(sweep);
@@ -84,6 +86,7 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   useEffect(() => {
     current.current = thread;
     earlierLoaded.current = false;
+    paging.current = null;
     pending.current = null;
     checking.current = null;
     setHeld({ page: null, state: "reading" });
@@ -130,43 +133,62 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
       const carried = new Set(answer.value.items.map((item) => item.id));
       setHeld((now) => {
         // The earlier items kept are those held before the newest page's first, by where they stand: a message keeps the number it was taken with, so the order of the numbers is not the thread's.
+        // A refresh while reading away from the end must not join two disjoint pages.
+        if (now.page?.newer) return { state: "ready", page: { ...answer.value, items: now.page.items, more: now.page.more, newer: true, gone_threads: goneOf(now.page, answer.value) } };
         const shown = now.page?.items ?? [];
         const at = shown.findIndex((item) => item.id === first);
         const kept = earlierLoaded.current ? (at >= 0 ? shown.slice(0, at) : shown.filter((item) => !carried.has(item.id))) : [];
-        return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more, gone_threads: goneOf(now.page, answer.value) } : answer.value, state: "ready" };
+        if (!kept.length || !now.page || (at < 0 && answer.value.more)) return { page: answer.value, state: "ready" };
+        const items = keepThreadWindow([...kept, ...answer.value.items], true);
+        return { page: { ...answer.value, items, more: now.page.more || items.length < kept.length + answer.value.items.length, gone_threads: goneOf(now.page, answer.value) }, state: "ready" };
       });
     });
     // The held earlier replies' chips, checked once a sweep whatever the newest reads do.
     resume();
   }, [thread, rev, sweep]);
-  // The replies before the held ones, or every reply back to `through` (a find's hit on an older page) in one read.
-  const readEarlier = useCallback((through?: number) => {
-    const before = held.page?.items[0]?.id;
-    // A find's hit already held needs no read: by the item, since a number does not say where it stands.
-    if (before === undefined || (through !== undefined && (held.page?.items ?? []).some((item) => item.id === through))) return;
+  // Read one adjacent page, or jump directly to the page of a find hit.
+  const move = useCallback((way: "before" | "after" | "through", through?: number) => {
+    const shown = held.page;
+    if (!shown || (through !== undefined && shown.items.some((item) => item.id === through))) return;
+    const cursor = way === "through" ? through : way === "after" ? shown.items.at(-1)?.id : shown.items[0]?.id;
     const round = sweeps.current;
-    void callDeskThreads({ read: through === undefined ? { thread, before } : { thread, before, through } }).then((answer) => {
-      // Asked before a sweep, it may name a thread the sweep took as kept: the next scroll up asks again.
+    const key = `${thread}:${round}:${way}:${cursor}`;
+    if (cursor === undefined || paging.current === key) return;
+    paging.current = key;
+    void callDeskThreads({ read: { thread, [way]: cursor } }).then((answer) => {
+      if (paging.current !== key) return;
+      paging.current = null;
       if (!answer.ok || current.current !== thread || round !== sweeps.current) return;
+      const incoming = answer.value;
       setHeld((now) => {
-        // Another thread, or the same earlier replies already in front: this answer is for a page no longer drawn.
-        if (!now.page || now.page.items[0]?.id !== before) return now;
         const page = now.page;
+        if (!page) return now;
         earlierLoaded.current = true;
-        return { state: now.state, page: { ...page, items: [...answer.value.items, ...page.items], more: answer.value.more, gone_threads: goneOf(page, answer.value) } };
+        if (way === "through") return { state: now.state, page: incoming };
+        const forward = way === "after";
+        if ((forward ? page.items.at(-1)?.id : page.items[0]?.id) !== cursor) return now;
+        const joined = forward ? [...page.items, ...incoming.items] : [...incoming.items, ...page.items];
+        const items = keepThreadWindow(joined, forward);
+        const cut = items.length < joined.length;
+        const more = forward ? page.more || cut : incoming.more;
+        const newer = forward ? incoming.newer : page.newer || cut;
+        const gone = goneOf(page, incoming);
+        const visible = cut ? new Set(namedThreads({ ...page, items, gone_threads: [] })) : null;
+        return { state: now.state, page: { ...page, items, more, newer, gone_threads: visible ? gone.filter((id) => visible.has(id)) : gone } };
       });
-      // This page's chips are named by its own read; the ones held before it wait on the sweep's check.
       resume();
     });
   }, [held.page, thread]);
-  const earlier = useCallback(() => readEarlier(), [readEarlier]);
+  const earlier = useCallback(() => move("before"), [move]);
+  const later = useCallback(() => move("after"), [move]);
+  const reach = useCallback((id: number) => move("through", id), [move]);
   useEffect(() => {
     // The first post is the page's head, not an item; it names projects as a reply does.
     const head = held.page ? ({ kind: "user", id: 0, text: held.page.head.text, at_ms: held.page.head.at_unix_ms, mentions: held.page.head.mentions } as DeskItem) : null;
     noteShownThread(thread, held.page && head ? [head, ...held.page.items] : null);
     return () => noteShownThread(thread, null);
   }, [thread, held.page]);
-  return { ...held, earlier, reach: readEarlier };
+  return { ...held, earlier, later, reach };
 }
 
 /** The threads the chips of a held page name, each once, less the ones it already knows are gone. */

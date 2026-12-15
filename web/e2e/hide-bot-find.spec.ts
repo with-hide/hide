@@ -11,7 +11,7 @@ import { screenshot } from "./wire";
 
 /** Threads past the room's newest 50, so its oldest post is not listed, and replies past a page's 100. */
 const THREADS = 60;
-const REPLIES = 150;
+const REPLIES = 1200;
 /** The oldest post, whose word stands past the 1 KiB its row holds. */
 const LONG = `오래된 점검 글 ${"x".repeat(1100)} PORT`;
 
@@ -29,8 +29,28 @@ function files(): ThreadFiles {
     at_ms: at + index, state: "done", thought_ms: null, mentions: [], missions: [],
   }));
   body.conversation.next_id = REPLIES + 2;
+  // The oldest 800 were written in eight parts. All other threads still
+  // have the version-one body an upgrade opens without converting it.
+  const parts = { thread: THREADS, files: {} as Record<string, string> };
+  const pages = new Map<number, Record<number, number>>();
+  for (let number = 1; number <= 8; number++) {
+    const items = body.conversation.items.splice(0, 100) as { id: number }[];
+    parts.files[`${number}.json`] = JSON.stringify({ thread: THREADS, number, items });
+    for (const { id } of items) {
+      const key = Math.floor(id / 512);
+      if (!pages.has(key)) pages.set(key, {});
+      pages.get(key)![id] = number;
+    }
+  }
+  for (const [key, ids] of pages) {
+    parts.files[`ids-${key}.json`] = JSON.stringify(ids);
+    parts.files[`copy-${key}.json`] = JSON.stringify(ids);
+  }
+  Object.assign(body, { schema_version: 2 });
+  Object.assign(body.conversation, { archive: { parts: 8, replies: 800, first_user: null, last_reply_part: 8, pins: [] } });
+  parts.files["recovery.json"] = JSON.stringify({ ...body, conversation: { ...body.conversation, items: [] } });
   Object.assign(line, { replies: REPLIES, last_reply: REPLIES + 1, seen: REPLIES + 1 });
-  return { index: JSON.stringify({ schema_version: 1, next_number: THREADS + 1, lines: made.map((one) => one.line) }), bodies: made.map((one) => JSON.stringify(one.body)) };
+  return { parts, index: JSON.stringify({ schema_version: 1, next_number: THREADS + 1, lines: made.map((one) => one.line) }), bodies: made.map((one) => JSON.stringify(one.body)) };
 }
 
 test("⌘F in a bot thread finds a reply the window has not read and brings it into view, and in the room an older post (mission-132 find) @platform", async ({ page }) => {
@@ -62,6 +82,27 @@ test("⌘F in a bot thread finds a reply the window has not read and brings it i
     await expect(bar).toHaveCount(0);
     await expect(side.locator("[data-desk-composer-input]")).toBeFocused();
     await expect(side.locator("[data-markdown-lit]")).toHaveCount(0);
+
+    // Move all the way back to today and up to the very first reply
+    // again, past both the old cap and the boundary of the live tail.
+    const scroll = side.locator("[data-desk-thread-scroll]");
+    const replies = side.locator('[data-desk-reply="done"]');
+    for (let index = 199; index < REPLIES; index += 100) {
+      await scroll.evaluate((box) => { box.scrollTop = box.scrollHeight; });
+      await expect(replies.last()).toContainText(`다른 답 ${index}`);
+      expect(await replies.count()).toBeLessThanOrEqual(200);
+    }
+    await expect(side.getByText("예전 답")).toHaveCount(0);
+    for (let index = REPLIES - 300; index >= 0; index -= 100) {
+      await scroll.hover();
+      await page.mouse.wheel(0, -1_000_000);
+      await expect(replies.first()).toContainText(index ? `다른 답 ${index}` : "PORT 8080");
+      expect(await replies.count()).toBeLessThanOrEqual(200);
+    }
+    await expect(side.locator("[data-desk-thread-earlier]")).toHaveCount(0);
+    await page.mouse.wheel(0, -1_000_000);
+    await expect(side.getByText("예전 답")).toBeInViewport();
+    await screenshot(page, "hide-bot-first-reply");
 
     // The room's own box: the room's posts, the oldest one past the 50 listed read back to.
     const room = page.locator('[data-desk-find-scope="room"]');

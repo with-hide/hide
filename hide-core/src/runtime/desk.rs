@@ -1032,6 +1032,23 @@ impl Runtime {
         Some(thread)
     }
 
+    /// Only the owner issues calls, one at a time. Mark even an already
+    /// resident body before returning to the owner: a report could evict
+    /// it before the call takes the lock again, or while it reads a part.
+    pub(crate) fn desk_thread_begin_call(
+        &mut self,
+        thread: Option<u64>,
+    ) -> Option<(u64, std::path::PathBuf)> {
+        let thread = thread.or_else(|| self.desk.threads.newest());
+        self.desk.threads.reading = thread;
+        self.desk_thread_to_load(thread)
+    }
+
+    pub(crate) fn desk_thread_end_call(&mut self, loaded: Option<u64>) {
+        self.desk.threads.reading = None;
+        self.desk_thread_let_go(loaded);
+    }
+
     /// The thread whose body an event needs and memory does not hold, so
     /// the caller reads it off the lock first.
     pub(crate) fn desk_thread_to_load(
@@ -1088,9 +1105,17 @@ impl Runtime {
     /// `seen` of a thread moves forward to `through` (D-16): its unread dot
     /// and a question's Needs You row leave.
     fn desk_thread_seen(&mut self, thread: u64, through: u64) -> bool {
+        // Older phones report the largest visible id, including synthetic
+        // gap cursors. Never let one mark any future reply read.
+        let allocated = self
+            .desk
+            .threads
+            .body(thread)
+            .map(|body| body.conversation.next_id);
         let Some(line) = self.desk.threads.line_mut(thread) else {
             return refused("thread_not_found");
         };
+        let through = through.min(allocated.max(line.newest_read()).unwrap_or(0));
         let ends = line.read_mission_ends();
         if through <= line.seen && !ends {
             return false;

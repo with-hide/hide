@@ -878,7 +878,7 @@ impl Runtime {
     /// none the conversation holds already, which a stop between the body's
     /// write and the index's leaves (engineering #11). Whether it drew any.
     pub(in crate::runtime) fn desk_draw_held(&mut self, number: u64) -> bool {
-        if self.desk.threads.body(number).is_none() {
+        if self.desk.threads.body(number).is_none() || self.desk.threads.history_full(number) {
             return false;
         }
         let Some(line) = self.desk.threads.line_mut(number) else {
@@ -1029,7 +1029,10 @@ impl Runtime {
     /// (`ThreadLine::can_go`), or when its sessions owe it a read and
     /// nothing holds it.
     pub(super) fn desk_goes(&self, line: &ThreadLine) -> bool {
-        line.can_go() || (self.desk_owes(line) && self.desk_thread_can_move(line))
+        // Keep unplaced messages and letters in their owners while a
+        // stalled archive is full. A turn already admitted can finish.
+        !self.desk.threads.history_full(line.number)
+            && (line.can_go() || (self.desk_owes(line) && self.desk_thread_can_move(line)))
     }
 
     /// The threads whose sessions have a letter or an ask open.

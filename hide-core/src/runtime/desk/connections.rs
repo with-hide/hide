@@ -108,7 +108,17 @@ impl Runtime {
     /// Why a wait on thread `thread`, read through item `after`, ends now
     /// (D-31, B8, B13), the thread's own reasons and Hide Bot switched off;
     /// none while it should wait on.
+    #[cfg(test)]
     pub(super) fn desk_wait_end(&self, thread: u64, after: Option<u64>) -> Option<DeskWaitEnd> {
+        self.desk_wait_end_with_history(thread, after, None)
+    }
+
+    pub(super) fn desk_wait_end_with_history(
+        &self,
+        thread: u64,
+        after: Option<u64>,
+        has_reply: Option<bool>,
+    ) -> Option<DeskWaitEnd> {
         if self.desk_posts() == DeskPosts::Off {
             return Some(DeskWaitEnd::HideBotOff);
         }
@@ -134,6 +144,7 @@ impl Runtime {
         // round 5, F4; `ThreadBody::placed_after`).
         let newer = match after {
             None => line.last_reply.is_some(),
+            Some(_) if has_reply.is_some() => has_reply == Some(true),
             Some(after) => self
                 .desk
                 .threads
@@ -372,7 +383,7 @@ mod tests {
             .map(|(value, _)| value)
     }
 
-    fn command(runtime: &Runtime, caller: &str, command: Value) -> Result<Value, String> {
+    fn command(runtime: &mut Runtime, caller: &str, command: Value) -> Result<Value, String> {
         runtime.desk_thread_command(caller, &serde_json::from_value(command).expect("a command"))
     }
 
@@ -433,14 +444,14 @@ mod tests {
         .unwrap();
         let tool = bot_connection(&mut runtime, "hide");
 
-        let listed = command(&runtime, &tool, json!({"list": {"limit": null}})).unwrap();
+        let listed = command(&mut runtime, &tool, json!({"list": {"limit": null}})).unwrap();
         assert_eq!(numbers(&listed), [1], "its own bot's threads alone");
-        let bots = command(&runtime, &tool, json!({"bots": {}})).unwrap();
+        let bots = command(&mut runtime, &tool, json!({"bots": {}})).unwrap();
         assert_eq!(bots["bots"].as_array().unwrap().len(), 1);
         assert_eq!(bots["bots"][0]["id"], "hide");
         assert!(
             command(
-                &runtime,
+                &mut runtime,
                 &tool,
                 json!({"read": {"thread": 1, "before": null}})
             )
@@ -448,12 +459,12 @@ mod tests {
         );
         for refused in [
             command(
-                &runtime,
+                &mut runtime,
                 &tool,
                 json!({"list": {"limit": null, "bot": "Writer"}}),
             ),
             command(
-                &runtime,
+                &mut runtime,
                 &tool,
                 json!({"read": {"thread": 2, "before": null}}),
             ),
@@ -483,7 +494,7 @@ mod tests {
         );
 
         let local = access_caller_id(crate::access::LOCAL, None);
-        let listed = command(&runtime, &local, json!({"list": {"limit": null}})).unwrap();
+        let listed = command(&mut runtime, &local, json!({"list": {"limit": null}})).unwrap();
         assert_eq!(numbers(&listed), [3, 2, 1]);
         assert!(talk(&mut runtime, &local, json!({"text": "hi", "bot": "Writer"})).is_ok());
     }
@@ -977,7 +988,7 @@ mod tests {
                 text: "done".into(),
             });
         ended(&mut bot.runtime, 0, second);
-        let read = |runtime: &Runtime, thread: u64, after: u64| -> Vec<String> {
+        let read = |runtime: &mut Runtime, thread: u64, after: u64| -> Vec<String> {
             let page = command(
                 runtime,
                 &tool,
@@ -993,7 +1004,7 @@ mod tests {
         };
         // What is placed after it: its own turn's reply, not the words the
         // turn it waited behind said meanwhile, which stand before it.
-        assert_eq!(read(&bot.runtime, 1, item), ["done"]);
+        assert_eq!(read(&mut bot.runtime, 1, item), ["done"]);
 
         // The post went to its own seat, or waits for one; either way it is
         // the number it was answered with, and so is its retry.
@@ -1045,7 +1056,7 @@ mod tests {
         let mut after = 1;
         loop {
             let page = command(
-                &runtime,
+                &mut runtime,
                 &tool,
                 json!({"read": {"thread": thread, "before": null, "after": after, "wait": false}}),
             )
@@ -1075,7 +1086,7 @@ mod tests {
         body.conversation.push(reply(6, "an earlier turn's".into()));
         runtime.desk.threads.line_mut(thread).unwrap().last_reply = Some(6);
         let page = command(
-            &runtime,
+            &mut runtime,
             &tool,
             json!({"read": {"thread": thread, "before": null, "after": 5, "wait": false}}),
         )
@@ -1091,7 +1102,7 @@ mod tests {
             for wait in [false, true] {
                 assert_eq!(
                     command(
-                        &runtime,
+                        &mut runtime,
                         &tool,
                         json!({"read": {"thread": thread, "before": null, "after": gone, "wait": wait}}),
                     ),
@@ -1118,7 +1129,7 @@ mod tests {
         let local = access_caller_id(crate::access::LOCAL, None);
         assert_eq!(
             command(
-                &runtime,
+                &mut runtime,
                 &local,
                 json!({"list": {"limit": null, "bot": "nope"}})
             )
@@ -1178,7 +1189,7 @@ mod tests {
         );
         assert_eq!(bot.runtime.desk_wait_end(1, last), None, "nothing newer");
         let waiting = command(
-            &bot.runtime,
+            &mut bot.runtime,
             &tool,
             json!({"read": {"thread": 1, "before": null, "after": last, "wait": true}}),
         )
@@ -1206,11 +1217,14 @@ mod tests {
             (&local, json!({"bots": {}})),
             (&tool, json!({"list": {"limit": null}})),
         ] {
-            assert_eq!(command(&bot.runtime, caller, command_), Err(BOT_OFF.into()));
+            assert_eq!(
+                command(&mut bot.runtime, caller, command_),
+                Err(BOT_OFF.into())
+            );
         }
         let pane = crate::workspace_control::checkout_caller_id("checkout", "/work/app");
         assert!(
-            command(&bot.runtime, &pane, json!({"list": {"limit": null}})).is_ok(),
+            command(&mut bot.runtime, &pane, json!({"list": {"limit": null}})).is_ok(),
             "an agent in a pane still reads the threads Hide Bot left"
         );
     }

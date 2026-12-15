@@ -17,6 +17,7 @@ import { hostBridge, revealHost } from "./host";
 import { windowDeviceId } from "./screenMachine";
 import { namedText, quoteOf, quotedText } from "./deskQuote";
 import { postHead, QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
+import { useThreadEdges } from "./threadHistory";
 import { useConversationFoot } from "./useConversationFoot";
 import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
@@ -1288,6 +1289,7 @@ function ThreadReplies({ thread, row, read, cards, open, views, actions, room, b
   const outside = useShellStore((s) => outsideReaches(s.access, rowBot(row)));
   const scroller = useRef<HTMLDivElement>(null);
   const stick = useConversationFoot(scroller, `desk:thread:${thread}`, true);
+  useThreadEdges(scroller, stick, items, page?.more, page?.newer, read.earlier, read.later);
   const threadJobs = useMemo(() => open.sessions.flatMap((one) => (one.card ? [one.card] : [])), [open.sessions]);
   useReadShownCards(scroller, threadJobs, actions.deskJobRead);
   // Opened from 내 차례 to answer it (operator 2026-12-03): the reply box takes the keyboard once it stands, a waiting

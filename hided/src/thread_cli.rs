@@ -16,7 +16,7 @@ use crate::env::Env;
 use crate::session_cli::{age, one_line};
 
 pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
-     hide thread read <n> [--before <item>] [--device <device id>] [--json]\n\
+     hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
      hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
@@ -38,7 +38,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 let value = args.next().filter(|value| text(value)).ok_or(USAGE)?;
                 offered.push(value.clone());
             }
-            name @ ("--limit" | "--before" | "--pane" | "--device") => {
+            name @ ("--limit" | "--before" | "--after" | "--pane" | "--device") => {
                 if options.iter().any(|(seen, _)| *seen == name) {
                     return Err(USAGE.to_owned());
                 }
@@ -76,15 +76,22 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 .transpose()?,
             bot: None,
         },
-        ("read", [number]) if allowed(&["--before", "--device"]) => DeskThreadCommand::Read {
-            thread: thread_number(number).ok_or(USAGE)?,
-            before: option("--before")
-                .map(|value| value.parse::<u64>().map_err(|_| USAGE.to_owned()))
-                .transpose()?,
-            device: option("--device").map(str::to_owned),
-            after: None,
-            wait: false,
-        },
+        ("read", [number])
+            if allowed(&["--before", "--after", "--device"])
+                && (option("--before").is_none() || option("--after").is_none()) =>
+        {
+            DeskThreadCommand::Read {
+                thread: thread_number(number).ok_or(USAGE)?,
+                before: option("--before")
+                    .map(|value| value.parse::<u64>().map_err(|_| USAGE.to_owned()))
+                    .transpose()?,
+                device: option("--device").map(str::to_owned),
+                after: option("--after")
+                    .map(|value| value.parse::<u64>().map_err(|_| USAGE.to_owned()))
+                    .transpose()?,
+                wait: false,
+            }
+        }
         _ => return Err(USAGE.to_owned()),
     };
     Ok(Cli { command, json })
@@ -363,6 +370,18 @@ fn draw_read(page: &Value, thread: u64, now: u64, spelling: Spelling) -> String 
     for item in page["items"].as_array().into_iter().flatten() {
         item_text(&mut text, item, &cards, now);
     }
+    if page["newer"] == true
+        && let Some(last) = page["items"]
+            .as_array()
+            .and_then(|items| items.last())
+            .and_then(|item| item["id"].as_u64())
+    {
+        let _ = writeln!(
+            text,
+            "\nRead later replies with hide {} read {thread} --after {last}",
+            spelling.topic()
+        );
+    }
     for message in page["queued"].as_array().into_iter().flatten() {
         let _ = writeln!(text, "\n{} · waiting to be sent", author(message, "author"));
         words(
@@ -611,6 +630,17 @@ mod tests {
                 }
             );
         }
+        assert!(matches!(
+            parse(args(&["read", "12", "--after", "40"]).iter())
+                .unwrap()
+                .command,
+            DeskThreadCommand::Read {
+                after: Some(40),
+                before: None,
+                ..
+            }
+        ));
+        assert!(parse(args(&["read", "12", "--after", "40", "--before", "50"]).iter()).is_err());
         // A thread's copied reference names the machine whose core keeps it.
         assert_eq!(
             parse(args(&["read", "11", "--device", "14ad0319"]).iter())
@@ -686,7 +716,7 @@ mod tests {
             "head": {"item": 1, "text": "@session(w1:p2 fix login) 정리해 줘", "at_unix_ms": 0,
                 "mentions": [{"kind": "session", "id": "w1:p2", "name": "fix login"}],
                 "attachments": [{"name": "a.png", "bytes": 1, "path": "/desk/a.png"}]},
-            "more": true,
+            "more": true, "newer": true,
             "items": [
                 {"kind": "reply", "id": 7, "text": "정리했어요\n둘째 줄", "at_ms": 0},
                 {"kind": "job", "id": 8, "job_id": "j1"},
@@ -706,6 +736,7 @@ mod tests {
              \n[7] Hide Bot · just now\n정리했어요\n둘째 줄\n\
              \nsession login cleanup · working\n\
              \n[9] operator answered mission-148 · just now\nquestion: 목록 열을 어떻게 할까요?\nanswer: 실시간으로 따라오게 (option 1)\n\
+             \nRead later replies with hide thread read 12 --after 9\n\
              \noperator · waiting to be sent\n하나 더\n"
         );
     }

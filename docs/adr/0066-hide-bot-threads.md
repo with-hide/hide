@@ -26,11 +26,45 @@ So however a body handed again was folded into the one that waited, the index on
 A write that fails, or a save thread that cannot start, stops the line there and drops nothing: what waits is tried again, in the same tiers, at the next save, and a wait on it is refused meanwhile.
 The agent's question to the operator (`hide thread ask`) lives whole on its thread's line, and the agent is told it asked only once the index holding it is on disk, so a question a stop cut before then is one its agent asks again (`desk_ask_unsaved`); an answer is written in the body with the newest card answered (`settled_ask`, which only grows) before the index lets the question go, and each read of a body settles the two (`ThreadLine::settle_ask`): a card the body lost is made again from the line, an answered question waits no more, and a card no index ever held is closed.
 No file is written past the cap its read takes (16 MiB for the index, 8 MiB for a body), so the file before it stays and a start never meets one it refuses.
-A line whose file is gone at a start or a read gets its body made again with its first post, the question its line holds, and nothing waiting (`desk.thread_body_lost`).
+If a body disappears, a thread without parts is rebuilt from its line's first post and open question, with no queued work (`desk.thread_body_lost`).
+A thread with parts recovers the full first post, reserved cards, part positions and last allocated id from one reduced body in `<n>.parts/recovery.json` (same 8 MiB ceiling).
+The missing live tail becomes a gap and the queue is cleared.
+If the recovery file is also missing or unreadable, the read fails without reusing any old part numbers.
+An unreadable body is always left in place.
 Numbers only grow and a removed number is never used again (D-17).
 At most 1,000 threads are kept: past it the oldest with no work left goes, and none with work does, nor a bot's source conversation (its hotkey conversation, one per bot and place, `ThreadLine::source`; mission-156), so the folder may hold more until one ends (D-18).
-A thread's conversation keeps 500 items and up to a ledger's worth of child-session end lines (2048), with ADR 0032's shared 2 MiB of text cap.
-The oldest go first at each cap and the conversation reports the number dropped.
+The live tail keeps up to 500 items plus up to 2,048 child-session ends, 2 MiB of text, 1,000 tool lines and 1 MiB of those lines.
+Past any bound, whole older items move in placement order to numbered JSON files in `<n>.parts/` (`hide-core/src/desk/thread_store/archive.rs`).
+Each part holds up to 100 items and targets 512 KiB of text and tool lines, always taking a whole item, with an 8 MiB hard limit on both write and read.
+Messages, replies, letters, child ends, questions and answers keep their ids and their stored content.
+The existing one-line and per-turn limits in [ADR 0032](0032-desk.md) can shorten tool output before storage.
+Moving to a part cuts no further lines.
+An open question or approval stays in the body with its position reserved until it settles.
+The old dropped count records only losses from earlier versions.
+
+The same writer durably writes parts, id maps and the reduced body before replacing the body.
+Once a thread has parts, each body save compares the recovery file and adds one durable replacement when its contents change, including when a new id is assigned.
+It preserves any different unpublished part and any damaged map or recovery file beside the original path with an `.unreadable-<time>` suffix and logs the move.
+Each such incident keeps at most one extra file per affected path.
+Retrying identical bytes adds none, and the folder goes with its thread.
+Each map covers 512 consecutive ids, at most 32 KiB, with a second copy so a failed map read still has a route to the item.
+A save rebuilds a damaged page from its peer.
+If both are unreadable, that page starts again with the new ids, so old ids in it can no longer locate an item directly.
+The body's count commits the contiguous range of part numbers, except the reserved positions it names.
+A stop before that replacement leaves the previous body authoritative, so uncommitted files do not appear twice.
+Pending items remain readable in memory through failed writes and coalesced saves until the owning body is committed.
+An archived question, including one replaced by a newer question, cannot be restored a second time from a stale index.
+At 32 pending batches a thread refuses new messages and questions and holds queued work while already admitted work can finish.
+The next save retries through the same failure path.
+Part files grow with the history, without space-based eviction.
+Deleting the thread, including by bot deletion or sweep, removes the folder after the index commit.
+Startup removes unreferenced folders too.
+Copy the entire stopped store, including these folders, for backup or restore.
+
+Bodies without parts retain schema 1.
+The first part changes only that body's schema to 2.
+A schema-1 reader can list its row but refuses to open or replace that body and ignores the parts directory.
+Use a current build for changes, including removal, since deleting a row on an old build can orphan its history.
 
 ### The move from one conversation
 
@@ -151,8 +185,21 @@ Above 200 older live rows, it drops the oldest rows with only an unread reply or
 A body never rides the snapshot.
 Each active or resting ask carries its desktop menu's reply count, unread flag and running-session count even when the full row was cut; the first post is fetched through the existing page call when copied from such a menu.
 A window reads a body with the call `desk_thread_call` (`read`, `list`, `send`, `cancel`, `delete`), answered by `desk_thread_result` to the asking window only, a page of at most 100 items and 256 KiB, its head (the first post) never repeated among them and never counted in the cut, so `more` says only that an older reply is left out.
-`hide thread list [--limit <n>]` (20 by default, at most 100, newest first) and `hide thread read <n> [--before <item>]` (the first post, then replies newest first up to 64 KiB) are scoped requests answered from the same pages, allowed and refused exactly as `hide session` is, a limit outside 1 to 100 or thread 0 refused `invalid_request` rather than shortened (D-05).
+`hide thread list [--limit <n>]` (20 by default, at most 100, newest first) and `hide thread read <n> [--before <item> | --after <item>]` (the first post, then a chronological page up to 64 KiB) are scoped requests answered from the same pages, allowed and refused exactly as `hide session` is, a limit outside 1 to 100 or thread 0 refused `invalid_request` rather than shortened (D-05).
 A read names a chip by its name, never its hidden form, and carries no guide.
+The single owner keeps the requested body resident until it finishes the answer, even if a report would normally evict it during an unlocked file read.
+An actual deletion still wins.
+Pages follow placement across the live tail and at most six ranges per call, by `before` going back and `after` going forward, allowing one whole item even past a page's byte budget.
+A wait on a live item can keep waiting without making a page.
+A poll anchored farther back copies the bounded body and pending references under the runtime lock, then reads up to two 32 KiB maps and six 8 MiB ranges outside it.
+A find reads one part at a time off the runtime lock, checking cancellation between parts and keeping the newest 1,000 hits plus one to detect overflow.
+A rare word can cost a scan of every part, including tool lines, though only the words of posts and replies are searched.
+An item of an unknown kind is skipped with the same diagnostic as in a live body.
+A part with no readable item is a gap.
+A `through` read starts at the hit and reports `newer` when the next page continues from its last item.
+An unreadable, missing or incomplete part yields a logged `history_gap` notice with its own paging id and leaves the other parts readable.
+The read mark cannot advance into future replies even when an older phone reports that id as the newest item.
+A forward relay or phone page keeps the earliest items that fit, a backward page the latest, so its cursor crosses no omitted items.
 An outside connection ([ADR 0023](0023-bots.md)) talks with Hide Bot through the same calls on the `thread` frame of its own credential (`hided/src/desk_talk.rs`, the core's `runtime/desk/connections.rs`, PRD external-connections D-15, D-19, D-26 to D-31): `bots` lists the bots it may talk with, `list` takes a `bot`, `read` takes `after` (the items placed after one, in the order they stand, `newer` when more wait, so the next read on from the last of them misses none; a message keeps the number it was taken with from the line into the conversation, the number `send` and `reply` answered and a retry with its `intent` answers again, so a number names an item and never says where it stands: one still waiting in the line has nothing after it yet, a wait on it ending only on a reply placed after it, and one the thread no longer holds is refused `item_not_found`) and `wait`, `send` posts to a `bot` and `reply` answers a thread, each with its words, up to eight absolute paths of files on the connection's machine, staged as the window's files are, and an `intent`; a bot connection is held to its own bot ([ADR 0023](0023-bots.md#bots)).
 Each post, queued reply and question answer keeps its writer (`deskThreadOpener`), the first post's being the thread's opener.
 A plain operator is implicit on a message. A local program adds `from` to that same operator kind, so older readers still show the operator.

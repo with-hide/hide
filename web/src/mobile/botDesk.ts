@@ -110,7 +110,7 @@ function jobOf(item: Extract<PhoneItem, { kind: "job" }>): DeskJob {
 }
 
 /** The notices the phone words; the others' answers (a sign-in, an install) are the desktop's, where they stay. */
-const PHONE_NOTICES: ReadonlySet<string> = new Set(["preparing", "host_stopped", "resume_failed", "turn_failed", "attachments_gone", "command_left_out"]);
+const PHONE_NOTICES: ReadonlySet<string> = new Set(["preparing", "host_stopped", "resume_failed", "turn_failed", "attachments_gone", "command_left_out", "history_gap"]);
 
 /** A word cut at the phone's limit ends in `…`, as a cut row's post does on the desktop. */
 function cutWords(text: string, cut: boolean | undefined): string {

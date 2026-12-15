@@ -933,7 +933,8 @@ impl Core {
         // reads it off the lock first, and the event's hold takes it in.
         let reads: Vec<_> = desk_event_threads(bytes)
             .into_iter()
-            .filter_map(|thread| self.desk_thread_read(Some(thread)))
+            .filter_map(|thread| lock_recover(&self.runtime).desk_thread_to_load(Some(thread)))
+            .map(Self::desk_thread_read)
             .collect();
         let (changed, retired_syncs) = {
             let mut runtime = lock_recover(&self.runtime);
@@ -1146,12 +1147,23 @@ impl Core {
             return Err("desk_thread_unavailable".into());
         }
         let thread = lock_recover(&self.runtime).desk_thread_call_target(&call);
-        let read = self.desk_thread_read(thread);
+        let read = self.desk_thread_begin_call(thread);
         let (value, changed, saving) = {
             let mut runtime = lock_recover(&self.runtime);
             let loaded = runtime.desk_thread_read_in(read);
-            let answered = runtime.desk_thread_call(call, surface);
-            runtime.desk_thread_let_go(loaded);
+            let window = if let crate::model::DeskThreadCall::Read(request) = &call
+                && let Some(load) =
+                    runtime.desk_history(thread, request, crate::model::DESK_THREAD_PAGE_BYTES)
+            {
+                drop(runtime);
+                let page = load();
+                runtime = lock_recover(&self.runtime);
+                Some(page)
+            } else {
+                None
+            };
+            let answered = runtime.desk_thread_call_prepared(call, surface, window);
+            runtime.desk_thread_end_call(loaded);
             let ending = runtime.desk_take_sessions_end();
             let (value, changed, saving) = answered?;
             (value, changed, (saving, ending))
@@ -1174,12 +1186,20 @@ impl Core {
         if !check_owner_thread(self, "desk.thread_command") {
             return Err("desk_thread_unavailable".into());
         }
-        let read =
-            self.desk_thread_read(crate::runtime::Runtime::desk_thread_command_target(command));
+        let read = self
+            .desk_thread_begin_call(crate::runtime::Runtime::desk_thread_command_target(command));
         let mut runtime = lock_recover(&self.runtime);
         let loaded = runtime.desk_thread_read_in(read);
-        let answer = runtime.desk_thread_command(caller, command);
-        runtime.desk_thread_let_go(loaded);
+        let window = if let Some(load) = runtime.desk_command_history(caller, command) {
+            drop(runtime);
+            let page = load();
+            runtime = lock_recover(&self.runtime);
+            Some(page)
+        } else {
+            None
+        };
+        let answer = runtime.desk_thread_command_prepared(caller, command, window);
+        runtime.desk_thread_end_call(loaded);
         answer
     }
 
@@ -1195,12 +1215,12 @@ impl Core {
         if !check_owner_thread(self, "desk.thread_talk") {
             return Err("desk_thread_unavailable".into());
         }
-        let read = self.desk_thread_read(send.thread);
+        let read = self.desk_thread_begin_call(send.thread);
         let (value, changed) = {
             let mut runtime = lock_recover(&self.runtime);
             let loaded = runtime.desk_thread_read_in(read);
             let answered = runtime.desk_thread_talk(caller, send);
-            runtime.desk_thread_let_go(loaded);
+            runtime.desk_thread_end_call(loaded);
             answered?
         };
         if changed {
@@ -1335,16 +1355,18 @@ impl Core {
         gone
     }
 
-    /// Reads thread `thread`'s body off the lock when memory does not hold
-    /// it. The caller hands it to the runtime in the same hold that uses
-    /// it (`Runtime::desk_thread_read_in`), so no report applied in between
-    /// can let it go first.
-    fn desk_thread_read(&self, thread: Option<u64>) -> Option<crate::runtime::DeskBodyRead> {
-        let (thread, dir) = lock_recover(&self.runtime).desk_thread_to_load(thread)?;
-        Some(crate::runtime::DeskBodyRead {
+    /// Reserve the body until the answer is built, including any unlocked
+    /// history read. Each caller ends the call before propagating errors.
+    fn desk_thread_begin_call(&self, thread: Option<u64>) -> Option<crate::runtime::DeskBodyRead> {
+        let load = lock_recover(&self.runtime).desk_thread_begin_call(thread);
+        load.map(Self::desk_thread_read)
+    }
+
+    fn desk_thread_read((thread, dir): (u64, std::path::PathBuf)) -> crate::runtime::DeskBodyRead {
+        crate::runtime::DeskBodyRead {
             thread,
             body: crate::desk::thread_store::read_body(&dir, thread),
-        })
+        }
     }
 
     pub fn mission_command(

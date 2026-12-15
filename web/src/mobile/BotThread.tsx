@@ -26,12 +26,13 @@ import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { missionListed } from "../notices";
 import { threadTabName } from "../threadTabs";
+import { useThreadEdges } from "../threadHistory";
 import { useConversationFoot } from "../useConversationFoot";
 import { answerMission, answerMissionNow, closeThreadLooks, goBack, openFoldedSession, openPrPage, openThreadLook, openThreadLooks, settleMissionAnswer } from "./connection";
 import { BotBoxComposer, botRefusalText, useBotBar } from "./BotBox";
 import { BotFace } from "./BotFace";
 import { deskPageOf, openerOf } from "./botDesk";
-import { answerBot, openThreadPage, pageItems, readThread, seeThread, viewThread } from "./botThreads";
+import { answerBot, openThreadPage, pageItems, readLater, readThread, seeThread, viewThread } from "./botThreads";
 import { LookViewer, LooksList, ViewingHead, lookOutputs } from "./Looks";
 import { ROW_FACE, ThreadAsks } from "../components/desk/thread-asks";
 import { outputTrayViews } from "../components/desk/output-shelf";
@@ -63,7 +64,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
     if (connected) openThreadPage(thread, rev, unlistedRev !== null);
   }, [connected, thread, rev, unlistedRev]);
   const items = useMemo(() => (page ? pageItems(page) : []), [page]);
-  const through = page?.page ? Math.max(page.page.head.item, ...items.map((item) => item.id)) : null;
+  const through = page?.page ? Math.max(page.page.head.item, ...items.map((item) => item.kind === "notice" && item.notice === "history_gap" ? 0 : item.id)) : null;
   // The computer reads the thread while its page stands, as it reads an open agent.
   const looks = usePhone((s) => s.threadLook);
   useEffect(() => {
@@ -85,7 +86,7 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const looksUp = usePhone((s) => s.threadLooks?.thread === thread);
   // The desktop's foot: the thread opens at its newest line, follows a reply while read there, and keeps the place left; its
   // box goes while the thread's 볼 것 covers it, and the foot starts again on the box drawn when it comes back.
-  useConversationFoot(scroller, `phone:${room ?? ""}:thread:${thread}`, !looksUp);
+  const stick = useConversationFoot(scroller, `phone:${room ?? ""}:thread:${thread}`, !looksUp);
   // While its 볼 것 is up, a View its sessions opened, closed or looked at moves the row, and a connection that came back
   // may have missed it: the list is read again then, and only then, as `뷰 N` asked for the first read.
   const viewsKey = `${connected}|${(made?.outputs ?? []).map((output) => `${output.id}:${Number(output.seen)}`).join(" ")}`;
@@ -109,6 +110,9 @@ export function BotThread({ bot, thread }: { bot: PhoneBot; thread: number }) {
   const olderMore = page?.olderMore ?? page?.page?.more ?? false;
   const firstItem = items[0]?.id ?? null;
   const earlier = useCallback(() => { if (firstItem !== null) readThread(thread, firstItem); }, [thread, firstItem]);
+  const lastItem = items.at(-1)?.id;
+  const later = useCallback(() => { if (lastItem !== undefined) readLater(thread, lastItem); }, [thread, lastItem]);
+  useThreadEdges(scroller, stick, items, olderMore, page?.page?.newer, earlier, later);
   const work = useMemo(() => threadRunningWork(row, NO_SESSIONS), [row]);
   const question = useMemo(() => {
     const asked = page?.page?.question ?? null;

@@ -86,11 +86,11 @@ pub struct DeskPlaces {
     pub hide_dir: PathBuf,
 }
 
-/// Items other than child-session ends the conversation keeps.
+/// Items other than child-session ends in the live tail. Older items move to parts.
 pub(crate) const MAX_ITEMS: usize = 500;
 /// Child-session ends can arrive together when a thread's body loads, at
 /// most one per ledger registration. Keep room for that batch. Older ends
-/// go first beyond it, counted in the conversation's dropped items.
+/// move to parts first beyond it, retaining their placement.
 pub(crate) const MAX_END_ITEMS: usize = crate::coordination::AGENT_LIMIT;
 /// Text the conversation keeps, summed over its items.
 pub(crate) const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
@@ -112,10 +112,8 @@ pub(crate) const MAX_TURN_LINES: usize = 100;
 /// The bytes one turn's lines hold, which the reply being written resends
 /// with each chunk (`desk_live`); past it the oldest go first.
 pub(crate) const MAX_TURN_LINE_BYTES: usize = 128 * 1024;
-/// Lines the whole conversation keeps besides its words, and their bytes:
-/// apart from the text cap, so a turn's calls never push the conversation's
-/// words out; past either the oldest turn's oldest lines go first, its
-/// words staying.
+/// Lines in the live tail and their bytes. Roll the oldest replies into parts
+/// with their lines intact before either total can grow further.
 pub(crate) const MAX_RECORD_LINES: usize = 1000;
 pub(crate) const MAX_RECORD_LINE_BYTES: usize = 1024 * 1024;
 /// A letter Desk sent or a thread received, as its band opens to it; a
@@ -891,7 +889,10 @@ impl TurnLines {
 pub(crate) struct Conversation {
     pub generation: u64,
     pub items: Vec<DeskItem>,
+    /// Loss already reported by older builds, never incremented for paging.
     pub dropped: u64,
+    #[serde(default, skip_serializing_if = "thread_store::archive::Archive::empty")]
+    pub archive: thread_store::archive::Archive,
     pub next_id: u64,
     /// How many of the operator's messages started a turn
     /// ([`Self::next_turn`]).
@@ -910,14 +911,27 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
         generation: u64,
         items: Vec<serde_json::Value>,
         dropped: u64,
+        #[serde(default)]
+        archive: thread_store::archive::Archive,
         next_id: u64,
         #[serde(default)]
         turns: u64,
     }
     let loose = Loose::deserialize(deserializer)?;
-    let total = loose.items.len();
-    let items: Vec<DeskItem> = loose
-        .items
+    Ok(Conversation {
+        generation: loose.generation,
+        items: decode_items(loose.items),
+        dropped: loose.dropped,
+        archive: loose.archive,
+        next_id: loose.next_id,
+        turns: loose.turns,
+    })
+}
+
+/// The live tail and older parts tolerate the same future item kinds.
+fn decode_items(values: Vec<serde_json::Value>) -> Vec<DeskItem> {
+    let total = values.len();
+    let items: Vec<DeskItem> = values
         .into_iter()
         .filter_map(|item| serde_json::from_value(item).ok())
         .collect();
@@ -927,13 +941,7 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
             "dropped": total - items.len(),
         }));
     }
-    Ok(Conversation {
-        generation: loose.generation,
-        items,
-        dropped: loose.dropped,
-        next_id: loose.next_id,
-        turns: loose.turns,
-    })
+    items
 }
 
 impl Conversation {
@@ -972,7 +980,7 @@ impl Conversation {
         self.turns
     }
 
-    /// Adds an item and drops the oldest past either cap.
+    /// Adds an item and stages older placements past a live cap.
     pub(crate) fn push(&mut self, item: DeskItem) {
         self.items.push(item);
         self.trim();
@@ -986,35 +994,11 @@ impl Conversation {
         self.push(item);
     }
 
-    /// Drops the oldest items past either cap. A question card that still
-    /// waits for the operator stays wherever it stands (PRD Hide Bot 2 B18):
-    /// the thread's Needs You line points at it, and the answer carries its
-    /// question to the agent.
+    /// Reserve live cards in place, then move complete older turns to
+    /// the writer. The pending copies remain readable until it succeeds.
     pub(crate) fn trim(&mut self) {
-        let mut bytes: usize = self.items.iter().map(DeskItem::text_bytes).sum();
-        let is_end = |item: &DeskItem| matches!(item, DeskItem::SessionEnd { .. });
-        let mut ends = self.items.iter().filter(|item| is_end(item)).count();
-        let mut others = self.items.len() - ends;
-        let before = self.items.len();
-        if ends > MAX_END_ITEMS || others > MAX_ITEMS || bytes > MAX_TEXT_BYTES {
-            self.items.retain(|item| {
-                let over_bytes = bytes > MAX_TEXT_BYTES && ends + others > 1;
-                let (count, limit) = if is_end(item) {
-                    (&mut ends, MAX_END_ITEMS)
-                } else {
-                    (&mut others, MAX_ITEMS)
-                };
-                if (*count > limit || over_bytes) && !item.waits_for_answer() {
-                    *count -= 1;
-                    bytes -= item.text_bytes();
-                    false
-                } else {
-                    true
-                }
-            });
-            self.dropped += (before - self.items.len()) as u64;
-        }
         self.trim_lines();
+        self.archive.split(&mut self.items);
     }
 
     /// Where background work started or ended, read from the agent's record
@@ -1049,18 +1033,13 @@ impl Conversation {
         *lines_cut = turn.cut;
         *compactions = turn.compactions;
         if changed {
-            self.trim_lines();
+            self.trim();
         }
         changed
     }
 
-    /// Keeps the replies' lines within the turn's caps and the record's
-    /// ([`MAX_TURN_LINES`], [`MAX_RECORD_LINES`] and their bytes): past one,
-    /// the oldest reply's oldest lines go first, each counted in its
-    /// `lines_cut`, while every reply keeps its words.
+    /// Apply the per-turn limits to older records as well as live turns.
     fn trim_lines(&mut self) {
-        let mut count = 0;
-        let mut bytes = 0;
         for item in &mut self.items {
             if let DeskItem::Reply {
                 lines,
@@ -1100,33 +1079,7 @@ impl Conversation {
                     *lines_cut = lines_cut.saturating_add(drop as u32);
                     line_prefix_gone(compactions, drop);
                 }
-                count += lines.len();
-                bytes += turn_bytes;
             }
-        }
-        for item in &mut self.items {
-            if count <= MAX_RECORD_LINES && bytes <= MAX_RECORD_LINE_BYTES {
-                return;
-            }
-            let DeskItem::Reply {
-                lines,
-                lines_cut,
-                compactions,
-                ..
-            } = item
-            else {
-                continue;
-            };
-            let mut drop = 0;
-            while drop < lines.len() && (count > MAX_RECORD_LINES || bytes > MAX_RECORD_LINE_BYTES)
-            {
-                bytes -= lines[drop].bytes();
-                count -= 1;
-                drop += 1;
-            }
-            lines.drain(..drop);
-            *lines_cut = lines_cut.saturating_add(drop as u32);
-            line_prefix_gone(compactions, drop);
         }
     }
 
@@ -2696,18 +2649,22 @@ mod tests {
     }
 
     #[test]
-    fn the_oldest_items_are_dropped_past_the_item_cap() {
+    fn the_oldest_items_move_to_parts_past_the_item_cap() {
         let mut conversation = Conversation::default();
         for id in 0..(MAX_ITEMS as u64 + 3) {
             conversation.push(user(id, "hi"));
         }
-        assert_eq!(conversation.items.len(), MAX_ITEMS);
-        assert_eq!(conversation.dropped, 3);
-        assert_eq!(conversation.items[0].id(), 3);
+        assert!(conversation.items.len() <= MAX_ITEMS);
+        assert_eq!(conversation.dropped, 0);
+        assert_eq!(conversation.archive.parts, 1);
+        assert_eq!(
+            conversation.items.last().unwrap().id(),
+            MAX_ITEMS as u64 + 2
+        );
     }
 
     #[test]
-    fn the_oldest_items_are_dropped_past_the_text_cap_but_the_newest_stays() {
+    fn the_oldest_items_move_past_the_text_cap_but_the_newest_stays() {
         let mut conversation = Conversation::default();
         let big = "x".repeat(MAX_TEXT_BYTES / 2 + 1);
         conversation.push(user(1, &big));
@@ -3299,11 +3256,8 @@ mod tests {
         assert!(heavy.cut > 0);
     }
 
-    /// c2: the whole record keeps at most `MAX_RECORD_LINES` lines; past it
-    /// the oldest reply's oldest lines go first, counted in its
-    /// `lines_cut`, and every reply keeps its words.
     #[test]
-    fn the_record_past_its_line_cap_drops_the_oldest_turn_s_lines_first() {
+    fn the_record_past_its_line_cap_moves_whole_turns_first() {
         let mut conversation = Conversation::default();
         let turns = MAX_RECORD_LINES / MAX_TURN_LINES;
         for turn in 0..=turns {
@@ -3331,9 +3285,10 @@ mod tests {
                 _ => unreachable!(),
             })
             .collect();
-        assert_eq!(kept.len(), turns + 1, "no reply goes");
-        assert_eq!(kept[0], (0, MAX_TURN_LINES as u32));
-        assert!(kept[1..].iter().all(|turn| *turn == (MAX_TURN_LINES, 0)));
+        assert!(!kept.is_empty() && kept.len() <= turns);
+        assert!(kept.iter().all(|turn| *turn == (MAX_TURN_LINES, 0)));
+        assert!(conversation.archive.parts > 0);
+        assert_eq!(conversation.dropped, 0);
     }
 
     /// A reply a build before turn lines kept (`steps` counts, no `lines`)
