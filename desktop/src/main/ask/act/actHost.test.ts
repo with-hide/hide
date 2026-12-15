@@ -1852,7 +1852,7 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
       const others: Record<string, [(snapshot: AdSnapshot) => void, boolean]> = {
         "a hidden page": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, states: ["hidden"], bounds: { x: 0, y: 30, width: 770, height: 570 } }), true],
         "a page in a hidden tab": [(snapshot) => void snapshot.tree.children!.push({ role: "group", states: ["offscreen"], children: [{ role: "webarea", value: link, bounds: { x: 0, y: 30, width: 770, height: 570 } }] }), true],
-        "a page of no size": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 0, y: 30, width: 0, height: 0 } }), true],
+        "the sliver of a page": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 0, y: 30, width: 1, height: 570 } }), true],
         "a page beside the window": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 900, y: 30, width: 770, height: 570 } }), true],
         "an inner frame": [(snapshot) => void snapshot.tree.children![0]!.children!.push({ role: "document", value: link, bounds: { x: 400, y: 100, width: 100, height: 100 } }), true],
         "a second page shown": [(snapshot) => void snapshot.tree.children!.push({ role: "webarea", value: link, bounds: { x: 780, y: 30, width: 20, height: 570 } }), false],
