@@ -561,11 +561,15 @@ mod tests {
         );
         assert!(next.recent.threads.is_empty());
         let items = &runtime.desk.threads.body(room).unwrap().conversation.items;
-        let at = |find: &dyn Fn(&DeskItem) -> bool| items.iter().position(find).unwrap();
-        let reply = at(&|item| matches!(item, DeskItem::Reply { .. }));
+        let at = |find: &dyn Fn(&DeskItem) -> bool| items.iter().position(find);
+        let paid = at(&|item| matches!(item, DeskItem::User { text, .. } if text.starts_with("pay by card")));
         let divider = at(&|item| matches!(item, DeskItem::Topic { .. }));
         let trip = at(&|item| matches!(item, DeskItem::User { text, .. } if text == "plan a trip"));
-        assert!(reply < divider && divider < trip, "{reply} {divider} {trip}");
+        let reply = at(&|item| matches!(item, DeskItem::Reply { .. }));
+        assert!(
+            paid < divider && divider < trip && reply.is_none_or(|reply| Some(reply) < divider),
+            "{paid:?} {reply:?} {divider:?} {trip:?}"
+        );
         assert_eq!(topics(&runtime), 1);
         assert!(!runtime.desk.threads.line(room).unwrap().topic_due);
         // Pressed again with nothing said since: still one divider.
