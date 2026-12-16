@@ -347,6 +347,7 @@ impl Runtime {
                 {
                     return None;
                 }
+
                 Wanted {
                     thread: Some(*thread),
                     pick: DeskSelection {
@@ -1137,6 +1138,31 @@ mod tests {
         );
         opened(&mut runtime, seat, tag, "claude-kept", 503);
         reply(&mut runtime, thread, "again");
+        let sent = orders(&received);
+        assert!(ends(&sent).is_empty() && opens(&sent).is_empty());
+        assert!(
+            matches!(&sent[..], [(at, SeatOrder::Send(send))] if *at == seat && send.thread == thread)
+        );
+    }
+
+    /// The small window's box written in opens the hotkey conversation's
+    /// own process ahead, its thread's, which its next message takes.
+    #[test]
+    fn typing_in_the_small_window_loads_the_hotkey_conversation_ahead_and_its_message_takes_it() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = seated(root.path(), 8);
+        let ask = |text: &str| json!({"send": {"text": text, "source": "hotkey"}});
+        let thread = call(&mut runtime, ask("a")).unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        answered_and_closed(&mut runtime, &received, thread);
+        typing(&mut runtime, json!({"thread": thread}), true);
+        let sent = orders(&received);
+        let (seat, open) = opens(&sent)[0];
+        assert_eq!(open.thread, Some(thread));
+        let tag = open.tag;
+        opened(&mut runtime, seat, tag, "claude-kept", 503);
+        call(&mut runtime, ask("again")).unwrap();
         let sent = orders(&received);
         assert!(ends(&sent).is_empty() && opens(&sent).is_empty());
         assert!(

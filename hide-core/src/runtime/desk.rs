@@ -605,7 +605,8 @@ pub(super) struct ApprovalPayload {
 #[derive(Debug, Deserialize)]
 pub(super) struct SelectPayload {
     /// The thread whose model or effort changes; absent, the choice for the
-    /// next post, the only one that names an agent (D-10).
+    /// next post. Only that one and the hotkey conversation's own choice
+    /// (`desk_hotkey_choose`) name an agent (D-10).
     #[serde(default)]
     thread: Option<u64>,
     /// The bot whose box picks the next post's agent, model and effort;
@@ -729,6 +730,10 @@ pub(super) struct Answering {
     pub intent: Option<String>,
     /// What its agent alone reads after the words (`DeskThreadSend::context`).
     pub context: Option<String>,
+    /// A hotkey message's pick (`DeskHotkeyAsk::pick`): the agent and
+    /// profile it is admitted on, which its conversation moves to when its
+    /// turn starts; none for every other reply, which goes on its thread's.
+    pub pick: Option<crate::model::DeskSelection>,
 }
 
 /// Who a window's or a connection's post is from and where it was asked
@@ -742,6 +747,8 @@ pub(super) struct PostFrom<'a> {
     pub source: Option<crate::model::DeskThreadSource>,
     /// What its agent alone reads after the words (`DeskThreadSend::context`).
     pub context: Option<&'a str>,
+    /// The pick a hotkey message was sent with (`DeskThreadSend::pick`).
+    pub pick: Option<crate::model::DeskSelection>,
 }
 
 /// What reaches a source message's agent (mission-156, E2; round 2 A5): its
@@ -1461,14 +1468,17 @@ impl Runtime {
             surface,
             source,
             context,
+            pick,
         } = from;
         let bot = self.desk.bots.live(bot)?.id.clone();
         // A source conversation runs on the bot's own settings and leaves
-        // the room box's pick for the box's next post (review S3).
-        let selection = if source.is_some() {
-            self.desk_post_selection(&bot, None)
-        } else {
-            self.desk_box_selection(&bot)
+        // the room box's pick for the box's next post (review S3); the
+        // hotkey's first message on what its small window showed, when it
+        // sent a pick (`DeskThreadSend::pick`).
+        let selection = match (source, pick) {
+            (Some(_), Some(pick)) => pick,
+            (Some(_), None) => self.desk_post_selection(&bot, None),
+            (None, _) => self.desk_box_selection(&bot),
         };
         let thread = self.desk_thread_from_post(Post {
             initial,
@@ -1805,6 +1815,7 @@ impl Runtime {
             author,
             intent,
             context,
+            pick,
         } = answering;
         let selected = self.desk.stored.selection.agent;
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
@@ -1825,8 +1836,13 @@ impl Runtime {
         }
         // Thread 1 moved from a `desk.json` that named no agent takes the
         // box's on its first reply once the reply is admitted, and keeps it.
-        let agent = line.agent.or(selected).ok_or("no_agent")?;
-        let profile = line.profile.clone();
+        let (agent, profile) = match pick.and_then(|pick| Some((pick.agent?, pick.profile))) {
+            Some((agent, profile)) => (agent, profiles::kept(profile)),
+            None => (
+                line.agent.or(selected).ok_or("no_agent")?,
+                line.profile.clone(),
+            ),
+        };
         let stopped = self.desk_message_agent(agent, profile.as_deref(), true, false)?;
         let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text);
         // A reply pressed on the question card is its answer whatever its
@@ -1855,7 +1871,10 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
-        line.agent = Some(agent);
+        // Thread 1 moved with no agent takes the one it was admitted on; a
+        // hotkey message's pick moves its thread only at its own turn
+        // (`desk_hotkey_switch`).
+        line.agent.get_or_insert(agent);
         // A reply can release a process stop, but words alone cannot
         // prove that the account signed in again.
         if stopped.is_some() || line.held() && line.stopped != Some(ThreadStopped::SignIn) {
@@ -2853,12 +2872,19 @@ impl Runtime {
         let Some(thread) = payload.thread else {
             return self.desk_select_next(payload);
         };
-        if payload.agent.is_some() {
-            return refused("desk_thread_agent");
-        }
         let Some(line) = self.desk.threads.line(thread) else {
             return refused("thread_not_found");
         };
+        // Only the small window's bar names an agent, and with it the whole
+        // choice its next messages carry; any other box changes what the
+        // conversation runs on now, as every thread's does.
+        if let Some(agent) = payload.agent {
+            return if line.source == Some(crate::model::DeskThreadSource::Hotkey) {
+                self.desk_hotkey_choose(thread, agent, payload)
+            } else {
+                refused("desk_thread_agent")
+            };
+        }
         let Some(agent) = line.agent else {
             return refused("no_agent");
         };
@@ -2873,11 +2899,36 @@ impl Runtime {
         let Some(line) = self.desk.threads.line(thread) else {
             return refused("thread_not_found");
         };
+        let model = payload.model.or(line.model.clone());
+        let effort = payload.effort.or(line.effort.clone());
+        let changed = self.desk_thread_run_on(thread, agent, model, effort) || switched;
+        // Changed in the conversation's own box after the small window's bar
+        // chose: the last choice stands, so the bar shows this one.
+        if changed
+            && let Some(line) = self.desk.threads.line_mut(thread)
+            && line.next.take().is_some()
+        {
+            self.desk.threads.changed(thread);
+        }
+        changed
+    }
+
+    /// Thread `thread`, of `agent`, runs on `model` and `effort` from now:
+    /// told to its process while it holds a seat, kept for its next open,
+    /// and written as the conversation's model line. Whether either changed.
+    fn desk_thread_run_on(
+        &mut self,
+        thread: u64,
+        agent: AdapterId,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> bool {
+        let Some(line) = self.desk.threads.line(thread) else {
+            return false;
+        };
         let (before_model, before_effort) = (line.model.clone(), line.effort.clone());
-        let model = payload.model.or(before_model.clone());
-        let effort = payload.effort.or(before_effort.clone());
         if model == before_model && effort == before_effort {
-            return switched;
+            return false;
         }
         // A process still opening takes it after its open, in order
         // (mission-132: one opened ahead of a message took the old pick).
@@ -2914,7 +2965,7 @@ impl Runtime {
             }
         }
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
-            return refused("thread_not_found");
+            return false;
         };
         let id = body.conversation.next_id();
         body.conversation.push(DeskItem::Model {
@@ -2967,6 +3018,104 @@ impl Runtime {
         self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
         Ok(true)
+    }
+
+    /// The hotkey conversation's own choice, made in its small window's bar
+    /// and whole as the bar shows it: `agent` with the profile, model and
+    /// effort beside it, kept as what its next messages carry
+    /// (`ThreadLine::next`). Nothing runs on it until such a message's own
+    /// turn (`desk_hotkey_switch`), and nothing of its bot's settings or its
+    /// room's box moves. Only an agent the bot can offer is chosen. Whether
+    /// it changed.
+    fn desk_hotkey_choose(
+        &mut self,
+        thread: u64,
+        agent: AdapterId,
+        payload: SelectPayload,
+    ) -> bool {
+        if self.desk_agent_state(agent) == DeskAgentState::Off {
+            return refused("agent_not_offered");
+        }
+        if [&payload.model, &payload.effort, &payload.profile]
+            .into_iter()
+            .flatten()
+            .any(|value| value.len() > crate::model::DESK_BOT_VALUE_BYTES)
+        {
+            return refused("desk_bot_value_long");
+        }
+        let next = crate::model::DeskSelection {
+            agent: Some(agent),
+            model: payload.model,
+            effort: payload.effort,
+            profile: profiles::kept(payload.profile),
+        };
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return refused("thread_not_found");
+        };
+        if line.next.as_ref() == Some(&next) {
+            return false;
+        }
+        line.next = Some(next);
+        self.desk.threads.changed(thread);
+        true
+    }
+
+    /// A hotkey message's turn starts on the pick it was sent with
+    /// (`DeskHotkeyAsk::pick`): its conversation moves to it now, at that
+    /// message's own turn and never earlier, so the messages before it run
+    /// where they were sent and a refused one moves nothing; what the bar
+    /// chose since for later messages (`ThreadLine::next`) stays. Another
+    /// model or effort is told as any thread's is (`desk_thread_run_on`).
+    /// Another agent or profile drops the session as a profile switch does
+    /// (`desk_thread_profile`): the next process opens a new session that
+    /// carries the conversation, and a line in it says so. So does going
+    /// back to the agent's own default model or effort, which no setting of
+    /// a session names. Every other thread keeps the agent it was posted
+    /// with (D-10).
+    pub(super) fn desk_hotkey_switch(&mut self, thread: u64, pick: &crate::model::DeskSelection) {
+        let Some(agent) = pick.agent else {
+            return;
+        };
+        let profile = profiles::kept(pick.profile.clone());
+        let Some(line) = self.desk.threads.line(thread) else {
+            return;
+        };
+        let other_agent = line.agent != Some(agent);
+        let moved = other_agent || line.profile != profile;
+        let to_default = (line.model.is_some() && pick.model.is_none())
+            || (line.effort.is_some() && pick.effort.is_none());
+        if !moved && !to_default {
+            self.desk_thread_run_on(thread, agent, pick.model.clone(), pick.effort.clone());
+            return;
+        }
+        let name = profile
+            .as_deref()
+            .map(|id| self.desk_profile_name(agent, id));
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return;
+        };
+        line.agent = Some(agent);
+        line.profile = profile;
+        line.profile_name.clone_from(&name);
+        line.model.clone_from(&pick.model);
+        line.effort.clone_from(&pick.effort);
+        line.session = None;
+        let id = body.conversation.next_id();
+        body.conversation.push(if moved {
+            DeskItem::Profile {
+                id,
+                name,
+                agent: other_agent.then_some(agent),
+            }
+        } else {
+            DeskItem::Model {
+                id,
+                model: pick.model.clone(),
+                effort: pick.effort.clone(),
+            }
+        });
+        self.desk.threads.unbind_choice(thread);
+        self.desk.threads.changed(thread);
     }
 
     /// The agent, model and effort bot `payload.bot`'s next post takes;

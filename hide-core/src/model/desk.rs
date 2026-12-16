@@ -1198,6 +1198,11 @@ pub struct DeskHotkeyAsk {
     /// The window it was asked over; none when it was sent without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<DeskPicked>,
+    /// The agent, profile, model and effort the small window showed when
+    /// it was sent, which its conversation moves to when its own turn
+    /// starts (`Runtime::desk_hotkey_switch`); none from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<DeskSelection>,
 }
 
 /// Messages that wait at once, and messages marked to go ahead of a
@@ -3169,6 +3174,12 @@ pub struct DeskThreadSend {
     /// (`Runtime::desk_caller_picked`); only a source message carries it.
     #[serde(default)]
     pub picked: Option<DeskPicked>,
+    /// A hotkey message's agent, profile, model and effort, as its small
+    /// window showed them at Enter: the message is checked and runs on
+    /// them, and its conversation moves to them at its own turn; only a
+    /// hotkey message carries it, and none leaves it on its conversation's.
+    #[serde(default)]
+    pub pick: Option<Box<DeskSelection>>,
     /// hided's alone: once the message is taken, the windows of this
     /// machine come forward on its thread (`window_call`, the small
     /// window's ⌘Enter). The core reads nothing of it.
@@ -3518,6 +3529,10 @@ pub struct DeskThreadPage {
     /// The agent's profile the thread's session opens in, by id; none for
     /// its built-in one (mission-132).
     pub profile: Option<String>,
+    /// A hotkey conversation's own choice for its next messages
+    /// (`ThreadLine::next`); none until chosen and on every other thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<DeskSelection>,
     /// The model and the effort its box's bar shows, each with where it came
     /// from: `model` and `effort` as picked, else what its session's records
     /// name ([`crate::model::ThreadChoice::of`], the rule a pane's session

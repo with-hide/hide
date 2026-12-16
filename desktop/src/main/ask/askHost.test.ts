@@ -1,10 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ASK_ACTIVITY_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, PILL_PRESS_CHANNEL, PILL_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
 const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], cursor: { x: 0, y: 0 }, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
-type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; focused: boolean; webContents: unknown };
+type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; level: string | undefined; focused: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
     options: Record<string, unknown>;
@@ -16,7 +19,7 @@ vi.mock("electron", () => {
     constructor(options: Record<string, unknown>) {
       // An overlay the test says fails to make (`world.overlayFailsAt`, counted from 1) throws as Electron would.
       // `world.overlaysFail` makes every overlay from then on fail.
-      if (options.focusable === false && (++world.overlaysMade === world.overlayFailsAt || world.overlaysFail)) throw new Error("overlay");
+      if (String((options.webPreferences as { preload?: string } | undefined)?.preload).endsWith("pick-preload.js") && (++world.overlaysMade === world.overlayFailsAt || world.overlaysFail)) throw new Error("overlay");
       this.options = options;
       this.bounds = { x: 0, y: 0, width: 380, height: 176, ...(options as Partial<AdRect>) };
       world.windows.push(this as unknown as FakeWindow);
@@ -30,7 +33,8 @@ vi.mock("electron", () => {
     getBounds() { return this.bounds; }
     // As Windows has it: one put on top while minimized comes back under the windows that are.
     onTop = false;
-    setAlwaysOnTop(on: boolean) { this.onTop = on && !this.minimized; }
+    level: string | undefined;
+    setAlwaysOnTop(on: boolean, level?: string) { this.onTop = on && !this.minimized; this.level = on ? level : undefined; }
     setContentProtection() {}
     setVisibleOnAllWorkspaces() {}
     ignoring: unknown[] = [];
@@ -45,9 +49,10 @@ vi.mock("electron", () => {
     minimized = false;
     focused = false;
     setOpacity(opacity: number) { this.opacity = opacity; }
-    showInactive() { this.visible = true; world.steps.push(this.options.focusable === false ? "overlay" : "window"); }
+    // Windows' SW_SHOWNOACTIVATE shows a minimized window again without activating it.
+    showInactive() { this.visible = true; this.minimized = false; world.steps.push(this.options.focusable === false ? "overlay" : "window"); }
     show() { this.visible = true; }
-    focus() { this.focused = true; }
+    focus() { this.focused = true; world.steps.push("focus"); }
     isFocused() { return this.focused; }
     blur() { this.focused = false; }
     hide() { this.visible = false; this.focused = false; }
@@ -74,6 +79,18 @@ vi.mock("electron", () => {
   };
 });
 const { AskHost } = await import("./askHost");
+const { AskPlaces } = await import("./places");
+/** Each test's own folder for the kept places, removed once the file's tests end. */
+const folders: string[] = [];
+const placesFile = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ask-places-"));
+  folders.push(dir);
+  return path.join(dir, "ask-window.json");
+};
+afterAll(() => {
+  for (const dir of folders) fs.rmSync(dir, { recursive: true, force: true });
+});
+const { cardOf } = await import("./askWindow");
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -91,7 +108,7 @@ const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", comp
 const CHAT = win("w-1", "Chat", { x: 100, y: 100, width: 600, height: 400 });
 const BROWSER = win("w-2", "Browser", { x: 800, y: 100, width: 600, height: 600 }, true);
 
-function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true; appIcon?: (pid: number) => Promise<never>; known?: (app: string) => string[] } = {}) {
+function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true; appIcon?: (pid: number) => Promise<never>; known?: (app: string) => string[] } = {}) {
   world.windows.length = 0;
   world.ipc.clear();
   const logged: [string, unknown][] = [];
@@ -117,6 +134,7 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
     stack: { windows: () => stops.list ?? Promise.resolve([CHAT, BROWSER]), cancel: vi.fn(), stop: () => Promise.resolve() },
     appIcon: stops.appIcon ?? null,
     notes: stops.known ? { known: stops.known } : null,
+    places: new AskPlaces(stops.places ?? placesFile(), { event: () => undefined }),
     daemonUrl: () => "http://127.0.0.1:4100/#token=t",
     language: () => ({ code: "en", t: ((key: string) => key) as never }),
     openHide: () => undefined,
@@ -128,7 +146,7 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
   });
   const ask = () => world.windows.find((window) => String(window.options.webPreferences && (window.options.webPreferences as { preload: string }).preload).endsWith("ask-preload.js"))!;
   const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { state: string; pick: number; folded: boolean; picking: boolean; target: { app: string; kind: string } | null; bundle: { pieces: { text: string }[] } | null });
-  const overlay = () => world.windows.filter((window) => window.options.focusable === false && !window.destroyed).at(-1)!;
+  const overlay = () => world.windows.filter((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pick-preload.js") && !window.destroyed).at(-1)!;
   const drawn = () => overlay().sent.filter(([channel]) => channel === PICK_STATE_CHANNEL).map(([, state]) => state as { choosing: boolean; windows: unknown[]; target: { kind: string; windowId: string } | null; pointer: unknown });
   // The overlay names what it outlines under the pointer: the window's id and the element's, each or null.
   const hover = (x: number, y: number, window: string | null, element: string | null = null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "outline", x, y, window, element);
@@ -145,7 +163,10 @@ function setup(stops: { reader?: () => Promise<void>; frames?: () => Promise<voi
   const card = (box: unknown) => world.ipc.get(ASK_CARD_CHANNEL)!(askEvent(), box);
   const typed = () => world.ipc.get(ASK_TYPED_CHANNEL)!(askEvent());
   const pageDrew = (session: unknown) => world.ipc.get(ASK_DRAWN_CHANNEL)!(askEvent(), session);
-  return { host, reads, order, frames, updates, drawn, hover, click, drag, typed, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
+  const move = (phase: "start" | "end") => world.ipc.get(ASK_MOVE_CHANNEL)!(askEvent(), phase);
+  const activity = (working: boolean, asking: string | null = null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, asking });
+  const openHide = () => world.ipc.get(ASK_OPEN_HIDE_CHANNEL)!(askEvent());
+  return { move, activity, openHide, host, reads, order, frames, updates, drawn, hover, click, drag, typed, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
 }
 
 const machine = process.platform;
@@ -325,6 +346,8 @@ describe("a press", () => {
     const again = setup();
     await again.host.press();
     again.frames.resolve(new Map());
+    // The pointer stands where the overlay outlines.
+    world.cursor = { x: 300, y: 300 };
     again.hover(300, 300, "w-1");
     again.typed();
     expect(again.updates().at(-1)).toMatchObject({ state: "reading", folded: false, pick: 1, target: { kind: "window", app: "Chat" } });
@@ -986,5 +1009,267 @@ describe("a quit", () => {
     frames.resolve();
     await stopping;
     expect(logged.filter(([event]) => event.startsWith("ask.stop"))).toEqual([["ask.stop_failed", { detail: "reader_state_left" }]]);
+  });
+});
+
+describe("the small window's place", () => {
+  it("follows the pointer by its handle, opens where it was let go at the next press too, and beside the pick again once the displays change", async () => {
+    const file = placesFile();
+    const { host, click, move, endPicking, ask } = setup({ places: file });
+    const card = () => cardOf(ask().bounds);
+    await host.press();
+    click(300, 300, "w-1");
+    // Beside the pointer, where the face stood.
+    expect(card()).toMatchObject({ x: 316, y: 318 });
+    world.cursor = { x: 400, y: 330 };
+    move("start");
+    world.cursor = { x: 900, y: 10 };
+    move("end");
+    // Its top stops at the work area's, under the menu bar.
+    expect(card()).toMatchObject({ x: 816, y: 25 });
+    endPicking();
+    await host.press();
+    click(100, 900, "w-2");
+    expect(card()).toMatchObject({ x: 816, y: 25 });
+    // Kept across launches, with the displays it was put on.
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toMatchObject({ card: { x: 816, y: 25 }, pill: null });
+    world.displaysChanged.get("display-added")!(null, null, []);
+    await host.press();
+    click(300, 300, "w-1");
+    expect(card()).toMatchObject({ x: 316, y: 318 });
+    host.cool();
+  });
+
+  it("keeps the card whole on the screen however far it is dragged, and moves nothing for a press that did not move", async () => {
+    const { host, click, move, ask, logged } = setup();
+    const card = () => cardOf(ask().bounds);
+    await host.press();
+    click(300, 300, "w-1");
+    world.cursor = { x: 320, y: 320 };
+    move("start");
+    world.cursor = { x: 322, y: 321 };
+    move("end");
+    expect(card()).toMatchObject({ x: 316, y: 318 });
+    expect(logged.some(([event]) => event === "ask.window_moved")).toBe(false);
+    move("start");
+    world.cursor = { x: 5000, y: 5000 };
+    move("end");
+    const { x, y, width, height } = card();
+    expect([x + width, y + height]).toEqual([1728, 25 + 1092]);
+    host.cool();
+  });
+});
+
+describe("hiding the small window", () => {
+  const pill = () => world.windows.find((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pill-preload.js"));
+  const said = () => pill()!.sent.filter(([channel]) => channel === PILL_STATE_CHANNEL).map(([, state]) => state as { working: boolean; words: string } | null).at(-1);
+  const pillEvent = () => ({ sender: pill()!.webContents, senderFrame: { parent: null } });
+
+  it("leaves a pill while its conversation works, which says when the work ended and goes a moment later", async () => {
+    const { host, click, activity, closePick, ask } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    activity(true);
+    vi.useFakeTimers();
+    closePick();
+    expect([ask().visible, pill()!.visible, said()]).toEqual([false, true, { dark: false, platform: "darwin", working: true, words: "native.pill.working" }]);
+    // Above every window: at `floating` Windows left it under Hide's own window, where no press reached it.
+    expect([pill()!.onTop, pill()!.level]).toEqual([true, "screen-saver"]);
+    // Throttled when hidden, as a page is: an unthrottled one would not hear that its window hid, and would keep the
+    // conversation's agent open ahead.
+    expect((ask().options.webPreferences as { backgroundThrottling?: boolean }).backgroundThrottling).toBeUndefined();
+    // An agent's background press at a place goes through the pill as through the small window.
+    expect([ask(), pill()!].map((window) => host.isSmall(window as never))).toEqual([true, true]);
+    // At the bottom right of the screen the window was on, 12 DIPs in.
+    expect(cardOf(pill()!.bounds)).toEqual({ x: 1728 - 168 - 12, y: 25 + 1092 - 36 - 12, width: 168, height: 36 });
+    activity(false);
+    expect(said()).toMatchObject({ working: false, words: "native.pill.done" });
+    vi.advanceTimersByTime(2_999);
+    expect(pill()!.visible).toBe(true);
+    vi.advanceTimersByTime(1);
+    expect(pill()!.visible).toBe(false);
+    vi.useRealTimers();
+    host.cool();
+  });
+
+  it("leaves no pill when nothing works, nor when the conversation went to Hide's own window", async () => {
+    const quiet = setup();
+    await quiet.host.press();
+    quiet.click(300, 300, "w-1");
+    quiet.closePick();
+    expect(pill()).toBeUndefined();
+    quiet.host.cool();
+
+    const opened = setup();
+    await opened.host.press();
+    opened.click(300, 300, "w-1");
+    opened.activity(true);
+    opened.openHide();
+    opened.closePick();
+    expect(pill()).toBeUndefined();
+    opened.host.cool();
+  });
+
+  it("brings the window back without the keyboard for a question, and with it for a press on the pill, which moves without bringing it back when dragged", async () => {
+    const { host, click, activity, closePick, endPicking, ask } = setup({ focus: true });
+    await host.press();
+    click(300, 300, "w-1");
+    endPicking();
+    activity(true);
+    closePick();
+    expect(ask().visible).toBe(false);
+    activity(true, "desk:4:9");
+    expect([ask().visible, ask().focused, ask().opacity, pill()!.visible]).toEqual([true, false, 1, false]);
+    expect([ask().onTop, ask().level]).toEqual([true, "screen-saver"]);
+    // The same question does not bring it back again once hidden.
+    closePick();
+    activity(true, "desk:4:9");
+    expect(ask().visible).toBe(false);
+    world.cursor = { x: 1600, y: 1080 };
+    world.ipc.get(PILL_PRESS_CHANNEL)!(pillEvent(), "start");
+    world.cursor = { x: 800, y: 500 };
+    world.ipc.get(PILL_PRESS_CHANNEL)!(pillEvent(), "end");
+    expect([ask().visible, pill()!.visible, cardOf(pill()!.bounds)]).toEqual([false, true, expect.objectContaining({ x: 1548 - 800, y: 1069 - 580 })]);
+    world.ipc.get(PILL_PRESS_CHANNEL)!(pillEvent(), "start");
+    world.ipc.get(PILL_PRESS_CHANNEL)!(pillEvent(), "end");
+    expect([ask().visible, ask().focused, pill()!.visible]).toEqual([true, true, false]);
+    host.cool();
+  });
+
+  it("brings the window back on Windows without the keyboard for a question, restoring it from minimized", async () => {
+    await onPlatform("win32", async () => {
+      const { host, click, activity, closePick, ask } = setup({ focus: true });
+      await host.press();
+      click(300, 300, "w-1");
+      activity(true);
+      closePick();
+      expect(ask().minimized).toBe(true);
+      world.steps = [];
+      activity(true, "desk:4:9");
+      expect([ask().visible, ask().minimized, ask().focused, world.steps.includes("focus")]).toEqual([true, false, false, false]);
+      host.cool();
+    });
+  });
+
+  it("takes the pill away when the switch goes off", async () => {
+    const { host, click, activity, closePick } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    activity(true);
+    closePick();
+    expect(pill()!.visible).toBe(true);
+    host.turnOff();
+    expect(pill()!.destroyed).toBe(true);
+  });
+});
+
+describe("the small window held, hidden or brought back", () => {
+  it("applies a height asked for while it was held, and stands no taller than the screen it was let go on", async () => {
+    const { host, click, move, ask } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    world.cursor = { x: 400, y: 330 };
+    move("start");
+    world.ipc.get(ASK_HEIGHT_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, 420);
+    expect(cardOf(ask().bounds).height).not.toBe(420);
+    world.cursor = { x: 500, y: 330 };
+    move("end");
+    expect(cardOf(ask().bounds).height).toBe(420);
+    world.ipc.get(ASK_HEIGHT_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, 5000);
+    const card = cardOf(ask().bounds);
+    expect(card.y + card.height).toBeLessThanOrEqual(25 + 1092);
+    host.cool();
+  });
+
+  it("stops following the pointer when the switch goes off while it is held", async () => {
+    const { host, click, move, ask } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    vi.useFakeTimers();
+    world.cursor = { x: 400, y: 330 };
+    move("start");
+    const window = ask();
+    host.turnOff();
+    const before = { ...window.bounds };
+    world.cursor = { x: 900, y: 600 };
+    vi.advanceTimersByTime(200);
+    expect(window.bounds).toEqual(before);
+    vi.useRealTimers();
+  });
+
+  it("brings back open a window whose press was cancelled before it picked, and takes the pill away when its page goes", async () => {
+    const { host, activity, closePick, updates, ask } = setup();
+    await host.press();
+    activity(true);
+    closePick();
+    expect(updates().at(-1)).toMatchObject({ folded: true, picking: false });
+    activity(true, "desk:4:9");
+    expect(updates().at(-1)).toMatchObject({ folded: false, picking: false, state: "choosing", target: null });
+    closePick();
+    activity(true, null);
+    const pill = world.windows.find((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pill-preload.js"))!;
+    expect(pill.visible).toBe(true);
+    ask().page["render-process-gone"]!({}, { reason: "crashed" });
+    expect(pill.visible).toBe(false);
+    host.cool();
+  });
+
+  it("decides a click before the frames again as the same pick, without the keyboard, and picks nothing where only the desktop shows", async () => {
+    const FRONT = win("w-1", "Front", { x: 100, y: 100, width: 600, height: 400 });
+    const BACK = win("w-2", "Back", { x: 0, y: 0, width: 1000, height: 800 });
+    for (const [windows, app] of [[[FRONT, BACK], "Back"], [[FRONT], null]] as const) {
+      const { host, click, frames, updates } = setup({ list: Promise.resolve([...windows]), focus: true });
+      await host.press();
+      await flush();
+      click(104, 180, "w-1");
+      const pick = updates().at(-1)!.pick;
+      world.steps = [];
+      frames.resolve(new Map([["w-1", { x: 109, y: 100, width: 582, height: 391 }]]));
+      await flush();
+      const last = updates().at(-1)!;
+      expect([last.pick, world.steps.includes("focus")]).toEqual([pick, false]);
+      if (app) expect(last).toMatchObject({ target: { kind: "window", app } });
+      else expect(last).toMatchObject({ state: "choosing", target: null });
+      host.cool();
+    }
+  });
+
+  it("takes on letting go the height asked for while held, also when it did not move", async () => {
+    const { host, click, move, ask } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    world.cursor = { x: 400, y: 330 };
+    move("start");
+    world.ipc.get(ASK_HEIGHT_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, 420);
+    move("end");
+    expect(cardOf(ask().bounds).height).toBe(420);
+    host.cool();
+  });
+
+  it("comes back for a question with its conversation and no pick, a pick under way cancelled with the window", async () => {
+    const { host, click, activity, closePick, updates } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    expect(updates().at(-1)).toMatchObject({ state: "reading" });
+    activity(true);
+    closePick();
+    activity(true, "desk:4:9");
+    expect(updates().at(-1)).toMatchObject({ state: "choosing", target: null, folded: false, picking: false, bundle: null });
+    host.cool();
+  });
+
+  it("decides a window clicked before Windows' frames came again by its point once they do", async () => {
+    const FRONT = win("w-1", "Front", { x: 100, y: 100, width: 600, height: 400 });
+    const BACK = win("w-2", "Back", { x: 0, y: 0, width: 1000, height: 800 });
+    const { host, click, frames, updates } = setup({ list: Promise.resolve([FRONT, BACK]) });
+    await host.press();
+    await flush();
+    // The list's bounds reach 9 px past what shows of the front window; the click lands where the back one shows.
+    click(104, 180, "w-1");
+    expect(updates().at(-1)).toMatchObject({ target: { app: "Front" } });
+    frames.resolve(new Map([["w-1", { x: 109, y: 100, width: 582, height: 391 }]]));
+    await flush();
+    expect(updates().at(-1)).toMatchObject({ target: { kind: "window", app: "Back" } });
+    host.cool();
   });
 });

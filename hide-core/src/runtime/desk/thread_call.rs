@@ -453,6 +453,21 @@ impl Runtime {
         }
         let mut files = send.files;
         files.extend(kept);
+        // A hotkey message goes on the agent, profile, model and effort its
+        // small window showed at Enter (`DeskThreadSend::pick`), kept with
+        // the message until its own turn (`desk_hotkey_switch`); a window
+        // that had not read the conversation yet sends none, and it goes on
+        // what its bar would have shown: the conversation's own choice, or
+        // the bot's for its first.
+        let pick = send
+            .pick
+            .take()
+            .map(|pick| *pick)
+            .or_else(|| {
+                send.thread
+                    .and_then(|thread| self.desk.threads.line(thread)?.next.clone())
+            })
+            .filter(|pick| hotkey && pick.agent.is_some());
         if send.check {
             let again = match (send.thread, send.again) {
                 (Some(thread), Some(again)) if files.is_empty() => self
@@ -468,7 +483,7 @@ impl Runtime {
                 &text,
                 &send.mentions,
                 files.len() + send.staged + again,
-                None,
+                pick.as_ref(),
             )?;
             // A source message's thread is found again on its send, so a
             // check names none: a check naming a thread answers a post sent
@@ -493,6 +508,7 @@ impl Runtime {
                         author: send.author,
                         intent: send.intent,
                         context: send.context,
+                        pick: pick.clone(),
                     },
                 )?;
                 (thread, Some(item))
@@ -522,6 +538,7 @@ impl Runtime {
                         opener: send.author,
                         surface,
                         context: send.context.as_deref(),
+                        pick: pick.clone(),
                     },
                 )?;
                 let item = self
@@ -548,6 +565,7 @@ impl Runtime {
         {
             message.hotkey = Some(crate::model::DeskHotkeyAsk {
                 picked: send.picked.take(),
+                pick,
             });
         }
         // The box it was written in is sent from: the seat it opened ahead
@@ -565,8 +583,10 @@ impl Runtime {
             }
         };
         // A source message is not the room box's: the seat the box opened
-        // ahead stays the box's next post's (review S3).
-        if source.is_none() && surface.is_some() {
+        // ahead stays the box's next post's (review S3). The hotkey
+        // conversation's own box, its thread's, hands over the seat its
+        // small window opened while it was written in.
+        if surface.is_some() && (source.is_none() || (hotkey && send.thread.is_some())) {
             self.desk_preload_sent(from, thread);
         }
         self.desk_kept_files(&send.kept, false)?;
@@ -656,7 +676,7 @@ impl Runtime {
         text: &str,
         mentions: &[crate::model::DeskMention],
         files: usize,
-        switching: Option<crate::desk::AdapterId>,
+        on: Option<&crate::model::DeskSelection>,
     ) -> Result<(), &'static str> {
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable");
@@ -679,8 +699,14 @@ impl Runtime {
         // A reply goes on its thread's agent (thread 1 moved from a
         // `desk.json` that named none, on the default bot's pick); a post on
         // its bot's pick.
+        // A hotkey message, the first or a later one, goes on the pick its
+        // small window sent with it (`DeskThreadSend::pick`).
+        // A thread switched to another agent, or a hotkey message's pick
+        // (`DeskThreadSend::pick`), names the agent and profile it runs on.
         let (agent, profile) = match parts {
-            Some(_) if switching.is_some() => (switching, None),
+            _ if let Some(on) = on.filter(|on| on.agent.is_some()) => {
+                (on.agent, super::profiles::kept(on.profile.clone()))
+            }
             Some((line, _)) => (
                 line.agent.or(self.desk.stored.selection.agent),
                 line.profile.clone(),
@@ -1051,6 +1077,7 @@ impl Runtime {
             model: line.model.clone(),
             effort: line.effort.clone(),
             profile: line.profile.clone(),
+            next: line.next.clone(),
             choice: crate::model::ThreadChoice::of(
                 &hide_agent_adapter::LaunchChoice {
                     model: line.model.clone(),
@@ -3963,6 +3990,171 @@ pub(super) mod tests {
 
         fn report(runtime: &mut Runtime, seat: usize, report: SeatReport) {
             runtime.desk_report(Report::Seat(seat, report));
+        }
+
+        /// A hotkey message runs on the pick the small window showed when it
+        /// was sent, and its conversation moves there only at that
+        /// message's own turn: one sent before the pick changed still goes
+        /// to the agent it was sent to, the answer under way is not cut,
+        /// the new session carries the conversation and one line says so;
+        /// a thread posted in the room keeps the agent it was posted with
+        /// (D-10).
+        #[test]
+        fn a_hotkey_message_runs_on_the_pick_it_was_sent_with_from_its_own_turn() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 2);
+            let ask = |text: &str| json!({"send": {"text": text, "source": "hotkey"}});
+            let room = post(&mut runtime, "방에서");
+            let (room_seat, room_send) = sends(&received).pop().expect("the post went");
+            opened_in(&mut runtime, room_seat, AdapterId::CLAUDE);
+            done(&mut runtime, room_seat, room_send.tag);
+            let sent = call(&mut runtime, ask("첫째")).unwrap();
+            let hotkey = sent["thread"].as_u64().unwrap();
+            let (seat, first) = sends(&received).pop().expect("the first went");
+            assert_eq!(first.adapter, AdapterId::CLAUDE);
+            opened_in(&mut runtime, seat, AdapterId::CLAUDE);
+            call(&mut runtime, ask("둘째")).unwrap();
+            // The small window's bar chooses for the conversation itself;
+            // nothing of the bot or its room moves.
+            assert!(event(
+                &mut runtime,
+                "desk_select",
+                json!({"thread": hotkey, "agent": "codex"})
+            ));
+            assert_eq!(page(&mut runtime, hotkey)["next"]["agent"], "codex");
+            call(&mut runtime, ask("셋째")).unwrap();
+            let lines = |runtime: &mut Runtime| -> Vec<Value> {
+                page(runtime, hotkey)["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|item| item["kind"] == "profile")
+                    .cloned()
+                    .collect()
+            };
+            assert_eq!(
+                page(&mut runtime, hotkey)["agent"],
+                "claude",
+                "nothing moves while they wait"
+            );
+            assert!(lines(&mut runtime).is_empty());
+            assert!(sends(&received).is_empty(), "the answer under way goes on");
+            done(&mut runtime, seat, first.tag);
+            let (seat, second) = sends(&received).pop().expect("the second went");
+            assert_eq!(
+                second.adapter,
+                AdapterId::CLAUDE,
+                "sent before the pick changed"
+            );
+            assert!(lines(&mut runtime).is_empty());
+            done(&mut runtime, seat, second.tag);
+            let (_, third) = sends(&received).pop().expect("the third went");
+            assert_eq!(third.adapter, AdapterId::CODEX);
+            assert!(
+                third.carried.is_some(),
+                "the new session carries the conversation"
+            );
+            let moved = lines(&mut runtime);
+            assert_eq!(moved.len(), 1, "one line says it moved");
+            assert_eq!(moved[0]["agent"], "codex");
+            assert_eq!(page(&mut runtime, hotkey)["agent"], "codex");
+            assert_eq!(
+                page(&mut runtime, room)["agent"],
+                "claude",
+                "a room thread keeps its agent"
+            );
+            assert_eq!(
+                runtime.desk.stored.selection.agent,
+                Some(AdapterId::CLAUDE),
+                "the room box's pick stays"
+            );
+            // The choice stays: the next message carries it and moves nothing more.
+            call(&mut runtime, ask("넷째")).unwrap();
+            assert_eq!(lines(&mut runtime).len(), 1);
+        }
+
+        /// Another model or effort of the same agent runs from the turn of
+        /// the message sent with it, in the session it has, and that turn
+        /// leaves what the bar chose since alone; no model is the agent's
+        /// own default, which only a new session starts on; and a model
+        /// changed in the conversation's own box in Hide's window runs at
+        /// once and is what the bar shows from then.
+        #[test]
+        fn a_hotkey_message_s_model_and_effort_run_from_its_own_turn_and_leave_a_later_choice() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 2);
+            let pick = |model: Option<&str>, effort: Option<&str>| json!({"agent": "claude", "model": model, "effort": effort, "profile": null});
+            let ask = |text: &str, pick: Value| json!({"send": {"text": text, "source": "hotkey", "pick": pick}});
+            let choose = |runtime: &mut Runtime, thread: u64, mut pick: Value| {
+                pick["thread"] = json!(thread);
+                event(runtime, "desk_select", pick)
+            };
+            let shown = |runtime: &mut Runtime, thread: u64| {
+                let page = page(runtime, thread);
+                (
+                    page["model"].clone(),
+                    page["effort"].clone(),
+                    page["next"]["model"].clone(),
+                )
+            };
+            let sent = call(&mut runtime, ask("첫째", pick(Some("one"), None))).unwrap();
+            let thread = sent["thread"].as_u64().unwrap();
+            let (seat, first) = sends(&received).pop().expect("the first went");
+            assert_eq!(first.model.as_deref(), Some("one"));
+            opened_in(&mut runtime, seat, AdapterId::CLAUDE);
+
+            // Sent with another model behind the answer under way, then the
+            // bar moves on to a third.
+            assert!(choose(&mut runtime, thread, pick(Some("two"), None)));
+            call(&mut runtime, ask("둘째", pick(Some("two"), None))).unwrap();
+            assert!(choose(
+                &mut runtime,
+                thread,
+                pick(Some("three"), Some("high"))
+            ));
+            assert_eq!(
+                shown(&mut runtime, thread),
+                (json!("one"), Value::Null, json!("three")),
+                "nothing runs on a choice before its message's turn"
+            );
+            done(&mut runtime, seat, first.tag);
+            let (seat, second) = sends(&received).pop().expect("the second went");
+            assert_eq!(second.model.as_deref(), Some("two"));
+            assert!(second.carried.is_none(), "in the session it has");
+            assert_eq!(
+                shown(&mut runtime, thread),
+                (json!("two"), Value::Null, json!("three")),
+                "the later choice stays"
+            );
+
+            // The effort alone.
+            call(&mut runtime, ask("셋째", pick(Some("two"), Some("high")))).unwrap();
+            done(&mut runtime, seat, second.tag);
+            let (seat, third) = sends(&received).pop().expect("the third went");
+            assert_eq!(
+                (third.model.as_deref(), third.effort.as_deref()),
+                (Some("two"), Some("high"))
+            );
+
+            // Back to the agent's own default.
+            call(&mut runtime, ask("넷째", pick(None, None))).unwrap();
+            done(&mut runtime, seat, third.tag);
+            let (seat, fourth) = sends(&received).pop().expect("the fourth went");
+            assert_eq!((fourth.model, fourth.effort), (None, None));
+            assert!(fourth.carried.is_some(), "a new session starts on it");
+            opened_in(&mut runtime, seat, AdapterId::CLAUDE);
+
+            // The conversation's own box names no agent.
+            assert!(event(
+                &mut runtime,
+                "desk_select",
+                json!({"thread": thread, "model": "five"})
+            ));
+            assert_eq!(
+                shown(&mut runtime, thread),
+                (json!("five"), Value::Null, Value::Null),
+                "it runs at once, and the bar shows it"
+            );
         }
 
         fn done(runtime: &mut Runtime, seat: usize, tag: u64) {
