@@ -257,7 +257,9 @@ impl Default for Threads {
 }
 
 fn recorded_bot(line: &ThreadLine) -> &str {
-    line.bot.as_deref().unwrap_or(crate::desk::bots::DEFAULT_BOT)
+    line.bot
+        .as_deref()
+        .unwrap_or(crate::desk::bots::DEFAULT_BOT)
 }
 
 impl Threads {
@@ -812,10 +814,7 @@ impl Threads {
     ) -> Option<u64> {
         self.lines
             .values()
-            .find(|line| {
-                line.source == Some(source)
-                    && recorded_bot(line) == bot
-            })
+            .find(|line| line.source == Some(source) && recorded_bot(line) == bot)
             .map(|line| line.number)
     }
 

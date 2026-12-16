@@ -326,9 +326,8 @@ fn recent_block(recent: &Recent) -> Option<String> {
     if recent.threads.is_empty() {
         return None;
     }
-    let mut block = String::from(
-        "\nThe operator's other threads with you, newest first:\n<threads>\n",
-    );
+    let mut block =
+        String::from("\nThe operator's other threads with you, newest first:\n<threads>\n");
     for thread in &recent.threads {
         block.push_str(&format!(
             "#{} · {} · {}",
