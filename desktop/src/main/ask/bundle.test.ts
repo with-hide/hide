@@ -194,6 +194,202 @@ describe("the ask bundle", () => {
     ]);
   });
 
+  it("keeps a window's own controls past the element cap and cuts what stands in its lists first, as in Slack's DM to oneself on Windows", () => {
+    // The window as Windows read it when the send button had no ref: each part's role, nesting, whether it takes a
+    // press (*), shows off screen (~), has the keyboard (F), is disabled (D) or picked (S); names but the window's own
+    // controls are left out (x). 97 elements showed, past the cap of 80, and the composer stands last.
+    const outline = `
+group x
+  button* x
+  button* x
+  button*~ x
+  button* x
+  group Chrome Legacy Window
+    document x
+      toolbar History Navigation
+        button* x
+        button* Back in history
+        button*D Forward in history
+        button* Show history
+        button* x
+        button* Clear search
+        button* x
+        button* x
+      group x
+        group* x
+          button* x
+          group* x
+            radiobutton*S x
+              statictext x
+              statictext x
+            menuitem* x
+        tablist x
+          tab* x
+          tab* x
+          tab*S x
+          tab* x
+          tab* x
+          tab* x
+        group x
+          group x
+            toolbar Actions
+              button* Direct messages
+              checkbox* x
+              button* New message
+            group x
+              combobox* Search query
+            list Recent conversations
+              listitem* x
+                image x
+              listitem* x
+                image x
+          slider*~ Sidebar width
+          dialog x
+            toolbar Primary view actions
+              button* Star conversation
+              button* x
+                image x
+              checkbox* Mute conversation
+              button* Search in channel
+              button* More conversation actions
+              button* Close
+            tablist x
+              tab*S Messages
+              tab* x
+              button* Add and Edit Channel Tabs
+            statictext~ x
+            statictext~ x
+            statictext~ x
+            list~ x
+              listitem*~ x
+                button*~ x
+                image~ x
+                button*~ x
+              listitem* Jump to date
+                button* Jump to date
+              listitem*~
+              listitem*~ x
+                button*~ x
+                link*~ x
+                statictext~ x
+              listitem* x
+                link* x
+                group Reactions
+                checkbox*S x
+                button* x
+              listitem* Jump to date
+                button* Jump to date
+              listitem*
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem* Jump to date
+                button* Jump to date
+              listitem*
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem*
+            group*
+            group composer
+              toolbar* Formatting
+                checkbox* Bold
+                checkbox* Italic
+                checkbox* Underline
+                checkbox* Strikethrough
+                button* Paragraph
+                checkbox* Link
+                checkbox* Ordered list
+                checkbox* Bulleted list
+                checkbox* Blockquote
+                checkbox* Code
+                checkbox* Code block
+                checkbox* Divider
+              textfield*F x
+                statictext x
+              toolbar Composer actions
+                button* Attach
+                checkbox*S Show formatting
+                button* Emoji
+                button* Mention someone
+                button* Record video clip
+                button* Record audio clip
+                button*D Run shortcut
+                button* Manage drafts
+                button* Send now
+                button* Schedule for later
+            button* Shift + Enter to add a new line
+        toolbar Control strip
+          button* Create new
+          button* Turn on focus mode
+          button* x
+            image x
+      group~ x
+      group`;
+    const lines = outline.split("\n").filter((line) => line.trim() !== "");
+    let at = 0;
+    const parse = (depth: number): AdNode[] => {
+      const nodes: AdNode[] = [];
+      while (at < lines.length) {
+        const line = lines[at]!;
+        const indent = line.length - line.trimStart().length;
+        if (indent < depth * 2) break;
+        const [, role, flags, name] = /^\s*([a-z]+)([*~FDS]*)(?: (.*))?$/.exec(line)!;
+        const index = at++;
+        const children = parse(depth + 1);
+        const off = flags!.includes("~");
+        const height = (at - index) * 10;
+        const states = [...(flags!.includes("F") ? ["focused"] : []), ...(flags!.includes("D") ? ["disabled"] : []), ...(flags!.includes("S") ? ["selected"] : [])];
+        nodes.push({
+          role: role!,
+          name: name === "x" ? `part ${index}` : (name ?? ""),
+          bounds: box(depth, off ? 2_000 + index * 10 : index * 10, 1_000 - depth * 2, height),
+          ...(flags!.includes("*") ? { ref_id: `@s1:e${index}`, available_actions: ["Click"] } : {}),
+          ...(role === "textfield" ? { value: "x" } : {}),
+          ...(states.length > 0 ? { states } : {}),
+          ...(children.length > 0 ? { children } : {}),
+        });
+      }
+      return nodes;
+    };
+    const frame = box(0, 0, 1_000, 1_600);
+    const tree: AdNode = { role: "window", bounds: frame, children: parse(0) };
+    const bundle = buildBundle({ ...INPUT, window: { ...WINDOW, title: "T", bounds: frame }, displays: [frame], inFront: [], snapshot: { app: "Slack", snapshot_id: "s1", complete: true, tree } });
+    expect(bundle.elements).toHaveLength(80);
+    const refOf = (text: string): string | undefined => bundle.pieces.find((piece) => piece.text === text)?.ref;
+    for (const name of ["Send now", "Attach", "Emoji", "Schedule for later", "Create new", "Back in history", "Search query"]) expect(refOf(name), name).toBeDefined();
+    expect(bundle.focus?.ref).toBe(bundle.pieces.find((piece) => piece.role === "field")?.ref);
+    // What lost its ref stands in a list, the conversation's last messages, which a scroll of that list brings back.
+    const inList = new Set<string>();
+    const walk = (node: AdNode, listed: boolean): void => {
+      if (listed && node.ref_id) inList.add(node.ref_id);
+      for (const child of node.children ?? []) walk(child, listed || node.role === "list");
+    };
+    walk(tree, false);
+    const given = new Set(bundle.elements.map((element) => element.ref));
+    const shown = (node: AdNode): AdNode[] => [...(node.ref_id && node.bounds!.y < 2_000 ? [node] : []), ...(node.children ?? []).flatMap(shown)];
+    expect(shown(tree).filter((node) => !given.has(node.ref_id!)).every((node) => inList.has(node.ref_id!))).toBe(true);
+    expect(bundle.completeness.dropped).toMatchObject({ elements: 17 });
+  });
+
   it("calls a part with no name in a region only by the words that lie in the region", () => {
     const tree: AdNode = { role: "window", bounds: box(100, 50, 800, 600), children: [{ role: "group", ref_id: "@s1:row", available_actions: ["Click"], bounds: box(100, 50, 60, 28), children: [{ role: "statictext", value: "A", bounds: box(100, 50, 50, 28) }, { role: "statictext", value: "B", bounds: box(320, 50, 30, 28) }] }] };
     const bundle = buildBundle({ ...INPUT, kind: "region", inFront: [], region: box(100, 50, 60, 28), snapshot: { ...SNAPSHOT, tree } });
