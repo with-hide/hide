@@ -180,3 +180,53 @@ export function windowImage(pictures: WindowPictures | null, window: { id: strin
   const image = pixels.width > own.width + 1 ? cut.resize({ ...own, quality: "best" }) : cut;
   return toImage(image, shown, "window", takenAt, element ? area(shown) >= area(element) - 1 : true);
 }
+
+/**
+ * A fresh picture of one window alone, as `hide app screenshot` keeps it
+ * (`act/shots.ts`): the same capture a pick takes, of `window`'s listed
+ * bounds, at most the bundle's long edge and the window's own pixels; null
+ * when the system gave none.
+ */
+export async function windowPicture(window: { id: string; bounds: AdRect }, pixelsPerUnit: number): Promise<{ jpeg: Buffer; width: number; height: number; area: AdRect } | null> {
+  const taken = await captureWindowPictures();
+  const image = windowImage(taken?.pictures ?? null, window, window.bounds, pixelsPerUnit, Date.now());
+  if (!image) return null;
+  const [x, y, width, height] = image.area;
+  return { jpeg: Buffer.from(image.data, "base64"), width: image.width, height: image.height, area: { x: x!, y: y!, width: width!, height: height! } };
+}
+
+/**
+ * The picture the screen reader saved of one window (`agent-desktop
+ * screenshot --window-id`), as `hide app screenshot` keeps it, at most the
+ * bundle's long edge and the window's own pixels. It takes about 0.8 s
+ * where a capture of every window takes 3.4 s (Windows 11, measured
+ * 2026-12-16). Where it stands is told by its size alone, exactly: on macOS
+ * the frame at the display's pixels; on Windows the frame less the
+ * invisible resize border the system keeps left, right and below it, as
+ * wide on each of the three (9 px at 150%, measured). Null when the file is
+ * no picture or of any other size, which the frame would not map.
+ */
+export function readerPicture(file: string, frame: AdRect, pixelsPerUnit: number, platform: NodeJS.Platform = process.platform): { jpeg: Buffer; width: number; height: number; area: AdRect } | null {
+  const image = nativeImage.createFromPath(file);
+  if (image.isEmpty()) return null;
+  const size = image.getSize();
+  const area = readerArea(size, frame, pixelsPerUnit, platform);
+  if (!area) return null;
+  const longest = Math.min(ASK_LIMITS.imageLongEdge, Math.max(area.width, area.height) * pixelsPerUnit);
+  const longEdge = Math.max(size.width, size.height);
+  const scaled = longEdge > longest ? image.resize({ width: Math.round((size.width * longest) / longEdge), height: Math.round((size.height * longest) / longEdge), quality: "best" }) : image;
+  const out = scaled.getSize();
+  return { jpeg: scaled.toJPEG(JPEG_QUALITY), width: out.width, height: out.height, area };
+}
+
+/** The part of the screen a reader's picture of `size` pixels shows of a window of `frame`, as `readerPicture` tells it, or null. */
+export function readerArea(size: { width: number; height: number }, frame: AdRect, pixelsPerUnit: number, platform: NodeJS.Platform): AdRect | null {
+  if (platform !== "win32") {
+    const wide = Math.round(frame.width * pixelsPerUnit), high = Math.round(frame.height * pixelsPerUnit);
+    return Math.abs(size.width - wide) <= 1 && Math.abs(size.height - high) <= 1 ? { ...frame } : null;
+  }
+  const side = (frame.width - size.width) / 2;
+  const below = frame.height - size.height;
+  if (!(side >= 0 && Number.isInteger(side) && side === below)) return null;
+  return { x: frame.x + side, y: frame.y, width: size.width, height: size.height };
+}

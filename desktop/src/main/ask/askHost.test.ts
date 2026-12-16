@@ -1072,6 +1072,8 @@ describe("hiding the small window", () => {
     vi.useFakeTimers();
     closePick();
     expect([ask().visible, pill()!.visible, said()]).toEqual([false, true, { dark: false, platform: "darwin", working: true, words: "native.pill.working" }]);
+    // An agent's background press at a place goes through the pill as through the small window.
+    expect([ask(), pill()!].map((window) => host.isSmall(window as never))).toEqual([true, true]);
     // At the bottom right of the screen the window was on, 12 DIPs in.
     expect(cardOf(pill()!.bounds)).toEqual({ x: 1728 - 168 - 12, y: 25 + 1092 - 36 - 12, width: 168, height: 36 });
     activity(false);

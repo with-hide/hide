@@ -323,6 +323,11 @@ export class AskHost {
     return window === this.ask && !this.askOut();
   }
 
+  /** Whether `window` is the small window or the pill it leaves, which stand beside what was asked over and a background press goes through (`ActHostDeps.seeThrough`). */
+  isSmall(window: BrowserWindow): boolean {
+    return window === this.ask || this.pill.owns(window);
+  }
+
   /** Windows keeps one click-through window per display between picks. During a pick it takes the mouse. */
   passesMouse(window: AdWindow): boolean {
     return process.platform === "win32" && !this.session && window.pid === process.pid &&
