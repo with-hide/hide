@@ -167,8 +167,8 @@ pub(crate) use status_cells::{
     StatusRing, child_subject as status_subject_child, letter_subject as status_subject_letter,
     recipient_key as status_recipient, render as status_text, with_status,
 };
+mod held_letters;
 mod html_views;
-mod unreadable_letters;
 mod unseen_views;
 pub(crate) mod usage_ledger;
 mod usage_limit;
@@ -1270,7 +1270,7 @@ pub(crate) struct DeviceGithubRead {
 pub(crate) fn hide_notice(actor: &crate::delivery::Actor) -> bool {
     actor.hide_itself()
         && [
-            unreadable_letters::DELIVERY_ROLE,
+            held_letters::DELIVERY_ROLE,
             agent_sleep::letters::WAKE_ROLE,
             blocked_children::BLOCKED_ROLE,
             // The role an earlier build told agents of an engine switch
@@ -2108,8 +2108,9 @@ pub struct Runtime {
     letter_wakes: agent_sleep::letters::LetterWakes,
     /// Letters to and from other machines' cores (`core_calls`).
     core_letters: core_calls::CoreLetters,
-    /// The letters held on a session Hide cannot read whose senders were told.
-    unreadable_letters: unreadable_letters::UnreadableLetters,
+    /// The letters held for what their senders cannot clear, and whom Hide
+    /// told of each (`held_letters.rs`).
+    held_letters: held_letters::HeldLetterNotes,
     /// The lines owed to agents a heal resumed after their work was cut
     /// (`heal_letters.rs`); session-only.
     heal_letters: heal_letters::HealLetters,
@@ -2925,7 +2926,7 @@ impl Runtime {
             agent_wake_started: HashMap::new(),
             letter_wakes: Default::default(),
             core_letters: Default::default(),
-            unreadable_letters: Default::default(),
+            held_letters: Default::default(),
             heal_letters: Default::default(),
             blocked_children: Default::default(),
             child_ends: Default::default(),

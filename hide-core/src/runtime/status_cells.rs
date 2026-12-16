@@ -206,8 +206,9 @@ const UNREAD_SUBJECT: &str = "repo:";
 /// Keep the last reason in the low three bits of the existing read mark.
 /// Reuse the mark for the same reason. If the tag goes backwards (e.g.
 /// full -> unknown folder), advance to its next occurrence. Thus updates
-/// keep one subject and one bell, including after a restart.
-fn repo_revision(previous: u64, reason: u64) -> u64 {
+/// keep one subject and one bell, including after a restart: a repository's
+/// pending reason, and why a held letter waits (`held_letters.rs`).
+pub(in crate::runtime) fn reason_revision(previous: u64, reason: u64) -> u64 {
     const CYCLE: u64 = 8;
     let next = previous - previous % CYCLE + reason % CYCLE;
     if next < previous {
@@ -243,9 +244,9 @@ fn repo_cells<'a>(
             .get(&recipient)
             .and_then(|seen| seen.get(&subject))
         {
-            previous = repo_revision(previous, *unread);
+            previous = reason_revision(previous, *unread);
         }
-        let revision = repo_revision(previous, reason);
+        let revision = reason_revision(previous, reason);
         let mut line = format!("Node {} of mission {}: {notice}", node.key, mission.id);
         for pr in &node.state.prs {
             line.push_str(&format!(" #{pr}"));
@@ -370,7 +371,7 @@ impl Runtime {
 
     /// Takes back every posted cell about `subject`: its cause is gone.
     pub(crate) fn retract_status(&mut self, subject: &str) {
-        self.retain_posted(|about, _| about != subject);
+        self.retain_posted(|_, about, _| about != subject);
     }
 
     /// How many new cells have room (`POSTED_LIMIT`) without dropping one.
@@ -381,13 +382,38 @@ impl Runtime {
     /// Takes back the standing cell about `subject`, leaving news a later
     /// fact about it posted (a letter's undelivered end after its hold).
     pub(in crate::runtime) fn retract_standing_status(&mut self, subject: &str) {
-        self.retain_posted(|about, posted| about != subject || posted.cell.news);
+        self.retain_posted(|_, about, posted| about != subject || posted.cell.news);
     }
 
-    fn retain_posted(&mut self, keep: impl Fn(&str, &Posted) -> bool) {
+    /// Takes back the standing cell about `subject` of the receiver kept
+    /// under `recipient` (`recipient_key`) alone: it is no longer the party
+    /// responsible for the subject, while others may still be.
+    pub(in crate::runtime) fn retract_standing_status_of(
+        &mut self,
+        recipient: &str,
+        subject: &str,
+    ) {
+        self.retain_posted(|to, about, posted| {
+            to != recipient || about != subject || posted.cell.news
+        });
+    }
+
+    /// The revision of `subject` the receiver kept under `recipient` saw,
+    /// as the record keeps it once a ledger read; none while it saw none.
+    pub(in crate::runtime) fn status_seen_revision(
+        &mut self,
+        recipient: &str,
+        subject: &str,
+    ) -> Option<u64> {
+        self.status_seen()?.get(recipient)?.get(subject).copied()
+    }
+
+    /// Keeps the posted cells `keep` answers true for, by receiver key,
+    /// subject and cell.
+    fn retain_posted(&mut self, keep: impl Fn(&str, &str, &Posted) -> bool) {
         let posted = &mut self.status_cells.posted;
         let before = posted.len();
-        posted.retain(|(_, about), cell| keep(about, cell));
+        posted.retain(|(to, about), cell| keep(to, about, cell));
         if posted.len() != before {
             self.desk_mission_inputs_changed();
         }
@@ -502,7 +528,7 @@ impl Runtime {
                     let at = kept.entry(subject).or_default();
                     // The notice given during the outage came after the
                     // persisted reason, regardless of its numeric tag.
-                    *at = repo_revision(*at, revision);
+                    *at = reason_revision(*at, revision);
                 }
             }
             self.status_cells.seen = Some(seen);
@@ -777,7 +803,7 @@ impl Runtime {
             *at = if cell.subject.starts_with(UNREAD_SUBJECT)
                 && cell.revision == super::missions::WorkerRepoIssue::Ledger as u64
             {
-                repo_revision(*at, cell.revision)
+                reason_revision(*at, cell.revision)
             } else {
                 (*at).max(cell.revision)
             };

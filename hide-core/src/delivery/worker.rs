@@ -2122,7 +2122,10 @@ mod tests {
             answered_at_unix_ms: 0,
             observed_at_unix_ms: 0,
             hook_submit_at_unix_ms: 0,
-            hide_typed_at_unix_ms: 0,
+            hide_typings: 0,
+            submitted: None,
+            at_work: None,
+            writes_in_flight: 0,
             session: Some(hide_session::session_activity::SessionActivityRequest {
                 account: Default::default(),
                 agent: hide_session::Agent::Codex,
