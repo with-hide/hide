@@ -148,26 +148,6 @@ export function askCall({ bot, text, bundle, stages, intent, open, pick = null }
 /** An agent, profile, model and effort the small window's bar chose for the hotkey conversation (`DeskThreadSend::pick`). */
 export type AskPick = { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
 
-const PICK_STORE = "hide.ask.pick";
-
-/** The bar's choice kept in the page's own storage, so it stays for the next questions; none while never chosen or unreadable. */
-export function storedPick(storage: Pick<Storage, "getItem"> | null): AskPick | null {
-  try {
-    const value = JSON.parse(storage?.getItem(PICK_STORE) ?? "null") as AskPick | null;
-    return value && typeof value === "object" && typeof value.agent === "string" ? value : null;
-  } catch {
-    return null;
-  }
-}
-
-export function keepPick(storage: Pick<Storage, "setItem"> | null, pick: AskPick): void {
-  try {
-    storage?.setItem(PICK_STORE, JSON.stringify(pick));
-  } catch {
-    // A store that cannot be written keeps the choice for this page alone.
-  }
-}
-
 /**
  * What the hotkey conversation does now, for the host while the operator hid the small window (`AskActivity`): it works
  * while a turn runs or waits for its seat, and it asks with a card of its own (a step hard to undo, the screen, its

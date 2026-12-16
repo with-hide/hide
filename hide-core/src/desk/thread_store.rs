@@ -273,6 +273,13 @@ pub(crate) struct ThreadLine {
     /// longer lists is still named by it, never by its id (mission-132).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_name: Option<String>,
+    /// A hotkey conversation's own choice in its small window's bar: the
+    /// agent, profile, model and effort its messages carry from then on
+    /// (`DeskHotkeyAsk::pick`), which it moves to at the turn of the first
+    /// message sent with it; none until one is chosen, and on every other
+    /// thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<crate::model::DeskSelection>,
     /// The thread's ACP session, told Hide Bot's guide, loaded again on its
     /// next start (D-08).
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -41,7 +41,7 @@ import { useConversationFoot } from "../useConversationFoot";
 import { connectShell, type DispatchFn } from "../ws";
 import { layoutBox } from "./layoutBox";
 import { WindowCard } from "./WindowCard";
-import { askCall, askKey, bundleFiles, hotkeyActivity, keepPick, lastAnswerStart, modKey, storedPick, talkFrom, targetWords, type AskPick } from "./ask";
+import { askCall, askKey, bundleFiles, hotkeyActivity, lastAnswerStart, modKey, talkFrom, targetWords, type AskPick } from "./ask";
 
 const NOTHING = () => undefined;
 
@@ -135,7 +135,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     document.addEventListener("visibilitychange", seen);
     return () => document.removeEventListener("visibilitychange", seen);
   }, []);
-  const hotkeyPick = useHotkeyPick(row, visible);
+  const hotkeyPick = useHotkeyPick(row, visible, dispatch);
   const [draft, setDraft] = useState("");
   // The pick that goes with no message any more, and every one before it in its press: its chip's × was pressed, or a
   // message already took it. Another pick after it stands again.
@@ -494,24 +494,26 @@ export function AskHead({ platform, canOpen, onMove, onOpen, onHide }: { platfor
 const NO_SELECTION: DeskSection["selection"] = { agent: null, model: null, effort: null, profile: null };
 
 /**
- * What answers the hotkey conversation, as the small window shows and sends it: the bar's own choice once made, kept in
- * the page (`storedPick`) for the next questions; before one, the conversation's own agent, profile, model and effort,
- * or, before the conversation, the bot's own settings or else the room box's pick, which its first message takes. The
- * bot's settings and the room's next post are never changed from here.
+ * What answers the hotkey conversation, as the small window shows and sends it: the conversation's own choice
+ * (`next`, kept by the core on its thread and changed from this bar through `desk_select`), else what it runs on now;
+ * before the conversation exists, a choice made here waits in the page for the first message, else the bot's own
+ * settings or the room box's pick, which that message takes. The bot's settings and the room's next post never move.
  */
-function useHotkeyPick(row: DeskThreadRow | null, visible: boolean): { shown: AskPick; chosen: AskPick | null; choose: (pick: AskPick) => void } {
+function useHotkeyPick(row: DeskThreadRow | null, visible: boolean, dispatch: RefObject<DispatchFn | null>): { shown: AskPick; chosen: AskPick | null; choose: (pick: AskPick) => void } {
   const desk = useShellStore((s) => s.desk);
   const sweep = useShellStore((s) => s.deskThreads?.sweep_rev ?? null);
-  const [chosen, setChosen] = useState<AskPick | null>(() => storedPick(typeof localStorage === "undefined" ? null : localStorage));
-  // The conversation's own values are read only while the window shows and no choice stands for them.
-  const read = useDeskThreadPage(visible && row && !chosen ? row.number : null, row?.rev ?? null, sweep);
+  // Before the conversation exists: the choice its first message takes.
+  const [first, setFirst] = useState<AskPick | null>(null);
+  const read = useDeskThreadPage(visible && row ? row.number : null, row?.rev ?? null, sweep);
   const bot = desk?.bots?.find((one) => one.id === DEFAULT_BOT);
   const own = bot?.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort, profile: bot.profile ?? null } : null;
-  const page = read.page ? { agent: read.page.agent ?? row?.agent ?? null, model: read.page.model ?? null, effort: read.page.effort ?? null, profile: read.page.profile ?? null } : null;
-  const shown = chosen ?? page ?? (row ? { ...NO_SELECTION, agent: row.agent } : null) ?? own ?? bot?.selection ?? desk?.selection ?? NO_SELECTION;
+  const page = read.page && row ? read.page : null;
+  const runs = page ? { agent: page.agent ?? row?.agent ?? null, model: page.model ?? null, effort: page.effort ?? null, profile: page.profile ?? null } : null;
+  const chosen = row ? (page?.next ?? null) : first;
+  const shown = chosen ?? runs ?? (row ? { ...NO_SELECTION, agent: row.agent } : null) ?? own ?? bot?.selection ?? desk?.selection ?? NO_SELECTION;
   const choose = (pick: AskPick) => {
-    setChosen(pick);
-    keepPick(typeof localStorage === "undefined" ? null : localStorage, pick);
+    if (!row) return setFirst(pick);
+    dispatch.current?.({ schema_version: 2, kind: "desk_select", payload: { thread: row.number, agent: pick.agent, model: pick.model, effort: pick.effort, ...(pick.profile !== undefined ? { profile: pick.profile ?? "default" } : {}) } });
   };
   return { shown, chosen, choose };
 }

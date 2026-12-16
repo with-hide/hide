@@ -460,6 +460,10 @@ impl Runtime {
         let pick = send
             .pick
             .take()
+            .or_else(|| {
+                send.thread
+                    .and_then(|thread| self.desk.threads.line(thread)?.next.clone())
+            })
             .filter(|pick| hotkey && pick.agent.is_some());
         if send.check {
             let again = match (send.thread, send.again) {
@@ -1071,6 +1075,7 @@ impl Runtime {
             model: line.model.clone(),
             effort: line.effort.clone(),
             profile: line.profile.clone(),
+            next: line.next.clone(),
             choice: crate::model::ThreadChoice::of(
                 &hide_agent_adapter::LaunchChoice {
                     model: line.model.clone(),
@@ -4004,9 +4009,15 @@ pub(super) mod tests {
             assert_eq!(first.adapter, AdapterId::CLAUDE);
             opened_in(&mut runtime, seat, AdapterId::CLAUDE);
             call(&mut runtime, ask("둘째")).unwrap();
-            let picked =
-                json!({"send": {"text": "셋째", "source": "hotkey", "pick": {"agent": "codex"}}});
-            call(&mut runtime, picked).unwrap();
+            // The small window's bar chooses for the conversation itself;
+            // nothing of the bot or its room moves.
+            assert!(event(
+                &mut runtime,
+                "desk_select",
+                json!({"thread": hotkey, "agent": "codex"})
+            ));
+            assert_eq!(page(&mut runtime, hotkey)["next"]["agent"], "codex");
+            call(&mut runtime, ask("셋째")).unwrap();
             let lines = |runtime: &mut Runtime| -> Vec<Value> {
                 page(runtime, hotkey)["items"]
                     .as_array()
@@ -4052,7 +4063,7 @@ pub(super) mod tests {
                 Some(AdapterId::CLAUDE),
                 "the room box's pick stays"
             );
-            // A message with no pick goes on the conversation's own agent.
+            // The choice stays: the next message carries it and moves nothing more.
             call(&mut runtime, ask("넷째")).unwrap();
             assert_eq!(lines(&mut runtime).len(), 1);
         }

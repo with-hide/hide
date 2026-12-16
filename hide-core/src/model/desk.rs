@@ -3529,6 +3529,10 @@ pub struct DeskThreadPage {
     /// The agent's profile the thread's session opens in, by id; none for
     /// its built-in one (mission-132).
     pub profile: Option<String>,
+    /// A hotkey conversation's own choice for its next messages
+    /// (`ThreadLine::next`); none until chosen and on every other thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<DeskSelection>,
     /// The model and the effort its box's bar shows, each with where it came
     /// from: `model` and `effort` as picked, else what its session's records
     /// name ([`crate::model::ThreadChoice::of`], the rule a pane's session

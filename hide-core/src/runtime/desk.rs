@@ -2871,6 +2871,14 @@ impl Runtime {
         let Some(thread) = payload.thread else {
             return self.desk_select_next(payload);
         };
+        if self
+            .desk
+            .threads
+            .line(thread)
+            .is_some_and(|line| line.source == Some(crate::model::DeskThreadSource::Hotkey))
+        {
+            return self.desk_hotkey_choose(thread, payload);
+        }
         if payload.agent.is_some() {
             return refused("desk_thread_agent");
         }
@@ -2985,6 +2993,62 @@ impl Runtime {
         self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
         Ok(true)
+    }
+
+    /// The hotkey conversation's own choice changed in its small window's
+    /// bar: a new agent, profile, model or effort, any one alone, is kept as
+    /// the choice its next messages carry (`ThreadLine::next`); nothing of
+    /// the conversation, its bot's settings or its room's box moves now.
+    /// Only an agent the bot can offer is chosen. Whether it changed.
+    fn desk_hotkey_choose(&mut self, thread: u64, payload: SelectPayload) -> bool {
+        if let Some(agent) = payload.agent
+            && self.desk_agent_state(agent) == DeskAgentState::Off
+        {
+            return refused("agent_not_offered");
+        }
+        if [&payload.model, &payload.effort, &payload.profile]
+            .into_iter()
+            .flatten()
+            .any(|value| value.len() > crate::model::DESK_BOT_VALUE_BYTES)
+        {
+            return refused("desk_bot_value_long");
+        }
+        let Some(line) = self.desk.threads.line(thread) else {
+            return refused("thread_not_found");
+        };
+        let before = line.next.clone().unwrap_or(crate::model::DeskSelection {
+            agent: line.agent,
+            model: line.model.clone(),
+            effort: line.effort.clone(),
+            profile: line.profile.clone(),
+        });
+        // Another agent starts from its own defaults and built-in profile.
+        let next = match payload.agent {
+            Some(agent) if Some(agent) != before.agent => crate::model::DeskSelection {
+                agent: Some(agent),
+                model: payload.model,
+                effort: payload.effort,
+                profile: profiles::kept(payload.profile),
+            },
+            _ => crate::model::DeskSelection {
+                agent: before.agent,
+                model: payload.model.or(before.model),
+                effort: payload.effort.or(before.effort),
+                profile: match payload.profile {
+                    Some(profile) => profiles::kept(Some(profile)),
+                    None => before.profile,
+                },
+            },
+        };
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return refused("thread_not_found");
+        };
+        if line.next.as_ref() == Some(&next) {
+            return false;
+        }
+        line.next = Some(next);
+        self.desk.threads.changed(thread);
+        true
     }
 
     /// A hotkey message's turn starts on the pick it was sent with
