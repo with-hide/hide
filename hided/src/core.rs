@@ -2421,7 +2421,12 @@ fn owner_loop(
         None => devices,
     };
     let analytics = crate::env::product_analytics_token().and_then(|token| {
-        match crate::product_analytics::Worker::start(home.as_deref(), &state_dir, token) {
+        match crate::product_analytics::Worker::start(
+            &crate::cli::RELEASE,
+            home.as_deref(),
+            &state_dir,
+            token,
+        ) {
             Ok(worker) => worker,
             Err(reason) => {
                 hide_core::diagnostic!(

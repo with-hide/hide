@@ -31,15 +31,22 @@ pub struct ReleaseIdentity {
 }
 
 impl ReleaseIdentity {
+    /// Whether CI or a fixture built this only to test it: `pr.yml` names
+    /// its packages `0.0.0-ci.<run>` and `nightly.yml` `0.0.0-nightly.<run>`,
+    /// versions no release or release candidate takes.
+    pub fn is_test_build(&self) -> bool {
+        self.version.starts_with("0.0.0-")
+    }
+
     /// The release this build takes another platform's kit from: its own,
     /// when one was published for it; for a local build, named
     /// `<release>-main.<commit>` after the newest release behind it
     /// (`desktop/scripts/build-identity.mjs`), that release; and none for a
-    /// `0.0.0-` fixture, a build with no commit and one no package numbered
+    /// test build, a build with no commit and one no package numbered
     /// (a plain `cargo build --release`, which carries the crate's own
     /// version).
     pub(super) fn kit_release(&self) -> Option<KitRelease<'_>> {
-        if self.version.starts_with("0.0.0-") || self.commit.is_none() || self.order == 0 {
+        if self.is_test_build() || self.commit.is_none() || self.order == 0 {
             return None;
         }
         // The release's own manifest refuses a name no release has, before
