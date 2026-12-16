@@ -292,28 +292,27 @@ export function buildBundle(input: BundleInput): AskBundle {
 
   // Over a cap: what did not show goes first, from the top, then the oldest lines from the top, never the newest at
   // the bottom, where a composer and the latest messages sit; a window whose text is all off screen keeps its newest.
+  // What is cut is measured as it is kept: a structural line counts only while a line under it stays (`prune`), and
+  // the fewest lines go, found by halving, each line measured once.
   const trim = (from: Drafted[], cost: (piece: Drafted) => number, max: number, reason: string): Drafted[] => {
-    let total = from.reduce((sum, piece) => sum + cost(piece), 0);
-    if (total <= max) return from;
-    const left = [...from];
-    for (let index = 0; index < left.length && total > max; ) {
-      const piece = left[index]!;
-      if (piece.structural || piece.visible) {
-        index += 1;
-        continue;
-      }
-      left.splice(index, 1);
-      total -= cost(piece);
-      drop("offscreen");
+    const costs = new Map(from.map((piece) => [piece, cost(piece)]));
+    const sum = (pieces: readonly Drafted[]): number => pieces.reduce((total, piece) => total + costs.get(piece)!, 0);
+    if (sum(from) <= max) return from;
+    // What did not show goes first, from the top, then what showed, the oldest first; the last line never goes.
+    const order = [...from.filter((piece) => !piece.structural && !piece.visible), ...from.filter((piece) => !piece.structural && piece.visible)].slice(0, -1);
+    const without = (count: number): Drafted[] => {
+      const gone = new Set(order.slice(0, count));
+      return prune(from.filter((piece) => !gone.has(piece)));
+    };
+    let low = 0;
+    let high = order.length;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (sum(without(middle)) <= max) high = middle;
+      else low = middle + 1;
     }
-    while (total > max) {
-      const oldest = left.findIndex((piece) => !piece.structural);
-      if (oldest < 0) break;
-      total -= cost(left[oldest]!);
-      left.splice(oldest, 1);
-      drop(reason);
-    }
-    return prune(left);
+    for (const piece of order.slice(0, low)) drop(piece.visible ? reason : "offscreen");
+    return without(low);
   };
   const kept = trim(prune(pieces), (piece) => piece.text.length + (piece.value?.length ?? 0), ASK_LIMITS.textChars, "over_budget");
   // Over the element cap: what did not show goes first, from the end, then the end of the list (report-round3-context).

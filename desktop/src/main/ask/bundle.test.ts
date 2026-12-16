@@ -258,6 +258,17 @@ describe("the ask bundle", () => {
     ]);
   });
 
+  it("keeps every line that showed and the last words when a long list is cut to fit", () => {
+    const page = box(0, 0, 800, 600);
+    const items = Array.from({ length: 6_000 }, (_, n): AdNode => ({ role: "listitem", bounds: box(0, n * 25, 300, 24), children: [{ role: "statictext", value: "x", bounds: box(0, n * 25, 30, 20) }] }));
+    const tree: AdNode = { role: "window", bounds: page, children: [{ role: "webarea", bounds: page, children: [{ role: "list", bounds: page, children: items }, { role: "statictext", value: "end", bounds: box(400, 550, 60, 20) }] }] };
+    const bundle = buildBundle({ ...INPUT, window: { ...WINDOW, title: "T", bounds: page }, displays: [page], inFront: [], snapshot: { app: "A", snapshot_id: "s1", complete: true, tree } });
+    const shown = bundle.pieces.filter((piece) => piece.visible && piece.text !== "");
+    expect(shown.length).toBe(25);
+    expect(shown.at(-1)!.text).toBe("end");
+    expect(new TextEncoder().encode(askBundleText(bundle)).length).toBeLessThanOrEqual(120 * 1024);
+  });
+
   it("cuts a text past its cap within the cap, and counts the cut", () => {
     const long = buildBundle({ ...INPUT, snapshot: { ...SNAPSHOT, tree: { role: "window", bounds: box(100, 50, 800, 600), children: [{ role: "statictext", value: "y".repeat(2_500), bounds: box(110, 60, 600, 20) }] } } });
     expect(long.pieces[0]!.text).toHaveLength(2_000);
