@@ -239,9 +239,10 @@ export function buildBundle(input: BundleInput): AskBundle {
     if (control) {
       const actions = (node.available_actions ?? []).map((action) => ACTIONS[action]).filter((action): action is string => action !== undefined);
       if (PRESSABLE.has(role) && !actions.includes("click")) actions.unshift("click");
-      // One with no name is called by the words in it, as a person reads it; its line leaves them to the lines below.
-      const name = text || clean(innerText(node)).replace(/\s+/g, " ");
-      const element: AskElement = { ref: node.ref_id!, role: foldRole(role), name: cut(name, ASK_LIMITS.nameChars), actions, bounds: bounds(node.bounds), visible };
+      // One with no name is called by the words in it, as a person reads it, and its line says them for the lines
+      // below it, which are then not said again (`labelAbove`): its words count once against the text cap.
+      if (!text) text = clean(innerText(node)).replace(/\s+/g, " ");
+      const element: AskElement = { ref: node.ref_id!, role: foldRole(role), name: cut(text, ASK_LIMITS.nameChars), actions, bounds: bounds(node.bounds), visible };
       if (value) element.value = cut(value, ASK_LIMITS.valueChars);
       if (kept.length > 0) element.states = kept;
       elements.push(element);
@@ -313,6 +314,9 @@ export function buildBundle(input: BundleInput): AskBundle {
     drop("elements", shownElements.length - ASK_LIMITS.elements);
     shownElements.length = ASK_LIMITS.elements;
   }
+  // A line keeps a ref only for an element given: no more refs are handed than the element cap allows.
+  const given = new Set(shownElements.map((element) => element.ref));
+  for (const piece of kept) if (piece.ref !== undefined && !given.has(piece.ref)) delete piece.ref;
 
   // A list the app reported its total for is noted before a web list, then the longest first.
   const noted = [...lists].sort((a, b) => Number(b.total !== null) - Number(a.total !== null) || b.shown - a.shown);

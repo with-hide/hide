@@ -182,18 +182,27 @@ describe("the ask bundle", () => {
       { ref: "@s1:link", role: "link", name: "docs", actions: ["click"] },
       { ref: "@s1:b", role: "button", name: "Bold", actions: ["click"] },
     ]);
-    // Each row's words are said once: an entry's in its own line, a row's with no name in the line under it.
+    // Each row's words are said once, in its own line: the line under one with no name, which says them already, is left out.
     expect(bundle.pieces.map(({ role, text, ref }) => [role, text, ref ?? null])).toEqual([
       ["list", "", null],
       ["item", "alpha", "@s1:g1"],
       ["item", "beta", "@s1:g2"],
-      ["group", "", "@s1:r1"],
-      ["text", "first row", null],
-      ["group", "", "@s1:r2"],
-      ["text", "second row", null],
+      ["group", "first row", "@s1:r1"],
+      ["group", "second row", "@s1:r2"],
       ["link", "docs", "@s1:link"],
       ["button", "Bold", "@s1:b"],
     ]);
+  });
+
+  it("hands no more refs than the element cap and keeps a window of 3,000 rows within the text cap", () => {
+    const rows = Array.from({ length: 3_000 }, (_, n): AdNode => ({ role: "group", ref_id: `@s1:r${n}`, available_actions: ["Click"], bounds: box(110, 60 + (n % 20) * 25, 600, 24), children: [{ role: "statictext", value: `row ${n} ${"x".repeat(40)}`, bounds: box(120, 62 + (n % 20) * 25, 300, 18) }] }));
+    const bundle = buildBundle({ ...INPUT, inFront: [], snapshot: { ...SNAPSHOT, tree: { role: "window", bounds: box(100, 50, 800, 600), children: rows } } });
+    expect(bundle.elements).toHaveLength(80);
+    const refs = bundle.pieces.filter((piece) => piece.ref !== undefined).map((piece) => piece.ref);
+    expect(refs.length).toBeLessThanOrEqual(80);
+    expect(refs.every((ref) => bundle.elements.some((element) => element.ref === ref))).toBe(true);
+    expect(bundle.pieces.reduce((sum, piece) => sum + piece.text.length + (piece.value?.length ?? 0), 0)).toBeLessThanOrEqual(16_000);
+    expect(bundle.completeness.dropped).toMatchObject({ elements: 2_920 });
   });
 
   it("presses a row at the largest part filling it, and never at a small part inside it", () => {
