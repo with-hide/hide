@@ -90,7 +90,7 @@ pub(super) fn read(
             )
         }
     };
-    let mut thread = Thread::new(ends);
+    let mut thread = Thread::new(ends).at_home(home);
     draw(parsed, &mut thread);
     thread.end_turn();
     Ok(super::page_of(thread, start, end, more))

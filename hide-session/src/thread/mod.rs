@@ -384,10 +384,11 @@ fn read_records(
             let path = path.ok_or(ReadRefusal::from("thread_path_required"))?;
             crate::inside_session_root(accounts, &[agent], path)
                 .map_err(|_| ReadRefusal::from("thread_outside_session_root"))?;
+            let home = accounts.home();
             crate::read_session_file(accounts, agent, path, Some(scope), || match read {
-                ThreadRead::Newest => read_lines(path, lines, ends, None),
-                ThreadRead::Before(cursor) => read_lines(path, lines, ends, Some(cursor)),
-                ThreadRead::From(cursor) => read_lines_from(path, lines, ends, cursor),
+                ThreadRead::Newest => read_lines(path, home, lines, ends, None),
+                ThreadRead::Before(cursor) => read_lines(path, home, lines, ends, Some(cursor)),
+                ThreadRead::From(cursor) => read_lines_from(path, home, lines, ends, cursor),
             })
             .map_err(ReadRefusal::from)
         }
@@ -410,6 +411,7 @@ fn open(path: &Path) -> Result<Opened, String> {
 
 fn read_lines(
     path: &Path,
+    home: &Path,
     lines: Lines,
     ends: bool,
     before: Option<&ThreadCursor>,
@@ -425,7 +427,7 @@ fn read_lines(
         THREAD_PAGE_BYTES,
     )
     .map_err(|_| "thread_file_unreadable".to_owned())?;
-    let mut thread = Thread::new(ends);
+    let mut thread = Thread::new(ends).at_home(home);
     if page.contents.is_empty() && page.start_offset < page.end_offset {
         thread.skip("line_capacity");
     }
@@ -500,6 +502,7 @@ fn page_of(thread: Thread, start: ThreadCursor, end: ThreadCursor, more: bool) -
 /// line that has no newline yet.
 fn read_lines_from(
     path: &Path,
+    home: &Path,
     lines: Lines,
     ends: bool,
     from: &ThreadCursor,
@@ -514,7 +517,7 @@ fn read_lines_from(
     let unreadable = |_| "thread_file_unreadable".to_owned();
     file.seek(SeekFrom::Start(from.position))
         .map_err(unreadable)?;
-    let mut thread = Thread::new(ends);
+    let mut thread = Thread::new(ends).at_home(home);
     let mut records = Vec::new();
     let mut forward = Forward::new(&file, THREAD_PAGE_BYTES as usize, from.position)
         .with_block(THREAD_BLOCK_BYTES);

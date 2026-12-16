@@ -26,6 +26,7 @@ import { planFixture } from "./PlanScene";
 export const DESK_THREAD_SCENES = [
   { state: "live", label: "Thread from the store: Hide's parts, a letter each way, a running command (B25, B26, D-75)" },
   { state: "rows", label: "Thread from the store: the agent's words always, the tools between them as gray lines with a failure, a letter each way by kind, a reply, and a question with its answer (mockup v3 sections 2, 4, 5)" },
+  { state: "rows-failed-open", label: "Thread from the store: the run with two failed commands opened, one saying under it the first line it printed and the folder it ran in, the other whose record says neither reading 실패 alone (issue 3915)" },
   { state: "asking", label: "Thread from the store: code blocks, and the questions Hide found as a tray behind the box's top (Doop B4, N)" },
   { state: "asking-one", label: "Thread from the store: one question Hide found, a tray behind the box's top in Hide AI's one sentence, the agent's own on a rest, read without Markdown marks" },
   { state: "failed", label: "Thread from the store: a record it cannot read (B27)" },
@@ -184,6 +185,8 @@ function rowsPage(): ThreadPage {
       said("근거는 다 모았어요. 계획 문서를 쓸게요."),
       { sessionUpdate: "tool_call", toolCallId: "rd", kind: "read", title: "Read presentation/AGENTS.md", status: "completed" },
       shell("g1", "grep -E \"^#{1,3} \" 09-05-modakbul-intermediate/slides.md", "completed"),
+      // A failed command whose record says what it printed and where it ran (issue 3915), and one whose record says neither.
+      { ...shell("b1", "git branch --show-current", "completed", { _meta: { hide: { cwd: "~/hide-bot/rooms/1" } } }), status: "failed", content: [{ type: "content", content: { type: "text", text: "fatal: not a git repository (or any of the parent directories): .git\n" } }] },
       { ...shell("a1", "aside repl --account u2 \"await page.goto(...)\"", "completed"), status: "failed" },
       edit("e1", "parikrasang-plan.md", "", "# 파리크라상 교육 계획\n\n1. 입문반", "completed"),
       said("구성안 초안을 썼어요. 리뷰를 맡길게요."),
@@ -380,11 +383,12 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
 
   useLayoutEffect(() => {
     const sleep = SLEEPS[state] ?? null;
-    const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state === "rows" || state.startsWith("leftover") ? "done" : (job.mark ?? "going"), job.agent_kind);
+    const own = sleep ? { ...row(job.pane_id!, job.title, "asleep", job.agent_kind), state: { working: false, asking: false }, sleep } as AgentRow : row(job.pane_id!, job.title, state === "paused" || state.startsWith("rows") || state.startsWith("leftover") ? "done" : (job.mark ?? "going"), job.agent_kind);
     const rows = [row("w1:1a", "1a 방 화면", "done", "codex"), row("w1:1b", "1b 스레드 화면", "going", "codex"), ...(state.startsWith("running") ? [runningRow(own, now), ...runningChildren(own.pane_id, now)] : state === "tray-one" || state.startsWith("tray-mixed") ? [runningOneRow(own), runningChildren(own.pane_id, now)[0]!] : [own])];
     const page: Record<SceneState, SessionThreadSection> = {
       live: thread(job.pane_id!, conductorPage(now, missions.mission.id)),
       rows: thread(job.pane_id!, rowsPage()),
+      "rows-failed-open": thread(job.pane_id!, rowsPage()),
       "asking-one": thread(job.pane_id!, { record: "r1", start: 0, updates: [asked("gallery 캡처를 라이트·다크로 찍어서 나란히 비교해줘"), { ...said(`라이트 캡처를 찍었어요.\n\n- ${MARKED_ASK}`), _meta: { hide: { at_ms: Date.now() - 10 * 60_000 } } }], parts: {}, sessions: {} }),
       asking: thread(job.pane_id!, { record: "r1", start: 0, updates: [asked("gallery 캡처를 라이트·다크로 찍어서 나란히 비교해줘"), shell("c1", "node scripts/capture-gallery.mjs --theme light", "completed"), { ...said(ASKED_IN), _meta: { hide: { at_ms: Date.now() - 10 * 60_000 } } }], parts: {}, sessions: {} }),
       failed: thread(job.pane_id!, null, { state: "failed", failure: "no_record" }),
@@ -462,6 +466,21 @@ export function DeskThreadScene({ params }: { params: URLSearchParams }) {
       const lines = [...document.querySelectorAll<HTMLElement>('[data-conversation-background-line="folded"]')];
       if (lines.length < 2) return false;
       lines.forEach((line) => line.click());
+      return true;
+    };
+    if (press()) return undefined;
+    const watch = new MutationObserver(() => { if (press()) watch.disconnect(); });
+    watch.observe(document.body, { childList: true, subtree: true });
+    return () => watch.disconnect();
+  }, [state]);
+
+  // The run with the failures is opened as the operator opens it: a press on its gray line, once the conversation draws it.
+  useEffect(() => {
+    if (state !== "rows-failed-open") return undefined;
+    const press = () => {
+      const line = [...document.querySelectorAll<HTMLElement>('[data-conversation-run="folded"]')].find((run) => run.querySelector("[data-tool-failed]"));
+      if (!line) return false;
+      line.click();
       return true;
     };
     if (press()) return undefined;

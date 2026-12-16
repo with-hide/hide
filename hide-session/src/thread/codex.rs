@@ -192,6 +192,7 @@ fn item(payload: &Value, paginated: bool, cwd: &str, thread: &mut Thread) {
                 Call::new(id, "exec_command", ToolKind::Execute)
                     .title(command.clone())
                     .shell(HookDialect::Codex)
+                    .cwd(&ran_in(item["cwd"].as_str(), cwd))
                     .input(&serde_json::json!({ "command": command })),
             );
             let failed = item["exit_code"].as_i64().is_some_and(|code| code != 0)
@@ -401,6 +402,7 @@ fn legacy(kind: &str, payload: &Value, cwd: &str, thread: &mut Thread) {
                     Call::new(id, name, ToolKind::Execute)
                         .title(command)
                         .shell(HookDialect::Codex)
+                        .cwd(&ran_in(arguments["workdir"].as_str(), cwd))
                 }
                 // Asked with a `title` and plain choices: a shape the
                 // builder does not read from the input itself.
@@ -418,11 +420,12 @@ fn legacy(kind: &str, payload: &Value, cwd: &str, thread: &mut Thread) {
             thread.call(call.input(&arguments));
         }
         "local_shell_call" => {
-            let command = command_line(&payload["action"]["command"]);
+            let action = &payload["action"];
             thread.call(
                 Call::new(id, "shell", ToolKind::Execute)
-                    .title(command)
-                    .shell(HookDialect::Codex),
+                    .title(command_line(&action["command"]))
+                    .shell(HookDialect::Codex)
+                    .cwd(&ran_in(action["working_directory"].as_str(), cwd)),
             );
         }
         "custom_tool_call" if payload["name"] == "apply_patch" => {
@@ -606,6 +609,30 @@ fn patch_files(patch: &str) -> Vec<FileDiff> {
     files
 }
 
+/// The folder a command ran in: the one its record names, a path or the
+/// `file://` URL a paginated rollout's item writes (0.166.0), joined to the
+/// session's when it is a relative path, else the session's
+/// (`session_meta`). A URL that names no folder on this machine says none.
+fn ran_in(named: Option<&str>, cwd: &str) -> String {
+    let named = match named.filter(|folder| !folder.trim().is_empty()) {
+        Some(url) if hide_platform::path::is_file_url(url) => {
+            match hide_platform::path::from_file_url(url) {
+                Some((folder, _)) => Some(folder),
+                None => return String::new(),
+            }
+        }
+        named => named.map(str::to_owned),
+    };
+    match named {
+        Some(folder) if cwd.is_empty() || std::path::Path::new(&folder).is_absolute() => folder,
+        Some(folder) => std::path::Path::new(cwd)
+            .join(folder)
+            .to_string_lossy()
+            .into_owned(),
+        None => cwd.to_owned(),
+    }
+}
+
 /// A path as a title shows it: relative to the session's checkout when it
 /// lies inside it.
 fn shown<'a>(path: &'a str, cwd: &str) -> &'a str {
@@ -744,6 +771,56 @@ mod tests {
         assert_eq!(updates[4]["sessionUpdate"], "plan");
         assert_eq!(updates[4]["entries"][0]["status"], "in_progress");
         assert_eq!(updates.len(), 5);
+    }
+
+    /// Where each command ran, as the screen reads it under a failed
+    /// command (#3915): the folder its record names, a relative one under the
+    /// session's and a paginated item's `file://` URL decoded, else the
+    /// session's, spelled under the home as `~`.
+    #[test]
+    fn a_command_marks_the_folder_it_ran_in_under_the_home_as_a_tilde() {
+        let mut thread = Thread::default().at_home(std::path::Path::new("/home/me"));
+        let header = json!({"type":"session_meta","payload":{"cwd":"/home/me/app"}});
+        let paginated = json!({"type":"session_meta","payload":{"cwd":"/home/me/app","history_mode":"paginated"}});
+        let call = |id: &str, arguments: Value| {
+            item(
+                "function_call",
+                json!({"call_id": id, "name": "exec_command", "arguments": arguments.to_string()}),
+            )
+        };
+        for record in [
+            call("c1", json!({"cmd": "git branch --show-current"})),
+            call("c2", json!({"cmd": "ls", "workdir": "docs"})),
+            call("c3", json!({"cmd": "ls", "workdir": "/srv/other"})),
+            item(
+                "local_shell_call",
+                json!({"call_id":"c4","action":{"command":["ls"],"working_directory":"/home/me"}}),
+            ),
+        ] {
+            super::record(&record, &header, &mut thread);
+        }
+        super::record(
+            &json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"e1","command":["pwsh","-c","Get-Content x"],"cwd":"file:///home/me/my%20work","status":"failed","aggregated_output":"Access denied.\n","exit_code":1}}}),
+            &paginated,
+            &mut thread,
+        );
+        let (updates, _) = thread.into_parts();
+        let folders = updates
+            .iter()
+            .map(|update| serde_json::to_value(update).unwrap())
+            .filter(|update| update["sessionUpdate"] == "tool_call")
+            .map(|update| update["_meta"]["hide"]["cwd"].clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            folders,
+            [
+                json!("~/app"),
+                json!("~/app/docs"),
+                json!("/srv/other"),
+                json!("~"),
+                json!("~/my work"),
+            ]
+        );
     }
 
     #[test]

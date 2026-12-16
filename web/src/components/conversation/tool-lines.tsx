@@ -2,9 +2,9 @@
 // opened under it, the call still running under the owl, and the line where background work ended. Every mark is a gray icon of its kind; color is only a
 // failure's red and the changed lines' green and red. Plain values in, no screen state: the phone draws them too.
 
-import { BotIcon, ChevronDownIcon, ChevronRightIcon, CircleHelpIcon, ClockIcon, FilePenIcon, FileSearchIcon, GlobeIcon, SquareTerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon, ChevronRightIcon, CircleHelpIcon, ClockIcon, FilePenIcon, FileSearchIcon, FolderIcon, GlobeIcon, SquareTerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { callName } from "../../desk";
+import { callName, failedCallReason } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
@@ -151,14 +151,38 @@ export function ThreadImage({ src, onOpen }: { src: string; onOpen?: () => void 
   return <Button variant="text" size="inline" className="max-w-full cursor-zoom-in rounded-sm" aria-label={t("desk.thread.imageOpen", { name: t("desk.thread.image") })} onClick={onOpen} data-desk-thread-image-open="true">{image}</Button>;
 }
 
+/** What a line says when it opens, set in under it on a thin rule: an opened background end's, a failed call's. */
+function LineDetail({ children, ...marks }: { children: ReactNode } & Record<`data-${string}`, string>) {
+  return <div className="mt-xs ml-xxs flex min-w-0 flex-col gap-xs border-l border-border pl-sm" {...marks}>{children}</div>;
+}
+
 /**
- * A call of an opened run (B25, mockup v3 section 4): its head line alone, as a terminal lists what ran; what came
- * out and the file's change stay in the session's terminal and its View.
+ * A call of an opened run (B25, mockup v3 section 4): its head line, as a terminal lists what ran; what came out and the
+ * file's change stay in the session's terminal and its View. A failed call says under it why and where (issue 3915): the
+ * first line of what it printed in the muted grey, red staying on `실패` alone (operator 2026-12-16), cut where long and
+ * ending in `…` where more was left out (`failedCallReason`), and
+ * the folder it ran in, home as `~`, each only when its agent's record says it, so a call whose record says neither
+ * reads `실패` alone.
  */
 export function ToolLineView({ line }: { line: ToolLine }) {
+  const { t } = useInterfaceTranslation();
+  const failed = line.status === "failed";
+  const reason = failed ? failedCallReason(line.output) : null;
+  const folder = failed ? line.cwd : null;
   return (
     <div className="min-w-0" data-desk-thread-line="tool" data-tool-status={line.status}>
       <ToolHead line={line} />
+      {reason || folder ? (
+        <LineDetail data-tool-failure="true">
+          {reason ? <p className="min-w-0 truncate font-mono text-caption text-muted-foreground" title={reason} data-tool-failure-reason="true">{reason}</p> : null}
+          {folder ? (
+            <p className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground" data-tool-failure-folder={folder}>
+              <FolderIcon aria-label={t("desk.thread.tool.folder")} role="img" className="size-(--size-icon-sm) shrink-0" />
+              <span className="min-w-0 truncate font-mono text-subtle-foreground" title={folder}>{folder}</span>
+            </p>
+          ) : null}
+        </LineDetail>
+      ) : null}
     </div>
   );
 }
@@ -226,7 +250,7 @@ export function BackgroundEndLine({ line, open, onToggle, lead = true }: { line:
         <p className={cn("flex max-w-full min-w-0 items-baseline gap-xs self-start text-muted-foreground", lead && "text-body")} data-conversation-background-line="still">{words}</p>
       )}
       {opens && open ? (
-        <div className="mt-xs ml-xxs flex min-w-0 flex-col gap-xs border-l border-border pl-sm" data-background-body="true">
+        <LineDetail data-background-body="true">
           {end.kind === "subagent" ? (
             <p className="min-w-0 whitespace-pre-wrap break-keep text-caption text-muted-foreground">{line.output}</p>
           ) : (
@@ -240,7 +264,7 @@ export function BackgroundEndLine({ line, open, onToggle, lead = true }: { line:
               {end.exit_code === undefined ? null : <p className={cn("text-caption", end.result === "failed" ? "text-destructive" : "text-muted-foreground")} data-background-exit={end.exit_code}>{t("conversation.background.exitCode", { code: end.exit_code })}</p>}
             </>
           )}
-        </div>
+        </LineDetail>
       ) : null}
     </div>
   );
