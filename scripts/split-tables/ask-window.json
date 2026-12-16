@@ -1,0 +1,56 @@
+{
+  "source": "docs/ui-behavior/ask-window.md",
+  "folder": "docs/ui-behavior/ask-window",
+  "pieces": [
+    {
+      "name": "page",
+      "title": "Ask with a hotkey: the small window's page and its conversation",
+      "code": [
+        "web/src/ask/",
+        "web/src/appearance.ts",
+        "web/src/main.tsx",
+        "web/src/i18n/resources/ask.ts",
+        "web/src/components/desk/glance-connections.tsx",
+        "web/src/components/desk/desk-composer.tsx",
+        "web/src/mobile/BotsScreen.tsx",
+        "web/src/ws.ts",
+        "hide-core/src/runtime/desk/thread_call.rs",
+        "hide-core/src/runtime/desk/threads.rs",
+        "hide-core/src/desk/thread_store.rs",
+        "hided/src/desk_thread_call.rs"
+      ],
+      "sections": [
+        "The small window",
+        "One hotkey conversation per bot",
+        "Where it shows"
+      ]
+    },
+    {
+      "name": "app-act",
+      "title": "Ask with a hotkey: acting inside another app",
+      "code": [
+        "desktop/src/main/ask/act/",
+        "desktop/src/main/ask/notes/",
+        "hided/src/app_cli.rs"
+      ],
+      "sections": [
+        "Acting inside another app (`hide app`)",
+        "What Hide learns about each app"
+      ]
+    },
+    {
+      "name": "screen-step",
+      "title": "Ask with a hotkey: the real mouse, asked for",
+      "code": [
+        "desktop/src/main/ask/physical/",
+        "desktop/src/main/ask/mini/",
+        "desktop/src/preload/mini.ts",
+        "web/src/ask/MiniApp.tsx",
+        "hided/src/screen_notes.rs"
+      ],
+      "sections": [
+        "Using the screen when a step needs a real mouse"
+      ]
+    }
+  ]
+}
