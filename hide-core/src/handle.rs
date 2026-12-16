@@ -1345,15 +1345,14 @@ impl Core {
     /// caller's `hide app` step came back `needs_physical` and the desktop
     /// host holds request `id`; asked as `hide thread ask` asks, so it is
     /// answered from the thread's card, Needs You, the phone or the mini.
-    /// `confirm`: the step is one that is hard to undo (`needs_confirm`),
+    /// `ask.confirm`: the step is one that is hard to undo (`needs_confirm`),
     /// and the card holds what goes with it.
     pub fn desk_thread_screen_ask(
         &self,
         device: &str,
         caller: &str,
         (id, host): (&str, &str),
-        line: &str,
-        confirm: Option<&crate::model::ScreenConfirm>,
+        ask: &crate::model::ScreenAsk,
     ) -> Result<serde_json::Value, String> {
         if !check_owner_thread(self, "desk.thread_screen_ask") {
             return Err("desk_thread_unavailable".into());
@@ -1362,8 +1361,7 @@ impl Core {
             device,
             caller,
             (id, host),
-            line,
-            confirm,
+            ask,
         )?;
         notify_change(self);
         if let Some(written) = written {

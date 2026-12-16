@@ -509,21 +509,28 @@ pub fn run(env: &Env, cli: &Cli) -> Result<(), String> {
 pub(crate) fn ask_for_screen(
     result: &mut Value,
     thread: bool,
-    ask: impl FnOnce(&str, &str, Option<hide_core::ScreenConfirm>) -> Result<Value, String>,
+    ask: impl FnOnce(&str, hide_core::ScreenAsk) -> Result<Value, String>,
 ) -> Option<(String, &'static str)> {
     if result["status"] != "needs_physical" && result["status"] != "needs_confirm" {
         return None;
     }
     let id = result["takeover"]["id"].as_str()?.to_owned();
-    let line = result["takeover"]["line"].as_str().unwrap_or("").to_owned();
-    // The card's words are the operator's to read; the caller is told what is
-    // asked. A step whose card does not read is asked nowhere rather than
-    // without them.
-    let words = result["takeover"]
-        .as_object_mut()
-        .and_then(|takeover| takeover.remove("confirm"));
-    let confirm = match words.map(serde_json::from_value).transpose() {
-        Ok(confirm) if confirm.is_some() || result["status"] != "needs_confirm" => confirm,
+    // Earlier hosts sent the language only inside a confirmation. Normalize
+    // it here, and keep both it and the card's private words out of the reply.
+    let takeover = &mut result["takeover"];
+    if takeover.get("language").is_none()
+        && let Some(language) = takeover["confirm"].get("language")
+    {
+        takeover["language"] = language.clone();
+    }
+    let words = hide_core::ScreenAsk::deserialize(&*takeover);
+    let fields = takeover.as_object_mut()?;
+    fields.remove("language");
+    fields.remove("confirm");
+    let question = match words {
+        Ok(question) if question.confirm.is_some() || result["status"] != "needs_confirm" => {
+            question
+        }
         _ => {
             hide_core::diagnostic!(json!({
                 "component": "ask_act",
@@ -537,7 +544,7 @@ pub(crate) fn ask_for_screen(
     let asked = if !thread {
         "mini"
     } else {
-        match ask(&id, &line, confirm) {
+        match ask(&id, question) {
             Ok(_) => "thread",
             // The card stands and shows; only its write to disk was late,
             // so the thread's card stays the one answer (review S5).
@@ -1080,8 +1087,13 @@ mod tests {
         };
         let mut asked = Vec::new();
         let mut result = held();
-        let noted = ask_for_screen(&mut result, true, |id, line, _| {
-            asked.push((id.to_owned(), line.to_owned()));
+        result["takeover"]["language"] = json!("ko");
+        let noted = ask_for_screen(&mut result, true, |id, question| {
+            assert_eq!(
+                question.language,
+                Some(hide_core::InterfaceLanguage::Korean)
+            );
+            asked.push((id.to_owned(), question.line));
             Ok(json!({"thread": 4, "item": 9}))
         });
         assert_eq!(noted, Some(("p-1".to_owned(), "thread")));
@@ -1089,12 +1101,16 @@ mod tests {
             asked,
             [("p-1".to_owned(), "KakaoTalk: press Search".to_owned())]
         );
+        assert!(result["takeover"].get("language").is_none());
         let text = format_result(&result);
         assert!(text.contains("request p-1"), "{text}");
         assert!(text.contains("comes as your next message"), "{text}");
 
         let mut late = held();
-        let noted = ask_for_screen(&mut late, true, |_, _, _| Err("desk_ask_unsaved".into()));
+        let noted = ask_for_screen(&mut late, true, |_, question| {
+            assert_eq!(question.language, None);
+            Err("desk_ask_unsaved".into())
+        });
         assert_eq!(
             noted,
             Some(("p-1".to_owned(), "thread")),
@@ -1102,10 +1118,10 @@ mod tests {
         );
 
         let mut refused = held();
-        let noted = ask_for_screen(&mut refused, true, |_, _, _| Err("desk_not_running".into()));
+        let noted = ask_for_screen(&mut refused, true, |_, _| Err("desk_not_running".into()));
         assert_eq!(noted, Some(("p-1".to_owned(), "mini")));
         let mut pane = held();
-        let noted = ask_for_screen(&mut pane, false, |_, _, _| {
+        let noted = ask_for_screen(&mut pane, false, |_, _| {
             panic!("a pane has no thread to ask")
         });
         assert_eq!(noted, Some(("p-1".to_owned(), "mini")));
@@ -1117,9 +1133,11 @@ mod tests {
         // Review S5: a thread that could not be asked for any other reason
         // leaves no screen to decide in its place.
         let mut lost = held();
-        let noted = ask_for_screen(&mut lost, true, |_, _, _| {
-            Err("desk_thread_unavailable".into())
-        });
+        let noted = ask_for_screen(
+            &mut lost,
+            true,
+            |_, _| Err("desk_thread_unavailable".into()),
+        );
         assert_eq!(noted, Some(("p-1".to_owned(), "failed")));
         let text = format_result(&lost);
         assert!(text.contains("could not ask the operator"), "{text}");
@@ -1132,7 +1150,7 @@ mod tests {
 
         let mut ok = json!({"status": "ok", "changed": true, "takeover": {"id": "p-2"}});
         assert_eq!(
-            ask_for_screen(&mut ok, true, |_, _, _| panic!(
+            ask_for_screen(&mut ok, true, |_, _| panic!(
                 "only a needs_physical result asks"
             )),
             None
@@ -1163,8 +1181,13 @@ mod tests {
         };
         let mut result = held();
         let mut asked = None;
-        let noted = ask_for_screen(&mut result, true, |_, line, confirm| {
-            asked = Some((line.to_owned(), confirm));
+        result["takeover"]["confirm"]["language"] = json!("ko");
+        let noted = ask_for_screen(&mut result, true, |_, question| {
+            assert_eq!(
+                question.language,
+                Some(hide_core::InterfaceLanguage::Korean)
+            );
+            asked = Some((question.line, question.confirm));
             Ok(json!({"thread": 4, "item": 9}))
         });
         assert_eq!(noted, Some(("s-4-a".to_owned(), "thread")));
@@ -1188,7 +1211,7 @@ mod tests {
 
         let mut pane = held();
         assert_eq!(
-            ask_for_screen(&mut pane, false, |_, _, _| panic!("a pane has no thread")),
+            ask_for_screen(&mut pane, false, |_, _| panic!("a pane has no thread")),
             Some(("s-4-a".to_owned(), "mini"))
         );
         assert!(format_result(&pane).contains("does not come to you as a message"));
@@ -1198,9 +1221,7 @@ mod tests {
             let mut unread = held();
             unread["takeover"]["confirm"] = confirm;
             assert_eq!(
-                ask_for_screen(&mut unread, true, |_, _, _| panic!(
-                    "asked without its words"
-                )),
+                ask_for_screen(&mut unread, true, |_, _| panic!("asked without its words")),
                 Some(("s-4-a".to_owned(), "failed"))
             );
             assert!(format_result(&unread).contains("nothing will be done"));

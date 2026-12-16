@@ -5,7 +5,7 @@
 
 import type { TFunction } from "i18next";
 import { shownAppName } from "../../../../../web/src/hostAsk";
-import type { ActConfirm, ConfirmWords } from "../act/contract";
+import type { ActConfirm, ActTakeover, ConfirmWords } from "../act/contract";
 import { saysAmount } from "../act/finalWords";
 import type { ScreenAction } from "./step";
 
@@ -43,7 +43,7 @@ function placeOf(confirm: ActConfirm, t: TFunction<"translation">): string {
  * in the boxes, the word of the button that does it, and, where not all of
  * it could be read, that it could not.
  */
-export function confirmWords(confirm: ActConfirm, t: TFunction<"translation">, language: ConfirmWords["language"]): { line: string } & ConfirmWords {
+export function confirmWords(confirm: ActConfirm, t: TFunction<"translation">, language: ActTakeover["language"]): Pick<ActTakeover, "line" | "language"> & ConfirmWords {
   const { kind, texts } = confirm;
   const values = { place: placeOf(confirm, t), label: confirm.label };
   const said = (text: string | null): string => text ?? t("native.ask.final.secret");

@@ -10,7 +10,9 @@ use serde_json::{Value, json};
 use crate::agent_state::tally::phone::pathless;
 use crate::desk::thread_store::ThreadAsk;
 use crate::links::agent_asks::ThreadQuestion;
-use crate::model::{DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenConfirm};
+use crate::model::{
+    DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenAsk, ScreenConfirm,
+};
 use crate::runtime::Runtime;
 use crate::workspace_control::Caller;
 
@@ -90,11 +92,11 @@ impl Runtime {
         device: &str,
         caller: &str,
         (id, host): (&str, &str),
-        line: &str,
-        confirm: Option<&ScreenConfirm>,
+        ask: &ScreenAsk,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let id = id.trim();
-        let line = line.split_whitespace().collect::<Vec<_>>().join(" ");
+        let confirm = ask.confirm.as_ref();
+        let line = ask.line.split_whitespace().collect::<Vec<_>>().join(" ");
         if id.is_empty()
             || id.len() > SCREEN_ID_MAX
             || host.is_empty()
@@ -104,9 +106,7 @@ impl Runtime {
         {
             return Err("invalid_request".into());
         }
-        let language = confirm
-            .and_then(|card| card.language)
-            .unwrap_or_else(|| self.interface_language());
+        let language = ask.language.unwrap_or_else(|| self.interface_language());
         let (title, allow, myself) = screen_ask_words(language);
         if let Some(confirm) = confirm {
             let choices = [confirm.yes.trim().to_owned(), myself.to_owned()];
@@ -521,7 +521,7 @@ mod tests {
     use super::super::tests::{event, listed, opened, send, sent};
     use super::super::thread_call::tests::{call, rows, started};
     use crate::desk::AdapterId;
-    use crate::model::{DeskItem, DeskThreadAskKind, DeskThreadState};
+    use crate::model::{DeskItem, DeskThreadAskKind, DeskThreadState, ScreenAsk};
     use crate::runtime::Runtime;
     use crate::workspace_control::desk_caller_id;
 
@@ -612,7 +612,9 @@ mod tests {
     fn a_screen_question_waits_as_the_threads_question_with_its_request() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        bot.runtime.snapshot.ui_state.interface_language = Some(json!("ko"));
+        bot.runtime.snapshot.ui_state.interface_language = None;
+        bot.runtime
+            .set_system_language(Some(crate::model::InterfaceLanguage::English));
         assert!(send(
             &mut bot.runtime,
             Some(1),
@@ -624,7 +626,15 @@ mod tests {
         for (id, line) in [("", "x"), (&"p".repeat(65)[..], "x")] {
             assert_eq!(
                 bot.runtime
-                    .desk_thread_screen_ask_command(&node, &caller, (id, "41.1"), line, None)
+                    .desk_thread_screen_ask_command(
+                        &node,
+                        &caller,
+                        (id, "41.1"),
+                        &ScreenAsk {
+                            line: line.into(),
+                            ..Default::default()
+                        }
+                    )
                     .map(|_| ()),
                 Err("invalid_request".into())
             );
@@ -635,8 +645,11 @@ mod tests {
                 &node,
                 &caller,
                 ("p-1", "41.1"),
-                "카카오톡 '검색'을 직접 눌러야 해요",
-                None,
+                &ScreenAsk {
+                    line: "카카오톡 '검색'을 직접 눌러야 해요".into(),
+                    language: Some(crate::model::InterfaceLanguage::Korean),
+                    confirm: None,
+                },
             )
             .map(|(asked, _)| asked["thread"].clone());
         assert_eq!(asked, Ok(json!(1)));
@@ -697,7 +710,6 @@ mod tests {
             "text": "첫 줄\n\n  둘째 줄 ",
             "note": "글을 전부 읽지 못했어요.",
             "yes": "보내기",
-            "language": "ko",
         }))
         .unwrap();
         let line = "카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?";
@@ -707,8 +719,11 @@ mod tests {
                     &node,
                     &caller,
                     ("s-1-a", "41.1"),
-                    line,
-                    Some(confirm),
+                    &ScreenAsk {
+                        line: line.into(),
+                        language: Some(crate::model::InterfaceLanguage::Korean),
+                        confirm: Some(confirm.clone()),
+                    },
                 )
                 .map(|_| ())
         };
@@ -783,7 +798,6 @@ mod tests {
             let caller = desk_caller_id(bot.grant);
             let node = bot.runtime.node.as_str().to_owned();
             let confirm = crate::model::ScreenConfirm {
-                language: None,
                 text: text.into(),
                 note: String::new(),
                 yes: "보내기".into(),
@@ -793,8 +807,11 @@ mod tests {
                     &node,
                     &caller,
                     ("s-1-a", "41.1"),
-                    "보낼까요?",
-                    Some(&confirm),
+                    &ScreenAsk {
+                        line: "보낼까요?".into(),
+                        language: None,
+                        confirm: Some(confirm),
+                    },
                 )
                 .unwrap();
             let DeskItem::Ask { question, .. } = the_ask(&bot.items()) else {
@@ -855,7 +872,12 @@ mod tests {
             let caller = desk_caller_id(bot.grant);
             let node = bot.runtime.node.as_str().to_owned();
             bot.runtime
-                .desk_thread_screen_ask_command(&node, &caller, ("p-1", "41.1"), "line", None)
+                .desk_thread_screen_ask_command(
+                    &node,
+                    &caller,
+                    ("p-1", "41.1"),
+                    &ScreenAsk::default(),
+                )
                 .unwrap();
             assert!(
                 heard.lock().unwrap().is_empty(),
@@ -889,7 +911,7 @@ mod tests {
         let caller = desk_caller_id(bot.grant);
         let node = bot.runtime.node.as_str().to_owned();
         bot.runtime
-            .desk_thread_screen_ask_command(&node, &caller, ("p-2", "41.1"), "line", None)
+            .desk_thread_screen_ask_command(&node, &caller, ("p-2", "41.1"), &ScreenAsk::default())
             .unwrap();
         ask_as(&mut bot.runtime, &caller, &["Merge"], None).unwrap();
         assert!(send(&mut bot.runtime, Some(1), json!({"text": "Merge"})));
@@ -907,7 +929,12 @@ mod tests {
         let caller = desk_caller_id(bot.grant);
         let node = bot.runtime.node.as_str().to_owned();
         bot.runtime
-            .desk_thread_screen_ask_command(&node, &caller, ("s-41-a", "41.1"), "line", None)
+            .desk_thread_screen_ask_command(
+                &node,
+                &caller,
+                ("s-41-a", "41.1"),
+                &ScreenAsk::default(),
+            )
             .unwrap();
         assert_eq!(bot.state(), DeskThreadState::Asking);
         // Verify O-V5: read, it stays a turn until answered, as a call does.
@@ -956,7 +983,12 @@ mod tests {
         // Review S5, S6: a request its running host no longer holds takes
         // its question down by its id, and no other.
         bot.runtime
-            .desk_thread_screen_ask_command(&node, &caller, ("s-41-b", "41.1"), "line", None)
+            .desk_thread_screen_ask_command(
+                &node,
+                &caller,
+                ("s-41-b", "41.1"),
+                &ScreenAsk::default(),
+            )
             .unwrap();
         assert_eq!(bot.runtime.desk_withdraw_screen_ask("s-41-x"), 0);
         assert_eq!(bot.runtime.desk_withdraw_screen_ask("s-41-b"), 1);

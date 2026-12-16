@@ -3,7 +3,7 @@
 // Wraps the act host's `POST /app-act`: when a step comes back
 // `needs_physical`, a screen request opens with an id and one line of what
 // the step will do, the mini shows "화면 잠깐 써도 될까요?", and the result
-// carries `takeover: {id, line}`. `hided` raises it as the caller's thread
+// carries `takeover: {id, line, language}`. `hided` raises it as the caller's thread
 // question, so Needs You and the phone ask too, and tells this host where it
 // was asked (`note`, `asked`). Nothing moves until the operator answers.
 //
@@ -36,7 +36,7 @@
 
 import type { LogFields } from "../../log";
 import type { FinalOutcome } from "../act/actHost";
-import type { ActConfirm, ActResult, ActScreenOutcome, ConfirmWords } from "../act/contract";
+import type { ActConfirm, ActResult, ActScreenOutcome, ActTakeover, ConfirmWords } from "../act/contract";
 import { changedFact } from "../act/final";
 import { MINI_DONE_MS, SCREEN_ID_MAX, SCREEN_LINE_MAX, type MiniAsked, type MiniView } from "../../../../../web/src/ask/hostMini";
 import type { FinalJournal } from "./journal";
@@ -79,22 +79,27 @@ export type TakeoverDeps = {
   /** Ends the headed command in flight (멈추기). */
   cancel(): void;
   /** What the step will do, in the operator's language, for the mini and the thread's question. */
-  line(action: ScreenAction): string;
+  line(action: ScreenAction): ScreenLine;
   /** What a hard-to-undo step will do and what goes with it, in the operator's language, for every screen that asks. */
-  confirmWords(confirm: ActConfirm): { line: string } & ConfirmWords;
+  confirmWords(confirm: ActConfirm): ScreenLine & ConfirmWords;
   journal: FinalJournal;
   /** Requests this host let go by itself, whose questions `hided` takes down. */
   ended(ids: readonly string[]): void;
   /** Shows the mini's view, or hides it for `idle`. */
-  show(view: MiniView): void;
+  show(view: HostMiniView): void;
   log: Log;
   setTimer?: (run: () => void, ms: number) => { cancel(): void };
 };
 
 /** What a request asks for: the real mouse for one step, or the person's yes to one that is hard to undo. */
-type Wanted = { kind: "screen"; action: ScreenAction } | { kind: "final"; confirm: ActConfirm; words: ConfirmWords };
+type Wanted = { kind: "screen"; action: ScreenAction } | { kind: "final"; confirm: ActConfirm };
 
-type Request = { id: string; conversationId: string; threadId: number | null; wanted: Wanted; line: string; openedAt: number; asked: MiniAsked };
+type ScreenLine = Pick<ActTakeover, "line" | "language">;
+
+/** The host chooses the mini URL before handing the view to the page. */
+export type HostMiniView = Exclude<MiniView, { kind: "asking" }> | (Extract<MiniView, { kind: "asking" }> & ScreenLine);
+
+type Request = ActTakeover & { conversationId: string; threadId: number | null; wanted: Wanted; openedAt: number; asked: MiniAsked };
 
 /** A step's stop: 멈추기 sets `stopped`; the step sets `restoring` while it puts the front window and the pointer back, which a stop no longer cuts. */
 type Stop = { stopped: boolean; restoring: boolean };
@@ -117,7 +122,7 @@ export class Takeover {
   private running: { request: Request; stop: Stop } | null = null;
   /** Allowed, waiting in the act host's queue behind another step. */
   private readonly allowed: Request[] = [];
-  private done: { view: MiniView; timer: { cancel(): void } } | null = null;
+  private done: { view: Extract<MiniView, { kind: "done" }>; timer: { cancel(): void } } | null = null;
   private readonly outcomes = new Map<string, ActScreenOutcome>();
   private readonly settled: string[] = [];
   private readonly askedTimers = new Map<string, { cancel(): void }>();
@@ -155,15 +160,14 @@ export class Takeover {
     }
     const full = this.full();
     if (full) return full;
-    const request = this.open(conversationId, threadId, { kind: "screen", action: step }, this.deps.line(step));
+    const takeover = this.open(conversationId, threadId, { kind: "screen", action: step }, this.deps.line(step));
     // Who it was asked about stays here for the step; the agent is told what will be done, not how Hide knows it.
-    return { ...answer, physical: { ...step, target: undefined }, takeover: { id: request.id, line: request.line } };
+    return { ...answer, physical: { ...step, target: undefined }, takeover };
   }
 
   /** A hard-to-undo step: asked once. */
   private confirm(conversationId: string, threadId: number | null, result: Extract<ActResult, { status: "needs_confirm" }>, answer: object): unknown {
     const { confirm } = result;
-    const { line, ...words } = this.deps.confirmWords(confirm);
     // The agent is told what is asked; the facts it is held to, and the words of the boxes, stay with the request and the card.
     const told = { ...answer, confirm: { kind: confirm.kind, label: confirm.label, app: confirm.app, windowTitle: confirm.windowTitle, whole: confirm.whole } };
     // The same step asked again while it waits is the one question, never a second card.
@@ -173,8 +177,9 @@ export class Takeover {
     if (waits) return told;
     const full = this.full();
     if (full) return full;
-    const request = this.open(conversationId, threadId, { kind: "final", confirm, words }, line);
-    return { ...told, takeover: { id: request.id, line: request.line, confirm: words } };
+    const { line, language, ...words } = this.deps.confirmWords(confirm);
+    const takeover = this.open(conversationId, threadId, { kind: "final", confirm }, { line, language, confirm: words });
+    return { ...told, takeover };
   }
 
   private full(): ActResult | null {
@@ -280,13 +285,16 @@ export class Takeover {
   }
 
   /** What the mini shows now: a running step, else the oldest question it can take an answer for, else a finished step's line. */
-  view(): MiniView {
+  view(): HostMiniView {
     if (this.running) {
       const { id, threadId, line, wanted } = this.running.request;
       return { kind: "using", id, threadId, line, ...(wanted.kind === "final" ? { final: wanted.confirm.kind } : {}) };
     }
     const first = this.asking.find((request) => request.asked !== "pending") ?? this.asking[0];
-    if (first) return { kind: "asking", id: first.id, threadId: first.threadId, line: first.line, asked: first.asked, ...(first.wanted.kind === "final" ? { confirm: first.wanted.words } : {}) };
+    if (first) {
+      const { id, threadId, line, language, asked, confirm } = first;
+      return { kind: "asking", id, threadId, line, asked, language, confirm };
+    }
     return this.done?.view ?? { kind: "idle" };
   }
 
@@ -365,14 +373,18 @@ export class Takeover {
     this.refresh();
   }
 
-  private open(conversationId: string, threadId: number | null, wanted: Wanted, line: string): Request {
+  private open(conversationId: string, threadId: number | null, wanted: Wanted, words: Omit<ActTakeover, "id">): ActTakeover {
     this.seq += 1;
-    const request: Request = {
+    const takeover: ActTakeover = {
+      ...words,
+      line: words.line.slice(0, SCREEN_LINE_MAX),
       id: `s-${this.deps.ownPid}-${Date.now().toString(36)}${this.seq}`.slice(0, SCREEN_ID_MAX),
+    };
+    const request: Request = {
+      ...takeover,
       conversationId,
       threadId,
       wanted,
-      line: line.slice(0, SCREEN_LINE_MAX),
       openedAt: Date.now(),
       // Every request waits for `hided` to say where it was asked, a pane's too (only the mini asks it): one `hided`
       // refused is never answered in the mini.
@@ -389,7 +401,7 @@ export class Takeover {
     );
     this.deps.log.event("ask.screen_asked", { request: request.id, kind: wanted.kind === "screen" ? wanted.action.kind : wanted.confirm.kind, thread_id: threadId ?? undefined });
     this.refresh();
-    return request;
+    return takeover;
   }
 
   /** Takes an allowed request up in its turn, or null when it was let go meanwhile. */

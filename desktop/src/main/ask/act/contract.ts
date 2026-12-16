@@ -361,10 +361,10 @@ export type ActResult =
     };
 
 /** A request `takeover` opened for a `needs_physical` or a `needs_confirm` result: its id and what the step will do, in the operator's language; for a hard-to-undo step the card's words too (`ConfirmWords`). */
-export type ActTakeover = { id: string; line: string; confirm?: ConfirmWords };
+export type ActTakeover = { id: string; line: string; language: InterfaceLanguage; confirm?: ConfirmWords };
 
 /** A confirmation card's words in the operator's language, its first line being the request's `line`: what goes with the step, what could not be shown, and the word of the button that does it. */
-export type ConfirmWords = { language: InterfaceLanguage; text: string; note: string; yes: string };
+export type ConfirmWords = { text: string; note: string; yes: string };
 
 /** Where the conversation's screen step stands: still asked or running on each result, then how it ended, carried once (`../physical/`). */
 export type ActScreenOutcome = { id: string; outcome: "asking" | "running" | "done" | "unconfirmed" | "stopped" | "failed" | "declined" | "expired"; did: string };
