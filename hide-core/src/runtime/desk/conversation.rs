@@ -634,16 +634,18 @@ mod tests {
                 outcome: TurnOutcome::Done,
             });
         }
-        // A work thread is one job: its agent's command runs there.
-        call(&mut runtime, json!({"send":{"text":"work"}})).unwrap();
-        let work = sent(&received);
-        opened(&mut runtime, AdapterId::CLAUDE);
-        runtime.test_seat_report(SeatReport::TurnEnded {
-            tag: work.tag,
-            outcome: TurnOutcome::Done,
-        });
-        call(&mut runtime, json!({"send":{"thread":work.thread,"text":"/clear","intent":"c"}})).unwrap();
-        assert_eq!(sent(&received).text, "/clear");
+        // A work thread is one job: its agent's command waits to go there
+        // as any message does.
+        let work = call(&mut runtime, json!({"send":{"text":"work"}})).unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        call(&mut runtime, json!({"send":{"thread":work,"text":"/clear","intent":"c"}})).unwrap();
+        let body = runtime.desk.threads.body(work).unwrap();
+        assert!(body.queued.iter().any(|message| message.text == "/clear"));
+        assert!(!body.conversation.items.iter().any(|item| matches!(
+            item,
+            DeskItem::Notice { notice: crate::model::DeskNotice::RestartInRoom, .. }
+        )));
     }
 
     /// Mission-163: a divider asked for while the room answered and a
