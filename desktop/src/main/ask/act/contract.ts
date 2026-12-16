@@ -332,7 +332,8 @@ export type ActRefusalCode =
   | "invalid_request"
   | "ambiguous_target"
   | "unconfirmed"
-  | "not_focused";
+  | "not_focused"
+  | "changed_since_picture";
 
 /** What a click at a place found there (`click --xy`): its role and name, and the entry of a list it sits in, for the agent to hold to what it meant. */
 export type ActFound = { role: string; name: string; entry?: string };
@@ -409,6 +410,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "ambiguous_target",
   "unconfirmed",
   "not_focused",
+  "changed_since_picture",
 ]);
 
 export const ACT_PHYSICAL_REASONS: ReadonlySet<ActPhysicalReason> = new Set([

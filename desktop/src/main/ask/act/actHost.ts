@@ -69,7 +69,8 @@ import { inSight, type PressMarker } from "./arrow";
 import type { AppNotes } from "../notes/appNotes";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 import { aimAt, sameWindow, type HitTester } from "./hit";
-import { pointOnScreen, type Picture, type ShotRefusal, type Shots } from "./shots";
+import { heldByRead, keptRead, pixelsOf, placeArea, sameCells, type KeptRead } from "./held";
+import { pointOnScreen, type Picture, type Shot, type ShotRefusal, type ShotWay, type Shots } from "./shots";
 
 type Log = { event(name: string, fields: LogFields): void };
 
@@ -193,7 +194,7 @@ const defaultSleep = (ms: number): Promise<void> =>
 /** One act verb's arguments with its own deadline (at most a step's) before its words. */
 const timed = (verb: readonly string[], words: readonly string[], ms: number): string[] => [...verb, "--timeout-ms", String(Math.max(250, Math.min(Math.floor(ms), STEP_MS))), "--", ...words];
 
-function refused(code: ActRefusalCode, message: string, nextAction: string): ActResult {
+function refused(code: ActRefusalCode, message: string, nextAction: string): Extract<ActResult, { status: "refused" }> {
   return { status: "refused", changed: false, code, message, nextAction };
 }
 
@@ -377,6 +378,10 @@ const staleShot = (why: ShotRefusal): ActResult =>
   why === "outside"
     ? refused("invalid_request", SHOT_REFUSED.outside, "Pass a point inside the picture's width and height, in its pixels from its top left")
     : refused("stale_ref", SHOT_REFUSED[why], "Run `hide app screenshot` again, look at the new picture and point in it");
+
+/** What stands at the place now is not what stood there in the picture: a list reordered, a row replaced, a drawn part redrawn. */
+const changedSincePicture = (): Extract<ActResult, { status: "refused" }> =>
+  refused("changed_since_picture", "What stands at that place now is not what stood there in the picture; nothing was pressed", "Run `hide app screenshot` again, find what you meant in the new picture and point at it there");
 
 /** The place is behind another window: the picture may not show what is there now, and a screen step could not reach it. */
 const behindAnother = (): ActResult =>
@@ -1618,20 +1623,69 @@ export class ActHost {
     const resolved = await this.resolveWindow(request.target);
     if ("refusal" in resolved) return resolved.refusal;
     const { window } = resolved;
-    const fromReader = await this.readerPicture(window);
-    // The app's capture of every window starts only while the act is still live.
+    // The window is read right before its picture, never after: a change between the two can only make a press refused, never let one go to what the picture did not show (`held.ts`).
+    const read = await this.keptReadOf(window);
     if (!this.live()) return featureOff();
-    const picture = fromReader ?? (await shots.take(window));
+    const taken = await this.pictureOf(window);
     if (!this.live()) return featureOff();
-    if (!picture) {
+    if (!taken) {
       return refused(
         "read_failed",
         "Hide could not take a picture of the window",
         this.deps.platform === "darwin" ? "Ask the operator to let Hide record the screen (System Settings › Privacy & Security › Screen Recording), then retry; meanwhile use `hide app read`" : "Retry once; meanwhile use `hide app read`",
       );
     }
-    const shot = shots.store.keep(picture, request.conversationId, request.turn, window);
+    const shot = shots.store.keep(taken.picture, request.conversationId, request.turn, window, { way: taken.way, read });
     return { status: "screenshot", changed: false, id: shot.id, path: shot.path, width: shot.width, height: shot.height, app: window.app_name, windowId: window.id, windowTitle: window.title };
+  }
+
+  /** A picture of `window` and how it was taken: the reader's own, else the app's capture of every window, which starts only while the act is still live; `way` takes it only that way, as a picture compared with one is. Null when none came. */
+  private async pictureOf(window: PickWindow, way?: ShotWay): Promise<{ picture: Picture; way: ShotWay } | null> {
+    const fromReader = way === "app" ? null : await this.readerPicture(window);
+    if (fromReader) return { picture: fromReader, way: "reader" };
+    if (way === "reader" || !this.live()) return null;
+    const picture = await this.deps.shots!.take(window);
+    return picture && { picture, way: "app" };
+  }
+
+  /** The controls of a read of `window` into a folder of its own, kept with a picture and never the conversation's read, whose refs stay; null when no read came in time. */
+  private async keptReadOf(window: PickWindow): Promise<KeptRead | null> {
+    if (!this.timeFor()) return null;
+    const { homeDir } = this.nextReadFolder();
+    try {
+      return keptRead(await this.deps.reader!.actSnapshot(window.id, homeDir, this.stepMs()));
+    } catch {
+      return null;
+    } finally {
+      this.deps.reader!.releaseActFolder(homeDir);
+    }
+  }
+
+  /**
+   * Whether what a press at `point` goes to now (`node`, a control or only
+   * the place) is what stood there in `shot`: a control that says words, by
+   * the read kept with the picture; else, or when that read cannot tell, by
+   * the pixels of the part pressed in a new picture taken the same way
+   * (`held.ts`). `failed`: no new picture came.
+   */
+  private async heldSince(shot: Shot, session: ReadSession, node: AdNode, control: boolean, point: PhysicalPoint): Promise<"same" | "changed" | "failed"> {
+    const started = this.now();
+    const byRead = control && shot.read ? heldByRead(shot.read, node) : "unknown";
+    if (byRead !== "unknown") {
+      this.deps.log.event("ask.act_place_held", { by: "read", same: byRead === "same", ms: this.now() - started });
+      return byRead;
+    }
+    const area = placeArea(point, shot.area, control ? node.bounds : undefined);
+    if (!area) return "changed";
+    const again = await this.pictureOf(session.window, shot.way);
+    if (!again) {
+      this.deps.log.event("ask.act_place_held", { by: "pixels", same: null, ms: this.now() - started });
+      return "failed";
+    }
+    // A picture of another size or place is of a window drawn otherwise: nothing in it is held to the first.
+    const same = again.picture.width === shot.width && again.picture.height === shot.height && sameBounds(again.picture.area, shot.area) && sameCells(shot.cells, again.picture.cells, pixelsOf(area, shot));
+    this.deps.log.event("ask.act_place_held", { by: "pixels", same, ms: this.now() - started });
+    return same ? "same" : "changed";
   }
 
   /** The reader's own picture of `window` alone, or null when it gave none in time: then the app's capture of every window is the way. */
@@ -1696,6 +1750,11 @@ export class ActHost {
     this.about = node;
     // What is told back is what is pressed: the part at the place, or the nearest that does the same thing, never another.
     const found = foundAt(session.snapshot.tree, node);
+    // Right before the press: what stands there now must be what stood there in the picture, that part alone, so a change elsewhere in the window is no matter.
+    const held = await this.heldSince(shot, session, node, control, point);
+    if (!this.live()) return featureOff();
+    if (held === "failed") return { ...refused("read_failed", "Hide could not take a new picture to see whether that place still shows what the picture did", "Retry once; if it fails again, use `hide app read` and refs"), found };
+    if (held === "changed") return { ...changedSincePicture(), found };
     const result = await this.pressIn(session, node, action.final === true, request, { point, control, ...(action.why ? { why: action.why } : {}) });
     // What was found goes with whatever came of it, a refusal and a question included.
     return result.status === "noted" || result.status === "screenshot" ? result : ({ ...result, found } as ActResult);

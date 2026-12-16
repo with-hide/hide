@@ -8,12 +8,15 @@
 // turns' going as a later one begins; `MAX_SHOTS` in all, oldest dropped
 // first, a file whose removal failed counted until it goes (principle 15);
 // the folder is emptied when the host starts, when Ask with a hotkey is
-// turned off and when the app quits.
+// turned off and when the app quits. With each picture go what a press at a
+// place is held to (`held.ts`): its pixels' fingerprint, the way it was taken,
+// and the controls of the read made right before it.
 
 import fs from "node:fs";
 import path from "node:path";
 import type { AdRect } from "../agentDesktop";
 import type { PhysicalPoint } from "./contract";
+import type { Fingerprint, KeptRead } from "./held";
 
 /** Pictures kept at once, across conversations. */
 export const MAX_SHOTS = 16;
@@ -24,8 +27,11 @@ export const MAX_SHOTS = 16;
  */
 export const SHOT_LIFE_MS = 30 * 60_000;
 
-/** One picture as the capture gave it: JPEG bytes, its size, and the part of the screen it shows in the act's unit (`AskImage.area`). */
-export type Picture = { jpeg: Buffer; width: number; height: number; area: AdRect };
+/** One picture as the capture gave it: JPEG bytes, its size, the part of the screen it shows in the act's unit (`AskImage.area`), and its pixels' fingerprint as taken, before the JPEG (`held.ts`). */
+export type Picture = { jpeg: Buffer; width: number; height: number; area: AdRect; cells: Fingerprint };
+
+/** How a picture was taken, so the one a press compares it with is taken the same way: the reader's picture of the window, or the app's capture. */
+export type ShotWay = "reader" | "app";
 
 /** A kept picture: whose and of what it is, where it is, and where on the screen it shows. */
 export type Shot = Picture & {
@@ -36,6 +42,9 @@ export type Shot = Picture & {
   conversationId: string;
   turn: number | undefined;
   window: { id: string; pid: number; bounds: AdRect };
+  way: ShotWay;
+  /** The controls of the window's read made right before the picture, or null when none was made in time. */
+  read: KeptRead | null;
 };
 
 /** Why a picture is not one a point may go by. */
@@ -78,7 +87,7 @@ export class Shots {
    * earlier turns go too, and past `MAX_SHOTS` the oldest. Throws, keeping
    * nothing, when files it could not remove fill the cap.
    */
-  keep(picture: Picture, conversationId: string, turn: number | undefined, window: Shot["window"]): Shot {
+  keep(picture: Picture, conversationId: string, turn: number | undefined, window: Shot["window"], held: Pick<Shot, "way" | "read">): Shot {
     this.sweep();
     this.expire();
     this.drop(this.kept.filter((one) => one.conversationId === conversationId && (one.turn !== turn || (one.window.id === window.id && one.window.pid === window.pid))));
@@ -94,7 +103,7 @@ export class Shots {
       this.drop([], [file]);
       throw error;
     }
-    const shot: Shot = { ...picture, id, at: this.now(), path: file, conversationId, turn, window: { id: window.id, pid: window.pid, bounds: { ...window.bounds } } };
+    const shot: Shot = { ...picture, id, at: this.now(), path: file, conversationId, turn, window: { id: window.id, pid: window.pid, bounds: { ...window.bounds } }, way: held.way, read: held.read };
     this.kept.push(shot);
     this.arm();
     return shot;
