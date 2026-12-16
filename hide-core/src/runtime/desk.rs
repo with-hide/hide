@@ -5015,6 +5015,13 @@ impl Runtime {
         });
     }
 
+    /// Thread `thread`'s agent and whether another one waits for its next
+    /// turn (mission-163).
+    pub(in crate::runtime) fn test_thread_agent(&self, thread: u64) -> (Option<AdapterId>, bool) {
+        let line = self.desk.threads.line(thread).expect("the thread");
+        (line.agent, line.switch.is_some())
+    }
+
     /// Another agent chosen for thread `thread`'s next turn (mission-163).
     pub(in crate::runtime) fn test_thread_switch(&mut self, thread: u64, agent: AdapterId) {
         self.desk_switch_choose(

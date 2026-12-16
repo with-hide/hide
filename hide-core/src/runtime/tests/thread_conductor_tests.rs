@@ -798,18 +798,17 @@ fn a_thread_conductor_follows_another_agent_only_once_its_session_opened() {
         "a choice that waits moves nothing"
     );
     assert_eq!(
-        runtime.desk.threads.line(thread).unwrap().agent,
-        Some(crate::desk::AdapterId::CLAUDE)
+        runtime.test_thread_agent(thread),
+        (Some(crate::desk::AdapterId::CLAUDE), true)
     );
     runtime.test_desk_seat_opened_as(crate::desk::AdapterId::PI, "pi-session", false);
     assert_eq!(
         record(&runtime),
         (actor, Some(("pi".to_owned(), "pi-session".to_owned())))
     );
-    let line = runtime.desk.threads.line(thread).unwrap();
     assert_eq!(
-        (line.agent, line.switch.is_none()),
-        (Some(crate::desk::AdapterId::PI), true)
+        runtime.test_thread_agent(thread),
+        (Some(crate::desk::AdapterId::PI), false)
     );
 }
 
