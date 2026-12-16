@@ -460,6 +460,7 @@ impl Runtime {
         let pick = send
             .pick
             .take()
+            .map(|pick| *pick)
             .or_else(|| {
                 send.thread
                     .and_then(|thread| self.desk.threads.line(thread)?.next.clone())
@@ -480,7 +481,6 @@ impl Runtime {
                 &text,
                 &send.mentions,
                 files.len() + send.staged + again,
-                None,
                 pick.as_ref(),
             )?;
             // A source message's thread is found again on its send, so a
@@ -674,8 +674,7 @@ impl Runtime {
         text: &str,
         mentions: &[crate::model::DeskMention],
         files: usize,
-        switching: Option<crate::desk::AdapterId>,
-        pick: Option<&crate::model::DeskSelection>,
+        on: Option<&crate::model::DeskSelection>,
     ) -> Result<(), &'static str> {
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable");
@@ -700,10 +699,11 @@ impl Runtime {
         // its bot's pick.
         // A hotkey message, the first or a later one, goes on the pick its
         // small window sent with it (`DeskThreadSend::pick`).
+        // A thread switched to another agent, or a hotkey message's pick
+        // (`DeskThreadSend::pick`), names the agent and profile it runs on.
         let (agent, profile) = match parts {
-            Some(_) if switching.is_some() => (switching, None),
-            _ if let Some(pick) = pick.filter(|pick| pick.agent.is_some()) => {
-                (pick.agent, super::profiles::kept(pick.profile.clone()))
+            _ if let Some(on) = on.filter(|on| on.agent.is_some()) => {
+                (on.agent, super::profiles::kept(on.profile.clone()))
             }
             Some((line, _)) => (
                 line.agent.or(self.desk.stored.selection.agent),

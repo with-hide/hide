@@ -3179,7 +3179,7 @@ pub struct DeskThreadSend {
     /// them, and its conversation moves to them at its own turn; only a
     /// hotkey message carries it, and none leaves it on its conversation's.
     #[serde(default)]
-    pub pick: Option<DeskSelection>,
+    pub pick: Option<Box<DeskSelection>>,
     /// hided's alone: once the message is taken, the windows of this
     /// machine come forward on its thread (`window_call`, the small
     /// window's ⌘Enter). The core reads nothing of it.
