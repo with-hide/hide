@@ -30,7 +30,7 @@ import { JOINED_ROOM, ThreadMessage, useMessageHover } from "./components/conver
 import { Button } from "./components/ui/button";
 import { threadTurnLine, type DeskItem, type DeskJob, type DeskMention, type DeskOutput, type DeskQueuedMessage, type DeskRecord } from "./desk";
 import { deskBoxSends } from "./deskBox";
-import { EMPTY_BOX, foldQuestion, type DeskDraft } from "./deskBoxes";
+import { EMPTY_BOX, foldQuestion, questionFoldsFull, type DeskDraft } from "./deskBoxes";
 import type { HIDE_FACE } from "./deskBots";
 import { pickCommand, pickMention, useComposerTray, useTrayNames, type ComposerTray } from "./deskComposer";
 import { namedText } from "./deskQuote";
@@ -392,7 +392,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
       }
     }
   };
-  const folded = useUiStore((s) => s.foldedQuestions[key]);
+  const folds = useUiStore((s) => s.foldedQuestions);
   const chatActions: DeskChatActions = {
     onOpen: (job) => room.pane(job.pane_id),
     onAnswer: (job) => room.pane(job.pane_id, { answer: true }),
@@ -403,7 +403,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
     onAutomation: (id) => actions.openAutomation(id, null, "bot"),
     onApproval: (id, option, text) => { if (thread !== null) actions.deskApproval(thread, id, option, text); },
     onAsk: send.answer,
-    questionFold: { item: folded, set: (id) => useUiStore.setState(foldQuestion(key, id)) },
+    questionFold: thread === null ? undefined : { item: folds[thread], full: questionFoldsFull(folds, thread), set: (id) => useUiStore.setState(foldQuestion(thread, id)) },
     onNoticeAction,
     onCopy: (text, what) => actions.copyText(text, what),
     onMention: room.mention,

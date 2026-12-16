@@ -3,7 +3,7 @@
 // can stay dimmed under the unreachable line (B23); the detail keeps the
 // agent it opened by id, never by name (D-17).
 
-import type { QuestionFolds } from "../deskBoxes";
+import { standingFolds, type QuestionFolds } from "../deskBoxes";
 import type { ComposerFile, FileNotice } from "./uploads";
 import { useMemo } from "react";
 import { create } from "zustand";
@@ -651,6 +651,7 @@ export function applyFrame(frame: ServerFrame): void {
       const thread = open === null || state.threadOpen === talk ? null : state.threadOpen;
       patch({
         bots,
+        foldedQuestions: standingFolds(state.foldedQuestions, bots),
         botOpen: open,
         threadOpen: thread,
         ...(open === null ? { startOpen: null, threadsOpen: false, talkSeek: null, botTalk: null } : {}),
