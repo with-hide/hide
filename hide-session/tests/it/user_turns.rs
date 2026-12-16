@@ -860,3 +860,51 @@ fn old_checkpoints_keep_their_kind_and_foreign_content_cannot_exceed_the_contrac
         assert!(serde_json::from_value::<UserTurnContent>(content).is_err());
     }
 }
+
+/// with-hide/hide#4066: Claude Code 2.1.348 writes `continued-in` in a pane's
+/// session when `/bg` or `←` moves the conversation to a background session,
+/// nothing more while that one works, and its `SessionStart:resume` hook
+/// records in this same file when `claude --resume` takes it up in the pane
+/// again (the record shapes captured 2026-12-16, with no operator data).
+/// The real reader holds the move across a resumed read and lets it go at
+/// the resume, while the start before the move does not end it.
+#[test]
+fn a_claude_session_moved_to_the_background_reads_back_once_it_is_resumed() {
+    let start = |name: &str, at: &str| {
+        json!({"isSidechain":false,"type":"attachment","timestamp":at,
+            "sessionId":"bg-session","version":"2.1.348",
+            "attachment":{"type":"hook_success","hookName":name,"hookEvent":"SessionStart","exitCode":0}})
+    };
+    let records = [
+        start("SessionStart:startup", "2026-12-16T14:15:54.383Z"),
+        json!({"type":"user","sessionId":"bg-session","origin":{"kind":"human"},
+            "timestamp":"2026-12-16T14:16:00Z","message":{"role":"user","content":"hello"}}),
+        json!({"type":"assistant","sessionId":"bg-session","timestamp":"2026-12-16T14:16:01Z",
+            "message":{"role":"assistant","content":[{"type":"text","text":"ok"}]}}),
+        json!({"type":"system","subtype":"turn_duration","isSidechain":false,
+            "sessionId":"bg-session","timestamp":"2026-12-16T14:16:02Z"}),
+        json!({"type":"continued-in","timestamp":"2026-12-16T14:17:06.638Z","sessionId":"bg-session",
+            "continuedInSessionId":"9bacd703-550f-4984-91d3-91ad5f869d0d"}),
+    ];
+    let contents: String = records.iter().map(|record| format!("{record}\n")).collect();
+    let mut session = Session::new(
+        Agent::Claude,
+        ".claude/projects/-work-app/bg-session.jsonl",
+        &contents,
+    );
+    let moved = |answer: &LabelTranscript| {
+        answer
+            .turns
+            .as_ref()
+            .is_some_and(TurnTracker::continued_elsewhere)
+    };
+    let read = session.read();
+    assert!(moved(&read), "the move is read");
+    session.resume(&read);
+    session.append(&json!({"type":"cost-state","sessionId":"bg-session"}));
+    let read = session.read();
+    assert!(moved(&read), "a resumed read keeps it");
+    session.resume(&read);
+    session.append(&start("SessionStart:resume", "2026-12-16T14:23:43.048Z"));
+    assert!(!moved(&session.read()), "the resume in the pane ends it");
+}

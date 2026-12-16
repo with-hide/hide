@@ -1707,8 +1707,12 @@ fn a_pane_whose_conversation_moved_to_the_background_says_so_until_it_is_taken_u
                         serde_json::json!({"kind": "id", "value": session}),
                     );
                 }
+                // The engine names no session for a process that reports
+                // none (`engine::tokens::lineage`); the fixture would give it
+                // one of its own.
                 None => {
                     agent.remove("agent_session");
+                    agent.insert("lineage_session".into(), serde_json::Value::Null);
                 }
             }
         }
