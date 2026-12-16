@@ -655,6 +655,21 @@ mod tests {
     }
 
     #[test]
+    fn a_search_points_to_the_source_and_says_what_it_skipped_and_where_to_resume() {
+        let cli = parse(args(&["search", "결제", "--bot", "hide", "--cursor", "1:2:3:4"]).iter()).unwrap();
+        let page = json!({"bot":"hide", "device_id":"here",
+            "hits":[{"thread":7, "item":5, "at_unix_ms":1234, "text":"결제 변경"}],
+            "unreadable":[8], "next":"7:9:1:2"});
+        let text = draw(&cli.command, &page, Spelling::Thread, 2000);
+        for word in ["#7:5", "1234", "결제 변경", "unreadable", "#8", "--cursor 7:9:1:2"] {
+            assert!(text.contains(word), "{text}");
+        }
+        for bad in [vec!["search", " "], vec!["search", "a", "--after", "1"], vec!["search", "a", "--bot", "a", "--bot", "b"]] {
+            assert!(parse(args(&bad).iter()).is_err());
+        }
+    }
+
+    #[test]
     fn opening_and_stopping_work_name_the_thread_and_refusals_name_the_next_step() {
         let open =
             parse(args(&["open", "--intent", "edit-4", "--brief", "change the file"]).iter())

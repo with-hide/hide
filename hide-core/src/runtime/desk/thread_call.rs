@@ -3557,6 +3557,31 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn a_seat_search_reads_the_room_and_work_in_placement_order_and_reports_gaps() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"port 질문","source":"conversation"}})).unwrap();
+        let send = sent(&received);
+        let caller = crate::workspace_control::desk_caller_id(opened(&mut runtime, send.adapter));
+        call(&mut runtime, json!({"send":{"text":"회의"}})).unwrap();
+        let (_, ids) = save_long_thread(&mut runtime, 1);
+        runtime.desk.threads.drop_body(1);
+        let dir = runtime.desk.threads.dir().unwrap();
+        std::fs::remove_file(dir.join("1.parts").join("2.json")).unwrap();
+        let run = |runtime: &mut Runtime, caller: &str, search: Value| {
+            runtime.desk_thread_command(caller, &serde_json::from_value(json!({"search":search})).unwrap())
+        };
+        let page = run(&mut runtime, &caller, json!({"words":"PORT"})).unwrap();
+        assert_eq!(page["unreadable"], json!([1]));
+        let hits = page["hits"].as_array().unwrap();
+        assert!(hits.iter().any(|hit| hit["thread"] == send.thread && hit["text"] == "port 질문"));
+        assert!(hits.iter().any(|hit| hit["thread"] == 1 && hit["item"] == ids[0]));
+        assert!(run(&mut runtime, "pane", json!({"words":"port"})).is_err());
+        assert!(run(&mut runtime, "hide:desk:999999", json!({"words":"port","bot":"hide"})).is_err());
+        assert!(run(&mut runtime, &caller, json!({"words":"port","bot":"other"})).is_err());
+    }
+
+    #[test]
     fn a_find_keeps_hits_and_reports_an_unreadable_part() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
