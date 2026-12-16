@@ -798,4 +798,84 @@ mod tests {
         assert!(runtime.desk.threads.line(job.thread).is_none());
         assert!(!runtime.tick_desk_results(u64::MAX));
     }
+
+    #[test]
+    fn sweeping_the_thread_keeps_its_starting_words_on_restart() {
+        use crate::desk::thread_store::{MAX_THREADS, ThreadBody};
+
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        let anchor = "Meet on Friday";
+        call(
+            &mut runtime,
+            json!({"send":{"text":anchor,"source":"conversation","intent":"talk"}}),
+        )
+        .unwrap();
+        let talk = sent(&rx);
+        assert_eq!(talk.thread, ROOM);
+        opened(&mut runtime, talk.adapter);
+        finish(&mut runtime, talk.tag, "Understood");
+        let read = json!({"read":{"thread":ROOM}});
+        let first = call(&mut runtime, read.clone()).unwrap();
+        assert_eq!(first["items"][0]["text"], anchor);
+        let item = first["items"][0]["id"].as_u64().unwrap();
+
+        drop(runtime);
+        let (mut runtime, rx) = started(root.path());
+        let start = json!({"conversation": ROOM, "item": item});
+        call(
+            &mut runtime,
+            json!({"send":{"text":"Pick a title","intent":"from-origin","start":start}}),
+        )
+        .unwrap();
+        let work = sent(&rx);
+        assert_eq!(work.thread, 1);
+        opened(&mut runtime, work.adapter);
+        finish(&mut runtime, work.tag, "A finished title");
+
+        // A still seated thread counts as work. Reopen the store to release it.
+        drop(runtime);
+        let (mut runtime, _orders) = started(root.path());
+        assert!(runtime.desk.seats.of(1).is_none());
+        let before = call(&mut runtime, read.clone()).unwrap();
+        assert_eq!(before["threads"][0]["number"], 1);
+        assert_eq!(before["items"][0]["text"], anchor);
+
+        // Fill the index in one batch instead of rewriting it for every filler.
+        let fill = |runtime: &mut Runtime| {
+            let line = ThreadLine::new(0, None, "other work", &[]);
+            let mut body = ThreadBody::centre(&line);
+            body.head.text.clone_from(&line.text);
+            let number = runtime.desk.threads.insert(line, body);
+            runtime.desk.threads.save_body(number);
+            number
+        };
+        for _ in 1..MAX_THREADS {
+            fill(&mut runtime);
+        }
+        runtime.desk_threads_sweep();
+        assert!(
+            runtime.desk.threads.line(1).is_some(),
+            "a room does not consume a slot"
+        );
+        let newest = fill(&mut runtime);
+        runtime.desk_threads_sweep();
+        assert!(
+            runtime.desk.threads.line(1).is_none(),
+            "the oldest job must really have left"
+        );
+        assert!(runtime.desk.threads.line(newest).is_some());
+        assert!(runtime.desk.threads.line(ROOM).unwrap().is_conversation());
+        let check_room = |runtime: &mut Runtime| {
+            let page = call(runtime, read.clone()).unwrap();
+            assert_eq!(page["items"][0]["id"], item);
+            assert_eq!(page["items"][0]["text"], anchor);
+            assert!(page["threads"].as_array().is_none_or(Vec::is_empty));
+        };
+        check_room(&mut runtime);
+        drop(runtime);
+        let (mut runtime, _rx) = started(root.path());
+        assert!(runtime.desk.threads.line(1).is_none());
+        check_room(&mut runtime);
+    }
 }
