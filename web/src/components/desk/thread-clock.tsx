@@ -1,8 +1,10 @@
 // A clock time on a Hide Bot post or message (Doop page `가독성 (Slack처럼) 12-03`: every time in mono figures), the
 // same time in the words of a rail node, and how long ago in the words of a reply bar.
 
+import { useMemo } from "react";
 import { formatDateTime } from "../../i18n/format";
-import { useAgo } from "../elapsed";
+import { sameDay } from "../../deskThreads";
+import { formatElapsed, useAgo, useClockText } from "../elapsed";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
@@ -41,4 +43,21 @@ export function AgoWords({ at }: { at: number }) {
   const { i18n } = useInterfaceTranslation();
   const exact = formatDateTime(requireInterfaceLanguage(i18n.language), at, { dateStyle: "medium", timeStyle: "short" });
   return <time className="shrink-0" dateTime={new Date(at).toISOString()} title={exact}>{useAgo(at)}</time>;
+}
+
+/** A thread's right edge. A live turn counts from its start even across midnight. */
+export function ThreadTime({ at, running = false }: { at: number; running?: boolean }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const language = requireInterfaceLanguage(i18n.language);
+  const next = new Date(at);
+  next.setDate(next.getDate() + 1);
+  const date = useMemo(() => formatDateTime(language, at, { month: "short", day: "numeric" }), [language, at]);
+  const exact = useMemo(() => formatDateTime(language, at, { dateStyle: "medium", timeStyle: "short" }), [language, at]);
+  const words = useClockText((now) => {
+    if (running) return formatElapsed(language, now - at);
+    if (now - at < 60_000) return t("mobileSetup.justNow");
+    if (sameDay(at, now)) return formatElapsed(language, now - at);
+    return sameDay(next.getTime(), now) ? t("desk.talk.yesterday") : date;
+  });
+  return <time dateTime={new Date(at).toISOString()} title={exact}>{words}</time>;
 }

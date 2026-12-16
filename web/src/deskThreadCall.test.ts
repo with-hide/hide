@@ -3,7 +3,8 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 
 import { callDeskThreads, configureDeskThreadCalls, keptOnRefusal, receiveDeskThreadResult } from "./deskThreadCall";
-import type { DeskThreadBlocked, DeskThreadState } from "./snapshot";
+import type { BotThreadCall, PhoneBot, PhoneThreadPage, PhoneThreadRow } from "./mobile/protocol";
+import type { DeskThreadBlocked, DeskThreadState, DeskThreadPage } from "./snapshot";
 
 const contract = JSON.parse(fs.readFileSync(path.resolve(__dirname, "../../contracts/snapshot-wire-enums.json"), "utf8")) as {
   desk_thread_state: string[];
@@ -18,6 +19,45 @@ describe("Hide Bot's threads on the wire", () => {
   it("names a thread's states and why it is blocked exactly as the core writes them", () => {
     expect(Object.keys(STATES).sort()).toEqual([...contract.desk_thread_state].sort());
     expect(Object.keys(BLOCKED).sort()).toEqual([...contract.desk_thread_blocked].sort());
+  });
+
+  it("shares a durable message address and draft send between desktop and phone", async () => {
+    const conversation: PhoneBot["conversation"] = { number: 7, rev: 42 };
+    const origin: PhoneThreadRow["origin"] = { conversation: conversation.number, item: 12, opened_by: "operator", asked_in: "thread" };
+    const start = { conversation: origin.conversation, item: origin.item };
+    const sent: Record<string, unknown>[] = [];
+    const before = configureDeskThreadCalls(({ payload }) => { sent.push(payload); return true; });
+    try {
+      for (const mode of [{ source: "conversation" }, { start }, { start: "new" }] as const) {
+        const phone = { send: { bot: "b1", text: "go", intent: "draft", ...mode } } satisfies BotThreadCall;
+        const call = { send: { ...phone.send, mentions: [] } };
+        const posted = callDeskThreads(call);
+        const request = sent.at(-1)!;
+        expect(request.call).toEqual(call);
+        receiveDeskThreadResult({ request_id: String(request.request_id), ok: true, value: { thread: 8 } });
+        await expect(posted).resolves.toEqual({ ok: true, value: { thread: 8 } });
+      }
+    } finally {
+      configureDeskThreadCalls(before);
+    }
+  });
+
+  it("keeps the starting message distinct from the post and addresses older page rows", async () => {
+    const author = { kind: "bot", id: "b1", name: "Guide" } as const;
+    const message = { item: 42, author, agent: null, at_unix_ms: 5, text: "earlier", mentions: [] };
+    const start = { ...message, attachments: [] } satisfies DeskThreadPage["start"];
+    const phone = { ...message, files: [] } satisfies PhoneThreadPage["start"];
+    const head = { ...phone, is_start: true } satisfies PhoneThreadPage["head"];
+    const links = { threads: [], threads_more: true } satisfies Pick<DeskThreadPage & PhoneThreadPage, "threads" | "threads_more">;
+    const requests: string[] = [];
+    const before = configureDeskThreadCalls(({ payload }) => { requests.push(String(payload.request_id)); return true; });
+    try {
+      const pending = callDeskThreads({ read: { thread: 8, through: 42 } });
+      receiveDeskThreadResult({ request_id: requests[0]!, ok: true, value: { start, head, ...links } });
+      await expect(pending).resolves.toMatchObject({ ok: true, value: { start: { author, item: 42 }, head: { is_start: true }, ...links } });
+    } finally {
+      configureDeskThreadCalls(before);
+    }
   });
 
   it("sends one desk_thread_call per call and resolves it with its own result", async () => {

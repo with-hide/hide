@@ -249,7 +249,18 @@ async fn outside_hide_cli_joins_talks_and_stays_inside_its_one_bot_through_the_r
 
     let threads = outside.run_with(&["bot", "list", "hide", "--json"], &relay_env);
     assert!(threads.ok, "{}", threads.out);
-    assert_eq!(threads.json()["value"]["threads"][0]["number"], 1);
+    let listed = &threads.json()["value"]["threads"];
+    assert_eq!(listed[0]["source"], "conversation");
+    assert_eq!(listed[1]["number"], 1);
+    let room = listed[0]["number"].to_string();
+    outside
+        .run_with(
+            &[
+                "bot", "reply", &room, "--body", "test", "--intent", "room", "--json",
+            ],
+            &relay_env,
+        )
+        .refused(hide_core::access::BOT_TALK_ONLY);
 
     let read = outside.run_with(&["bot", "read", "1", "--json"], &relay_env);
     assert!(read.ok, "{}", read.out);

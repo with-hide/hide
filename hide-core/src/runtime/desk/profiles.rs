@@ -42,6 +42,7 @@ impl Runtime {
             .iter()
             .filter(|profile| profile.kind == agent.catalog().id)
             .map(|profile| DeskAgentProfileSnapshot {
+                signed_in: profile.login == Some(ProfileLogin::SignedIn),
                 id: profile.id.clone(),
                 name: profile.name.clone(),
                 refused: refusal(agent, profile),
@@ -608,10 +609,10 @@ pub(in crate::runtime::desk) mod tests {
         assert_eq!(blocked(&runtime, 1), None);
     }
 
-    /// Review round 1, O1: a reply's turn is judged as a post's, so a
-    /// thread whose profile signed out since opens no process in it.
+    /// A reply can wait for its account. A signed-out profile still
+    /// starts no process and never falls back to the default one.
     #[test]
-    fn a_reply_in_a_thread_whose_profile_signed_out_is_refused_before_any_process() {
+    fn a_reply_in_a_thread_whose_profile_signed_out_waits_for_that_profile() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         listed(
@@ -639,16 +640,31 @@ pub(in crate::runtime::desk) mod tests {
         );
         let call =
             serde_json::from_value(json!({"send": {"text": "second", "thread": 1}})).unwrap();
-        assert_eq!(
-            runtime
-                .desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop)
-                .err(),
-            Some("profile_signed_out".to_owned())
-        );
+        runtime
+            .desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop)
+            .unwrap();
+        assert_eq!(runtime.desk.threads.line(1).unwrap().queued, 1);
         assert!(received.try_iter().all(|order| !matches!(
             order,
             super::super::worker::Order::Seat(_, super::super::seat::SeatOrder::Send(_))
         )));
+        listed(
+            &mut runtime,
+            vec![ListedProfile {
+                login: Some(ProfileLogin::Unknown),
+                ..profile(AdapterId::CLAUDE, "p-work", "work")
+            }],
+        );
+        assert_eq!(runtime.desk.threads.line(1).unwrap().queued, 1);
+        listed(
+            &mut runtime,
+            vec![profile(AdapterId::CLAUDE, "p-work", "work")],
+        );
+        assert_eq!(sent(&received).text, "second");
+        assert_eq!(
+            runtime.desk.threads.line(1).unwrap().profile.as_deref(),
+            Some("p-work")
+        );
     }
 
     /// Review round 1, O3: before the machine's first list nothing is

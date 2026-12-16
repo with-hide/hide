@@ -18,7 +18,7 @@ test("a bot room distinguishes a connection, a local program and the operator", 
   await expect(local).toHaveText("나 · Muse에서");
   await expect(room.locator("[data-post-author-chip]")).toHaveText(["외부 연결"]);
   await expect(room.locator('[data-post-author="connection"]')).toContainText("Hermes");
-  await room.locator('[data-desk-thread-bar="2"]').tap();
+  await room.locator('[data-desk-line="2"] [data-desk-line-open]').tap();
   await expect(page.locator('[data-phone-bot-box="thread:2"]')).toBeVisible();
   const thread = page.locator('[data-phone-bot-thread="2"]');
   await expect(thread.locator('[data-post-author="operator"]')).toHaveText(["나 · Muse에서", "나 · Muse에서"]);

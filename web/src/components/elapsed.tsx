@@ -53,10 +53,15 @@ export function formatSpan(elapsedMs: number): string {
   return tenths % 10 === 0 ? `${tenths / 10}h` : `${Math.floor(tenths / 10)}.${tenths % 10}h`;
 }
 
+/** Read a label on the window clock. Only a change of words redraws its owner. */
+export function useClockText<T extends string | null>(words: (at: number) => T): T {
+  return useSyncExternalStore(subscribe, () => words(timer === null ? Date.now() : now));
+}
+
 /** The elapsed text for `since` on the shared clock; `null` when the core never measured it. */
 export function useElapsed(since: number | null | undefined): string | null {
   const language = requireInterfaceLanguage(useInterfaceTranslation().i18n.language);
-  return useSyncExternalStore(subscribe, () => (since == null ? null : formatElapsed(language, (timer === null ? Date.now() : now) - since)));
+  return useClockText((at) => since == null ? null : formatElapsed(language, at - since));
 }
 
 /**

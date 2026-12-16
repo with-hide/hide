@@ -33,7 +33,6 @@ afterEach(async () => {
 const session = (pane: string, title: string, extra: Partial<DeskJob> = {}): ThreadSession => ({ job: `j-${pane}`, pane, card: card(pane, title, extra) });
 
 type DesktopProps = Extract<Parameters<typeof ThreadHead>[0], { panel: unknown }>;
-type PhoneProps = Extract<Parameters<typeof ThreadHead>[0], { size: "phone" }>;
 
 async function render(node: React.ReactNode) {
   const host = document.createElement("div");
@@ -60,16 +59,6 @@ it("is one row in the window: the panel toggle and 파일 at its left end, #n an
   expect(host.querySelector("[data-desk-views], [data-desk-thread-replies-at]")).toBeNull();
   await act(async () => host.querySelector<HTMLElement>("[data-desk-thread-close]")!.click());
   expect(closed).toEqual(["closed"]);
-});
-
-it("keeps the phone's two rows: ‹, the face, #n and title, 파일; then 작업공간 ↗, what was made and 답글 n · time", async () => {
-  const props: PhoneProps = { size: "phone", thread: 11, title: "나 세금떄문에.. 지금 절세할수있는거", face: <span data-face="true" />, replies: 53, at: Date.now() - 17 * 3_600_000, workspace: { lines: [], onOpen: () => undefined, onSession: () => undefined }, made: <span data-made="true" />, files: <span data-files="true" />, onClose: () => undefined };
-  const host = await render(<ThreadHead {...props} />);
-  const [first, second] = [...host.querySelectorAll<HTMLElement>("[data-desk-thread-head-row]")];
-  expect([...first!.children].map((node) => (node.matches("[data-face]") ? "face" : node.matches("[data-desk-thread-close]") ? "back" : part(node)))).toEqual(["back", "face", "title:#11 나 세금떄문에.. 지금 절세할수있는거", "files"]);
-  expect(second!.firstElementChild?.matches("[data-desk-thread-workspace]")).toBe(true);
-  expect(second!.querySelector("[data-made]")).not.toBeNull();
-  expect(second!.lastElementChild?.textContent).toBe("Replies 53·17h");
 });
 
 it("draws the panel toggle with the list's count, PanelLeftOpen or PanelLeftClose, and the orange dot over the green one", async () => {

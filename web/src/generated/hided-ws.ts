@@ -141,12 +141,21 @@ export type SnapshotSections =
   | AccessResult
   | AccessSnapshot
   | DeskThreadOpener
+  | DeskThreadHeadFlags
+  | DeskThreadPlace
+  | DeskThreadStart
+  | DeskThreadOrigin
+  | DeskBotConversation
+  | WindowThread
   | AccessIdPayload
   | BotStarter
   | GuestPaneClosePayload
   | DeskTypingPayload
   | ThreadSource
-  | DeskMentionThread;
+  | DeskMentionThread
+  | DeskThreadsRead
+  | DeskThreadsPage
+  | DeskOutsidePlace;
 /**
  * The core's shared explicit interface language. Null follows each client's primary system language, with English for unsupported languages. Invalid stored values publish en with a diagnostic and remain stored until an explicit edit.
  */
@@ -200,6 +209,24 @@ export type DeskThreadOpener =
       kind: "connection";
       id: string;
       name: string;
+    }
+  | {
+      kind: "bot";
+      id: string;
+      name: string;
+    };
+/**
+ * The centre conversation and hotkey each have one row per bot. Outside posts are grouped by opener.id (connection), opener.from (program) or terminal.
+ */
+export type DeskThreadPlace = "conversation" | "hotkey" | "connection" | "program" | "terminal";
+/**
+ * A shortcut places the new message and opens its thread in one send. A draft names an existing message. Repeat the draft's intent to retrieve the same thread.
+ */
+export type DeskThreadStart =
+  | "new"
+  | {
+      conversation: number;
+      item: number;
     };
 
 export interface HideWireTypes {
@@ -1261,6 +1288,37 @@ export interface AccessConnection {
   mission_count: number;
 }
 /**
+ * is_start is true only when the opening post is the starting message. A bot author is identified independently of the agent that spoke.
+ */
+export interface DeskThreadHeadFlags {
+  is_start?: true;
+  author?: DeskThreadOpener;
+}
+export interface DeskThreadOrigin {
+  conversation: number;
+  item: number;
+  opened_by: "operator" | "bot" | "automation";
+  asked_in: "conversation" | "thread";
+}
+/**
+ * On desk_threads.bots the conversation is its row, on the phone number and rev, with its phone row as row while the frame has room for it. Null until the first message, absent on older hosts. The conversation never enters the post list.
+ */
+export interface DeskBotConversation {
+  number: number;
+  rev: number;
+  row?: {
+    [k: string]: unknown;
+  };
+  [k: string]: unknown;
+}
+/**
+ * A window reports both visible places together. Null or absent conversation while the room is covered or in the background.
+ */
+export interface WindowThread {
+  thread: number | null;
+  conversation?: number | null;
+}
+/**
  * Payload of access_revoke (a connection `id`, whose next command is refused and whose waiting read ends) and access_invite_cancel (a made connection `id` no program joined yet, whose code then joins nothing), taken only from this machine's own window.
  */
 export interface AccessIdPayload {
@@ -1333,4 +1391,90 @@ export interface DeskMentionThread {
    * `desk_thread_state` in snapshot-wire-enums.json.
    */
   state: "asking" | "thinking" | "waiting" | "stopped" | "working" | "done";
+}
+/**
+ * One bot's threads, the one that moved last first, at most 50 a page. `place` is `room` (every thread started in Hide, the default) or `outside` (those a connection, a program or a terminal wrote); the lasting conversations stand in `desk_threads.bots[].conversation` and `desk_threads.sources`, never here. `find` finds words in a title, a first post, the line under a title or anything written in a thread, in either case, or a number (`#12` finds 12 and 120). `from` is the `next` of the page before. A thread that moves can stand ahead of every `from`, so a list catches up with `since`, the `rev` of a page it read before: only the threads that changed after it. `unread` keeps those of `desk_threads.reads`. `search` names the list that asks and its turn: its next read, or a `threads_stop` of that turn, ends what it still has reading, answered `desk_threads_stopped`. A core that takes this call sends `desk_threads.bots[].listed`.
+ */
+export interface DeskThreadsRead {
+  bot: string;
+  place?: "room" | "outside";
+  filter?:
+    | null
+    | {
+        kind: "project";
+        id: string;
+      }
+    | {
+        kind: "no_project";
+      };
+  find?: string | null;
+  from?: null | DeskThreadSpot;
+  since?: number | null;
+  unread?: boolean;
+  search?: DeskThreadsSearch;
+}
+/**
+ * A place in a bot's threads by when each last moved. A read goes on after it; with `part`, a find goes on inside that same thread.
+ */
+export interface DeskThreadSpot {
+  at_unix_ms: number;
+  thread: number;
+  part?: number;
+}
+/**
+ * One turn of one list on one screen: `list` is a name no other list has, and `turn` grows each time it is asked for something else. Calls are answered side by side, so a later one can come first: a turn that ended or was passed never reads again, and a stop never reaches a later turn. The lists a socket named end with it.
+ */
+export interface DeskThreadsSearch {
+  list: string;
+  turn: number;
+}
+/**
+ * The answer to `threads`. `rows` are `desk_threads` rows (`DeskThreadRow`). A find reads a bounded part of the record at a time, so a page can hold few rows or none and still name a `next`, the place to go on from; null once every thread was read. `rev` is how far the threads had changed when this was answered, counted anew by each core that starts, and `unreadable` the threads a find could not read whole and found nothing in, so the words may still be there.
+ */
+export interface DeskThreadsPage {
+  rows: DeskThreadRowLabel[];
+  hits: DeskThreadHit[];
+  next: null | DeskThreadSpot;
+  rev: number;
+  unreadable: number[];
+}
+/**
+ * The fields of a `desk_threads` row (`DeskThreadRow` in `hide-core/src/model/desk.rs`) that name the thread and say what its turn does now (PRD bot-thread-analysis D-05 to D-07); the row's other fields are outside this contract. The phone's row (`PhoneThreadRow`) carries the same `title` and `working_line`.
+ */
+export interface DeskThreadRowLabel {
+  number: number;
+  /**
+   * Hide AI's short title, the goal of its conversation as a session's title is, renamed when its flow changes; its first post's first line (at most 120 characters) before Hide AI named it, while Hide AI is off, and for an automation's thread, which its name and day title.
+   */
+  title: string;
+  /**
+   * Its first post, cut at 400 bytes, chips read as their names: the title's hover shows it and the searches match it.
+   */
+  text: string;
+  text_cut: boolean;
+  source?: DeskThreadPlace;
+  origin?: DeskThreadOrigin;
+  /**
+   * Hide AI's line for the turn its bot runs now, its turn start's as a session's working line is; absent before that line came, once the turn ended, and with Hide AI off.
+   */
+  working_line?: string;
+  [k: string]: unknown;
+}
+/**
+ * Where the words of a find stand in a thread when that is neither its title nor its number: the message to open it at (absent for a first post from before its item was kept) and the line as it was written, cut around the words.
+ */
+export interface DeskThreadHit {
+  thread: number;
+  item?: number;
+  text: string;
+}
+/**
+ * One place a bot's talk from outside came from (`desk_threads.bots[].outside`, the hotkey first, then the one that moved last first, at most 32 with `outside_more` counting the rest, the quietest, never a connection that stands; their threads are still read by `threads`): `id` is a connection's, the one its threads' `opener` names, and `name` a connection's or a program's. A connection that was cut stays while it has a thread.
+ */
+export interface DeskOutsidePlace {
+  place: DeskThreadPlace;
+  id?: string;
+  name?: string;
+  threads: number;
+  last_at_unix_ms: number;
 }

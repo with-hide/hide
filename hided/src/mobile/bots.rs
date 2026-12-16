@@ -1,7 +1,8 @@
 //! A phone's Hide Bot (PRD Hide Bot 2 B35-B37, B40, B46, B49): the `bots`
 //! frame, and the phone's two requests on the threads, each the desktop
 //! window's own way into the core. `bot_thread` is one `desk_thread_call`
-//! (`read` a page, `list` a bot's older rows, `send` a post or a reply, an
+//! (`read` a page, `list` a bot's older rows, `threads` its threads by when
+//! each moved or by the words in them, `send` a post or a reply, an
 //! answer to the bot's card among them) with the phone as its surface,
 //! answered by `bot_thread_result` to this phone alone; `bot_seen` is the
 //! desktop's `desk_thread_seen`. A call is taken only while the phone's
@@ -24,7 +25,7 @@ use tokio::sync::mpsc;
 
 use super::projection::PhoneBots;
 use super::{InputState, Mobile, Reservation};
-use hide_core::agent_state::phone::{PhoneThreadPage, rows_of_wire};
+use hide_core::agent_state::phone::{PhoneThreadPage, PhoneThreadsPage, rows_of_wire};
 use hide_core::product_analytics::ActiveSurface;
 
 pub(super) fn bots_frame(bots: &PhoneBots) -> Value {
@@ -51,12 +52,34 @@ enum Call {
         #[serde(default)]
         since: Option<u64>,
     },
-    Send(Send),
+    Threads(Threads),
+    Send(Box<Send>),
+}
+
+/// A bot's threads as the core's `DeskThreadsRead` names them, with no
+/// project filter, which the phone has none of.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Threads {
+    bot: String,
+    #[serde(default)]
+    outside: bool,
+    #[serde(default)]
+    find: Option<String>,
+    /// The `next` of the page before.
+    #[serde(default)]
+    from: Option<Value>,
+    /// The `rev` of a page read earlier: only what changed after it.
+    #[serde(default)]
+    since: Option<u64>,
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Send {
+    source: Option<String>,
+    start: Option<Value>,
+    continue_with: Option<String>,
     #[serde(default)]
     thread: Option<u64>,
     #[serde(default)]
@@ -101,8 +124,20 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
         Call::List { bot, before, since } if listed(bot) => {
             json!({"list": {"bot": bot, "before": before, "since": since}})
         }
-        Call::List { .. } => return Err("gone"),
+        Call::Threads(read) if listed(&read.bot) => json!({"threads": {
+            "bot": read.bot, "place": if read.outside { "outside" } else { "room" },
+            "find": read.find, "from": read.from, "since": read.since,
+        }}),
+        Call::List { .. } | Call::Threads(_) => return Err("gone"),
         Call::Send(send) => {
+            if send
+                .source
+                .as_deref()
+                .is_some_and(|source| source != "conversation")
+                || send.start.is_some() && (send.thread.is_some() || send.source.is_some())
+            {
+                return Err("invalid_request");
+            }
             // A card's answer names its thread, and says how it was given.
             if send.ask.is_some() && send.thread.is_none() {
                 return Err("invalid_request");
@@ -120,6 +155,7 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             }
             json!({"send": {
                 "thread": send.thread, "bot": send.thread.map_or(send.bot.as_deref(), |_| None),
+                "source": send.source, "start":send.start,"continue_with":send.continue_with,
                 "text": send.text, "ask": send.ask, "way": send.way, "intent": send.intent,
             }})
         }
@@ -146,6 +182,9 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         Call::List { .. } => {
             let (rows, more) = rows_of_wire(value).map_err(|_| "unavailable")?;
             Ok(json!({"rows": rows, "more": more}))
+        }
+        Call::Threads(_) => {
+            serde_json::to_value(PhoneThreadsPage::of_wire(value).map_err(|_| "unavailable")?)
         }
         Call::Send(_) => Ok(json!({"thread": value.get("thread")})),
     };
@@ -378,6 +417,10 @@ mod tests {
                     counts: Default::default(),
                     more: false,
                     sources: Vec::new(),
+                    conversation: None,
+                    listed: 0,
+                    outside: Vec::new(),
+                    outside_more: 0,
                 })
                 .collect(),
             ..PhoneBots::default()
@@ -444,6 +487,80 @@ mod tests {
             call(json!({"send": {"thread": 1, "text": "x", "ask": 4, "way": "other"}})).unwrap();
         assert_eq!(
             core_call(&way, &bots(&["hide"])).err(),
+            Some("invalid_request")
+        );
+    }
+
+    /// What a phone finds its bot's threads by (bot contract B17, B20): the
+    /// core's own read of one bot it was sent, asked on from where the page
+    /// before ended.
+    #[test]
+    fn a_phone_reads_and_finds_a_bot_s_threads_by_the_core_s_own_read() {
+        let asked = |read: Value| {
+            core_call(&call(json!({ "threads": read })).unwrap(), &bots(&["hide"])).map(|call| {
+                match call {
+                    CoreCall::Call(call) => match *call {
+                        hide_core::DeskThreadCall::Threads(read) => read,
+                        _ => panic!("a read of the threads"),
+                    },
+                    CoreCall::Files(_) => panic!("a call"),
+                }
+            })
+        };
+        let found = asked(json!({
+            "bot": "hide", "find": "sign", "from": {"at_unix_ms": 9, "thread": 4, "part": 2},
+            "since": 7,
+        }))
+        .unwrap();
+        assert_eq!(found.find.as_deref(), Some("sign"));
+        assert_eq!(format!("{:?}", found.place), "Room");
+        let from = found.from.unwrap();
+        assert_eq!((from.at_unix_ms, from.thread, from.part), (9, 4, Some(2)));
+        assert_eq!(found.since, Some(7));
+        let outside = asked(json!({"bot": "hide", "outside": true})).unwrap();
+        assert_eq!(format!("{:?}", outside.place), "Outside");
+        assert_eq!(asked(json!({"bot": "b9"})).err(), Some("gone"));
+        assert_eq!(
+            asked(json!({"bot": "hide", "from": 3})).err(),
+            Some("invalid_request")
+        );
+        assert!(call(json!({"threads": {"bot": "hide", "filter": null}})).is_err());
+    }
+
+    #[test]
+    fn a_phone_can_join_the_room_or_start_from_a_message_but_cannot_choose_an_outside_source() {
+        for extra in [
+            json!({}),
+            json!({"source":"conversation","continue_with":"pi"}),
+            json!({"thread":9,"continue_with":"pi","intent":"resume"}),
+            json!({"start":"new"}),
+            json!({"start":{"conversation":9,"item":4}}),
+        ] {
+            let mut send = extra.clone();
+            send["bot"] = json!("hide");
+            send["text"] = if extra.get("thread").is_some() {
+                json!("")
+            } else {
+                json!("words")
+            };
+            let CoreCall::Call(call) =
+                core_call(&call(json!({"send":send})).unwrap(), &bots(&["hide"])).unwrap()
+            else {
+                panic!()
+            };
+            let hide_core::DeskThreadCall::Send(send) = *call else {
+                panic!()
+            };
+            assert_eq!(send.source.is_some(), extra.get("source").is_some());
+            assert_eq!(send.start.is_some(), extra.get("start").is_some());
+            assert_eq!(
+                send.continue_with.is_some(),
+                extra.get("continue_with").is_some()
+            );
+        }
+        let send = call(json!({"send":{"bot":"hide","source":"hotkey","text":"x"}})).unwrap();
+        assert_eq!(
+            core_call(&send, &bots(&["hide"])).err(),
             Some("invalid_request")
         );
     }

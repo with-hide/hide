@@ -101,7 +101,7 @@ test("a Hide Bot thread's replies come back to the answer the operator was readi
     await expect.poll(() => places()?.[0]).toEqual({ kind: "pane", pane_id: engine.panes[0] });
     await page.locator('[data-sidebar-bot="hide"]').click();
     // The older conversation is thread 1, its first post the thread's head and the rest its replies.
-    await page.locator('[data-desk-thread-open="1"]').click();
+    await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
     const box = page.locator('[data-hide-bot-thread="1"] [data-desk-thread-scroll]');
     await expect(box.locator(`[data-scroll-anchor="${2 * PAIRS}"]`)).toBeVisible();
     // The replies open at their foot; the operator scrolls up to read an older answer.

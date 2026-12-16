@@ -11,7 +11,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES, safeName, type AttachmentInput } from "./attachments";
 import { markedMention, type AcpContentBlock, type DeskMention } from "./desk";
 import type { DeskCommand, DeskMentions } from "./snapshot";
-import { DESK_BOXES_KEPT, type DeskDraft } from "./ui";
+import { boxStart, isStartBox, type DeskDraft } from "./deskBoxes";
 
 export type MentionSession = DeskMentions["sessions"][number];
 export type MentionProject = DeskMentions["projects"][number];
@@ -203,8 +203,12 @@ export type TrayFile = {
   size: number;
   /** An image's thumbnail (an object URL the tray owns), else null. */
   preview: string | null;
-  /** `reading` while its bytes come in; `too_large` past a file's cap and `over_batch` past a message's (count or bytes), neither ever read; `unreadable` when the system would not give its bytes. None of the last three is sent. */
-  state: "reading" | "ready" | "too_large" | "over_batch" | "unreadable";
+  /**
+   * `reading` while its bytes come in; `too_large` past a file's cap and `over_batch` past a message's (count or bytes), neither ever read;
+   * `kept_full` past what the boxes kept together may hold while nothing kept can be let go (`TRAY_BYTES_KEPT`); `unreadable` when the
+   * system would not give its bytes. None of the last four is sent.
+   */
+  state: "reading" | "ready" | "too_large" | "over_batch" | "kept_full" | "unreadable";
   /** Bytes read in so far. */
   read: number;
 };
@@ -258,12 +262,13 @@ type TrayBytes = Map<string, { bytes: Uint8Array; type: string }>;
 type KeptTray = { files: TrayFile[]; bytes: TrayBytes; device: string | null };
 
 /**
- * The trays of the boxes that outlive their panel, by key: each bot's new-post box (`deskPostTray`), each of Hide Bot's thread
- * boxes (PRD hide-bot-threads D-15, B16) and each session's box beside Desk (`sessionTrayKey`). A file attached in
- * one stays there while the operator looks at another tab, thread or session, or goes to a terminal, and comes back.
- * At most `TRAYS_KEPT`, the one left longest ago let go first with its files' thumbnails.
+ * The trays of the boxes that outlive their panel, by key: each Hide Bot box (`deskBoxes.ts`) and each session's box
+ * beside Desk (`sessionTrayKey`). A file attached in one stays there while the operator looks at another tab, thread or
+ * session, or goes to a terminal, and comes back. They hold at most `TRAY_BYTES_KEPT` of files together, the one left
+ * longest ago let go first with its files' thumbnails; a box on screen and a new thread whose dashed line stands under
+ * its message are never let go.
  */
-const TRAYS_KEPT = DESK_BOXES_KEPT;
+const TRAY_BYTES_KEPT = 8 * MAX_BATCH_BYTES;
 const keptTrays = new Map<string, KeptTray>();
 /** Mounted boxes, told when any kept tray changes (their own edit, a send's answer, a pane that left). */
 const keptWatchers = new Set<() => void>();
@@ -273,11 +278,6 @@ const subscribeKept = (watch: () => void) => {
 };
 const keptChanged = () => keptWatchers.forEach((watch) => watch());
 const NO_FILES: TrayFile[] = [];
-
-/** A bot room's new-post box's tray, one per bot (PRD Hide Bot 2 D-06), so a file attached in one room is never another's. */
-export function deskPostTray(bot: string): string {
-  return `desk:${bot}`;
-}
 
 /**
  * The tray key of a session's box beside Desk: its pane, which is unique across devices as the pane's words are
@@ -298,15 +298,36 @@ function releaseFile(bytes: TrayBytes | undefined, file: TrayFile) {
   if (file.preview) URL.revokeObjectURL(file.preview);
 }
 
+/** What a tray's files weigh, those past a cap apart, which are never read in. */
+const trayBytes = (tray: KeptTray) => tray.files.reduce((total, file) => total + (file.state === "reading" || file.state === "ready" ? file.size : 0), 0);
+
 function keepTray(key: string, tray: KeptTray) {
   keptTrays.delete(key);
   keptTrays.set(key, tray);
+  let held = [...keptTrays.values()].reduce((total, one) => total + trayBytes(one), 0);
   for (const [oldest, gone] of keptTrays) {
-    if (keptTrays.size <= TRAYS_KEPT) break;
-    if (shown.has(oldest)) continue;
+    if (held <= TRAY_BYTES_KEPT) break;
+    if (shown.has(oldest) || isStartBox(oldest)) continue;
+    held -= trayBytes(gone);
     keptTrays.delete(oldest);
     gone.files.forEach((file) => releaseFile(gone.bytes, file));
   }
+}
+
+/**
+ * How many bytes tray `key` may still take: what the kept trays hold together may reach, less what none of them can let go
+ * (a box shown, a new thread whose dashed line stands, and this one); infinite for a tray that is not kept.
+ */
+function keptRoom(key: string | null): number {
+  if (key === null) return Infinity;
+  let held = 0;
+  for (const [one, tray] of keptTrays) if (one === key || shown.has(one) || isStartBox(one)) held += trayBytes(tray);
+  return TRAY_BYTES_KEPT - held;
+}
+
+/** A send reads the live tray after its answer, even if its composer has since unmounted. */
+export function trayFiles(key: string): readonly TrayFile[] {
+  return keptTrays.get(key)?.files ?? NO_FILES;
 }
 
 /** A send was taken: its files leave the tray `key`, a box that shows it included. */
@@ -318,6 +339,32 @@ export function dropTrayFiles(key: string, ids: readonly string[]): void {
   const files = tray.files.filter((file) => !ids.includes(file.id));
   if (files.length > 0) keptTrays.set(key, { ...tray, files });
   else keptTrays.delete(key);
+  keptChanged();
+}
+
+/**
+ * The messages of conversation `conversation` whose new thread's box holds files, as one string of their items, so a
+ * file picked or taken out redraws a conversation only when a dashed line comes or goes.
+ */
+export function useTrayStarts(conversation: number | null): string {
+  return useSyncExternalStore(subscribeKept, () => [...keptTrays.keys()].flatMap((key) => {
+    const start = boxStart(key);
+    return start !== null && start.conversation === conversation ? [start.item] : [];
+  }).sort((a, b) => a - b).join(" "));
+}
+
+/** The names of the files box `key` holds, for its folded line and a new thread's dashed one. */
+export function useTrayNames(key: string): string {
+  return useSyncExternalStore(subscribeKept, () => (keptTrays.get(key)?.files ?? NO_FILES).map((file) => file.name).join("\n"));
+}
+
+/** The files of box `from` become box `to`'s: a new thread's, once its first send made the thread, whatever was picked since. */
+export function moveTray(from: string, to: string): void {
+  const tray = keptTrays.get(from);
+  if (!tray) return;
+  keptTrays.delete(from);
+  const there = keptTrays.get(to);
+  keptTrays.set(to, there ? { ...there, files: [...there.files, ...tray.files], bytes: new Map([...there.bytes, ...tray.bytes]) } : tray);
   keptChanged();
 }
 
@@ -384,8 +431,28 @@ export function useComposerTray(keep: string | null = null, device: string | nul
       ownNow.current = NO_FILES;
     }
   }, []);
-  const update = (id: string, change: Partial<TrayFile>) => setFiles((now) => now.map((file) => (file.id === id ? { ...file, ...change } : file)));
   const read = async (id: string, file: File) => {
+    // A new thread can take its tray, even one still reading, into a reply box with files of its own.
+    let owner = keep;
+    const present = () => {
+      if (owner === null) return current().some((one) => one.id === id);
+      if (trayFiles(owner).some((one) => one.id === id)) return true;
+      if (!isStartBox(owner)) return false;
+      for (const [key, tray] of keptTrays) {
+        if (tray.files.some((one) => one.id === id)) {
+          owner = key;
+          return true;
+        }
+      }
+      return false;
+    };
+    const update = (change: Partial<TrayFile>) => {
+      const changed = (list: TrayFile[]) => list.map((one) => one.id === id ? { ...one, ...change } : one);
+      if (owner === null) return setFiles(changed);
+      const tray = keptTrays.get(owner)!;
+      tray.files = changed(tray.files);
+      keptChanged();
+    };
     const parts: Uint8Array[] = [];
     let total = 0;
     try {
@@ -393,33 +460,40 @@ export function useComposerTray(keep: string | null = null, device: string | nul
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (!current().some((one) => one.id === id)) {
+        if (!present()) {
           await reader.cancel();
           return;
         }
         parts.push(value);
         total += value.byteLength;
-        update(id, { read: total });
+        update({ read: total });
       }
     } catch {
       // It stays, red, holding the send until the operator takes it out, so no file goes missing from a message unseen.
-      if (current().some((one) => one.id === id)) update(id, { state: "unreadable" });
+      if (present()) update({ state: "unreadable" });
       return;
     }
-    if (!current().some((one) => one.id === id)) return;
+    if (!present()) return;
     const whole = new Uint8Array(total);
     let at = 0;
     for (const part of parts) {
       whole.set(part, at);
       at += part.byteLength;
     }
-    bytesOf()!.set(id, { bytes: whole, type: file.type });
-    update(id, { state: "ready", read: total });
+    (owner === null ? ownBytes.current : keptTrays.get(owner)!.bytes).set(id, { bytes: whole, type: file.type });
+    update({ state: "ready", read: total });
   };
   return {
     files,
     add: (picked) => {
-      const decided = trayEntries(current(), picked.map((file) => ({ id: crypto.randomUUID(), name: file.name, size: file.size })));
+      // Past what the kept boxes may hold with nothing left to let go, a file is refused with its reason, never kept unbounded.
+      let room = keptRoom(keep);
+      const decided = trayEntries(current(), picked.map((file) => ({ id: crypto.randomUUID(), name: file.name, size: file.size }))).map((entry): TrayFile => {
+        if (entry.state !== "reading") return entry;
+        if (entry.size > room) return { ...entry, state: "kept_full" };
+        room -= entry.size;
+        return entry;
+      });
       const entries = decided.map((entry, index) => {
         const file = picked[index]!;
         return { file, entry: entry.state === "reading" && file.type.startsWith("image/") ? { ...entry, preview: URL.createObjectURL(file) } : entry };

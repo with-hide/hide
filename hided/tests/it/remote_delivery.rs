@@ -1562,6 +1562,7 @@ fn a_reply_file_on_the_device_reads_directly_as_this_machines_copy() -> Result<(
             .and_then(|threads| {
                 threads
                     .iter()
+                    .filter(|row| row["source"] != "conversation")
                     .filter_map(|row| row["number"].as_u64())
                     .max()
             })

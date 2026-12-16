@@ -35,7 +35,7 @@
         "web/src/deskRoom.ts",
         "web/src/deskSides.ts",
         "web/src/components/desk/desk-room.tsx",
-        "web/src/components/desk/desk-thread-list.tsx",
+        "web/src/components/desk/thread-lines.tsx",
         "web/src/components/desk/glance-panel.tsx",
         "web/src/components/desk/post-menu.tsx",
         "hide-core/src/runtime/desk/opens.rs",

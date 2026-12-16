@@ -159,7 +159,7 @@ test("a bot thread's sessions gather in its thread tab, drawn under the bot's gr
 
   // Its panes stand right under the tab strip, as any tab's do (operator, 2026-12-13); the way back to the thread is
   // the first item of the tab's menu, in the bot room's words.
-  const opened = page.locator(`[data-desk-thread-open="${THREAD}"][aria-current="true"]`);
+  const opened = page.locator(`[data-desk-line="${THREAD}"] [data-desk-line-open][aria-current="true"]`);
   await expect(page.locator("[data-thread-tab-crumb]")).toHaveCount(0);
   await page.locator(`[data-tab="${threadTab}"]`).click({ button: "right" });
   await expect(page.getByRole("menuitem").first()).toHaveText("스레드 열기");

@@ -65,6 +65,7 @@ pub fn split_refusal(refusal: &str) -> (&str, Option<&str>) {
     match refusal.split_once(DETAIL) {
         Some((
             code @ ("machine_unknown"
+            | "intent_conflict"
             | "spawn_repo_required"
             | "spawn_project_loading"
             | FOLDER_GONE

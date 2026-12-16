@@ -190,7 +190,7 @@ export async function threadMission(stack: Stack, phase: "working" | "asking" | 
     await run("mission", "node", "notes", "--status", "working", "--agent-id", worker.id);
     if (phase === "asking") await run("mission", "decide", "--line", "시안 고르기", "--option", "A안", "--option", "B안");
     // A separate pane leading its own mission never puts a call on the thread.
-    await expect(page.locator('[data-desk-thread-bar="1"] [data-desk-thread-child="mission"]')).toHaveCount(0);
+    await expect(page.locator('[data-desk-line="1"] [data-desk-thread-child="mission"]')).toHaveCount(0);
   }
   stack.daemon = await daemon.restart((state) => {
     const file = path.join(state, "missions", "mission-1.json");

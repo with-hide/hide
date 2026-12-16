@@ -1,13 +1,14 @@
 // Who wrote a post in a bot's room (PRD external-connections D-29, D-34, B11; PRD bot-automation B9): the operator as
-// `나` with a muted source for a local program, an automation under its name with the `자동화` chip and the repeat face, an outside connection under the name
-// it had when it wrote, with the `외부 연결` chip and its letter face. A thread's row, its body and the phone all draw a
+// `나` with a muted source for a local program, an automation under its name with `자동화` beside it and its bot's face wearing
+// the repeat mark (contract B16), a bot that passed words on from its conversation under its name with `대화에서 전함`, an
+// outside connection under the name it had when it wrote, with the `외부 연결` chip and its letter face. A thread's row, its body and the phone all draw a
 // post's writer through these, so the three never disagree; a connection's name stays the one the post kept after
 // the connection is renamed or ended.
 
 import type { ReactNode } from "react";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { DeskThreadOpener } from "../../snapshot";
-import { AutomationFace, ConnectionFace, MyFace } from "../bot-mark";
+import { AutomationBotFace, AutomationFace, BotFace, ConnectionFace, MyFace, type DeskBotFaceOf } from "../bot-mark";
 import { cn } from "../../lib/utils";
 import { Badge } from "../ui/badge";
 
@@ -20,15 +21,21 @@ export function authorKey(author: PostAuthor): string {
   return `${author.kind}:${author.id}`;
 }
 
-/** The writer's face: a `message` face in a thread, a `tile` one on a phone row, a `row` one in a line of words. */
-export function AuthorFace({ author, size = "message", className }: { author: PostAuthor; size?: "message" | "tile" | "row"; className?: string }) {
+/**
+ * The writer's face: a `message` face in a thread, a `tile` one on a phone row, a `row` one in a line of words. `bot` is the
+ * bot whose conversation it stands in, whose face an automation's post wears with the repeat mark; without it the post
+ * wears the repeat mark alone.
+ */
+export function AuthorFace({ author, size = "message", bot = null, agent = null, className }: { author: PostAuthor; size?: "message" | "tile" | "row"; bot?: DeskBotFaceOf | null; /** The agent a bot's own message wears. */ agent?: string | null; className?: string }) {
   if (author?.kind === "connection") return <ConnectionFace name={author.name} size={size} className={className} />;
   const fixed = size === "tile" ? "size-(--size-icon-button-standard)" : size === "row" ? "size-(--size-icon)" : null;
+  if (author?.kind === "bot" && bot) return <BotFace bot={bot} size="message" agent={agent} className={className} />;
+  if (author?.kind === "automation" && bot && size === "message") return <AutomationBotFace bot={bot} className={className} />;
   if (author?.kind === "automation") return <AutomationFace className={cn(fixed, className)} />;
   return <MyFace className={cn(fixed, fixed && "text-micro", className)} />;
 }
 
-/** The writer's name as it heads a post: `나`, or an automation's or a connection's name with the chip that says which. */
+/** The writer's name as it heads a post: `나`, or an automation's, a connection's or a bot's name with the words that say which. */
 export function AuthorName({ author, chip = true }: { author: PostAuthor; chip?: boolean }): ReactNode {
   const { t } = useInterfaceTranslation();
   if (!author || author.kind === "operator") {
@@ -43,7 +50,9 @@ export function AuthorName({ author, chip = true }: { author: PostAuthor; chip?:
   return (
     <span className="inline-flex min-w-0 items-baseline gap-sm" data-post-author={author.kind}>
       <span className="min-w-0 truncate">{author.name}</span>
-      {chip ? <Badge variant="outline" className="shrink-0 font-normal" data-post-author-chip={author.kind}>{t(author.kind === "connection" ? "desk.list.connection" : "desk.list.automation")}</Badge> : null}
+      {!chip ? null : author.kind === "connection"
+        ? <Badge variant="outline" className="shrink-0 font-normal" data-post-author-chip="connection">{t("desk.list.connection")}</Badge>
+        : <span className="shrink-0 text-caption font-normal text-muted-foreground" data-post-author-chip={author.kind}>{t(author.kind === "bot" ? "desk.talk.told" : "desk.list.automation")}</span>}
     </span>
   );
 }

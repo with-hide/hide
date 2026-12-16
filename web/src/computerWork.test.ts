@@ -157,7 +157,7 @@ describe("work asked of another computer's screen", () => {
     view.ask({ op: "open", line: { kind: "automation", id: "auto-3" } });
     expect(view.actions.openAutomation).toHaveBeenCalledWith("auto-3", null);
     view.ask({ op: "open", line: { kind: "bot", id: "desk:12:4" } });
-    expect(view.actions.openDeskThread).toHaveBeenCalledWith(12, undefined, { reply: true });
+    expect(view.actions.openDeskThread).toHaveBeenCalledWith(12);
     view.ask({ op: "open", line: { kind: "list", id: "1790000000000-2" } });
     expect(view.actions.setSidebarProject).toHaveBeenCalledWith(null, "tasks");
     expect(view.actions.showScreen).toHaveBeenCalledTimes(4);

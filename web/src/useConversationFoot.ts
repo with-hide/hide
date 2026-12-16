@@ -41,9 +41,11 @@ export function useConversationFoot(scroller: RefObject<HTMLDivElement | null>, 
       else if (anchor) placeAt(box, anchor);
       last = box.scrollTop;
     };
+    // One quick gesture can reach the top before its event is told, so what stood above is read from where the box last
+    // stood too, not only from where the gesture left it.
     const steer = (up: boolean) => {
       anchor = null;
-      if (up && box.scrollTop > 0) stick.current = false;
+      if (up && Math.max(box.scrollTop, last) > 0) stick.current = false;
     };
     // A code block or other nested scroll box keeps its own wheel/touch input while it can move that way.
     const nested = (target: EventTarget | null, up: boolean) => {

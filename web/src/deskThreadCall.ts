@@ -4,7 +4,7 @@
 // `rev` in the `desk_threads` section says when a thread the window holds
 // is to be read again; a reply being written comes through `desk_live`.
 
-import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadSource, DeskThreadStopped } from "./snapshot";
+import type { DeskAgentId, DeskAttachment, DeskBotLook, DeskMention, DeskThreadCancelled, DeskThreadListPage, DeskThreadPage, DeskThreadsPage, DeskThreadsRead, DeskThreadsSearch, DeskThreadStart, DeskThreadStopped } from "./snapshot";
 import { type CallAnswer, windowCalls } from "./windowCall";
 
 /** How a bot's question card was answered (PRD Hide Bot 2 B52): a choice pressed, or the operator's own words. */
@@ -18,13 +18,17 @@ export type AskWay = "choice" | "direct";
  * (mission-156, the small window's ⌘Enter).
  */
 export type DeskThreadCall =
-  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: DeskThreadSource; context?: string; picked?: { app: string; pid: number; window_id: string; title: string }; open?: boolean } }
+  | { send: { thread?: number; bot?: string; text: string; mentions: DeskMention[]; stages?: string[]; kept?: string[]; again?: number; ask?: number; intent?: string; way?: AskWay; source?: "hotkey" | "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; context?: string; picked?: { app: string; pid: number; window_id: string; title: string }; open?: boolean } }
   /** This machine's windows come forward on thread `thread` with nothing sent (the small window's ⌘Enter on an empty box). */
   | { open: { thread: number } }
   /** `through` reaches back at least to that item, a find's hit on an older page (`DeskThreadRead`). */
   | { read: { thread: number; before?: number; through?: number; after?: number } | { pane: string; before?: number } }
   /** `through` reaches back at least to that thread number, a find's hit on an older post. */
   | { list: { before: number; bot?: string; through?: number } }
+  /** One bot's threads by when each last moved, or those `find` names (contract B17, B20; `useThreadPages.ts`). */
+  | { threads: DeskThreadsRead }
+  /** A turn of a list is over: what it still has the core reading is wanted no more. */
+  | { threads_stop: DeskThreadsSearch }
   | { cancel: { thread: number } }
   /** ■ on the thread's turn; it answers the message given back when the agent had done nothing yet (mission-135). */
   | { stop: { thread: number } }
@@ -65,6 +69,10 @@ type Answer<C> = C extends { send: unknown } | { open: unknown }
     ? DeskThreadPage
     : C extends { list: unknown }
       ? DeskThreadListPage
+      : C extends { threads: unknown }
+      ? DeskThreadsPage
+      : C extends { threads_stop: unknown }
+      ? Record<string, never>
       : C extends { cancel: unknown }
         ? DeskThreadCancelled
         : C extends { stop: unknown }
@@ -82,7 +90,7 @@ export type { CallAnswer } from "./windowCall";
 /** Thread numbers one `gone` call asks about at most (`DESK_THREAD_GONE_MAX` in hide-core). */
 export const DESK_THREAD_GONE_MAX = 100;
 
-const calls = windowCalls("desk_thread_call", "desk_thread_unavailable");
+const calls = windowCalls("desk_thread_call", "desk_thread_unavailable", "not_connected");
 
 /** Sets where calls go and returns where they went before. */
 export const configureDeskThreadCalls = calls.configure;

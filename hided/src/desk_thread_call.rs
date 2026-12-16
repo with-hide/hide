@@ -65,6 +65,75 @@ pub fn spawn(
     });
 }
 
+/// The lists of threads one socket asked for
+/// (`threads` `search`, `hide_core::DeskThreadsSearch`), ended with it: what
+/// the core still reads for a window that is gone stops before its next
+/// file, and nothing of its lists reads again.
+pub struct ThreadLists {
+    /// Ends a list in the core, waiting for its owner thread.
+    end: Arc<dyn Fn(String) + Send + Sync>,
+    /// The newest [`LISTS_MAX`]: a window shows two or three at a time, and
+    /// each ends its own turn as it goes.
+    lists: VecDeque<String>,
+}
+
+const LISTS_MAX: usize = 8;
+
+impl ThreadLists {
+    pub fn new(core: &Arc<CoreHandle>) -> Self {
+        let core = Arc::clone(core);
+        Self::ending(move |list| {
+            let stop = hide_core::DeskThreadsSearch {
+                list,
+                turn: u64::MAX,
+            };
+            // A core going down has nothing left to stop.
+            let _ = core.desk_thread_call(
+                hide_core::DeskThreadCall::ThreadsStop(stop),
+                hide_core::product_analytics::ActiveSurface::Desktop,
+            );
+        })
+    }
+
+    fn ending(end: impl Fn(String) + Send + Sync + 'static) -> Self {
+        Self {
+            end: Arc::new(end),
+            lists: VecDeque::new(),
+        }
+    }
+
+    /// Keeps the list a call names.
+    pub fn note(&mut self, event: &Value) {
+        let Some(list) = event
+            .pointer("/payload/call/threads/search/list")
+            .and_then(Value::as_str)
+        else {
+            return;
+        };
+        if self.lists.iter().any(|held| held == list) {
+            return;
+        }
+        if self.lists.len() == LISTS_MAX {
+            self.lists.pop_front();
+        }
+        self.lists.push_back(list.to_owned());
+    }
+}
+
+impl Drop for ThreadLists {
+    fn drop(&mut self) {
+        let lists = std::mem::take(&mut self.lists);
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if lists.is_empty() {
+            return;
+        }
+        let end = Arc::clone(&self.end);
+        runtime.spawn_blocking(move || lists.into_iter().for_each(|list| end(list)));
+    }
+}
+
 /// A send that asks this machine's windows to come forward on its thread
 /// once taken (`open`, the small window's ⌘Enter, mission-156): the bot it
 /// names, if it names one.
@@ -584,6 +653,27 @@ mod tests {
 
     use super::*;
 
+    /// A socket that closes ends every list it read, each once, so a search
+    /// no window waits for reads no further.
+    #[tokio::test]
+    async fn the_lists_a_socket_read_end_with_it() {
+        let (ended, mut lists) = tokio::sync::mpsc::unbounded_channel();
+        let mut read = ThreadLists::ending(move |list| drop(ended.send(list)));
+        let asks = |list: &str| {
+            json!({"payload": {"request_id": "r", "call": {"threads": {
+                "bot": "hide", "find": "말", "search": {"list": list, "turn": 1}
+            }}}})
+        };
+        for list in ["every", "every", "outside"] {
+            read.note(&asks(list));
+        }
+        read.note(&json!({"payload": {"request_id": "r", "call": {"gone": {"threads": [1]}}}}));
+        drop(read);
+        assert_eq!(lists.recv().await.as_deref(), Some("every"));
+        assert_eq!(lists.recv().await.as_deref(), Some("outside"));
+        assert_eq!(lists.recv().await, None);
+    }
+
     /// A core that answers as told and records each call, and a commit
     /// that names each stage's file.
     #[derive(Default)]
@@ -836,7 +926,21 @@ mod tests {
         assert_eq!(
             send,
             [
-                "again", "ask", "bot", "intent", "kept", "mentions", "stages", "text", "thread",
+                "again",
+                "ask",
+                "bot",
+                "context",
+                "continue_with",
+                "intent",
+                "kept",
+                "mentions",
+                "open",
+                "picked",
+                "source",
+                "stages",
+                "start",
+                "text",
+                "thread",
                 "way"
             ]
         );
@@ -853,6 +957,24 @@ mod tests {
             1,
             "every field the contract names is read"
         );
+
+        for fields in [
+            json!({"source":"conversation", "continue_with":"codex"}),
+            json!({"start":"new"}),
+            json!({"start":{"conversation":3,"item":7}}),
+            json!({"source":"hotkey","context":"notes","open":true,
+                "picked":{"app":"Notes","pid":1,"window_id":"a","title":"Note"}}),
+        ] {
+            let mut send = fields;
+            send["text"] = json!("send");
+            answer(&event(json!({"send":send})), &core);
+        }
+        let frame = answer(
+            &event(json!({"send":{"thread":2,"text":"","intent":"resume","continue_with":"pi"}})),
+            &core,
+        );
+        assert_eq!(frame["payload"]["ok"], true, "{frame}");
+        assert_eq!(core.calls.lock().unwrap().len(), 6);
 
         let settings = json!({"name": "Painter", "look": {"animal": "fox", "color": "teal"},
             "photo": "face.png", "agent": "codex", "model": null, "effort": null,

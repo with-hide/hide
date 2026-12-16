@@ -43,13 +43,13 @@ test("an automation pressed in a bot's 개요 or in its reply opens at the bot's
     await enterWorkspace(page, "fixture");
     await look(page, "light");
 
-    // A 개요 row: the detail at the room's right, the room and its posts in front, no automation screen.
+    // A 개요 row: the detail at the room's right, the room and its conversation in front, no automation screen.
     await page.locator('[data-sidebar-bot="b1"]').click();
     await page.locator(`[data-desk-glance-automation="${id}"] button`).first().click();
     const side = page.locator(`[data-desk-automation-side="${id}"]`);
     await expect(side.locator("[data-automation-detail] [data-automation-bot]")).toContainText(BOT);
     await expect(side.locator("[data-desk-glance-crumb]")).toContainText("자동화");
-    await expect(page.locator(`[data-desk-thread-row="${THREAD}"]`)).toBeVisible();
+    await expect(page.locator(`[data-desk-line="${THREAD}"]`)).toBeVisible();
     await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
     await screenshot(page, "bot-automation-side-light");
 
@@ -74,7 +74,7 @@ test("an automation pressed in a bot's 개요 or in its reply opens at the bot's
     await expect(editing).toHaveCount(0);
 
     // The reply's automation chip, pressed in its thread: the same detail where the thread stood.
-    await page.locator(`[data-desk-thread-open="${THREAD}"]`).click();
+    await page.locator(`[data-desk-line="${THREAD}"] [data-desk-line-open]`).click();
     await page.locator(`[data-desk-automation-chip="${id}"]`).first().click();
     await expect(side).toBeVisible();
     await expect(page.locator("[data-automation-screen]")).toHaveCount(0);
