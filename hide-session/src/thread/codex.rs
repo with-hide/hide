@@ -609,13 +609,22 @@ fn patch_files(patch: &str) -> Vec<FileDiff> {
     files
 }
 
-/// The folder a command ran in: the one its input names, joined to the
-/// session's when it is relative, else the session's (`session_meta`).
+/// The folder a command ran in: the one its record names, a path or the
+/// `file://` URL a paginated rollout's item writes (0.166.0), joined to the
+/// session's when it is a relative path, else the session's
+/// (`session_meta`). A URL that names no folder on this machine says none.
 fn ran_in(named: Option<&str>, cwd: &str) -> String {
-    match named.filter(|folder| !folder.trim().is_empty()) {
-        Some(folder) if cwd.is_empty() || std::path::Path::new(folder).is_absolute() => {
-            folder.to_owned()
+    let named = match named.filter(|folder| !folder.trim().is_empty()) {
+        Some(url) if hide_platform::path::is_file_url(url) => {
+            match hide_platform::path::from_file_url(url) {
+                Some((folder, _)) => Some(folder),
+                None => return String::new(),
+            }
         }
+        named => named.map(str::to_owned),
+    };
+    match named {
+        Some(folder) if cwd.is_empty() || std::path::Path::new(&folder).is_absolute() => folder,
         Some(folder) => std::path::Path::new(cwd)
             .join(folder)
             .to_string_lossy()
@@ -765,8 +774,9 @@ mod tests {
     }
 
     /// Where each command ran, as the screen reads it under a failed
-    /// command (#3915): the folder its input names, a relative one under the
-    /// session's, else the session's, spelled under the home as `~`.
+    /// command (#3915): the folder its record names, a relative one under the
+    /// session's and a paginated item's `file://` URL decoded, else the
+    /// session's, spelled under the home as `~`.
     #[test]
     fn a_command_marks_the_folder_it_ran_in_under_the_home_as_a_tilde() {
         let mut thread = Thread::default().at_home(std::path::Path::new("/home/me"));
@@ -790,7 +800,7 @@ mod tests {
             super::record(&record, &header, &mut thread);
         }
         super::record(
-            &json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"e1","command":["pwsh","-c","Get-Content x"],"cwd":"/home/me/elsewhere","status":"failed","aggregated_output":"Access denied.\n","exit_code":1}}}),
+            &json!({"type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"e1","command":["pwsh","-c","Get-Content x"],"cwd":"file:///home/me/my%20work","status":"failed","aggregated_output":"Access denied.\n","exit_code":1}}}),
             &paginated,
             &mut thread,
         );
@@ -808,7 +818,7 @@ mod tests {
                 json!("~/app/docs"),
                 json!("/srv/other"),
                 json!("~"),
-                json!("~/elsewhere"),
+                json!("~/my work"),
             ]
         );
     }
