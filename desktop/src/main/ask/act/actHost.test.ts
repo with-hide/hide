@@ -1831,6 +1831,14 @@ describe("ActHost after a write and around drafts", () => {
       };
       expect(await sendOf({ change: form }, { kind: "press", key: "return" })).toEqual(["needs_confirm", 1]);
     });
+    it("asks a Return in a one-line box whose own tools sit in a part of their own beside its send", async () => {
+      const wrap = (snapshot: AdSnapshot) => {
+        const part = page(snapshot).children!.find((node) => node.name === "Composer")!;
+        const [field, emoji, send] = part.children!;
+        part.children = [{ role: "group", bounds: { x: 20, y: field!.bounds!.y, width: 660, height: 40 }, children: [field!, emoji!] }, send!];
+      };
+      expect(await sendOf({ change: wrap }, { kind: "press", key: "return" })).toEqual(["needs_confirm", 1]);
+    });
     it("takes a Return in a one-line box alone before a list as no send: a known limit", async () => {
       const alone = (snapshot: AdSnapshot) => {
         reorder(snapshot);

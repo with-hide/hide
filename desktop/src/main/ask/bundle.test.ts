@@ -235,11 +235,15 @@ describe("the ask bundle", () => {
         },
       ],
     };
+    // A part as wide as the row but beside it, not over it, is not the row.
+    tree.children!.push({ role: "treeitem", ref_id: "@s1:row3", name: "gamma", bounds: box(110, 200, 300, 28), children: [part("@s1:body", box(110, 200, 280, 28), [{ role: "statictext", value: "gamma", bounds: box(120, 204, 60, 18) }]), part("@s1:aside", box(470, 200, 300, 28), [{ role: "statictext", value: "more", bounds: box(480, 204, 40, 18) }])] });
     const bundle = buildBundle({ ...INPUT, inFront: [], snapshot: { ...SNAPSHOT, tree } });
     expect(bundle.elements.map(({ ref, name }) => [ref, name])).toEqual([
       ["@s1:big", "alpha"],
       ["@s1:row2", "beta"],
       ["@s1:mute", "mute"],
+      ["@s1:body", "gamma"],
+      ["@s1:aside", "more"],
     ]);
   });
 

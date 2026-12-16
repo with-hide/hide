@@ -90,9 +90,11 @@ type Offered = { element: AskElement; piece: Drafted; node: AdNode; lands: AdNod
 /** How much of an element a part inside it covers, across and down, to be that element to a person (a row and the part filling it). */
 const COVERS = 0.9;
 
-/** Whether `inner` covers nearly all of `outer`: its width and its height are each at least `COVERS` of the other's. */
-const covers = (inner: AdRect | undefined, outer: AdRect | undefined): boolean =>
-  inner !== undefined && outer !== undefined && outer.width > 0 && outer.height > 0 && inner.width >= COVERS * outer.width && inner.height >= COVERS * outer.height;
+/** Whether `inner` covers nearly all of `outer` where `outer` stands: their overlap is at least `COVERS` of `outer`'s width and of its height. */
+function covers(inner: AdRect | undefined, outer: AdRect | undefined): boolean {
+  const both = inner && outer && outer.width > 0 && outer.height > 0 ? intersect(inner, outer) : null;
+  return both !== null && both.width >= COVERS * outer!.width && both.height >= COVERS * outer!.height;
+}
 
 /** Whether `node` is a part that only takes a click: no name, and no role of a control or an entry of its own. */
 const isPart = (node: AdNode, role: string, inList: boolean): boolean => !CONTROL_ROLES.has(role) && !ENTRY_ROLES.has(role) && !inList && unnamed(node) && clickable(node);

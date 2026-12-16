@@ -4,7 +4,7 @@
 import type { AdNode, AdRect } from "../agentDesktop";
 import { addressOf } from "../bundle";
 import { hiddenByState, isTextRole, nodeRole, ownText } from "../roles";
-import { ENTRY_ROLES, inPage, insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole, SENT_ALONE } from "./find";
+import { ENTRY_ROLES, inPage, insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole, REGION_ROLES, ROWS_ROLES, SENT_ALONE } from "./find";
 import { namedIn, plain } from "./finalWords";
 import { actOf, besideOf, PRESSED_ROLES, takesPress, tellsItself } from "./press";
 import { LIST_ROLES } from "./scroll";
@@ -142,16 +142,22 @@ const maySend = (node: AdNode): boolean => {
  * Whether a Return in the box at the end of `line` may send what is written
  * in it: a box in a form, a box that holds lines (`holdsLines`), or a
  * one-line box beside a control that sends, submits or pays, or says nothing
- * of what it does, in the nearest part around it that holds any control.
- * Any other one-line box (a search, a jump to a channel or a file) only
- * looks something up or opens it.
+ * of what it does, in any part around it up to the first that holds a list
+ * or is a dialog, a menu or a page, where what it belongs to ends (a box's
+ * own tools may sit in a part of their own beside its send). Any other
+ * one-line box (a search, a jump to a channel or a file) only looks
+ * something up or opens it.
  */
 export function returnSends(line: readonly AdNode[]): boolean {
   if (line.some((part) => part.role === "form") || holdsLines(line)) return true;
   const box = line.at(-1)!;
-  const others = (part: AdNode): AdNode[] => nodesWhere(part, (node) => node !== box && takesPress(node) && !hiddenByState(node.states));
-  const part = line.slice(0, -1).reverse().find((one) => others(one).length > 0);
-  return part !== undefined && others(part).some(maySend);
+  // What a list holds (its entries, their buttons) is none of the box's own controls.
+  const beside = (node: AdNode): boolean => node !== box && !ROWS_ROLES.has(node.role) && (maySend(node) || (node.children ?? []).some(beside));
+  for (const part of line.slice(0, -1).reverse()) {
+    if ((part.children ?? []).some(beside)) return true;
+    if (REGION_ROLES.has(part.role) || PAGE_ROLES.has(part.role) || nodesWhere(part, (node) => ROWS_ROLES.has(node.role)).length > 0) return false;
+  }
+  return false;
 }
 
 /** What a box holds as a read gave it. */
