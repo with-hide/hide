@@ -19,7 +19,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { AdNode, AdSnapshot } from "../agentDesktop";
 import { hiddenByState, innerText, ownText, nodeRole, repeatsInnerText } from "../roles";
 import type { PickWindow } from "../pick";
-import { hasWords, isEditable, isSecure, isSetting, normalizeFieldValue, pageAddress, picksByReturn, readBox, searches } from "./box";
+import { hasWords, isEditable, isSecure, isSetting, normalizeFieldValue, pageAddress, readBox, returnSends, searches } from "./box";
 import { isSendKey, normalizeKeyCombo, type ElementIdentity } from "./contract";
 import { alike, calledAs, ENTRY_ROLES, entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo, ROWS_ROLES } from "./find";
 import { namedIn, namesOne, onlyReasks, saysAmount, saysNo, saysYes, type FinalKind } from "./finalWords";
@@ -133,7 +133,7 @@ async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reach
   if (isSendKey(key)) {
     if (inBox >= 0) {
       const box = line.slice(0, inBox + 1);
-      if (searches(box) || picksByReturn(box)) return null;
+      if (searches(box) || !returnSends(box)) return null;
       const { reach, boxes, more } = await reaching(box.at(-1)!, false);
       if (reach === "clear") return null;
       return { kind: byReturn(tree, box), control, label: "", boxes, more };

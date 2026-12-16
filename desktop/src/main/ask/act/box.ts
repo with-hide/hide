@@ -4,9 +4,9 @@
 import type { AdNode, AdRect } from "../agentDesktop";
 import { addressOf } from "../bundle";
 import { hiddenByState, isTextRole, nodeRole, ownText } from "../roles";
-import { ENTRY_ROLES, inPage, insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole, REGION_ROLES, ROWS_ROLES, SENT_ALONE } from "./find";
+import { ENTRY_ROLES, inPage, insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole, SENT_ALONE } from "./find";
 import { namedIn, plain } from "./finalWords";
-import { actOf, besideOf, PRESSED_ROLES, takesPress } from "./press";
+import { actOf, besideOf, PRESSED_ROLES, takesPress, tellsItself } from "./press";
 import { LIST_ROLES } from "./scroll";
 
 /** Roles of a box whatever its read actions say (a composer, a form's box). */
@@ -104,63 +104,54 @@ const SEARCH_WORDS = /(^|[^a-z])(search|find|filter)([^a-z]|$)|검색|찾기|検
 
 /**
  * Whether the box at the end of `line`, from the window down, holds words to
- * look something up with, which are sent to no one, so nothing is asked about
- * them: it is in a search or is one (macOS gives a search field the role of
- * any other, so one called a search counts too), it is a browser's own
- * address bar, or, outside a form, it leads the list it narrows
- * (`leadsList`), as a channel or file jumper does.
+ * look something up with: it is in a search, it is called one (macOS gives a
+ * search field the role of any other), or it is a browser's own address bar.
+ * Nothing in it is sent to anyone, so nothing is asked about it.
  */
 export function searches(line: readonly AdNode[]): boolean {
   const box = line.at(-1)!;
   if (line.some((part) => part.role === "search") || box.role === "searchfield") return true;
   if (box.role === "textarea") return false;
   if ([box.name, box.description].some((said) => SEARCH_WORDS.test(plain(said)))) return true;
-  if (line.some((part) => part.role === "toolbar") && !line.some((part) => PAGE_ROLES.has(part.role)) && pageAddress(line[0]!) !== null) return true;
-  return !line.some((part) => part.role === "form") && leadsList(line);
+  return line.some((part) => part.role === "toolbar") && !line.some((part) => PAGE_ROLES.has(part.role)) && pageAddress(line[0]!) !== null;
 }
 
 /**
- * Whether a Return in the box at the end of `line` takes the entry picked in
- * a list of the box's own and sends nothing written in it: the list is open
- * under the box now (`expanded`), a message box's suggestions too, or the box
- * picks from one (a combobox) outside a form, where Return may submit it.
+ * Whether the box at the end of `line` holds lines, where Return sends what
+ * is written, as a message box does: one called a text area, a rich editor
+ * (its words drawn as runs inside it, or the lone line break such an editor
+ * holds when empty), one whose value holds a line break, and every box of an
+ * app's own window, since no read tells its lines (macOS gives a text area
+ * and a one-line box the same role). A page's one-line box (`<input>`) is
+ * none.
  */
-export const picksByReturn = (line: readonly AdNode[]): boolean => {
+function holdsLines(line: readonly AdNode[]): boolean {
   const box = line.at(-1)!;
-  return (box.states ?? []).includes("expanded") || (box.role === "combobox" && !line.some((part) => part.role === "form"));
-};
+  if (box.role === "textarea" || !line.some((part) => part !== box && PAGE_ROLES.has(part.role))) return true;
+  return /[\r\n]/.test(box.value ?? "") || words(box).length > 0;
+}
 
-/** Whether a press on `node` sends, submits or pays what is written beside it, by what it is called. */
-const sends = (node: AdNode): boolean => {
+/** Whether a press on `node` sends, submits or pays, by what it is called, or says nothing of what it does (a sign, no name), and so may. */
+const maySend = (node: AdNode): boolean => {
   if (!takesPress(node) || isEditable(node) || hiddenByState(node.states)) return false;
   const kind = actOf(node) ?? besideOf(node);
-  return kind === "send" || kind === "submit" || kind === "pay";
+  return kind === "send" || kind === "submit" || kind === "pay" || (kind === null && !tellsItself(node));
 };
 
 /**
- * Whether the box at the end of `line` stands at the head of a list of
- * entries it narrows, as a channel or file jumper does: in the nearest part
- * around the box that holds such a list, the list comes after the box, none
- * comes before it, and nothing there sends, submits or pays. A message box
- * is none: what was said comes before it, and its send button stands beside
- * it; nor is an entry's own box in a list. A dialog, a form, a menu or a page
- * is as far as the part is looked for, and never the whole window, where a
- * list stands anywhere.
+ * Whether a Return in the box at the end of `line` may send what is written
+ * in it: a box in a form, a box that holds lines (`holdsLines`), or a
+ * one-line box beside a control that sends, submits or pays, or says nothing
+ * of what it does, in the nearest part around it that holds any control.
+ * Any other one-line box (a search, a jump to a channel or a file) only
+ * looks something up or opens it.
  */
-function leadsList(line: readonly AdNode[]): boolean {
-  const holdsList = (nodes: readonly AdNode[]): boolean => nodes.some((node) => nodesWhere(node, (part) => ROWS_ROLES.has(part.role) && !hiddenByState(part.states)).length > 0);
-  for (let at = line.length - 2; at >= 1; at -= 1) {
-    const part = line[at]!;
-    // A box inside a list is an entry's own, and leads none.
-    if (ROWS_ROLES.has(part.role)) return false;
-    const children = part.children ?? [];
-    const branch = children.indexOf(line[at + 1]!);
-    const before = holdsList(children.slice(0, branch));
-    const after = holdsList(children.slice(branch + 1));
-    if (before || after) return after && !before && nodesWhere(part, sends).length === 0;
-    if (REGION_ROLES.has(part.role) || PAGE_ROLES.has(part.role)) return false;
-  }
-  return false;
+export function returnSends(line: readonly AdNode[]): boolean {
+  if (line.some((part) => part.role === "form") || holdsLines(line)) return true;
+  const box = line.at(-1)!;
+  const others = (part: AdNode): AdNode[] => nodesWhere(part, (node) => node !== box && takesPress(node) && !hiddenByState(node.states));
+  const part = line.slice(0, -1).reverse().find((one) => others(one).length > 0);
+  return part !== undefined && others(part).some(maySend);
 }
 
 /** What a box holds as a read gave it. */

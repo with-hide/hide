@@ -144,26 +144,27 @@ describe("which steps are hard to undo", () => {
     expect(await kindOf(page(box("본문", "")), "본문", RETURN)).toBeNull();
   });
 
-  it("takes no Return in a box that opens or narrows a list as a send, by what the box is and does, whatever it is called", async () => {
+  it("asks a Return in a box that holds lines or sits beside a send, and none in a page's one-line box that only looks up or opens", async () => {
     const entries = (role: string) => node(role, "", [node("treeitem", "alpha", [node("group", "", [text("alpha")], { available_actions: ["Click"] })]), node("treeitem", "beta")]);
     const group = (...children: AdNode[]): AdNode => ({ role: "group", bounds: at(), children });
-    // A sidebar as Slack's reads on macOS: a plain box with a name that says nothing of a search, then its tree.
-    const sidebar = page(group(group(button("메뉴")), node("link", "홈", [], { available_actions: ["Click"] }), group(box("이동할 곳", "al"), button("지우기")), entries("outline")));
-    expect(await kindOf(sidebar, "이동할 곳", RETURN)).toBeNull();
-    // A jump box in a dialog, with its results under it.
-    const jump = page({ role: "dialog", bounds: at(), children: [box("Jump to", "al"), entries("listbox")] });
-    expect(await kindOf(jump, "Jump to", RETURN)).toBeNull();
-    // A box that picks from a list, and one whose list is open now, here a message box's suggestions.
-    expect(await kindOf(page(box("받는 사람", "al", { role: "combobox" }), button("보내기")), "받는 사람", RETURN)).toBeNull();
-    const suggesting = page(group(node("list", "대화", [node("row", "", [text("안녕")])]), box("메시지", "@al", { role: "textarea", states: ["expanded"] }), button("전송")));
-    expect(await kindOf(suggesting, "메시지", RETURN)).toBeNull();
-    // Still asked: the same message box with its list closed; a box with a list after it where something sends; a form's box before a list.
-    const chat = page(group(node("list", "대화", [node("row", "", [text("안녕")])]), box("메시지", "@al", { states: ["collapsed"] }), button("전송")));
-    expect(await kindOf(chat, "메시지", RETURN)).toBe("send");
+    const history = node("list", "대화", [node("row", "", [text("안녕")])]);
+    // Not asked: a page's one-line box with nothing that sends beside it, whatever it is called: Slack's channel filter as macOS reads it, a jump box in a dialog.
+    expect(await kindOf(page(group(group(button("메뉴")), node("link", "홈", [], { available_actions: ["Click"] }), group(box("이동할 곳", "al"), button("지우기")), entries("outline"))), "이동할 곳", RETURN)).toBeNull();
+    expect(await kindOf(page({ role: "dialog", bounds: at(), children: [box("Jump to", "al"), entries("listbox")] }), "Jump to", RETURN)).toBeNull();
+    expect(await kindOf(page(group(entries("list"), box("메시지", "안녕"), entries("list"))), "메시지", RETURN)).toBeNull();
+    // Asked: a one-line box beside a send, a reply or a sign, a combobox included; one in a form.
+    expect(await kindOf(page(group(history, box("메시지", "안녕"), button("전송"))), "메시지", RETURN)).toBe("send");
     expect(await kindOf(page(group(box("댓글", "좋아요"), button("Reply"), entries("list"))), "댓글", RETURN)).toBe("send");
+    expect(await kindOf(page(group(box("메시지", "안녕"), button("➤"))), "메시지", RETURN)).toBe("send");
+    expect(await kindOf(page(box("받는 사람", "al", { role: "combobox" }), button("보내기")), "받는 사람", RETURN)).toBe("send");
     expect(await kindOf(page({ role: "form", bounds: at(), children: [box("이름", "김"), entries("list")] }), "이름", RETURN)).toBe("submit");
-    // A box with what was said before it and a list after it is told nothing by either.
-    expect(await kindOf(page(group(entries("list"), box("메시지", "안녕"), entries("list"))), "메시지", RETURN)).toBe("send");
+    // Asked with no send button: a box that holds lines, beside only an emoji and an attach button, as a chat that sends on Return draws it.
+    const tools = [button("이모지"), button("파일 첨부")];
+    expect(await kindOf(page(group(history, box("메시지", "안녕", { role: "textarea" }), ...tools)), "메시지", RETURN)).toBe("send");
+    expect(await kindOf(page(group(history, box("메시지", "\n", { children: [text("안녕")] }), ...tools)), "메시지", RETURN)).toBe("send");
+    expect(await kindOf(page(group(history, box("메시지", "첫 줄\n둘째 줄"), ...tools)), "메시지", RETURN)).toBe("send");
+    // An app's own window does not say which box holds lines: its box is asked.
+    expect(await kindOf({ role: "window", bounds: WINDOW.bounds, children: [history, box("메시지", "안녕"), ...tools] }, "메시지", RETURN)).toBe("send");
   });
 
   it("takes a chat window's one box for what its named send button sends, though the two share only the window", async () => {
