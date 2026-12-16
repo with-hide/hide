@@ -813,13 +813,16 @@ it("moves the window by its handle alone, opens with ↗ as ⌘Enter does, and h
   expect(bridge.close).toHaveBeenCalledTimes(1);
 });
 
-it("is the bot room's box with its agent bar over the default bot's pick, with no files, no mentions and no keys under it", async () => {
+it("is the bot room's box with its agent bar over the default bot's own settings, with no files, no mentions and no keys under it", async () => {
   const claude = { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "", models: [], efforts: [] };
   const codex = { ...claude, id: "codex", label: "Codex" };
   useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", selection: { agent: "codex", model: null, effort: null } }] } as never });
   await render();
   await act(async () => push(ready("p1")));
   expect(document.querySelector("[data-desk-agent-bar] [data-desk-bar='agent']")?.textContent).toContain("Codex");
+  // The bot's own agent, which the hotkey conversation runs on, stands before the box's pick for the room's next post.
+  await act(async () => useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", agent: "claude", model: null, effort: null, selection: { agent: "codex", model: null, effort: null } }] } as never }));
+  expect(document.querySelector("[data-desk-agent-bar] [data-desk-bar='agent']")?.textContent).toContain("Claude Code");
   expect(document.querySelector("[data-desk-composer-attach]")).toBeNull();
   expect(document.querySelector("[data-ask-keys]")).toBeNull();
   expect(document.querySelector("[data-desk-composer-send]")).not.toBeNull();

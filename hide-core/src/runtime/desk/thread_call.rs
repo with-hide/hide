@@ -4007,11 +4007,11 @@ pub(super) mod tests {
             assert_eq!(first.adapter, AdapterId::CLAUDE);
             opened_in(&mut runtime, seat, AdapterId::CLAUDE);
             call(&mut runtime, ask("둘째")).unwrap();
-            assert!(event(
+            call(
                 &mut runtime,
-                "desk_select",
-                json!({"agent": "codex"})
-            ));
+                json!({"bot_edit": {"id": "hide", "agent": "codex"}}),
+            )
+            .unwrap();
             call(&mut runtime, ask("셋째")).unwrap();
             let lines = |runtime: &mut Runtime| -> Vec<Value> {
                 page(runtime, hotkey)["items"]

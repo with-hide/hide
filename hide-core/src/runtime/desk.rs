@@ -1469,8 +1469,7 @@ impl Runtime {
         let bot = self.desk.bots.live(bot)?.id.clone();
         // A source conversation runs on the bot's own settings and leaves
         // the room box's pick for the box's next post (review S3); the
-        // hotkey's runs on what the small window shows, its box's pick
-        // (`desk_hotkey_pick`), which it leaves as it is.
+        // hotkey's is what its small window shows (`desk_hotkey_pick`).
         let selection = match source {
             Some(crate::model::DeskThreadSource::Hotkey) => self.desk_hotkey_pick(&bot),
             Some(_) => self.desk_post_selection(&bot, None),
@@ -2981,12 +2980,14 @@ impl Runtime {
         Ok(true)
     }
 
-    /// What a hotkey message goes on (`DeskHotkeyAsk::pick`): the bot
-    /// room's box, which the small window draws as its own agent bar, for
-    /// its first message and every later one alike, so what it shows, what
-    /// is checked and what runs are one choice.
+    /// What a hotkey message goes on (`DeskHotkeyAsk::pick`): the bot's
+    /// own settings, which the small window's agent bar shows and changes
+    /// as the bot's settings do (`bot_edit`), never the room box's pick for
+    /// its next post (review S3), for its first message and every later one
+    /// alike, so what it shows, what is checked and what runs are one
+    /// choice.
     pub(super) fn desk_hotkey_pick(&self, bot: &str) -> crate::model::DeskSelection {
-        self.desk_box_selection(bot)
+        self.desk_post_selection(bot, None)
     }
 
     /// A hotkey message's turn starts on the pick it was sent with

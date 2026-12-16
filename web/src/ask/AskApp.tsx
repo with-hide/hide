@@ -19,14 +19,13 @@ import { stageDeskFiles } from "../attachments";
 import { browserClipboard } from "../clipboard";
 import { Button } from "../components/ui/button";
 import { Hint } from "../components/ui/tooltip";
-import { createActions } from "../actions";
 import { DeskChat, PickedPicture, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
 import { DeskAgentBar, DeskComposer, WaitRing } from "../components/desk/desk-composer";
 import { useDeskThreadPage } from "../components/desk/desk-thread-panel";
 import { laneCards, threadTurnLine } from "../desk";
 import { rowBotFace } from "../deskBots";
 import { DEFAULT_BOT } from "../deskRoom";
-import { callDeskThreads, configureDeskThreadCalls } from "../deskThreadCall";
+import { callDeskThreads, configureDeskThreadCalls, type DeskBotEdit } from "../deskThreadCall";
 import { configureFileBytes } from "../fileBytes";
 import { resendKey, STAGE_LOST } from "../resendKey";
 import { sourceRow } from "../deskThreads";
@@ -358,7 +357,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         held={!live}
         notice={notice}
         hint={pending ? t("ask.waiting") : choosing ? t("ask.pickFirst") : !live ? t("ask.connecting") : null}
-        bar={<AskAgentBar dispatch={dispatch} />}
+        bar={<AskAgentBar />}
         onChange={(words) => {
           setDraft(words);
           if (folded) bridge?.typed();
@@ -478,25 +477,28 @@ export function AskHead({ platform, canOpen, onMove, onOpen, onHide }: { platfor
 const NO_SELECTION: DeskSection["selection"] = { agent: null, model: null, effort: null, profile: null };
 
 /**
- * Which agent answers the hotkey conversation: the bot room's own bar over the default bot's pick (`desk_select`), which
- * the conversation follows from its next message (`desk_source_follow` in the core), as the room's next post does.
+ * Which agent answers the hotkey conversation: the bot room's own bar over the default bot's own settings, which the
+ * conversation runs on (`desk_hotkey_pick` in the core), changed as the bot's settings change them (`bot_edit`), so the
+ * choice stays for the next questions and the room box's pick for its next post is left alone. With no agent of its own
+ * the bot runs on the box's pick, which the bar shows then.
  */
-function AskAgentBar({ dispatch }: { dispatch: RefObject<DispatchFn | null> }) {
+function AskAgentBar() {
   const desk = useShellStore((s) => s.desk);
   const usage = useShellStore((s) => s.usage);
-  const actions = useMemo(() => createActions((event) => dispatch.current?.(event)), [dispatch]);
   if (!desk) return null;
   const bot = desk.bots?.find((one) => one.id === DEFAULT_BOT);
-  const selection = bot?.selection ?? desk.selection ?? NO_SELECTION;
+  const own = bot?.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort, profile: bot.profile ?? null } : null;
+  const selection = own ?? bot?.selection ?? desk.selection ?? NO_SELECTION;
+  const edit = (change: DeskBotEdit) => void callDeskThreads({ bot_edit: { id: DEFAULT_BOT, ...change } });
   return (
     <DeskAgentBar
       agents={desk.agents}
       selection={selection}
       usage={usage}
       pickFirst={selection.agent === null}
-      onAgent={(id, profile) => actions.deskSelect(id, null, null, DEFAULT_BOT, profile)}
-      onModel={(model) => actions.deskSelect(null, model, null, DEFAULT_BOT)}
-      onEffort={(effort) => actions.deskSelect(null, null, effort, DEFAULT_BOT)}
+      onAgent={(agent, profile) => edit({ agent, profile, model: null, effort: null })}
+      onModel={(model) => edit({ model })}
+      onEffort={(effort) => edit({ effort })}
     />
   );
 }
