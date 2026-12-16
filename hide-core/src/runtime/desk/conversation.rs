@@ -17,26 +17,18 @@ pub(super) fn number(bot: Option<&str>) -> Result<u64, &'static str> {
 
 impl Runtime {
     /// Whether a message to `agent`'s account in `profile` waits for its
-    /// sign-in: the agent refused it (`Desk::sign_in`), or the read of its
-    /// login says signed out, the profile list's for a profile and, unless
-    /// a message turn of it was answered since, Hide AI's for the built-in
-    /// account, which reads it in hided's own environment.
+    /// sign-in: the agent itself refused one for it (`Desk::sign_in`), or,
+    /// for a profile, the profile list its machine reads from the profile's
+    /// own folder says it is signed out. Hide AI's read of the built-in
+    /// account holds nothing: it asks the agent's sign-in command in hided's
+    /// own environment, which can say signed out while the agent, run in the
+    /// account's environment, answers. A signed-out agent is so started once
+    /// and its refusal holds the rest, every thread of that account.
     pub(super) fn desk_login_blocked(&self, agent: AdapterId, profile: Option<&str>) -> bool {
-        let word = self.desk_sign_in_word(agent, profile);
-        word == Some(false)
-            || match profile {
-                Some(_) => {
-                    self.desk_profile_refusal(agent, profile)
-                        == Some(crate::model::DeskProfileRefusal::SignedOut)
-                }
-                None => {
-                    word != Some(true)
-                        && self
-                            .catalog_provider(agent.catalog().id)
-                            .and_then(super::signed_in)
-                            == Some(false)
-                }
-            }
+        self.desk_sign_in_word(agent, profile) == Some(false)
+            || profile.is_some()
+                && self.desk_profile_refusal(agent, profile)
+                    == Some(crate::model::DeskProfileRefusal::SignedOut)
     }
 
     /// What the agent itself last said of this account's sign-in, if it said

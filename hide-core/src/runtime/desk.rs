@@ -224,12 +224,11 @@ pub(super) struct Desk {
     /// profile (none for its built-in one, since each profile is its own
     /// account, mission-132): false once it refused Desk for its sign-in,
     /// true once a message turn in it was answered or the operator restarted
-    /// a thread in it (`desk_signed_in`). It outranks Hide AI's read of the
-    /// built-in account both ways: a login file can outlive its sign-in, and
-    /// Hide AI reads the agent in hided's own environment, not the account's
-    /// one the agent runs in (another HOME, a key a shell profile exports).
-    /// A profile's own read, from its folder on its machine, still holds.
-    /// Kept for the run only; an account with no word reads as read.
+    /// a thread in it (`desk_signed_in`). Only a refusal holds messages
+    /// (`desk_login_blocked`); the bar's word for the built-in account is
+    /// this, else Hide AI's read, which can be wrong either way: a login file
+    /// can outlive its sign-in, and Hide AI asks in hided's own environment,
+    /// not the account's one the agent runs in. Kept for the run only.
     sign_in: BTreeMap<(AdapterId, Option<String>), bool>,
     /// Why a read ahead of the operator brought no list, by agent, until a
     /// list comes; never stored, since the next start reads it again.
@@ -8534,14 +8533,16 @@ mod tests {
         );
     }
 
-    /// The hotkey conversation's later messages reach its agent after its
-    /// first was answered, whatever Hide AI reads of the agent's login in
-    /// Hide's own environment: sent with the small window's agent and with
-    /// none, each one's turn starts and none is held for the sign-in.
+    /// Hide AI's read of an agent can say signed out while the agent, run
+    /// in the account's environment, answers (`claude auth status` does so on
+    /// a Mac whose CLI works): the hotkey conversation's messages, sent with
+    /// the small window's agent and with none, each start their turn, and
+    /// none is held for a sign-in the agent never refused.
     #[test]
-    fn hotkey_messages_after_an_answered_one_start_their_turns_under_a_signed_out_read() {
+    fn hotkey_messages_start_their_turns_under_a_signed_out_hide_ai_read() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = super::thread_call::tests::started(root.path());
+        runtime.ingest_background_ai(read(&[("claude-code", "needs_login", true)]));
         let picked = json!({"agent": "claude", "model": null, "effort": null, "profile": null});
         let first = super::thread_call::tests::call(
             &mut runtime,
@@ -8555,7 +8556,6 @@ mod tests {
             tag: turn.tag,
             outcome: TurnOutcome::Done,
         });
-        runtime.ingest_background_ai(read(&[("claude-code", "needs_login", true)]));
         for (text, pick) in [("둘째", picked.clone()), ("셋째", Value::Null)] {
             let mut send = json!({"text": text, "source": "hotkey"});
             if !pick.is_null() {
