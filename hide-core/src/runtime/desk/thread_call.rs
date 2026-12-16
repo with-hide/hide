@@ -4048,12 +4048,15 @@ pub(super) mod tests {
             );
             assert!(lines(&mut runtime).is_empty());
             done(&mut runtime, seat, second.tag);
-            let (_, third) = sends(&received).pop().expect("the third went");
+            let (seat, third) = sends(&received).pop().expect("the third went");
             assert_eq!(third.adapter, AdapterId::CODEX);
-            assert!(
-                third.carried.is_some(),
-                "the new session carries the conversation"
+            assert!(third.resume.is_none());
+            assert_eq!(
+                third.fresh_words(&runtime).as_deref(),
+                Some("Operator: 첫째\nOperator: 둘째"),
+                "the first prompt carries both earlier turns once, in order"
             );
+            assert_eq!(third.text, "셋째");
             let moved = lines(&mut runtime);
             assert_eq!(moved.len(), 1, "one line says it moved");
             assert_eq!(moved[0]["agent"], "codex");
@@ -4069,7 +4072,13 @@ pub(super) mod tests {
                 "the room box's pick stays"
             );
             // The choice stays: the next message carries it and moves nothing more.
+            opened_in(&mut runtime, seat, AdapterId::CODEX);
             call(&mut runtime, ask("넷째")).unwrap();
+            done(&mut runtime, seat, third.tag);
+            let (_, fourth) = sends(&received).pop().expect("the fourth went");
+            assert_eq!(fourth.adapter, AdapterId::CODEX);
+            assert_eq!(fourth.resume.as_deref(), Some("codex-session"));
+            assert_eq!(fourth.text, "넷째");
             assert_eq!(lines(&mut runtime).len(), 1);
         }
 
@@ -4120,7 +4129,8 @@ pub(super) mod tests {
             done(&mut runtime, seat, first.tag);
             let (seat, second) = sends(&received).pop().expect("the second went");
             assert_eq!(second.model.as_deref(), Some("two"));
-            assert!(second.carried.is_none(), "in the session it has");
+            assert_eq!(second.resume.as_deref(), Some("claude-session"));
+            assert_eq!(second.text, "둘째");
             assert_eq!(
                 shown(&mut runtime, thread),
                 (json!("two"), Value::Null, json!("three")),
@@ -4140,8 +4150,17 @@ pub(super) mod tests {
             call(&mut runtime, ask("넷째", pick(None, None))).unwrap();
             done(&mut runtime, seat, third.tag);
             let (seat, fourth) = sends(&received).pop().expect("the fourth went");
-            assert_eq!((fourth.model, fourth.effort), (None, None));
-            assert!(fourth.carried.is_some(), "a new session starts on it");
+            assert_eq!(
+                (fourth.model.as_deref(), fourth.effort.as_deref()),
+                (None, None)
+            );
+            assert!(fourth.resume.is_none(), "a new session starts on it");
+            assert_eq!(
+                fourth.fresh_words(&runtime).as_deref(),
+                Some("Operator: 첫째\nOperator: 둘째\nOperator: 셋째"),
+                "returning to the default carries each previous turn once"
+            );
+            assert_eq!(fourth.text, "넷째");
             opened_in(&mut runtime, seat, AdapterId::CLAUDE);
 
             // The conversation's own box names no agent.
