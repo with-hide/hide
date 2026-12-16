@@ -47,6 +47,7 @@ import { confirmOf, holds, prHostOf, prOf } from "./prModel";
 import { CLOSED_SHEET, MAX_WAITING_KEYS, NOTHING_WAITS, agentOf, answerSentFor, applyFrame, automationOf, foldedAgents, followBotAddress, lookOn, openAutomation, openBot, openBotAsk, openMission, openPr, openThread, patch, popBack, putLook, resetForHost, setListScope, setTab as setPhoneTab, usePhone, withAnswer, type ChoiceState, type StartSheet } from "./store";
 import { listScopeOf } from "./gather";
 import type { LookContent } from "./lookContent";
+import { Acks, ASKS_ACKS } from "./acks";
 import { dropTransfer, onLookTransfer } from "./lookTransfer";
 import { bindStills, onStillFrame, pumpStills, stillsInterrupted, stillsLost, transferEnded } from "./stills";
 import { appHost } from "./appHost";
@@ -286,8 +287,7 @@ function connect(): void {
   if (socket && socket.readyState <= WebSocket.OPEN) return;
   // Nothing to present: the unpaired screen stays, no socket is opened.
   if (!demo && !pairCode && !credential) return;
-  // `acks`: this phone confirms every message it reads, when the computer's hello says it paces by them.
-  const first = pairCode ? { client_kind: "phone", pair: pairCode, acks: true } : { client_kind: "phone", token: credential, acks: true };
+  const first = pairCode ? { client_kind: "phone", pair: pairCode, ...ASKS_ACKS } : { client_kind: "phone", token: credential, ...ASKS_ACKS };
   let refused = false;
   const host = relayHost;
   if (!demo && !host) return;
@@ -315,13 +315,10 @@ function connect(): void {
     // hided counts a connection's silence from its first frame, which its hello answers.
     if (watch?.ws === ws) watch.sentAt = Date.now();
   };
-  /** The messages the computer sent on this socket, counted from the first, as an `ack` counts them. */
-  let received = 0;
-  /** The computer's hello said it paces what it sends by this phone's `ack` (docs/relay-protocol/routing.md, Who paces what). */
-  let acking = false;
+  const acks = new Acks();
   /** A View's chunk arrived; only a computer that does not pace by `ack` waits for this confirmation of it. */
   const confirm = (requestId: string, seq: number) => {
-    if (!acking) void send({ type: "look_ack", request_id: requestId, seq });
+    if (!acks.acking) void send({ type: "look_ack", request_id: requestId, seq });
   };
   const read = (event: MessageEvent) => {
     if (watch) {
@@ -348,7 +345,7 @@ function connect(): void {
     }
     if (frame.type === "pong") return;
     if (frame.type === "hello") {
-      acking = frame.acks === true;
+      acks.hello(frame);
       attempt = 0;
       pushConnected();
       if (relayHost) {
@@ -454,20 +451,15 @@ function connect(): void {
     if (frame.type === "push_state" && !appHost()) browserPushResult(frame.notifications);
     if (frame.type === "refused_request" && (frame.request === "apns_registration" || frame.request === "fcm_registration")) appPushRefused();
   };
-  // Every message counts, one this page cannot read too: the computer counts what it sent.
-  ws.onmessage = (event) => {
-    received += 1;
-    try { read(event); }
-    finally { if (acking) acknowledge(ws, received); }
-  };
+  ws.onmessage = (event) => acks.take(() => read(event), (text) => acknowledge(ws, text));
   ws.onclose = () => settleLoss(ws, refused);
 }
 
-/** Tells the computer this phone has read `received` messages of the session, which makes room for its next ones. */
-function acknowledge(ws: PhoneSocket, received: number): void {
+/** Sends the computer the count of messages this phone has read (`acks.ts`), which makes room for its next ones. */
+function acknowledge(ws: PhoneSocket, ack: string): void {
   if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
   try {
-    ws.send(JSON.stringify({ type: "ack", received } satisfies PhoneMessage));
+    ws.send(ack);
     if (watch?.ws === ws) watch.sentAt = Date.now();
   } catch { lose(ws); }
 }

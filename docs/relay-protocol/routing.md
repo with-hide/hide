@@ -1,6 +1,6 @@
 # Device admission, routing and the server's limits
 
-- Code: `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs`, `hided/src/mobile/pace.rs`
+- Code: `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs`, `hided/src/mobile/pace.rs`, `web/src/mobile/acks.ts`
 - Index: [RELAY_PROTOCOL.md](../RELAY_PROTOCOL.md)
 
 ## Device admission and routing
@@ -102,6 +102,7 @@ A phone that keeps asking without reading is the one case where nothing can be d
 hided's own queue to the carrier (32 envelopes per relay link or direct socket) waits for room rather than failing, within the ten-second send limit that records `phone.stalled`.
 
 The two sides agree in the first exchange, with no change to `PHONE_PROTOCOL`: a phone asks with `acks: true` in its first frame, and a computer that paces by it says `acks: true` in its `hello`, after which the phone sends `ack` and no longer `look_ack`.
+Every socket a phone opens to a computer asks the same way and counts its own messages (`web/src/mobile/acks.ts`): its session, and each computer's list observer while the gathered view is on screen, which is sent the same first lists.
 An older computer ignores the field, says nothing, and the phone keeps sending `look_ack` alone; an older phone never asks, so a computer never waits for an `ack` that will not come.
 An older phone is still sent its first lists and list changes back to back and can still be refused over a large burst until its bundle updates; that transition path, and `look_ack` with it, is removed when `PHONE_PROTOCOL` is next raised.
 An `ack` past what was sent, or from a phone that did not ask, is refused and recorded as `scope.refused`.

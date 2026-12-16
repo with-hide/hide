@@ -10,15 +10,16 @@ import { patch, usePhone } from "./store";
 import { notice } from "../../test/notices";
 
 /** The sockets the watcher opened, in order; each is a stand-in the test speaks for. */
-const sockets = vi.hoisted(() => [] as { onmessage: ((event: { data: string }) => void) | null }[]);
+const sockets = vi.hoisted(() => [] as { onopen: (() => void) | null; onmessage: ((event: { data: string }) => void) | null; sent: string[] }[]);
 vi.mock("./relaySocket", () => ({
   RelaySocket: class {
     readyState = 1;
     onopen: unknown = null;
     onmessage: unknown = null;
     onclose: unknown = null;
+    sent: string[] = [];
     constructor() { sockets.push(this as never); }
-    send() {}
+    send(text: string) { this.sent.push(text); }
     close() {}
   },
 }));
@@ -197,4 +198,21 @@ it("keeps the name another computer's hello gives, an older Mac's host name as i
   await send({ type: "agents", groups: [{ group: "seen", count: 1, rows: [{ kind: "agent", device_id: "mini", pane_id: "p2", root_pane_id: "p2", group: "seen", mark: "quiet", wait: null, descendants_working: 0, agent_kind: "claude", title: "p2", place: null, device_label: null, changed_at_unix_ms: 2, line: null, status_code: "idle", demand: "none", emphasized: false, holds_notification: false }] }], devices: [] });
   const saved = () => (JSON.parse(localStorage.getItem(HOSTS_KEY) ?? "[]") as { room: string; name: string }[]).find((host) => host.room === MINI.room)?.name;
   await vi.waitFor(() => expect(saved()).toBe("old-mini.local"));
+});
+
+// A list observer is paced like the phone's own session (docs/relay-protocol/routing.md, Who paces what): it asks in its first frame
+// and confirms every message by count to a computer whose hello paces by them; a computer whose hello does not is told nothing.
+it("asks the computer it watches to pace its list and confirms every message once that computer's hello says it does", () => {
+  const stops = [watchHost(MINI, () => undefined), watchHost(MAC, () => undefined)];
+  const [paced, older] = sockets;
+  const sent = (socket: typeof paced) => socket!.sent.map((text) => JSON.parse(text) as Record<string, unknown>);
+  for (const socket of [paced, older]) socket!.onopen!();
+  expect(sent(paced)[0]).toEqual({ client_kind: "phone", token: "mini", acks: true });
+  paced!.onmessage!({ data: JSON.stringify({ type: "hello", acks: true }) });
+  paced!.onmessage!({ data: JSON.stringify({ type: "meta", push_mode: "app_closed", other_phones: 0 }) });
+  older!.onmessage!({ data: JSON.stringify({ type: "hello" }) });
+  older!.onmessage!({ data: JSON.stringify({ type: "meta", push_mode: "app_closed", other_phones: 0 }) });
+  expect(sent(paced).slice(1)).toEqual([{ type: "ack", received: 1 }, { type: "ack", received: 2 }]);
+  expect(sent(older).slice(1)).toEqual([]);
+  for (const stop of stops) stop();
 });
