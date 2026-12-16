@@ -2390,6 +2390,51 @@ pub(super) mod tests {
         assert_eq!(left["row"]["state"], "stopped");
     }
 
+    /// The hotkey conversation's later messages reach its agent after its
+    /// first was answered, whatever Hide AI reads of the agent's login in
+    /// Hide's own environment: sent with the small window's agent and with
+    /// none, each one's turn starts and none is held for the sign-in.
+    #[test]
+    fn hotkey_messages_after_an_answered_one_start_their_turns_under_a_signed_out_read() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        let picked = json!({"agent": "claude", "model": null, "effort": null, "profile": null});
+        let first = call(
+            &mut runtime,
+            json!({"send": {"text": "처음", "source": "hotkey", "pick": picked}}),
+        )
+        .unwrap();
+        let thread = first["thread"].as_u64().unwrap();
+        let turn = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: turn.tag,
+            outcome: TurnOutcome::Done,
+        });
+        runtime.ingest_background_ai(super::super::tests::read(&[(
+            "claude",
+            "needs_login",
+            true,
+        )]));
+        for (text, pick) in [("둘째", picked.clone()), ("셋째", Value::Null)] {
+            let mut send = json!({"text": text, "source": "hotkey"});
+            if !pick.is_null() {
+                send["pick"] = pick;
+            }
+            assert_eq!(
+                call(&mut runtime, json!({"send": send})).unwrap()["thread"],
+                thread
+            );
+            let turn = sent(&received);
+            assert_eq!(turn.text, text, "its turn started");
+            assert_eq!(runtime.desk.threads.line(thread).unwrap().stopped, None);
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag: turn.tag,
+                outcome: TurnOutcome::Done,
+            });
+        }
+    }
+
     /// Mission-156 round 2, A2 and review N1: a hotkey message's window
     /// becomes its conversation's when that message's turn starts: one that
     /// waits behind a turn under way changes nothing for that turn, an

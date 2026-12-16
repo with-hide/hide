@@ -220,13 +220,16 @@ pub(super) struct Desk {
     /// What the label pipeline reads of the threads and says back
     /// (`labels.rs`, PRD bot-thread-analysis).
     labels: labels::DeskLabels,
-    /// Accounts that refused Desk for their sign-in since a message turn in
-    /// them was last answered or the operator restarted a thread in them
-    /// (`desk_signed_in`): an agent and its profile, none for its built-in
-    /// one, since each profile is its own account (mission-132). The
-    /// built-in account's word reads signed out whatever Hide AI's read of
-    /// the login says, since a login file can outlive its sign-in.
-    sign_in_refused: BTreeSet<(AdapterId, Option<String>)>,
+    /// What the agent itself last said of an account's sign-in, by agent and
+    /// profile (none for its built-in one, since each profile is its own
+    /// account, mission-132): false once it refused Desk for its sign-in,
+    /// true once a message turn in it was answered or the operator restarted
+    /// a thread in it (`desk_signed_in`). It outranks Hide AI's read both
+    /// ways: a login file can outlive its sign-in, and Hide AI reads the
+    /// agent in Hide's own environment, which need not be the one the agent
+    /// runs in (another HOME, a sign-in kept in a shell profile). Kept for
+    /// the run only; an account with no word here reads as Hide AI says.
+    sign_in: BTreeMap<(AdapterId, Option<String>), bool>,
     /// Why a read ahead of the operator brought no list, by agent, until a
     /// list comes; never stored, since the next start reads it again.
     unread: BTreeMap<AdapterId, crate::model::DeskCommandsUnread>,
@@ -2741,8 +2744,8 @@ impl Runtime {
     /// (mission-130 login-loop).
     fn desk_signed_in(&mut self, agent: AdapterId, profile: Option<&str>) {
         self.desk
-            .sign_in_refused
-            .remove(&(agent, profile.map(str::to_owned)));
+            .sign_in
+            .insert((agent, profile.map(str::to_owned)), true);
         let freed: Vec<u64> = self
             .desk
             .threads
@@ -3953,7 +3956,7 @@ impl Runtime {
                     self.automation_post_signed_out(&automation, &bot, adapter, profile.as_deref());
                 }
                 if error == OpenError::Login {
-                    self.desk.sign_in_refused.insert((adapter, profile.clone()));
+                    self.desk.sign_in.insert((adapter, profile.clone()), false);
                 }
                 // A refusal's words are for the operator: they are said on a
                 // failed line of their own, above the one that restarts the
@@ -4526,11 +4529,7 @@ impl Runtime {
                     label: id.label(),
                     state,
                     detail,
-                    signed_in: if desk.sign_in_refused.contains(&(id, None)) {
-                        Some(false)
-                    } else {
-                        agent.signed_in
-                    },
+                    signed_in: desk.sign_in.get(&(id, None)).copied().or(agent.signed_in),
                     login_command: id.login_command(),
                     models: known
                         .models
@@ -5460,7 +5459,7 @@ mod tests {
     }
 
     /// Hide AI's read of these agents: `(agent, state, sign-in checked)`.
-    fn read(rows: &[(&str, &str, bool)]) -> crate::model::BackgroundAiSnapshot {
+    pub(super) fn read(rows: &[(&str, &str, bool)]) -> crate::model::BackgroundAiSnapshot {
         let mut snapshot = crate::model::BackgroundAiSnapshot::unread();
         for (agent, state, checked) in rows {
             let row = snapshot
@@ -8483,6 +8482,55 @@ mod tests {
         });
         assert_eq!(sent(&received).text, "after codex login");
         assert_eq!(word(&runtime), Some(true));
+    }
+
+    /// Hide AI reads an agent in Hide's own environment, which need not be
+    /// the one the agent runs in: once a message turn of the agent was
+    /// answered, a read saying it is signed out holds no later message and
+    /// the bar does not say `로그인 필요`; a refusal from the agent itself
+    /// holds them again.
+    #[test]
+    fn an_answered_turn_outranks_a_signed_out_read_until_the_agent_refuses() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        let word = |runtime: &Runtime| {
+            runtime
+                .snapshot
+                .desk
+                .as_ref()
+                .unwrap()
+                .agents
+                .iter()
+                .find(|agent| agent.id == AdapterId::CODEX)
+                .and_then(|agent| agent.signed_in)
+        };
+        event(&mut runtime, "desk_select", json!({"agent": "codex"}));
+        say(&mut runtime, json!({"text": "first"}));
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CODEX);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        runtime.ingest_background_ai(read(&[("codex", "needs_login", true)]));
+        assert_eq!(word(&runtime), Some(true));
+        assert!(say(&mut runtime, json!({"text": "second"})));
+        let second = sent(&received);
+        assert_eq!(second.text, "second");
+        assert_eq!(runtime.desk.threads.line(1).unwrap().stopped, None);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CODEX,
+            error: OpenError::Login,
+            turn: second.tag,
+        });
+        assert_eq!(word(&runtime), Some(false));
+        assert!(say(&mut runtime, json!({"text": "third"})));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_)))),
+            "the agent's refusal holds the line"
+        );
     }
 
     /// An open that failed for a turn `다시 시작` already ended gives back
