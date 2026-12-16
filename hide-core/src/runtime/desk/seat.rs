@@ -543,7 +543,7 @@ impl SeatMemory {
         &self,
         adapter: AdapterId,
         session_id: &str,
-        now: impl Fn() -> std::time::Instant + Send + Clone + 'static,
+        now: impl Fn() -> std::time::Instant + std::marker::Send + Clone + 'static,
     ) -> Option<String> {
         let until = now() + MEMORY_READ;
         let identity = self
