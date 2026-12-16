@@ -2277,11 +2277,11 @@ pub struct Runtime {
     next_ssh_hosts_id: u64,
     /// The listing `status.ssh_hosts` reports as loading, while its worker runs.
     ssh_hosts_job: Option<ssh_hosts::SshHostsJob>,
-    /// The operator's agent definition files as last read; `None` while the
-    /// development switch is off, which reads none (`agent_definitions`).
+    /// The operator's agent definition files as last read; `None` until the
+    /// daemon hands the first read in at its start (`agent_definitions`).
     agent_definitions: Option<agent_definitions::AgentDefinitions>,
-    /// Set when the devices this core dials run on its own engine, the
-    /// development switch on (`own_devices`).
+    /// Set when the devices this core dials run on its own engine, which
+    /// the daemon says at its start (`own_devices`).
     own_devices: Option<own_devices::OwnDevices>,
     machine_profiles_job: Option<machine_profiles::MachineProfilesJob>,
     /// Where each ssh config Host the first-run step listed leads, as

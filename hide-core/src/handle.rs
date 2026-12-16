@@ -1768,7 +1768,7 @@ impl Core {
     }
 
     /// A read of the operator's agent definition folder in `home`, made off
-    /// the lock by the daemon with the development switch on (PRD
+    /// the lock by the daemon at its start and at each later ask (PRD
     /// engine-bundle-3-core-owns D-17); the first one turns the definitions
     /// on for this core. A change announces like a dispatch.
     pub fn set_agent_definitions(

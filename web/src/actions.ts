@@ -2031,7 +2031,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     listSshHosts() {
       dispatch({ schema_version: 2, kind: "ssh_hosts_list", payload: {} });
     },
-    /** Settings › Agents opened: with the development switch on, hided reads `~/.hide/agents` again and publishes `status.agent_definitions`; off, nothing is read. */
+    /** Settings › Agents opened: hided reads `~/.hide/agents` again and publishes `status.agent_definitions`. */
     readAgentDefinitions() {
       dispatch({ schema_version: 2, kind: "agent_definitions_read", payload: {} });
     },
