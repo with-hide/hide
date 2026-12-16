@@ -10,7 +10,8 @@
 
 import { ASK_BUNDLE_VERSION, ASK_LIMITS, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPickedElement, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
-import { ENTRY_ROLES, PAGE_ROLES, ROWS_ROLES, nodesWhere, samePlace } from "./act/find";
+import { ENTRY_ROLES, PAGE_ROLES, ROWS_ROLES, samePlace } from "./act/find";
+import { clickable } from "./act/press";
 import { findNodeByPath, type PickElement } from "./pick";
 import { area, intersect } from "./rect";
 import { CONTROL_ROLES, foldRole, innerText, nodeRole, ownText, repeatsInnerText, shownAtPress } from "./roles";
@@ -86,8 +87,20 @@ type Drafted = AskPiece & { structural: boolean };
 /** An element given to the reader, with the line that shows it and the node it was read from. */
 type Offered = { element: AskElement; piece: Drafted; node: AdNode };
 
-const takesClick = (node: AdNode): boolean => (node.available_actions ?? []).includes("Click");
 const unnamed = (node: AdNode): boolean => clean(node.name) === "" && clean(node.description) === "";
+
+/** The parts of `tree` that hold a list or a page somewhere inside them: one walk, for the whole read. */
+function panesOf(tree: AdNode): ReadonlySet<AdNode> {
+  const panes = new Set<AdNode>();
+  const walk = (node: AdNode): boolean => {
+    let holds = false;
+    for (const child of node.children ?? []) if (walk(child) || ROWS_ROLES.has(child.role) || PAGE_ROLES.has(child.role)) holds = true;
+    if (holds) panes.add(node);
+    return holds;
+  };
+  walk(tree);
+  return panes;
+}
 
 /**
  * What of the window a person presses, by its ref: a control, an entry of a
@@ -96,22 +109,21 @@ const unnamed = (node: AdNode): boolean => clean(node.name) === "" && clean(node
  * such as a page's row drawn as a plain group. Never the window, a page or a
  * list itself, which are pressed through what they hold; and never a part
  * with no name that a person does not read as one thing: one whose only part
- * is given already (a wrapper), or one that holds a list or a page (a pane).
+ * is given already (a wrapper), or one of `panes`, which holds a list or a page.
  */
-function isOffered(node: AdNode, role: string, inList: boolean): boolean {
+function isOffered(node: AdNode, role: string, inList: boolean, panes: ReadonlySet<AdNode>): boolean {
   if (node.ref_id === undefined || role === "window" || PAGE_ROLES.has(role) || ROWS_ROLES.has(role)) return false;
   if (CONTROL_ROLES.has(role) || ENTRY_ROLES.has(role) || inList) return true;
-  if (!takesClick(node)) return false;
-  if (!unnamed(node)) return true;
-  return !wraps(node) && nodesWhere(node, (part) => part !== node && (ROWS_ROLES.has(part.role) || PAGE_ROLES.has(part.role))).length === 0;
+  if (!clickable(node)) return false;
+  return !unnamed(node) || (!panes.has(node) && !wraps(node, panes));
 }
 
 /** Whether `node`'s only part, down a line of only parts, is one given already (`isOffered`). */
-function wraps(node: AdNode): boolean {
+function wraps(node: AdNode, panes: ReadonlySet<AdNode>): boolean {
   const kids = node.children ?? [];
   if (kids.length !== 1) return false;
   const only = kids[0]!;
-  return isOffered(only, nodeRole(only), ROWS_ROLES.has(nodeRole(node))) || wraps(only);
+  return isOffered(only, nodeRole(only), ROWS_ROLES.has(nodeRole(node)), panes) || wraps(only, panes);
 }
 
 /** Whether any ancestor along `path` in `tree` is a `webarea` (so element subtrees keep web-list semantics). */
@@ -178,7 +190,7 @@ export function buildBundle(input: BundleInput): AskBundle {
       coverage = { coverage: full ? "full" : "partial", covered: Math.round(covered * 100) / 100, confidence: full ? 1 : 0.5 };
     }
     let text = clean(ownText(node, role));
-    let control = isOffered(node, role, inList);
+    let control = isOffered(node, role, inList, panes);
     // A part with no name that only takes a click, where an element above it stands, is that element to a person: a
     // row and the part inside it a click lands on. The element is pressed there, since a press on a part reaches what
     // holds it and not the other way; a control above keeps its own press.
@@ -235,6 +247,7 @@ export function buildBundle(input: BundleInput): AskBundle {
   const root = picked ? findNodeByPath(input.snapshot.tree, picked.id) : input.snapshot.tree;
   // The element was found in this same snapshot, so its path always resolves; one that does not is a host bug, not a smaller pick.
   if (!root) throw new Error("the picked element is not in the snapshot it was found in");
+  const panes = panesOf(root);
   const rootInWeb = picked ? ancestorInWeb(input.snapshot.tree, picked.id) : false;
   visit(root, 0, "", rootInWeb, false, null);
 
