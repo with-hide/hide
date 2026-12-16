@@ -286,7 +286,8 @@ function connect(): void {
   if (socket && socket.readyState <= WebSocket.OPEN) return;
   // Nothing to present: the unpaired screen stays, no socket is opened.
   if (!demo && !pairCode && !credential) return;
-  const first = pairCode ? { client_kind: "phone", pair: pairCode } : { client_kind: "phone", token: credential };
+  // `acks`: this phone confirms every message it reads, when the computer's hello says it paces by them.
+  const first = pairCode ? { client_kind: "phone", pair: pairCode, acks: true } : { client_kind: "phone", token: credential, acks: true };
   let refused = false;
   const host = relayHost;
   if (!demo && !host) return;
@@ -314,7 +315,15 @@ function connect(): void {
     // hided counts a connection's silence from its first frame, which its hello answers.
     if (watch?.ws === ws) watch.sentAt = Date.now();
   };
-  ws.onmessage = (event) => {
+  /** The messages the computer sent on this socket, counted from the first, as an `ack` counts them. */
+  let received = 0;
+  /** The computer's hello said it paces what it sends by this phone's `ack` (docs/relay-protocol/routing.md, Who paces what). */
+  let acking = false;
+  /** A View's chunk arrived; only a computer that does not pace by `ack` waits for this confirmation of it. */
+  const confirm = (requestId: string, seq: number) => {
+    if (!acking) void send({ type: "look_ack", request_id: requestId, seq });
+  };
+  const read = (event: MessageEvent) => {
     if (watch) {
       watch.heardAt = Date.now();
       // A frame from hided after a send means the link carried it.
@@ -339,6 +348,7 @@ function connect(): void {
     }
     if (frame.type === "pong") return;
     if (frame.type === "hello") {
+      acking = frame.acks === true;
       attempt = 0;
       pushConnected();
       if (relayHost) {
@@ -364,12 +374,11 @@ function connect(): void {
       return;
     }
     if (frame.type === "look_head" || frame.type === "look_chunk" || frame.type === "look_end" || frame.type === "look_result") {
-      const confirm = (requestId: string, seq: number) => void send({ type: "look_ack", request_id: requestId, seq });
       // A kept picture's read is a View's read under the picture's name: its frames are the stills' own.
       if (onStillFrame(frame, confirm)) return;
     }
     if (frame.type === "look_head" || frame.type === "look_chunk" || frame.type === "look_end") {
-      onLookTransfer(frame, (requestId, seq) => void send({ type: "look_ack", request_id: requestId, seq }));
+      onLookTransfer(frame, confirm);
       markLookSeen();
       // A View's read that ended lets the pictures waiting behind it go.
       if (frame.type === "look_end") pumpStills();
@@ -445,7 +454,22 @@ function connect(): void {
     if (frame.type === "push_state" && !appHost()) browserPushResult(frame.notifications);
     if (frame.type === "refused_request" && (frame.request === "apns_registration" || frame.request === "fcm_registration")) appPushRefused();
   };
+  // Every message counts, one this page cannot read too: the computer counts what it sent.
+  ws.onmessage = (event) => {
+    received += 1;
+    try { read(event); }
+    finally { if (acking) acknowledge(ws, received); }
+  };
   ws.onclose = () => settleLoss(ws, refused);
+}
+
+/** Tells the computer this phone has read `received` messages of the session, which makes room for its next ones. */
+function acknowledge(ws: PhoneSocket, received: number): void {
+  if (socket !== ws || ws.readyState !== WebSocket.OPEN) return;
+  try {
+    ws.send(JSON.stringify({ type: "ack", received } satisfies PhoneMessage));
+    if (watch?.ws === ws) watch.sentAt = Date.now();
+  } catch { lose(ws); }
 }
 
 /** The socket is gone, closed or given up: the screen says so and the retries go on (B23). */
