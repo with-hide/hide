@@ -370,6 +370,7 @@ fn a_thread_reads_on_after_a_restart_and_stays_one_conversation_across_a_profile
         desk.push(DeskItem::Profile {
             id: 12,
             name: Some("work".into()),
+            agent: None,
         });
         desk.push(user(13, "테스트도 추가해줘"));
         desk.push(reply(14, "추가했어요."));

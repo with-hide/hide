@@ -2889,10 +2889,68 @@ impl Runtime {
         line.profile_name.clone_from(&name);
         line.session = None;
         let id = body.conversation.next_id();
-        body.conversation.push(DeskItem::Profile { id, name });
+        body.conversation.push(DeskItem::Profile {
+            id,
+            name,
+            agent: None,
+        });
         self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
         Ok(true)
+    }
+
+    /// A hotkey conversation follows its bot's pick (mission-161): a
+    /// message to it while its bot picks another agent than the
+    /// conversation's moves the conversation to that agent, with the pick's
+    /// profile, model and effort, from that message on, as a profile switch
+    /// does (`desk_thread_profile`): the turn under way ends where it
+    /// started, the next opens a new session carrying the conversation, and
+    /// a line in the conversation says so. Every other thread keeps the
+    /// agent it was posted with (D-10). Refused with nothing moved while
+    /// the picked agent or profile takes no message.
+    pub(super) fn desk_source_follow(
+        &mut self,
+        thread: u64,
+        bot: &str,
+    ) -> Result<(), &'static str> {
+        let pick = self.desk_post_selection(bot, None);
+        let Some(agent) = pick.agent else {
+            return Ok(());
+        };
+        let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
+        if line.agent == Some(agent) {
+            return Ok(());
+        }
+        if !Self::desk_takes_message(self.desk_agent_state(agent)) {
+            return Err("agent_not_ready");
+        }
+        let profile = profiles::kept(pick.profile);
+        if let Some(refusal) = self.desk_profile_refusal(agent, profile.as_deref()) {
+            return Err(refusal.code());
+        }
+        let name = profile
+            .as_deref()
+            .map(|id| self.desk_profile_name(agent, id));
+        let (line, body) = self
+            .desk
+            .threads
+            .parts_mut(thread)
+            .ok_or("thread_not_found")?;
+        line.agent = Some(agent);
+        line.profile = profile;
+        line.profile_name.clone_from(&name);
+        line.model = pick.model;
+        line.effort = pick.effort;
+        line.session = None;
+        let id = body.conversation.next_id();
+        body.conversation.push(DeskItem::Profile {
+            id,
+            name,
+            agent: Some(agent),
+        });
+        self.desk.threads.unbind_choice(thread);
+        self.desk.threads.changed(thread);
+        Ok(())
     }
 
     /// The agent, model and effort bot `payload.bot`'s next post takes;

@@ -411,6 +411,13 @@ impl Runtime {
                 item: None,
             });
         }
+        // A hotkey message moves its conversation to the agent its bot
+        // picks now, from this message on (mission-161).
+        if source.is_some()
+            && let (Some(thread), Some(bot)) = (send.thread, send.bot.clone())
+        {
+            self.desk_source_follow(thread, &bot)?;
+        }
         let (thread, item) = match send.thread {
             Some(thread) => {
                 let item = self.desk_thread_reply(
@@ -586,10 +593,20 @@ impl Runtime {
         // `desk.json` that named none, on the default bot's pick); a post on
         // its bot's pick.
         let (agent, profile) = match parts {
-            Some((line, _)) => (
-                line.agent.or(self.desk.stored.selection.agent),
-                line.profile.clone(),
-            ),
+            Some((line, _)) => {
+                // A hotkey conversation's message goes on the agent its bot
+                // picks now, which it moves to (`desk_source_follow`).
+                let pick = source
+                    .then(|| self.desk_post_selection(self.desk.bots.owner(line.bot.as_deref()), None))
+                    .filter(|pick| pick.agent.is_some() && pick.agent != line.agent);
+                match pick {
+                    Some(pick) => (pick.agent, super::profiles::kept(pick.profile)),
+                    None => (
+                        line.agent.or(self.desk.stored.selection.agent),
+                        line.profile.clone(),
+                    ),
+                }
+            }
             None => {
                 let bot = &self.desk.bots.live(bot)?.id;
                 // A source conversation runs on the bot's own settings, never
@@ -3572,6 +3589,63 @@ pub(super) mod tests {
 
         fn report(runtime: &mut Runtime, seat: usize, report: SeatReport) {
             runtime.desk_report(Report::Seat(seat, report));
+        }
+
+        /// Mission-161: a hotkey conversation follows its bot's pick from the
+        /// message after it changed: the answer under way ends where it
+        /// started, the next turn opens a new session in the picked agent
+        /// carrying the conversation, and a line says so; a thread posted in
+        /// the room keeps the agent it was posted with (D-10).
+        #[test]
+        fn a_hotkey_conversation_moves_to_the_agent_its_bot_picks_from_its_next_message() {
+            let root = tempfile::tempdir().unwrap();
+            let (mut runtime, received) = seated(root.path(), 2);
+            let ask = |text: &str| json!({"send": {"text": text, "source": "hotkey"}});
+            let room = post(&mut runtime, "방에서");
+            let (room_seat, room_send) = sends(&received).pop().expect("the post went");
+            opened_in(&mut runtime, room_seat, AdapterId::CLAUDE);
+            done(&mut runtime, room_seat, room_send.tag);
+            let sent = call(&mut runtime, ask("이거 뭐야?")).unwrap();
+            let hotkey = sent["thread"].as_u64().unwrap();
+            let (seat, first) = sends(&received).pop().expect("the question went");
+            assert_eq!(first.adapter, AdapterId::CLAUDE);
+            opened_in(&mut runtime, seat, AdapterId::CLAUDE);
+            assert!(event(&mut runtime, "desk_select", json!({"agent": "codex"})));
+            call(&mut runtime, ask("이어서")).unwrap();
+            let moved = page(&mut runtime, hotkey);
+            assert_eq!(moved["agent"], "codex");
+            let lines: Vec<&Value> = moved["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|item| item["kind"] == "profile")
+                .collect();
+            assert_eq!(lines.len(), 1, "one line says it moved");
+            assert_eq!(lines[0]["agent"], "codex");
+            assert_eq!(
+                page(&mut runtime, room)["agent"],
+                "claude",
+                "a room thread keeps its agent"
+            );
+            assert!(sends(&received).is_empty(), "the answer under way goes on");
+            done(&mut runtime, seat, first.tag);
+            let (_, next) = sends(&received).pop().expect("the next question went");
+            assert_eq!(next.adapter, AdapterId::CODEX);
+            assert!(
+                next.carried.is_some(),
+                "the new session carries the conversation"
+            );
+            // The same pick again moves nothing more.
+            let lines = |runtime: &mut Runtime| {
+                page(runtime, hotkey)["items"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|item| item["kind"] == "profile")
+                    .count()
+            };
+            call(&mut runtime, ask("또")).unwrap();
+            assert_eq!(lines(&mut runtime), 1);
         }
 
         fn done(runtime: &mut Runtime, seat: usize, tag: u64) {
