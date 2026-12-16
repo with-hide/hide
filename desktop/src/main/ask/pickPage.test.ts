@@ -51,8 +51,8 @@ const state = (session: string, target = [100, 100, 400, 300], extra: Record<str
   pointer: null as { x: number; y: number } | null,
   choosing: false,
   windows: [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements: [] as { id: string; rect: object; tag: string }[] }],
-  target: { kind: "window", windowId: "w-1", rect: { x: target[0], y: target[1], width: target[2], height: target[3] }, tag: "Chat · 창 전체" } as { kind: string; windowId: string; rect: object; tag: string } | null,
-  words: { window: "누르면 창 전체", face: "무엇을 볼까요?", whole: "⌘클릭 창 전체" },
+  target: { kind: "window", windowId: "w-1", rect: { x: target[0], y: target[1], width: target[2], height: target[3] }, tag: "Chat · 앱 전체" } as { kind: string; windowId: string; rect: object; tag: string } | null,
+  words: { window: "누르면 앱 전체", face: "무엇을 볼까요?" },
   ...extra,
 });
 /** The press as the host first draws it: the pointer still, nothing listed and nothing picked. */
@@ -136,45 +136,90 @@ describe("the pick overlay page", () => {
     ]);
   });
 
-  it("outlines and picks the whole window under a ⌘-click on macOS and a Ctrl-click on Windows, whatever element it is over", () => {
-    for (const [platform, keys, other] of [["darwin", { metaKey: true }, { ctrlKey: true }], ["win32", { ctrlKey: true }, { metaKey: true }]] as const) {
+  // The whole app first, narrowing only when wanted (operator, 2026-12-17).
+  const chat = (elements: { id: string; rect: object; tag: string }[]) => ({ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements });
+  const aside = { id: "w-2", rect: { x: 600, y: 100, width: 500, height: 400 }, app: "Aside", elements: [{ id: "0.1", rect: { x: 680, y: 190, width: 120, height: 30 }, tag: "링크 · 소개" }] };
+  const send = { id: "0.3", rect: { x: 200, y: 180, width: 40, height: 20 }, tag: "버튼 · 보내기" };
+  const clicks = (page: ReturnType<typeof loadPage>) => page.sent.filter(([kind]) => kind === "click");
+  const click = (page: ReturnType<typeof loadPage>, x: number, y: number, keys: { metaKey?: boolean; ctrlKey?: boolean } = {}) => {
+    page.mouse("mousedown", x, y, keys);
+    page.mouse("mouseup", x, y, keys);
+  };
+
+  it("outlines only the window under the pointer before anything is picked, even over a read element, and a click picks it whole", () => {
+    const page = loadPage();
+    page.state(state("p1", undefined, { target: null, windows: [chat([send])] }));
+    page.mouse("mousemove", 210, 190);
+    expect(page.elements.get("hover")!.dataset.kind).toBe("window");
+    expect(page.elements.get("hover-label")!.textContent).toBe("Chat · 누르면 앱 전체");
+    expect(page.sent.filter(([kind]) => kind === "outline").at(-1)).toEqual(["outline", 210, 190, "w-1", null]);
+    click(page, 210, 190);
+    expect(clicks(page)).toEqual([["click", 210, 190, "w-1", null]]);
+  });
+
+  it("outlines the picked window's elements once it is picked, and a click on one narrows the pick to it", () => {
+    const page = loadPage();
+    const blank = { x: 400, y: 350 };
+    page.state(state("p1", undefined, { target: null, windows: [chat([send])] }));
+    page.mouse("mousemove", 210, 190);
+    click(page, 210, 190);
+    // The host draws the window it picked: the element under the still pointer lights up at once.
+    page.state(state("p1", undefined, { windows: [chat([send])] }));
+    expect(page.elements.get("hover")!.dataset.kind).toBe("element");
+    expect(page.elements.get("hover-label")!.textContent).toBe("버튼 · 보내기");
+    click(page, 210, 190);
+    // Narrowed to the element, the window's blank space outlines the whole window again, which a click takes back.
+    page.state(state("p1", undefined, { windows: [chat([send])], target: { kind: "element", windowId: "w-1", elementId: "0.3", rect: send.rect, tag: "Chat · 버튼 · 보내기", tagBelow: false } }));
+    expect(page.elements.get("hover")!.hidden).toBe(true);
+    page.mouse("mousemove", blank.x, blank.y);
+    expect(page.elements.get("hover")!.dataset.kind).toBe("window");
+    click(page, blank.x, blank.y);
+    expect(clicks(page)).toEqual([["click", 210, 190, "w-1", null], ["click", 210, 190, "w-1", "0.3"], ["click", blank.x, blank.y, "w-1", null]]);
+  });
+
+  it("outlines and picks another window whole while a pick stands, whatever element of it is under the pointer", () => {
+    const page = loadPage();
+    page.state(state("p1", undefined, { windows: [chat([send]), aside] }));
+    page.mouse("mousemove", 700, 200);
+    expect(page.elements.get("hover")!.dataset.kind).toBe("window");
+    expect(page.elements.get("hover-label")!.textContent).toBe("Aside · 누르면 앱 전체");
+    click(page, 700, 200);
+    expect(clicks(page)).toEqual([["click", 700, 200, "w-2", null]]);
+  });
+
+  it("narrows inside the window of a dragged region too, and a drag picks a region after a window pick as before it", () => {
+    const page = loadPage();
+    page.state(state("p1", undefined, { windows: [chat([send]), aside], target: { kind: "region", windowId: "w-1", rect: { x: 300, y: 300, width: 100, height: 50 }, tag: "Chat · 고른 영역", tagBelow: false } }));
+    page.mouse("mousemove", 210, 190);
+    expect(page.elements.get("hover")!.dataset.kind).toBe("element");
+    page.mouse("mousemove", 700, 200);
+    expect(page.elements.get("hover")!.dataset.kind).toBe("window");
+    page.state(state("p1", undefined, { windows: [chat([send])] }));
+    page.mouse("mousedown", 150, 150);
+    page.mouse("mousemove", 250, 250);
+    page.mouse("mouseup", 250, 250);
+    expect(page.sent.filter(([kind]) => kind === "drag" || kind === "region")).toEqual([["drag", 250, 250], ["region", 150, 150, 250, 250]]);
+  });
+
+  it("takes a ⌘-click on macOS and a Ctrl-click on Windows as an ordinary click", () => {
+    for (const [platform, keys] of [["darwin", { metaKey: true }], ["win32", { ctrlKey: true }]] as const) {
       const page = loadPage();
-      const elements = [{ id: "0.3", rect: { x: 200, y: 180, width: 40, height: 20 }, tag: "버튼 · 보내기" }];
-      page.state(state("p1", undefined, { platform, target: null, windows: [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements }] }));
+      page.state(state("p1", undefined, { platform, target: null, windows: [chat([send])] }));
       page.mouse("mousemove", 210, 190, keys);
-      expect(page.elements.get("hover")!.dataset.kind, platform).toBe("window");
-      expect(page.elements.get("hover-label")!.textContent).toBe("Chat · 누르면 창 전체");
-      page.mouse("mousedown", 210, 190, keys);
-      page.mouse("mouseup", 210, 190, keys);
-      // The other system's modifier is no whole-window click: the element is picked.
-      page.mouse("mousedown", 210, 190, other);
-      page.mouse("mouseup", 210, 190, other);
-      expect(page.sent.filter(([kind]) => kind === "click")).toEqual([
-        ["click", 210, 190, "w-1", null],
-        ["click", 210, 190, "w-1", "0.3"],
-      ]);
+      click(page, 210, 190, keys);
+      page.state(state("p1", undefined, { platform, windows: [chat([send])] }));
+      page.mouse("mousemove", 210, 190, keys);
+      expect(page.elements.get("hover")!.dataset.kind, platform).toBe("element");
+      click(page, 210, 190, keys);
+      expect(clicks(page), platform).toEqual([["click", 210, 190, "w-1", null], ["click", 210, 190, "w-1", "0.3"]]);
     }
   });
 
-  it("forgets a ⌘ held at an earlier press: a still pointer at the next one outlines the element under it", () => {
-    const page = loadPage();
-    const elements = [{ id: "0.3", rect: { x: 200, y: 180, width: 40, height: 20 }, tag: "버튼 · 보내기" }];
-    const windows = [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements }];
-    page.state(state("p1", undefined, { target: null, windows }));
-    page.mouse("mousemove", 210, 190, { metaKey: true });
-    page.mouse("mousedown", 210, 190, { metaKey: true });
-    page.mouse("mouseup", 210, 190, { metaKey: true });
-    page.state(null);
-    page.sent.length = 0;
-    page.state(state("p2", undefined, { target: null, pointer: { x: 210, y: 190 }, windows }));
-    expect(page.sent.filter(([kind]) => kind === "outline").at(-1)).toEqual(["outline", 210, 190, "w-1", "0.3"]);
-  });
-
-  it("says beside Hide's face, in small words, which click picks a whole window", () => {
+  it("says only its question beside Hide's face", () => {
     const page = loadPage();
     page.state(pressed());
     expect(page.elements.get("face-words")!.textContent).toBe("무엇을 볼까요?");
-    expect(page.elements.get("face-whole")!.textContent).toBe("⌘클릭 창 전체");
+    expect(page.elements.has("face-whole")).toBe(false);
   });
 
   // Review S5: the pointer moved to another display or over the small window, and the outline stayed, or came back with a late tree.
@@ -194,13 +239,15 @@ describe("the pick overlay page", () => {
 
   it("tells the host what it outlines once per change, and outlines an element under a still pointer as it arrives", () => {
     const page = loadPage();
+    // A region of w-2 is picked, so w-2 is outlined whole until its elements are read, and then they are.
+    const inW2 = { kind: "region", windowId: "w-2", rect: { x: 1000, y: 400, width: 50, height: 50 }, tag: "Aside · 고른 영역" };
     const base = state("p1", [100, 100, 400, 300], {
       windows: [
         { id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements: [] },
         { id: "w-2", rect: { x: 600, y: 100, width: 500, height: 400 }, app: "Aside", elements: [] },
       ],
     });
-    page.state(base);
+    page.state({ ...base, target: inW2 });
     page.mouse("mousemove", 700, 200);
     page.mouse("mousemove", 710, 205);
     // The window's own outline stands until its elements are read.
@@ -209,6 +256,7 @@ describe("the pick overlay page", () => {
     // When w-2's snapshot arrives, the element under the stationary cursor lights up immediately.
     page.state({
       ...base,
+      target: inW2,
       windows: [
         base.windows[0],
         { id: "w-2", rect: { x: 600, y: 100, width: 500, height: 400 }, app: "Aside", elements: [{ id: "0.1", rect: { x: 680, y: 190, width: 120, height: 30 }, tag: "링크 · 소개" }] },
@@ -322,12 +370,12 @@ describe("the pick overlay page", () => {
       const map: Record<string, string> = {
         "ask.role.button": "버튼",
         "ask.role.text": "글",
-        "native.pick.window": "누르면 창 전체",
+        "native.pick.window": "누르면 앱 전체",
         "native.pick.element": "누르면 이것만",
+        "native.pick.face": "무엇을 볼까요?",
       };
-      if (key === "native.pick.whole") return `${values!.key}클릭 창 전체`;
       if (key === "ask.target.elementNamed") return `${values!.role} · ${values!.name}`;
-      if (key === "ask.target.window") return `${values!.app} · 창 전체`;
+      if (key === "ask.target.window") return `${values!.app} · 앱 전체`;
       return map[key] ?? key;
     }) as never;
 
@@ -345,8 +393,8 @@ describe("the pick overlay page", () => {
       cardAbove: false,
       t,
     });
-    expect(overlay.target!.tag).toBe("Aside · 창 전체");
-    expect(overlay.words.whole).toBe("Ctrl클릭 창 전체");
+    expect(overlay.target!.tag).toBe("Aside · 앱 전체");
+    expect(overlay.words).toEqual({ window: "누르면 앱 전체", face: "무엇을 볼까요?" });
     // The pointer stood on another display.
     expect(overlay.pointer).toBeNull();
     expect(overlay.windows[0]!.elements).toEqual([

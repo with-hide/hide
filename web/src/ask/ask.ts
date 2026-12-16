@@ -34,7 +34,7 @@ const clipSnippet = (text: string): string => {
 };
 
 /**
- * The chip's words (Doop ②): `<app> · 창 전체`, `<app> · 고른 영역`, or `<app> · <요소>` (I4), then what was read of it, or
+ * The chip's words (Doop ②): `<app> · 앱 전체`, `<app> · 고른 영역`, or `<app> · <요소>` (I4), then what was read of it, or
  * that nothing was; and why, for the line under the words, with what the operator can do about it (`next`): macOS's
  * settings when Accessibility is missing, or dragging an area of an app that gave nothing.
  */
