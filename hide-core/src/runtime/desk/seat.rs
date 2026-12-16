@@ -398,6 +398,7 @@ struct SeatWorker {
 
 /// A message for the seat's process, as the runtime starts its turn.
 pub(super) struct Send {
+    pub receipt: Option<crate::latest_file::Written>,
     pub tag: u64,
     /// The thread the message is in: a process runs one thread's session,
     /// so a message of another thread ends it first (D-08).
@@ -893,6 +894,18 @@ impl SeatWorker {
         if self.given_up(send.ends) {
             return;
         }
+        if let Some(receipt) = &send.receipt
+            && let Err(reason) = receipt.wait(crate::latest_file::DISK_WAIT)
+        {
+            crate::diagnostic!(serde_json::json!({
+                "component":"desk", "kind":"desk.result_unsaved", "thread":send.thread, "code":reason
+            }));
+            self.tell(SeatReport::TurnEnded {
+                tag: send.tag,
+                outcome: TurnOutcome::Failed(None),
+            });
+            return;
+        }
         if !send.files.is_empty() && files_gone(send.node.as_ref(), &send.files) {
             self.tell(SeatReport::AttachmentsGone { tag: send.tag });
             self.tell(SeatReport::TurnEnded {
@@ -907,6 +920,9 @@ impl SeatWorker {
         let Some(running) = &mut self.running else {
             return;
         };
+        if let Some(carried) = send.carried {
+            running.guide.handover(carried, send.recent);
+        }
         let text = running.guide.message(send.placement, send.kind, &send.text);
         running.node = Some(Arc::clone(&send.node));
         running.since_ms = crate::links::now_ms();
@@ -964,6 +980,9 @@ impl SeatWorker {
         }
         if let Some(running) = &mut self.running {
             running.thread = running.thread.or(open.thread);
+            if open.retell {
+                running.prepare_guide(open, false);
+            }
             return true;
         }
         self.tell(SeatReport::Starting { tag: open.tag });
@@ -999,19 +1018,7 @@ impl SeatWorker {
         }
         let fresh = send.resume.is_none() || resume_failed;
         if fresh || send.retell {
-            let mut brief = send.bot.brief.clone();
-            running.memory = send
-                .bot
-                .memory
-                .as_ref()
-                .and_then(|memory| memory.given(send.adapter, &running.session_id));
-            brief.memory = running.memory.as_ref().map(|given| given.text.clone());
-            let guide = if fresh {
-                hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
-            } else {
-                hide_desk::Guide::replacing(send.recent.clone())
-            };
-            running.guide = guide.with_bot(brief);
+            running.prepare_guide(send, fresh);
         }
         self.tell(SeatReport::Opened {
             tag: send.tag,
@@ -1708,6 +1715,24 @@ impl SeatWorker {
 }
 
 impl Running {
+    /// A changed brief reaches an open conversation the same way as a
+    /// loaded session whose guide was written by an older build.
+    fn prepare_guide(&mut self, send: &Open, fresh: bool) {
+        let mut brief = send.bot.brief.clone();
+        self.memory = send
+            .bot
+            .memory
+            .as_ref()
+            .and_then(|memory| memory.given(send.adapter, &self.session_id));
+        brief.memory = self.memory.as_ref().map(|given| given.text.clone());
+        let guide = if fresh {
+            hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
+        } else {
+            hide_desk::Guide::replacing(send.recent.clone())
+        };
+        self.guide = guide.with_bot(brief);
+    }
+
     /// Whether this process is the one `open` would open: the same agent,
     /// profile and bot, and its thread's session, or a new post's process
     /// for a thread that loads no session yet.

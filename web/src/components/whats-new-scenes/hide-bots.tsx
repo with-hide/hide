@@ -1,44 +1,41 @@
 // What's new scene for Hide Bot (beta): a bot is for any work, here an
 // investing bot, and it takes work from the operator and on a schedule, one
 // readable step at a time. The room of 투자 is open beside Hide and 마케팅 in
-// the sidebar's bot tiles, an earlier post in it and its 개요 at the right; the
-// room reads like a chat, oldest first, each new post coming in at the bottom
-// and the ones above moving up.
+// the sidebar's bot tiles, its conversation so far and its 개요 at the right;
+// the conversation goes on at the bottom, what stands above moving up.
 // First the pointer opens the box's agent menu, the bar's Claude Code ▾, and
-// picks Codex: the bar reads Codex and the bot's next post runs on it. The
-// room's box sets the agent of the bot's next post; a thread keeps its agent
-// once posted (its own box's agent is fixed), so the switch comes before the
-// post. The menu is drawn in the picture with the menu's own classes and
+// picks Codex: the bar reads Codex and the bot's next message runs on it. The
+// menu is drawn in the picture with the menu's own classes and
 // rows (`menu-styles`, `AgentItemLabel`), since the real one opens in a layer
 // outside the picture.
-// The operator writes 이번 주 관심 종목 뉴스 정리해 줘 in the room's box and
-// sends it; the post's reply is in progress for about three seconds, then the
-// bot's reply says it started a session, and 개요 gathers the report file it
+// The operator says 이번 주 관심 종목 뉴스 정리해 줘 in the box and
+// sends it; the bot answers in the conversation and, as the work is long,
+// opens a thread for it, one line under its answer that says what it does
+// now, and 개요 gathers the report file it
 // writes. 개요 lists the room's automation, 아침 시장 브리핑, due today at 08:30
 // (`GlanceAutomations`, as the room draws it). A clock over the room turns,
 // its minute hand and digits counting up to 08:30; then the automation's row
 // in 개요 rings for a moment and shows its run mark, and 어제 시장 요약해 줘
-// comes into the room at the bottom like any new post, under the automation's
-// own outlined face: at its time it talks to the bot by itself. The bot
-// answers it, and the row says done, due tomorrow, its last thread the post.
-// Then the bot says the report is done and asks the operator to look, its
-// tile's dot turning to the operator's turn. The clock is the scene's own,
-// standing for the time of day, not a part of the room. The
-// working line's owl is left out of the reply bar (another change removes it
-// there); its words stay, and the box shows its agent bar without the
-// permission menu, so the words read whole at the picture's width. Drawn from
-// the room's own parts and words (`SidebarBots`, `DeskChatHead`,
-// `DeskThreadList`, `DeskComposer`, `GlancePanel`, `BotWeekLine`); the
-// bots, posts and work are examples with no real prices or names of stocks,
-// never the operator's.
+// comes into the conversation at the bottom under the automation's
+// name and the bot's face: at its time it talks to the bot by itself. Its
+// thread's line under it says the answer once it is done, and the row says
+// due tomorrow, its last thread that one.
+// Then the first thread's line says the report is done and asks the operator
+// to look, its tile's dot turning to the operator's turn. The clock is the
+// scene's own, standing for the time of day, not a part of the room. The box
+// shows its agent bar without the permission menu, so the words read whole at
+// the picture's width. Drawn from the room's own parts and words
+// (`SidebarBots`, `DeskChatHead`, `SceneTalk`, `DeskComposer`, `GlancePanel`,
+// `BotWeekLine`); the bots, messages and work are examples with no real
+// prices or names of stocks, never the operator's.
 
 import { CheckIcon } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { deskAgentLines, type DeskJob } from "../../desk";
+import { deskAgentLines, type DeskItem, type DeskJob, type ThreadTurnLine } from "../../desk";
 import type { BotWeek } from "../../generated/hided-ws";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
-import type { Automation, AutomationRecord, DeskAgent, DeskBot, DeskBotPart, DeskGlanceFile, DeskThreadProject, DeskThreadRow } from "../../snapshot";
+import type { Automation, AutomationRecord, DeskAgent, DeskBot, DeskBotPart, DeskGlanceFile, DeskThreadAsk, DeskThreadProject, DeskThreadRow } from "../../snapshot";
 import { AgentItemLabel, agentItemName } from "../agent-picker";
 import { BotWeekLine } from "../desk/bot-week";
 import { DeskAgentBar, DeskComposer } from "../desk/desk-composer";
@@ -47,9 +44,9 @@ import { DeskChatHead } from "../desk/desk-room";
 import { nowParts } from "../../deskNow";
 import { GlanceAutomations } from "../desk/glance-automations";
 import { botGlance, GlancePanel, sceneProjects } from "../desk/glance-panel";
-import { DeskThreadList } from "../desk/desk-thread-list";
 import { SidebarBots } from "../sidebar-bots";
 import { menuCheckRow, menuCheckSlot, menuContent, menuItem } from "../ui/menu-styles";
+import { sceneAnswer, SceneTalk, sceneThread, sceneSaid } from "./bot-talk";
 import { ScenePointer, usePointerAt } from "./pointer";
 import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
@@ -62,11 +59,11 @@ const MENU = 600;
 const POINT_CODEX = 650;
 const PRESS_CODEX = 1_050;
 const SWITCHED = 1_200;
-/** The operator's words come into the box a letter at a time, then are sent: the post goes in, its reply in progress. */
+/** The operator's words come into the box a letter at a time, then are sent. */
 const TYPE = 1_300;
 const TYPED = 2_200;
 const SENT = 2_400;
-/** About two seconds on, the bot's reply says it started a session. */
+/** About two seconds on, the bot answers and opens a thread for the work. */
 const STARTED = 4_200;
 /** 개요 gathers the report the session writes. */
 const GATHERED = 5_000;
@@ -74,13 +71,13 @@ const GATHERED = 5_000;
 const DUE = 6_200;
 /** How long the row's ring stays before it has faded. */
 const RING_MS = 1_600;
-/** The automation's post comes into the room, and the bot works on it. */
+/** The automation's post comes into the conversation, and its thread works on it. */
 const AUTOMATED = 6_500;
-/** The bot has answered the automation's post; the row says done and due tomorrow. */
+/** The automation's thread is done; 개요's row says so and due tomorrow. */
 const BRIEFED = 8_200;
-/** The bot says the report is done and asks the operator to look; its tile's dot is the operator's turn. */
+/** The first thread says the report is done and asks the operator to look; the tile's dot is the operator's turn. */
 const ASKS = 9_400;
-/** The moment a still picture shows: both posts, the operator's asking, 개요 with the report and the automation done, the tile's turn dot. */
+/** The moment a still picture shows: both threads, the operator's asking, 개요 with the report and the automation done, the tile's turn dot. */
 export const HIDE_BOTS_STILL_MS = 11_000;
 
 const SELECTION = { agent: "claude" as const, model: "opus", effort: "high" };
@@ -102,14 +99,10 @@ const AGENTS: DeskAgent[] = [
   { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "claude /login", models: [{ id: "opus", label: "Opus 5.5" }], efforts: [{ id: "high", label: "high" }] },
   { id: "codex", label: "Codex", state: "ready", detail: null, signed_in: true, login_command: "codex login", models: [], efforts: [] },
 ];
-/**
- * The reply bar's working line keeps its words and leaves out its owl, which another change takes off the bar; and a
- * post coming into the room rises in at the bottom, as the list draws it.
- */
 /** The clock's hands move between the frames a playing scene draws, so they turn rather than jump. */
 const FRAME_STEP_MS = 100;
-const ROOM_CSS = `[data-whats-new-scene="hide-bots"] [data-working-owl] { display: none; }
-[data-whats-new-scene="hide-bots"] [data-desk-thread-row] { animation: wns-rise 0.4s cubic-bezier(0.2, 1, 0.3, 1) both; }
+/** A message coming in, and a thread's line under it, rise in at the bottom. */
+const ROOM_CSS = `[data-whats-new-scene="hide-bots"] [data-scroll-anchor], [data-whats-new-scene="hide-bots"] [data-desk-line] { animation: wns-rise 0.4s cubic-bezier(0.2, 1, 0.3, 1) both; }
 [data-whats-new-scene="hide-bots"][data-scene-ring="on"] [data-desk-glance-automation] { animation: hbs-ring ${RING_MS}ms ease-out both; }
 @keyframes hbs-ring {
   0%, 55% { background: var(--accent); box-shadow: 0 0 0 calc(var(--size-hairline) * 2) var(--primary); }
@@ -120,18 +113,6 @@ const ROOM_CSS = `[data-whats-new-scene="hide-bots"] [data-working-owl] { displa
 
 function bot(id: string, name: string, part: Partial<DeskBot> = {}): DeskBot {
   return { id, name, default: false, look: null, look_picked: false, photo: null, agent: "claude", model: "opus", effort: "high", selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0, ...part };
-}
-
-/**
- * A post in the room at the scene's clock time `at`, its reply a minute after it. A reply bar says how long ago on the
- * reader's own clock (`AgoWords`), so the reply's time is moved by `shift`, which puts the scene's last moment (08:31)
- * at the reader's now: the bar reads 방금 or minutes ago for this morning's replies and a day ago for yesterday's.
- */
-function row(number: number, text: string, at: number, part: Partial<DeskThreadRow>, shift: number): DeskThreadRow {
-  return {
-    number, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, last_reply_at_unix_ms: part.preview ? at + MINUTE + shift : undefined, agent: "claude", title: text, text, text_cut: false,
-    files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "thinking", wait: null, unread: false, mark: "going", mark_read: false, blocked: null, rev: 1, bot: INVEST_ID, ...part,
-  };
 }
 
 /** The bot's week as the core counts it. */
@@ -168,7 +149,7 @@ function story(t: Translate) {
     invest, session, report,
     oldPost: t("whatsNewScene.hideBots.oldPost"), oldReply: t("whatsNewScene.hideBots.oldReply"),
     autoName: t("whatsNewScene.hideBots.autoName"), autoPost: t("whatsNewScene.hideBots.autoPost"), autoReply: t("whatsNewScene.hideBots.autoReply"),
-    post: t("whatsNewScene.hideBots.post"), started: t("whatsNewScene.hideBots.started"), ask: t("whatsNewScene.hideBots.ask"),
+    post: t("whatsNewScene.hideBots.post"), started: t("whatsNewScene.hideBots.started"), reading: t("whatsNewScene.hideBots.reading"), ask: t("whatsNewScene.hideBots.ask"),
   };
 }
 type Story = ReturnType<typeof story>;
@@ -248,10 +229,9 @@ export function HideBotsScene({ at }: SceneProps) {
   const active = (working ? 1 : 0) + (at >= AUTOMATED && at < BRIEFED ? 1 : 0);
   const tiles = [told.hide, told.invest, told.marketing].map((one) => ({ bot: one, unread: false, turn: asks && one.id === INVEST_ID, working: working && one.id === INVEST_ID }));
   const glance = useMemo(() => botGlance({ files: at >= GATHERED ? [told.report] : [] }, [told.session], INVEST_ID), [at, told]);
-  const threads = at >= AUTOMATED ? 3 : at >= SENT ? 2 : 1;
+  const threads = at >= AUTOMATED ? 3 : at >= STARTED ? 2 : 1;
   const parts: DeskBotPart[] = [{ project: NOTES, start: false, threads, recent: [] }];
-  const titles: Record<number, string> = { 8: told.oldPost, 9: told.post, 10: told.autoPost };
-  const rows = postsAt(at, told);
+  const talk = useMemo(() => talkAt(at, told), [at, told]);
   const words = typed(told.post, at);
   const automations = useMemo(() => [automationAt(at, told)], [at, told]);
   const ringing = at >= DUE && at < DUE + RING_MS;
@@ -266,13 +246,13 @@ export function HideBotsScene({ at }: SceneProps) {
         <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md">
           <DeskChatHead bot={told.invest} now={nowParts({ asking: asks ? 1 : 0, reads: 0, active })} />
         </div>
-        {/* Held to the bottom as the room is: a new post comes in under the others, and those past the top move out of view. */}
-        <div className="relative flex min-h-0 flex-1 flex-col justify-end overflow-hidden" data-scene-posts={rows.map((one) => one.number).join(",")}>
+        {/* Held to the bottom as the room is: a new message comes in under the others, and those past the top move out of view. */}
+        <div className="relative flex min-h-0 flex-1 flex-col justify-end overflow-hidden" data-scene-threads={talk.threads.map((one) => one.number).join(",")}>
           <SceneClock minutes={minutesAt(at)} lit={ringing} />
-          <DeskThreadList rows={rows} more={false} open={null} jobs={NO_JOBS} bot={told.invest} empty={null} onMore={noop} onOpen={noop} onCancel={noop} />
+          <SceneTalk bot={told.invest} {...talk} />
         </div>
         <div className="shrink-0 px-md pb-md" data-scene-box={words === "" ? "empty" : "typing"}>
-          <DeskComposer value={words} draft={{ text: words, mentions: [] }} label={t("desk.composer.labelOf", { name: told.invest.name })} placeholder={t("desk.composer.placeholderOf", { name: told.invest.name })} onChange={noop} onSend={noop}>
+          <DeskComposer value={words} draft={{ text: words, mentions: [] }} label={t("desk.composer.labelOf", { name: told.invest.name })} placeholder={t("desk.talk.to", { name: told.invest.name })} onChange={noop} onSend={noop}>
             <DeskAgentBar agents={AGENTS} selection={selection} onAgent={noop} onModel={noop} onEffort={noop} />
           </DeskComposer>
         </div>
@@ -281,10 +261,8 @@ export function HideBotsScene({ at }: SceneProps) {
         <GlancePanel
           glance={glance}
           week={<BotWeekLine read={{ state: "ready", week: WEEK, failed: false }} onOpen={noop} />}
-          projects={sceneProjects(glance, parts)}
+          projects={sceneProjects(parts)}
           automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
-          threadLabel={(thread) => `#${thread} ${titles[thread] ?? ""}`}
-          onMission={noop}
           onFile={noop}
           onFold={noop}
         />
@@ -318,7 +296,6 @@ function AgentMenu({ at, place }: { at: number; place: { right: number; bottom: 
 }
 
 const noop = () => undefined;
-const NO_JOBS: Readonly<Record<string, DeskJob>> = {};
 
 /** The operator's words as typed by `at`, a whole letter at a time; empty before typing and once sent. */
 function typed(words: string, at: number): string {
@@ -328,22 +305,29 @@ function typed(words: string, at: number): string {
 }
 
 /**
- * The room's posts at `at`, oldest first as the room lists them: the earlier one, answered; then the operator's post,
- * in progress, at work, then asking; then the automation's 08:30 post, worked on and answered.
+ * The conversation at `at`: yesterday's request with its thread; then the operator's words, the bot's answer and the
+ * thread it opened for them, at work, then asking; then the automation's 08:30 words with its thread, worked on and done.
+ * A line says how long ago on the reader's own clock (`AgoWords`), so its time is moved by `shift`, which puts the
+ * scene's last moment (08:31) at the reader's now.
  */
-function postsAt(at: number, told: Story): DeskThreadRow[] {
-  // Yesterday's post ran on Claude Code; the posts after the switch run on Codex.
-  const earlier = row(8, told.oldPost, NOW - DAY - 2 * 60 * MINUTE, { state: "done", mark: "done", mark_read: true, replies: 1, sessions: 1, preview: { kind: "text", text: told.oldReply } }, told.shift);
-  const opener = { ...AUTOMATION, name: told.autoName };
-  const codex = { agent: "codex" as const };
-  const briefing = at < AUTOMATED ? null
-    : at < BRIEFED ? row(10, told.autoPost, BRIEFING_AT, { ...codex, opener }, told.shift)
-      : row(10, told.autoPost, BRIEFING_AT, { ...codex, opener, state: "done", mark: "done", replies: 1, sessions: 1, preview: { kind: "text", text: told.autoReply } }, told.shift);
-  const post = at < SENT ? null
-    : at < STARTED ? row(9, told.post, NOW, codex, told.shift)
-      : at < ASKS ? row(9, told.post, NOW, { ...codex, state: "working", replies: 1, sessions: 1, preview: { kind: "text", text: told.started } }, told.shift)
-        : row(9, told.post, NOW, { ...codex, state: "asking", mark: "turn", unread: true, replies: 2, sessions: 1, preview: { kind: "text", text: told.ask } }, told.shift);
-  return [earlier, post, briefing].filter((one): one is DeskThreadRow => one !== null);
+function talkAt(at: number, told: Story): { items: DeskItem[]; threads: DeskThreadRow[]; asks: DeskThreadAsk[]; working: ThreadTurnLine | null } {
+  // Yesterday's work ran on Claude Code; what comes after the switch runs on Codex.
+  const yesterday = NOW - DAY - 2 * 60 * MINUTE;
+  const items: DeskItem[] = [sceneSaid(1, told.oldPost, yesterday), sceneAnswer(2, "claude", told.oldReply, yesterday + MINUTE)];
+  const threads: DeskThreadRow[] = [];
+  const asks: DeskThreadAsk[] = [];
+  if (at >= SENT) items.push(sceneSaid(3, told.post, NOW));
+  if (at >= STARTED) {
+    items.push(sceneAnswer(4, "codex", told.started, NOW + MINUTE));
+    const asking = at >= ASKS;
+    threads.push(sceneThread(9, INVEST_ID, told.session.title, NOW, 4, { agent: "codex", sessions: 1, ...(asking ? { state: "asking", mark: "turn", unread: true } : { state: "thinking", mark: "going", working_line: told.reading }) }));
+    if (asking) asks.push({ id: "desk:9:4", thread: 9, bot: INVEST_ID, title: told.session.title, since_unix_ms: BRIEFING_AT + told.shift, ask: { kind: "question", line: told.ask } });
+  }
+  if (at >= AUTOMATED) {
+    items.push(sceneSaid(5, told.autoPost, BRIEFING_AT, { ...AUTOMATION, name: told.autoName }));
+    threads.push(sceneThread(10, INVEST_ID, told.autoName, BRIEFING_AT, 5, { agent: "codex", last_reply_at_unix_ms: BRIEFING_AT + MINUTE + told.shift, ...(at < BRIEFED ? { state: "thinking", mark: "going" } : { mark: "done", unread: true, preview: { kind: "text", text: told.autoReply } }) }));
+  }
+  return { items, threads, asks, working: at >= SENT && at < STARTED ? { phase: "thinking", since: null } : null };
 }
 
 /**

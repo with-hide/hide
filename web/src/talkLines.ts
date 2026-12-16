@@ -1,0 +1,135 @@
+// A bot's lasting conversation and the threads started from its messages (contract B1, B5): which conversation a bot
+// has, which message each thread's line stands under, which lines fold, and what a line says. The core decides a
+// thread's state and its mark; this only says where its line stands and how it reads, once, for every screen.
+
+import type { TFunction } from "i18next";
+import { threadTurnLine, type DeskJob, type ThreadTurnLine } from "./desk";
+import { botThreads } from "./deskBots";
+import { previewText } from "./deskThreads";
+import { missionCounts } from "./missions";
+import { deskAskLine, type DeskAskWords } from "./ownAsks";
+import type { DeskLiveTurn, DeskThreadBlocked, DeskThreadRow, DeskThreadsSection, Mission } from "./snapshot";
+import { childHold, childMissionLine, childSessionsLine } from "./threadChildWork";
+
+/** Bot `bot`'s lasting conversation; null before its first message. */
+export function conversationRow(section: Pick<DeskThreadsSection, "bots"> | null | undefined, bot: string): DeskThreadRow | null {
+  return botThreads(section, bot)?.conversation ?? null;
+}
+
+/** The threads a window knows were started from messages, by the message's item, each message's in the order they were opened. */
+export type StartedThreads = ReadonlyMap<number, readonly DeskThreadRow[]>;
+
+/** The row of two with the greater `rev`: a page's copy never takes the place of a newer one the section sent. */
+const newer = (a: DeskThreadRow | undefined, b: DeskThreadRow): DeskThreadRow => (a && a.rev >= b.rev ? a : b);
+
+/** `held` with every row of `rows` started from conversation `conversation`, the newer copy of each. */
+export function withStarted(held: ReadonlyMap<number, DeskThreadRow>, rows: readonly DeskThreadRow[], conversation: number): ReadonlyMap<number, DeskThreadRow> {
+  let next: Map<number, DeskThreadRow> | null = null;
+  for (const row of rows) {
+    if (row.origin?.conversation !== conversation) continue;
+    const kept = newer(held.get(row.number), row);
+    if (kept === held.get(row.number)) continue;
+    next ??= new Map(held);
+    next.set(row.number, kept);
+  }
+  return next ?? held;
+}
+
+export function startedByItem(rows: Iterable<DeskThreadRow>): StartedThreads {
+  const byItem = new Map<number, DeskThreadRow[]>();
+  for (const row of rows) {
+    if (!row.origin) continue;
+    const list = byItem.get(row.origin.item);
+    if (list) list.push(row);
+    else byItem.set(row.origin.item, [row]);
+  }
+  for (const list of byItem.values()) list.sort((a, b) => a.at_unix_ms - b.at_unix_ms || a.number - b.number);
+  return byItem;
+}
+
+/** From this many lines under one message on, the finished ones fold into one (contract, drawing 00). */
+export const LINES_FOLD = 4;
+
+/**
+ * What its agent being signed out, off or not installed holds up: a turn that stopped or a message that waits. A thread
+ * at rest, or one that asks, holds nothing up, so its line reads as ever, and its box says why it cannot send once open.
+ */
+export function heldUp(row: Pick<DeskThreadRow, "state" | "blocked">): DeskThreadBlocked | null {
+  return row.state === "stopped" || row.state === "waiting" ? row.blocked : null;
+}
+
+/** Whether nothing of the thread runs, waits or is left to read: what `지난 스레드 n개 더 보기` folds. */
+export function pastThread(row: Pick<DeskThreadRow, "state" | "unread" | "mark" | "child_work">): boolean {
+  return row.state === "done" && !row.unread && !row.child_work && (row.mark === "quiet" || row.mark === "unknown");
+}
+
+/** The lines drawn under one message and how many past ones fold: all of them under four, and the one open at the right always. */
+export function shownLines(rows: readonly DeskThreadRow[], open: number | null, unfolded: boolean): { shown: readonly DeskThreadRow[]; folded: number } {
+  if (unfolded || rows.length < LINES_FOLD) return { shown: rows, folded: 0 };
+  const shown = rows.filter((row) => row.number === open || !pastThread(row));
+  return { shown, folded: rows.length - shown.length };
+}
+
+/** What a line reads of its thread's 내 차례 line: the words, and since when. */
+export type LineAsk = { ask: DeskAskWords; since_unix_ms: number };
+
+/** How a line reads: the colour its second line takes, and whether its title stands back. */
+export type LineTone = "ask" | "read" | "stop" | "quiet";
+
+/** What a thread's line says under its title: the words, their tone, or the turn its agent runs now (`WorkingLine`). */
+export type LineWords = { tone: LineTone; text: string | null; turn: ThreadTurnLine | null };
+
+const BLOCKED = {
+  agent_off: "desk.line.blocked.agent_off",
+  not_installed: "desk.line.blocked.not_installed",
+  signed_out: "desk.line.blocked.signed_out",
+  node_missing: "desk.line.blocked.node_missing",
+  install_failed: "desk.line.blocked.install_failed",
+} as const satisfies Record<DeskThreadBlocked, string>;
+
+/**
+ * A line's second line, the first that holds (drawing 00): what only the operator can undo (its agent signed out, off or
+ * not installed), what it asks, read or not, its agent's turn or its wait for a seat, that its answer did not finish,
+ * else Hide AI's line about its last reply. `ask` is its 내 차례 line, `resting` the same one once read.
+ */
+export function lineWords(row: DeskThreadRow, at: { ask: LineAsk | null; resting: LineAsk | null; live: DeskLiveTurn | null; agent: string; jobs: Readonly<Record<string, DeskJob>> }, t: TFunction<"translation">): LineWords {
+  const held = heldUp(row);
+  if (held !== null) return { tone: "ask", text: t(BLOCKED[held], { agent: at.agent }), turn: null };
+  if (at.ask) return { tone: "ask", text: deskAskLine(at.ask, t), turn: null };
+  const turn = threadTurnLine(at.live, row, row.state === "asking", row.waiting_since_unix_ms ?? null);
+  if (turn) return { tone: "quiet", text: null, turn };
+  if (at.resting) return { tone: "quiet", text: deskAskLine(at.resting, t), turn: null };
+  if (row.state === "stopped") return { tone: "stop", text: t("desk.notice.turn_failed"), turn: null };
+  return { tone: row.mark === "done" ? "read" : "quiet", text: previewText(row, at.jobs, t)?.text ?? null, turn: null };
+}
+
+/**
+ * What a thread says where it has one line for it (개요, `모든 스레드`, `외부 대화`): as its line in the conversation
+ * (`lineWords`), and while its bot rests over its missions or sessions at work, what they do, the mission's first
+ * (`ThreadChildWork` draws the same two under the conversation's line).
+ */
+export function rowWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1] & { mission: Mission | null }, t: TFunction<"translation">): LineWords {
+  const words = lineWords(row, at, t);
+  const work = words.tone === "quiet" && words.turn === null ? (row.child_work ?? null) : null;
+  if (!work) return words;
+  const more = (name: string, count: number) => (count > 0 ? `${name} ${t("desk.running.more", { count })}` : name);
+  if (at.mission) {
+    const { done, total } = missionCounts(at.mission);
+    const now = childMissionLine(at.mission, row.asking_missions?.includes(at.mission.id) ?? false, t);
+    return { ...words, text: [t("desk.row.mission", { done, total }), now.words && more(now.words, now.more)].filter(Boolean).join(" · ") };
+  }
+  const line = childSessionsLine(work.sessions ?? []);
+  if (!line) return words;
+  const hold = childHold(line.named);
+  return { ...words, text: more([line.named.title, hold && t(hold)].filter(Boolean).join(" · "), line.rest.length) };
+}
+
+/** One reference for a thread everywhere, including a turn whose live start the phone does not receive. */
+export function lineAt(row: DeskThreadRow, words: Pick<LineWords, "turn"> | null, ask: LineAsk | null): number {
+  return words?.turn?.since ?? ask?.since_unix_ms ?? row.moved_at_unix_ms ?? row.last_reply_at_unix_ms ?? row.last_at_unix_ms;
+}
+
+/** Whether the line's answer can be asked for again in place: it stopped, and nothing only the operator can undo holds it. */
+export function lineRetries(row: Pick<DeskThreadRow, "state" | "blocked">): boolean {
+  return row.state === "stopped" && row.blocked === null;
+}

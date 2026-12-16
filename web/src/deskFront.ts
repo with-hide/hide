@@ -4,13 +4,36 @@
 // front keeps what it last drew, so two areas never take the read in turns.
 
 import { createContext } from "react";
+import { useShallow } from "zustand/react/shallow";
 import { deskViewOf } from "./deskDesk";
-import { deskThread } from "./deskRoom";
+import type { DeskRoomWindow } from "./deskRoom";
 import { deskOnScreen } from "./pairView";
-import { sameDetailItem, type DetailItem, type SnapshotRest } from "./snapshot";
+import { sameDetailItem, type DeskThreadsSection, type DetailItem, type SnapshotRest } from "./snapshot";
 import { useShellStore } from "./store";
+import { botThreads } from "./deskBots";
 import { useUiStore } from "./ui";
 import { frontCard, workspaceViewOf } from "./workspace";
+
+/**
+ * The thread whose desk the room shows (operator decision 2026-12-04): the thread at the right, else the bot's lasting
+ * conversation, even before its first message. Older cores only give the number on a conversation row and use null
+ * for rooms with no row. The window names the same desk when opening a file or showing the room.
+ */
+export function deskThread(room: Pick<DeskRoomWindow, "thread" | "bot">, threads: Pick<DeskThreadsSection, "bots"> | null): number | null {
+  const bot = botThreads(threads, room.bot);
+  return room.thread ?? bot?.desk ?? bot?.conversation?.number ?? null;
+}
+
+/** The thread whose desk this window's room shows (`deskThread`). */
+export function deskThreadNow(): number | null {
+  return deskThread(useUiStore.getState().deskRoom, useShellStore.getState().deskThreads);
+}
+
+/** `deskThreadNow`, drawn again when it changes. */
+export function useDeskThread(): number | null {
+  const room = useUiStore(useShallow((s) => ({ bot: s.deskRoom.bot, thread: s.deskRoom.thread })));
+  return useShellStore((s) => deskThread(room, s.deskThreads));
+}
 
 /** Whether `item` is the card the core reads now; a folded desk's card is not, since its read would open the desk again. */
 export function isDeskFront(rest: SnapshotRest | null, item: DetailItem): boolean {
@@ -24,7 +47,7 @@ export function isDeskFront(rest: SnapshotRest | null, item: DetailItem): boolea
  * desk-own-desk B4); elsewhere the lane's.
  */
 export function useDeskFront(item: DetailItem, onDesk: boolean): boolean {
-  const thread = useUiStore((s) => deskThread(s.deskRoom));
+  const thread = useDeskThread();
   return useShellStore((state) => (onDesk ? sameDetailItem(frontCard(deskViewOf(state.rest, thread)), item) : isDeskFront(state.rest, item)));
 }
 

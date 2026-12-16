@@ -156,6 +156,20 @@ export function AutomationFace({ className }: { className?: string }) {
 }
 
 /**
+ * An automation's post in its bot's conversation (contract B16): the bot's own face, since the bot does the work, wearing the
+ * repeat mark where a message wears its agent's logo, cut out of the face as that logo is. Decorative: the automation's
+ * name stands beside it.
+ */
+export function AutomationBotFace({ bot, className }: { bot: DeskBotFaceOf; className?: string }) {
+  return (
+    <span aria-hidden="true" data-automation-face="bot" className={cn("relative flex shrink-0", CORNER.replyAgent, className)}>
+      <span className="flex badge-hole-bottom"><BotFace bot={bot} size="message" /></span>
+      <span className={cn(BOTTOM_BADGE, "items-center justify-center text-foreground")}><RepeatIcon className="size-full" strokeWidth={2.5} /></span>
+    </span>
+  );
+}
+
+/**
  * An outside connection's face (PRD external-connections D-34, B11; final3.html ①, ③): the first letter of its name on a
  * dashed tile, in the slot an automation's face takes, so a post, a row or a request reads as the connection's, never
  * the operator's, and a tile that is no Hide bot. `size` is a thread's message face (`message`), a settings or phone

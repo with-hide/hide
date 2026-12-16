@@ -45,7 +45,7 @@ pub(in crate::runtime) struct Bots {
     pub(super) list: BotList,
     /// `bots.json` could not be read: no bot is made, changed or deleted,
     /// and the file is never written over.
-    unreadable: Option<String>,
+    pub(super) unreadable: Option<String>,
     /// The workers that change each bot's files and the compatibility copy.
     pub(super) files: BotFiles,
     /// Why a bot's Memory could not be turned on (a code a window shows),
@@ -419,7 +419,9 @@ impl Runtime {
             .threads
             .line(thread)
             .and_then(|line| line.bot.as_deref());
-        self.desk_bot_seat_of(self.desk.bots.owner(named))
+        let mut seat = self.desk_bot_seat_of(self.desk.bots.owner(named));
+        seat.brief.conversation = self.desk.threads.exempt(thread);
+        seat
     }
 
     /// What a session of bot `bot` takes from it, a new post's opened ahead
@@ -437,6 +439,7 @@ impl Runtime {
                 })
         });
         let brief = hide_desk::BotBrief {
+            conversation: false,
             name: (!bot.is_default()).then(|| bot.name.clone()),
             words: bot.words.clone(),
             project,
@@ -864,7 +867,12 @@ impl Runtime {
         };
         self.desk_bot_apply(&mut bot, &edit)?;
         let list = &mut self.desk.bots.list;
-        let next_id = list.next_id.checked_add(1).ok_or("desk_bots_full")?;
+        // Both the bot id and its reserved conversation id must round-trip
+        // through the window's number type.
+        if list.next_id >= hide_kit::layout::DESK_CONVERSATION_BASE {
+            return Err("desk_bots_full");
+        }
+        let next_id = list.next_id + 1;
         bot.id = crate::desk::bots::made_id(list.next_id);
         bot.selection = bot.own_selection();
         if list.encoded_bound() + bot.encoded_bound() > crate::desk::bots::READ_CAP as usize {
@@ -942,6 +950,20 @@ impl Runtime {
             .photo
             .clone()
             .filter(|photo| bot.photo.as_ref() != Some(photo));
+        if let Some(number) = self
+            .desk
+            .threads
+            .by_source(&id, crate::model::DeskThreadSource::Conversation)
+            && let Some(line) = self.desk.threads.line_mut(number)
+        {
+            line.text.clone_from(&bot.name);
+            if bot.agent == line.agent && (bot.model != before.model || bot.effort != before.effort)
+            {
+                line.model.clone_from(&bot.model);
+                line.effort.clone_from(&bot.effort);
+            }
+            self.desk.threads.line_changed(number);
+        }
         if let Some(kept) = self.desk.bots.list.get_mut(&id) {
             *kept = bot;
         }
@@ -1272,6 +1294,7 @@ impl Runtime {
             thread,
             session,
             from,
+            ..
         } = room;
         let shown = thread.or(from);
         let bot = shown
@@ -1379,7 +1402,12 @@ impl Runtime {
     /// The bots as `desk.bots` shows them, the default first.
     pub(super) fn desk_bots_snapshot(&self) -> Vec<DeskBotSnapshot> {
         let mut threads = std::collections::HashMap::<&str, u32>::new();
-        for line in self.desk.threads.lines() {
+        for line in self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| !line.is_conversation())
+        {
             *threads
                 .entry(self.desk.bots.owner(line.bot.as_deref()))
                 .or_default() += 1;
@@ -1449,13 +1477,19 @@ impl Runtime {
             .live()
             .map(|bot| DeskBotThreads {
                 bot: bot.id.clone(),
+                desk: super::conversation::number(Some(&bot.id)).expect("live bot id"),
                 ..DeskBotThreads::default()
             })
             .collect();
         let mut parts_by_bot: Vec<super::overview::Parts> =
             by_bot.iter().map(|_| Default::default()).collect();
+        let mut outside_by_bot: Vec<super::overview::Outside> =
+            by_bot.iter().map(|_| Default::default()).collect();
         // Each thread's bot, by its place in `by_bot`.
         let mut owners: HashMap<u64, usize> = HashMap::new();
+        // What was written from outside stands in 외부 대화, and beside it
+        // in 내 차례 alone (bot contract B17).
+        let mut away: std::collections::HashSet<u64> = std::collections::HashSet::new();
         // The lines the section's lists were read from: a leaving bot's are not there.
         let shown = self
             .desk
@@ -1470,25 +1504,45 @@ impl Runtime {
                 continue;
             };
             owners.insert(line.number, index);
+            if line.source.is_some() {
+                away.insert(line.number);
+            }
             let entry = &mut by_bot[index];
             entry.rows_rev = entry.rows_rev.max(self.desk.threads.rev(line.number));
             entry.unread |= calls && line.unread();
             // A source conversation counts in its bot's dot, groups and
             // revision, but stands in none of the list's rows and none of
             // its project parts, whose rows a press filters the list to
-            // (mission-156, E3; review S5).
-            if line.source.is_some() {
+            // (mission-156, E3; review S5). What was written from outside
+            // is a row and counts in its place alone (bot contract B17).
+            outside_by_bot[index].add(line);
+            if line.lasting() {
                 continue;
             }
             entry.more |= at < newest;
             at += 1;
-            parts_by_bot[index].add(line);
+            if line.source.is_none() {
+                entry.listed = entry.listed.saturating_add(1);
+                parts_by_bot[index].add(line);
+            }
         }
         let filters = &self.desk.stored.lane.bot_filters;
+        let standing = self.delivery_tool_connections().unwrap_or_default();
+        for (entry, outside) in by_bot.iter_mut().zip(outside_by_bot) {
+            (entry.outside, entry.outside_more) =
+                outside.compose(|id| standing.iter().any(|one| one == id));
+        }
         for (index, (entry, parts)) in by_bot.iter_mut().zip(parts_by_bot).enumerate() {
-            entry.counts = super::threads::desk_thread_counts(asking, reads, active, |number| {
-                owners.get(&number) == Some(&index)
-            });
+            let own = |number: u64| owners.get(&number) == Some(&index);
+            entry.counts = crate::model::DeskThreadCounts {
+                asking: super::threads::desk_thread_counts(asking, &[], &[], own).asking,
+                ..super::threads::desk_thread_counts(&[], reads, active, |number| {
+                    own(number) && !away.contains(&number)
+                })
+            };
+            entry.outside_unread = reads
+                .iter()
+                .any(|number| own(*number) && away.contains(number));
             entry.turn = entry.counts.asking > 0;
             let start = self
                 .desk

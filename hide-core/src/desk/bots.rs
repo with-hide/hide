@@ -36,12 +36,23 @@ pub(crate) fn made_id(number: u64) -> String {
 }
 
 /// The canonical decimal spelling a made bot receives, and one folder name.
-fn made_number(id: &str) -> Option<u64> {
+pub(crate) fn made_number(id: &str) -> Option<u64> {
     let decimal = id.strip_prefix(MADE_BOT_PREFIX)?;
     if !matches!(decimal.as_bytes().first(), Some(b'1'..=b'9')) {
         return None;
     }
-    decimal.parse().ok()
+    decimal
+        .parse()
+        .ok()
+        .filter(|&id| id < hide_kit::layout::DESK_CONVERSATION_BASE)
+}
+
+pub(crate) fn checked_conversation_number(bot: Option<&str>) -> Option<u64> {
+    let id = match bot {
+        None | Some(DEFAULT_BOT) => 0,
+        Some(id) => made_number(id)?,
+    };
+    Some(hide_kit::layout::DESK_CONVERSATION_BASE + id)
 }
 
 const SCHEMA_VERSION: u32 = 1;

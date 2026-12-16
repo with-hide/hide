@@ -37,13 +37,14 @@ export function ScreenHead({ title, line, action, ...data }: { title: ReactNode;
 
 /**
  * A list section's head (a group of the agent list, the 에이전트 tab's bot section): its title and how many it holds, 내 차례's in
- * the warning colour. One part draws every head of a list, so none folds or reads apart from the others.
+ * the warning colour. One part draws every head of a list, so none folds or reads apart from the others. `end` stands the count at
+ * the row's right, over the numbers and times its rows end with.
  */
-export function SectionHead({ title, count, warning = false }: { title: ReactNode; count: number; warning?: boolean }) {
+export function SectionHead({ title, count, warning = false, end = false }: { title: ReactNode; /** None while how many there are is not known. */ count: number | null; warning?: boolean; end?: boolean }) {
   return (
-    <h2 className={cn("flex gap-sm pb-xs text-subhead", warning ? "font-semibold text-warning" : "text-muted-foreground")}>
+    <h2 className={cn("flex gap-sm pb-xs text-subhead", end && "justify-between", warning ? "font-semibold text-warning" : "text-muted-foreground")}>
       <span>{title}</span>
-      <span className="font-mono" data-phone-group-count={count}>{count}</span>
+      {count === null ? null : <span className="font-mono" data-phone-group-count={count}>{count}</span>}
     </h2>
   );
 }
@@ -164,7 +165,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
   /** What stands after the field, before stop and send, such as a Hide Bot thread's context share. */
   trail?: ReactNode;
   input?: Omit<ComponentProps<typeof Input>, "value" | "onChange" | "placeholder" | "disabled"> & DataProps;
-  send?: DataProps;
+  send?: DataProps & { "aria-label"?: string };
   /** ■ beside send while the agent works (PRD desk-queue B33); send then puts the words in the waiting line (B32). */
   onStop?: () => void;
   /** ■ was pressed and is on its way, or waits for what was sent before it: drawn taken. */
@@ -211,7 +212,7 @@ export function Composer({ value, onChange, onSubmit, placeholder, disabled, sen
             <SquareIcon aria-hidden="true" className="size-(--size-icon) fill-current" />
           </Button>
         ) : null}
-        <Button {...send} variant="secondary" size="icon" type="submit" aria-label={t("mobile.send")} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
+        <Button variant="secondary" size="icon" type="submit" aria-label={t("mobile.send")} {...send} disabled={sendDisabled} className="size-(--size-touch-target) shrink-0 rounded-full">
           <ArrowUpIcon aria-hidden="true" className="size-(--size-icon-lg)" />
         </Button>
       </div>

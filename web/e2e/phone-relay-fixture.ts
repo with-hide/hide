@@ -134,6 +134,8 @@ export async function startPhoneRelay(port = 0) {
     /** Hide Bot's room with the desktop's agents and picks, its threads read and its picks kept (`phone-bot-room-fixture.ts`, mission-135);
      * `agentsOff`, no agent switched on, so a bot with no pick has none. */
     botRoom: false, botAuthors: false, agentsOff: false,
+    /** The bot has its lasting conversation (mission-160); without it the computer is an older one, whose bots keep a list of posts. */
+    botTalk: false,
     /**
      * Files (mission-135 phone-files): the hello says the computer takes a reply's files (`attachments`) and a bot post's, and reads a
      * sent picture back by its stored name (`sentFiles`); `sent` holds the pictures Hide kept as sent files by that name, those this
@@ -157,7 +159,7 @@ export async function startPhoneRelay(port = 0) {
     if (!upload?.ended) return undefined;
     state.sent.set(`${stage}-${upload.name}`, Buffer.concat(upload.parts));
     return upload.name;
-  }, () => state.threadMade, () => state.tray, () => state.botAuthors);
+  }, () => state.threadMade, () => state.tray, () => state.botAuthors, () => state.botTalk);
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { AgentDesktopError, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
 import { ActHost, actHostCall, type ActReader } from "./actHost";
 import type { PressMarker } from "./arrow";
-import { isActResult, parseActRequest, type ActConfirm, type ActPicked, type ActReadView, type ActResult } from "./contract";
+import { isActResult, parseActRequest, type ActConfirm, type ActPicked, type ActReadView, type ActRequest, type ActResult } from "./contract";
 import { tryOf, type EndedAct } from "../notes/appNotes";
 import { insertedInto, isWritable, readBox } from "./box";
 import { findSameNode } from "./find";
@@ -1299,6 +1299,17 @@ describe("ActHost", () => {
       expect(await pressing({}, calendar({ search: { value: "회의" } }), "@x:day")).toMatchObject({ code: "pressed", presses: 1 });
     });
 
+    it("presses a row with no name by its words, though wrappers with no name stand at the same place", async () => {
+      // A list's entry with the part a click lands on inside it, and a page's plain row, each inside a wrapper of its own size.
+      const row = (n: number, entry: boolean): AdNode => {
+        const part: AdNode = { ref_id: `@x:row${n}`, role: "group", available_actions: ["Click"], bounds: at(20, 100 + n * 30, 300, 24), children: [{ role: "statictext", value: `# 항목 ${n}`, bounds: at(30, 104 + n * 30, 80, 16) }] };
+        const held: AdNode = entry ? { ref_id: `@x:entry${n}`, role: "treeitem", name: `항목 ${n}`, available_actions: ["Select"], bounds: part.bounds, children: [part] } : part;
+        return { role: "group", bounds: part.bounds, children: [held] };
+      };
+      const page: AdNode = { role: "webarea", bounds: at(0, 30, 800, 570), children: [{ role: "group", bounds: at(0, 90, 800, 300), children: [{ role: "outline", bounds: at(0, 90, 400, 100), children: [row(0, true), row(1, true)] }, row(2, false), row(3, false)] }] };
+      for (const n of [0, 1, 2, 3]) expect(await pressing({}, [page], `@x:row${n}`), `row ${n}`).toEqual({ code: "pressed", asked: 0, presses: 1 });
+    });
+
     it("presses ten links of a page beside a search box that still holds its words, asking nothing", async () => {
       const links = Array.from({ length: 10 }, (_, n): AdNode => ({ ref_id: `@x:link${n}`, role: "link", name: `결과 ${n + 1}`, available_actions: ["Click"], bounds: at(20, 100 + n * 30, 400, 24) }));
       const page: AdNode = { role: "webarea", bounds: at(0, 30, 800, 570), children: [{ role: "group", bounds: at(0, 30, 800, 60), children: [{ ref_id: "@x:q", role: "textfield", name: "Search", value: "단축키 묻기", available_actions: ["SetValue", "TypeText"], bounds: at(20, 40, 400, 24) }, { role: "button", name: "", available_actions: ["Click"], bounds: at(430, 40, 30, 24) }] }, { role: "list", bounds: at(0, 90, 800, 500), children: links.map((link) => ({ role: "listitem", bounds: link.bounds, children: [link] })) }] };
@@ -1792,6 +1803,62 @@ describe("ActHost after a write and around drafts", () => {
     return root.children!.find((node) => node.name === "Composer")!.children![0]!;
   };
   const presses = (world: FakeWorld) => world.clickCalls.length + world.pressCalls.length;
+
+  // A page's message box before its history, as some chats draw it: the send beside it is asked, and so is its Return in
+  // a form or a box that picks from a list; a one-line box with nothing that sends beside it is a known limit (no card).
+  describe("a Return or a send beside a list", () => {
+    const page = (snapshot: AdSnapshot): AdNode => snapshot.tree.children!.find((node) => node.role === "webarea")!;
+    const reorder = (snapshot: AdSnapshot) => {
+      const [list, , box] = page(snapshot).children!;
+      page(snapshot).children = [box!, list!];
+    };
+    const sendOf = async (world: Partial<FakeWorld>, action: ActRequest["action"]) => {
+      const harness = makeHarness({ browser: true, focus: "field", fieldValue: "x", ...world });
+      await readNow(harness);
+      const result = await harness.act({ ...conversation, action });
+      return [result.status, harness.world.messages.length];
+    };
+    it("asks the unlabelled send beside a box with a list after it", async () => {
+      expect(await sendOf({ sendName: "↑", change: reorder }, { kind: "click", ref: "@s1:e4" })).toEqual(["needs_confirm", 1]);
+    });
+    it("asks a Return in a combobox beside a send, and in a form's box whose list is open", async () => {
+      const combo = (snapshot: AdSnapshot) => void Object.assign(composer(snapshot), { role: "combobox", states: ["focused", "collapsed"], available_actions: ["SetValue", "TypeText"] });
+      expect(await sendOf({ change: combo }, { kind: "press", key: "return" })).toEqual(["needs_confirm", 1]);
+      const form = (snapshot: AdSnapshot) => {
+        const part = page(snapshot).children!.find((node) => node.name === "Composer")!;
+        part.role = "form";
+        composer(snapshot).states = ["focused", "expanded"];
+      };
+      expect(await sendOf({ change: form }, { kind: "press", key: "return" })).toEqual(["needs_confirm", 1]);
+    });
+    it("asks a Return in a one-line box whose own tools sit in a part of their own beside its send", async () => {
+      const wrap = (snapshot: AdSnapshot) => {
+        const part = page(snapshot).children!.find((node) => node.name === "Composer")!;
+        const [field, emoji, send] = part.children!;
+        part.children = [{ role: "group", bounds: { x: 20, y: field!.bounds!.y, width: 660, height: 40 }, children: [field!, emoji!] }, send!];
+      };
+      expect(await sendOf({ change: wrap }, { kind: "press", key: "return" })).toEqual(["needs_confirm", 1]);
+    });
+    it("asks a Return in a one-line box beside a hidden list of suggestions, and beside a list of its own buttons", async () => {
+      const arrange = (shape: (field: AdNode, emoji: AdNode, send: AdNode) => AdNode[]) => (snapshot: AdSnapshot) => {
+        const part = page(snapshot).children!.find((node) => node.name === "Composer")!;
+        const [field, emoji, send] = part.children!;
+        part.children = shape(field!, emoji!, send!);
+      };
+      const hiddenList = arrange((field, _emoji, send) => [{ role: "group", bounds: field.bounds, children: [field, { role: "listbox", states: ["hidden"], bounds: field.bounds }] }, send]);
+      expect(await sendOf({ change: hiddenList }, { kind: "press", key: "return" })).toEqual(["needs_confirm", 1]);
+      const listed = arrange((field, emoji, send) => [field, { role: "list", bounds: send.bounds, children: [{ role: "listitem", children: [emoji] }, { role: "listitem", children: [send] }] }]);
+      expect(await sendOf({ change: listed }, { kind: "press", key: "return" })).toEqual(["needs_confirm", 1]);
+    });
+    it("takes a Return in a one-line box alone before a list as no send: a known limit", async () => {
+      const alone = (snapshot: AdSnapshot) => {
+        reorder(snapshot);
+        const part = page(snapshot).children![0]!;
+        part.children = [part.children![0]!];
+      };
+      expect(await sendOf({ sendName: "↑", change: alone }, { kind: "press", key: "return" })).toEqual(["ok", 2]);
+    });
+  });
 
   // Anything not positively empty, or not read whole, may be what an unlabelled button sends.
   const unknownOrDraft: Record<string, (snapshot: AdSnapshot) => void> = {

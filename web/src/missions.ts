@@ -462,7 +462,7 @@ export function missionTally(mission: Mission): { done: number; next: number } {
  * What a mission does now, in a few words, for a row or a line that lists it (Doop ⑬, a bot thread's reply bar): what
  * it asks the operator (the Conductor's decision, or the node raised to them), else the node at work.
  */
-export function missionNow(mission: Mission): string | null {
+export function missionNow(mission: MissionBrief): string | null {
   const [first] = turnItems(mission, () => null);
   if (first?.kind === "decision") return mission.decision;
   if (first && "node" in first) return first.node.title;
@@ -474,7 +474,7 @@ export function missionNow(mission: Mission): string | null {
  * operator first, else `<first> 외 k`; nothing with no worker at it. The count
  * is left to the children button's marks beside it.
  */
-export function missionWorkLine(mission: Mission, t: TFunction<"translation">): { decision: boolean; text: string } | null {
+export function missionWorkLine(mission: MissionBrief, t: TFunction<"translation">): { decision: boolean; text: string } | null {
   // An answered decision on its way to the Conductor stays the line, without the operator's `!` and colour (B3).
   if (mission.decision && missionOpen(mission)) return decisionAnswered(mission) ? { decision: false, text: mission.decision } : { decision: true, text: `! ${mission.decision}` };
   if (!missionOpen(mission)) return null;

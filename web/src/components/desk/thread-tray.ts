@@ -53,15 +53,15 @@ const NO_GONE: ReadonlySet<string> = new Set();
 /**
  * The tray's questions and running work for a thread and where a press on one goes. `head` is the page's first post (null while
  * no page is held) and `items` the messages it holds, `more` whether pages before them exist and `earlier` reads the one before.
- * `folds` is whether `×` puts the question away (the page's `question_folds`); a card that waits, a session's call and a
- * mission's question stand until answered, and `held`, the question the thread holds under such an ask (the page's
+ * `folds` is whether `×` puts the question away (the page's `question_folds`); a card that waits and a
+ * mission's question stand until answered, while a held question and a session's call fold, and `held`, the question the thread holds under another ask (the page's
  * `held_question`), is listed after it, where `×` folds it. A question a session the thread started asks opens that session (`onSessionAsk`)
  * where the screen can, and nothing where it cannot (the phone, B40); a mission's question opens the mission (`onMission`), or,
  * null, is left to the mission's own card the screen draws over the box (the desktop's `ThreadMissionAsk`), never drawn twice.
  * `onOpen` is a running session's press, `face` how the screen draws one, and `onMissing` hears of a question that names no
  * message.
  */
-export function useThreadTray<C extends RunningChild>({ question, folds, held, head, items, more, earlier, work, onSessionAsk, onMission, onOpen, face, onMissing }: {
+export function useThreadTray<C extends RunningChild>({ question, folds, held, head, items, more, earlier, reach, work, onSessionAsk, onMission, onOpen, face, onMissing }: {
   question: TrayQuestion | null;
   folds: boolean;
   held: TrayQuestion | null;
@@ -69,13 +69,15 @@ export function useThreadTray<C extends RunningChild>({ question, folds, held, h
   items: readonly Held[];
   more: boolean;
   earlier: () => void;
+  /** Reads straight back to an item, however far; without it a place far back is paged to. */
+  reach?: (item: number) => void;
   work: RunningWork<C> | null;
   onSessionAsk?: (pane: string) => void;
   onMission: ((mission: string) => void) | null;
   onOpen: (item: RunningItem<C>) => void;
   face: SessionFace<C>;
   onMissing?: (question: string) => void;
-}): { asks: readonly AskLine[]; gone: ReadonlySet<string>; onGo: (ask: AskLine) => void; lit: string | null; running: TrayRunning<C> | null; goTo: { item: number; press: number } | null; onGoEnd: () => void; goItem: (item: number) => void } {
+}): { asks: readonly AskLine[]; gone: ReadonlySet<string>; onGo: (ask: AskLine) => void; lit: string | null; running: TrayRunning<C> | null; goTo: { item: number; press: number } | null; onGoEnd: () => void; goItem: (item: number, exact?: boolean) => void } {
   const { t } = useInterfaceTranslation();
   // A mission's question the screen's own card draws is not listed again.
   const first = question && !(question.ask.kind === "mission" && onMission === null) ? question : null;
@@ -138,11 +140,13 @@ export function useThreadTray<C extends RunningChild>({ question, folds, held, h
   const seekHeld = destination !== null && holds(destination);
   useEffect(() => {
     if (seek === null || seekHeld) return;
-    if (more) earlier();
+    if (more && reach && !seek.body) reach(seek.item);
+    else if (more) earlier();
     else setSeek(null);
   }, [seek, seekHeld, head, items, more, earlier]);
   // A record line's source chip goes to the item its turn answered, the reply that follows it in view (PRD
-  // bot-thread-analysis B10), paging back as a question's press does.
-  const goItem = (item: number) => go(item, `item:${item}`, true);
+  // bot-thread-analysis B10), paging back as a question's press does; `exact` goes to the item itself, the message a
+  // thread started from (contract B23).
+  const goItem = (item: number, exact = false) => go(item, `item:${item}`, !exact);
   return { asks, gone, onGo, lit, running, goTo: seekHeld ? { item: destination!, press: seek!.press } : null, onGoEnd: () => setSeek(null), goItem };
 }

@@ -43,16 +43,26 @@ describe("useDeskTyping", () => {
     const told: [DeskTypingBox, boolean][] = [];
     const tell = (box: DeskTypingBox, typing: boolean) => told.push([box, typing]);
     let edit: (text: string) => void = () => undefined;
-    function Box(props: { box: DeskTypingBox; text: string }) {
-      edit = useDeskTyping(props.box, props.text, tell);
+    function Box(props: { box: DeskTypingBox; text: string; open?: boolean }) {
+      edit = useDeskTyping(props.box, props.text, tell, props.open);
       return null;
     }
     const host = document.createElement("div");
     const root = createRoot(host);
     onTestFinished(() => act(() => root.unmount()));
-    const show = (box: DeskTypingBox, text: string) => act(() => root.render(createElement(Box, { box, text })));
+    const show = (box: DeskTypingBox, text: string, open = true) => act(() => root.render(createElement(Box, { box, text, open })));
     return { told, show, edit: (text: string) => act(() => edit(text)), unmount: () => act(() => root.unmount()) };
   }
+
+  // Review round 2, O2 (R-103): a box folded behind the other lets its agent go, and written in again once it unfolds.
+  it("tells false when its box folds behind the other and true again when it unfolds with words", () => {
+    const box = mounted();
+    box.show({ thread: 7 }, "");
+    box.edit("실제 사례로");
+    box.show({ thread: 7 }, "실제 사례로", false);
+    box.show({ thread: 7 }, "실제 사례로", true);
+    expect(box.told).toEqual([[{ thread: 7 }, true], [{ thread: 7 }, false], [{ thread: 7 }, true]]);
+  });
 
   it("tells at the first edit and when the sent box empties", () => {
     const box = mounted();

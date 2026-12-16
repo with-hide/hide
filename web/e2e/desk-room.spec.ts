@@ -282,7 +282,7 @@ test("the session's Explorer opens a file on Desk's desk as its checkout's own d
     fs.writeFileSync(path.join(path.dirname(file), "mockup.html"), "<title>목업</title>");
     await page.locator('[data-desk-tab-panel] [data-explorer-row$="/mockup.html"]').dblclick();
     await expect(page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]')).toHaveAttribute("data-tab-kind", "browser");
-    await withControl(desk.daemon, (control) => control.until((rest) => rest.browser_views?.some((view) => view.path === "hide:desk" && view.url?.endsWith("/mockup.html")) || undefined, "the file's page on Desk's desk"));
+    await withControl(desk.daemon, (control) => control.until((rest) => rest.browser_views?.some((view) => view.path === `hide:desk/thread/${2 ** 52}` && view.url?.endsWith("/mockup.html")) || undefined, "the file's page on Desk's desk"));
   } finally {
     desk.daemon.stop();
     desk.engine.stop();

@@ -6,9 +6,9 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // layout. Every selector is a lookup: the snapshot carries every tab's layout,
 // so a tab switch never draws a waiting state (PRD S2 B3).
 
-import type { AgentLogoMode, DeskMentionThread, DeskThreadOpener, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
+import type { AgentLogoMode, DeskMentionThread, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadsPage as WireThreadsPage, DeskOutsidePlace, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
 
-export type { DeskThreadOpener, ThreadSource } from "./generated/hided-ws";
+export type { DeskOutsidePlace, DeskThreadHit, DeskThreadSpot, DeskThreadsRead, DeskThreadsSearch, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadStart, ThreadSource } from "./generated/hided-ws";
 
 /** The status codes the core sends in `status_code`; the catalogs name one word for each (agents.status.*). */
 export type AgentStatusCode = "error" | "question" | "approval" | "working" | "done" | "idle" | "unknown" | "starting" | "waiting" | "unfinished" | "stopped" | "attached" | "sleeping" | "waking" | "sleep_failed";
@@ -3644,7 +3644,7 @@ export type DeskItem =
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /** The thread's profile changed: its next turn opens a new session in that profile's account, carrying the conversation; `name` is null for the built-in one (mission-132). */
-  | { kind: "profile"; id: number; name: string | null }
+  | { kind: "profile"; id: number; name: string | null; agent?: DeskAgentId }
   /**
    * A request the agent made that waits for the operator (D-92): `options`
    * are the agent's own answers in its order, `chosen` the kind of the one
@@ -3655,9 +3655,9 @@ export type DeskItem =
   /** `detail` is the install's last line, the sign-in command for `login_needed`, or the agent's own reason for `turn_failed` when it gave one. */
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; detail: string | null }
   /** A letter Desk sent a running session (B16): handed work when `letter_kind` is `request`; no state, no place. `line` is its first line and `body` the whole letter (cut at 4 KiB; absent on one kept before it was); `read` once its runtime took it in; `mark` is the recipient row's now, for its chip. */
-  | { kind: "handed"; id: number; agent_id: string; pane_id: string; name: string; project: string | null; letter_kind: string; line: string; body?: string; letter_id: string | null; read: boolean; agent_kind: string | null; mark: RowMark | null }
+  | { kind: "handed"; id: number; thread?: number; agent_id: string; pane_id: string; name: string; project: string | null; letter_kind: string; line: string; body?: string; letter_id: string | null; read: boolean; agent_kind: string | null; mark: RowMark | null }
   /** A letter a session the thread started sent the thread, its parent (PRD Hide Bot 2 B16): the sender's line, not the operator's post; `body` the whole letter, absent when it is its first line. */
-  | { kind: "letter"; id: number; agent_id: string; pane_id: string; name: string; letter_kind: string; line: string; body?: string; letter_id: string; at_ms: number; agent_kind: string | null; mark: RowMark | null }
+  | { kind: "letter"; id: number; thread?: number; agent_id: string; pane_id: string; name: string; letter_kind: string; line: string; body?: string; letter_id: string; at_ms: number; agent_kind: string | null; mark: RowMark | null }
   /**
    * Hide's line for a session the thread started that ended its turn without a report, a question or a block to the
    * thread (operator decision 2026-12-03): `end` is how (`contracts/snapshot-wire-enums.json`: `session_end`; `done`,
@@ -4026,10 +4026,10 @@ export type DeskBot = {
 export type DeskThreadCounts = { asking: number; reads: number; active: number };
 
 /**
- * One bot's threads over all of them (B2, B7): its tile's dots, its room's head, 개요's first line and `개요 › 지금`
+ * One bot's threads over all of them (B2, B7): its tile's dots, its room's head and 개요's groups
  * (`counts`) and its 개요's parts, which the core composes from every thread of the bot (absent from a core before them).
  */
-export type DeskBotThreads = { bot: string; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number };
+export type DeskBotThreads = { bot: string; desk?: number; rows_rev?: number; conversation?: DeskThreadRow | null; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number; /** How many threads `모든 스레드` lists, every one started in Hide; a core that sends it takes `threads` (contract B20). */ listed?: number; /** Where talk from outside came from (`외부 대화`, contract B17), its hotkey first, then the one that moved last first. */ outside?: DeskOutsidePlace[]; outside_more?: number; /** A thread from outside has an answer not read yet; it counts in no group but 내 차례 (`counts`), so 외부 대화's line says it. */ outside_unread?: boolean };
 
 /**
  * A project a thread worked in as every screen names it (operator 2026-12-04, drawing ⑫): the catalog's name while
@@ -4179,8 +4179,9 @@ export type DeskThreadRow = {
   bot?: string;
   /** Who wrote its post: the operator, or an automation, with its name and the day it posted (PRD bot-automation D-07, D-16). */
   opener: DeskThreadOpener;
-  /** The place it is its bot's source conversation of (mission-156, E3): it rides in the section's `sources`, never the list's rows; absent for an ordinary thread. */
-  source?: DeskThreadSource;
+  /** Centre in bots[].conversation, hotkey in sources, outside posts in the pageable rows. */
+  source?: DeskThreadPlace;
+  origin?: DeskThreadOrigin;
   at_unix_ms: number;
   last_at_unix_ms: number;
   last_reply_at_unix_ms?: number;
@@ -4333,6 +4334,11 @@ export type DeskThreadsSection = {
   bots?: DeskBotThreads[];
 };
 
+/** A page of `threads`, its rows whole. */
+export type DeskThreadsPage = Omit<WireThreadsPage, "rows"> & { rows: DeskThreadRow[] };
+
+export type DeskThreadMessage = { item: number; text: string; mentions: DeskMention[]; attachments: DeskAttachment[]; at_unix_ms: number };
+
 /** A page of a thread (`desk_thread_call` `read`). */
 export type DeskThreadPage = {
   row: DeskThreadRow;
@@ -4344,7 +4350,11 @@ export type DeskThreadPage = {
   /** The model and effort its box's bar shows, each with where it came from: `model` and `effort` as picked, else what its session ran with; absent where neither says and from an older core. */
   choice?: ThreadChoice;
   /** The first post; `item` is its id, which `다시 시도` sends as `again` (the head is never among `items`). */
-  head: { item: number; text: string; mentions: DeskMention[]; attachments: DeskAttachment[]; at_unix_ms: number };
+  head: DeskThreadHeadFlags & DeskThreadMessage;
+  start?: DeskThreadMessage & { author: DeskThreadOpener; agent: DeskAgentId | null };
+  /** Threads started on these items. Re-read on rows_rev and keep the greater rev per number. */
+  threads?: DeskThreadRow[];
+  threads_more?: true;
   /** Oldest first: at most 100 items or 256 KiB; `more` when older items exist, read with `before` the first item's id. */
   items: DeskItem[];
   more: boolean;

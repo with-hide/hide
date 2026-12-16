@@ -10,8 +10,8 @@ import { RowButton } from "../ui/row-button";
 import { AmountList, barStyle, DayBars, Figure } from "../week-parts";
 import { GlanceCrumb } from "./glance-panel";
 
-// A bot's 최근 7일 (mission-134, Doop `dneUQ8rc5r`): one line at the top of
-// its 개요 and, pressed, the detail in 개요's place. Its money follows a
+// A bot's 최근 7일 (mission-134, Doop `dneUQ8rc5r`): one line at the foot of
+// its 개요 (contract B19) and, pressed, the detail in 개요's place. Its money follows a
 // project's cost rule (docs/ui-behavior/projects.md, B23) and is drawn from
 // the parts a project's week is (`week-parts.tsx`).
 
@@ -82,22 +82,25 @@ function LineFace({ total, rest, heights, chevron = false }: { total: string; re
  * runs and failed), by model, by project (`프로젝트 없음` among them) and the three costliest threads, each opening its
  * thread. Only this machine's calls count, as a project's cost.
  */
-export function BotWeekDetail({ week, failed, counts, projectName, onThread, onBack }: {
+export function BotWeekDetail({ week, failed, counts, projectName, conversation = null, onThread, onBack, onFold = null }: {
   week: BotWeek;
   /** The latest reading failed: the last amounts stand, said so. */
   failed: boolean;
   counts: WeekCounts;
   /** A project's name as the window lists it, null when it lists none by that id. */
   projectName: (id: string) => string | null;
+  /** The bot's lasting conversation, whose cost counts and whose number no one is shown: it reads as the bot (inventory Q-33). */
+  conversation?: number | null;
   onThread: (thread: number) => void;
   onBack: () => void;
+  onFold?: (() => void) | null;
 }) {
   const { t, i18n } = useInterfaceTranslation();
   const language = requireInterfaceLanguage(i18n.language);
   const notes = [t("projectTool.cost.apiEquivalent"), t("projectTool.week.tokens", { tokens: tokenWords(language, week.tokens) }), week.partial ? t("projectTool.cost.partial") : null, week.limited ? t("projectTool.cost.limited") : null, week.stale ? t("usage.history.stalePrice") : null, week.waiting ? t("usage.history.waitingPrice") : null, failed ? t("projectTool.cost.failedKept") : null].filter(Boolean);
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label={t("projectTool.week")} data-bot-week-detail={week.bot}>
-      <GlanceCrumb title={t("projectTool.week")} onBack={onBack} />
+      <GlanceCrumb title={t("projectTool.week")} onBack={onBack} onFold={onFold} />
       <div className="flex min-h-0 flex-1 flex-col gap-md overflow-y-auto p-md text-caption">
         <section className="flex flex-col gap-xxs">
           <p className="text-headline font-semibold tabular-nums text-foreground" data-bot-week-total={week.micro_usd}>{weekTotal(week, language)}</p>
@@ -122,7 +125,7 @@ export function BotWeekDetail({ week, failed, counts, projectName, onThread, onB
               {week.costly.map((thread) => (
                 <li key={thread.number}>
                   <RowButton className="gap-sm px-none" data-bot-week-thread={thread.number} onClick={() => onThread(thread.number)}>
-                    <span className="min-w-0 flex-1 truncate text-foreground"><span className="text-muted-foreground">#{thread.number} </span>{thread.title}</span>
+                    <span className="min-w-0 flex-1 truncate text-foreground">{thread.number === conversation ? null : <span className="text-muted-foreground">#{thread.number} </span>}{thread.title}</span>
                     <span className={cn("shrink-0 font-mono tabular-nums text-foreground")}>{pricedUsd(thread, language) ?? t("projectTool.cost.noPrice")}</span>
                   </RowButton>
                 </li>

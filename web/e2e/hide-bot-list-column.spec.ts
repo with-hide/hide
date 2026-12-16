@@ -39,7 +39,7 @@ async function threadLeft(page: Page) {
     // A press on the bot's tile while its room is in front leaves the room, so the tile is pressed only from outside it.
     if ((await page.locator("[data-desk-room]").count()) === 0) await page.locator('[data-sidebar-bot="hide"]').click();
     // The room comes back with thread 1 at its right once it stood there.
-    if ((await page.locator('[data-hide-bot-thread="1"]').count()) === 0) await page.locator('[data-desk-thread-open="1"]').click();
+    if ((await page.locator('[data-hide-bot-thread="1"]').count()) === 0) await page.locator('[data-desk-line="1"] [data-desk-line-open]').click();
     const toggle = page.locator('[data-hide-bot-thread="1"] [data-desk-thread-toggle]');
     await toggle.click();
     await expect(toggle).toHaveAttribute("data-desk-thread-toggle", "open");
