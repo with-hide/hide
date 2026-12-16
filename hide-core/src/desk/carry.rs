@@ -199,7 +199,11 @@ impl Carry {
             return None;
         }
         let gap = !self.words.is_empty() && !self.fits();
-        let summary = self.summary.as_ref().map_or("", |s| s.text.as_str());
+        let summary = self
+            .summary
+            .as_ref()
+            .map(Summary::handover)
+            .unwrap_or_default();
         let mut bytes = summary.len() + usize::from(!summary.is_empty());
         if gap {
             bytes += self.gap(thread, u64::MAX, false).len();
@@ -227,7 +231,7 @@ impl Carry {
             String::new()
         };
         if !summary.is_empty() {
-            out.push_str(summary);
+            out.push_str(&summary);
             if count != 0 {
                 out.push('\n');
             }

@@ -1903,6 +1903,7 @@ fn a_misquoted_hold_survives_other_valid_lines_a_restart_and_the_next_update() {
         assert!(text.contains("#1:2 ") && text.contains("Never send to [redacted-personal]."));
         assert!(text.contains("#1:4 ") && text.contains("Hold the draft.\nWait for permission."));
         assert!(!text.contains("me@example.com") && !text.contains("invented"));
+        assert_eq!(text.matches("Hold the draft.").count(), 1);
         assert_eq!(text.matches("Wait for permission.").count(), 1);
     };
     let path = hide_kit::layout::desk_thread_file(dir, 1);
@@ -1919,6 +1920,16 @@ fn a_misquoted_hold_survives_other_valid_lines_a_restart_and_the_next_update() {
     record.push(user(8, "newest correction", 8));
     let mut carry = record.carry();
     carry.read_delta(&record.items);
+    // Only a verbatim prior quote can count as verified on its own.
+    for (quote, valid) in [
+        ("Hold the draft.\nWait for permission.", true),
+        ("Hold the draft. Wait for permission.", false),
+    ] {
+        let updated = carry.summarize(1, None, |_, _, _| {
+            Ok(json!({"lines":[{"item":"4","text":"hold","quote":quote}]}))
+        });
+        assert_eq!(updated.is_ok(), valid);
+    }
     for quote in [
         "Hold the draft.\nWait for permission.",
         "Hold the draft. Wait for permission.",

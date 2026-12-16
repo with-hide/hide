@@ -7,7 +7,7 @@
 ## Context
 
 [ADR 0032](0032-desk.md) gave Desk one conversation and one process.
-Questions waited behind long jobs and unrelated replies mixed.
+Long jobs delayed questions and replies mixed.
 Hide Bot (mission-122, D-02, D-03) gives each post a thread with its own session.
 This record owns storage, seats, scheduling, state and reads.
 ADR 0032 owns `hide-desk`, approvals, commands, adapters and Settings › 봇.
@@ -24,12 +24,14 @@ The thread's `origin` records the item, opener and request location.
 Shortcuts and [bot requests](../delivery/identities-and-views.md#delegating-from-the-conversation) return results to the room.
 Drafts and automation runs finish in the thread.
 Pages link items to threads even after paging.
-The first prompt carries up to 64 KiB through that placement, with cited decisions, recent words and a read command for gaps.
-For gaps, page back before the first word or forward from the summary.
+The first prompt carries up to 64 KiB through that item, with citations, recent words and a read command.
+For misquotes keep the prior citation or the whole masked item.
+If neither fits, stay at the old position.
+Page back before the first word or forward from the summary.
 Check restrictions and sources before external actions.
 Ask if they cannot be read.
 Drafts and new topics omit previews.
-A completed turn queues one background update if the room is idle with no waiting messages and more than 32 KiB of unseen text.
+A completed turn triggers one background update in an idle room with no queue and over 32 KiB of new text.
 An update takes up to 64 KiB of earlier text in placement order, sampling both ends of a longer reply.
 Retry on a later turn after more than 32 KiB of changes or ten minutes.
 Only a fresh work session needing a summary waits (8 seconds).

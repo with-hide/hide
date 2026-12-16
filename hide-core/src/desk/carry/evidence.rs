@@ -11,6 +11,30 @@ struct Line {
     quote: String,
 }
 
+// A recovered item occupies one physical line just like a verified quote.
+// Only the stored JSON string is evidence, never the label or a description.
+fn original(line: &str) -> Option<(&str, String)> {
+    let (label, encoded) = line.split_once(": ")?;
+    let (_, author) = label.split_once(' ')?;
+    if !author.starts_with("Original ") {
+        return None;
+    }
+    Some((label, serde_json::from_str(encoded).ok()?))
+}
+
+impl Summary {
+    pub(super) fn handover(&self) -> String {
+        self.text
+            .lines()
+            .map(|line| match original(line) {
+                Some((label, words)) => format!("{label}: \"{words}\""),
+                None => line.to_owned(),
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+}
+
 impl Carry {
     // Preserve recent placements in both kinds of conversation. Consume
     // oldest first, one request per eligible turn, never a loop of calls.
@@ -75,22 +99,26 @@ impl Carry {
         });
         let answer = ask(input, schema, cover)?;
         let mut text = String::new();
+        let previous = previous.as_deref().unwrap_or_default();
+        // Do not depend on the next model reply repeating a repaired hold.
+        for line in previous.lines().filter(|line| original(line).is_some()) {
+            append(&mut text, line)?;
+        }
+        let mut descriptions = String::new();
         let mut accepted = false;
         for line in answer["lines"].as_array().ok_or("invalid_answer")? {
-            let Ok(line) = serde_json::from_value::<Line>(line.clone()) else {
-                continue;
-            };
-            let Ok(item) = line.item.parse::<u64>() else {
-                continue;
-            };
+            let line: Line = serde_json::from_value(line.clone()).map_err(|_| "invalid_line")?;
+            let item = line.item.parse::<u64>().map_err(|_| "invalid_source")?;
             let source = format!("#{thread}:{item} ");
             let quote = line.quote.trim();
             let old: Vec<_> = previous
-                .as_deref()
-                .unwrap_or_default()
                 .lines()
                 .filter(|s| s.starts_with(&source))
                 .collect();
+            if let Some((_, words)) = old.iter().find_map(|s| original(s)) {
+                accepted |= !quote.is_empty() && words.trim() == quote;
+                continue;
+            }
             let valid = !quote.is_empty()
                 && !quote.contains(['\r', '\n'])
                 && !line.text.contains(['\r', '\n'])
@@ -107,8 +135,23 @@ impl Carry {
             if valid {
                 // A later update must never cite the generated description.
                 let description = mask(&line.text).replace('“', "\"");
-                append(&mut text, &format!("{source}{description} “{quote}”"))?;
+                append(
+                    &mut descriptions,
+                    &format!("{source}{description} “{quote}”"),
+                )?;
                 accepted = true;
+            } else if old.is_empty() {
+                // Advancing past an unmatched new source is only safe when
+                // we can keep the whole masked item. Never keep an excerpt.
+                let message = messages
+                    .iter()
+                    .find(|m| m["item"] == line.item && m.get("excerpt").is_none())
+                    .ok_or("incomplete_source")?;
+                let author = message["author"].as_str().ok_or("invalid_source")?;
+                append(
+                    &mut text,
+                    &format!("{source}Original {author}: {}", message["words"]),
+                )?;
             } else {
                 // An imprecise rewrite cannot erase an earlier restriction.
                 for original in old {
@@ -118,6 +161,16 @@ impl Carry {
         }
         if !accepted {
             return Err("uncited");
+        }
+        for line in descriptions.lines() {
+            let (id, _) = line.split_once(' ').ok_or("invalid_line")?;
+            // One exact fragment and one bad fragment of the same message
+            // still require the whole source, without duplicating the first.
+            if !text.lines().any(|s| {
+                s.split_once(' ').is_some_and(|(key, _)| key == id) && original(s).is_some()
+            }) {
+                append(&mut text, line)?;
+            }
         }
         Ok(Summary {
             topic,
