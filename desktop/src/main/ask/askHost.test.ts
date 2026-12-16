@@ -141,7 +141,7 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
     notify: (id: string) => void world.notified.push(id),
     windowsChanged: () => undefined,
     distDir: "/app/dist",
-    chord: "⌘⇧Space",
+    chord: () => "⇧⌘Space",
     showInactive: !stops.focus,
   });
   const ask = () => world.windows.find((window) => String(window.options.webPreferences && (window.options.webPreferences as { preload: string }).preload).endsWith("ask-preload.js"))!;

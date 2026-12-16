@@ -1,7 +1,9 @@
-import { RotateCcwIcon, XIcon } from "lucide-react";
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { ChevronRightIcon, RotateCcwIcon, XIcon } from "lucide-react";
+import { useState } from "react";
 import type { Actions } from "../actions";
+import { useAskHotkey } from "../askHotkey";
 import { Button } from "../components/ui/button";
+import { RowButton } from "../components/ui/row-button";
 import { Kbd } from "../components/ui/kbd";
 import { Hint } from "../components/ui/tooltip";
 import { Disclosure, Group, Note, Row, Status } from "../components/settings-rows";
@@ -13,7 +15,6 @@ import {
   EDITABLE_PANE_COMMANDS,
   bindingProblem,
   chordEquals,
-  chordFromEvent,
   defaultChord,
   displayChord,
   familyModifiers,
@@ -23,17 +24,16 @@ import {
   serializeStoredChord,
   sheetRows,
   storedKey,
-  type BindingProblem,
   type Chord,
   type CommandId,
   type KeySystem,
 } from "../shortcuts";
-import { bindingProblemText, sheetRowTitle, useScreenShortcuts, type ScreenShortcuts } from "../shortcutLabels";
+import { chordRefusalText, sheetRowTitle, useScreenShortcuts, type ChordRefusal, type ScreenShortcuts } from "../shortcutLabels";
+import { ChordButton } from "./ChordButton";
 import { ownMachineName } from "../screenMachine";
 import { useUiStore } from "../ui";
 import { coreErrorText } from "../coreError";
 import { useRefusalSince } from "../errorSince";
-import { composingKey } from "../keys";
 
 export function ShortcutsTab({ actions }: { actions: Actions }) {
   const { t } = useInterfaceTranslation();
@@ -128,6 +128,7 @@ export function ShortcutsTab({ actions }: { actions: Actions }) {
             );
           })}
       </Group>
+      <PeekRow />
       {diagnostic ? <Note tone="warn" data-shortcut-diagnostic="true">{diagnostic}</Note> : null}
       {saving ? <Note tone="pending">{t("workspace.saving")}</Note> : null}
       {saveError ? <Note tone="error" data-shortcut-save-error="true" data-core-error={saveError.kind}>{coreErrorText(saveError, t, "coreError.settings.notSaved")}</Note> : null}
@@ -139,6 +140,26 @@ export function ShortcutsTab({ actions }: { actions: Actions }) {
         </div>
       )}
     </>
+  );
+}
+
+/**
+ * Hide & Peek's chord, which every app hands to Hide: one line that names it and goes to its row in Settings › Labs,
+ * where it is changed; there is none where this app has no Hide & Peek.
+ */
+function PeekRow() {
+  const { t } = useInterfaceTranslation();
+  const hotkey = useAskHotkey();
+  if (!hotkey) return null;
+  return (
+    <Group data-settings-group="peek">
+      <RowButton className="gap-md px-md py-sm" onClick={() => useUiStore.getState().openSettings("labs")} data-shortcut-peek="true">
+        <span className="min-w-0 flex-1 text-subhead text-foreground">{t("settings.labs.askHotkey")}</span>
+        <span className="text-body text-muted-foreground">{t("settings.shortcuts.peekAnywhere")}</span>
+        <Kbd>{hotkey.chord}</Kbd>
+        <ChevronRightIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />
+      </RowButton>
+    </Group>
   );
 }
 
@@ -185,39 +206,13 @@ function ShortcutRow({
 }) {
   const { t } = useInterfaceTranslation();
   const command = registry.find((row) => row.id === id);
-  const [recording, setRecording] = useState(false);
-  const [problem, setProblem] = useState<BindingProblem | "altgr" | null>(null);
-  const setRecordingFlag = useUiStore((s) => s.setRecordingShortcut);
-  useEffect(() => {
-    if (!recording) return;
-    setRecordingFlag(true);
-    return () => setRecordingFlag(false);
-  }, [recording, setRecordingFlag]);
+  const [problem, setProblem] = useState<ChordRefusal | null>(null);
+  // Hide & Peek's chord, which the desktop app takes before this window hears it; null where this app has none.
+  const peek = useAskHotkey()?.keys ?? null;
   if (!command) return null;
   const title = commandTitle(id, t);
   const effective = hostChord(command, host);
   const chordText = effective ? displayChord(effective, system) : null;
-  const record = (event: KeyboardEvent<HTMLButtonElement>) => {
-    // IME composition and lone modifiers are not chords; the recorder waits.
-    if (composingKey(event)) return;
-    if (["Meta", "Alt", "Shift", "Control", "CapsLock"].includes(event.key)) return;
-    event.preventDefault();
-    event.stopPropagation();
-    if (event.key === "Escape" && !event.metaKey && !event.altKey && !event.ctrlKey) {
-      setRecording(false);
-      setProblem(null);
-      return;
-    }
-    const chord = chordFromEvent(event.nativeEvent);
-    // AltGr types a character on Windows and Linux layouts (Windows reports it
-    // as Ctrl+Alt), so a key pressed with it is never a chord, as the window
-    // listener already treats it.
-    const reason: BindingProblem | "altgr" | null =
-      system === "pc" && event.nativeEvent.getModifierState?.("AltGraph") ? "altgr" : bindingProblem(id, chord, registry, host, system);
-    setRecording(false);
-    setProblem(reason);
-    if (!reason) onApply(chord);
-  };
   return (
     <Row
       className="group/shortcut"
@@ -225,25 +220,20 @@ function ShortcutRow({
       detail={
         problem ? (
           <Note tone="error" data-shortcut-problem={id}>
-            {problem === "altgr" ? t("settings.shortcuts.altGr") : bindingProblemText(problem, t)} {chordText ? t("settings.shortcuts.previousChord", { chord: chordText }) : ""}
+            {chordRefusalText(problem, t)} {chordText ? t("settings.shortcuts.previousChord", { chord: chordText }) : ""}
           </Note>
         ) : null
       }
     >
-      <Button
-        variant={recording ? "default" : "secondary"}
-        size="sm"
-        aria-label={recording ? t("settings.shortcuts.recordAria", { command: title }) : chordText ? t("settings.shortcuts.changeAria", { command: title, chord: chordText }) : t("settings.shortcuts.setAria", { command: title })}
-        onKeyDown={recording ? record : undefined}
-        onBlur={() => setRecording(false)}
-        onClick={() => {
-          setProblem(null);
-          setRecording(true);
-        }}
+      <ChordButton
+        shows={<span data-shortcut-effective={id}>{chordText ?? "-"}</span>}
+        ariaLabel={chordText ? t("settings.shortcuts.changeAria", { command: title, chord: chordText }) : t("settings.shortcuts.setAria", { command: title })}
+        recordAria={t("settings.shortcuts.recordAria", { command: title })}
+        check={(chord) => bindingProblem(id, chord, registry, host, system, peek)}
+        onChord={onApply}
+        onRefused={setProblem}
         data-shortcut-record={id}
-      >
-        {recording ? t("settings.shortcuts.pressChord") : <span data-shortcut-effective={id}>{chordText ?? "-"}</span>}
-      </Button>
+      />
       {overridden ? (
         <Hint label={t("settings.shortcuts.reset")}>
           <Button variant="ghost" size="icon-sm" className={ROW_CONTROL} aria-label={t("settings.shortcuts.resetAria", { command: title })} onClick={onReset} data-shortcut-reset={id}>
