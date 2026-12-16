@@ -478,13 +478,13 @@ impl Runtime {
                 item: None,
             });
         }
-        // A hotkey message moves its conversation to the agent its bot
-        // picks now, from this message on (mission-161).
-        if source.is_some()
-            && let (Some(thread), Some(bot)) = (send.thread, send.bot.clone())
-        {
-            self.desk_source_follow(thread, &bot)?;
-        }
+        // What the small window shows a hotkey message goes on, kept with
+        // the message until its own turn (`desk_hotkey_switch`).
+        let pick = send
+            .bot
+            .as_deref()
+            .filter(|_| hotkey)
+            .map(|bot| self.desk_hotkey_pick(bot));
         let (thread, item) = match send.thread {
             Some(thread) => {
                 let item = self.desk_thread_reply(
@@ -500,6 +500,7 @@ impl Runtime {
                         author: send.author,
                         intent: send.intent,
                         context: send.context,
+                        pick: pick.clone(),
                     },
                 )?;
                 (thread, Some(item))
@@ -555,6 +556,7 @@ impl Runtime {
         {
             message.hotkey = Some(crate::model::DeskHotkeyAsk {
                 picked: send.picked.take(),
+                pick,
             });
         }
         // The box it was written in is sent from: the seat it opened ahead
@@ -686,8 +688,22 @@ impl Runtime {
         // A reply goes on its thread's agent (thread 1 moved from a
         // `desk.json` that named none, on the default bot's pick); a post on
         // its bot's pick.
+        // A hotkey message, the first or a later one, goes on what the
+        // small window shows (`desk_hotkey_pick`).
+        let hotkey = (source == Some(DeskThreadSource::Hotkey))
+            .then(|| match parts {
+                Some((line, _)) => Ok(self.desk.bots.owner(line.bot.as_deref())),
+                None => self.desk.bots.live(bot).map(|bot| bot.id.as_str()),
+            })
+            .transpose()?
+            .map(|bot| self.desk_hotkey_pick(bot))
+            .filter(|pick| pick.agent.is_some());
         let (agent, profile) = match parts {
             Some(_) if switching.is_some() => (switching, None),
+            _ if hotkey.is_some() => {
+                let pick = hotkey.unwrap_or_default();
+                (pick.agent, super::profiles::kept(pick.profile))
+            }
             Some((line, _)) => (
                 line.agent.or(self.desk.stored.selection.agent),
                 line.profile.clone(),
@@ -3969,13 +3985,15 @@ pub(super) mod tests {
             runtime.desk_report(Report::Seat(seat, report));
         }
 
-        /// Mission-161: a hotkey conversation follows its bot's pick from the
-        /// message after it changed: the answer under way ends where it
-        /// started, the next turn opens a new session in the picked agent
-        /// carrying the conversation, and a line says so; a thread posted in
-        /// the room keeps the agent it was posted with (D-10).
+        /// A hotkey message runs on the pick the small window showed when it
+        /// was sent, and its conversation moves there only at that
+        /// message's own turn: one sent before the pick changed still goes
+        /// to the agent it was sent to, the answer under way is not cut,
+        /// the new session carries the conversation and one line says so;
+        /// a thread posted in the room keeps the agent it was posted with
+        /// (D-10).
         #[test]
-        fn a_hotkey_conversation_moves_to_the_agent_its_bot_picks_from_its_next_message() {
+        fn a_hotkey_message_runs_on_the_pick_it_was_sent_with_from_its_own_turn() {
             let root = tempfile::tempdir().unwrap();
             let (mut runtime, received) = seated(root.path(), 2);
             let ask = |text: &str| json!({"send": {"text": text, "source": "hotkey"}});
@@ -3983,51 +4001,46 @@ pub(super) mod tests {
             let (room_seat, room_send) = sends(&received).pop().expect("the post went");
             opened_in(&mut runtime, room_seat, AdapterId::CLAUDE);
             done(&mut runtime, room_seat, room_send.tag);
-            let sent = call(&mut runtime, ask("이거 뭐야?")).unwrap();
+            let sent = call(&mut runtime, ask("첫째")).unwrap();
             let hotkey = sent["thread"].as_u64().unwrap();
-            let (seat, first) = sends(&received).pop().expect("the question went");
+            let (seat, first) = sends(&received).pop().expect("the first went");
             assert_eq!(first.adapter, AdapterId::CLAUDE);
             opened_in(&mut runtime, seat, AdapterId::CLAUDE);
+            call(&mut runtime, ask("둘째")).unwrap();
             assert!(event(
                 &mut runtime,
                 "desk_select",
                 json!({"agent": "codex"})
             ));
-            call(&mut runtime, ask("이어서")).unwrap();
-            let moved = page(&mut runtime, hotkey);
-            assert_eq!(moved["agent"], "codex");
-            let lines: Vec<&Value> = moved["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter(|item| item["kind"] == "profile")
-                .collect();
-            assert_eq!(lines.len(), 1, "one line says it moved");
-            assert_eq!(lines[0]["agent"], "codex");
-            assert_eq!(
-                page(&mut runtime, room)["agent"],
-                "claude",
-                "a room thread keeps its agent"
-            );
-            assert!(sends(&received).is_empty(), "the answer under way goes on");
-            done(&mut runtime, seat, first.tag);
-            let (_, next) = sends(&received).pop().expect("the next question went");
-            assert_eq!(next.adapter, AdapterId::CODEX);
-            assert!(
-                next.carried.is_some(),
-                "the new session carries the conversation"
-            );
-            // The same pick again moves nothing more.
-            let lines = |runtime: &mut Runtime| {
+            call(&mut runtime, ask("셋째")).unwrap();
+            let lines = |runtime: &mut Runtime| -> Vec<Value> {
                 page(runtime, hotkey)["items"]
                     .as_array()
                     .unwrap()
                     .iter()
                     .filter(|item| item["kind"] == "profile")
-                    .count()
+                    .cloned()
+                    .collect()
             };
-            call(&mut runtime, ask("또")).unwrap();
-            assert_eq!(lines(&mut runtime), 1);
+            assert_eq!(page(&mut runtime, hotkey)["agent"], "claude", "nothing moves while they wait");
+            assert!(lines(&mut runtime).is_empty());
+            assert!(sends(&received).is_empty(), "the answer under way goes on");
+            done(&mut runtime, seat, first.tag);
+            let (seat, second) = sends(&received).pop().expect("the second went");
+            assert_eq!(second.adapter, AdapterId::CLAUDE, "sent before the pick changed");
+            assert!(lines(&mut runtime).is_empty());
+            done(&mut runtime, seat, second.tag);
+            let (_, third) = sends(&received).pop().expect("the third went");
+            assert_eq!(third.adapter, AdapterId::CODEX);
+            assert!(third.carried.is_some(), "the new session carries the conversation");
+            let moved = lines(&mut runtime);
+            assert_eq!(moved.len(), 1, "one line says it moved");
+            assert_eq!(moved[0]["agent"], "codex");
+            assert_eq!(page(&mut runtime, hotkey)["agent"], "codex");
+            assert_eq!(page(&mut runtime, room)["agent"], "claude", "a room thread keeps its agent");
+            // The same pick again moves nothing more.
+            call(&mut runtime, ask("넷째")).unwrap();
+            assert_eq!(lines(&mut runtime).len(), 1);
         }
 
         fn done(runtime: &mut Runtime, seat: usize, tag: u64) {

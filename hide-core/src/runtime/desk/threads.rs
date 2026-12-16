@@ -3018,14 +3018,23 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts(number) else {
             return false;
         };
-        let Some(agent) = line.agent else {
-            return false;
-        };
         let at = body
             .queued
             .iter()
             .position(|message| message.once)
             .or_else(|| (!line.paused && !body.queued.is_empty()).then_some(0));
+        // A hotkey message runs on what the small window showed when it was
+        // sent, and its conversation moves there only now, at its own turn.
+        let pick = at.and_then(|at| body.queued[at].hotkey.as_ref()?.pick.clone());
+        if let Some(pick) = pick {
+            self.desk_hotkey_switch(number, &pick);
+        }
+        let Some((line, body)) = self.desk.threads.parts(number) else {
+            return false;
+        };
+        let Some(agent) = line.agent else {
+            return false;
+        };
         // What its sessions owe it is read with the operator's message, or
         // alone (`parent.rs`), unless the message is a command of the
         // agent's own, which goes as it is, or nothing holds the line.

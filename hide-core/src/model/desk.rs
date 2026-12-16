@@ -1198,6 +1198,11 @@ pub struct DeskHotkeyAsk {
     /// The window it was asked over; none when it was sent without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picked: Option<DeskPicked>,
+    /// The agent, profile, model and effort the small window showed when
+    /// it was sent, which its conversation moves to when its own turn
+    /// starts (`Runtime::desk_hotkey_switch`); none from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<DeskSelection>,
 }
 
 /// Messages that wait at once, and messages marked to go ahead of a
