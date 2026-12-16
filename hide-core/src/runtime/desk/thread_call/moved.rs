@@ -1236,6 +1236,11 @@ mod tests {
         let dir = runtime.desk.threads.dir().unwrap();
         std::fs::write(hide_kit::layout::desk_thread_file(&dir, broken), "{").unwrap();
         let parts = dir.join(format!("{cut}.parts"));
+        // The missing part is visited before the match in the oldest part.
+        std::fs::remove_file(parts.join("2.json")).unwrap();
+        let partial = read(&mut runtime, json!({"bot": "hide", "find": "찾을 말"}));
+        assert_eq!(numbers(&partial), [sound, cut]);
+        assert_eq!(partial["unreadable"], json!([cut, broken]));
         for part in std::fs::read_dir(&parts).unwrap() {
             std::fs::write(part.unwrap().path(), "{").unwrap();
         }

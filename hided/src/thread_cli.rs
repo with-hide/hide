@@ -726,6 +726,7 @@ mod tests {
             "결제 변경",
             "unreadable",
             "#8",
+            "Read only threads with matching messages",
             "--cursor 7:9:1:2",
         ] {
             assert!(text.contains(word), "{text}");

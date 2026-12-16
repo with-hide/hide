@@ -549,6 +549,9 @@ mod tests {
             );
             for command in [
                 "hide thread search",
+                "A thread listed only as unreadable",
+                "the current question",
+                "a matching first post",
                 "hide thread read <n> --before <item>",
                 "hide thread read <n> --after <item>",
                 "hide thread open --brief",
