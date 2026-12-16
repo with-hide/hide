@@ -1310,12 +1310,24 @@ mod tests {
             call_json(&request(&base)).unwrap()["bot"],
             json!({"id": "triage"})
         );
+        // Which kinds Hide Bot talks with is the core's to say, since a
+        // definition file adds one while Hide runs (mission-164): any kind
+        // of the right shape is sent, one a file adds among them, and only
+        // text that is no kind at all is refused before it is.
+        for kind in ["hermes", "my-agent"] {
+            let mut added = base.to_vec();
+            added.extend(["--kind", kind]);
+            assert_eq!(
+                call_json(&request(&added)).unwrap()["bot"]["agent"]["agent"],
+                kind
+            );
+        }
         let mut unknown = base.to_vec();
-        unknown.extend(["--kind", "no-such-agent"]);
+        unknown.extend(["--kind", "No Such Agent"]);
         assert_eq!(
             call_json(&request(&unknown)),
             Err("automation_agent_unknown"),
-            "an agent Hide Bot does not talk with"
+            "text that is no agent kind"
         );
         // A bot's pick names its profile by name too (mission-132).
         let mut profiled = base.to_vec();

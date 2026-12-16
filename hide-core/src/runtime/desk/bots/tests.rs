@@ -1058,7 +1058,8 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
     let folder = desk_folder(root.path()).join("bots").join("b1");
     {
         let mut guard = runtime.lock().unwrap();
-        guard.desk.stored.settings.threads_cap = Some(8);
+        // A thread per agent below, and the two posts after them.
+        guard.desk.stored.settings.threads_cap = Some(AdapterId::all().count() as u16 + 2);
         make(
             &mut guard,
             json!({"name": "Writer", "words": "Keep it short.", "memory": true}),

@@ -247,8 +247,8 @@ impl Runtime {
             if started.contains(&definition.id.as_str()) {
                 continue;
             }
-            // Hide's own features and a spawn come with the agents node of
-            // the same bundle; until then such an agent is listed only.
+            // Hide starts only the catalog's agents in a pane: such an
+            // agent is listed, and one that names `[acp]` is Hide Bot's.
             let mut row = json!({
                 "agent": definition.id,
                 "id": definition.id,

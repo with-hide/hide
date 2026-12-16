@@ -144,6 +144,9 @@ impl Schedule {
         self.marks = marks;
         self.on = on.into_iter().collect();
         self.signed_out = signed_out.into_iter().collect();
+        // A failure is of an agent as it was read: one switched off, or
+        // one whose definition file left, is read afresh once it is back.
+        self.failed.retain(|agent, _| self.on.contains(agent));
         let reads: Vec<AdapterId> = self
             .ready
             .iter()
@@ -407,6 +410,25 @@ mod tests {
 
         schedule.take(look(&[PI, OMP], &[], ReadMarks::new()));
         assert_eq!(drain(&mut schedule), [PI, OMP]);
+    }
+
+    /// A read that failed is not tried again at the same digest, until its
+    /// agent leaves the agents read (switched off, or its definition file
+    /// gone) and comes back: it is then read afresh, where a kept failure
+    /// would leave it unread with nothing said (mission-164).
+    #[test]
+    fn a_failure_is_forgotten_once_its_agent_is_no_longer_read() {
+        let mark = ReadMark::of("pi 1", 1);
+        let mut schedule = Schedule::default();
+        schedule.take(look(&[PI, OMP], &[], ReadMarks::new()));
+        schedule.read(PI, &mark, false);
+        assert!(!schedule.due(PI, &mark));
+        schedule.take(look(&[PI, OMP], &[], ReadMarks::new()));
+        assert!(!schedule.due(PI, &mark), "the same look keeps it");
+
+        schedule.take(look(&[OMP], &[], ReadMarks::new()));
+        schedule.take(look(&[PI, OMP], &[], ReadMarks::new()));
+        assert!(schedule.due(PI, &mark));
     }
 
     /// An adapter installed after the last look stays in place through a

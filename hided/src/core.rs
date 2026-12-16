@@ -159,7 +159,7 @@ enum Command {
         reply: Sender<Result<hide_core::ExecAsk, &'static str>>,
     },
     /// A read of the operator's agent definition folder, made off the owner
-    /// thread with the development switch on.
+    /// thread.
     AgentDefinitions {
         home: std::path::PathBuf,
         read: Result<hide_agent_adapter::definition::Catalog, String>,
@@ -3147,6 +3147,20 @@ mod tests {
             Ok(())
         }
         fn end(&self, _reason: &str) {}
+    }
+
+    /// The catalog's caller waits while the answer says a read is on its
+    /// way, the model lists' or an added agent's test, and an answer from a
+    /// Hide before the test (a 1.4.3 machine's own catalog names no
+    /// `acp_tests_pending`) is one that waits for nothing.
+    #[test]
+    fn a_catalog_answer_waits_only_on_what_it_says_is_on_its_way() {
+        use serde_json::json;
+        let older = json!({"machine": "mac", "installed_known": true, "items": []});
+        assert!(!catalog_pending(&older));
+        assert!(!catalog_pending(&json!({"models_read_pending": false, "acp_tests_pending": false})));
+        assert!(catalog_pending(&json!({"models_read_pending": true})));
+        assert!(catalog_pending(&json!({"models_read_pending": false, "acp_tests_pending": true})));
     }
 
     /// A core stopped in its process, as a Herdr move stops it before the

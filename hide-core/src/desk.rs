@@ -2136,7 +2136,9 @@ mod tests {
         value["choices"]
             .as_array_mut()
             .unwrap()
-            .push(serde_json::json!(["opencode", {}]));
+            .push(serde_json::json!(["opencode", {
+                "model_config": null, "models": [], "effort_config": null, "efforts": []
+            }]));
         let items = value["conversation"]["items"].as_array_mut().unwrap();
         let mut theirs = items[1].clone();
         theirs["id"] = 3.into();
