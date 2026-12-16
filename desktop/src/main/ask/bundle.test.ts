@@ -243,6 +243,8 @@ describe("the ask bundle", () => {
     };
     // A part as wide as the row but beside it, not over it, is not the row.
     tree.children!.push({ role: "treeitem", ref_id: "@s1:row3", name: "gamma", bounds: box(110, 200, 300, 28), children: [part("@s1:body", box(110, 200, 280, 28), [{ role: "statictext", value: "gamma", bounds: box(120, 204, 60, 18) }]), part("@s1:aside", box(470, 200, 300, 28), [{ role: "statictext", value: "more", bounds: box(480, 204, 40, 18) }])] });
+    // Nor is a part larger than the row around it, though it covers the row.
+    tree.children!.push({ role: "treeitem", ref_id: "@s1:row4", name: "delta", bounds: box(110, 300, 300, 28), children: [part("@s1:wide", box(100, 290, 600, 60), [{ role: "statictext", value: "delta", bounds: box(120, 304, 60, 18) }])] });
     const bundle = buildBundle({ ...INPUT, inFront: [], snapshot: { ...SNAPSHOT, tree } });
     expect(bundle.elements.map(({ ref, name }) => [ref, name])).toEqual([
       ["@s1:big", "alpha"],
@@ -250,6 +252,8 @@ describe("the ask bundle", () => {
       ["@s1:mute", "mute"],
       ["@s1:body", "gamma"],
       ["@s1:aside", "more"],
+      ["@s1:row4", "delta"],
+      ["@s1:wide", "delta"],
     ]);
   });
 

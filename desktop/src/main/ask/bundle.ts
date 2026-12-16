@@ -94,10 +94,15 @@ const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
 /** How much of an element a part inside it covers, across and down, to be that element to a person (a row and the part filling it). */
 const COVERS = 0.9;
 
-/** Whether `inner` covers nearly all of `outer` where `outer` stands: their overlap is at least `COVERS` of `outer`'s width and of its height. */
+/**
+ * Whether `inner` lies in `outer` and covers nearly all of it, by where each
+ * stands: their overlap is at least `COVERS` of `outer`'s width and of its
+ * height, and of `inner`'s own, so a part beside the row or larger than it
+ * is not the row.
+ */
 function covers(inner: AdRect | undefined, outer: AdRect | undefined): boolean {
-  const both = inner && outer && outer.width > 0 && outer.height > 0 ? intersect(inner, outer) : null;
-  return both !== null && both.width >= COVERS * outer!.width && both.height >= COVERS * outer!.height;
+  const both = inner && outer && outer.width > 0 && outer.height > 0 && inner.width > 0 && inner.height > 0 ? intersect(inner, outer) : null;
+  return both !== null && [both.width / outer!.width, both.height / outer!.height, both.width / inner!.width, both.height / inner!.height].every((share) => share >= COVERS);
 }
 
 /** Whether `node` is a part that only takes a click: no name, and no role of a control or an entry of its own. */

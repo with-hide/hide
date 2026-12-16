@@ -141,21 +141,23 @@ const maySend = (node: AdNode): boolean => {
 /**
  * Whether a Return in the box at the end of `line` may send what is written
  * in it: a box in a form, a box that holds lines (`holdsLines`), or a
- * one-line box beside a control that sends, submits or pays, or says nothing
- * of what it does, in any part around it up to the first that holds a list
- * or is a dialog, a menu or a page, where what it belongs to ends (a box's
- * own tools may sit in a part of their own beside its send). Any other
- * one-line box (a search, a jump to a channel or a file) only looks
- * something up or opens it.
+ * one-line box with a control that sends, submits or pays, or says nothing
+ * of what it does, in its place: the parts around it, from the nearest up to
+ * the outermost that holds no other box and no list, however its own tools
+ * are grouped. The part where another box or a list comes in is looked at
+ * too, but not what that list holds, as a chat's send beside its history.
+ * Any other one-line box (a search, a jump to a channel or a file) only
+ * looks something up or opens it.
  */
 export function returnSends(line: readonly AdNode[]): boolean {
   if (line.some((part) => part.role === "form") || holdsLines(line)) return true;
   const box = line.at(-1)!;
   // What a list holds (its entries, their buttons) is none of the box's own controls.
   const beside = (node: AdNode): boolean => node !== box && !ROWS_ROLES.has(node.role) && (maySend(node) || (node.children ?? []).some(beside));
+  const endsPlace = (part: AdNode): boolean => nodesWhere(part, (node) => ROWS_ROLES.has(node.role) || (node !== box && isEditable(node))).length > 0;
   for (const part of line.slice(0, -1).reverse()) {
     if ((part.children ?? []).some(beside)) return true;
-    if (REGION_ROLES.has(part.role) || PAGE_ROLES.has(part.role) || nodesWhere(part, (node) => ROWS_ROLES.has(node.role)).length > 0) return false;
+    if (REGION_ROLES.has(part.role) || PAGE_ROLES.has(part.role) || endsPlace(part)) return false;
   }
   return false;
 }
