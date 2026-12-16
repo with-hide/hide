@@ -1560,7 +1560,7 @@ mod tests {
             pane_id: CHILD_PANE.into(),
             title: "child-fix".into(),
             device_id: None,
-            since_unix_ms: Some(3),
+            since_unix_ms: Some(3_000),
             own: true,
         });
     }
@@ -1600,7 +1600,7 @@ mod tests {
         let page = super::super::tests::page(&bot.runtime);
         let first = page.question.map(|ask| ask.ask);
         assert_eq!(first, bot.asks().first().cloned(), "the sign-in first");
-        assert!(!page.question_folds);
+        assert!(page.question_folds);
         assert_eq!(page.held_question.map(|ask| ask.id), Some(id.clone()));
 
         assert!(fold(&mut bot, &id, "dismissed"));
@@ -1634,11 +1634,11 @@ mod tests {
         assert_eq!(bot.state(), DeskThreadState::Asking);
     }
 
-    /// Review round 1, O1: what a session waits on a person for is a call,
-    /// no question: it stays in 내 차례 and in the tray, read or not
-    /// (with-hide/hide#3838), is not on the bot's list, and does not fold.
+    /// What a session waits on a person for stays in 내 차례 and in the tray
+    /// when read (with-hide/hide#3838), is not on the bot's list, and folds
+    /// with `×` (`dismissed`) until brought back with `되돌리기` (`open`).
     #[test]
-    fn a_step_its_session_waits_on_is_no_question_to_fold() {
+    fn a_step_its_session_waits_on_stays_until_folded_and_reopens() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
         bot.row(sign_in);
@@ -1646,11 +1646,27 @@ mod tests {
         seen(&mut bot);
         assert!(signing_in(&bot), "read, it stays");
         let page = super::super::tests::page(&bot.runtime);
-        assert_eq!(page.question.map(|ask| ask.id).as_deref(), Some("desk:1:3"));
-        assert!(!page.question_folds);
+        assert_eq!(
+            page.question.map(|ask| ask.id).as_deref(),
+            Some("desk:1:3000")
+        );
+        assert!(page.question_folds);
         assert_eq!(given(&bot), None);
-        assert!(!fold(&mut bot, "desk:1:3", "dismissed"));
+
+        assert!(fold(&mut bot, "desk:1:3000", "dismissed"));
+        assert!(bot.asks().is_empty());
+        assert!(bot.resting().is_empty());
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+
+        assert!(fold(&mut bot, "desk:1:3000", "open"));
         assert!(signing_in(&bot));
+        assert_eq!(
+            super::super::tests::page(&bot.runtime)
+                .question
+                .map(|ask| ask.id)
+                .as_deref(),
+            Some("desk:1:3000")
+        );
     }
 
     /// Review round 1 (`desk_answer_ask`), decided: a folded question is

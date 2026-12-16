@@ -2749,10 +2749,10 @@ impl Runtime {
     /// What stands over thread `line`'s box (`확인할 것`): its one 내 차례
     /// pick ([`Self::desk_thread_ask`]), the value its state reads, so the
     /// thread never asks with nothing in it to answer (with-hide/hide#3838);
-    /// whether `×` folds it, which only the question it holds does
-    /// ([`Self::desk_thread_question`]); and that question under it while
-    /// the pick is another ask, a card that waits, a mission's question or a
-    /// session's call, which stand until answered and come before it.
+    /// whether `×` folds it, which the question it holds
+    /// ([`Self::desk_thread_question`]) and a session's call both do, while
+    /// a card that waits and a mission's question stand until answered; and
+    /// that held question under the pick whenever the pick is another ask.
     pub(super) fn desk_thread_page_question(
         &self,
         line: &ThreadLine,
@@ -2764,18 +2764,19 @@ impl Runtime {
         };
         // The pick is the held question itself, not one that only shares
         // its id (a session's call is named by when it asked).
-        let folds = held.as_ref() == Some(&ask);
+        let is_held = held.as_ref() == Some(&ask);
+        let folds = is_held || matches!(ask.ask, DeskThreadAskKind::Session { .. });
         PageQuestion {
             question: Some(ask),
             folds,
-            held: held.filter(|_| !folds),
+            held: held.filter(|_| !is_held),
         }
     }
 
-    /// Whether the question thread `line` named after `item` still stands:
-    /// its agent's own, a reply Hide AI read as one, or a session's ask. A
-    /// fold of one that no longer does is finished, and goes first at the
-    /// cap.
+    /// Whether the question or session call thread `line` named after `item`
+    /// still stands: its agent's own, a reply Hide AI read as one, or a
+    /// session's ask or letter. A fold of one that no longer does is finished,
+    /// and goes first at the cap.
     pub(super) fn desk_thread_question_stands(&self, line: &ThreadLine, item: u64) -> bool {
         line.ask.as_ref().is_some_and(|own| own.item == item)
             || line

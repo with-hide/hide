@@ -53,8 +53,8 @@ const NO_GONE: ReadonlySet<string> = new Set();
 /**
  * The tray's questions and running work for a thread and where a press on one goes. `head` is the page's first post (null while
  * no page is held) and `items` the messages it holds, `more` whether pages before them exist and `earlier` reads the one before.
- * `folds` is whether `×` puts the question away (the page's `question_folds`); a card that waits, a session's call and a
- * mission's question stand until answered, and `held`, the question the thread holds under such an ask (the page's
+ * `folds` is whether `×` puts the question away (the page's `question_folds`); a card that waits and a
+ * mission's question stand until answered, while a held question and a session's call fold, and `held`, the question the thread holds under another ask (the page's
  * `held_question`), is listed after it, where `×` folds it. A question a session the thread started asks opens that session (`onSessionAsk`)
  * where the screen can, and nothing where it cannot (the phone, B40); a mission's question opens the mission (`onMission`), or,
  * null, is left to the mission's own card the screen draws over the box (the desktop's `ThreadMissionAsk`), never drawn twice.
