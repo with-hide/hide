@@ -139,7 +139,7 @@ const ko = {
   "native.pick.window": "누르면 창 전체",
   "native.pick.element": "누르면 이것만",
   "native.pick.face": "무엇을 볼까요?",
-  "native.pill.working": "일하는 중",
+  "native.pill.working": "작업 중",
   "native.pill.done": "끝났어요",
   "native.pick.whole": "{{key}}클릭 창 전체",
   "native.tray.open": "Hide 열기",
