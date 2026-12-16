@@ -401,6 +401,15 @@ mod tests {
         let record = &rt.desk.threads.body(n).unwrap().conversation;
         assert_eq!(record.summary, kept);
         ai.respond(answer(source));
+        rt.desk_summarize_room(n);
+        drop(rt);
+        settle();
+        let mut rt = shared.lock().unwrap();
+        let record = &mut rt.desk.threads.body_mut(n).unwrap().conversation;
+        assert_eq!(record.summary.as_ref().unwrap().cover, next);
+        let more = record.next_id();
+        record.push(user(more, &"c".repeat(32769)));
+        ai.respond(answer(source));
         // The analyzer may finish while the runtime is locked. Publication
         // must compare against the topic current when it obtains the lock.
         rt.desk_summarize_room(n);
@@ -411,7 +420,7 @@ mod tests {
         drop(rt);
         settle();
         let requests = ai.requests();
-        assert_eq!(requests.len(), 3);
+        assert_eq!(requests.len(), 4);
         assert!(requests[1].contains("draft only") && !requests[1].contains("aaaaa"));
         let rt = shared.lock().unwrap();
         let record = &rt.desk.threads.body(n).unwrap().conversation;

@@ -233,9 +233,12 @@ impl Carry {
                             .as_str()
                             .is_some_and(|words| words.contains(quote))
                 }) || previous.as_ref().is_some_and(|notes| {
-                    notes
-                        .lines()
-                        .any(|s| s.starts_with(&source) && s.contains(quote))
+                    notes.lines().any(|s| {
+                        s.strip_prefix(&source)
+                            .and_then(|s| s.split_once(" “"))
+                            .and_then(|(_, words)| words.strip_suffix('”'))
+                            == Some(quote)
+                    })
                 }))
             {
                 return None;
@@ -243,7 +246,10 @@ impl Carry {
             if !text.is_empty() {
                 text.push('\n');
             }
-            text.push_str(&format!("{source}{} “{quote}”", mask(&line.text)));
+            // Reserve the opening delimiter for the verbatim evidence. A
+            // later update must never cite the generated description.
+            let description = mask(&line.text).replace('“', "\"");
+            text.push_str(&format!("{source}{description} “{quote}”"));
             if text.len() > SUMMARY_BYTES {
                 return None;
             }
