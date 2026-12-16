@@ -159,7 +159,8 @@ function LineDetail({ children, ...marks }: { children: ReactNode } & Record<`da
 /**
  * A call of an opened run (B25, mockup v3 section 4): its head line, as a terminal lists what ran; what came out and the
  * file's change stay in the session's terminal and its View. A failed call says under it why and where (issue 3915): the
- * first line of what it printed in red, cut where long and ending in `…` where more was left out (`failedCallReason`), and
+ * first line of what it printed in the muted grey, red staying on `실패` alone (operator 2026-12-16), cut where long and
+ * ending in `…` where more was left out (`failedCallReason`), and
  * the folder it ran in, home as `~`, each only when its agent's record says it, so a call whose record says neither
  * reads `실패` alone.
  */
@@ -173,7 +174,7 @@ export function ToolLineView({ line }: { line: ToolLine }) {
       <ToolHead line={line} />
       {reason || folder ? (
         <LineDetail data-tool-failure="true">
-          {reason ? <p className="min-w-0 truncate font-mono text-caption text-destructive" title={reason} data-tool-failure-reason="true">{reason}</p> : null}
+          {reason ? <p className="min-w-0 truncate font-mono text-caption text-muted-foreground" title={reason} data-tool-failure-reason="true">{reason}</p> : null}
           {folder ? (
             <p className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground" data-tool-failure-folder={folder}>
               <FolderIcon aria-label={t("desk.thread.tool.folder")} role="img" className="size-(--size-icon-sm) shrink-0" />

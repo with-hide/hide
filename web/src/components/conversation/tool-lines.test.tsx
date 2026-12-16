@@ -44,6 +44,9 @@ describe("a failed command in an opened run (issue 3915)", () => {
     const host = await render(<ToolLineView line={command("failed", "\nfatal: not a git repository (or any of the parent directories): .git\n", "~/hide-bot/rooms/1")} />);
     expect(host.querySelector("[data-desk-thread-line='tool'] p")?.textContent).toBe("git branch --show-currentFailed");
     expect(reason(host)).toBe("fatal: not a git repository (or any of the parent directories): .git");
+    // Red stays on the failure's mark alone; the reason reads in the muted grey (operator 2026-12-16).
+    expect(host.querySelector("[data-tool-failure-reason]")?.className).toContain("text-muted-foreground");
+    expect(host.querySelector("[data-tool-failure-reason]")?.className).not.toContain("text-destructive");
     expect(folder(host)).toBe("~/hide-bot/rooms/1");
     expect(host.querySelector("[data-tool-failure-folder] [role='img']")?.getAttribute("aria-label")).toBe("Working folder");
   });
