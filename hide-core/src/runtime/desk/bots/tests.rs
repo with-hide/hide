@@ -1659,6 +1659,76 @@ fn a_bot_s_folder_is_never_a_project() {
     );
 }
 
+#[test]
+fn conversation_turns_do_not_count_as_work_starts() {
+    use super::super::seat::{SeatReport, TurnOutcome};
+    use crate::product_analytics::ThreadOpener;
+
+    let room = hide_kit::layout::DESK_CONVERSATION_BASE;
+    let root = tempfile::tempdir().unwrap();
+    let stats = Arc::new(RecordedStatistics::default());
+    let (mut runtime, rx) = started(root.path());
+    runtime.install_product_analytics(stats.clone());
+    let starts = || {
+        stats
+            .take()
+            .into_iter()
+            .filter(|e| matches!(e, Event::DeskThreadStarted { .. }))
+            .collect::<Vec<_>>()
+    };
+    for text in ["first", "second"] {
+        call(
+            &mut runtime,
+            json!({"send":{"text":text,"source":"conversation","intent":text}}),
+        )
+        .unwrap();
+        let talk = sent(&rx);
+        assert_eq!(talk.thread, room);
+        if text == "first" {
+            opened(&mut runtime, talk.adapter);
+        }
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: talk.tag,
+            outcome: TurnOutcome::Done,
+        });
+    }
+    drop(runtime);
+    assert!(
+        starts().is_empty(),
+        "conversation creation and continued talk count zero"
+    );
+
+    let (mut runtime, _rx) = started(root.path());
+    runtime.install_product_analytics(stats.clone());
+    let job = json!({"send":{"text":"write an outline","start":"new","intent":"outline"}});
+    for _ in 0..2 {
+        assert_eq!(call(&mut runtime, job.clone()).unwrap()["thread"], 1);
+    }
+    call(
+        &mut runtime,
+        json!({"send":{"text":"third","source":"conversation","intent":"third"}}),
+    )
+    .unwrap();
+    drop(runtime);
+    assert_eq!(
+        starts(),
+        [Event::DeskThreadStarted {
+            bot: DeskBotKind::Hide,
+            opener: ThreadOpener::Operator,
+            surface: Some(ActiveSurface::Desktop),
+        }]
+    );
+
+    let (mut runtime, _rx) = started(root.path());
+    runtime.install_product_analytics(stats.clone());
+    assert_eq!(call(&mut runtime, job).unwrap()["thread"], 1);
+    drop(runtime);
+    assert!(
+        starts().is_empty(),
+        "the restart and replay cannot add a start"
+    );
+}
+
 /// B52, D-48: making a bot and starting a thread are counted once each,
 /// once what they made is on disk, with the closed values alone; a post or
 /// a make sent again with its key, before or after a restart, answers what
