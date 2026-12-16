@@ -169,34 +169,68 @@ impl Carry {
             .sum()
     }
 
+    /// Reserve the whole read instruction before selecting the first
+    /// word. Its cursor is a placement, never an item number minus one.
+    fn gap(&self, thread: u64, first: u64, partial: bool) -> String {
+        let read = match &self.summary {
+            Some(summary) => format!(
+                "Messages missing after the summary. Run hide thread read {thread} --after {} --json. While newer is true, repeat --after with the last returned item id and stop at #{thread}:{first}.",
+                summary.cover
+            ),
+            None => format!(
+                "No summary. Earlier messages missing. Run hide thread read {thread} --before {first} --json. While more is true, repeat --before with the first returned item id. Stop at the latest topic or the start."
+            ),
+        };
+        let partial = if partial {
+            format!(
+                " Item #{thread}:{first} is partial. Read that item too with hide thread read {thread}."
+            )
+        } else {
+            String::new()
+        };
+        let end = self.words[0].id;
+        format!(
+            "{read}{partial} Use only items in this topic through #{thread}:{end}, in placement order. Recover restrictions, holds and source material before any external action. If unavailable, ask the operator and take no external action. You can still prepare a local draft as requested.\n"
+        )
+    }
+
     pub(crate) fn finish(self, thread: u64) -> Option<String> {
         if self.words.is_empty() && self.summary.is_none() {
             return None;
         }
-        let fits = self.fits();
-        let mut out = match &self.summary {
-            Some(summary) if !fits => format!(
-                "Some messages between the summary and the recent words are missing. Read them with hide thread read {thread} --after {}.\n",
-                summary.cover
-            ),
-            Some(_) => format!("Sources: hide thread read {thread}\n"),
-            None if !fits => format!("Earlier messages: hide thread read {thread}\n"),
-            None => String::new(),
-        };
-        if let Some(summary) = self.summary {
-            out.push_str(&summary.text);
-            if !self.words.is_empty() {
-                out.push('\n');
-            }
+        let gap = !self.words.is_empty() && !self.fits();
+        let summary = self.summary.as_ref().map_or("", |s| s.text.as_str());
+        let mut bytes = summary.len() + usize::from(!summary.is_empty());
+        if gap {
+            bytes += self.gap(thread, u64::MAX, false).len();
+        } else if self.summary.is_some() {
+            bytes += format!("Sources: hide thread read {thread}\n").len();
         }
-        let mut bytes = out.len();
         let mut count = 0;
         for word in &self.words {
-            bytes += word.author.len() + 2 + word.text.len() + usize::from(count != 0);
-            if count != 0 && bytes > MAX_CARRIED_BYTES {
+            let size = word.author.len() + 2 + word.text.len() + usize::from(count != 0);
+            if bytes + size > MAX_CARRIED_BYTES {
                 break;
             }
+            bytes += size;
             count += 1;
+        }
+        let partial = count == 0 && !self.words.is_empty();
+        if partial {
+            count = 1;
+        }
+        let mut out = if gap {
+            self.gap(thread, self.words[count - 1].id, partial)
+        } else if self.summary.is_some() {
+            format!("Sources: hide thread read {thread}\n")
+        } else {
+            String::new()
+        };
+        if !summary.is_empty() {
+            out.push_str(summary);
+            if count != 0 {
+                out.push('\n');
+            }
         }
         for (i, word) in self.words[..count].iter().rev().enumerate() {
             if i != 0 {

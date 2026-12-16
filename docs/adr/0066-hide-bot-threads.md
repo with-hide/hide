@@ -25,6 +25,9 @@ Shortcuts and [bot requests](../delivery/identities-and-views.md#delegating-from
 Drafts and automation runs finish in the thread.
 Pages link items to threads even after paging.
 The first prompt carries up to 64 KiB through that placement, with cited decisions, recent words and a read command for gaps.
+For gaps, page back before the first word or forward from the summary.
+Check restrictions and sources before external actions.
+Ask if they cannot be read.
 Drafts and new topics omit previews.
 A completed turn queues one background update if the room is idle with no waiting messages and more than 32 KiB of unseen text.
 An update takes up to 64 KiB of earlier text in placement order, sampling both ends of a longer reply.
