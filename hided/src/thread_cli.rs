@@ -710,6 +710,7 @@ mod tests {
 
     #[test]
     fn a_search_points_to_the_source_and_says_what_it_skipped_and_where_to_resume() {
+        assert!(next_action("desk_bots_unreadable").contains("bot list"));
         let cli = parse(args(&["search", "결제", "--bot", "hide", "--cursor", "1:2:3:4"]).iter())
             .unwrap();
         let page = json!({"bot":"hide", "device_id":"here",

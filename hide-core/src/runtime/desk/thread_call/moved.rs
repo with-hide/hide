@@ -740,6 +740,77 @@ mod tests {
     }
 
     #[test]
+    fn a_connected_pane_searches_the_host_and_skips_a_migrated_title() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let number = thread(&mut runtime, "port title", 1, |_| {});
+        let item = say(&mut runtime, number, &["port decision"])[0];
+        let host = runtime.node.as_str();
+        let search = |device: Option<&str>| {
+            let command = serde_json::from_value(json!({
+                "search":{"words":"port","bot":"hide","device":device}
+            }))
+            .unwrap();
+            runtime
+                .desk_thread_search("connected", "pane", &command)?
+                .settle()
+        };
+        for device in [None, Some(host)] {
+            let page = search(device).unwrap();
+            assert_eq!(page["device_id"], host);
+            assert_eq!(page["hits"].as_array().unwrap().len(), 1);
+            assert_eq!(page["hits"][0]["item"], item);
+            assert_eq!(page["hits"][0]["text"], "port decision");
+        }
+        assert_eq!(
+            search(Some("connected")).unwrap_err(),
+            "thread_on_another_device"
+        );
+    }
+
+    fn search_port(runtime: &mut Runtime, cursor: Value) -> Result<Value, String> {
+        let command = json!({"search":{"words":"port","bot":"hide","cursor":cursor}});
+        runtime.desk_thread_command("pane", &serde_json::from_value(command).unwrap())
+    }
+
+    #[test]
+    fn a_live_search_resumes_at_the_same_message_after_a_notice() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let number = thread(&mut runtime, "title", 1, |_| {});
+        let items = say(&mut runtime, number, &["port"; DESK_THREAD_ROWS + 1]);
+        let first = search_port(&mut runtime, Value::Null).unwrap();
+        assert_eq!(first["hits"].as_array().unwrap().len(), DESK_THREAD_ROWS);
+        let body = runtime.desk.threads.body_mut(number).unwrap();
+        let id = body.conversation.next_id();
+        body.conversation.push(DeskItem::Notice {
+            id,
+            notice: crate::model::DeskNotice::Preparing,
+            agent: None,
+            detail: None,
+        });
+        let next = search_port(&mut runtime, first["next"].clone()).unwrap();
+        assert_eq!(next["hits"].as_array().unwrap().len(), 1);
+        assert_eq!(next["hits"][0]["item"], items[0]);
+        assert!(next["next"].is_null());
+    }
+
+    #[test]
+    fn a_search_refuses_a_missing_part_or_message_in_the_cursor() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let number = thread(&mut runtime, "title", 1, |_| {});
+        say(&mut runtime, number, &["port"; 3]);
+        for position in ["99:2", "99:0", "1:100"] {
+            let cursor = format!("{number}:1:{position}");
+            assert_eq!(
+                search_port(&mut runtime, json!(cursor)).unwrap_err(),
+                "desk_search_cursor"
+            );
+        }
+    }
+
+    #[test]
     fn excluded_threads_cannot_change_a_search_page_or_supply_a_cursor() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = started(root.path());
