@@ -13,7 +13,7 @@
 // (a button, a link, a row, a tab), never a part that only holds others.
 
 import type { AdNode, AdRect } from "../agentDesktop";
-import { hiddenByState } from "../roles";
+import { hiddenByState, innerText } from "../roles";
 import { holds } from "../rect";
 import { SerialChild } from "../serial";
 import { handleOf } from "../winFrames";
@@ -56,10 +56,14 @@ export const sameWindow = (frame: AdRect, listed: AdRect): boolean => near(frame
  * the read holds, when no control is on it; `unmatched` when the read holds
  * none of it, `ambiguous` when two parts that hold no one another both do.
  * A part that only says it can be clicked counts only when it is the very
- * one at the place, since a press goes to its middle; a control counts when
- * it holds no other of its own kind (a section of rows is not the row).
+ * one at the place and holds words, since a press goes to its middle, which
+ * on a canvas may be another drawn button; a control counts when it holds
+ * no other of its own kind (a section of rows is not the row).
  */
 export type Aim = { node: AdNode; control: boolean } | "unmatched" | "ambiguous";
+
+/** Whether a part holds words of its own or inside it: drawn content (a canvas, a picture with no name) holds none. */
+const saysWords = (node: AdNode): boolean => /[\p{L}\p{N}]/u.test(`${node.name ?? ""} ${node.value ?? ""} ${innerText(node)}`);
 
 export function aimAt(tree: AdNode, parts: readonly HitPart[], point: PhysicalPoint): Aim {
   const leaf = parts[0];
@@ -74,7 +78,8 @@ export function aimAt(tree: AdNode, parts: readonly HitPart[], point: PhysicalPo
   for (const node of up) {
     if (node !== found && PAGE_ROLES.has(node.role)) break;
     if (!takesPress(node) || hiddenByState(node.states)) continue;
-    const itself = node === found && near(leaf.bounds, node.bounds!);
+    // A press goes to a part's middle: a part with no control role is pressed only as the very part at the place, and only when it holds words, never a picture or a canvas whose drawn parts its middle may miss.
+    const itself = node === found && near(leaf.bounds, node.bounds!) && saysWords(node);
     if (!isOwnControl(node) && !itself) continue;
     if (nodesWhere(node, (other) => other !== node && other.role === node.role && !hiddenByState(other.states)).length > 0) break;
     return { node, control: true };

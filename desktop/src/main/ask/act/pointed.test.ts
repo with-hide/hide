@@ -44,7 +44,8 @@ function tree(world: World): AdNode {
         bounds: { x: 0, y: 40, width: 200, height: 400 },
         children: [row("general", 80, "@s:r1"), row("random", 120, "@s:r2")],
       },
-      { role: "group", name: "", bounds: { x: 200, y: 0, width: 600, height: 600 }, children: [{ role: "image", name: "", bounds: { x: 400, y: 400, width: 200, height: 100 } }] },
+      // A canvas that takes clicks, its OK button drawn off its middle: pressing the canvas would miss it.
+      { role: "group", name: "", bounds: { x: 200, y: 0, width: 600, height: 600 }, children: [{ ref_id: "@s:canvas", role: "image", name: "", available_actions: ["Click"], bounds: { x: 400, y: 400, width: 200, height: 100 } }] },
       { ref_id: "@s:send", role: "button", name: "Send", available_actions: ["Click"], bounds: { x: 700, y: 550, width: 60, height: 30 } },
     ],
   };
@@ -175,6 +176,11 @@ describe("a picture of the window and a click at a place in it", () => {
     const root = tree({ opened: null } as World);
     // Between two rows, the section is all there is: folding it is not what was pointed at.
     expect(aimAt(root, (standing(root, { x: 100, y: 112, unit: "point" }) as { parts: HitPart[] }).parts, { x: 100, y: 112, unit: "point" })).toMatchObject({ control: false });
+    // A row a page draws as a plain clickable group: its words, the very part at the place, are pressed.
+    const words: AdNode = { ref_id: "@p:t", role: "statictext", value: "general", available_actions: ["Click"], bounds: { x: 40, y: 86, width: 80, height: 16 } };
+    const plain: AdNode = { role: "window", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: [{ role: "group", available_actions: ["Click"], bounds: { x: 10, y: 80, width: 180, height: 28 }, children: [words] }] };
+    const at = { x: 60, y: 92, unit: "point" as const };
+    expect(aimAt(plain, (standing(plain, at) as { parts: HitPart[] }).parts, at)).toEqual({ node: words, control: true });
     // Nothing of the read stands there: unmatched, never guessed.
     expect(aimAt(root, [{ role: "AXGroup", bounds: { x: 1, y: 1, width: 3, height: 3 } }], { x: 2, y: 2, unit: "point" })).toBe("unmatched");
   });
