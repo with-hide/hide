@@ -1031,3 +1031,25 @@ it("opens no agent ahead while the bar shows another than the conversation runs 
   expect(told("desk_typing").at(-1)).toEqual({ thread: 4, typing: false });
   await seen("visible");
 });
+
+// A message its agent cannot take now (signed out here) waits on the conversation: the window says so under the box, in
+// the room's words, and opens the conversation in Hide, where the room offers the fix, so nothing waits unseen.
+it("says under the box that its conversation waits for its agent, and opens it in Hide from there", async () => {
+  withConversation();
+  const state = useShellStore.getState().deskThreads!;
+  useShellStore.setState({ deskThreads: { ...state, sources: (state.sources ?? []).map((row) => ({ ...row, state: "stopped", blocked: "signed_out" })) } as never });
+  await render();
+  await act(async () => push(ready("p1")));
+  const line = document.querySelector("[data-ask-held-open]")?.parentElement;
+  expect(line?.textContent).toContain("Claude Code is signed out · what you write goes once you sign in");
+  await act(async () => (document.querySelector("[data-ask-held-open]") as HTMLButtonElement).click());
+  expect(calls.opens).toEqual([{ thread: 4 }]);
+  expect(bridge.openHide).toHaveBeenCalledOnce();
+});
+
+it("says nothing of a wait while its conversation's agent takes its messages", async () => {
+  withConversation();
+  await render();
+  await act(async () => push(ready("p1")));
+  expect(document.querySelector("[data-ask-held-open]")).toBeNull();
+});

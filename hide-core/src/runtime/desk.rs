@@ -8534,6 +8534,47 @@ mod tests {
         );
     }
 
+    /// The hotkey conversation's later messages reach its agent after its
+    /// first was answered, whatever Hide AI reads of the agent's login in
+    /// Hide's own environment: sent with the small window's agent and with
+    /// none, each one's turn starts and none is held for the sign-in.
+    #[test]
+    fn hotkey_messages_after_an_answered_one_start_their_turns_under_a_signed_out_read() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = super::thread_call::tests::started(root.path());
+        let picked = json!({"agent": "claude", "model": null, "effort": null, "profile": null});
+        let first = super::thread_call::tests::call(
+            &mut runtime,
+            json!({"send": {"text": "처음", "source": "hotkey", "pick": picked}}),
+        )
+        .unwrap();
+        let thread = first["thread"].as_u64().unwrap();
+        let turn = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: turn.tag,
+            outcome: TurnOutcome::Done,
+        });
+        runtime.ingest_background_ai(read(&[("claude-code", "needs_login", true)]));
+        for (text, pick) in [("둘째", picked.clone()), ("셋째", Value::Null)] {
+            let mut send = json!({"text": text, "source": "hotkey"});
+            if !pick.is_null() {
+                send["pick"] = pick;
+            }
+            assert_eq!(
+                super::thread_call::tests::call(&mut runtime, json!({"send": send})).unwrap()["thread"],
+                thread
+            );
+            let turn = sent(&received);
+            assert_eq!(turn.text, text, "its turn started");
+            assert_eq!(runtime.desk.threads.line(thread).unwrap().stopped, None);
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag: turn.tag,
+                outcome: TurnOutcome::Done,
+            });
+        }
+    }
+
     /// An open that failed for a turn `다시 시작` already ended gives back
     /// nothing of the turn it started since, whose message was taken from
     /// the line and goes to the next process.
