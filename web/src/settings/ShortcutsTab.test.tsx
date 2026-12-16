@@ -97,7 +97,7 @@ it("lists Hide & Peek's chord on one line that goes to its row in Labs, and noth
   }
 });
 
-// Review of #4083: a window chord on Hide & Peek's would never run, since the app takes that key first.
+// Review of PR 4083: a window chord on Hide & Peek's would never run, since the app takes that key first.
 it("refuses a window chord that Hide & Peek's key holds, and takes it once Hide & Peek has another", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
