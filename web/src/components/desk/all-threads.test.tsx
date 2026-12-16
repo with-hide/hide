@@ -284,7 +284,7 @@ it("keeps a single warning across pages with both a match and gaps until a fresh
 // changes, since a thread can move within the millisecond of the newest, or to a time before it once a clock is set back.
 // Five hundred threads are enough for every turn a search takes: its first read stops at a page of matches with more to
 // come, it catches up with what moved, reads on where it was, and catches up again; each answer draws every match found so
-// far, so a longer list only costs time (with-hide/hide#4070).
+// far, so a longer list only costs time (issue 4070 of with-hide/hide).
 it("reaches every thread with the words once, whatever moves while five hundred are searched", async () => {
   const held = Array.from({ length: 500 }, (_, at) => ({ number: at + 1, at: at + 1, says: (at + 1) % 5 === 0, rev: 0 }));
   type Held = (typeof held)[number];
@@ -313,8 +313,9 @@ it("reaches every thread with the words once, whatever moves while five hundred 
     // Several pages' worth of threads not read yet move while the first read goes on, some of them again while what moved
     // is being read, and the oldest once the search reads on.
     const moves: Record<number, () => void> = { 3: () => move(60, 120, 500), 8: () => move(150, 60, 499), 14: () => move(150, 60, 499), 22: () => move(1, 30, 500) };
-    if (moves[asked]) {
-      moves[asked]();
+    const now = moves[asked];
+    if (now) {
+      now();
       moved.push(asked);
       // The section tells the screen a thread of the bot moved; with nothing moved it stays as it was.
       useShellStore.setState(({ deskThreads }) => ({ deskThreads: deskThreads && { ...deskThreads, bots: deskThreads.bots!.map((bot) => ({ ...bot, rows_rev: rev })) } }));
