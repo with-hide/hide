@@ -1072,6 +1072,9 @@ describe("hiding the small window", () => {
     vi.useFakeTimers();
     closePick();
     expect([ask().visible, pill()!.visible, said()]).toEqual([false, true, { dark: false, platform: "darwin", working: true, words: "native.pill.working" }]);
+    // Throttled when hidden, as a page is: an unthrottled one would not hear that its window hid, and would keep the
+    // conversation's agent open ahead.
+    expect((ask().options.webPreferences as { backgroundThrottling?: boolean }).backgroundThrottling).toBeUndefined();
     // An agent's background press at a place goes through the pill as through the small window.
     expect([ask(), pill()!].map((window) => host.isSmall(window as never))).toEqual([true, true]);
     // At the bottom right of the screen the window was on, 12 DIPs in.

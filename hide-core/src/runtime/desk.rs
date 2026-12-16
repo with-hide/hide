@@ -2901,7 +2901,7 @@ impl Runtime {
         };
         let model = payload.model.or(line.model.clone());
         let effort = payload.effort.or(line.effort.clone());
-        let changed = self.desk_thread_run(thread, agent, model, effort) || switched;
+        let changed = self.desk_thread_run_on(thread, agent, model, effort) || switched;
         // Changed in the conversation's own box after the small window's bar
         // chose: the last choice stands, so the bar shows this one.
         if changed
@@ -2916,7 +2916,7 @@ impl Runtime {
     /// Thread `thread`, of `agent`, runs on `model` and `effort` from now:
     /// told to its process while it holds a seat, kept for its next open,
     /// and written as the conversation's model line. Whether either changed.
-    fn desk_thread_run(
+    fn desk_thread_run_on(
         &mut self,
         thread: u64,
         agent: AdapterId,
@@ -3065,7 +3065,7 @@ impl Runtime {
     /// message's own turn and never earlier, so the messages before it run
     /// where they were sent and a refused one moves nothing; what the bar
     /// chose since for later messages (`ThreadLine::next`) stays. Another
-    /// model or effort is told as any thread's is (`desk_thread_run`).
+    /// model or effort is told as any thread's is (`desk_thread_run_on`).
     /// Another agent or profile drops the session as a profile switch does
     /// (`desk_thread_profile`): the next process opens a new session that
     /// carries the conversation, and a line in it says so. So does going
@@ -3085,7 +3085,7 @@ impl Runtime {
         let to_default = (line.model.is_some() && pick.model.is_none())
             || (line.effort.is_some() && pick.effort.is_none());
         if !moved && !to_default {
-            self.desk_thread_run(thread, agent, pick.model.clone(), pick.effort.clone());
+            self.desk_thread_run_on(thread, agent, pick.model.clone(), pick.effort.clone());
             return;
         }
         let name = profile

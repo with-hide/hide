@@ -35,7 +35,7 @@ import { ASK_WINDOW, type AskPicked, type AskUpdate, type CardBox, type HideAskB
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { deskSendRefusal } from "../deskBox";
-import type { DeskItem, DeskJob, DeskSection, DeskThreadAsk, DeskThreadRow } from "../snapshot";
+import type { DeskItem, DeskJob, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow } from "../snapshot";
 import { useShellStore } from "../store";
 import { useConversationFoot } from "../useConversationFoot";
 import { connectShell, type DispatchFn } from "../ws";
@@ -112,7 +112,7 @@ function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void, onHostE
 }
 
 /** What one send carries, fixed when it was pressed (review S1): the words, the pick it goes with (or none), Hide opened after. */
-type Pressed = { text: string; pick: string | null; open: boolean; /** The bar's choice at Enter, which the message runs on even when it waits for a read; none leaves the conversation's own. */ agent: AskPick | null };
+type Pressed = { text: string; pick: string | null; open: boolean; /** What the bar showed at Enter, which the message runs on even when it waits for a read; null when nothing was read to show yet. */ agent: AskPick | null; /** How many times the words had been edited at Enter (`edits`). */ edits: number };
 
 /**
  * Where the conversation drawn here starts: the thread and the first message this press sent into it (review S7), or
@@ -135,8 +135,11 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     document.addEventListener("visibilitychange", seen);
     return () => document.removeEventListener("visibilitychange", seen);
   }, []);
-  const hotkeyPick = useHotkeyPick(row, visible, dispatch);
+  const hotkeyPick = useHotkeyPick(row, visible, live, dispatch);
   const [draft, setDraft] = useState("");
+  // How many times the operator edited the words: words not edited since a send are that message's, whatever the window
+  // did meanwhile, and leave the box once the core took it.
+  const edits = useRef(0);
   // The pick that goes with no message any more, and every one before it in its press: its chip's × was pressed, or a
   // message already took it. Another pick after it stands again.
   const [spent, setSpent] = useState<{ press: string; pick: number } | null>(null);
@@ -216,12 +219,15 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     // Hided let its staging go (a restart): the same picture is staged again and goes with the same key, once.
     if (!answer.ok && answer.code === STAGE_LOST && bundle && !retried) return go(pressed, true, from);
     setSending(false);
-    // The same press and pick, whether or not the window hid meanwhile: what went is taken out of the box either way, so
-    // nothing sends it a second time from the pill's window; whether it is still shown decides only what moves now.
     const same = now.current.press === from.press && now.current.pick === from.pick;
     const shownStill = same && now.current.hid === from.hid;
-    if (!answer.ok) return same ? setNotice(deskSendRefusal(answer.code, row?.agent ?? null, t)) : undefined;
+    const untouched = edits.current === pressed.edits;
+    if (!answer.ok) return same || (untouched && now.current.press === from.press) ? setNotice(deskSendRefusal(answer.code, pressed.agent?.agent ?? row?.agent ?? null, t)) : undefined;
     key.current.taken();
+    // What went leaves the box wherever the window is now (hidden, back from its pill with no pick, on another pick), so
+    // nothing sends it a second time; words written since stay, and under the same pick only when they differ.
+    if (untouched) setDraft("");
+    else if (same) setDraft((words) => (words.trim() === pressed.text ? "" : words));
     const { thread, item } = answer.value as { thread: number; item?: number | null };
     // The conversation drawn here starts at this press's first message in it, again when a new conversation took the
     // place of the one shown (it was deleted); a press that came meanwhile keeps its empty talk.
@@ -229,10 +235,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
       if (name !== null && !bundle!.image && item != null) setNamed((all) => new Map(all).set(item, name));
       setShown((shownNow) => (shownNow?.thread === thread ? shownNow : { thread, since: item ?? null }));
     }
-    // A new press or another pick came while it was on its way: the press in front keeps its words and pick.
+    // A new press or another pick came while it was on its way: the press in front keeps its pick.
     if (!same) return;
-    // Words typed while it was on its way stay.
-    setDraft((words) => (words.trim() === pressed.text ? "" : words));
     if (target) setSpent({ press: target.session, pick: target.pick });
     // The window hid meanwhile: it stays as the operator left it.
     if (!shownStill) return;
@@ -271,13 +275,17 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     // round 1, finding 4), as Enter on an empty box does nothing at all.
     if (text === "" && open && drawn !== null && !sending) return void openHide();
     if (text === "" || sending) return;
-    const pressed = { text, pick: pickKey, open, agent: hotkeyPick.chosen };
+    const pressed = { text, pick: pickKey, open, agent: hotkeyPick.pick, edits: edits.current };
     if (target?.state === "reading") return setPending(pressed);
     void go(pressed);
   };
+  // Pressed before the conversation was first read, it goes on what that read shows, never on a choice made after it.
+  useEffect(() => {
+    if (pending && pending.agent === null && hotkeyPick.kept !== null) setPending({ ...pending, agent: hotkeyPick.kept });
+  }, [pending, hotkeyPick.kept]);
   // A send pressed while its pick was read goes as soon as that read ends, read or failed.
   useEffect(() => {
-    if (pending && !sending && pending.pick === pickKey && target?.state !== "reading") void go(pending);
+    if (pending && !sending && pending.pick === pickKey && target?.state !== "reading") void go({ ...pending, agent: pending.agent ?? hotkeyPick.kept });
   });
 
   // A press is drawn once its folded card is on the screen: the window, kept unseen until then, may show.
@@ -338,9 +346,9 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // Written in, the hotkey conversation's own box opens its agent ahead of the message (the room box's way, `desk_typing`):
   // nothing of the words or the pick goes before Enter, and the box hid, emptied or its agent moved lets it go.
   const actions = useMemo(() => createActions((event) => dispatch.current?.(event)), [dispatch]);
-  // Opened ahead only while the message would run on the conversation's own agent and profile.
-  const ownAgent = hotkeyPick.chosen === null || hotkeyPick.chosen.agent === row?.agent;
-  const typed = useDeskTyping({ thread: row?.number ?? 0 }, draft, actions.deskTyping, visible && row !== null && live && ownAgent);
+  // Told only while the window is out and its bar shows what the conversation runs on now, which is what opens ahead:
+  // another agent or profile opens at its message's own turn.
+  const typed = useDeskTyping({ thread: row?.number ?? 0 }, draft, actions.deskTyping, visible && row !== null && live && hotkeyPick.runs);
 
   // A window the host brought back with no pick (a press cancelled before it picked, then a question or the pill): its
   // conversation stands in it, from the bot's last answer, as after the chip's ×.
@@ -375,8 +383,9 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         hint={pending ? t("ask.waiting") : choosing ? t("ask.pickFirst") : !live ? t("ask.connecting") : null}
         bar={<AskAgentBar shown={hotkeyPick.shown} onChoose={hotkeyPick.choose} />}
         onChange={(words) => {
+          edits.current += 1;
           setDraft(words);
-          if (row) typed(words);
+          typed(words);
           if (folded) bridge?.typed();
         }}
         onKeyDown={onKeyDown}
@@ -493,29 +502,55 @@ export function AskHead({ platform, canOpen, onMove, onOpen, onHide }: { platfor
 
 const NO_SELECTION: DeskSection["selection"] = { agent: null, model: null, effort: null, profile: null };
 
+/** A choice whole, with the built-in profile as none, as the core keeps it. */
+const wholePick = (pick: AskPick): AskPick => ({ agent: pick.agent, model: pick.model ?? null, effort: pick.effort ?? null, profile: pick.profile && pick.profile !== "default" ? pick.profile : null });
+/** The choice made last in the bar, and the conversation it was told to; null while there is none to tell. */
+type Made = { pick: AskPick; told: number | null };
+
 /**
- * What answers the hotkey conversation, as the small window shows and sends it: the conversation's own choice
- * (`next`, kept by the core on its thread and changed from this bar through `desk_select`), else what it runs on now;
- * before the conversation exists, a choice made here waits in the page for the first message, else the bot's own
- * settings or the room box's pick, which that message takes. The bot's settings and the room's next post never move.
+ * What answers the hotkey conversation, as the small window shows it and each message carries it (`pick`): what was
+ * chosen last in the bar, else the conversation's own choice (`next`, which the core keeps on its thread), else what it
+ * runs on; with no conversation yet, the bot's own settings or the room box's pick, which the first message takes.
+ * A choice made here is shown from the press, told to the conversation once there is one and the core is there
+ * (`desk_select`), and stands until the window went away and came back with the conversation read anew. The bot's
+ * settings and the room's next post never move.
  */
-function useHotkeyPick(row: DeskThreadRow | null, visible: boolean, dispatch: RefObject<DispatchFn | null>): { shown: AskPick; chosen: AskPick | null; choose: (pick: AskPick) => void } {
+function useHotkeyPick(row: DeskThreadRow | null, visible: boolean, live: boolean, dispatch: RefObject<DispatchFn | null>): { shown: AskPick; /** `shown`, or null before the conversation was read. */ pick: AskPick | null; /** The conversation's own choice as last read. */ kept: AskPick | null; /** Whether the bar shows the agent and profile the conversation runs on. */ runs: boolean; choose: (pick: AskPick) => void } {
   const desk = useShellStore((s) => s.desk);
+  const section = useShellStore((s) => s.deskThreads !== null && s.deskThreads !== undefined);
   const sweep = useShellStore((s) => s.deskThreads?.sweep_rev ?? null);
-  // Before the conversation exists: the choice its first message takes.
-  const [first, setFirst] = useState<AskPick | null>(null);
-  const read = useDeskThreadPage(visible && row ? row.number : null, row?.rev ?? null, sweep);
+  const [made, setMade] = useState<Made | null>(null);
+  const number = row?.number ?? null;
+  const read = useDeskThreadPage(visible ? number : null, row?.rev ?? null, sweep);
+  // The page is read again each time the window comes back; until then the last read stands.
+  const [last, setLast] = useState<{ thread: number; page: DeskThreadPage } | null>(null);
+  const away = useRef(false);
+  useEffect(() => {
+    if (!visible) away.current = true;
+  }, [visible]);
+  useEffect(() => {
+    if (!read.page || number === null) return;
+    setLast({ thread: number, page: read.page });
+    if (!away.current) return;
+    away.current = false;
+    setMade((one) => (one?.told === number ? null : one));
+  }, [read.page]);
+  useEffect(() => {
+    if (made === null || number === null || !live || made.told === number) return;
+    const { agent, model, effort, profile } = made.pick;
+    dispatch.current?.({ schema_version: 2, kind: "desk_select", payload: { thread: number, agent, model, effort, profile: profile ?? "default" } });
+    setMade({ ...made, told: number });
+  }, [made, number, live, dispatch]);
+  const page = last?.thread === number ? last.page : null;
+  const now = page ? wholePick({ agent: page.agent ?? row?.agent ?? null, model: page.model ?? null, effort: page.effort ?? null, profile: page.profile ?? null }) : null;
   const bot = desk?.bots?.find((one) => one.id === DEFAULT_BOT);
-  const own = bot?.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort, profile: bot.profile ?? null } : null;
-  const page = read.page && row ? read.page : null;
-  const runs = page ? { agent: page.agent ?? row?.agent ?? null, model: page.model ?? null, effort: page.effort ?? null, profile: page.profile ?? null } : null;
-  const chosen = row ? (page?.next ?? null) : first;
-  const shown = chosen ?? runs ?? (row ? { ...NO_SELECTION, agent: row.agent } : null) ?? own ?? bot?.selection ?? desk?.selection ?? NO_SELECTION;
-  const choose = (pick: AskPick) => {
-    if (!row) return setFirst(pick);
-    dispatch.current?.({ schema_version: 2, kind: "desk_select", payload: { thread: row.number, agent: pick.agent, model: pick.model, effort: pick.effort, ...(pick.profile !== undefined ? { profile: pick.profile ?? "default" } : {}) } });
-  };
-  return { shown, chosen, choose };
+  const first = bot?.agent ? { agent: bot.agent, model: bot.model, effort: bot.effort, profile: bot.profile ?? null } : (bot?.selection ?? desk?.selection ?? null);
+  // Whether the conversation is there is the section's to say; before it came in nothing is known to show.
+  const said = row ? (page?.next ?? now) : section ? first : null;
+  const kept = said?.agent ? wholePick(said) : null;
+  const pick = made?.pick ?? kept;
+  const shown = pick ?? (row ? { ...NO_SELECTION, agent: row.agent } : (first ?? NO_SELECTION));
+  return { shown, pick, kept, runs: now !== null && pick?.agent === now.agent && pick?.profile === now.profile, choose: (next) => setMade({ pick: wholePick(next), told: null }) };
 }
 
 /** The bot room's own agent bar over the hotkey conversation's pick (`useHotkeyPick`). */
@@ -529,7 +564,11 @@ function AskAgentBar({ shown, onChoose }: { shown: AskPick; onChoose: (pick: Ask
       selection={{ ...shown, profile: shown.profile ?? null }}
       usage={usage}
       pickFirst={shown.agent === null}
-      onAgent={(agent, profile) => onChoose({ agent, profile, model: null, effort: null })}
+      // Another agent or profile starts from its own defaults; the one shown pressed again changes nothing.
+      onAgent={(agent, profile) => {
+        const next = wholePick({ agent, profile, model: null, effort: null });
+        if (next.agent !== shown.agent || next.profile !== (shown.profile ?? null)) onChoose(next);
+      }}
       onModel={(model) => onChoose({ ...shown, model })}
       onEffort={(effort) => onChoose({ ...shown, effort })}
     />

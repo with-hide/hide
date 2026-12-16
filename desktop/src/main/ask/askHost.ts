@@ -1313,8 +1313,9 @@ export class AskHost {
       // On macOS a panel takes the keyboard without making the app active, so the app the operator was in is still
       // active and gets the keyboard back when the panel hides.
       ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
-      // Hidden, its page still follows the conversation, which the pill and a question that brings it back go by.
-      webPreferences: { preload: path.join(this.deps.distDir, "ask-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false, backgroundThrottling: false },
+      // Throttled when hidden, as a page is: only such a page hears that its window hid. It still follows the conversation
+      // over its connection, which the pill and a question that brings it back go by.
+      webPreferences: { preload: path.join(this.deps.distDir, "ask-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false },
     });
     const origin = new URL(url).origin;
     window.webContents.on("will-navigate", (event, next) => {

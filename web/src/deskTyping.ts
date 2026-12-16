@@ -45,7 +45,7 @@ export class TypingSignal {
 
 /**
  * Tells the core when `box` starts and stops being written in (`TypingSignal`), through `tell` (`actions.deskTyping`);
- * the answer is the box's edit, called with its new words.
+ * the answer is the box's edit, called with its new words. Nothing is told while it is not `open`.
  */
 export function useDeskTyping(box: DeskTypingBox, text: string, tell: (box: DeskTypingBox, typing: boolean) => void, open = true): (text: string) => void {
   const key = "thread" in box ? `thread:${box.thread}` : `bot:${box.bot ?? ""}`;
@@ -76,7 +76,11 @@ export function useDeskTyping(box: DeskTypingBox, text: string, tell: (box: Desk
     if (foldedTold.current && signal.current.back(shownText.current)) now.current.tell(now.current.box, true);
     foldedTold.current = false;
   }, [open]);
+  const opened = useRef(open);
+  opened.current = open;
   return useCallback((next: string) => {
-    if (signal.current.edited(next)) now.current.tell(now.current.box, true);
+    // Written in while it is not to be told, it is told once it is (`foldedTold`), unless its words are gone by then.
+    if (!opened.current) foldedTold.current = true;
+    else if (signal.current.edited(next)) now.current.tell(now.current.box, true);
   }, []);
 }

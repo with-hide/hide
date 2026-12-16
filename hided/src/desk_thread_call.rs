@@ -935,6 +935,7 @@ mod tests {
                 "kept",
                 "mentions",
                 "open",
+                "pick",
                 "picked",
                 "source",
                 "stages",
@@ -963,7 +964,8 @@ mod tests {
             json!({"start":"new"}),
             json!({"start":{"conversation":3,"item":7}}),
             json!({"source":"hotkey","context":"notes","open":true,
-                "picked":{"app":"Notes","pid":1,"window_id":"a","title":"Note"}}),
+                "picked":{"app":"Notes","pid":1,"window_id":"a","title":"Note"},
+                "pick":{"agent":"claude","model":null,"effort":"high","profile":null}}),
         ] {
             let mut send = fields;
             send["text"] = json!("send");
