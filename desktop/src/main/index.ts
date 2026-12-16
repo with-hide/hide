@@ -210,7 +210,7 @@ if (!app.requestSingleInstanceLock()) {
             // A window's own pixels per unit: 1 on Windows, whose unit is the pixel; its display's scale on macOS, whose unit is the point.
             take: (window) => windowPicture(window, process.platform === "win32" ? 1 : screen.getDisplayMatching(window.bounds).scaleFactor),
           },
-          hits: process.platform === "darwin" ? new MacHitTester(hitFailed) : process.platform === "win32" ? new WinHitTester(() => readerEnvironment(env.inherited), hitFailed) : null,
+          hits: process.platform === "darwin" ? new MacHitTester(hitFailed) : process.platform === "win32" ? new WinHitTester(path.join(app.getPath("userData"), "ask-helpers"), () => readerEnvironment(env.inherited), hitFailed) : null,
         });
         // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
         const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`, process.platform === "darwin" ? new MacStack() : null, displays, passThrough);

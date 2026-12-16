@@ -1433,7 +1433,10 @@ mod tests {
         let found = format_result(
             &json!({"status": "ok", "changed": true, "via": "ax_press", "observed": "x", "attempts": [], "found": {"role": "treeitem", "name": "random", "entry": "Channels"}}),
         );
-        assert!(found.contains("found at the place: treeitem \"random\" in \"Channels\""), "{found}");
+        assert!(
+            found.contains("found at the place: treeitem \"random\" in \"Channels\""),
+            "{found}"
+        );
         assert!(
             text.contains("/tmp/shot-1.jpg")
                 && text.contains("800x600")

@@ -12,6 +12,9 @@
 // is the nearest control on it that does one thing wherever it is pressed
 // (a button, a link, a row, a tab), never a part that only holds others.
 
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import type { AdNode, AdRect } from "../agentDesktop";
 import { hiddenByState, innerText } from "../roles";
 import { holds } from "../rect";
@@ -183,7 +186,10 @@ const WIN_SCRIPT = [
   "  }",
   "}",
   "'@",
-  "Add-Type -TypeDefinition $code -Language CSharp",
+  // Compiled once into the profile's helper folder, then loaded: compiling took 0.4 to 0.6 s of every hit test (Windows 11, PowerShell 5.1).
+  "$dll = $env:HIDE_HIT_DLL",
+  "if (-not (Test-Path -LiteralPath $dll)) { $part = \"$dll.$PID.part\"; Add-Type -TypeDefinition $code -Language CSharp -OutputAssembly $part -OutputType Library; Move-Item -LiteralPath $part -Destination $dll -Force }",
+  "if (-not ('HideAct.Hit' -as [type])) { Add-Type -LiteralPath $dll }",
   "Write-Output ([HideAct.Hit]::At([long]$args[0], [int]$args[1], [int]$args[2], [int]$args[3]))",
 ].join("\n");
 
@@ -231,10 +237,21 @@ export class MacHitTester implements HitTester {
 }
 
 /** The Windows tester: MSAA from the target window's own object down, by the system's PowerShell. */
+/** The Windows helper's command for the window of handle `handle` and the place `point`. */
+export function hitCommandFor(handle: string, point: PhysicalPoint): string {
+  if (!/^\d+$/.test(handle)) throw new Error("a window handle is digits only");
+  return `& {\n${WIN_SCRIPT}\n} ${handle} ${Math.round(point.x)} ${Math.round(point.y)} ${MAX_PARTS}`;
+}
+
+/** Where the Windows helper is kept compiled: named by its script, so a changed script compiles anew. */
+export const hitHelperFile = (dir: string): string => path.join(dir, `hit-${createHash("sha256").update(WIN_SCRIPT).digest("hex").slice(0, 16)}.dll`);
+
 export class WinHitTester implements HitTester {
   private readonly child = new SerialChild();
 
   constructor(
+    /** The profile's helper folder, where the compiled helper is kept. */
+    private readonly helperDir: string,
     private readonly env: () => Record<string, string | undefined>,
     private readonly failed: (fields: { code: number | null; timed_out: boolean }) => void,
   ) {}
@@ -242,8 +259,9 @@ export class WinHitTester implements HitTester {
   async at(window: { id: string; pid: number }, point: PhysicalPoint, ms: number): Promise<Hit> {
     const handle = handleOf(window.id);
     if (!handle) return "failed";
-    const command = `& {\n${WIN_SCRIPT}\n} ${handle} ${Math.round(point.x)} ${Math.round(point.y)} ${MAX_PARTS}`;
-    const result = await this.child.run("powershell.exe", powershellArgs(command), ms, this.env, false).catch(() => null);
+    const command = hitCommandFor(handle, point);
+    fs.mkdirSync(this.helperDir, { recursive: true });
+    const result = await this.child.run("powershell.exe", powershellArgs(command), ms, () => ({ ...this.env(), HIDE_HIT_DLL: hitHelperFile(this.helperDir) }), false).catch(() => null);
     const hit = result?.code === 0 && !result.timedOut ? parseHit(result.stdout) : "failed";
     if (hit === "failed") this.failed({ code: result?.code ?? null, timed_out: result?.timedOut ?? false });
     return hit;
