@@ -5087,16 +5087,15 @@ impl Runtime {
         (line.agent, line.switch.is_some())
     }
 
-    /// Another agent chosen for thread `thread`'s next turn (mission-163).
+    /// Another agent chosen for thread `thread`'s next turn (mission-163),
+    /// as the bar leaves it, whatever this fixture's catalog says of it.
     pub(in crate::runtime) fn test_thread_switch(&mut self, thread: u64, agent: AdapterId) {
-        self.desk_switch_choose(
-            thread,
-            crate::model::DeskSelection {
-                agent: Some(agent),
-                ..Default::default()
-            },
-        )
-        .expect("a ready agent");
+        let line = self.desk.threads.line_mut(thread).expect("the thread");
+        line.switch = Some(crate::model::DeskSelection {
+            agent: Some(agent),
+            ..Default::default()
+        });
+        self.desk.threads.changed(thread);
     }
 
     /// Seat 0's process is bound and its session not open yet: what its
