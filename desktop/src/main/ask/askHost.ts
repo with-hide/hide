@@ -1052,8 +1052,8 @@ export class AskHost {
       else ask.showInactive();
     }
     ask.setOpacity(1);
-    // Over the app the operator is in, as long as it waits for them.
-    ask.setAlwaysOnTop(true, "floating");
+    // Over the app the operator is in, as long as it waits for them, at the level it picks at (`pill.ts` says why not `floating`).
+    ask.setAlwaysOnTop(true, "screen-saver");
     if (focus && !this.deps.showInactive) {
       ask.show();
       ask.focus();

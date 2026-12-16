@@ -85,7 +85,9 @@ export class AskPill {
     clearTimeout(this.gone);
     if (this.state === null) window.setBounds(pillBounds(this.deps.places.of("pill", displays()), workArea, screen.getAllDisplays().map((one) => one.workArea)));
     this.draw("working");
-    window.setAlwaysOnTop(true, "floating");
+    // The mini's level: shown this way at `floating`, Windows left it without the topmost style, under Hide's own
+    // window, where no press reached it (measured 2026-12-16).
+    window.setAlwaysOnTop(true, "screen-saver");
     this.pointer?.follow();
     window.showInactive();
   }

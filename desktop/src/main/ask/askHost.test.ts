@@ -7,7 +7,7 @@ import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
 const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], cursor: { x: 0, y: 0 }, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
-type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; focused: boolean; webContents: unknown };
+type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; level: string | undefined; focused: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
     options: Record<string, unknown>;
@@ -33,7 +33,8 @@ vi.mock("electron", () => {
     getBounds() { return this.bounds; }
     // As Windows has it: one put on top while minimized comes back under the windows that are.
     onTop = false;
-    setAlwaysOnTop(on: boolean) { this.onTop = on && !this.minimized; }
+    level: string | undefined;
+    setAlwaysOnTop(on: boolean, level?: string) { this.onTop = on && !this.minimized; this.level = on ? level : undefined; }
     setContentProtection() {}
     setVisibleOnAllWorkspaces() {}
     ignoring: unknown[] = [];
@@ -1072,6 +1073,8 @@ describe("hiding the small window", () => {
     vi.useFakeTimers();
     closePick();
     expect([ask().visible, pill()!.visible, said()]).toEqual([false, true, { dark: false, platform: "darwin", working: true, words: "native.pill.working" }]);
+    // Above every window: at `floating` Windows left it under Hide's own window, where no press reached it.
+    expect([pill()!.onTop, pill()!.level]).toEqual([true, "screen-saver"]);
     // Throttled when hidden, as a page is: an unthrottled one would not hear that its window hid, and would keep the
     // conversation's agent open ahead.
     expect((ask().options.webPreferences as { backgroundThrottling?: boolean }).backgroundThrottling).toBeUndefined();
@@ -1117,6 +1120,7 @@ describe("hiding the small window", () => {
     expect(ask().visible).toBe(false);
     activity(true, "desk:4:9");
     expect([ask().visible, ask().focused, ask().opacity, pill()!.visible]).toEqual([true, false, 1, false]);
+    expect([ask().onTop, ask().level]).toEqual([true, "screen-saver"]);
     // The same question does not bring it back again once hidden.
     closePick();
     activity(true, "desk:4:9");
