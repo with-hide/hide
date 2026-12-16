@@ -90,7 +90,7 @@ export function AllThreads({ bot, jobs, presses, actions, onBack, onFold }: { bo
             const hit = words === "" ? undefined : pages.hits.get(row.number);
             return (
               <ThreadRow
-                key={row.number} thread={row.number} row={row} jobs={jobs} end="number" found={hit ? { text: hit.text, term: words } : null}
+                key={row.number} thread={row.number} row={row} jobs={jobs} found={hit ? { text: hit.text, term: words } : null}
                 projects={rowProjectNames(row, start).projects.filter((project) => filter?.kind !== "project" || project.id !== filter.id)}
                 presses={hit?.item === undefined ? presses : { ...presses, onOpen: (thread) => actions.openDeskThread(thread, bot, { item: hit.item, exact: true }) }}
               />

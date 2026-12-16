@@ -5,8 +5,8 @@
 // the thread as their reply; the core gives the agent the question with it. Once answered, or replaced by the agent's
 // next question, the card folds to one dim line.
 
-import { CornerDownLeftIcon, MessageCircleQuestionIcon } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { CornerDownLeftIcon, MessageCircleQuestionIcon, XIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { DeskSessionRef } from "../../desk";
 import { DESK_ANSWER_MAX } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
@@ -15,6 +15,7 @@ import type { AskWay } from "../../deskThreadCall";
 import { AuthorName } from "./post-author";
 import type { DeskItem, DeskAskAnswer } from "../../snapshot";
 import { Button } from "../ui/button";
+import { Hint } from "../ui/tooltip";
 import { Input } from "../ui/input";
 import { cn } from "../../lib/utils";
 import { SessionChip } from "./session-chip";
@@ -88,8 +89,17 @@ export function AskedWords({ note, words }: { note: string; words: string }) {
   );
 }
 
-export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, size = "compact" }: {
+/** Local to the box, independent of the tray's dismissal and undo. */
+export type QuestionFold = { item: number | undefined; full?: boolean; set: (item: number | null) => void };
+
+/** A folded question keeps the time in its message head, with no second time on hover. */
+export function questionFolded(item: DeskBotAsk, fold?: QuestionFold): boolean {
+  return !item.answer && !item.replaced && item.screen === undefined && fold?.item === item.id;
+}
+
+export function DeskBotAskCard({ item, fold, who, onAnswer, onSession, defaultOwn, size = "compact" }: {
   item: DeskBotAsk;
+  fold?: QuestionFold;
   /** The asking bot's name, which heads the card; absent, it is Hide Bot's (PRD Hide Bot 2). */
   who?: string;
   /** Sends `text` as the thread's reply; false when the core refused it, so the card can be answered again. */
@@ -107,6 +117,10 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
   const [own, setOwn] = useState<string | null>(defaultOwn ?? (item.choices.length === 0 ? "" : null));
   const [pressed, setPressed] = useState(false);
   const [sending, setSending] = useState(false);
+  // A call can still cover this thread in both lists when its page already shows the answer.
+  useEffect(() => {
+    if (fold?.item === item.id && (item.answer || item.replaced)) fold.set(null);
+  }, [fold, item]);
   if (item.answer || item.replaced) {
     const answer = item.answer;
     return <BotAskFold answered={answer !== null} question={item.screen === undefined ? item.question : askedParts(item.question).line} size={size} by={attributedAnswer(answer)} data-desk-item="ask" data-desk-ask-card={answer ? "answered" : "replaced"} data-desk-ask-answer={answer ? (answer.choice === null ? "own" : String(answer.choice)) : undefined} />;
@@ -117,6 +131,13 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
   const go = onSession && item.session?.pane_id ? () => onSession(item.session!.pane_id) : undefined;
   const touch = size === "touch" ? "min-h-(--size-touch-target)" : undefined;
   const title = who ? t("desk.botAsk.titleBy", { name: who }) : t("desk.botAsk.title");
+  if (fold && questionFolded(item, fold)) {
+    return (
+      <Button variant="text" size="inline" className={cn("max-w-full self-start text-body", touch)} aria-expanded={false} data-desk-item="ask" data-desk-ask-card="folded" data-desk-ask-reopen="true" onClick={() => fold.set(null)}>
+        <span className="min-w-0 truncate text-warning">{title}</span> · {t("desk.botAsk.reopen")}
+      </Button>
+    );
+  }
   const asked = item.screen === undefined ? { line: item.question, note: "", words: "" } : askedParts(item.question);
   const answer = (text: string, way: AskWay) => {
     const words = text.trim();
@@ -128,11 +149,19 @@ export function DeskBotAskCard({ item, who, onAnswer, onSession, defaultOwn, siz
   };
   return (
     <section className={cn(BOT_ASK_FRAME, "gap-xs rounded-lg bg-warning/10 px-md py-sm", size === "touch" && "mt-xs")} aria-label={title} data-desk-item="ask" data-desk-ask-card="waiting">
-      <p className="flex min-w-0 items-baseline gap-sm">
+      <p className="flex min-w-0 items-center gap-sm">
         <span className="shrink-0 text-micro font-semibold text-warning">{t("desk.botAsk.kind")}</span>
-        <span className="min-w-0 shrink-0 font-medium text-foreground">{title}</span>
+        <span className="min-w-0 truncate font-medium text-foreground">{title}</span>
         {session ? <span className="min-w-0 truncate text-caption" data-desk-ask-session="true"><SessionChip session={session} status onPress={go} /></span> : null}
+        {offersOwn && fold ? (
+          <Hint label={t("desk.botAsk.collapse")}>
+            <Button variant="row-action" size={size === "touch" ? "icon" : "icon-xs"} className={cn("ml-auto", size === "touch" && "-my-xs -mr-sm size-(--size-touch-target)")} aria-label={t("desk.botAsk.collapse")} aria-expanded disabled={sending || fold.full} data-desk-ask-collapse="true" onClick={() => { setPressed(false); fold.set(item.id); }}>
+              <XIcon aria-hidden="true" />
+            </Button>
+          </Hint>
+        ) : null}
       </p>
+      {offersOwn && fold?.full ? <p className="text-caption text-muted-foreground" role="status">{t("desk.botAsk.foldFull")}</p> : null}
       <p className="min-w-0 whitespace-pre-wrap break-keep text-body text-foreground" data-desk-ask-question="true">{asked.line}</p>
       {asked.note || asked.words ? <AskedWords note={asked.note} words={asked.words} /> : null}
       {item.choices.length > 0 ? (

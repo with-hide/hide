@@ -51,7 +51,7 @@ import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView } from "../conversation/tool-lines";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource, windowRows } from "./desk-turns";
-import { DeskBotAskCard } from "./bot-ask-card";
+import { DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
 import { useOverflowing } from "./useOverflowing";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { FoundWash } from "../conversation/found-wash";
@@ -788,6 +788,7 @@ export type DeskChatActions = DeskJobCardActions & {
   /** The agent's option pressed on card `id`, with `거절…`'s line for a refusal. */
   /** Absent where the card is answered elsewhere (the phone, which is not sent the agent's options): the card says so in place of its buttons. */
   onApproval?: (id: number, option: string | null, text?: string) => void;
+  questionFold?: QuestionFold;
   /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
   onAsk: (card: number, text: string, way: AskWay) => Promise<boolean>;
   /** Absent where a notice's answer is the desktop's (the phone): the notice says what happened and offers nothing. */
@@ -1406,7 +1407,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           </div>
         );
       case "ask":
-        return <DeskBotAskCard item={item} who={posts?.bot || bot?.name || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
+        return <DeskBotAskCard item={item} fold={actions.questionFold} who={posts?.bot || bot?.name || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} link={link} />;
       case "reply":
@@ -1440,6 +1441,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const by = writers[index]!;
         const day = days ? dayOver(index) : null;
         const { grouped, ends, at, head, timed } = groups[index]!;
+        const folded = row.kind === "item" && row.item.kind === "ask" && questionFolded(row.item, actions.questionFold);
         const linked = links[index]!;
         const held = heldPost(row);
         const body = row.kind === "item" ? own(row.item, row.index, linked[0]!)
@@ -1467,7 +1469,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           // carry their own gaps.
           <li key={row.key} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? "pt-sm" : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED)} style={raisedAt(hold, held?.item)} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
             {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
-            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} live={row.kind === "segment" ? row.segment.source.live : row.kind !== "item" && row.source.live} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
+            {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} live={row.kind === "segment" ? row.segment.source.live : row.kind !== "item" && row.source.live} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
           </li>
         );
         return day === null ? line : <Fragment key={row.key}><li><DayCaption at={day} className="px-lg" /></li>{line}</Fragment>;

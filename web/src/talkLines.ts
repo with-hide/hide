@@ -124,10 +124,9 @@ export function rowWords(row: DeskThreadRow, at: Parameters<typeof lineWords>[1]
   return { ...words, text: more([line.named.title, hold && t(hold)].filter(Boolean).join(" · "), line.rest.length) };
 }
 
-/** When a line's thread last moved, which its end says; null while its agent works or waits, whose line counts by itself. */
-export function lineAt(row: DeskThreadRow, words: LineWords, ask: LineAsk | null): number | null {
-  if (words.turn) return null;
-  return ask?.since_unix_ms ?? row.moved_at_unix_ms ?? row.last_reply_at_unix_ms ?? row.last_at_unix_ms;
+/** One reference for a thread everywhere, including a turn whose live start the phone does not receive. */
+export function lineAt(row: DeskThreadRow, words: Pick<LineWords, "turn"> | null, ask: LineAsk | null): number {
+  return words?.turn?.since ?? ask?.since_unix_ms ?? row.moved_at_unix_ms ?? row.last_reply_at_unix_ms ?? row.last_at_unix_ms;
 }
 
 /** Whether the line's answer can be asked for again in place: it stopped, and nothing only the operator can undo holds it. */

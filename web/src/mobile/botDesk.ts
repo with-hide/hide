@@ -40,6 +40,7 @@ export function deskRowOf(row: PhoneThreadRow): DeskThreadRow {
     ...(row.origin ? { origin: row.origin } : {}),
     at_unix_ms: row.at_unix_ms,
     last_at_unix_ms: row.last_at_unix_ms,
+    moved_at_unix_ms: row.moved_at_unix_ms,
     ...(row.last_reply_at_unix_ms !== undefined ? { last_reply_at_unix_ms: row.last_reply_at_unix_ms } : {}),
     agent: row.agent,
     title: row.title,

@@ -9,7 +9,7 @@ import { agentProductName } from "../../agentAdapters";
 import { startBox, type ThreadStart } from "../../deskBoxes";
 import { useTrayNames } from "../../deskComposer";
 import { namedText } from "../../deskQuote";
-import { lineAt, lineWords, shownLines, type LineAsk } from "../../talkLines";
+import { lineWords, shownLines, type LineAsk } from "../../talkLines";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskJob, DeskLiveTurn, DeskThreadRow, SessionPull } from "../../snapshot";
@@ -19,13 +19,11 @@ import type { LineFailure } from "../../useThreadPresses";
 import { RAIL_ELBOW } from "../agent-tree";
 import { FoundWash } from "../conversation/found-wash";
 import type { RailSize } from "../conversation/rail";
-import { Elapsed } from "../elapsed";
 import { EntryContextMenu } from "../entry-menu";
 import { AgentPrMark } from "../pr-mark";
 import { Button } from "../ui/button";
 import { RowOverlayButton } from "../ui/row-button";
 import { ThreadChildWork, type ChildWorkActions, type RowPulls } from "./thread-child-work";
-import { AgoWords } from "./thread-clock";
 import { ThreadFace, useFaceAction, useThreadFacts } from "./thread-face";
 import { ThreadMark } from "./thread-mark";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
@@ -103,7 +101,7 @@ const ON = <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm)
 
 /**
  * One thread's line. While its agent works its second line is the conversation's own working line, Hide AI's words once
- * they came, with the time counting there; its missions and sessions at work hang under it, left out while the one thing
+ * they came, with the time counting beside the title; its missions and sessions at work hang under it, left out while the one thing
  * it says is what one of them asks.
  */
 const ThreadLine = memo(function ThreadLine({ row, last, selected, arrived, jobs, failure, actions }: { row: DeskThreadRow; last: boolean; selected: boolean; arrived: Set<number>; jobs: Readonly<Record<string, DeskJob>>; failure: string | null; actions: ThreadLineActions }) {
@@ -131,10 +129,7 @@ export function ThreadLineView({ row, last, selected = false, slides = false, jo
   const { ask } = facts;
   const child = useSteady(actions.child)!;
   const own = lineWords(row, { ...facts, agent: agentProductName(row.agent) ?? "", jobs }, t);
-  const words = own.turn ? { ...own, turn: { ...own.turn, since: own.turn.since ?? (phone ? row.last_at_unix_ms : null) } }
-    // What its mission does stands for the thread while the line itself says nothing more pressing.
-    : own.tone === "quiet" && facts.mission ? { ...own, text: facts.mission } : own;
-  const at = lineAt(row, words, ask);
+  const words = !own.turn && own.tone === "quiet" && facts.mission ? { ...own, text: facts.mission } : own;
   const action = useFaceAction(row, actions);
   const pulls = actions.pulls.of(row) ?? NO_PULLS;
   const work = row.child_work && !(ask && (ask.ask.kind === "mission" || ask.ask.kind === "session")) ? row.child_work : null;
@@ -145,13 +140,9 @@ export function ThreadLineView({ row, last, selected = false, slides = false, jo
     <LineFrame last={last} selected={selected} arrived={slides} label={`#${number} ${row.title}`} onOpen={() => actions.onOpen(number)} data-desk-line={number} data-desk-line-state={row.state} data-desk-line-tone={words.tone}>
       <ThreadFace
         name="desk-line" place={phone ? "phone-line" : "line"} mark={<ThreadMark row={row} data-desk-line-mark={row.mark ?? "none"} />} title={row.title} weight={strong ? "bold" : back ? "back" : "plain"}
-        beside={(
-          <>
-            <span className="shrink-0 text-caption tabular-nums text-muted-foreground" data-desk-line-number="true">#{number}</span>
-            {pulls.length > 0 ? <span className="pointer-events-auto relative -mx-xxs flex shrink-0 text-caption text-muted-foreground" data-desk-line-pr={number}><AgentPrMark agent={null} pulls={pulls} side="bottom" onOpen={(pull) => actions.pulls.onOpen(pull, number)} /></span> : null}
-          </>
-        )}
-        says={work && words.tone === "quiet" && !words.turn ? null : words} failure={failure} lead={at !== null ? <span className="text-caption">{phone ? <Elapsed since={at} /> : <AgoWords at={at} />}</span> : null} action={action} end={ON}
+        number={number} row={row} ask={ask}
+        beside={pulls.length > 0 ? <span className="pointer-events-auto relative -mx-xxs flex shrink-0 text-caption text-muted-foreground" data-desk-line-pr={number}><AgentPrMark agent={null} pulls={pulls} side="bottom" onOpen={(pull) => actions.pulls.onOpen(pull, number)} /></span> : null}
+        says={work && words.tone === "quiet" && !words.turn ? null : words} failure={failure} action={action} end={ON}
       />
       {work && lines ? <ThreadChildWork work={work} asking={row.asking_missions ?? NO_MISSIONS} onThread={() => actions.onOpen(number)} actions={lines} /> : null}
     </LineFrame>

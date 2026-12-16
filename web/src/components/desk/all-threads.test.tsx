@@ -89,11 +89,23 @@ it("lists what the section holds under the day each last moved, newest first, wi
   await render();
   expect(days()).toEqual([["Today", "2"], ["Yesterday", "1"], ["December 12", "1"]]);
   expect(listed()).toEqual([1, 3, 2, 4]);
-  expect(all("[data-desk-thread-row-end]").map((end) => end.textContent)).toEqual(["#1", "#3", "#2", "#4"]);
+  expect(all("[data-desk-thread-row-number]").map((one) => one.textContent)).toEqual(["#1", "#3", "#2", "#4"]);
+  expect(all("[data-desk-thread-row-end]").map((end) => end.textContent)).toEqual(["1h", "3h", "Yesterday", "Dec 12"]);
   // Inventory Q-21: a thread names the projects it worked in besides its bot's start folder, here alone.
   expect(all("[data-desk-thread-row-projects]").map((one) => one.textContent)).toEqual(["hide-app"]);
   await act(async () => document.body.querySelector<HTMLElement>("[data-desk-thread-row='3'] [data-desk-thread-row-open]")!.click());
   expect([opened, calls.made]).toEqual([[[3]], []]);
+});
+
+it("keeps working time live across midnight while a finished thread turns to yesterday", async () => {
+  vi.setSystemTime(new Date(2026, 11, 15, 23, 59, 59));
+  const moved_at_unix_ms = Date.now() - 119_000;
+  await section([row(1, 0, { moved_at_unix_ms, state: "working" }), row(2, 1, { moved_at_unix_ms })]);
+  await render();
+  const times = () => all("[data-desk-thread-row-end]").map((item) => item.textContent);
+  expect(times()).toEqual(["1m", "1m"]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(times()).toEqual(["2m", "Yesterday"]);
 });
 
 it("reads the rest 50 at a time as the list nears its end, counting a day only once it is whole", async () => {

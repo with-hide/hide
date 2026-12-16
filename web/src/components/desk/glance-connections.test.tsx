@@ -13,7 +13,7 @@ import { OutsideTalks, outsideCount, outsideRows } from "./glance-connections";
 // 연결하기, which only this machine's own window offers (B38).
 
 /** The time every row is drawn at, inside a minute, so what it says does not turn with the clock the test runs on. */
-const NOW = Date.UTC(2026, 11, 15, 1, 42, 30);
+const NOW = new Date(2026, 11, 15, 12, 42, 30).getTime();
 const BOT = { id: "b1", face: { default: false, name: "마케팅", look: null, photo: null } };
 const connection = (id: string, name: string, minutes = 3.5): AccessConnection => ({ id, name, mode: { kind: "bot", bot: "b1" }, program: null, created_ms: 0, last_used_ms: NOW - minutes * 60_000, post_count: 4, agent_count: 0, mission_count: 0 });
 const invite = (id: string, name: string, left: number): AccessInvite => ({ id, name, mode: { kind: "bot", bot: "b1" }, created_ms: NOW - 600_000 + left, expires_ms: NOW + left } as AccessInvite);
@@ -62,8 +62,9 @@ it("groups the talk by where it came from, the hotkey's first with no number, an
     rows: [hermes(12, "이번 주 조회수 보내 줘", 60), muse, shell, cut, hermes(11, "다음 공개일 확인", 1_500), row(40, "Hide에서 연 스레드", 1, {})], sources: [hotkey], connections: [connection("c1", "Hermes")],
   });
   expect(groups()).toEqual([["Hotkey", [9]], ["Hermes2", [12, 11]], ["Muse1", [30]], ["Terminal1", [31]], ["Hermes old1", [32]]]);
-  // Each row says how long ago it last moved, where 개요's say a number (drawing 18).
-  expect(all("[data-desk-thread-row='12'] [data-desk-thread-row-end]")[0]!.textContent).toBe("1 hr. ago");
+  expect(all("[data-desk-thread-row='9'] [data-desk-thread-row-number]")).toHaveLength(0);
+  expect(all("[data-desk-thread-row='12'] [data-desk-thread-row-number]")[0]!.textContent).toBe("#12");
+  expect(all("[data-desk-thread-row='12'] [data-desk-thread-row-end]")[0]!.textContent).toBe("1h");
   await act(async () => all("[data-desk-thread-row='9'] [data-desk-thread-row-open]")[0]!.click());
   expect(opened).toHaveBeenCalledWith(9);
   // The connection that stands can be cut; the one cut already cannot.

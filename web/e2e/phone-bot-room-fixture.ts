@@ -104,6 +104,12 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
       return { row: rows().find((one) => one.number === 50)!, head: { item: 1, text: opened.text, mentions: [], files: [], at_unix_ms: at(0) }, start: { item: start.id, text: start.text, mentions: [], files: [], at_unix_ms: start.at_ms, author: { kind: "bot", id: "hide", name: "Hide" }, agent: "claude" }, items: [], more: false, queued: [], selection: threadPick };
     }
     const shown = rows().find((one) => one.number === number)!;
+    if (talk() && number === 43) return {
+      row: shown,
+      head: { item: 1, text: shown.title, mentions: [], files: [], at_unix_ms: shown.at_unix_ms },
+      items: [{ kind: "ask", id: 3, question: "다크 모드도 찍을까요?", choices: ["네", "라이트만"], session: null, at_ms: at(4), answer: null, replaced: false }],
+      more: false, queued: [], selection: threadPick,
+    };
     if (authors() && shown.line?.kind === "text") return {
       row: shown,
       head: { item: 1, text: shown.title, mentions: [], files: [], at_unix_ms: shown.at_unix_ms },
@@ -151,6 +157,7 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
         opened = { item: start.item, text: String(call.send.text) };
         return { ok: true, value: { thread: 50 } };
       }
+      if (call.send.thread === 43) return { ok: true, value: { thread: 43 } };
       if (call.send.source === "conversation") {
         told.push({ kind: "user", id: 30 + told.length, text: String(call.send.text), at_ms: at(0), mentions: [], files: [] });
         revs[TALK] = told.length + 1;

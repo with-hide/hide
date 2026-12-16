@@ -106,7 +106,7 @@ export function OutsideTalks({ bot, sources, connections, invites, own, connecta
       {nothing ? <p className="text-body text-muted-foreground" data-desk-outside-empty="true">{t("externalTools.overview.empty")}</p> : null}
       {groups.map((place) => (
         <OutsideGroup key={`${place.place}:${place.id ?? place.name ?? ""}`} place={place} own={own} actions={actions}>
-          {rows.filter((row) => cameFrom(row, place)).map((row) => <ThreadRow key={row.number} thread={row.number} row={row} jobs={jobs} end="ago" presses={presses} />)}
+          {rows.filter((row) => cameFrom(row, place)).map((row) => <ThreadRow key={row.number} thread={row.number} row={row} jobs={jobs} presses={presses} />)}
         </OutsideGroup>
       ))}
       {pages.state !== "ready" ? <ReadState pages={pages} empty={null} /> : null}

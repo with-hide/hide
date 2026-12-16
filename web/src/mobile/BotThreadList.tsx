@@ -12,7 +12,7 @@ import { useReadOn } from "../components/desk/all-threads";
 import { useDayWords } from "../components/desk/day-caption";
 import { ThreadMark } from "../components/desk/thread-mark";
 import { ThreadRowView, type ThreadRowFound } from "../components/desk/thread-row";
-import { Elapsed } from "../components/elapsed";
+import { ThreadTime } from "../components/desk/thread-clock";
 import { StatusMark } from "../components/status-mark";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
@@ -204,7 +204,7 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
           <ul data-phone-bot-found={listed.rows.length}>
             {listed.rows.map((row) => {
               const hit = listed.hits.get(row.number);
-              return <ThreadItem key={row.number} row={row} end="number" found={hit ? { text: hit.text, term: words } : null} onOpen={() => open(row.number, hit?.item)} />;
+              return <ThreadItem key={row.number} row={row} found={hit ? { text: hit.text, term: words } : null} onOpen={() => open(row.number, hit?.item)} />;
             })}
           </ul>
         ) : (
@@ -213,10 +213,10 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
               {now.asks.map((ask) => <AskItem key={ask.id} ask={ask} bot={bot} onOpen={() => open(ask.thread)} />)}
             </Group>
             <Group title={agentGroupTitle("done", t)} count={now.reads.length} tag="done">
-              {now.reads.map((row) => <ThreadItem key={row.number} row={row} end="number" onOpen={() => open(row.number)} />)}
+              {now.reads.map((row) => <ThreadItem key={row.number} row={row} onOpen={() => open(row.number)} />)}
             </Group>
             <Group title={agentGroupTitle("working", t)} count={now.works.length} tag="working">
-              {now.works.map((row) => <ThreadItem key={row.number} row={row} end="worked" onOpen={() => open(row.number)} />)}
+              {now.works.map((row) => <ThreadItem key={row.number} row={row} onOpen={() => open(row.number)} />)}
             </Group>
             <Group title={t("ask.overview.titleNone")} count={listed.places.length + listed.placesMore} tag="outside">
               {listed.places.map((place) => <PlaceItem key={place.key} place={place} thread={place.rows[0]?.number ?? (place.key === "hotkey" ? (bot.sources?.[0] ?? null) : null)} onRead={listed.onPlace} onOpen={open} />)}
@@ -224,7 +224,7 @@ function ListPage({ bot, listed, placeholder, search, words, setSearch, list, on
             {days.map((rows, index) => (
               // The oldest day goes on past what was read, so it is not counted until it is whole.
               <Group key={rows[0]!.last_at_unix_ms} title={day(rows[0]!.last_at_unix_ms)} count={listed.more && index === days.length - 1 ? null : rows.length} tag="day">
-                {rows.map((row) => <ThreadItem key={row.number} row={row} end="number" onOpen={() => open(row.number)} />)}
+                {rows.map((row) => <ThreadItem key={row.number} row={row} onOpen={() => open(row.number)} />)}
               </Group>
             ))}
           </>
@@ -255,16 +255,15 @@ function AskItem({ ask, bot, onOpen }: { ask: PhoneBotAsk; bot: PhoneBot; onOpen
     if (!openFoldedSession(ask.pane_id, ask.device_id, ask.ask.kind === "session" ? ask.ask.name : "")) onOpen();
   };
   // A question of the lasting conversation has no number for people.
-  const end = bot.conversation?.number === ask.thread ? "ago" : "number";
   return (
     <li data-scroll-anchor={ask.id} data-phone-bot-item={ask.thread}>
-      <ThreadRowView size="phone" number={ask.thread} title={ask.title} mark={<StatusMark mark="turn" />} words={{ tone: "ask", text: deskAskLine(ask, t), turn: null }} at={ask.since_unix_ms} worked={ask.since_unix_ms} end={end} onOpen={open} />
+      <ThreadRowView size="phone" number={ask.thread} title={ask.title} mark={<StatusMark mark="turn" />} words={{ tone: "ask", text: deskAskLine(ask, t), turn: null }} ask={ask} numbered={bot.conversation?.number !== ask.thread} onOpen={open} />
     </li>
   );
 }
 
 /** A thread, saying what its line in the conversation says, its mission's while nothing more pressing is said, or the words a search found in it. */
-function ThreadItem({ row, end, found = null, onOpen }: { row: PhoneThreadRow; end: "number" | "worked" | "ago"; found?: ThreadRowFound | null; onOpen: () => void }) {
+function ThreadItem({ row, found = null, onOpen }: { row: PhoneThreadRow; found?: ThreadRowFound | null; onOpen: () => void }) {
   const { t } = useInterfaceTranslation();
   const ask = usePhone((s) => s.bots?.asks?.find((one) => one.thread === row.number) ?? null);
   const resting = usePhone((s) => s.bots?.resting?.find((one) => one.thread === row.number) ?? null);
@@ -272,11 +271,9 @@ function ThreadItem({ row, end, found = null, onOpen }: { row: PhoneThreadRow; e
   const desk = useMemo(() => deskRowOf(row), [row]);
   const said = lineWords(desk, { live: null, ask, resting, agent: agentProductName(row.agent) ?? "", jobs: NO_JOBS }, t);
   const words = mission !== null && said.tone === "quiet" && said.turn === null ? { ...said, text: mission } : said;
-  // The hotkey's conversation has no number for people.
-  const ends = end === "number" && row.source === "hotkey" ? "ago" : end;
   return (
     <li data-scroll-anchor={row.number} data-phone-bot-item={row.number}>
-      <ThreadRowView size="phone" number={row.number} title={row.title} mark={<ThreadMark row={row} />} words={words} at={row.last_at_unix_ms} worked={row.moved_at_unix_ms ?? row.last_at_unix_ms} end={ends} found={found} onOpen={onOpen} />
+      <ThreadRowView size="phone" number={row.number} title={row.title} mark={<ThreadMark row={row} />} words={words} row={desk} ask={ask} found={found} onOpen={onOpen} />
     </li>
   );
 }
@@ -303,11 +300,11 @@ function PlaceItem({ place, thread, onRead, onOpen }: { place: OutsidePlace; /**
         <TwoLineRow
           lead={newest ? <ThreadMark row={newest} /> : <StatusMark mark="quiet" />}
           head={<span className="min-w-0 truncate text-subhead font-medium text-foreground">{name}</span>}
-          end={<span className="flex items-center gap-xs">{place.at === null ? null : <Elapsed since={place.at} />}{many ? <Chevron aria-hidden="true" className="size-(--size-icon)" /> : null}</span>}
+          end={<span className="flex items-center gap-xs">{place.at === null ? null : <ThreadTime at={place.at} />}{many ? <Chevron aria-hidden="true" className="size-(--size-icon)" /> : null}</span>}
           line={line ? <span className="min-w-0 truncate text-muted-foreground">{line}</span> : null}
         />
       </RowButton>
-      {open ? <ul className="flex flex-col pl-lg">{place.rows.map((row) => <ThreadItem key={row.number} row={row} end="ago" onOpen={() => onOpen(row.number)} />)}</ul> : null}
+      {open ? <ul className="flex flex-col pl-lg">{place.rows.map((row) => <ThreadItem key={row.number} row={row} onOpen={() => onOpen(row.number)} />)}</ul> : null}
     </li>
   );
 }
