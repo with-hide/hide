@@ -1230,12 +1230,13 @@ impl Runtime {
         true
     }
 
-    /// `×` on a thread's question in its `확인할 것` (무시하기), or
-    /// `되돌리기` on one folded: the question leaves 내 차례, 쉬는 중, the
-    /// thread's tray and its agent's list, or comes back, as a session's does
-    /// (final.html 4). Only the question the thread holds now folds, never a
-    /// card that waits or a session's call, which their answer ends; past
-    /// the cap a fold makes room as [`ThreadLine::fold`] says.
+    /// `×` on a thread's question or session call in its `확인할 것`
+    /// (무시하기), or `되돌리기` on one folded: it leaves 내 차례, 쉬는 중,
+    /// the thread's tray and its agent's list, or comes back, as a session's
+    /// does (final.html 4). The question the thread holds and any session call
+    /// fold, never a card that waits or a mission's question, which their
+    /// answer ends; past the cap a fold makes room as [`ThreadLine::fold`]
+    /// says.
     fn desk_ask_fold(&mut self, payload: &AskFoldPayload) -> bool {
         let Some((thread, item)) = threads::ask_of(&payload.id) else {
             return refused("invalid_request");
@@ -1250,10 +1251,17 @@ impl Runtime {
             }
         } else {
             let facts = self.desk_thread_facts_of(thread);
-            let holds = self
-                .desk_thread_question(line, &facts)
-                .is_some_and(|question| question.id == payload.id);
-            if !holds {
+            let page = self.desk_thread_page_question(line, &facts);
+            let foldable = (page.folds
+                && page
+                    .question
+                    .as_ref()
+                    .is_some_and(|question| question.id == payload.id))
+                || page
+                    .held
+                    .as_ref()
+                    .is_some_and(|question| question.id == payload.id);
+            if !foldable {
                 return refused("ask_not_open");
             }
         }
