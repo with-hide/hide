@@ -40,3 +40,8 @@ export function setAskHotkey(on: boolean): void {
 export function chooseAskHotkey(chord: Chord | null): void {
   hostBridge()?.askHotkey?.choose(chord);
 }
+
+/** While Settings records a chord: the app lets its own chord go, and takes it back when the recording ends. */
+export function pauseAskHotkey(paused: boolean): void {
+  hostBridge()?.askHotkey?.pause(paused);
+}

@@ -72,6 +72,18 @@ test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs,
     const registered = (accelerator: string) => app!.evaluate(({ globalShortcut }, key) => globalShortcut.isRegistered(key), accelerator);
     const label = () => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("ask_hotkey")?.label ?? null);
     const shown = process.platform === "darwin" ? "⌃⌥K" : "Ctrl+Alt+K";
+    // While the chip records, the app's chord stands aside; Escape takes it back, and so does the page going, which the app sees itself.
+    await page.locator("[data-ask-hotkey-record]").click();
+    await expect.poll(() => registered(CHORD)).toBe(false);
+    await page.keyboard.press("Escape");
+    await expect.poll(() => registered(CHORD)).toBe(true);
+    await page.locator("[data-ask-hotkey-record]").click();
+    await expect.poll(() => registered(CHORD)).toBe(false);
+    await page.reload();
+    await expect.poll(() => registered(CHORD)).toBe(true);
+    await enterWorkspace(page, "fixture");
+    await page.locator("[data-open-settings]").click();
+    await labs.click();
     await page.locator("[data-ask-hotkey-record]").click();
     await page.keyboard.press(own);
     await expect(page.locator("[data-ask-hotkey-chord]")).toHaveText(shown);

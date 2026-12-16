@@ -162,7 +162,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   // Settings asks on every system; one without the feature has no switch, so it answers none and the page is not there.
-  const shell = host.serveAskHotkey(() => askSwitch?.status() ?? null, (on) => askSwitch?.set(on), (chord) => askSwitch?.choose(chord));
+  const shell = host.serveAskHotkey(() => askSwitch?.status() ?? null, (on) => askSwitch?.set(on), (chord) => askSwitch?.choose(chord), (paused) => askSwitch?.pause(paused));
 
   app.whenReady().then(
     () => {

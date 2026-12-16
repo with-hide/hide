@@ -202,6 +202,8 @@ export type AskHotkeyBridge = {
   set(on: boolean): void;
   /** The operator's chord, or null for the default; the app checks it again and answers with a status. */
   choose(chord: Chord | null): void;
+  /** While the page records a chord (true) the app lets its chord go, so the key pressed reaches the page; false when the recording ends. */
+  pause(paused: boolean): void;
 };
 
 /** One app's notes (`desktop/src/main/ask/notes/`): its name, how many tries did not go through in the background, and the lines agents left, the newest first. */

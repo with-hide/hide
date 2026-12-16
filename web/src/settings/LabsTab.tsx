@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { chooseAskHotkey, setAskHotkey, useAskHotkey } from "../askHotkey";
+import { useEffect, useState } from "react";
+import { chooseAskHotkey, pauseAskHotkey, setAskHotkey, useAskHotkey } from "../askHotkey";
 import { Group, Note, Row } from "../components/settings-rows";
 import { Button } from "../components/ui/button";
 import { Switch } from "../components/ui/switch";
@@ -22,6 +22,13 @@ export function LabsTab() {
   const { registry } = useScreenShortcuts();
   const [refusal, setRefusal] = useState<ChordRefusal | null>(null);
   const [recording, setRecording] = useState(false);
+  // While the chip records, the app's own chord stands aside so pressing it (or a near one) is recorded rather than opening a pick; every end
+  // of the recording, a closed page included, takes it back.
+  useEffect(() => {
+    if (!recording) return;
+    pauseAskHotkey(true);
+    return () => pauseAskHotkey(false);
+  }, [recording]);
   if (!hotkey) return null;
   const name = t("settings.labs.askHotkey");
   return (

@@ -28,7 +28,7 @@ function bridge(platform: string, status: AskHotkeyStatus): HostBridge {
   return {
     kind: "electron",
     platform,
-    askHotkey: { onStatus: (listener: (value: AskHotkeyStatus) => void) => (listener(status), () => undefined), set: () => undefined, choose: () => undefined },
+    askHotkey: { onStatus: (listener: (value: AskHotkeyStatus) => void) => (listener(status), () => undefined), set: () => undefined, choose: () => undefined, pause: () => undefined },
     appNotes: { onList: (listener: (apps: unknown[]) => void) => (listener([]), () => undefined), forget: () => Promise.resolve(true) },
   } as unknown as HostBridge;
 }

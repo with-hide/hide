@@ -242,3 +242,67 @@ describe("the chord", () => {
     expect([turn.status().chord, turn.status().custom]).toEqual(["⇧⌘Space", false]);
   });
 });
+
+// Conductor, 2026-12-17: while Settings records a chord the app's own stands aside, and every end of the recording takes it back.
+describe("a pause for a recording", () => {
+  const CTRL_ALT_SPACE = { code: "Space", ctrl: true, alt: true };
+
+  it("lets the chord go and takes it back, the switch reading on all the while", () => {
+    const { hotkey, shortcuts, file } = setup();
+    hotkey.set(true);
+    hotkey.pause();
+    expect([shortcuts.registered.size, hotkey.on]).toEqual([0, true]);
+    expect(hotkey.resume()).toBe("on");
+    expect([...shortcuts.registered.keys()]).toEqual(["Command+Shift+Space"]);
+    expect(JSON.parse(fs.readFileSync(file, "utf8"))).toEqual({ on: true });
+  });
+
+  it("takes a chord chosen while paused at the end of the pause, and only tries it before", () => {
+    const { hotkey, shortcuts } = setup();
+    hotkey.set(true);
+    hotkey.pause();
+    expect(hotkey.choose(CTRL_ALT_SPACE)).toBe("chosen");
+    expect(shortcuts.registered.size).toBe(0);
+    hotkey.resume();
+    expect([...shortcuts.registered.keys()]).toEqual(["Control+Alt+Space"]);
+  });
+
+  it("refuses a chord another app holds while paused, and gives back the old one", () => {
+    const { hotkey, shortcuts } = setup(["Control+Alt+Space"]);
+    hotkey.set(true);
+    hotkey.pause();
+    expect(hotkey.choose(CTRL_ALT_SPACE)).toBe("taken");
+    hotkey.resume();
+    expect([...shortcuts.registered.keys()]).toEqual(["Command+Shift+Space"]);
+  });
+
+  it("leaves nothing registered when the switch was off, and a second pause or resume changes nothing", () => {
+    const { hotkey, shortcuts } = setup();
+    hotkey.pause();
+    hotkey.pause();
+    expect(hotkey.resume()).toBe("off");
+    expect(hotkey.resume()).toBe("off");
+    expect(shortcuts.registered.size).toBe(0);
+  });
+
+  it("turns the switch off and says so when another app took the chord during the pause", () => {
+    const held: string[] = [];
+    const made = setup(held);
+    const told: (string | null)[] = [];
+    const done: string[] = [];
+    const turn = new AskSwitch(made.hotkey, "mac", { on: () => done.push("on"), off: () => done.push("off"), changed: (status) => told.push(status.taken) });
+    turn.set(true);
+    turn.pause(true);
+    held.push("Command+Shift+Space");
+    turn.pause(false);
+    expect([turn.on, told.at(-1), done, JSON.parse(fs.readFileSync(made.file, "utf8"))]).toEqual([false, "⇧⌘Space", ["on", "off"], { on: false }]);
+  });
+
+  it("releases the chord on quit while paused", () => {
+    const { hotkey, shortcuts } = setup();
+    hotkey.set(true);
+    hotkey.pause();
+    hotkey.stop();
+    expect(shortcuts.registered.size).toBe(0);
+  });
+});

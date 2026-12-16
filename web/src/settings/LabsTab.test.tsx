@@ -1,16 +1,17 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AskHotkeyStatus, HostBridge } from "../host";
 import { settingsGroups } from "../settings";
 
 // Operator, 2026-12-15: Ask with a hotkey is turned on in Settings › Labs alone, which only a desktop app that has it shows.
-const app: { tell: (status: AskHotkeyStatus) => void; set: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn> } = { tell: () => undefined, set: vi.fn(), choose: vi.fn() };
+const app: { tell: (status: AskHotkeyStatus) => void; set: ReturnType<typeof vi.fn>; choose: ReturnType<typeof vi.fn>; pause: ReturnType<typeof vi.fn> } = { tell: () => undefined, set: vi.fn(), choose: vi.fn(), pause: vi.fn() };
 const MAC = { code: "Space", meta: true, shift: true };
 const PC = { code: "Space", ctrl: true, shift: true };
 /** The app's status: off, the default chord on macOS unless told otherwise. */
 const told = (status: Partial<AskHotkeyStatus> = {}): AskHotkeyStatus => ({ on: false, chord: "⇧⌘Space", keys: MAC, custom: false, taken: null, ...status });
+const roots: ReturnType<typeof createRoot>[] = [];
 const tabs = (labs: boolean) => settingsGroups(labs).map((group) => [group.id, group.tabs.at(-1)]);
 
 beforeEach(() => {
@@ -18,6 +19,7 @@ beforeEach(() => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   app.set.mockReset();
   app.choose.mockReset();
+  app.pause.mockReset();
 });
 afterEach(() => {
   document.body.innerHTML = "";
@@ -27,11 +29,12 @@ afterEach(() => {
 
 /** The page as an app with this bridge draws it; `status` null is an app without the feature, which never answers. */
 async function page(bridge: boolean, status: AskHotkeyStatus | null, platform = "darwin") {
-  if (bridge) (window as { hideHost?: unknown }).hideHost = { kind: "electron", platform, askHotkey: { onStatus: (listener: typeof app.tell) => { app.tell = listener; if (status) listener(status); return () => undefined; }, set: app.set, choose: app.choose }, appNotes: { onList: (listener: (apps: unknown[]) => void) => { listener([{ key: "app.chat", name: "Chat", tries: 3, lines: [] }]); return () => undefined; }, forget: () => Promise.resolve(true) } } as unknown as HostBridge;
+  if (bridge) (window as { hideHost?: unknown }).hideHost = { kind: "electron", platform, askHotkey: { onStatus: (listener: typeof app.tell) => { app.tell = listener; if (status) listener(status); return () => undefined; }, set: app.set, choose: app.choose, pause: app.pause }, appNotes: { onList: (listener: (apps: unknown[]) => void) => { listener([{ key: "app.chat", name: "Chat", tries: 3, lines: [] }]); return () => undefined; }, forget: () => Promise.resolve(true) } } as unknown as HostBridge;
   const { LabsTab } = await import("./LabsTab");
   const container = document.body.appendChild(document.createElement("div"));
   const root = createRoot(container);
   await act(async () => root.render(<LabsTab />));
+  roots.push(root);
   return container;
 }
 
@@ -144,4 +147,34 @@ it("has what was learned about apps under the switch only while it is on", async
   expect(container.querySelector("[data-app-notes] summary")!.textContent).toBe("Learned about apps: 1");
   await act(async () => app.tell(told()));
   expect(container.querySelector("[data-app-notes]")).toBeNull();
+});
+
+// Conductor, 2026-12-17: while the chip records, the app's own chord stands aside, so pressing it (or a near one) is recorded rather than
+// opening a pick; every way a recording ends takes it back.
+describe("the app's chord while the chip records", () => {
+  const calls = () => app.pause.mock.calls.map(([paused]) => paused);
+  const chip = (container: HTMLElement) => container.querySelector<HTMLElement>("[data-ask-hotkey-record]")!;
+
+  it("stands aside from the press on the chip, and is taken back after the chord is handed over", async () => {
+    const container = await page(true, told({ on: true }));
+    await act(async () => chip(container).click());
+    expect(calls()).toEqual([true]);
+    await act(async () => chip(container).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: " ", code: "Space", metaKey: true, shiftKey: true })));
+    expect(calls()).toEqual([true, false]);
+    // The chord reaches the app before it takes its chord back, so a chord another app holds is found while nothing of Hide's stands.
+    expect(app.choose.mock.invocationCallOrder[0]!).toBeLessThan(app.pause.mock.invocationCallOrder[1]!);
+  });
+
+  it.each([
+    ["Escape", async (container: HTMLElement) => chip(container).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape", code: "Escape" }))],
+    ["a refused chord", async (container: HTMLElement) => chip(container).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "k", code: "KeyK" }))],
+    ["the keyboard leaving the chip", async (container: HTMLElement) => chip(container).blur()],
+    ["the page closing", async () => roots.at(-1)!.unmount()],
+  ])("is taken back on %s", async (_end, end) => {
+    const container = await page(true, told({ on: true }));
+    await act(async () => chip(container).focus());
+    await act(async () => chip(container).click());
+    await act(async () => end(container));
+    expect(calls()).toEqual([true, false]);
+  });
 });

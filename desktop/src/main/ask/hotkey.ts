@@ -87,8 +87,12 @@ type Shortcuts = { register(accelerator: string, callback: () => void): boolean;
 type Log = { event(name: string, fields: LogFields): void };
 
 export class AskHotkey {
-  /** The accelerator this app holds now, while the switch is on. */
+  /** The switch: on while the chord is the app's, also while it stands aside for a recording (`pause`). */
+  private switched = false;
+  /** The accelerator this app holds now: the chosen one while on, none while off or paused. */
   private registered: string | null = null;
+  /** Settings records a chord: the chosen one is let go until the recording ends, so the key pressed reaches the page. */
+  private paused = false;
   private chosen: Chord;
 
   constructor(
@@ -102,7 +106,7 @@ export class AskHotkey {
   }
 
   get on(): boolean {
-    return this.registered !== null;
+    return this.switched;
   }
 
   /** The chord the switch uses, registered or not. */
@@ -129,16 +133,17 @@ export class AskHotkey {
     return stored.on ? this.set(true) : "off";
   }
 
-  /** The operator's choice. A chord another app holds leaves the switch off, stored off, and says `taken`. */
+  /** The operator's choice. A chord another app holds leaves the switch off, stored off, and says `taken`; while paused the chord waits for `resume`. */
   set(on: boolean): "on" | "off" | "taken" {
-    if (on && !this.registered) {
-      if (!this.register(this.chosen)) {
+    if (on && !this.switched) {
+      if (!this.paused && !this.register(this.chosen)) {
         this.store(false);
         return "taken";
       }
-    } else if (!on && this.registered) {
-      this.shortcuts.unregister(this.registered);
-      this.registered = null;
+      this.switched = true;
+    } else if (!on && this.switched) {
+      this.release();
+      this.switched = false;
     }
     this.store(on);
     this.log.event("ask.hotkey", { on });
@@ -148,7 +153,8 @@ export class AskHotkey {
   /**
    * The operator's chord. One the rules refuse changes nothing (`refused`; the page checks first, so this is a hand-made call). While the switch
    * is on, the new chord is registered before the old one is let go, so one another app holds leaves the old one registered and chosen
-   * (`taken`); while it is off the chord is only kept, and registered when the switch is turned on.
+   * (`taken`); while paused the new one is only tried and let go again, for `resume` to take; while off the chord is only kept, and registered
+   * when the switch is turned on.
    */
   choose(chord: Chord): "chosen" | "taken" | "refused" {
     const problem = globalChordProblem(chord, [], this.system);
@@ -158,20 +164,41 @@ export class AskHotkey {
     }
     if (chordEquals(chord, this.chosen)) return "chosen";
     const before = this.registered;
-    if (before) {
+    if (this.switched) {
       if (!this.register(chord)) return "taken";
-      this.shortcuts.unregister(before);
+      // Paused, the new chord was only tried: `resume` takes it.
+      if (before) this.shortcuts.unregister(before);
+      else this.release();
     }
     this.chosen = chord;
-    this.store(this.on);
+    this.store(this.switched);
     this.log.event("ask.hotkey_chord", { custom: this.custom });
     return "chosen";
   }
 
+  /** Settings started recording a chord: the chosen one stands aside, so pressing it there records it instead of opening a pick. */
+  pause(): void {
+    if (this.paused) return;
+    this.paused = true;
+    this.release();
+    this.log.event("ask.hotkey_paused", { on: this.switched });
+  }
+
+  /** The recording ended, however it ended: the chosen chord is the app's again; another app that took it meanwhile leaves the switch off (`taken`). */
+  resume(): "on" | "off" | "taken" {
+    if (!this.paused) return this.switched ? "on" : "off";
+    this.paused = false;
+    this.log.event("ask.hotkey_resumed", { on: this.switched });
+    if (!this.switched) return "off";
+    if (this.register(this.chosen)) return "on";
+    this.switched = false;
+    this.store(false);
+    return "taken";
+  }
+
   /** On quit: the chord is released; the stored choice stays for the next launch. */
   stop(): void {
-    if (this.registered) this.shortcuts.unregister(this.registered);
-    this.registered = null;
+    this.release();
   }
 
   private register(chord: Chord): boolean {
@@ -182,6 +209,11 @@ export class AskHotkey {
     }
     this.registered = accelerator;
     return true;
+  }
+
+  private release(): void {
+    if (this.registered) this.shortcuts.unregister(this.registered);
+    this.registered = null;
   }
 
   private store(on: boolean): void {
@@ -235,6 +267,18 @@ export class AskSwitch {
       if (this.hotkey.on) this.effects.on();
       else this.effects.off();
     }
+    this.effects.changed(this.status());
+  }
+
+  /** Settings records a chord (`paused` true) or stopped recording; a chord another app took meanwhile turns the switch off and says so. */
+  pause(paused: boolean): void {
+    if (paused) {
+      this.hotkey.pause();
+      return;
+    }
+    if (this.hotkey.resume() !== "taken") return;
+    this.taken = this.hotkey.shown;
+    this.effects.off();
     this.effects.changed(this.status());
   }
 

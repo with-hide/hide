@@ -25,6 +25,7 @@ Settings › 실험실 (`Labs`, the App group's last page) holds features a pers
 It has one feature now: `Hide & Peek`, one line of what it does that names the chord (`어느 앱에서든 ⇧⌘Space 키를 누르고, 콕 집어서 Hide에게 물어봐요.`), and its switch, off at first ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
 Under the note stands `키 <chord>` with `기본값으로 복원` beside it (operator-approved mockup, 2026-12-16), the chord ⇧⌘Space (Ctrl+Shift+Space on Windows) until the operator picks another.
 The chord is the control Settings › Shortcuts' rows have (`ChordButton`): pressing it, or Enter on it, shows `단축키를 누르세요…` with `Esc를 누르면 그대로예요.` under it, and the next chord goes to the app at once; Escape keeps the old one.
+While it records, the app's own chord stands aside, so the current key can be recorded too, and it is taken back however the recording ends ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
 A chord the rules refuse leaves the old one and says why in the error colour, in Settings › Shortcuts' words (`macOS나 앱 메뉴가 쓰는 단축키예요: ⌘Space`); the rules are in [Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app).
 `기본값으로 복원` is dimmed while the chord is the default, and hidden while a chord is being recorded.
 The switch and the chord are the desktop app's own (`ask-hotkey.json`, per computer), read, turned and chosen over the bridge (`hideHost.askHotkey`), so they move when the app says so, also when the app menu or the tray turned the switch off.
