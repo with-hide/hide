@@ -451,7 +451,8 @@ mod tests {
                 .contains(&format!("#{n}:{source} "))
         );
         let kept = record.summary.clone();
-        assert!(record.carried().unwrap().contains("Operator: more"));
+        let initial = record.carried().unwrap();
+        assert!(initial.contains("Operator: more") && !initial.contains("No summary"));
         let short = record.next_id();
         record.push(user(short, "still draft only"));
         rt.desk_summarize_room(n);
@@ -576,6 +577,18 @@ mod tests {
             fallback.contains(&format!("hide thread read {n}")) && fallback.contains("do not send")
         );
         assert!(!fallback.contains("draft only") && !fallback.contains("current prompt"));
+        assert!(fallback.contains("No summary") && fallback.contains("before any external action"));
+        assert!(fallback.contains(&format!("hide thread read {n} --before {last}")));
+        let mut rt = shared.lock().unwrap();
+        let earlier = call(&mut rt, json!({"read":{"thread":n,"before":last}})).unwrap();
+        assert!(
+            earlier["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|i| i["id"] == old && i["text"] == "draft only")
+        );
+        drop(rt);
         // A failed handover is not re-billed on every immediate reopen.
         assert_eq!(fresh(), fallback);
         assert_eq!(ai.requests().len(), 1);
@@ -597,6 +610,8 @@ mod tests {
         assert_eq!(text.matches("do not send").count(), 1);
         assert!(!text.contains("current prompt") && text.len() <= 65536);
         assert!(text.contains("latest: hold") && text.contains(&format!("--after {old}")));
+        assert!(text.contains("before any external action") && !text.contains("No summary"));
+        assert!(text.contains(&format!("stop at #{n}:{last}")));
         assert_eq!(ai.requests().len(), 2);
         assert!(!ai.requests()[1].contains("xxxxx"));
 
@@ -717,5 +732,69 @@ mod tests {
         history.read();
         assert!(history.carry.cut && history.carry.summary.is_none());
         assert!(history.carry.words.len() <= 32 * 100 + 500);
+    }
+
+    #[test]
+    fn a_compaction_without_usage_keeps_the_next_handovers_sources_and_correction() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, orders) = started(root.path());
+        let ai = Harness::new();
+        let shared = connect(runtime, &ai);
+        let mut rt = shared.lock().unwrap();
+        call(&mut rt, json!({"send":{"text":"draft only"}})).unwrap();
+        let first = sent(&orders);
+        let n = first.thread;
+        let source = rt
+            .desk
+            .threads
+            .body(n)
+            .unwrap()
+            .conversation
+            .items
+            .last()
+            .unwrap()
+            .id();
+        opened(&mut rt, first.adapter);
+        rt.test_seat_report(SeatReport::Text {
+            tag: first.tag,
+            text: "a".repeat(60000),
+        });
+        let mark = crate::desk::kept_mark(&json!({"sessionUpdate":"tool_call_update",
+            "toolCallId":"compaction:1", "_meta":{"hide":{"compaction":true,"at_ms":1}}}))
+        .unwrap();
+        rt.test_seat_report(SeatReport::Background {
+            tag: first.tag,
+            line: mark,
+        });
+        rt.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert!(rt.desk.threads.body(n).unwrap().conversation.items.iter().any(|item|
+            matches!(item, DeskItem::Reply {compactions, ..} if compactions.len() == 1)));
+        call(
+            &mut rt,
+            json!({"send":{"thread":n, "text":"correction: blue"}}),
+        )
+        .unwrap();
+        let second = sent(&orders);
+        rt.test_seat_report(SeatReport::Text {
+            tag: second.tag,
+            text: "b".repeat(8000),
+        });
+        rt.test_seat_report(SeatReport::TurnEnded {
+            tag: second.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert!(rt.desk.summarizing.is_empty() && ai.requests().is_empty());
+        call(&mut rt, json!({"send":{"thread":n,"text":"continue"}})).unwrap();
+        let third = sent(&orders);
+        drop(rt);
+        ai.respond(answer(source));
+        let words = handover(&Arc::downgrade(&shared), n, third.tag).unwrap();
+        assert!(words.contains(&format!("#{n}:{source} ")) && words.contains("draft only"));
+        assert_eq!(words.matches("correction: blue").count(), 1);
+        assert_eq!(ai.requests().len(), 1);
+        assert!(!words.contains("No summary"));
     }
 }

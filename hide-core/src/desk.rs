@@ -2698,7 +2698,8 @@ mod tests {
         assert!(!carry.take(&[user(8, "earlier"), user(5, &latest)]));
         let text = carry.finish(123).unwrap();
         assert!(text.len() <= 64 * 1024);
-        assert!(text.starts_with("Earlier messages: hide thread read 123\nOperator: "));
+        assert!(text.contains("hide thread read 123 --before 5"));
+        assert!(text.contains("partial") && text.contains("Operator: "));
         assert!(text.ends_with("끝"));
         assert!(!text.contains("earlier"));
     }
@@ -3560,10 +3561,9 @@ mod tests {
             files: Vec::new(),
         });
         let carried = conversation.carried().unwrap();
-        assert_eq!(
-            carried,
-            "Earlier messages: hide thread read 1\nOperator: what runs now?\nCodex: two sessions"
-        );
+        assert!(carried.contains("hide thread read 1 --before 2"));
+        assert!(carried.ends_with("Operator: what runs now?\nCodex: two sessions"));
+        assert!(carried.contains("No summary") && carried.contains("before any external action"));
     }
 
     /// A queued spawn that names a profile is stored so that Desk 1.2.4
