@@ -9,9 +9,6 @@ import { useShellStore } from "../../store";
 import { TooltipProvider } from "../ui/tooltip";
 import { AllThreads } from "./all-threads";
 
-// One test searches through a thousand threads, which a loaded machine takes longer than the default 5 s to do.
-vi.setConfig({ testTimeout: 30_000 });
-
 // Contract B20 and drawing 10: every thread of the bot, the one that moved last first under its day, 50 at a time; found
 // by title, words written in it or #n, or kept to one project. The core's answers are given here as it answers
 // `threads`; what the section carries is never asked for again.
