@@ -2312,9 +2312,10 @@ impl Runtime {
         let (carried, resume, retell, known) = match line {
             Some((line, body)) => (
                 if line.is_conversation() {
-                    let mut carry = crate::desk::Carry::default();
-                    let cut =
-                        !carry.take(&body.conversation.items) || !body.conversation.archive.empty();
+                    let mut carry = body.conversation.carry();
+                    let cut = !carry.take(&body.conversation.items)
+                        || !carry.fits()
+                        || !body.conversation.archive.empty();
                     carry.finish(cut.then_some(line.number))
                 } else {
                     body.conversation.carried()
@@ -2342,7 +2343,14 @@ impl Runtime {
         match self.desk.threads.line(thread) {
             // The latest titles and previews could repeat words placed after
             // a draft's starting message, outside the prefix it was given.
-            Some(line) if line.origin.is_some() && !line.head_is_start => {
+            Some(line)
+                if (line.origin.is_some() && !line.head_is_start)
+                    || self
+                        .desk
+                        .threads
+                        .body(thread)
+                        .is_some_and(|b| b.conversation.topic().is_some()) =>
+            {
                 hide_desk::Recent::default()
             }
             Some(line) => {

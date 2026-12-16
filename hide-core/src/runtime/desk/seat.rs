@@ -917,10 +917,23 @@ impl SeatWorker {
         if !self.ready(&send.opening()) || self.given_up(send.ends) {
             return;
         }
+        let history = if send.kind == hide_desk::commands::Kind::Message
+            && self
+                .running
+                .as_ref()
+                .is_some_and(|r| r.guide.needs_handover())
+        {
+            super::summary::handover(&self.reporter.runtime, send.thread, send.tag)
+        } else {
+            None
+        };
+        if self.given_up(send.ends) {
+            return;
+        }
         let Some(running) = &mut self.running else {
             return;
         };
-        if let Some(carried) = send.carried {
+        if let Some(carried) = history.or(send.carried) {
             running.guide.handover(carried, send.recent);
         }
         let text = running.guide.message(send.placement, send.kind, &send.text);

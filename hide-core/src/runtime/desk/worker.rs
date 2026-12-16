@@ -115,7 +115,7 @@ pub(super) enum Report {
 /// report.
 #[derive(Clone)]
 pub(super) struct Reporter {
-    runtime: Weak<Mutex<Runtime>>,
+    pub(super) runtime: Weak<Mutex<Runtime>>,
     notifier: ChangeNotifier,
 }
 

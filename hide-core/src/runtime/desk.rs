@@ -40,6 +40,7 @@ mod record;
 mod results;
 mod seat;
 mod seats;
+mod summary;
 mod thread_call;
 pub(crate) mod thread_end;
 pub(in crate::runtime) use thread_call::{DeskFindRecord, RoomPost, desk_body_hits};
@@ -139,6 +140,7 @@ pub(super) struct Desk {
     worker: Option<worker::Handle>,
     /// How a thread of Desk's other than the worker answers.
     handle: Option<jobs::DeskHandle>,
+    summarizing: std::collections::BTreeSet<u64>,
     agents: BTreeMap<AdapterId, (DeskAgentState, Option<String>)>,
     /// This machine's bots (`desk/bots.rs`).
     bots: bots::Bots,
@@ -1951,7 +1953,16 @@ impl Runtime {
                         .filter(|turn| turn.kind == hide_desk::commands::Kind::Message && !turn.own)
                         .map(|turn| (turn.agent, seat.profile.clone()))
                 });
+                let thread = self
+                    .desk
+                    .seats
+                    .get(seat)
+                    .and_then(|s| s.turn.as_ref())
+                    .map(|turn| turn.thread);
                 self.finish_turn(seat, DeskReplyState::Done, None);
+                if let Some(thread) = thread {
+                    self.desk_summarize_room(thread);
+                }
                 if let Some((agent, profile)) = answered {
                     self.desk_signed_in(agent, profile.as_deref());
                 }

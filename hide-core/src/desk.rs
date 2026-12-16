@@ -16,6 +16,8 @@ use crate::model::{
 };
 
 pub(crate) mod bots;
+pub(crate) mod carry;
+pub(crate) use carry::{Carry, Summary};
 pub(crate) mod thread_store;
 
 pub use hide_desk::AdapterId;
@@ -907,6 +909,8 @@ pub(crate) struct ThreadResult {
 /// The conversation as Desk keeps it.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Conversation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<Summary>,
     /// A conversation's received results. A present key with no text is a
     /// receipt, kept across paging until the originating thread is removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -935,6 +939,8 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
     #[derive(Deserialize)]
     struct Loose {
         #[serde(default)]
+        summary: serde_json::Value,
+        #[serde(default)]
         results: Vec<ThreadResult>,
         #[serde(default)]
         initial: Option<String>,
@@ -949,6 +955,7 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
     }
     let loose = Loose::deserialize(deserializer)?;
     Ok(Conversation {
+        summary: Summary::read(loose.summary),
         results: loose.results,
         initial: loose.initial,
         generation: loose.generation,
@@ -1014,6 +1021,9 @@ impl Conversation {
 
     /// Adds an item and stages older placements past a live cap.
     pub(crate) fn push(&mut self, item: DeskItem) {
+        if matches!(item, DeskItem::Topic { .. }) {
+            self.summary = None;
+        }
         self.items.push(item);
         self.trim();
     }
@@ -1117,6 +1127,9 @@ impl Conversation {
 
     /// Takes an item out again, such as a message no agent received.
     pub(crate) fn remove(&mut self, id: u64) {
+        if self.summary.as_ref().is_some_and(|s| s.cover == id) {
+            self.summary = None;
+        }
         self.items.retain(|item| item.id() != id);
     }
 
@@ -1124,71 +1137,14 @@ impl Conversation {
     /// agent reads them; the oldest are left out past
     /// [`MAX_CARRIED_BYTES`].
     pub(crate) fn carried(&self) -> Option<String> {
-        let mut carry = Carry::default();
+        let mut carry = self.carry();
         carry.take(&self.items);
-        carry.finish(None).or_else(|| self.initial.clone())
-    }
-}
-
-/// Keep the newest words, retaining placement order even when a queued
-/// message has a lower id than the reply that preceded it.
-#[derive(Default)]
-pub(crate) struct Carry {
-    lines: Vec<(&'static str, String)>,
-    bytes: usize,
-}
-
-impl Carry {
-    pub(crate) fn take(&mut self, items: &[DeskItem]) -> bool {
-        for item in items.iter().rev() {
-            let (author, text) = match item {
-                DeskItem::User { text, .. } => ("Operator", text),
-                DeskItem::Reply { agent, text, .. } if !item.holds_only_its_end() => {
-                    (agent.label(), text)
-                }
-                _ => continue,
-            };
-            let prefix = author.len() + 2 + usize::from(!self.lines.is_empty());
-            let size = prefix + text.len();
-            if self.bytes + size > MAX_CARRIED_BYTES {
-                if self.lines.is_empty() {
-                    let start = text.ceil_char_boundary(size - MAX_CARRIED_BYTES);
-                    self.lines.push((author, text[start..].to_owned()));
-                    self.bytes = prefix + text.len() - start;
-                }
-                return false;
-            }
-            self.bytes += size;
-            self.lines.push((author, text.clone()));
-        }
-        true
-    }
-
-    pub(crate) fn finish(mut self, earlier: Option<u64>) -> Option<String> {
-        if self.lines.is_empty() {
-            return None;
-        }
-        let mut out = earlier
-            .map(|number| format!("Earlier messages: hide thread read {number}\n"))
-            .unwrap_or_default();
-        // Leave out whole earlier messages. For a single long message
-        // keep the speaker and the latest complete characters.
-        while self.lines.len() > 1 && self.bytes + out.len() > MAX_CARRIED_BYTES {
-            if let Some((author, text)) = self.lines.pop() {
-                self.bytes -= author.len() + 3 + text.len();
-            }
-        }
-        for (i, (author, text)) in self.lines.into_iter().rev().enumerate() {
-            if i != 0 {
-                out.push('\n');
-            }
-            out.push_str(author);
-            out.push_str(": ");
-            let cut =
-                text.ceil_char_boundary((out.len() + text.len()).saturating_sub(MAX_CARRIED_BYTES));
-            out.push_str(&text[cut..]);
-        }
-        Some(out)
+        carry.finish(None).or_else(|| {
+            self.topic()
+                .is_none()
+                .then(|| self.initial.clone())
+                .flatten()
+        })
     }
 }
 
