@@ -2658,7 +2658,7 @@ impl Runtime {
     /// own while it waits, else a session's ask Hide AI read, else a reply
     /// Hide AI read as one, an unread one before a read one; never one the
     /// operator folded, nor a card that waits or a session's call, which
-    /// their answer ends. The one pick its 내 차례 line, its `확인할 것`, a
+    /// stand before it. The one pick its 내 차례 line, its `확인할 것`, a
     /// fold and its agent's list read.
     fn desk_thread_held_question(
         &self,
