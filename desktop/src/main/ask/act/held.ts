@@ -96,7 +96,7 @@ type KeptPart = { role: string; bounds: AdRect; words: string };
 /** What a read kept with a picture holds: its controls alone, and whether the read was whole. */
 export type KeptRead = { complete: boolean; parts: readonly KeptPart[] };
 
-const collapse = (text: string | undefined): string => (text ?? "").replace(/[​﻿]/g, "").replace(/\s+/g, " ").trim();
+const collapse = (text: string | undefined): string => (text ?? "").replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim();
 const saysAny = (text: string): boolean => /[\p{L}\p{N}]/u.test(text);
 
 /** A digest of the words a control is told by: its own name and value, or with neither, the words inside it; empty when it says none. */
