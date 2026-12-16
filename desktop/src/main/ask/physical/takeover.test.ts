@@ -108,6 +108,44 @@ describe("screen control asks before anything moves", () => {
     expect(((await h.takeover.handle(request())) as Record<string, unknown>).screen).toBeUndefined();
   });
 
+  it("asks for the real mouse once per conversation and app: a later step there runs with no question, 멈추기 still in the mini", async () => {
+    const inSlack = (label: string, pid = 11, mayHaveRun = false): PhysicalAction => ({ ...PHYSICAL, label, target: { ...PHYSICAL.target, pid }, ...(mayHaveRun ? { mayHaveRun: true as const } : {}) });
+    const h = harness([needsPhysical(inSlack("first")), needsPhysical(inSlack("second")), needsPhysical(inSlack("other app", 12)), needsPhysical(inSlack("other talk")), needsPhysical(inSlack("maybe ran", 11, true))]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    // The same conversation, the same app: allowed already, so it runs, and no question is raised.
+    const second = (await h.takeover.handle(request())) as { takeover?: unknown; screen: { id: string; outcome: string } };
+    expect(second.takeover).toBeUndefined();
+    expect(second.screen).toMatchObject({ outcome: "running" });
+    await tick();
+    expect(h.runs).toHaveLength(2);
+    expect(h.runs[1]!.action.label).toBe("second");
+    expect(h.shown.at(-1)).toMatchObject({ kind: "using", id: second.screen.id, line: "KakaoTalk: press second" });
+    h.takeover.stop();
+    expect(h.runs[1]!.stop.stopped).toBe(true);
+    h.runs[1]!.finish({ ...done, outcome: "stopped" });
+    await h.idle();
+    // Another app, another conversation, and a step that may already have run are each asked.
+    expect(await opened(h)).toMatch(/^s-41-/);
+    expect(await opened(h, "thread:5", 5)).toMatch(/^s-41-/);
+    expect(await opened(h)).toMatch(/^s-41-/);
+    expect(h.runs).toHaveLength(2);
+  });
+
+  it("forgets every app the real mouse was let into when Ask with a hotkey is turned off", async () => {
+    const h = harness([needsPhysical(), needsPhysical()]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    h.takeover.off();
+    expect(await opened(h)).toMatch(/^s-41-/);
+  });
+
   it("drops the request on 직접 할게요, the operator's own words or the agent asking something else, and tells the conversation", async () => {
     for (const [how, allow, says] of [
       ["choice", false, "the operator chose to do this step themselves"],
