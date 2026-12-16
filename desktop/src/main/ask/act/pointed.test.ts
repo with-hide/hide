@@ -6,7 +6,6 @@ import { AgentDesktopError, type AdNode, type AdSnapshot, type AdWindow } from "
 import { ActHost, type ActReader } from "./actHost";
 import { ACT_MAX_WHY_CHARS, isActResult, parseActRequest, type ActResult, type PhysicalPoint } from "./contract";
 import { aimAt, parseHit, type Hit, type HitPart } from "./hit";
-import { fingerprintOf } from "./held";
 import { pointOnScreen, Shots, MAX_SHOTS, SHOT_LIFE_MS, type Picture } from "./shots";
 import type { WinBackgroundFallback } from "./winMsaa";
 import { sceneOf } from "./scene";
@@ -32,7 +31,17 @@ function tree(world: World): AdNode {
     children: [
       { role: "statictext", value: name, bounds: { x: 40, y: y + 6, width: 80, height: 16 } },
       // The same button on every row, where a chat list has one.
-      ...(world.buttons ? [{ ref_id: `${ref}:star`, role: "button", name: "Star", available_actions: ["Click"], bounds: { x: 160, y: y + 4, width: 20, height: 20 } }] : []),
+      ...(world.buttons
+        ? [
+            ((star: AdNode): AdNode => (world.buttons === "in_link" ? { role: "link", name: "", bounds: star.bounds, children: [star] } : star))({
+              ref_id: `${ref}:star`,
+              role: "button",
+              name: "Star",
+              available_actions: ["Click"],
+              bounds: { x: 160, y: y + 4, width: 20, height: 20 },
+            }),
+          ]
+        : []),
     ],
   });
   const [first, second] = world.rows ?? ["general", "random"];
@@ -71,8 +80,8 @@ type World = {
   noCapture?: boolean;
   /** The list scrolled by this many points. */
   shift?: number;
-  /** Each row holds the same small button. */
-  buttons?: boolean;
+  /** Each row holds the same small button, by itself or in a link of its own place. */
+  buttons?: true | "in_link";
   presses: string[];
   posted: PhysicalPoint[];
   hits: PhysicalPoint[];
@@ -199,7 +208,7 @@ const shadeOf = (words: string): number => [...words].reduce((sum, char) => (sum
 /** The window as a picture twice its size shows it: each part that says words filled with their shade, inner parts over outer ones, then the drawing (`ink`). */
 function drawn(w: World): Picture {
   const width = 1600, height = 1200;
-  const bitmap = new Uint8Array(width * height * 4);
+  const bitmap = Buffer.alloc(width * height * 4);
   const fill = (r: { x: number; y: number; width: number; height: number }, shade: number) => {
     for (let y = r.y * 2; y < Math.min(height, (r.y + r.height) * 2); y += 1) bitmap.fill(shade, (y * width + r.x * 2) * 4, (y * width + Math.min(width, (r.x + r.width) * 2)) * 4);
   };
@@ -211,7 +220,7 @@ function drawn(w: World): Picture {
   };
   paint(tree(w));
   for (const ink of w.ink ?? []) fill(ink, ink.shade);
-  return { jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width, height, area: { x: 0, y: 0, width: 800, height: 600 }, cells: fingerprintOf(bitmap, width, height) };
+  return { jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width, height, area: { x: 0, y: 0, width: 800, height: 600 }, bitmap };
 }
 
 /** What an app answers at a place: the deepest part drawn there and each that holds it, as its accessibility does. */
@@ -442,16 +451,26 @@ describe("what stood at the place in the picture, held to right before the press
   });
 
   it("holds a row's button to its row: the same button of another row there is another press", async () => {
-    const h = harness("darwin", { buttons: true });
+    for (const buttons of [true, "in_link"] as const) {
+      const h = harness("darwin", { buttons });
+      const shot = await h.shoot();
+      h.world.rows = ["random", "general"];
+      // The first row's button, at (170, 94): the second row's button stands there now, alike in every pixel of its own.
+      expect(await h.act({ kind: "click", xy: { x: 340, y: 188 }, shot: shot.id })).toMatchObject({ status: "refused", code: "changed_since_picture", found: { role: "button" } });
+      expect(h.world.presses).toEqual([]);
+      const same = harness("darwin", { buttons });
+      const again = await same.shoot();
+      await same.act({ kind: "click", xy: { x: 340, y: 188 }, shot: again.id });
+      expect(same.world.presses).toEqual(["@s:r1:star"]);
+    }
+  });
+
+  it("stops at a change inside the row itself, its unread count included: a named limit, the agent takes a new picture", async () => {
+    const h = harness();
     const shot = await h.shoot();
-    h.world.rows = ["random", "general"];
-    // The first row's button, at (170, 94): the second row's button stands there now, alike in every pixel of its own.
-    expect(await h.act({ kind: "click", xy: { x: 340, y: 188 }, shot: shot.id })).toMatchObject({ status: "refused", code: "changed_since_picture", found: { role: "button" } });
+    h.world.rows = ["general 3", "random"];
+    expect(await h.act({ kind: "click", xy: { x: 200, y: 184 }, shot: shot.id })).toMatchObject({ status: "refused", code: "changed_since_picture" });
     expect(h.world.presses).toEqual([]);
-    const same = harness("darwin", { buttons: true });
-    const again = await same.shoot();
-    await same.act({ kind: "click", xy: { x: 340, y: 188 }, shot: again.id });
-    expect(same.world.presses).toEqual(["@s:r1:star"]);
   });
 
   it("presses nothing once the list scrolled by a point, or showed another row only while the picture was taken", async () => {
@@ -477,7 +496,7 @@ describe("what stood at the place in the picture, held to right before the press
       const elsewhere = await h.act({ kind: "click", xy: { x: 1000, y: 900 }, shot: shot.id });
       expect(platform === "darwin" ? elsewhere.status : h.world.posted).toEqual(platform === "darwin" ? "needs_physical" : [{ x: 500, y: 450, unit: "pixel" }]);
       // The screen step the real mouse makes is held to the same part of the same picture.
-      if (elsewhere.status === "needs_physical") expect(elsewhere.physical).toMatchObject({ pointed: true, held: { shot: shot.id, area: { x: 478, y: 428, width: 44, height: 44 } } });
+      if (elsewhere.status === "needs_physical") expect(elsewhere.physical).toMatchObject({ pointed: true, target: { held: { shot: shot.id, area: { x: 478, y: 428, width: 44, height: 44 } } } });
       const changed = harness(platform);
       const before = await changed.shoot();
       // The button at the place redrawn as another.
@@ -533,7 +552,7 @@ describe("where a place in a picture is on the screen", () => {
   it("lets a picture go at its age, so a conversation that ends with no next turn leaves none", () => {
     const clock = { now: 1_000 };
     const store = new Shots(fs.mkdtempSync(path.join(os.tmpdir(), "ask-shots-")), () => clock.now);
-    const picture = { jpeg: Buffer.from([1]), width: 1, height: 1, area: { x: 0, y: 0, width: 1, height: 1 }, cells: fingerprintOf(new Uint8Array(4), 1, 1) };
+    const picture = { jpeg: Buffer.from([1]), width: 1, height: 1, area: { x: 0, y: 0, width: 1, height: 1 }, bitmap: Buffer.alloc(4) };
     const shot = store.keep(picture, "thread:1", 1, { id: "w-1", pid: 1, bounds: picture.area }, KEPT);
     clock.now += SHOT_LIFE_MS;
     expect(store.find(shot.id, "thread:1")).toBeUndefined();
@@ -544,7 +563,7 @@ describe("where a place in a picture is on the screen", () => {
   it("keeps counting the files a clear could not remove", () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ask-shots-"));
     const store = new Shots(dir);
-    const picture = { jpeg: Buffer.from([1]), width: 1, height: 1, area: { x: 0, y: 0, width: 1, height: 1 }, cells: fingerprintOf(new Uint8Array(4), 1, 1) };
+    const picture = { jpeg: Buffer.from([1]), width: 1, height: 1, area: { x: 0, y: 0, width: 1, height: 1 }, bitmap: Buffer.alloc(4) };
     const first = store.keep(picture, "thread:1", 1, { id: "w-1", pid: 1, bounds: picture.area }, KEPT);
     const rm = fs.rmSync;
     let failing = true;
@@ -567,7 +586,7 @@ describe("where a place in a picture is on the screen", () => {
 
   it("keeps counting a file it could not remove, and keeps no more than MAX_SHOTS", () => {
     const store = new Shots(fs.mkdtempSync(path.join(os.tmpdir(), "ask-shots-")));
-    const picture = { jpeg: Buffer.from([1]), width: 1, height: 1, area: { x: 0, y: 0, width: 1, height: 1 }, cells: fingerprintOf(new Uint8Array(4), 1, 1) };
+    const picture = { jpeg: Buffer.from([1]), width: 1, height: 1, area: { x: 0, y: 0, width: 1, height: 1 }, bitmap: Buffer.alloc(4) };
     const first = store.keep(picture, "thread:1", 1, { id: "w-1", pid: 1, bounds: picture.area }, KEPT);
     const rm = fs.rmSync;
     (fs as { rmSync: typeof fs.rmSync }).rmSync = ((file: fs.PathLike, options?: fs.RmOptions) => {
@@ -595,7 +614,7 @@ describe("where a place in a picture is on the screen", () => {
 
   it("keeps at most MAX_SHOTS pictures, the oldest dropped with its file", () => {
     const store = new Shots(fs.mkdtempSync(path.join(os.tmpdir(), "ask-shots-")));
-    const picture = { jpeg: Buffer.from([1]), width: 1, height: 1, area: { x: 0, y: 0, width: 1, height: 1 }, cells: fingerprintOf(new Uint8Array(4), 1, 1) };
+    const picture = { jpeg: Buffer.from([1]), width: 1, height: 1, area: { x: 0, y: 0, width: 1, height: 1 }, bitmap: Buffer.alloc(4) };
     const kept = Array.from({ length: MAX_SHOTS + 1 }, (_, n) => store.keep(picture, `thread:${n}`, 1, { id: "w-1", pid: 1, bounds: picture.area }, KEPT));
     expect(fs.existsSync(kept[0]!.path)).toBe(false);
     expect(store.usable(kept[0]!.id, "thread:0", 1, { id: "w-1", pid: 1, bounds: picture.area })).toBe("unknown");

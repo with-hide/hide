@@ -156,10 +156,10 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     if (now === "ambiguous") throw new Halt("target_ambiguous");
     if (now === "moved" || now === "covered") throw new Halt("target_moved", now === "covered" ? "covered" : "shown");
     // The point last looked at is the point pressed: what stands over another says nothing of it.
-    const changed = changedPart(asked, now.target) ?? (isDeepStrictEqual(now.point, point) ? null : "point");
+    // A click named in a picture is held to the part of the picture it goes to, in place of all that shows of the page: a clock in the page's corner is no matter, and a read alike says nothing of what is drawn there.
+    const changed = changedPart(asked, now.target, asked.held ? ["around"] : []) ?? (isDeepStrictEqual(now.point, point) ? null : "point");
     if (changed) throw new Halt("target_moved", changed);
-    // A click named in a picture goes only while its place shows what the picture did: a read alike says nothing of what is drawn there.
-    if (action.kind === "click" && action.held && !(await options.pictured(action.held))) throw new Halt("target_changed", "picture");
+    if (asked.held && !(await options.pictured(asked.held))) throw new Halt("target_changed", "picture");
   };
   /**
    * Ends once the target window, in front, read as it was asked about and

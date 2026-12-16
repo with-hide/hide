@@ -13,7 +13,6 @@ import { desktopCapturer, nativeImage, type Display, type NativeImage, type Rect
 import { ASK_LIMITS, type AskImage } from "../../../../web/src/hostAsk";
 import type { AdRect } from "./agentDesktop";
 import type { Coords } from "./coords";
-import { fingerprintOf } from "./act/held";
 import type { Picture } from "./act/shots";
 import { area, intersect, type Rect } from "./rect";
 
@@ -66,10 +65,10 @@ function toLongEdge(image: NativeImage, longest: number): NativeImage {
   return longEdge > longest ? image.resize({ width: Math.round((width * longest) / longEdge), height: Math.round((height * longest) / longEdge), quality: "best" }) : image;
 }
 
-/** A picture `hide app screenshot` keeps (`act/shots.ts`), with its pixels' fingerprint taken before the JPEG. */
+/** A picture `hide app screenshot` keeps (`act/shots.ts`), with its pixels as taken, before the JPEG. */
 function keptPicture(image: NativeImage, area: AdRect): Picture {
   const { width, height } = image.getSize();
-  return { jpeg: image.toJPEG(JPEG_QUALITY), width, height, area, cells: fingerprintOf(image.toBitmap(), width, height) };
+  return { jpeg: image.toJPEG(JPEG_QUALITY), width, height, area, bitmap: image.toBitmap() };
 }
 
 /** The picture scaled to the long edge, as the bundle carries it, of `area` (in the bundle's unit). */

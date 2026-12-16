@@ -169,6 +169,8 @@ export type PhysicalTarget = {
   line: string;
   /** What else in the window stands at the point. */
   beside: string;
+  /** A click at a place named in a picture: that picture and the part of the screen it is held to (`held.ts`), which must still show what the picture did right before the mouse, in place of all that shows of the page. */
+  held?: PlaceHeld;
   /** Whether the read was whole. */
   complete: boolean;
 };
@@ -193,8 +195,6 @@ export type PhysicalAction =
       mayHaveRun?: true;
       /** The point is the one the agent named in a picture (`click --xy`), not a place Hide chose in the element: the step goes there and nowhere else. */
       pointed?: true;
-      /** The picture the point was named in and the part of the screen the click is held to (`held.ts`): right before the mouse, that part must still show what the picture did. */
-      held?: PlaceHeld;
     }
   | {
       kind: "fill";

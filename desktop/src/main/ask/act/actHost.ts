@@ -70,7 +70,7 @@ import { inSight, type PressMarker } from "./arrow";
 import type { AppNotes } from "../notes/appNotes";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 import { aimAt, sameWindow, type HitTester } from "./hit";
-import { heldPart, pixelsOf, sameCells } from "./held";
+import { heldPart, pixelsOf, samePixels } from "./held";
 import { pointOnScreen, type Picture, type Shot, type ShotRefusal, type ShotWay, type Shots } from "./shots";
 
 type Log = { event(name: string, fields: LogFields): void };
@@ -358,6 +358,15 @@ const FOUND_CHARS = 80;
 
 /** What a part is called as a person reads it: its name, else the words in it. */
 const labelOf = (node: AdNode): string => [...(called(node) || (node.value ?? "").trim() || innerText(node)).replace(/\s+/g, " ").trim()].slice(0, FOUND_CHARS).join("");
+
+/** A row of a list: what a control in it is held to with it, since the same control on another row is another press. */
+const ROW_ROLES: ReadonlySet<string> = new Set(["row", "treeitem", "listitem", "option"]);
+
+/** The row `node` is, or sits in nearest, else the entry it is or sits in, else itself: the part a press at a place on it is held to (`held.ts`). */
+function heldOf(tree: AdNode, node: AdNode): AdNode {
+  const line = [...(pathTo(tree, node) ?? [node])].reverse();
+  return line.find((part) => ROW_ROLES.has(part.role)) ?? entryOf(tree, node) ?? node;
+}
 
 /** The entry `node` is, or sits in: what a row's press is told by. */
 function entryOf(tree: AdNode, node: AdNode): AdNode | undefined {
@@ -1375,7 +1384,7 @@ export class ActHost {
     return this.needsPhysical(
       "The press went and nothing it reaches changed, so it may have run: the operator is asked to look and to allow one real click only if it did not",
       attempts,
-      { kind: "click", ...this.window(after), ...at.at, ...scene, label: pointed?.why ?? this.labelOf(after, node, "button"), mayHaveRun: true, ...(pointed ? { pointed: true as const, held: pointed.held } : {}) },
+      { kind: "click", ...this.window(after), ...at.at, ...scene, label: pointed?.why ?? this.labelOf(after, node, "button"), mayHaveRun: true, ...(pointed ? { pointed: true as const } : {}) },
       after,
       "unchanged_after_background",
     );
@@ -1460,7 +1469,8 @@ export class ActHost {
     if (scene === "covered") return { refusal: coveredOver() };
     if (scene === "sends") return { refusal: sendByUser() };
     if (scene === "moved" || !this.deps.displays().some((display) => holds(display, scene.point))) return { refusal: outOfFrame() };
-    return scene;
+    // A step at a place named in a picture is held to that picture up to the mouse; it stays with what the step is held to, never in the answer.
+    return pointed ? { ...scene, target: { ...scene.target, held: pointed.held } } : scene;
   }
 
   private window(after: ReadSession) {
@@ -1656,14 +1666,14 @@ export class ActHost {
   /**
    * Whether `area` of the screen shows what it did in `shot`: a new picture
    * of the window, taken the way `shot` was (`again`, or taken now), alike in
-   * every cell over it (`held.ts`); `failed` when no new picture came. A
+   * every pixel of it (`held.ts`); `failed` when no new picture came. A
    * picture of another size or place is of a window drawn otherwise, and
    * nothing in it is held to the first.
    */
   private async heldSince(shot: Shot, area: AdRect, again?: Promise<{ picture: Picture } | null>): Promise<"same" | "changed" | "failed"> {
     const started = this.now();
     const now = await (again ?? this.pictureOf(shot.window, shot.way));
-    const same = now ? now.picture.width === shot.width && now.picture.height === shot.height && sameBounds(now.picture.area, shot.area) && sameCells(shot.cells, now.picture.cells, pixelsOf(area, shot)) : null;
+    const same = now ? now.picture.width === shot.width && now.picture.height === shot.height && sameBounds(now.picture.area, shot.area) && samePixels(shot, now.picture, pixelsOf(area, shot)) : null;
     this.deps.log.event("ask.act_place_held", { same, ms: this.now() - started });
     return same === null ? "failed" : same ? "same" : "changed";
   }
@@ -1743,8 +1753,8 @@ export class ActHost {
     this.about = node;
     // What is told back is what is pressed: the part at the place, or the nearest that does the same thing, never another.
     const found = foundAt(session.snapshot.tree, node);
-    // Right before the press: the part it goes to must show what the picture did there, that part alone, so a change elsewhere in the window is no matter. A control is held with the entry of a list it sits in: the same button in another row is another press.
-    const area = heldPart(point, shot.area, control ? (entryOf(session.snapshot.tree, node) ?? node).bounds : undefined);
+    // Right before the press: the part it goes to must show what the picture did there, that part alone, so a change elsewhere in the window is no matter. A control is held with the row it sits in: the same button in another row is another press.
+    const area = heldPart(point, shot.area, control ? heldOf(session.snapshot.tree, node).bounds : undefined);
     const held = area ? await this.heldSince(shot, area, again) : "changed";
     if (!this.live()) return featureOff();
     if (held === "failed") return { ...refused("read_failed", "Hide could not take a new picture to see whether that place still shows what the picture did", "Retry once; if it fails again, use `hide app read` and refs"), found };
@@ -1839,7 +1849,7 @@ export class ActHost {
     return this.needsPhysical(
       pointed && !pointed.control ? "Nothing at that place can be pressed in the background; physical click is needed" : "No background way could press the element; physical click is needed",
       attempts,
-      { kind: "click", ...this.window(latest), ...again.at, ...scene, label: pointed?.why ?? this.labelOf(latest, node, "button"), ...(pointed ? { pointed: true as const, held: pointed.held } : {}) },
+      { kind: "click", ...this.window(latest), ...again.at, ...scene, label: pointed?.why ?? this.labelOf(latest, node, "button"), ...(pointed ? { pointed: true as const } : {}) },
       latest,
     );
   }

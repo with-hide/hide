@@ -244,7 +244,7 @@ export function sceneOf(read: SceneRead, kind: "click" | "confirmed" | "scroll",
   };
 }
 
-/** The first part of the fingerprint that is not as it was asked about, or null when the screen is the one that was. */
-export function changedPart(asked: PhysicalTarget, now: PhysicalTarget): ScenePart | null {
-  return SCENE_PARTS.find((part) => !isDeepStrictEqual(asked[part], now[part])) ?? null;
+/** The first part of the fingerprint but `held` (held to otherwise) that is not as it was asked about, or null when the screen is the one that was. */
+export function changedPart(asked: PhysicalTarget, now: PhysicalTarget, held: readonly ScenePart[] = []): ScenePart | null {
+  return SCENE_PARTS.find((part) => !held.includes(part) && !isDeepStrictEqual(asked[part], now[part])) ?? null;
 }
