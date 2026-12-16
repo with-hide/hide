@@ -205,6 +205,12 @@ impl Runtime {
             }),
             DeskThreadCall::Cancel(cancel) => Some(cancel.thread),
             DeskThreadCall::Stop(stop) => Some(stop.thread),
+            DeskThreadCall::Topic(topic) => {
+                let bot = self.desk.bots.live(topic.bot.as_deref()).ok()?;
+                self.desk
+                    .threads
+                    .by_source(&bot.id, crate::model::DeskThreadSource::Conversation)
+            }
             DeskThreadCall::Delete(_)
             | DeskThreadCall::Open(_)
             | DeskThreadCall::Gone(_)
@@ -311,6 +317,22 @@ impl Runtime {
             DeskThreadCall::Open(open) => {
                 let changed = self.desk_thread_open(open.thread)?;
                 Ok((json!({"thread": open.thread}), changed, Vec::new()))
+            }
+            DeskThreadCall::Topic(topic) => {
+                let bot = self
+                    .desk
+                    .bots
+                    .live(topic.bot.as_deref())
+                    .map_err(str::to_owned)?
+                    .id
+                    .clone();
+                let room = self
+                    .desk
+                    .threads
+                    .by_source(&bot, crate::model::DeskThreadSource::Conversation)
+                    .ok_or("thread_not_found")?;
+                let changed = self.desk_new_topic(room)?;
+                Ok((json!({"thread": room}), changed, Vec::new()))
             }
             DeskThreadCall::Delete(delete) => {
                 let saving = self
@@ -824,6 +846,7 @@ impl Runtime {
             | DeskThreadCommand::Bots {}
             | DeskThreadCommand::Send { .. }
             | DeskThreadCommand::Open { .. }
+            | DeskThreadCommand::Topic {}
             | DeskThreadCommand::Ask { .. } => None,
         }
     }
@@ -944,6 +967,7 @@ impl Runtime {
             DeskThreadCommand::Search { .. }
             | DeskThreadCommand::Open { .. }
             | DeskThreadCommand::Stop { .. }
+            | DeskThreadCommand::Topic {}
             | DeskThreadCommand::Ask { .. }
             | DeskThreadCommand::Send { .. }
             | DeskThreadCommand::Reply { .. }
@@ -1085,6 +1109,7 @@ impl Runtime {
             effort: line.effort.clone(),
             profile: line.profile.clone(),
             next: line.next.clone(),
+            switch: line.switch.clone(),
             choice: crate::model::ThreadChoice::of(
                 &hide_agent_adapter::LaunchChoice {
                     model: line.model.clone(),

@@ -3817,6 +3817,24 @@ pub const COMMANDS: &[Spec] = &[
             "desk_thread_taken",
         ],
     },
+    // A bot room's agent starts the new topic the operator asked for plainly
+    // (mission-163): only in a turn that carries the operator's message.
+    Spec {
+        words: &["thread", "topic"],
+        arguments: &[],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_not_running",
+            "desk_topic_operator_only",
+            "desk_conversation_unreadable",
+            "thread_not_found",
+        ],
+    },
     // A Hide Bot thread's agent asks the operator in its own thread: a card
     // there and one bot line in Needs You until they answer (PRD Hide Bot 2
     // B18); `--option` repeats like `mission decide`'s.
@@ -4127,6 +4145,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("stop", "stop a watch or a thread"),
     ("switch", "switch a device to another connection"),
     ("take", "take a mission over as its Conductor"),
+    ("topic", "start a new topic in a bot's room"),
     ("type", "type text into a page or an app window"),
     (
         "unbuilt",

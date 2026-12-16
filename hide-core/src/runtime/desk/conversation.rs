@@ -5,7 +5,7 @@ use crate::desk::{
     thread_store::{ThreadBody, ThreadLine},
 };
 use crate::model::{
-    DeskAgentState, DeskItem, DeskStartingMessage, DeskThreadAskedIn, DeskThreadBlocked,
+    DeskAgentState, DeskItem, DeskStartingMessage, DeskThreadAskedIn,
     DeskThreadCall, DeskThreadOpenedBy, DeskThreadOpener, DeskThreadOrigin, DeskThreadRow,
     DeskThreadSend, DeskThreadSent, DeskThreadSource, DeskThreadStart,
 };
@@ -79,8 +79,136 @@ impl Runtime {
         !confirmed.is_empty()
     }
 
-    /// Switching a blocked thread reuses the queue, including the message the
-    /// previous process could not take. A seat cannot speak for both agents.
+    /// Another agent chosen for a thread, in the room and in a work thread,
+    /// at any time (mission-163 switch): the choice waits on its line
+    /// ([`ThreadLine::switch`]) while the thread's agent, session, stop and
+    /// waiting messages stay as they are, and its next turn, after the one
+    /// under way ends, opens the new agent's session with the handover
+    /// (`desk_switch_opened` moves the thread once it opened). The same
+    /// agent again drops a choice still waiting. Refused for an agent that
+    /// cannot take a message now; whether the line changed.
+    pub(super) fn desk_switch_choose(
+        &mut self,
+        thread: u64,
+        pick: crate::model::DeskSelection,
+    ) -> Result<bool, &'static str> {
+        let agent = pick.agent.ok_or("agent_not_ready")?;
+        let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
+        if line.agent == Some(agent) {
+            let Some(line) = self.desk.threads.line_mut(thread) else {
+                return Err("thread_not_found");
+            };
+            let dropped = line.switch.take().is_some();
+            if dropped {
+                self.desk.threads.changed(thread);
+            }
+            return Ok(dropped);
+        }
+        if self.desk_agent_state(agent) != DeskAgentState::Ready
+            || self.desk_login_blocked(agent, pick.profile.as_deref())
+        {
+            return Err("agent_not_ready");
+        }
+        if let Some(refusal) = self.desk_profile_refusal(agent, pick.profile.as_deref()) {
+            return Err(refusal.code());
+        }
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return Err("thread_not_found");
+        };
+        if line.switch.as_ref() == Some(&pick) {
+            return Ok(false);
+        }
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.switch_chosen",
+            "thread": thread,
+            "agent": agent.as_str(),
+            "from": line.agent.map(AdapterId::as_str),
+        }));
+        line.switch = Some(pick);
+        self.desk.threads.changed(thread);
+        Ok(true)
+    }
+
+    /// The session of the agent chosen for thread `thread` opened: the
+    /// thread runs on it from now, the old session goes, and the
+    /// conversation says so once (`여기부터`, W5). Nothing moved before
+    /// this, so an open that failed left the old agent and session.
+    pub(super) fn desk_switch_opened(&mut self, thread: u64) {
+        let Some(line) = self.desk.threads.line(thread) else {
+            return;
+        };
+        let Some(switch) = line.switch.clone() else {
+            return;
+        };
+        let Some(agent) = switch.agent else {
+            return;
+        };
+        let other = line.agent != Some(agent);
+        let name = switch
+            .profile
+            .as_deref()
+            .map(|id| self.desk_profile_name(agent, id));
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return;
+        };
+        line.agent = Some(agent);
+        line.model = switch.model;
+        line.effort = switch.effort;
+        line.profile = switch.profile;
+        line.profile_name.clone_from(&name);
+        line.session = None;
+        line.stopped = None;
+        line.switch = None;
+        let id = body.conversation.next_id();
+        body.conversation.push(DeskItem::Profile {
+            id,
+            name,
+            agent: other.then_some(agent),
+        });
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.switch_opened",
+            "thread": thread,
+            "agent": agent.as_str(),
+        }));
+        self.desk.threads.unbind_choice(thread);
+        self.desk.threads.changed(thread);
+    }
+
+    /// The open of the agent chosen for thread `thread` failed: the choice
+    /// goes and the thread stays on its agent and session, its message
+    /// back first in line (W6), held until the operator tries again or
+    /// goes on where it was. Whether it was that open.
+    pub(super) fn desk_switch_failed(&mut self, thread: u64, agent: AdapterId) -> bool {
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return false;
+        };
+        if line
+            .switch
+            .as_ref()
+            .is_none_or(|switch| switch.agent != Some(agent))
+        {
+            return false;
+        }
+        line.switch = None;
+        if line.stopped.is_none() {
+            line.stopped = Some(crate::desk::thread_store::ThreadStopped::Process);
+        }
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.switch_failed",
+            "thread": thread,
+            "agent": agent.as_str(),
+        }));
+        self.desk.threads.changed(thread);
+        true
+    }
+
+    /// `다른 에이전트로 이어 가기` on a thread or the room, blocked or not
+    /// (`continue_with`): the choice waits as the bar's does
+    /// (`desk_switch_choose`), and an empty send goes on with the message
+    /// that waits, once by its intent (W6).
     pub(super) fn desk_continue_thread(
         &mut self,
         send: &DeskThreadSend,
@@ -96,25 +224,11 @@ impl Runtime {
         }
         let thread = send.thread.ok_or("thread_not_found")?;
         let (line, body) = self.desk.threads.parts(thread).ok_or("thread_not_found")?;
-        if !matches!(
-            self.desk_thread_blocked(line),
-            Some(
-                DeskThreadBlocked::AgentOff
-                    | DeskThreadBlocked::NotInstalled
-                    | DeskThreadBlocked::SignedOut
-            )
-        ) || line.agent == Some(agent)
+        if line.agent == Some(agent)
             || self.desk_agent_state(agent) != DeskAgentState::Ready
             || self.desk_login_blocked(agent, None)
         {
             return Err("agent_not_ready");
-        }
-        let seat = self.desk.seats.of(thread);
-        if seat
-            .and_then(|at| self.desk.seats.get(at))
-            .is_some_and(|held| held.busy())
-        {
-            return Err("desk_thread_taken");
         }
         let waiting = body
             .queued
@@ -147,33 +261,17 @@ impl Runtime {
                 item: None,
             }));
         }
-        if let Some(at) = seat {
-            self.desk_seat_close(at, super::seats::Close::Changed);
-        }
-        let (line, body) = self
-            .desk
-            .threads
-            .parts_mut(thread)
-            .ok_or("thread_not_found")?;
-        line.agent = Some(agent);
-        line.model = None;
-        line.effort = None;
-        line.profile = None;
-        line.profile_name = None;
-        line.session = None;
-        line.stopped = None;
+        self.desk_switch_choose(
+            thread,
+            crate::model::DeskSelection {
+                agent: Some(agent),
+                ..Default::default()
+            },
+        )?;
         if resume {
-            line.continued = send.intent.clone().zip(waiting);
-        }
-        let id = body.conversation.next_id();
-        body.conversation.push(DeskItem::Profile {
-            id,
-            name: None,
-            agent: Some(agent),
-        });
-        self.desk.threads.unbind_choice(thread);
-        self.desk.threads.changed(thread);
-        if resume {
+            if let Some(line) = self.desk.threads.line_mut(thread) {
+                line.continued = send.intent.clone().zip(waiting);
+            }
             self.desk_changed();
             return Ok(Some(DeskThreadSent {
                 thread,
@@ -181,6 +279,90 @@ impl Runtime {
             }));
         }
         Ok(None)
+    }
+
+    /// `새 주제로 시작` in bot room `room` (mission-163): from the room's
+    /// more menu, or its agent's `hide thread topic` in a turn that carries
+    /// the operator's message. While a turn runs the divider waits for it
+    /// to end ([`ThreadLine::topic_due`]), so it stands after that reply and
+    /// before the messages waiting behind it; asked again before it stands,
+    /// or with nothing said since the last one, it changes nothing. Only
+    /// the room has a new topic: a work thread is one job.
+    pub(super) fn desk_new_topic(&mut self, room: u64) -> Result<bool, &'static str> {
+        let line = self.desk.threads.line(room).ok_or("thread_not_found")?;
+        if line.source != Some(DeskThreadSource::Conversation) {
+            return Err("desk_conversation_only");
+        }
+        if line.topic_due {
+            return Ok(false);
+        }
+        let running = self
+            .desk
+            .seats
+            .of(room)
+            .and_then(|at| self.desk.seats.get(at))
+            .is_some_and(|held| held.turn.is_some());
+        if !running {
+            return Ok(self.desk_place_topic(room));
+        }
+        let Some(line) = self.desk.threads.line_mut(room) else {
+            return Err("thread_not_found");
+        };
+        line.topic_due = true;
+        self.desk.threads.changed(room);
+        Ok(true)
+    }
+
+    /// Places room `room`'s divider (`DeskItem::Topic`), the one boundary
+    /// carry, the summary and the screen read: its session ends, so its
+    /// next message opens a new one on the same agent, model, effort and
+    /// profile that is carried nothing from before it; its record, Memory,
+    /// threads and their results stay. Whether one was placed.
+    pub(super) fn desk_place_topic(&mut self, room: u64) -> bool {
+        let Some((line, body)) = self.desk.threads.parts_mut(room) else {
+            return false;
+        };
+        let due = std::mem::take(&mut line.topic_due);
+        let begun = match body.conversation.items.last() {
+            Some(DeskItem::Topic { .. }) => true,
+            Some(_) => false,
+            None => body.conversation.archive.empty(),
+        };
+        if begun {
+            if due {
+                self.desk.threads.changed(room);
+            }
+            return false;
+        }
+        let id = body.conversation.next_id();
+        body.conversation.push(DeskItem::Topic {
+            id,
+            at_ms: crate::links::now_ms(),
+        });
+        line.session = None;
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.topic_placed",
+            "thread": room,
+            "item": id,
+        }));
+        self.desk.threads.unbind_choice(room);
+        self.desk.threads.set_context(room, None);
+        self.desk.threads.changed(room);
+        true
+    }
+
+    /// A divider asked for while thread `thread`'s turn ran stands now that
+    /// it ended.
+    pub(super) fn desk_place_due_topic(&mut self, thread: u64) {
+        if self
+            .desk
+            .threads
+            .line(thread)
+            .is_some_and(|line| line.topic_due)
+        {
+            self.desk_place_topic(thread);
+        }
     }
 
     /// Capture the tail while the owner holds it. Even a draft started far

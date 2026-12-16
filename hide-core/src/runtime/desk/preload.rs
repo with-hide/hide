@@ -340,7 +340,10 @@ impl Runtime {
         let wanted = match of {
             DeskBox::Thread(thread) => {
                 let (line, _) = self.desk.threads.parts(*thread)?;
+                // Another agent chosen for it opens with its next message,
+                // never ahead of it (mission-163 switch).
                 if self.desk.bots.leaving(line.bot.as_deref())
+                    || line.switch.is_some()
                     || line.stopped.is_some()
                     || line.line_since_ms.is_some()
                     || self.desk_thread_blocked(line).is_some()

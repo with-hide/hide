@@ -92,6 +92,21 @@ impl Runtime {
         turn.message.ok_or("desk_conversation_only")
     }
 
+    // A new topic is the operator's to ask for: an automation's or an
+    // outside writer's post in the room never starts one (mission-163).
+    fn operator_message(&self, turn: &super::Turn) -> Result<(), &'static str> {
+        let message = Self::work_message(turn)?;
+        let body = self
+            .desk
+            .threads
+            .body(turn.thread)
+            .ok_or("desk_conversation_unreadable")?;
+        match body.conversation.items.iter().find(|item| item.id() == message) {
+            Some(DeskItem::User { author, .. }) if author.is_operator() => Ok(()),
+            _ => Err("desk_topic_operator_only"),
+        }
+    }
+
     pub(in crate::runtime) fn desk_check_work_request(
         &self,
         device: &str,
@@ -135,6 +150,10 @@ impl Runtime {
             }
             DeskThreadCommand::Stop { thread } => {
                 self.own_work(turn.thread, *thread)?;
+                None
+            }
+            DeskThreadCommand::Topic {} => {
+                self.operator_message(turn)?;
                 None
             }
             _ => return Err("invalid_request".into()),
@@ -263,6 +282,11 @@ impl Runtime {
                     self.desk_thread_cancel(*thread)?;
                 }
                 *thread
+            }
+            DeskThreadCommand::Topic {} => {
+                self.operator_message(turn)?;
+                self.desk_new_topic(room)?;
+                room
             }
             _ => return Err("invalid_request".into()),
         };

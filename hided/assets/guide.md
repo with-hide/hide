@@ -287,6 +287,7 @@ hide thread search <words> [--bot <id|name>] [--device <device id>] [--cursor <c
 hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]
 hide thread open --brief <text> --intent <key> [--json]
 hide thread stop <n> [--json]
+hide thread topic [--json]
 hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 ```
 
@@ -316,7 +317,8 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
   Send new instructions with `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>`.
   Request work only when answering an operator message. A request returns its result. Use `--kind report` to leave a note without calling the conversation back.
   Stopping a thread stops a waiting start or the current turn. Its sessions run on.
-  Start sessions and missions in the work thread. Use `hide thread ask` there to ask the operator.
+  When the operator plainly asks the conversation to start on a new topic, its bot runs `hide thread topic` in that turn: a divider stands after the answer and the next answer carries nothing of the earlier work.
+  Start sessions and missions in the work thread, and do its work there. Use `hide thread ask` there to ask the operator.
 
 ## Where to go next
 

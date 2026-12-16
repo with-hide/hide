@@ -352,6 +352,9 @@ pub enum PhoneItem {
     /// blocked (`DeskItem::Profile` naming one), which is `agent`. A phone
     /// before it passes the line by, as it does a model's change.
     Switched { id: u64, agent: AdapterId },
+    /// The room's new topic began here (`새 주제로 시작`, mission-163), the
+    /// divider the desktop draws. A phone before it passes the line by.
+    Topic { id: u64, at_ms: u64 },
     /// A session the thread started, as its card names it; none once the
     /// page carries no card for it.
     Job {
@@ -573,6 +576,10 @@ enum ItemIn {
         id: u64,
         #[serde(default)]
         agent: Option<AdapterId>,
+    },
+    Topic {
+        id: u64,
+        at_ms: u64,
     },
     /// A kind the phone does not draw (a model change) or one a later core
     /// adds.
@@ -1079,6 +1086,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             id,
             agent: Some(agent),
         } => PhoneItem::Switched { id, agent },
+        ItemIn::Topic { id, at_ms } => PhoneItem::Topic { id, at_ms },
         ItemIn::Profile { agent: None, .. } | ItemIn::Other => return None,
     })
 }
