@@ -32,10 +32,15 @@ The order is each system's own (measured 2026-12-15).
 On macOS the overlay takes the mouse first, drawing nothing, then the displays' picture starts and the face shows 40 ms after it, since macOS 15.4 and later put a window that asked to be left out of captures into them all the same, and a face shown at once was in 6 of 6 pictures; on Windows a capture holds the app for about 0.1 s, so the face shows first and the picture after it, the overlay left out of captures (`setContentProtection`), which Windows keeps.
 The small window is left out of every capture of its press until the pictures are in.
 On macOS the window list is CoreGraphics' own on-screen list, front to back, read by the system's `osascript` in about 0.03 s (agent-desktop's `list-windows` took 0.5 s and is not in stacking order); on Windows it is agent-desktop's, which is.
-Once the list is in, the overlay draws a thin outline round the window under the pointer, and once that window's text is read, round the element under it; a window is read when the overlay first outlines it, so an app slow to its first read is woken then (on macOS an Electron or Chromium app builds its tree on that read, through `AXManualAccessibility` / `AXEnhancedUserInterface`, about 2 s; on Windows UI Automation has no such switch and the first read is simply slower), and a window the pointer never visits is never read.
+Once the list is in, the overlay draws a thin outline round the window under the pointer, and once that window's text is read, round the element under it; a window is read when the overlay first outlines it, so an app slow to its first read is woken then (on macOS an Electron or Chromium app builds its tree on that read, through `AXManualAccessibility` / `AXEnhancedUserInterface`, about 2 s; on Windows UI Automation has no such switch), and a window the pointer never visits is never read.
 On Windows a small window is identified by the reader's normal response, even when the first read of just the browser frame was slow.
 A large window takes one read unless the focused page is still an empty, zero-size placeholder inside the browser frame.
-If that page is still missing at the deadline, Hide returns the frame marked incomplete.
+On Windows a newly opened Chromium window that is fully covered can keep returning just the frame, even after a fresh pick.
+In Edge, uncovering the page once let the same reader see its fields without giving the browser focus, and they stayed readable when covered again.
+Hide leaves the window where it is.
+If the page is still missing at the deadline, Hide returns the frame marked incomplete.
+An agent that gets only the frame after `hide app read` should tell the operator it could not read the page and ask them to uncover it before trying again.
+A field missing from that read may still be on the page.
 Other hidden pages do not delay a read.
 A Chromium window on Windows with only a few parts, such as a sign-in form, reads as one whose page is not built yet: it is taken once it reads the same twice with a page of some size, in about a second the first time and as any window after that, and a small tree with no evidence of a focused page or a complete native window at the deadline is a failed read (`readWindowTree` in `desktop/src/main/ask/windowTree.ts`, the one way a pick, an act and a screen step read a window).
 Each bundle records when its tree was read (`readAt`) beside the press (`capturedAt`), since what changed in between is in the text and not in the picture.
