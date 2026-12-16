@@ -1694,6 +1694,8 @@ export class ActHost {
     if (!shot || !this.deps.on()) return false;
     this.actEra = this.era;
     this.deadline = this.now() + STEP_MS + CHILD_RESERVE_MS;
+    // An earlier act's long read is no measure of this one picture.
+    this.readMs = 0;
     return (await this.heldSince(shot, held.areas)) === "same" && this.live();
   }
 

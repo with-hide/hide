@@ -520,6 +520,8 @@ describe("what stood at the place in the picture, held to right before the press
     const held = { shot: shot.id, areas: [{ x: 478, y: 428, width: 44, height: 44 }] };
     // The act that asked is long over: the step takes a new picture the same way, in its own time.
     h.world.later = 15_000;
+    // An earlier read that took long is no measure of this one picture.
+    h.host["readMs"] = 5_000;
     const taken = h.world.readerShots!.length;
     expect(await h.host.exclusive(() => h.host.pictured(held))).toBe(true);
     expect(h.world.readerShots!.length).toBe(taken + 1);
