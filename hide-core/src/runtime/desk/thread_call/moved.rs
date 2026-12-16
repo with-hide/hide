@@ -585,7 +585,9 @@ impl Walk<'_> {
                     continue;
                 }
             };
-            let end = if number == first && let Some(id) = resume {
+            let end = if number == first
+                && let Some(id) = resume
+            {
                 let at = part
                     .iter()
                     .rposition(|item| item.id() == id)
