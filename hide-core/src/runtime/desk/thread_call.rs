@@ -3556,6 +3556,25 @@ pub(super) mod tests {
         assert!(runtime.desk.threads.body(thread).is_none());
     }
 
+    #[test]
+    fn a_find_keeps_hits_and_reports_an_unreadable_part() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send": {"text": "PORT 점검"}})).unwrap();
+        sent(&received);
+        let (_, ids) = save_long_thread(&mut runtime, 1);
+        runtime.desk.threads.drop_body(1);
+        let dir = runtime.desk.threads.dir().unwrap();
+        std::fs::remove_file(dir.join("1.parts").join("2.json")).unwrap();
+        find_event(
+            &mut runtime,
+            json!({"generation": 0, "term": "port", "bot": {"thread": 1}}),
+        );
+        let found = runtime.snapshot.session_thread_find.as_ref().unwrap();
+        assert_eq!((found.total, found.item), (2, Some(ids[0])));
+        assert_eq!(found.unavailable_reason, Some("unavailable"));
+    }
+
     /// The find a session's conversation has reads a Hide Bot thread's
     /// whole saved record in its place (mission-132 `find`): with the body
     /// out of memory it is read from its file, the operator's words matched
