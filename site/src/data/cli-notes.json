@@ -570,7 +570,7 @@
     "example": "hide thread search payment --bot hide"
   },
   "thread read": {
-    "line": "Reads one Hide Bot thread: its first post, then its newest replies up to 64 KiB, and says how to read the earlier ones.",
+    "line": "Reads the first post and newest replies, aiming for 64 KiB while keeping a larger item whole. Shows how to read earlier replies.",
     "example": "hide thread read #12"
   },
   "thread open": {

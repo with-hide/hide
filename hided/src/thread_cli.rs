@@ -391,8 +391,11 @@ fn draw_search(page: &Value) -> String {
             );
         }
     }
-    for thread in page["unreadable"].as_array().into_iter().flatten() {
-        let _ = writeln!(text, "Partial search: unreadable history in #{thread}");
+    if let Some(gaps) = page["unreadable"].as_array().filter(|gaps| !gaps.is_empty()) {
+        for thread in gaps {
+            let _ = writeln!(text, "Partial search: unreadable history in #{thread}");
+        }
+        text.push_str("Read only threads with matching messages for this search. Report any gaps.\n");
     }
     if let Some(next) = page["next"].as_str() {
         let _ = writeln!(text, "Continue the same search with --cursor {next}");

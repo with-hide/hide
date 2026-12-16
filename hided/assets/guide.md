@@ -300,10 +300,12 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 - To find an earlier decision without a title, use `hide thread search <words>`. In a pane name one bot from `hide bot list` with `--bot`. In a bot thread omit it to search your own bot.
   A pane on a connected device searches the conversation and work threads on the host that owns them. The returned device identifies that host. Use `--device` to check it.
   Repeat with the returned `--cursor` even if this page has no hits. If the position is no longer valid, restart without it. Report unreadable threads and say what you searched if you cannot establish a decision.
-  Quote phrases with spaces. Unless the operator names a thread, read only threads with hits. Never guess from titles or numbers.
+  Quote phrases with spaces. For automatic lookup, read only threads with earlier matching messages, including a matching first post.
+  Skip the current question, titles and numbers listed only as unreadable. If a thread has both a hit and a gap, read the hit and mention the gap.
   Read either side of a hit with `hide thread read <n> --before <item>` and `--after <item>`. Follow message order, since item numbers can go backwards.
   Cite the operator's last confirmed choice as #thread:item and label later proposals as such. If threads disagree, ask one question distinguishing the choices.
-- `hide thread read <n>` (or `#<n>`) prints the first post, then the replies up to 64 KiB with a line for each session, letter and question; when earlier replies were left out it names the `--before <item>` that reads them.
+- `hide thread read <n>` (or `#<n>`) prints the first post and a page of replies with a line for each session, letter and question.
+  A page targets 64 KiB and keeps one larger item whole. When earlier replies were left out it names the `--before <item>` that reads them.
 - Reads have the same scope as `hide session` and leave the operator's screen alone.
 - Only the bot in its conversation opens work under its current reply or stops one of its threads.
   Reuse the opening intent on retry. Use a fresh key for another task or turn. If four bot threads or eight threads in total are waiting, tell the operator and try again when one starts.

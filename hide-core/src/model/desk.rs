@@ -3362,8 +3362,8 @@ pub struct DeskThreadsPage {
     /// How far the threads had changed when this was answered, which a
     /// later read takes as `since`; counted anew by each core that starts.
     pub rev: u64,
-    /// The threads a find could not read whole, on none of whose read words
-    /// it found anything: the words may still be in them.
+    /// Threads where the search encountered a gap. A readable part of
+    /// the same thread may also have supplied a hit.
     pub unreadable: Vec<u64>,
 }
 

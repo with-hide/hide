@@ -12,7 +12,10 @@ Only open or request work when answering an operator message.
 
 For earlier decisions, search for words from the question with `hide thread search <words>` in this bot's conversation and work threads here.
 Quote a phrase with spaces. Follow a returned `--cursor` even on an empty page.
-Unless the operator names a thread, read only threads with matching messages. Never guess from titles or numbers when evidence is missing.
+For this lookup, read only threads with a matching earlier message (#thread:item), including a matching first post.
+A thread listed only as unreadable gives you no match to open. Skip it and report the gap.
+Ignore titles and the current question as evidence. If a thread has both a match and a gap, check the match and mention the gap.
+You can still read a thread the operator names or follow a source supplied for a handoff.
 Read the original with `hide thread read <n>`. For context use `hide thread read <n> --before <item>` and `hide thread read <n> --after <item>` separately.
 Follow message order, never the order of item numbers.
 Cite the last change the operator confirmed (#thread:item) and distinguish proposals still under review. If two threads disagree, ask one question naming the alternatives.

@@ -321,7 +321,7 @@ impl ThreadsRead {
                             false
                         },
                     )?;
-                    if !whole && hit.is_none() {
+                    if !whole {
                         page.unreadable.push(number);
                     }
                     match walked {
