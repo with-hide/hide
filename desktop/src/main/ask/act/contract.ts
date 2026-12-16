@@ -175,8 +175,8 @@ export type PhysicalTarget = {
   complete: boolean;
 };
 
-/** What a click at a place is held to: the picture `shot` it was named in, and the part of the screen, in the act's unit, that must still show what the picture did. */
-export type PlaceHeld = { shot: string; area: { x: number; y: number; width: number; height: number } };
+/** What a click at a place is held to: the picture `shot` it was named in, and the parts of the screen, in the act's unit, that must still show what the picture did. */
+export type PlaceHeld = { shot: string; areas: { x: number; y: number; width: number; height: number }[] };
 
 /** Exact physical action `takeover` asks permission for and runs via `--headed`. */
 export type PhysicalAction =

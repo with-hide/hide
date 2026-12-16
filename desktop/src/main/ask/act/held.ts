@@ -5,9 +5,10 @@
 // The picture's own pixels are what the agent saw: they are kept, lossless,
 // as it is taken (`packPixels`), and right before a press a new picture taken
 // the same way is compared with them, pixel by pixel, over the part pressed
-// (`heldPart`): the row of a list the control sits in, so a row's button is
-// held to its row's words too; else the control; else, with no control
-// there, at most `PLACE_SIDE` across around the point. Exact, with no
+// (`heldParts`): the control and the row of a list it sits in, so a row's
+// button is held to its row's words too, and a button reaching past its row
+// to its own pixels; with no control there, at most `PLACE_SIDE` across
+// around the point. Exact, with no
 // threshold: one changed pixel inside the part is a change, and none outside
 // it counts.
 
@@ -51,15 +52,21 @@ export function samePixels(kept: KeptPixels, now: { width: number; height: numbe
 }
 
 /**
- * The part of the screen a press at `point` is held to, in the act's unit:
- * `part`, the row the control pressed sits in or else the control, whole;
- * with no control there, at most `PLACE_SIDE` across around the point. Only
- * what `shown` (the picture) shows of it; null when it shows none.
+ * The parts of the screen a press at `point` is held to, in the act's unit:
+ * the control pressed and the row it sits in (`row`), whole, the control
+ * alone where the row holds it all; with no control there, at most
+ * `PLACE_SIDE` across around the point. Only what `shown` (the picture) shows
+ * of each; empty when it shows none.
  */
-export function heldPart(point: PhysicalPoint, shown: AdRect, part?: AdRect): AdRect | null {
+export function heldParts(point: PhysicalPoint, shown: AdRect, control?: AdRect, row?: AdRect): AdRect[] {
   const half = PLACE_SIDE / 2;
-  return intersect(part ?? { x: point.x - half, y: point.y - half, width: PLACE_SIDE, height: PLACE_SIDE }, shown);
+  const parts = control ? [row, control].filter((part): part is AdRect => part !== undefined) : [{ x: point.x - half, y: point.y - half, width: PLACE_SIDE, height: PLACE_SIDE }];
+  // A part another holds whole is compared with it already.
+  const own = parts.filter((part, at) => !parts.some((other, by) => by !== at && holdsAll(other, part) && (by < at || !holdsAll(part, other))));
+  return own.map((part) => intersect(part, shown)).filter((part): part is AdRect => part !== null);
 }
+
+const holdsAll = (outer: AdRect, inner: AdRect): boolean => inner.x >= outer.x && inner.y >= outer.y && inner.x + inner.width <= outer.x + outer.width && inner.y + inner.height <= outer.y + outer.height;
 
 /**
  * `area` (the act's unit) in the pixels of a picture of `width` by `height`

@@ -175,7 +175,7 @@ describe("a screen step the operator allowed", () => {
   });
 
   it("clicks a place named in a picture only while it shows what the picture did, whatever else of the page changed", async () => {
-    const held = { ...click, pointed: true as const, target: { ...click.target, held: { shot: "shot-1", area: { x: 440, y: 120, width: 60, height: 20 } } } };
+    const held = { ...click, pointed: true as const, target: { ...click.target, held: { shot: "shot-1", areas: [{ x: 440, y: 120, width: 60, height: 20 }] } } };
     // A neighbour elsewhere on the page changed: the place, as pictured, is what holds the click.
     const same = world({ change: (root) => void root.children!.push({ role: "statictext", value: "9:42", bounds: { x: 120, y: 110, width: 40, height: 20 } }) });
     expect(await run(held, same)).toMatchObject({ outcome: "unconfirmed" });

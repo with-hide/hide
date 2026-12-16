@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { heldPart, packPixels, pixelsOf, samePixels } from "./held";
+import { heldParts, packPixels, pixelsOf, samePixels } from "./held";
 
 describe("holding a press at a place to what the picture showed there", () => {
   it("compares every pixel of the part pressed, at its very edge, and none beside it", () => {
@@ -23,8 +23,12 @@ describe("holding a press at a place to what the picture showed there", () => {
 
   it("holds a control's part whole and a place with no control to about one control around the point, inside the picture", () => {
     const shown = { x: 0, y: 0, width: 400, height: 300 };
-    expect(heldPart({ x: 5, y: 100, unit: "point" }, shown, { x: 0, y: 90, width: 200, height: 28 })).toEqual({ x: 0, y: 90, width: 200, height: 28 });
-    expect(heldPart({ x: 5, y: 100, unit: "point" }, shown)).toEqual({ x: 0, y: 78, width: 27, height: 44 });
+    const row = { x: 0, y: 90, width: 200, height: 28 };
+    // A button inside its row is held with the row; one reaching past it, by itself too; a place with no control, around the point.
+    expect(heldParts({ x: 5, y: 100, unit: "point" }, shown, { x: 160, y: 94, width: 20, height: 20 }, row)).toEqual([row]);
+    expect(heldParts({ x: 5, y: 100, unit: "point" }, shown, { x: 190, y: 94, width: 20, height: 20 }, row)).toEqual([row, { x: 190, y: 94, width: 20, height: 20 }]);
+    expect(heldParts({ x: 5, y: 100, unit: "point" }, shown, row, row)).toEqual([row]);
+    expect(heldParts({ x: 5, y: 100, unit: "point" }, shown)).toEqual([{ x: 0, y: 78, width: 27, height: 44 }]);
     // At twice the window's size a part's edge falls on a pixel's edge.
     expect(pixelsOf({ x: 10, y: 20, width: 5, height: 5 }, { width: 800, height: 600, area: shown })).toEqual({ x: 20, y: 40, width: 10, height: 10 });
   });

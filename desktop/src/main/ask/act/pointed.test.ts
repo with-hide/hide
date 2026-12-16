@@ -39,7 +39,8 @@ function tree(world: World): AdNode {
               role: "button",
               name: "Star",
               available_actions: ["Click"],
-              bounds: { x: 160, y: y + 4, width: 20, height: 20 },
+              // Past the row's right edge at 190, where an app draws a button wider than its row.
+              bounds: world.buttons === "past_row" ? { x: 170, y: y + 4, width: 28, height: 20 } : { x: 160, y: y + 4, width: 20, height: 20 },
             }),
           ]
         : []),
@@ -82,7 +83,9 @@ type World = {
   /** The list scrolled by this many points. */
   shift?: number;
   /** Each row holds the same small button, by itself or in a link of its own place. */
-  buttons?: true | "in_link";
+  buttons?: true | "in_link" | "past_row";
+  /** How far the host's clock is ahead of the real one: a screen step allowed long after its act. */
+  later?: number;
   presses: string[];
   posted: PhysicalPoint[];
   hits: PhysicalPoint[];
@@ -178,6 +181,7 @@ function harness(platform: NodeJS.Platform = "darwin", world: Partial<World> = {
     // The small window lets a background press through; Hide's main window does not.
     seeThrough: (window) => window.id === OWN.id,
     sleep: async () => undefined,
+    now: () => Date.now() + (w.later ?? 0),
     shots: {
       store,
       fromFile: () => (w.readerShots ? picture() : null),
@@ -223,6 +227,8 @@ function drawn(w: World): Picture {
   for (const ink of w.ink ?? []) fill(ink, ink.shade);
   return { jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width, height, area: { x: 0, y: 0, width: 800, height: 600 }, bitmap };
 }
+
+const holdsPoint = (r: { x: number; y: number; width: number; height: number }, point: PhysicalPoint) => point.x >= r.x && point.y >= r.y && point.x < r.x + r.width && point.y < r.y + r.height;
 
 /** What an app answers at a place: the deepest part drawn there and each that holds it, as its accessibility does. */
 function standing(root: AdNode, point: PhysicalPoint): Hit {
@@ -497,7 +503,7 @@ describe("what stood at the place in the picture, held to right before the press
       const elsewhere = await h.act({ kind: "click", xy: { x: 1000, y: 900 }, shot: shot.id });
       expect(platform === "darwin" ? elsewhere.status : h.world.posted).toEqual(platform === "darwin" ? "needs_physical" : [{ x: 500, y: 450, unit: "pixel" }]);
       // The screen step the real mouse makes is held to the same part of the same picture.
-      if (elsewhere.status === "needs_physical") expect(elsewhere.physical).toMatchObject({ pointed: true, target: { held: { shot: shot.id, area: { x: 478, y: 428, width: 44, height: 44 } } } });
+      if (elsewhere.status === "needs_physical") expect(elsewhere.physical).toMatchObject({ pointed: true, target: { held: { shot: shot.id, areas: [{ x: 478, y: 428, width: 44, height: 44 }] } } });
       const changed = harness(platform);
       const before = await changed.shoot();
       // The button at the place redrawn as another.
@@ -508,14 +514,35 @@ describe("what stood at the place in the picture, held to right before the press
     }
   });
 
-  it("tells the screen step whether its place still shows what the picture did", async () => {
-    const h = harness();
+  it("tells the screen step whether its place still shows what the picture did, though the operator allowed it long after", async () => {
+    const h = harness("win32", { readerShots: [] });
     const shot = await h.shoot();
-    const held = { shot: shot.id, area: { x: 478, y: 428, width: 44, height: 44 } };
-    expect(await h.host.pictured(held)).toBe(true);
+    const held = { shot: shot.id, areas: [{ x: 478, y: 428, width: 44, height: 44 }] };
+    // The act that asked is long over: the step takes a new picture the same way, in its own time.
+    h.world.later = 15_000;
+    const taken = h.world.readerShots!.length;
+    expect(await h.host.exclusive(() => h.host.pictured(held))).toBe(true);
+    expect(h.world.readerShots!.length).toBe(taken + 1);
     h.world.ink = [{ x: 495, y: 445, width: 10, height: 10, shade: 9 }];
-    expect(await h.host.pictured(held)).toBe(false);
-    expect(await h.host.pictured({ ...held, shot: "shot-gone" })).toBe(false);
+    expect(await h.host.exclusive(() => h.host.pictured(held))).toBe(false);
+    expect(await h.host.exclusive(() => h.host.pictured({ ...held, shot: "shot-gone" }))).toBe(false);
+  });
+
+  it("holds a button that reaches past its row to its own pixels too", async () => {
+    const h = harness("darwin", { buttons: "past_row" });
+    // The app says the button stands at (194, 94), past its row's right edge at 190.
+    h.world.at = (point) => {
+      const root = tree(h.world);
+      const section = root.children![1]!;
+      const row = section.children![0]!;
+      const star = row.children![1]!;
+      return holdsPoint(star.bounds!, point) ? { parts: [star, row, section, root].map((part) => ({ role: part.role, bounds: part.bounds! })), window: root.bounds! } : standing(root, point);
+    };
+    const shot = await h.shoot();
+    // Only the part of the button past the row is drawn anew.
+    h.world.ink = [{ x: 192, y: 88, width: 4, height: 6, shade: 9 }];
+    expect(await h.act({ kind: "click", xy: { x: 388, y: 188 }, shot: shot.id })).toMatchObject({ status: "refused", code: "changed_since_picture", found: { role: "button" } });
+    expect(h.world.presses).toEqual([]);
   });
 
   it("presses nothing when no new picture came to compare the place with", async () => {

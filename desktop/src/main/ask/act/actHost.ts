@@ -70,7 +70,7 @@ import { inSight, type PressMarker } from "./arrow";
 import type { AppNotes } from "../notes/appNotes";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 import { aimAt, sameWindow, type HitTester } from "./hit";
-import { heldPart, pixelsOf, samePixels } from "./held";
+import { heldParts, pixelsOf, samePixels } from "./held";
 import { pointOnScreen, type Picture, type Shot, type ShotRefusal, type ShotWay, type Shots } from "./shots";
 
 type Log = { event(name: string, fields: LogFields): void };
@@ -1666,29 +1666,35 @@ export class ActHost {
   }
 
   /**
-   * Whether `area` of the screen shows what it did in `shot`: a new picture
+   * Whether `areas` of the screen show what they did in `shot`: a new picture
    * of the window, taken the way `shot` was (`again`, or taken now), alike in
    * every pixel of it (`held.ts`); `failed` when no new picture came. A
    * picture of another size or place is of a window drawn otherwise, and
    * nothing in it is held to the first.
    */
-  private async heldSince(shot: Shot, area: AdRect, again?: Promise<{ picture: Picture } | null>): Promise<"same" | "changed" | "failed"> {
+  private async heldSince(shot: Shot, areas: readonly AdRect[], again?: Promise<{ picture: Picture } | null>): Promise<"same" | "changed" | "failed"> {
     const started = this.now();
     const now = await (again ?? this.pictureOf(shot.window, shot.way));
-    const same = now ? now.picture.width === shot.width && now.picture.height === shot.height && sameBounds(now.picture.area, shot.area) && samePixels(shot, now.picture, pixelsOf(area, shot)) : null;
+    const same = now ? now.picture.width === shot.width && now.picture.height === shot.height && sameBounds(now.picture.area, shot.area) && areas.every((area) => samePixels(shot, now.picture, pixelsOf(area, shot))) : null;
     this.deps.log.event("ask.act_place_held", { same, ms: this.now() - started });
     return same === null ? "failed" : same ? "same" : "changed";
   }
 
   /**
-   * Whether the part of the screen a screen step's click is held to still
-   * shows what its picture did, right before the real mouse goes
-   * (`StepOptions.pictured`): false when it does not, when the picture is
-   * gone, or when no new picture came.
+   * Whether the parts of the screen a screen step's click is held to still
+   * show what its picture did, right before the real mouse goes
+   * (`StepOptions.pictured`): false when they do not, when the picture is
+   * gone, when Ask with a hotkey was turned off, or when no new picture came.
+   * It runs in the host's queue, in the screen step's turn (`exclusive`),
+   * the operator having allowed it maybe long after the act that asked: it
+   * takes one step's time of its own for the new picture.
    */
   async pictured(held: PlaceHeld): Promise<boolean> {
     const shot = this.deps.shots?.store.get(held.shot);
-    return shot !== undefined && (await this.heldSince(shot, held.area)) === "same";
+    if (!shot || !this.deps.on()) return false;
+    this.actEra = this.era;
+    this.deadline = this.now() + STEP_MS + CHILD_RESERVE_MS;
+    return (await this.heldSince(shot, held.areas)) === "same" && this.live();
   }
 
   /** The reader's own picture of `window` alone, or null when it gave none in time or takes none here (macOS): then the host's own capture is the way. */
@@ -1755,13 +1761,13 @@ export class ActHost {
     this.about = node;
     // What is told back is what is pressed: the part at the place, or the nearest that does the same thing, never another.
     const found = foundAt(session.snapshot.tree, node);
-    // Right before the press: the part it goes to must show what the picture did there, that part alone, so a change elsewhere in the window is no matter. A control is held with the row it sits in: the same button in another row is another press.
-    const area = heldPart(point, shot.area, control ? heldOf(session.snapshot.tree, node).bounds : undefined);
-    const held = area ? await this.heldSince(shot, area, again) : "changed";
+    // Right before the press: the part it goes to must show what the picture did there, that part alone, so a change elsewhere in the window is no matter. A control is held with the row it sits in: the same button in another row is another press, and one reaching past its row is held to its own pixels too.
+    const areas = heldParts(point, shot.area, control ? node.bounds : undefined, control ? heldOf(session.snapshot.tree, node).bounds : undefined);
+    const held = areas.length > 0 ? await this.heldSince(shot, areas, again) : "changed";
     if (!this.live()) return featureOff();
     if (held === "failed") return { ...refused("read_failed", "Hide could not take a new picture to see whether that place still shows what the picture did", "Retry once; if it fails again, use `hide app read` and refs"), found };
-    if (held === "changed" || !area) return { ...changedSincePicture(), found };
-    const result = await this.pressIn(session, node, action.final === true, request, { point, control, held: { shot: shot.id, area }, ...(action.why ? { why: action.why } : {}) });
+    if (held === "changed") return { ...changedSincePicture(), found };
+    const result = await this.pressIn(session, node, action.final === true, request, { point, control, held: { shot: shot.id, areas }, ...(action.why ? { why: action.why } : {}) });
     // What was found goes with whatever came of it, a refusal and a question included.
     return result.status === "noted" || result.status === "screenshot" ? result : ({ ...result, found } as ActResult);
   }
