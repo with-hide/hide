@@ -213,12 +213,13 @@ describe("the ask bundle", () => {
     expect(refs.every((ref) => bundle.elements.some((element) => element.ref === ref))).toBe(true);
     expect(bundle.pieces.reduce((sum, piece) => sum + piece.text.length + (piece.value?.length ?? 0), 0)).toBeLessThanOrEqual(16_000);
     expect(bundle.completeness.dropped).toMatchObject({ offscreen_elements: 2_920 });
-    // What the conversation is handed fits the core's cap on it (`DESK_CONTEXT_BYTES`, 128 KiB), 4,900 rows too and more, with the cut counted.
-    expect(new TextEncoder().encode(askBundleText(bundle)).length).toBeLessThanOrEqual(128 * 1024);
+    // What the conversation is handed fits its 120 KiB budget, well under the core's 128 KiB cap (`DESK_CONTEXT_BYTES`), 4,900 rows too and more, with the cut counted.
+    expect(new TextEncoder().encode(askBundleText(bundle)).length).toBeLessThanOrEqual(120 * 1024);
     for (const length of [4_900, 20_000]) {
       const many: AdNode = { ...tree, children: [{ ...tree.children![0]!, children: [{ ...tree.children![0]!.children![0]!, children: Array.from({ length }, (_, n): AdNode => ({ ...rows[0]!, ref_id: `@s1:e${n}`, bounds: box(0, n * 25, 300, 24), children: [{ role: "statictext", value: "x", bounds: box(0, n * 25, 30, 20) }] })) }] }] };
       const big = buildBundle({ ...INPUT, window: { ...WINDOW, title: "T", bounds: page }, displays: [page], inFront: [], snapshot: { app: "A", snapshot_id: "s1", complete: true, tree: many } });
-      expect(new TextEncoder().encode(askBundleText(big)).length, `${length} rows`).toBeLessThanOrEqual(128 * 1024);
+      expect(new TextEncoder().encode(askBundleText(big)).length, `${length} rows`).toBeLessThanOrEqual(120 * 1024);
+      expect(askBundleText(big), `${length} rows`).toMatch(/left out: .*\d+ (offscreen|over_bytes)/);
       expect((big.completeness.dropped.offscreen ?? 0) + (big.completeness.dropped.over_bytes ?? 0), `${length} rows`).toBeGreaterThan(0);
     }
   });

@@ -8,7 +8,7 @@
 // elements with bounds, whether each showed on the screen, and, past a cap,
 // a fixed drop order with every drop counted.
 
-import { ASK_BUNDLE_VERSION, ASK_CONTEXT_BYTES, ASK_LIMITS, askPieceLine, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPickedElement, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
+import { ASK_BUNDLE_VERSION, ASK_LIMITS, ASK_TEXT_BUDGET, askBundleText, askPieceLine, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPickedElement, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 import { ENTRY_ROLES, PAGE_ROLES, ROWS_ROLES } from "./act/find";
 import { clickable } from "./act/press";
@@ -87,8 +87,8 @@ type Drafted = AskPiece & { structural: boolean };
 /** An element given to the reader, with the line that shows it and the node it was read from. */
 type Offered = { element: AskElement; piece: Drafted; node: AdNode; lands: AdNode | undefined };
 
-/** Room kept in the conversation's context for the bundle's head (app, title, address, region, pick) and its notes (lists, what was left out). */
-const HEAD_BYTES = 8 * 1024;
+/** Room for the note of what the last cut left out, which the head measured before it does not hold yet. */
+const NOTE_BYTES = 64;
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
 
 /** How much of an element a part inside it covers, across and down, to be that element to a person (a row and the part filling it). */
@@ -331,8 +331,6 @@ export function buildBundle(input: BundleInput): AskBundle {
   // A line keeps a ref only for an element given: no more refs are handed than the element cap allows.
   const given = new Set(shownElements.map((element) => element.ref));
   for (const piece of kept) if (piece.ref !== undefined && !given.has(piece.ref)) delete piece.ref;
-  // The lines as the conversation is handed them (`askBundleText`) stay within its cap, with room for the head and the notes.
-  kept = trim(kept, (piece) => utf8Bytes(askPieceLine(published(piece))) + 1, ASK_CONTEXT_BYTES - HEAD_BYTES, "over_bytes");
 
   // A list the app reported its total for is noted before a web list, then the longest first.
   const noted = [...lists].sort((a, b) => Number(b.total !== null) - Number(a.total !== null) || b.shown - a.shown);
@@ -368,6 +366,11 @@ export function buildBundle(input: BundleInput): AskBundle {
     };
     bundle.picked = pickedElement;
   }
+  // Last, once: the text a conversation is handed (`askBundleText`) is cut to its budget, well under the core's cap,
+  // by the same order as the text cap (what did not show, then the oldest), and its notes say how much went.
+  const head = utf8Bytes(askBundleText({ ...bundle, pieces: [], ...(bundle.picked ? { picked: { ...bundle.picked, text: "" } } : {}) })) + NOTE_BYTES;
+  const fitted = trim(kept, (piece) => utf8Bytes(askPieceLine(published(piece))) + 1, ASK_TEXT_BUDGET - head, "over_bytes");
+  if (fitted !== kept) bundle.pieces = fitted.map(published);
   return bundle;
 }
 

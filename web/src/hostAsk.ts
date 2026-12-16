@@ -473,6 +473,8 @@ function isAskBundle(value: unknown): value is AskBundle {
 
 /** The most a message's context may take, in UTF-8 bytes: the core refuses the whole question past it (`DESK_CONTEXT_BYTES`). */
 export const ASK_CONTEXT_BYTES = 128 * 1024;
+/** What a bundle's own text is cut to when it is built (`buildBundle`), well under `ASK_CONTEXT_BYTES`: room is left for what is known about the app. */
+export const ASK_TEXT_BUDGET = 120 * 1024;
 
 const utf8Size = (text: string): number => new TextEncoder().encode(text).length;
 
