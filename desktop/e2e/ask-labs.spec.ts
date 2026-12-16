@@ -19,7 +19,7 @@ const traces = (app: ElectronApplication) =>
 const NONE = { windows: 0, chord: false, item: null, arrow: false };
 
 // @platform: the chord and where the page is: macOS and Windows have the feature, Linux has no Labs page at all.
-test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs, and nothing after it is turned off", { tag: "@platform" }, async () => {
+test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs, follows the chord picked there, and leaves nothing after it is turned off", { tag: "@platform" }, async () => {
   const stack = await startStack("ask-labs", { agents: false });
   let app: ElectronApplication | null = null;
   try {
@@ -66,6 +66,28 @@ test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs,
     // One overlay for each display and the small window, made ahead and not on the screen.
     const displays = await app.evaluate(({ screen }) => screen.getAllDisplays().length);
     await expect.poll(() => traces(app!)).toEqual({ windows: displays + 1, chord: true, item: true, arrow: true });
+
+    // The person's own chord takes effect at once: the new one is the app's, the old one let go, and the menu names it (mockup peek-key).
+    const own = "Control+Alt+K";
+    const registered = (accelerator: string) => app!.evaluate(({ globalShortcut }, key) => globalShortcut.isRegistered(key), accelerator);
+    const label = () => app!.evaluate(({ Menu }) => Menu.getApplicationMenu()?.getMenuItemById("ask_hotkey")?.label ?? null);
+    const shown = process.platform === "darwin" ? "⌃⌥K" : "Ctrl+Alt+K";
+    await page.locator("[data-ask-hotkey-record]").click();
+    await page.keyboard.press(own);
+    await expect(page.locator("[data-ask-hotkey-chord]")).toHaveText(shown);
+    expect([await registered(own), await registered(CHORD), await label()]).toEqual([true, false, `Hide && Peek ${shown}`]);
+    const stored = path.join(path.dirname(kept), "ask-hotkey.json");
+    expect(JSON.parse(fs.readFileSync(stored, "utf8"))).toEqual({ on: true, chord: "ctrl+alt+KeyK" });
+    // A chord the system keeps is refused on the row and changes nothing.
+    await page.locator("[data-ask-hotkey-record]").click();
+    await page.keyboard.press(process.platform === "darwin" ? "Meta+Space" : "Alt+Space");
+    await expect(page.locator("[data-ask-hotkey-refused]")).toBeVisible();
+    expect(await registered(own)).toBe(true);
+    // Back to the default, which is stored as no chord at all.
+    await page.locator("[data-ask-hotkey-reset]").click();
+    await expect(page.locator("[data-ask-hotkey-chord]")).toHaveText(process.platform === "darwin" ? "⇧⌘Space" : "Ctrl+Shift+Space");
+    expect([await registered(own), await registered(CHORD)]).toEqual([false, true]);
+    expect(JSON.parse(fs.readFileSync(stored, "utf8"))).toEqual({ on: true });
 
     // Turned off in the menu, which then has no such item, and Settings follows.
     await app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.getMenuItemById("ask_hotkey")!.click());
