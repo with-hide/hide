@@ -1,6 +1,7 @@
 //! The Hide Bot room in the runtime (PRD Desk 1차 B1-B13, PRD
-//! hide-bot-threads, ADR 0066): every post is a thread (`desk/threads.rs`),
-//! each with its own conversation, waiting messages, agent, model and
+//! hide-bot-threads, ADR 0066): each bot has a lasting conversation and
+//! separate threads for work (`desk/threads.rs`). Each thread has its
+//! own conversation, waiting messages, agent, model and
 //! effort; a seat (`desk/seats.rs`) is the agent process a thread sits in,
 //! with the turn it runs and the cards it waits on. The core decides each
 //! state here; the worker (`desk/worker.rs`) owns the process and does

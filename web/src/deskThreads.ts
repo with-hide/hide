@@ -1,9 +1,5 @@
-// Hide Bot's threads on screen (PRD hide-bot-threads D-11, D-15, D-16, B8,
-// B9, B13, B46, B52): the rules the room, the center list and the thread
-// panel share, each over values the core sent. The core decides a thread's
-// state, its counts and what is unread; these only say how a state reads,
-// which rows the center list draws and what the replies tab's chip line
-// gathers.
+// The room, thread panel and phone share these presentation rules.
+// The core decides each thread's state, counts and unread marks.
 
 import type { TFunction } from "i18next";
 import { mentionWords, type DeskJob, type DeskOutput } from "./desk";
@@ -26,37 +22,6 @@ export const THREAD_STATE: Record<DeskThreadState, { tone: string; word: Message
 export function threadStateWord(state: DeskThreadState, wait: number | null, t: (key: MessageKey, values?: Record<string, unknown>) => string): string {
   if (state === "waiting" && wait === null) return t("desk.threadState.waitingUnplaced");
   return t(THREAD_STATE[state].word, { place: wait });
-}
-
-/**
- * The loaded older rows that left the section's live rows since `before`
- * (structure 4.2): their page copy is stale from then on, so the window reads
- * each once more.
- */
-export function leftLive(before: readonly number[], now: readonly DeskThreadRow[], older: readonly DeskThreadRow[]): number[] {
-  const live = new Set(now.map((row) => row.number));
-  const loaded = new Set(older.map((row) => row.number));
-  return before.filter((number) => !live.has(number) && loaded.has(number));
-}
-
-/** `older` with each row `fresh` carries replaced by it. */
-export function freshRows(older: readonly DeskThreadRow[], fresh: readonly DeskThreadRow[]): DeskThreadRow[] {
-  const byNumber = new Map(fresh.map((row) => [row.number, row]));
-  return older.map((row) => byNumber.get(row.number) ?? row);
-}
-
-/**
- * The rows the center list draws, oldest first (D-16, B46): the older pages
- * this window loaded, then the section's newest. A loaded row the section
- * also carries as live is drawn as the section has it now; one it no longer
- * carries keeps the page's copy until the window reads that page again.
- */
-export function listRows(older: readonly DeskThreadRow[], section: Pick<DeskThreadsSection, "rows" | "live_rows">): DeskThreadRow[] {
-  if (older.length === 0) return section.rows;
-  const live = new Map(section.live_rows.map((row) => [row.number, row]));
-  const first = section.rows[0]?.number ?? Infinity;
-  const kept = older.filter((row) => row.number < first).map((row) => live.get(row.number) ?? row);
-  return [...kept, ...section.rows];
 }
 
 /** A thread's row wherever this window holds it: the section's newest, its live rows, its bots' lasting and source conversations, or a page it loaded. */
