@@ -28,6 +28,15 @@ test("@platform Overview restores its exact current session and keeps map moveme
     await openOverview(page, "work");
     const graph = page.locator("[data-overview-graph]");
     await expect(graph).toHaveAttribute("data-graph-phase", "ready", { timeout: 30_000 });
+    // The map leaves the screen for the Sessions list, as it does for a filter nothing matches,
+    // and comes back with its first camera rather than React Flow's default viewport.
+    const camera = () => graph.locator(".react-flow__viewport").evaluate((node) => (node as HTMLElement).style.transform);
+    await expect.poll(camera).not.toBe("translate(24px, 24px) scale(1)");
+    const first = await camera();
+    await graph.getByRole("radio", { name: "Sessions", exact: true }).click();
+    await expect(graph.locator("[data-graph-session-list]")).toBeVisible();
+    await graph.getByRole("radio", { name: "Graph", exact: true }).click();
+    await expect.poll(camera).toBe(first);
     const current = graph.locator('.og-session[data-current="true"]');
     await expect(current).toHaveCount(1);
     await expect(current.locator(".og-session-target")).toHaveAttribute("aria-pressed", "true");
