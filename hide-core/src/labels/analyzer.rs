@@ -51,7 +51,8 @@ pub(crate) type Reach = Box<dyn Fn(&AiSettings) -> RouterFacts + Send>;
 
 /// A task runs only on the analyzer thread. None releases the caller on
 /// shutdown or when summaries were disabled while it waited.
-type Task = Box<dyn FnOnce(Option<(&AiRouter, &CancelToken)>) + Send>;
+type Completion = Box<dyn FnOnce() + Send>;
+type Task = Box<dyn FnOnce(Option<(&AiRouter, &CancelToken)>) -> Completion + Send>;
 
 /// What the analyzer thread is handed: a job, or word that the profiles a
 /// router may ask moved.
@@ -122,8 +123,7 @@ impl LabelAnalyzer {
     pub(crate) fn submit(&self, job: AnalysisJob) {
         if let Err(task) = self.submit_task(Box::new(move |router| {
             let Some((active, cancel)) = router else {
-                (job.done)(Err(AnalysisFailure::Stopped));
-                return;
+                return Box::new(move || (job.done)(Err(AnalysisFailure::Stopped)));
             };
             // The outcome must arrive whatever happens on this thread: a panic
             // that escaped would leave the pane in flight forever.
@@ -135,9 +135,9 @@ impl LabelAnalyzer {
                     "analysis_worker_panicked".to_owned(),
                 ))
             });
-            (job.done)(result);
+            Box::new(move || (job.done)(result))
         })) {
-            task(None);
+            task(None)();
         }
     }
 
@@ -257,7 +257,7 @@ fn run(
             || !current.enabled
             || !current.chosen
         {
-            job(None);
+            job(None)();
             continue;
         }
         // The switch is not the router's: turning it does not rebuild one.
@@ -305,9 +305,10 @@ fn run(
         {
             cancel.cancel();
         }
-        job(Some((&active, &cancel)));
+        let complete = job(Some((&active, &cancel)));
         lock(&running.job).take();
         standing.observe(&active);
+        complete();
     }
 }
 

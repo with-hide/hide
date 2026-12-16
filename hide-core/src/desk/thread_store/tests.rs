@@ -1796,3 +1796,47 @@ fn a_branch_reads_the_topic_and_summary_at_its_placement_even_after_restart() {
     let raw = body.initial(Some(4), false)(None).unwrap().carried.unwrap();
     assert!(raw.contains("acknowledged") && !raw.contains("old topic"));
 }
+
+#[test]
+fn a_checkpoint_and_topic_in_older_parts_survive_a_disk_round_trip() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    written_body(dir, 1, None);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let record = &mut body.conversation;
+    record.items.clear();
+    record.push(user(1, "private past", 1));
+    record.push(DeskItem::Topic { id: 2, at_ms: 2 });
+    record.push(user(3, "draft only", 3));
+    record.push(user(6, "covered words", 4));
+    record.summary = Some(crate::desk::Summary {
+        topic: Some(2),
+        cover: 6,
+        text: "#1:3 draft only".into(),
+    });
+    record.push(user(4, "later correction", 5));
+    for id in 7..=760 {
+        record.push(user(id, "newer", id));
+    }
+    record.next_id = 760;
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let body = read_body(dir, 1).unwrap().unwrap();
+    assert_eq!(body.conversation.archive.topic, Some(2));
+    let through = |end| {
+        body.initial(end, false)(Some(dir))
+            .unwrap()
+            .carried
+            .unwrap()
+    };
+    assert!(through(Some(1)).contains("private past"));
+    let draft = through(Some(3));
+    assert!(
+        draft.contains("draft only") && !draft.contains("private past") && !draft.contains("#1:3")
+    );
+    for text in [through(Some(4)), through(None)] {
+        assert!(text.contains("#1:3 draft only") && text.contains("later correction"));
+        assert!(!text.contains("private past") && !text.contains("covered words"));
+        assert_eq!(text.matches("draft only").count(), 1);
+    }
+}

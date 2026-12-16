@@ -194,7 +194,7 @@ impl Carry {
         use serde_json::json;
         let mut recent = 0;
         let mut bytes = 0;
-        if work {
+        if work && self.words.len() > 1 {
             for word in &self.words {
                 bytes += word.text.len() + word.author.len() + 3;
                 if recent > 0 && bytes > MAX_CARRIED_BYTES / 2 {

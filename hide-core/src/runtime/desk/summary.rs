@@ -8,12 +8,18 @@ use super::Runtime;
 use crate::desk::thread_store::ThreadBody;
 use crate::desk::{Carry, MAX_CARRIED_BYTES, Summary};
 
+// The label provider measurements in docs/ai-providers/providers.md put
+// ordinary answers within eight seconds. A waiting seat falls back at that
+// point even if the analyzer is still occupied by an earlier request.
 const WAIT: Duration = Duration::from_secs(8);
+// At most this many snapshots of up to MAX_TEXT_BYTES each, one per
+// thread. At capacity rooms wait for another Done and seats use raw text.
 const PENDING: usize = 8;
 
 struct History {
     carry: Carry,
     older: Option<ThreadBody>,
+    live_words: usize,
     dir: Option<std::path::PathBuf>,
     topic: Option<u64>,
     previous: Option<Summary>,
@@ -31,6 +37,7 @@ impl History {
         let older = (carry.read_delta(&items[..end]) && !conversation.archive.empty())
             .then(|| body.parts_only());
         Some(Self {
+            live_words: carry.words.len(),
             carry,
             older,
             dir: runtime.desk.threads.dir(),
@@ -39,13 +46,61 @@ impl History {
         })
     }
 
+    fn ask(
+        &self,
+        thread: u64,
+        language: hide_ai::OutputLanguage,
+        router: &hide_ai::AiRouter,
+        cancel: &hide_ai::CancelToken,
+        deadline: Option<Instant>,
+    ) -> Option<Summary> {
+        if deadline.is_none() && self.carry.bytes <= MAX_CARRIED_BYTES / 2 {
+            return None;
+        }
+        let summary = self.carry.summarize(
+            thread,
+            self.topic,
+            deadline.is_some(),
+            |input, schema, cover| {
+                let wait = match deadline {
+                    Some(end) => end.checked_duration_since(Instant::now())?,
+                    None => WAIT,
+                };
+                let request = hide_ai::AiRequest {
+                    feature_id: "desk_summary".into(),
+                    request_id: hide_ai::RequestId(format!("desk-{thread}-{cover}")),
+                    subject_id: format!("thread-{thread}"),
+                    system: SYSTEM.into(),
+                    input,
+                    output_schema: schema,
+                    deadline: wait,
+                    schema_version: "desk-1".into(),
+                    pick: None,
+                    output_language: Some(language),
+                    answer: hide_ai::AnswerMode::PlainJson,
+                    provider_efforts: vec![],
+                };
+                router
+                    .execute(&request, cancel)
+                    .ok()
+                    .map(|answer| answer.value)
+            },
+        );
+        if summary.is_none() {
+            crate::diagnostic!(
+                serde_json::json!({"component":"desk","kind":"desk.summary_unavailable","thread":thread})
+            );
+        }
+        summary
+    }
+
     fn read(&mut self) {
         if let Some(body) = self.older.take() {
             let last = body.conversation.archive.parts;
             for part in (1..=last).rev().take(32) {
                 if !self
                     .carry
-                    .take(&body.history_part(self.dir.as_deref(), part))
+                    .read_delta(&body.history_part(self.dir.as_deref(), part))
                 {
                     return;
                 }
@@ -111,46 +166,27 @@ impl Runtime {
         self.desk.summarizing.insert(thread);
         let queued = services.analyzer.submit_task(Box::new(move |router| {
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                let (router,cancel) = router?;
+                let (router, cancel) = router?;
                 history.read();
-                let wait = match &handover {
-                    Some((end,_)) => end.checked_duration_since(Instant::now())?,
-                    None => {
-                        if history.carry.bytes <= MAX_CARRIED_BYTES/2 { return None; }
-                        WAIT
-                    }
-                };
-                let summary = history.carry.summarize(thread, history.topic, handover.is_some(),
-                    |input,schema,cover| {
-                        let request = hide_ai::AiRequest {
-                            feature_id: "desk_summary".into(),
-                            request_id: hide_ai::RequestId(format!("desk-{thread}-{cover}")),
-                            subject_id: format!("thread-{thread}"),
-                            system: SYSTEM.into(), input, output_schema:schema, deadline:wait,
-                            schema_version:"desk-1".into(),pick:None,output_language:Some(language),
-                            answer:hide_ai::AnswerMode::PlainJson,provider_efforts:vec![],
-                        };
-                        router.execute(&request,cancel).ok().map(|answer|answer.value)
-                    });
-                if summary.is_none() {
-                    crate::diagnostic!(serde_json::json!({"component":"desk","kind":"desk.summary_unavailable","thread":thread}));
-                }
-                summary
+                let deadline = handover.as_ref().map(|(end, _)| *end);
+                history.ask(thread, language, router, cancel, deadline)
             })).unwrap_or_else(|_| {
                 crate::diagnostic!(serde_json::json!({"component":"desk","kind":"desk.summary_failed","thread":thread}));
                 None
             });
-            handle.apply(move |runtime| {
-                runtime.desk.summarizing.remove(&thread);
-                if let Some(summary) = result
-                    && handover.as_ref().is_none_or(|(end,_)| Instant::now() < *end)
-                    && runtime.keep_summary(thread, &history, &summary)
-                    && let Some((_,reply)) = handover
-                {
-                    let _ = reply.send(summary);
-                }
-                false
-            });
+            Box::new(move || {
+                handle.apply(move |runtime| {
+                    runtime.desk.summarizing.remove(&thread);
+                    let Some(summary) = result else { return false };
+                    if handover.as_ref().is_some_and(|(end, _)| Instant::now() >= *end) {
+                        return false;
+                    }
+                    if runtime.keep_summary(thread, &history, &summary) && let Some((_, reply)) = handover {
+                        let _ = reply.send(summary);
+                    }
+                    false
+                });
+            })
         }));
         if queued.is_err() {
             self.desk.summarizing.remove(&thread);
@@ -167,12 +203,18 @@ impl Runtime {
         let conversation = &mut body.conversation;
         // Only advance the exact prefix that was read. Appending words is
         // harmless. A take-back, new topic or another writer is not.
+        // A word read from an immutable part cannot be taken back. A
+        // live placement still has to be present when the answer arrives.
+        let archived = history.carry.words[history.live_words..]
+            .iter()
+            .any(|word| word.id == summary.cover);
         if conversation.topic() != history.topic
             || conversation.summary != history.previous
-            || !conversation
-                .items
-                .iter()
-                .any(|item| item.id() == summary.cover)
+            || !(archived
+                || conversation
+                    .items
+                    .iter()
+                    .any(|item| item.id() == summary.cover))
         {
             return false;
         }
@@ -205,7 +247,7 @@ pub(super) fn handover(runtime: &Weak<Mutex<Runtime>>, thread: u64, tag: u64) ->
     };
     history.read();
     let mut carry = history.carry;
-    if work && !carry.fits() && carry.words.len() > 1 {
+    if work && !carry.fits() && !carry.words.is_empty() {
         let end = Instant::now() + WAIT;
         let (send, recv) = mpsc::sync_channel(1);
         {
@@ -217,7 +259,13 @@ pub(super) fn handover(runtime: &Weak<Mutex<Runtime>>, thread: u64, tag: u64) ->
                 drop(send);
             }
         }
-        if let Ok(summary) = recv.recv_timeout(end.saturating_duration_since(Instant::now()))
+        let result = recv.recv_timeout(end.saturating_duration_since(Instant::now()));
+        if matches!(result, Err(mpsc::RecvTimeoutError::Timeout)) {
+            crate::diagnostic!(
+                serde_json::json!({"component":"desk","kind":"desk.summary_timeout","thread":thread})
+            );
+        }
+        if let Ok(summary) = result
             && let Some(at) = carry.words.iter().position(|w| w.id == summary.cover)
         {
             carry.words.truncate(at);
@@ -332,6 +380,15 @@ mod tests {
         );
         let next = record.next_id();
         record.push(user(next, &"b".repeat(32769)));
+        // A waiting message keeps the room busy even without a live turn.
+        let waiting = serde_json::from_value(
+            json!({"id":99,"text":"queued","at_ms":1,"mentions":[],"attachments":[]}),
+        )
+        .unwrap();
+        rt.desk.threads.body_mut(n).unwrap().queued.push(waiting);
+        rt.desk_summarize_room(n);
+        assert!(rt.desk.summarizing.is_empty());
+        rt.desk.threads.body_mut(n).unwrap().queued.clear();
         ai.respond(answer(source));
         // The analyzer may finish while the runtime is locked. Publication
         // must compare against the topic current when it obtains the lock.
@@ -374,6 +431,22 @@ mod tests {
         assert!(rt.desk.summarizing.is_empty());
         drop(rt);
         let fresh = || handover(&Arc::downgrade(&shared), n, send.tag).unwrap();
+        shared
+            .lock()
+            .unwrap()
+            .ai_settings
+            .as_mut()
+            .unwrap()
+            .agent_summary = false;
+        let off = fresh();
+        assert!(off.contains("do not send") && ai.requests().is_empty());
+        shared
+            .lock()
+            .unwrap()
+            .ai_settings
+            .as_mut()
+            .unwrap()
+            .agent_summary = true;
         ai.respond(answer(last));
         let fallback = fresh();
         assert!(
