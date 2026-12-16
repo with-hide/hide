@@ -1,0 +1,83 @@
+/* The pill a hidden small window leaves (Ask with a hotkey, mockup r4 ③): Hide's face, a dot while its conversation works,
+   and one or two words. It stands at the right of its see-through window, whose rest lets the mouse through
+   (`CardPointer`). Every color, radius, shadow and text size comes from generated tokens.css beside this file. */
+:root {
+  --pill-face: 24px;
+  --pill-dot: 7px;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  font-family: Inter, ui-sans-serif, system-ui, sans-serif;
+  font-size: var(--text-caption);
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+body {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  box-sizing: border-box;
+  /* The room the shadow takes, as `CARD_SHADOW` gives the window around the pill. */
+  padding: 12px 20px 28px;
+}
+
+#pill {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--spacing-sm);
+  height: 36px;
+  padding: var(--spacing-xs) var(--spacing-md) var(--spacing-xs) var(--spacing-xs);
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--foreground);
+  box-shadow: var(--shadow-overlay);
+  white-space: nowrap;
+  cursor: grab;
+}
+
+#pill:active {
+  cursor: grabbing;
+}
+
+#pill[hidden] {
+  display: none;
+}
+
+#pill img {
+  display: block;
+  width: var(--pill-face);
+  height: var(--pill-face);
+  border-radius: 999px;
+}
+
+#dot {
+  width: var(--pill-dot);
+  height: var(--pill-dot);
+  border-radius: 999px;
+  background: var(--agent-working);
+  animation: pill-dot 1.2s ease-in-out infinite;
+}
+
+#pill[data-working="false"] #dot {
+  display: none;
+}
+
+@keyframes pill-dot {
+  50% {
+    opacity: 0.3;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #dot {
+    animation: none;
+  }
+}

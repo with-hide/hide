@@ -16,6 +16,7 @@ import { registerRemoteScheme } from "./remoteScreens";
 import { type AdWindow, AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
+import { AskPlaces, placesFile } from "./ask/places";
 import { AppNotes, appNotesFile } from "./ask/notes/appNotes";
 import { MiniWindow } from "./ask/mini/miniWindow";
 import { confirmWords, FinalJournal, HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
@@ -242,6 +243,7 @@ if (!app.requestSingleInstanceLock()) {
           frames: process.platform === "win32" ? new WindowFrames(() => readerEnvironment(env.inherited)) : null,
           stack: standing,
           notes,
+          places: new AskPlaces(placesFile(app.getPath("userData")), log),
           appIcon: standing && (async (pid) => {
             const file = await standing.appPath(pid);
             return file === null ? null : macAppIcon(file);

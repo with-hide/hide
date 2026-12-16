@@ -32,19 +32,22 @@
 import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type NativeImage, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
-import { ASK_WINDOW, readCardBox, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_WINDOW, readAskActivity, readCardBox, type AskActivity, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "./agentDesktop";
-import { askWindowBounds, askWindowResized, askWindowUrl, cardAbove, type AskPlace } from "./askWindow";
+import { askWindowAt, askWindowBounds, askWindowResized, askWindowUrl, cardAbove, cardOf, windowOf, type AskPlace } from "./askWindow";
 import { buildBundle } from "./bundle";
 import { captureScreens, captureWindowPictures, cropShot, iconUrl, windowImage, windowNumber, type ScreenShot, type WindowPictures } from "./capture";
 import { CardPointer } from "./cardPointer";
 import { coordsFor, type Coords } from "./coords";
+import { follow, type Held } from "./follow";
 import { dragRegion, extractPickElements, MAX_PICK_ELEMENTS, inFrontOf, NO_WINDOW, pickable, regionWindow, targetRect, windowAt, type PickElement, type PickTargetState, type PickWindow, type Point } from "./pick";
 import { buildOverlayState } from "./pickPage";
 import type { AppNotes } from "./notes/appNotes";
+import { AskPill } from "./pill";
+import { onScreen, type AskPlaces } from "./places";
 import type { MacStack } from "./stack";
 import type { WindowFrames } from "./winFrames";
 
@@ -59,6 +62,8 @@ export type AskHostDeps = {
   stack: Pick<MacStack, "windows" | "cancel" | "stop"> | null;
   /** macOS: one app's icon by its process, for the window picked; null on Windows, whose icons come with the pictures (`capture.ts`). */
   appIcon: ((pid: number) => Promise<NativeImage | null>) | null;
+  /** Where the operator dragged the small window and its pill (`places.ts`). */
+  places: AskPlaces;
   /** What is known about each app from earlier acts, which goes with the pick (`notes/`); none in tests. */
   notes?: Pick<AppNotes, "known"> | null;
   /** The daemon URL the main window loads (its token in the hash), or null while no core answers. */
@@ -192,6 +197,10 @@ let sessions = 0;
 
 const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** The displays as a kept place depends on them (`places.ts`), and their work areas. */
+const placeDisplays = () => screen.getAllDisplays().map(({ bounds, scaleFactor }) => ({ bounds, scaleFactor }));
+const workAreas = () => screen.getAllDisplays().map((display) => display.workArea);
+
 export class AskHost {
   private session: Session | null = null;
   /** Bumped by every end of a pick, so work for an earlier one stops (see the top of this file). */
@@ -225,8 +234,28 @@ export class AskHost {
   private late: NodeJS.Timeout | undefined;
   /** macOS asks for its permissions once per launch, at the first press that lacks them (D6). */
   private asked = false;
+  /** The small window held by its handle: it follows the pointer until let go. */
+  private held: Held | null = null;
+  /** The pill the small window leaves while the operator hid it and its conversation works. */
+  private readonly pill: AskPill;
+  /** Whether its conversation works or asks now, as the page last said. */
+  private activity: AskActivity = { working: false, asking: null };
+  /** The operator hid the small window (`–` or Esc): the pill stands for it, and a question brings it back. */
+  private hidden = false;
+  /** Hide's own window was just brought forward on the conversation (`openHide`). */
+  private inHide = false;
 
   constructor(private readonly deps: AskHostDeps) {
+    this.pill = new AskPill({ distDir: deps.distDir, places: deps.places, log: deps.log, t: () => deps.language().t, back: () => this.back(true) });
+    ipcMain.on(ASK_MOVE_CHANNEL, (event, phase: unknown) => {
+      if (!this.fromAsk(event)) return;
+      if (phase === "start") this.hold();
+      else if (phase === "end") this.letGo();
+    });
+    ipcMain.on(ASK_ACTIVITY_CHANNEL, (event, value: unknown) => {
+      const activity = readAskActivity(value);
+      if (this.fromAsk(event) && activity) this.followActivity(activity);
+    });
     ipcMain.on(ASK_GET_CHANNEL, (event) => {
       if (this.fromAsk(event) && this.last) event.sender.send(ASK_UPDATE_CHANNEL, this.last);
     });
@@ -247,7 +276,10 @@ export class AskHost {
       if (this.fromAsk(event)) this.close("page");
     });
     ipcMain.on(ASK_OPEN_HIDE_CHANNEL, (event) => {
-      if (this.fromAsk(event)) this.deps.openHide();
+      if (!this.fromAsk(event)) return;
+      this.deps.openHide();
+      // The conversation is in Hide's own window now: the small window's close that follows leaves no pill.
+      this.inHide = true;
     });
     ipcMain.on(ASK_OPEN_SETTINGS_CHANNEL, (event) => {
       if (!this.fromAsk(event) || process.platform !== "darwin") return;
@@ -265,8 +297,11 @@ export class AskHost {
       const resized = askWindowResized(this.ask.getBounds(), height, area);
       if (!resized) return;
       this.askHeight = height as number;
-      // While a pick stands the card keeps its place beside it as it grows; after, its top.
-      this.ask.setBounds(this.session?.place ? askWindowBounds(this.session.place, area, this.askHeight) : resized);
+      // Where the operator put it, it stays as it grows; else while a pick stands the card keeps its place beside it, and after, its top.
+      // A window the operator holds is where the pointer puts it.
+      if (this.held) return;
+      const kept = this.deps.places.of("card", placeDisplays());
+      this.ask.setBounds(kept ? askWindowAt(kept, workAreas(), this.askHeight) : this.session?.place ? askWindowBounds(this.session.place, area, this.askHeight) : resized);
     });
     ipcMain.on(PICK_POINTER_CHANNEL, (event, kind: unknown, x: unknown, y: unknown, x2: unknown, y2: unknown) => {
       const from = this.overlays.find((overlay) => overlay.window.webContents === event.sender);
@@ -285,7 +320,7 @@ export class AskHost {
 
   /** Whether `window` is one of the pick's own: the overlay always, the small window while it is away (`index.ts`, the last window's close). */
   owns(window: BrowserWindow): boolean {
-    if (this.overlays.some((overlay) => overlay.window === window)) return true;
+    if (this.overlays.some((overlay) => overlay.window === window) || this.pill.owns(window)) return true;
     return window === this.ask && !this.askOut();
   }
 
@@ -476,6 +511,8 @@ export class AskHost {
         if (!this.warmed) return;
         // A pick under way cannot go on over displays that changed: it goes whole, and the keyboard goes back.
         if (this.session) this.close("displays");
+        // Where the operator put the small window and the pill was of the displays before: the old rule is back.
+        this.deps.places.forget();
         this.cool();
         this.warm();
       };
@@ -522,6 +559,8 @@ export class AskHost {
   /** The switch went off: the pick, the overlay and the small window go, so nothing of the feature is left on the machine. */
   turnOff(): void {
     this.cool();
+    this.pill.destroy();
+    this.hidden = false;
     this.dropAsk();
     this.deps.windowsChanged();
   }
@@ -544,6 +583,7 @@ export class AskHost {
   stop(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.cool();
+    this.pill.destroy();
     const ask = this.ask;
     this.ask = null;
     ask?.destroy();
@@ -691,9 +731,11 @@ export class AskHost {
     if (!ask || ask.isDestroyed()) return;
     // The screen it opens on is the pick's own: a region or element on another display takes the small window there.
     const display = place.beside ? screen.getDisplayMatching(place.beside) : screen.getDisplayNearestPoint(place.pointer);
-    const bounds = askWindowBounds(place, display.workArea, this.askHeight);
+    // Where the operator put it, it opens, whatever is picked; else beside the pick.
+    const kept = this.deps.places.of("card", placeDisplays());
+    const bounds = kept ? askWindowAt(kept, workAreas(), this.askHeight) : askWindowBounds(place, display.workArea, this.askHeight);
     session.above = cardAbove(bounds, place.beside);
-    ask.setBounds(bounds);
+    if (!this.held) ask.setBounds(bounds);
   }
 
   /** A window's elements a hover can outline, the smallest `MAX_PICK_ELEMENTS`; a cut is logged once, with the window's first read. */
@@ -940,7 +982,82 @@ export class AskHost {
 
   private close(why: "escape" | "page" | "load_failed" | "page_gone" | "displays"): void {
     this.endPicking(why);
-    if (this.askOut()) this.putAway(this.ask!);
+    this.letGo();
+    const inHide = this.inHide;
+    this.inHide = false;
+    if (!this.askOut()) return;
+    const where = screen.getDisplayMatching(this.ask!.getBounds()).workArea;
+    this.putAway(this.ask!);
+    // The operator hid it (`–`, Esc): the conversation goes on, and the pill stands for it while it works.
+    if ((why !== "escape" && why !== "page") || inHide) return;
+    this.hidden = true;
+    if (this.activity.working) this.pill.working(where);
+  }
+
+  /**
+   * The page says whether its conversation works or asks now. While the operator hid the small window the pill follows
+   * the work, and a new question brings the window back, without the keyboard: the operator may be typing elsewhere.
+   */
+  private followActivity(next: AskActivity): void {
+    const before = this.activity;
+    this.activity = next;
+    if (!this.hidden) return;
+    if (next.asking !== null && next.asking !== before.asking) return this.back(false);
+    if (next.working && this.pill.showing !== "working" && this.ask && !this.ask.isDestroyed()) this.pill.working(screen.getDisplayMatching(this.ask.getBounds()).workArea);
+    else if (!next.working) this.pill.done();
+  }
+
+  /** The small window comes back where it was, from the pill (`focus`: the operator pressed it) or for a question. */
+  private back(focus: boolean): void {
+    this.hidden = false;
+    this.pill.hide();
+    const ask = this.ask;
+    if (!ask || ask.isDestroyed() || this.session) return;
+    this.deps.log.event("ask.window_back", { focus });
+    if (ask.isMinimized()) {
+      // Windows keeps it minimized: shown again without being activated unless the operator asked for it.
+      if (focus) ask.restore();
+      else ask.showInactive();
+    }
+    ask.setOpacity(1);
+    // Over the app the operator is in, as long as it waits for them.
+    ask.setAlwaysOnTop(true, "floating");
+    if (focus && !this.deps.showInactive) {
+      ask.show();
+      ask.focus();
+    } else ask.showInactive();
+    ask.moveTop();
+    this.pointer?.follow();
+    this.deps.windowsChanged();
+  }
+
+  /** The handle was pressed: the small window follows the pointer, its card kept whole on a screen. */
+  private hold(): void {
+    const ask = this.ask;
+    if (!ask || ask.isDestroyed() || this.held) return;
+    this.held = follow({
+      from: ask.getBounds(),
+      cursor: () => screen.getCursorScreenPoint(),
+      keep: (bounds) => windowOf(onScreen(cardOf(bounds), workAreas())),
+      place: (bounds) => ask.setBounds(bounds),
+    });
+  }
+
+  /** The handle was let go: where the card stands is kept, and the next question opens there. */
+  private letGo(): void {
+    const held = this.held;
+    this.held = null;
+    if (!held) return;
+    const { moved, bounds } = held.end();
+    if (!moved) return;
+    const card = cardOf(bounds);
+    this.deps.places.keep("card", { x: card.x, y: card.y }, placeDisplays());
+    this.deps.log.event("ask.window_moved", {});
+    const session = this.session;
+    if (session) {
+      session.above = false;
+      this.drawOverlays(session);
+    }
   }
 
   /** Whether the small window is out on the screen, folded or not: neither hidden nor, as Windows keeps it between picks, minimized. */
@@ -1136,7 +1253,8 @@ export class AskHost {
       // On macOS a panel takes the keyboard without making the app active, so the app the operator was in is still
       // active and gets the keyboard back when the panel hides.
       ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
-      webPreferences: { preload: path.join(this.deps.distDir, "ask-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false },
+      // Hidden, its page still follows the conversation, which the pill and a question that brings it back go by.
+      webPreferences: { preload: path.join(this.deps.distDir, "ask-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false, backgroundThrottling: false },
     });
     const origin = new URL(url).origin;
     window.webContents.on("will-navigate", (event, next) => {
@@ -1184,6 +1302,9 @@ export class AskHost {
    * (`ASK_DRAWN_CHANNEL`), and letting every mouse event through to the overlay until the card unfolds.
    */
   private holdKeyboard(session: Session, url: string): void {
+    // A press brings the small window back itself: the pill goes.
+    this.hidden = false;
+    this.pill.hide();
     const ask = this.readyAsk(url);
     ask.setOpacity(0);
     // Back from minimized first: a window put on top while Windows holds it minimized comes back under the overlay,
