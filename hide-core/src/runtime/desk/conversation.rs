@@ -16,21 +16,32 @@ pub(super) fn number(bot: Option<&str>) -> Result<u64, &'static str> {
 }
 
 impl Runtime {
+    /// Whether a message to `agent`'s account in `profile` waits for its
+    /// sign-in: the agent itself refused one for it (`Desk::sign_in`), or,
+    /// for a profile, the profile list its machine reads from the profile's
+    /// own folder says it is signed out. Hide AI's read of the built-in
+    /// account holds nothing: it asks the agent's sign-in command in hided's
+    /// own environment, which can say signed out while the agent, run in the
+    /// account's environment, answers. A signed-out agent is so started once
+    /// and its refusal holds the rest, every thread of that account.
     pub(super) fn desk_login_blocked(&self, agent: AdapterId, profile: Option<&str>) -> bool {
+        self.desk_sign_in_word(agent, profile) == Some(false)
+            || profile.is_some()
+                && self.desk_profile_refusal(agent, profile)
+                    == Some(crate::model::DeskProfileRefusal::SignedOut)
+    }
+
+    /// What the agent itself last said of this account's sign-in, if it said
+    /// anything this run (`Desk::sign_in`).
+    pub(super) fn desk_sign_in_word(
+        &self,
+        agent: AdapterId,
+        profile: Option<&str>,
+    ) -> Option<bool> {
         self.desk
-            .sign_in_refused
-            .contains(&(agent, profile.map(str::to_owned)))
-            || match profile {
-                Some(_) => {
-                    self.desk_profile_refusal(agent, profile)
-                        == Some(crate::model::DeskProfileRefusal::SignedOut)
-                }
-                None => {
-                    self.catalog_provider(agent.catalog().id)
-                        .and_then(super::signed_in)
-                        == Some(false)
-                }
-            }
+            .sign_in
+            .get(&(agent, profile.map(str::to_owned)))
+            .copied()
     }
 
     /// Both the admission check before committing attachments and the send
