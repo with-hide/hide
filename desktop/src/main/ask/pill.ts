@@ -99,7 +99,7 @@ export class AskPill {
 
   hide(): void {
     clearTimeout(this.gone);
-    this.held?.end();
+    this.held?.cancel();
     this.held = null;
     this.state = null;
     const window = this.window;

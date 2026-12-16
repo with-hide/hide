@@ -1,5 +1,5 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_ACTIVITY_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, PILL_PRESS_CHANNEL, PILL_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ASK_ACTIVITY_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, PILL_PRESS_CHANNEL, PILL_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -48,9 +48,10 @@ vi.mock("electron", () => {
     minimized = false;
     focused = false;
     setOpacity(opacity: number) { this.opacity = opacity; }
-    showInactive() { this.visible = true; world.steps.push(this.options.focusable === false ? "overlay" : "window"); }
+    // Windows' SW_SHOWNOACTIVATE shows a minimized window again without activating it.
+    showInactive() { this.visible = true; this.minimized = false; world.steps.push(this.options.focusable === false ? "overlay" : "window"); }
     show() { this.visible = true; }
-    focus() { this.focused = true; }
+    focus() { this.focused = true; world.steps.push("focus"); }
     isFocused() { return this.focused; }
     blur() { this.focused = false; }
     hide() { this.visible = false; this.focused = false; }
@@ -78,6 +79,16 @@ vi.mock("electron", () => {
 });
 const { AskHost } = await import("./askHost");
 const { AskPlaces } = await import("./places");
+/** Each test's own folder for the kept places, removed once the file's tests end. */
+const folders: string[] = [];
+const placesFile = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ask-places-"));
+  folders.push(dir);
+  return path.join(dir, "ask-window.json");
+};
+afterAll(() => {
+  for (const dir of folders) fs.rmSync(dir, { recursive: true, force: true });
+});
 const { cardOf } = await import("./askWindow");
 
 function deferred<T>() {
@@ -122,7 +133,7 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
     stack: { windows: () => stops.list ?? Promise.resolve([CHAT, BROWSER]), cancel: vi.fn(), stop: () => Promise.resolve() },
     appIcon: stops.appIcon ?? null,
     notes: stops.known ? { known: stops.known } : null,
-    places: new AskPlaces(stops.places ?? path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ask-places-")), "ask-window.json"), { event: () => undefined }),
+    places: new AskPlaces(stops.places ?? placesFile(), { event: () => undefined }),
     daemonUrl: () => "http://127.0.0.1:4100/#token=t",
     language: () => ({ code: "en", t: ((key: string) => key) as never }),
     openHide: () => undefined,
@@ -1000,7 +1011,7 @@ describe("a quit", () => {
 
 describe("the small window's place", () => {
   it("follows the pointer by its handle, opens where it was let go at the next press too, and beside the pick again once the displays change", async () => {
-    const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ask-places-")), "ask-window.json");
+    const file = placesFile();
     const { host, click, move, endPicking, ask } = setup({ places: file });
     const card = () => cardOf(ask().bounds);
     await host.press();
@@ -1122,8 +1133,9 @@ describe("hiding the small window", () => {
       activity(true);
       closePick();
       expect(ask().minimized).toBe(true);
+      world.steps = [];
       activity(true, "desk:4:9");
-      expect([ask().visible, ask().focused]).toEqual([true, false]);
+      expect([ask().visible, ask().minimized, ask().focused, world.steps.includes("focus")]).toEqual([true, false, false, false]);
       host.cool();
     });
   });
@@ -1137,5 +1149,72 @@ describe("hiding the small window", () => {
     expect(pill()!.visible).toBe(true);
     host.turnOff();
     expect(pill()!.destroyed).toBe(true);
+  });
+});
+
+describe("the small window held, hidden or brought back", () => {
+  it("applies a height asked for while it was held, and stands no taller than the screen it was let go on", async () => {
+    const { host, click, move, ask } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    world.cursor = { x: 400, y: 330 };
+    move("start");
+    world.ipc.get(ASK_HEIGHT_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, 420);
+    expect(cardOf(ask().bounds).height).not.toBe(420);
+    world.cursor = { x: 500, y: 330 };
+    move("end");
+    expect(cardOf(ask().bounds).height).toBe(420);
+    world.ipc.get(ASK_HEIGHT_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, 5000);
+    const card = cardOf(ask().bounds);
+    expect(card.y + card.height).toBeLessThanOrEqual(25 + 1092);
+    host.cool();
+  });
+
+  it("stops following the pointer when the switch goes off while it is held", async () => {
+    const { host, click, move, ask } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    vi.useFakeTimers();
+    world.cursor = { x: 400, y: 330 };
+    move("start");
+    const window = ask();
+    host.turnOff();
+    const before = { ...window.bounds };
+    world.cursor = { x: 900, y: 600 };
+    vi.advanceTimersByTime(200);
+    expect(window.bounds).toEqual(before);
+    vi.useRealTimers();
+  });
+
+  it("brings back open a window whose press was cancelled before it picked, and takes the pill away when its page goes", async () => {
+    const { host, activity, closePick, updates, ask } = setup();
+    await host.press();
+    activity(true);
+    closePick();
+    expect(updates().at(-1)).toMatchObject({ folded: true, picking: false });
+    activity(true, "desk:4:9");
+    expect(updates().at(-1)).toMatchObject({ folded: false, picking: false, state: "choosing", target: null });
+    closePick();
+    activity(true, null);
+    const pill = world.windows.find((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pill-preload.js"))!;
+    expect(pill.visible).toBe(true);
+    ask().page["render-process-gone"]!({}, { reason: "crashed" });
+    expect(pill.visible).toBe(false);
+    host.cool();
+  });
+
+  it("decides a window clicked before Windows' frames came again by its point once they do", async () => {
+    const FRONT = win("w-1", "Front", { x: 100, y: 100, width: 600, height: 400 });
+    const BACK = win("w-2", "Back", { x: 0, y: 0, width: 1000, height: 800 });
+    const { host, click, frames, updates } = setup({ list: Promise.resolve([FRONT, BACK]) });
+    await host.press();
+    await flush();
+    // The list's bounds reach 9 px past what shows of the front window; the click lands where the back one shows.
+    click(104, 180, "w-1");
+    expect(updates().at(-1)).toMatchObject({ target: { app: "Front" } });
+    frames.resolve(new Map([["w-1", { x: 109, y: 100, width: 582, height: 391 }]]));
+    await flush();
+    expect(updates().at(-1)).toMatchObject({ target: { kind: "window", app: "Back" } });
+    host.cool();
   });
 });

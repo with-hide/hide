@@ -156,6 +156,20 @@ describe("the pick overlay page", () => {
     }
   });
 
+  it("forgets a ⌘ held at an earlier press: a still pointer at the next one outlines the element under it", () => {
+    const page = loadPage();
+    const elements = [{ id: "0.3", rect: { x: 200, y: 180, width: 40, height: 20 }, tag: "버튼 · 보내기" }];
+    const windows = [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements }];
+    page.state(state("p1", undefined, { target: null, windows }));
+    page.mouse("mousemove", 210, 190, { metaKey: true });
+    page.mouse("mousedown", 210, 190, { metaKey: true });
+    page.mouse("mouseup", 210, 190, { metaKey: true });
+    page.state(null);
+    page.sent.length = 0;
+    page.state(state("p2", undefined, { target: null, pointer: { x: 210, y: 190 }, windows }));
+    expect(page.sent.filter(([kind]) => kind === "outline").at(-1)).toEqual(["outline", 210, 190, "w-1", "0.3"]);
+  });
+
   it("says beside Hide's face, in small words, which click picks a whole window", () => {
     const page = loadPage();
     page.state(pressed());

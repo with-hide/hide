@@ -5,7 +5,7 @@
 import type { Rectangle } from "electron";
 import { ASK_PARAM, ASK_WINDOW, CARD_SHADOW } from "../../../../web/src/hostAsk";
 import { isInterfaceLanguage } from "../../../../web/src/i18n/locale";
-import { onScreen, type Place } from "./places";
+import { onScreen, workAreaOf, type Place } from "./places";
 
 /**
  * The small window's address: the daemon URL the main window loads (its
@@ -81,7 +81,10 @@ export function askWindowBounds({ pointer, beside }: AskPlace, workArea: Rectang
  * height the page's, moved the least it takes to stand whole on a screen as it grows.
  */
 export function askWindowAt(card: Place, workAreas: readonly Rectangle[], height: number = ASK_WINDOW.initialHeight): Rectangle {
-  const tall = Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight));
+  const wanted = Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight));
+  // No taller than the work area it stands on: a display with less room than the card would leave its foot off it.
+  const area = workAreaOf({ x: card.x, y: card.y, width: ASK_WINDOW.width, height: wanted }, workAreas);
+  const tall = area ? Math.min(wanted, area.height) : wanted;
   return windowOf(onScreen({ x: card.x, y: card.y, width: ASK_WINDOW.width, height: tall }, workAreas));
 }
 

@@ -13,6 +13,8 @@ export const CLICK_SLOP = 4;
 export type Held = {
   /** The press ended: the window stops where it is, and whether it moved at all (else it was a click). */
   end(): { moved: boolean; bounds: Rectangle };
+  /** The window went, or the feature: the pointer is no longer followed, and nothing more is moved. */
+  cancel(): void;
 };
 
 export function follow(input: {
@@ -42,6 +44,9 @@ export function follow(input: {
       clearInterval(timer);
       look();
       return { moved, bounds };
+    },
+    cancel() {
+      clearInterval(timer);
     },
   };
 }

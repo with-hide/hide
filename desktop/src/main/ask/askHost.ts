@@ -142,6 +142,8 @@ type Session = {
   seen: boolean;
   /** A click made before the list was in: where, and the region it stood for, kept until its window is decided, once (`settle`). */
   early: { at: Point; region: (Target & { kind: "region" }) | null; place: AskPlace | null } | null;
+  /** A window clicked before the windows were known as a person sees them, by its point, decided again once they are (`settle`). */
+  unseen: Point | null;
   /** What this press still waits for before the operator can pick and type. */
   awaiting: Set<"overlay" | "page">;
   reads: Map<string, Promise<WindowRead>>;
@@ -355,7 +357,7 @@ export class AskHost {
     const session: Session = {
       id: `ask-${capturedAt}-${(sessions += 1)}`, generation: this.generation, capturedAt, coords, pointer: screen.getCursorScreenPoint(),
       windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, displays: displays.map((display) => coords.toNative(display.bounds)),
-      target: null, outlined: null, face: false, dragging: false, place: null, above: false, voided: false, pick: 0, turn: 0, seen: false, early: null, awaiting: new Set(["overlay", "page"]), reads: new Map(), snapshots: new Map(), elements: new Map(),
+      target: null, outlined: null, face: false, dragging: false, place: null, above: false, voided: false, pick: 0, turn: 0, seen: false, early: null, unseen: null, awaiting: new Set(["overlay", "page"]), reads: new Map(), snapshots: new Map(), elements: new Map(),
     };
     this.session = session;
     this.late = setTimeout(() => this.neverReady(session), READY_DEADLINE_MS);
@@ -474,6 +476,13 @@ export class AskHost {
         this.pointer?.pass();
       }
     }
+    const { unseen } = session;
+    session.unseen = null;
+    const shown = unseen && session.target?.kind === "window" ? windowAt(session.windows, this.native(session, unseen)) : null;
+    if (unseen && shown && session.target?.kind === "window" && shown.id !== session.target.window.id) {
+      this.nextPick(session);
+      return this.retarget(session, { kind: "window", window: shown }, unseen);
+    }
     const { target } = session;
     if (target?.kind === "region") session.target = { ...target, window: regionWindow(session.windows, target.from, target.region) };
     if (early && !target) this.sendChoosing(session);
@@ -559,6 +568,7 @@ export class AskHost {
   /** The switch went off: the pick, the overlay and the small window go, so nothing of the feature is left on the machine. */
   turnOff(): void {
     this.cool();
+    this.dropHeld();
     this.pill.destroy();
     this.hidden = false;
     this.dropAsk();
@@ -583,6 +593,7 @@ export class AskHost {
   stop(): Promise<void> {
     if (this.stopping) return this.stopping;
     this.cool();
+    this.dropHeld();
     this.pill.destroy();
     const ask = this.ask;
     this.ask = null;
@@ -650,6 +661,9 @@ export class AskHost {
     if (elementId !== null && !hit) return this.voidPick(session, window, "", at);
     const target: Target = hit ? { kind: "element", window, element: hit } : { kind: "window", window };
     this.nextPick(session);
+    // Before Windows' visible frames are in, the list's bounds reach past what shows: a window clicked then is taken at
+    // once and decided again by its point once they come (`settle`), a ⌘/Ctrl-click's included.
+    if (!hit && !session.seen) session.unseen = at;
     this.retarget(session, target, at);
   }
 
@@ -673,6 +687,7 @@ export class AskHost {
     session.pick += 1;
     session.turn += 1;
     session.early = null;
+    session.unseen = null;
     session.voided = false;
   }
 
@@ -1014,6 +1029,8 @@ export class AskHost {
     const ask = this.ask;
     if (!ask || ask.isDestroyed() || this.session) return;
     this.deps.log.event("ask.window_back", { focus });
+    // A press cancelled before it picked left its card folded: it comes back open, with the conversation and no pick.
+    if (this.last) this.send({ ...this.last, folded: false, picking: false });
     if (ask.isMinimized()) {
       // Windows keeps it minimized: shown again without being activated unless the operator asked for it.
       if (focus) ask.restore();
@@ -1029,6 +1046,12 @@ export class AskHost {
     ask.moveTop();
     this.pointer?.follow();
     this.deps.windowsChanged();
+  }
+
+  /** The window, or the feature, went while it was held: nothing more follows the pointer or moves. */
+  private dropHeld(): void {
+    this.held?.cancel();
+    this.held = null;
   }
 
   /** The handle was pressed: the small window follows the pointer, its card kept whole on a screen. */
@@ -1053,6 +1076,13 @@ export class AskHost {
     const card = cardOf(bounds);
     this.deps.places.keep("card", { x: card.x, y: card.y }, placeDisplays());
     this.deps.log.event("ask.window_moved", {});
+    // A height the page asked for while it was held, and the room of the screen it was let go on, apply now.
+    const ask = this.ask;
+    if (ask && !ask.isDestroyed()) {
+      ask.setBounds(askWindowAt(card, workAreas(), this.askHeight));
+      const room = screen.getDisplayMatching(ask.getBounds()).workArea.height;
+      if (this.last) this.send({ ...this.last, maxHeight: Math.min(ASK_WINDOW.maxHeight, room) });
+    }
     const session = this.session;
     if (session) {
       session.above = false;
@@ -1273,6 +1303,9 @@ export class AskHost {
       if (this.ask !== window) return;
       this.ask = null;
       this.askUrl = null;
+      this.dropHeld();
+      this.hidden = false;
+      this.pill.hide();
       this.endPicking("closed");
       this.deps.windowsChanged();
     });
@@ -1327,6 +1360,10 @@ export class AskHost {
 
   /** The small window goes without its `closed` ending a later pick: it is no longer the small window when that fires. */
   private dropAsk(): void {
+    this.dropHeld();
+    // With its page gone nothing tells the pill the work ended, and nothing would come back from it.
+    this.hidden = false;
+    this.pill.hide();
     const ask = this.ask;
     this.ask = null;
     this.askUrl = null;

@@ -1,12 +1,20 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { AskPlaces, displaysKey, onScreen } from "./places";
 
 const LEFT = { bounds: { x: 0, y: 0, width: 1728, height: 1117 }, scaleFactor: 2 };
 const RIGHT = { bounds: { x: 1728, y: 0, width: 1920, height: 1080 }, scaleFactor: 1 };
-const file = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ask-places-")), "ask-window.json");
+const folders: string[] = [];
+const file = () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ask-places-"));
+  folders.push(dir);
+  return path.join(dir, "ask-window.json");
+};
+afterAll(() => {
+  for (const dir of folders) fs.rmSync(dir, { recursive: true, force: true });
+});
 const quiet = { event: () => undefined };
 
 describe("where the small window and its pill were put", () => {

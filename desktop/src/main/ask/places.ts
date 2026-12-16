@@ -49,14 +49,20 @@ const overlap = (a: Rectangle, b: Rectangle) =>
  * `box` moved the least it takes to stand wholly inside one work area: the one it covers most, or the nearest to its
  * middle when it covers none. A box larger than the work area keeps its top left inside it.
  */
-export function onScreen(box: Rectangle, workAreas: readonly Rectangle[]): Rectangle {
-  if (workAreas.length === 0) return box;
+/** The work area `box` belongs to: the one it covers most, or the nearest to its middle when it covers none. */
+export function workAreaOf(box: Rectangle, workAreas: readonly Rectangle[]): Rectangle | null {
+  if (workAreas.length === 0) return null;
   const middle = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   const distance = (area: Rectangle) => Math.hypot(Math.max(area.x - middle.x, 0, middle.x - (area.x + area.width)), Math.max(area.y - middle.y, 0, middle.y - (area.y + area.height)));
-  const area = workAreas.reduce((best, one) => {
+  return workAreas.reduce((best, one) => {
     const [a, b] = [overlap(box, one), overlap(box, best)];
     return a > b || (a === b && distance(one) < distance(best)) ? one : best;
   });
+}
+
+export function onScreen(box: Rectangle, workAreas: readonly Rectangle[]): Rectangle {
+  const area = workAreaOf(box, workAreas);
+  if (!area) return box;
   const within = (value: number, least: number, most: number) => Math.round(Math.min(Math.max(value, least), Math.max(least, most)));
   return { ...box, x: within(box.x, area.x, area.x + area.width - box.width), y: within(box.y, area.y, area.y + area.height - box.height) };
 }

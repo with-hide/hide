@@ -269,6 +269,7 @@ function clear() {
   press = null;
   lastPoint = null;
   told = "";
+  whole = false;
   for (const element of [target, targetTag, hover, hoverLabel, drag, dragLabel, face]) element.hidden = true;
   for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
   window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.hidePick.pointer("cleared", 0, 0)));
@@ -283,6 +284,8 @@ window.hidePick.onState((next) => {
     press = null;
     lastPoint = next.pointer;
     told = "";
+    // A modifier held at an earlier press says nothing of this one until the pointer moves or clicks.
+    whole = false;
     hideHover();
   }
   state = next;
