@@ -323,6 +323,19 @@ export type AskPicked = AskUpdate & { target: AskTarget };
 /** Where a small window's page drew its card, in its window's own pixels, and whether a press that began on it is still held. */
 export type CardBox = { x: number; y: number; width: number; height: number; held: boolean };
 
+/**
+ * Whether the hotkey conversation works now, and the question it waits on the operator for (`DeskThreadAsk.id`, a card
+ * of its own: a step hard to undo, the screen, its agent's question), or null: while the operator hid the small window,
+ * the pill follows the work, and a new question brings the window back.
+ */
+export type AskActivity = { working: boolean; asking: string | null };
+
+/** The activity the host may trust, or null. */
+export function readAskActivity(value: unknown): AskActivity | null {
+  if (!isRecord(value) || typeof value.working !== "boolean" || !(value.asking === null || typeof value.asking === "string")) return null;
+  return { working: value.working, asking: value.asking };
+}
+
 /** What the small window's preload exposes; nothing else of the host reaches that page. */
 export type HideAskBridge = {
   /** Registers, then asks for the current state, so a page that loads late still gets it. Returns the unsubscribe. */
@@ -346,6 +359,10 @@ export type HideAskBridge = {
   card(box: CardBox): void;
   /** The height the page's card needs, in CSS pixels; the host keeps it within `ASK_WINDOW`'s heights and on the screen. */
   setHeight(height: number): void;
+  /** A press on the card's handle began or ended: the host moves the window with the pointer meanwhile, and keeps where it was let go. */
+  move(phase: "start" | "end"): void;
+  /** Whether the conversation works or asks now, told on each change. */
+  activity(activity: AskActivity): void;
 };
 
 /**
