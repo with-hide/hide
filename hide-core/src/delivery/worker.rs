@@ -1049,16 +1049,7 @@ fn apply(
                         // bell reads the composer for it (`doorbell::held_line`)
                         // and the spent judgment waits for its record from
                         // when it was typed.
-                        let lost = letter
-                            .bell_failure
-                            .as_ref()
-                            .filter(|failure| failure.maybe_typed && !maybe_typed)
-                            .map(|failure| failure.at_unix_ms);
-                        letter.bell_failure = Some(super::ledger::BellFailure {
-                            code: code.to_owned(),
-                            maybe_typed: maybe_typed || lost.is_some(),
-                            at_unix_ms: lost.unwrap_or(now),
-                        });
+                        letter.note_failure(code, maybe_typed, now);
                     }
                 }
                 // The doorbell records each bell's result before it reserves

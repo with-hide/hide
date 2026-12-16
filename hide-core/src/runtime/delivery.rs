@@ -1,7 +1,7 @@
 //! Memory-only admission and observations. Disk, process and helper work is
 //! owned by delivery workers, never by the owner-thread caller.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use crate::delivery::correspondence::Correspondence;
@@ -317,81 +317,6 @@ pub(crate) struct AdoptFacts {
 }
 
 impl Runtime {
-    /// Lays which agents of `device` moved their conversation to their own
-    /// background session, outside their pane, from its pass's `labels`
-    /// (`Runtime::agents_in_background`): none without labels, since then
-    /// nothing read says so. Each move and each return is logged once.
-    fn lay_agents_in_background(&mut self, device: &str, labels: Option<&LabelOverlay>) {
-        let node = self.node.as_str();
-        let moved: BTreeSet<(String, String)> = labels
-            .into_iter()
-            .flat_map(LabelOverlay::continued_elsewhere)
-            .filter_map(|(pane, session)| {
-                let pane =
-                    crate::address::pane_for_caller(crate::address::Reader::On(node), device, pane);
-                Some((pane, crate::engine::tokens::session_digest(session)?))
-            })
-            .collect();
-        let before = self
-            .agents_in_background
-            .get(device)
-            .cloned()
-            .unwrap_or_default();
-        for (pane, _) in moved.difference(&before) {
-            crate::diagnostic!(serde_json::json!({"component": "delivery",
-                "kind": "agent.in_background", "device": device, "pane_id": pane}));
-        }
-        for (pane, _) in before.difference(&moved) {
-            crate::diagnostic!(serde_json::json!({"component": "delivery",
-                "kind": "agent.back_from_background", "device": device, "pane_id": pane}));
-        }
-        if moved.is_empty() {
-            self.agents_in_background.remove(device);
-        } else {
-            self.agents_in_background.insert(device.to_owned(), moved);
-        }
-    }
-
-    /// The live registrations whose agent moved its conversation to its own
-    /// background session (`in_background`): the store's next pass ends the
-    /// letters still waiting for them (`Ledger::end_letters_in_background`).
-    /// Empty, with no ledger walk, while no agent is in its background.
-    pub(crate) fn delivery_in_background(&self) -> Vec<crate::agent_sleep::DormantRegistration> {
-        if self.agents_in_background.is_empty() {
-            return Vec::new();
-        }
-        let Ok(ledger) = self.delivery_ledger.as_ref() else {
-            return Vec::new();
-        };
-        ledger
-            .agents
-            .iter()
-            .filter(|record| !record.ended && self.in_background(&record.actor))
-            .map(|record| crate::agent_sleep::DormantRegistration {
-                id: record.id.clone(),
-                actor: record.actor.clone(),
-            })
-            .collect()
-    }
-
-    /// Whether `actor`'s agent moved its conversation to its own background
-    /// session, outside its pane, and its session has not been taken up in
-    /// the pane again: no letter can reach it there, since the pane shows
-    /// that session, another one or the agent's list of them, and Claude
-    /// Code does not say which (operator decision 2026-12-16, with-hide/hide#4066).
-    pub(crate) fn in_background(&self, actor: &Actor) -> bool {
-        let Some(session) = actor.session.as_deref() else {
-            return false;
-        };
-        self.agents_in_background
-            .get(&actor.device_id)
-            .is_some_and(|moved| {
-                moved
-                    .iter()
-                    .any(|(pane, moved)| *pane == actor.pane_id && moved == session)
-            })
-    }
-
     /// `labels` is the device's label overlay, whose session reads say what
     /// an agent waits for; without one, an agent whose read reports turns is
     /// not known to wait for nothing.

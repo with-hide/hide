@@ -75,6 +75,7 @@ mod herdr_import;
 mod home_retire;
 mod hosts;
 mod human_turn;
+mod in_background;
 mod inbound;
 pub(crate) mod input_queue;
 mod issues;
@@ -1967,15 +1968,9 @@ pub struct Runtime {
     /// every local projection this runtime ingests, whichever path brings it.
     label_overlay: crate::labels::overlay::LabelOverlay,
     /// The agents that moved their conversation to their own background
-    /// session, outside their pane (Claude Code's `/bg` or `←`), by machine:
-    /// each pane, as an actor names it, with the digest of the session whose
-    /// last read found the conversation went on elsewhere
-    /// (`LabelOverlay::continued_elsewhere`). Each machine's observation pass
-    /// lays its own (`Runtime::observe_delivery`), so it holds at most one
-    /// entry per pane. The one source of a registration's `background` life,
-    /// of the refusal of a letter to it and of its pane's Not connected
-    /// reason (`Runtime::in_background`).
-    agents_in_background: HashMap<String, BTreeSet<(String, String)>>,
+    /// session, outside their pane (`in_background.rs`), laid by each
+    /// machine's observation pass (`Runtime::observe_delivery`).
+    agents_in_background: in_background::AgentsInBackground,
     /// What each pane's agent hook last reported (`agent_hooks::facts`),
     /// shared with the device coordinators that lay it on their sessions.
     hook_facts: crate::agent_hooks::facts::SharedHookFacts,
@@ -2881,7 +2876,7 @@ impl Runtime {
             ui_attached: true,
             unseen_laid_generation: 0,
             label_overlay: Default::default(),
-            agents_in_background: HashMap::new(),
+            agents_in_background: Default::default(),
             hook_facts: Default::default(),
             turns: Default::default(),
             local_hook_tokens: BTreeMap::new(),

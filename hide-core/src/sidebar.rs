@@ -586,9 +586,10 @@ pub struct PaneUpdates<'a> {
     /// wait (`Observation::unreadable`), by the pane's id as judged here.
     pub unreadable: &'a dyn Fn(&str) -> bool,
     /// Whether the pane's agent moved its conversation to its own background
-    /// session, outside the pane (`Runtime::in_background`), by the pane's
-    /// id as judged here.
-    pub background: &'a dyn Fn(&str) -> bool,
+    /// session, outside the pane (`AgentsInBackground::holds`), by the pane's
+    /// id as judged here and the session its agent runs, none for a process
+    /// that reports none.
+    pub background: &'a dyn Fn(&str, Option<&str>) -> bool,
 }
 
 /// [`project_pane_children`] with the pane's connection judged on top of it.
@@ -611,10 +612,10 @@ pub fn project_pane_children_connected(
     // session, or its list of them, whose process reports no session of its
     // own: no letter reaches it there, whatever its hooks say, and a Reopen
     // would resume the session the conversation left.
-    if (updates.background)(pane_id)
-        && agents
-            .iter()
-            .any(|agent| agent.pane_id == pane_id && agent.sleep.is_none())
+    if agents
+        .iter()
+        .find(|agent| agent.pane_id == pane_id && agent.sleep.is_none())
+        .is_some_and(|agent| (updates.background)(pane_id, agent.session_digest()))
     {
         children.connection = Some(crate::model::PaneConnectionSnapshot {
             connected: false,

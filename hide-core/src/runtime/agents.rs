@@ -2108,11 +2108,8 @@ impl Runtime {
         };
         let node = self.node.as_str();
         let in_background = &self.agents_in_background;
-        let background = |pane: &str| {
-            in_background
-                .get(node)
-                .is_some_and(|moved| moved.iter().any(|(moved, _)| moved == pane))
-        };
+        let background =
+            |pane: &str, session: Option<&str>| in_background.holds(node, pane, session);
         let updates = crate::sidebar::PaneUpdates {
             update_of: &update_of,
             badged: &previous_badges,

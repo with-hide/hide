@@ -753,6 +753,95 @@ fn a_letter_the_other_core_refuses_ends_with_its_reason_and_its_sender_is_told()
     assert_eq!(cells(&pair.mac), told);
 }
 
+/// with-hide/hide#4066: a letter the other core kept for an agent that then
+/// moved its conversation to its own background session comes back saying
+/// so, even when its sender lost the first answer and asks again: the retry
+/// answers why it ended there, its sender's letter keeps that reason, and its
+/// sender is told once. A new letter to that agent is refused the same way.
+#[test]
+fn a_kept_letter_whose_agent_moved_to_its_background_comes_back_saying_so_on_a_retry() {
+    use super::agent_background::{moved, read_overlay};
+    let pair = Pair::start();
+    let there = agent_there(MINI, &pair.mini.ids["worker"]);
+    let sent = pair
+        .mac
+        .agent("worker", send(&there, "away", "request"))
+        .unwrap();
+    let sent_id = sent["id"].as_str().unwrap().to_owned();
+    // The Mac mini keeps it, and its answer never reaches the MacBook.
+    let carried = outbox(&pair.mac, &mini_key());
+    assert_eq!(carried.len(), 1);
+    let prepared = pair
+        .mini
+        .runtime
+        .lock()
+        .unwrap()
+        .prepare_core_letter(&mac_key(), carried[0].clone());
+    assert_eq!(
+        take(prepared, WITHIN).unwrap(),
+        Outcome::Taken {
+            recipient: agent(&pair.mini)
+        }
+    );
+    // The Mac mini's worker moves its conversation to its background, and
+    // the store's next pass ends what waited for it.
+    {
+        let mut mini = pair.mini.runtime.lock().unwrap();
+        let agents: Vec<Value> = ["worker", "other"]
+            .iter()
+            .map(|pane| {
+                json!({"id": pane, "pane_id": pane, "agent": "codex", "agent_status": "working",
+                    "state_change_seq": 1,
+                    "lineage_session": crate::engine::tokens::session_digest(
+                        &format!("{pane}-session"))})
+            })
+            .collect();
+        let payload = serde_json::from_value(json!({ "agents": agents })).unwrap();
+        let labels = read_overlay("worker", "worker-session", &moved(false));
+        mini.observe_delivery_laid(MINI, &payload, None, Some(&labels));
+    }
+    let store = pair
+        .mini
+        .runtime
+        .lock()
+        .unwrap()
+        .delivery_client
+        .clone()
+        .unwrap();
+    store.submit(Effect::HumanClaim, WITHIN).unwrap();
+    let kept = letters(&pair.mini);
+    assert_eq!(kept.len(), 1);
+    assert!(kept[0].ended_in_background(), "{:?}", kept[0]);
+
+    let reason = || Outcome::Refused {
+        reason: "target_in_background".into(),
+    };
+    assert_eq!(pair.mac_to_mini(), [reason()], "the retry says why");
+    let ended = letter(&pair.mac, &sent_id);
+    assert_eq!(ended.state, State::NoRecipient);
+    assert_eq!(
+        ended.bell_failure.map(|failure| failure.code).as_deref(),
+        Some("target_in_background")
+    );
+    let told = cells(&pair.mac);
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, format!("letter:{sent_id}"));
+    for part in [
+        sent_id.as_str(),
+        "target_in_background",
+        "background session",
+    ] {
+        assert!(told[0].1.contains(part), "{part}: {}", told[0].1);
+    }
+    assert!(pair.mac_to_mini().is_empty(), "nothing is asked again");
+    assert_eq!(cells(&pair.mac), told);
+
+    pair.mac
+        .agent("worker", send(&there, "after", "request"))
+        .unwrap();
+    assert_eq!(pair.mac_to_mini(), [reason()], "a new letter is refused");
+}
+
 /// PRD letters-missions-simplify D-21: a letter between two machines names
 /// an agent's registration on each side. A pane of the other machine is no
 /// recipient, the other core takes a letter for a registration only, and a

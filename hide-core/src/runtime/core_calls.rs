@@ -584,8 +584,15 @@ impl Runtime {
                 Some(record) => Outcome::Taken {
                     recipient: agent_of(record),
                 },
+                // Why it came back travels with it: an agent in its
+                // background is not one that ended.
                 None => Outcome::Refused {
-                    reason: NO_RECIPIENT.into(),
+                    reason: if kept.ended_in_background() {
+                        crate::delivery::IN_BACKGROUND
+                    } else {
+                        NO_RECIPIENT
+                    }
+                    .into(),
                 },
             }));
         }

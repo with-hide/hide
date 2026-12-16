@@ -1667,24 +1667,50 @@ fn a_session_hide_cannot_read_marks_its_pane_until_a_read_lands() {
 }
 
 /// A pane whose agent moved its conversation to its own background session
-/// (with-hide/hide#4066) says no letter reaches it, whatever its hooks say
-/// and whether or not the pane's process reports a session (`claude attach`
-/// reports none); it offers no Reopen, and taking the session up in the pane
+/// (with-hide/hide#4066) says no letter reaches it, whatever its hooks say,
+/// while it runs the agent's own process or a client of the background
+/// session that reports no session (`claude attach`); a new session started
+/// in the pane before its read lands runs another conversation and wears no
+/// such mark. It offers no Reopen, and taking the session up in the pane
 /// again takes the mark away. Another pane is untouched.
 #[test]
 fn a_pane_whose_conversation_moved_to_the_background_says_so_until_it_is_taken_up_again() {
     use super::agent_background::{moved, read_overlay};
+    /// What `w1:p1` runs while its read still names the moved session.
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Runs {
+        Own,
+        Client,
+        Another,
+    }
     let mut runtime = runtime();
     kit_rows(&mut runtime, None);
     runtime.ingest_hook_diagnosis(diagnosis(installed(), installed()));
     let panes = [("w1:p1", "claude", true), ("w1:p2", "claude", true)];
-    let observe = |runtime: &mut Runtime, resumed: bool, client: bool| {
+    let observe = |runtime: &mut Runtime, resumed: bool, runs: Runs| {
         let mut listed = session(&panes);
-        if client {
-            listed["agents"][0]
-                .as_object_mut()
-                .unwrap()
-                .remove("agent_session");
+        for (index, (pane, _, _)) in panes.iter().enumerate() {
+            let session = match (index, runs) {
+                (0, Runs::Client) => None,
+                (0, Runs::Another) => Some("session-new".to_owned()),
+                _ => Some(format!("session-{pane}")),
+            };
+            let agent = listed["agents"][index].as_object_mut().unwrap();
+            match session {
+                Some(session) => {
+                    agent.insert(
+                        "lineage_session".into(),
+                        serde_json::json!(crate::engine::tokens::session_digest(&session)),
+                    );
+                    agent.insert(
+                        "agent_session".into(),
+                        serde_json::json!({"kind": "id", "value": session}),
+                    );
+                }
+                None => {
+                    agent.remove("agent_session");
+                }
+            }
         }
         let payload: crate::sidebar::SessionSnapshotPayload =
             serde_json::from_value(listed.clone()).unwrap();
@@ -1697,8 +1723,8 @@ fn a_pane_whose_conversation_moved_to_the_background_says_so_until_it_is_taken_u
             crate::sidebar::owned_label_fixture(listed).expect("session payload")
         ));
     };
-    for client in [false, true] {
-        observe(&mut runtime, false, client);
+    for runs in [Runs::Own, Runs::Client] {
+        observe(&mut runtime, false, runs);
         assert_eq!(
             connection_of(&runtime, "w1:p1"),
             Some(PaneConnectionSnapshot {
@@ -1708,14 +1734,20 @@ fn a_pane_whose_conversation_moved_to_the_background_says_so_until_it_is_taken_u
                 reopen: None,
                 update: None,
             }),
-            "client {client}"
+            "{runs:?}"
         );
         assert_eq!(
             connection_of(&runtime, "w1:p2").map(|connection| connection.connected),
             Some(true)
         );
     }
-    observe(&mut runtime, true, false);
+    observe(&mut runtime, false, Runs::Another);
+    assert_ne!(
+        connection_of(&runtime, "w1:p1").and_then(|connection| connection.reason),
+        Some(PaneConnectionReason::InBackground),
+        "another session in the pane is not the one that moved"
+    );
+    observe(&mut runtime, true, Runs::Own);
     assert_eq!(
         connection_of(&runtime, "w1:p1").map(|connection| connection.connected),
         Some(true)
