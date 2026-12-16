@@ -156,6 +156,7 @@ describe("a picture of the window and a click at a place in it", () => {
     expect(await h.act({ kind: "click", xy: { x: 200, y: 190 }, shot: first.id })).toMatchObject({ status: "refused", code: "stale_ref" });
     expect(await h.act({ kind: "click", xy: { x: 200, y: 190 }, shot: second.id }, 2)).toMatchObject({ status: "refused", code: "stale_ref" });
     expect(await h.act({ kind: "click", xy: { x: 1600, y: 10 }, shot: second.id })).toMatchObject({ status: "refused", code: "invalid_request" });
+    expect(await h.act({ kind: "click", xy: { x: -1, y: 10 }, shot: second.id })).toMatchObject({ status: "refused", code: "invalid_request" });
     expect(h.world.presses).toEqual([]);
   });
 

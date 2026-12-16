@@ -320,9 +320,10 @@ fn valid_field_text(text: &str) -> bool {
             .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
 }
 
-/// A place in a picture: finite, not before its top left.
+/// A place: a finite number each way. One outside the picture is refused by
+/// the desktop host, which holds the picture's size.
 fn valid_xy(xy: Xy) -> bool {
-    xy.x.is_finite() && xy.y.is_finite() && xy.x >= 0.0 && xy.y >= 0.0
+    xy.x.is_finite() && xy.y.is_finite()
 }
 
 /// A picture id as `screenshot` gives it.
@@ -1392,7 +1393,7 @@ mod tests {
             &["click", "--xy", "1", "2"][..],
             &["click", "--screenshot", "shot-1"],
             &["click", "@e1", "--xy", "1", "2", "--screenshot", "shot-1"],
-            &["click", "--xy", "-1", "2", "--screenshot", "shot-1"],
+            &["click", "--xy", "inf", "2", "--screenshot", "shot-1"],
             &["click", "--xy", "1", "--screenshot", "shot-1"],
             &["screenshot", "@e1"],
             &["read", "--xy", "1", "2"],

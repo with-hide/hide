@@ -468,8 +468,8 @@ function parseTarget(value: unknown): ActTargetSelector | undefined | null {
   return target;
 }
 
-/** A place in a picture: a finite number of pixels from its edge, not before it. */
-const isPixel = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+/** A place in a picture, in its pixels: a finite number; one outside the picture is refused by the act (`pointOnScreen`). */
+const isPixel = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
 const isFlag = (value: unknown): value is boolean | undefined => value === undefined || typeof value === "boolean";
 
