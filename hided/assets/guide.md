@@ -301,6 +301,8 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
   A pane on a connected device searches the conversation and work threads on the host that owns them. The returned device identifies that host. Use `--device` to check it.
   Repeat with the returned `--cursor` even if this page has no hits. If the position is no longer valid, restart without it. Report unreadable threads and say what you searched if you cannot establish a decision.
   Quote phrases with spaces. For automatic lookup, read only threads with earlier matching messages, including a matching first post.
+  Keep the lookup within thread search and those reads. Never widen it to a thread, bot or session list, even when the only hit is the current question, a record disappears or a search fails.
+  If the operator requests a list or names a thread, use that list or thread. A handoff can also give you a source to read directly.
   Skip the current question, titles and numbers listed only as unreadable. If a thread has both a hit and a gap, read the hit and mention the gap.
   Read either side of a hit with `hide thread read <n> --before <item>` and `--after <item>`. Follow message order, since item numbers can go backwards.
   When threads disagree, cite both messages and ask which choice applies. A later timestamp alone cannot settle the question.

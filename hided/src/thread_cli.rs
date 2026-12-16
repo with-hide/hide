@@ -298,7 +298,7 @@ pub fn next_action(code: &str) -> &'static str {
             "Hide could not keep your question on disk; ask it again with hide thread ask, and the new one takes its place"
         }
         "desk_pane_not_own" => "Name a pane of a session your thread started, or leave out --pane",
-        "thread_not_found" => "Run hide thread list for the threads there are",
+        "thread_not_found" => "Check the thread number or report that the source is unavailable",
         "item_not_found" => {
             "The thread no longer holds that item; read its newest page with hide thread read <n> and go on from an item it shows"
         }
@@ -398,17 +398,14 @@ fn draw_search(page: &Value) -> String {
             );
         }
     }
-    if let Some(gaps) = page["unreadable"]
-        .as_array()
-        .filter(|gaps| !gaps.is_empty())
-    {
+    if let Some(gaps) = page["unreadable"].as_array() {
         for thread in gaps {
             let _ = writeln!(text, "Partial search: unreadable history in #{thread}");
         }
-        text.push_str(
-            "Read only threads with matching messages for this search. Report any gaps.\n",
-        );
     }
+    text.push_str(
+        "For past decisions, read only earlier matches. Do not list threads or sessions. Report missing evidence and gaps.\n",
+    );
     if let Some(next) = page["next"].as_str() {
         let _ = writeln!(text, "Continue the same search with --cursor {next}");
     }
@@ -770,7 +767,7 @@ mod tests {
             "결제 변경",
             "unreadable",
             "#8",
-            "Read only threads with matching messages",
+            "read only earlier matches",
             "--cursor 7:9:1:2",
         ] {
             assert!(text.contains(word), "{text}");
