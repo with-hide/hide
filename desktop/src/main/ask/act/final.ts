@@ -21,7 +21,7 @@ import { hiddenByState, innerText, ownText, nodeRole, repeatsInnerText } from ".
 import type { PickWindow } from "../pick";
 import { hasWords, isEditable, isSecure, isSetting, normalizeFieldValue, pageAddress, picksByReturn, readBox, searches } from "./box";
 import { isSendKey, normalizeKeyCombo, type ElementIdentity } from "./contract";
-import { alike, ENTRY_ROLES, entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo, ROWS_ROLES } from "./find";
+import { alike, calledAs, ENTRY_ROLES, entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo, ROWS_ROLES } from "./find";
 import { namedIn, namesOne, onlyReasks, saysAmount, saysNo, saysYes, type FinalKind } from "./finalWords";
 import { actOf, besideOf, called, namedFinal, opens, takesPress, tellsItself } from "./press";
 import { apart, sharedParts, type Reached, type ReachedBox } from "./reach";
@@ -219,7 +219,8 @@ export const entryWords = (node: AdNode): string => {
 };
 /** What an entry is called: its first words, since the rest (the latest message, a count) change by themselves. */
 const entryName = (node: AdNode): string => worded(wordsOf(node))[0] ?? ownText(node, nodeRole(node));
-const identityOf = ({ role, name, description, bounds }: AdNode): ElementIdentity => ({ role, name, description, bounds });
+/** Who `node` is, told again by what it is called (`calledAs`), as every other element is. */
+const identityOf = (node: AdNode): ElementIdentity => ({ role: node.role, name: calledAs(node), description: node.description, bounds: node.bounds });
 
 /** The entries of the window's lists that are picked, those of the list `but` left out. */
 const picked = (tree: AdNode, but?: AdNode): AdNode[] => entriesIn(tree).filter((node) => (node.states ?? []).includes("selected") && !(but && pathTo(but, node)));

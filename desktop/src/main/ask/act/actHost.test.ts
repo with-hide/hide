@@ -1299,6 +1299,17 @@ describe("ActHost", () => {
       expect(await pressing({}, calendar({ search: { value: "회의" } }), "@x:day")).toMatchObject({ code: "pressed", presses: 1 });
     });
 
+    it("presses a row with no name by its words, though wrappers with no name stand at the same place", async () => {
+      // A list's entry with the part a click lands on inside it, and a page's plain row, each inside a wrapper of its own size.
+      const row = (n: number, entry: boolean): AdNode => {
+        const part: AdNode = { ref_id: `@x:row${n}`, role: "group", available_actions: ["Click"], bounds: at(20, 100 + n * 30, 300, 24), children: [{ role: "statictext", value: `# 항목 ${n}`, bounds: at(30, 104 + n * 30, 80, 16) }] };
+        const held: AdNode = entry ? { ref_id: `@x:entry${n}`, role: "treeitem", name: `항목 ${n}`, available_actions: ["Select"], bounds: part.bounds, children: [part] } : part;
+        return { role: "group", bounds: part.bounds, children: [held] };
+      };
+      const page: AdNode = { role: "webarea", bounds: at(0, 30, 800, 570), children: [{ role: "group", bounds: at(0, 90, 800, 300), children: [{ role: "outline", bounds: at(0, 90, 400, 100), children: [row(0, true), row(1, true)] }, row(2, false), row(3, false)] }] };
+      for (const n of [0, 1, 2, 3]) expect(await pressing({}, [page], `@x:row${n}`), `row ${n}`).toEqual({ code: "pressed", asked: 0, presses: 1 });
+    });
+
     it("presses ten links of a page beside a search box that still holds its words, asking nothing", async () => {
       const links = Array.from({ length: 10 }, (_, n): AdNode => ({ ref_id: `@x:link${n}`, role: "link", name: `결과 ${n + 1}`, available_actions: ["Click"], bounds: at(20, 100 + n * 30, 400, 24) }));
       const page: AdNode = { role: "webarea", bounds: at(0, 30, 800, 570), children: [{ role: "group", bounds: at(0, 30, 800, 60), children: [{ ref_id: "@x:q", role: "textfield", name: "Search", value: "단축키 묻기", available_actions: ["SetValue", "TypeText"], bounds: at(20, 40, 400, 24) }, { role: "button", name: "", available_actions: ["Click"], bounds: at(430, 40, 30, 24) }] }, { role: "list", bounds: at(0, 90, 800, 500), children: links.map((link) => ({ role: "listitem", bounds: link.bounds, children: [link] })) }] };
