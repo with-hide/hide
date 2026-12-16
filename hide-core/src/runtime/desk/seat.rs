@@ -536,7 +536,16 @@ impl SeatMemory {
 
     /// The index and receipt the bot's Memory renders for a session start.
     fn context(&self, adapter: AdapterId, session_id: &str) -> Option<String> {
-        let until = std::time::Instant::now() + MEMORY_READ;
+        self.context_at(adapter, session_id, std::time::Instant::now)
+    }
+
+    fn context_at(
+        &self,
+        adapter: AdapterId,
+        session_id: &str,
+        now: impl Fn() -> std::time::Instant + Send + Clone + 'static,
+    ) -> Option<String> {
+        let until = now() + MEMORY_READ;
         let identity = self
             .memory
             .identity(&self.node)
@@ -558,7 +567,7 @@ impl SeatMemory {
                 task_context: None,
                 card_owner: Some(&self.bot),
             },
-            move || std::time::Instant::now() >= until,
+            move || now() >= until,
         )
         .context
     }
@@ -3330,6 +3339,17 @@ pub(super) mod tests {
                 root: hide_platform::path::to_wire_lossy(&project.root),
             },
         };
+
+        let start = std::time::Instant::now();
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let expired = memory.context_at(AdapterId::CLAUDE, "expired", move || {
+            if first.swap(false, Ordering::Relaxed) {
+                start
+            } else {
+                start + std::time::Duration::from_secs(2)
+            }
+        });
+        assert!(expired.is_none());
 
         // The thread's next message opens a new session of the bot.
         let record = root.path().join("requests.jsonl");
