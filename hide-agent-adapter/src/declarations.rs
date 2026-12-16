@@ -907,11 +907,7 @@ pub const ADAPTERS: &[AgentAdapter] = &[
         find: None,
         usage: UsageDeclaration {
             limits: LimitDeclaration {
-                five_hour: absent(
-                    AbsenceKind::NoSuchData,
-                    "The agent has no independent subscription window.",
-                    "The agent exposes its own subscription limits.",
-                ),
+                five_hour: Support::Supported(LimitSource::AntigravityUsage),
                 weekly: Support::Supported(LimitSource::AntigravityUsage),
                 scoped: Support::Supported(LimitSource::AntigravityUsage),
                 monthly: absent(
