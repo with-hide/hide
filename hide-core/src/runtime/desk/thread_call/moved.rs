@@ -741,6 +741,68 @@ mod tests {
             .collect()
     }
 
+    #[test]
+    fn excluded_threads_cannot_change_a_search_page_or_supply_a_cursor() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"bot_create":{"name":"other","agent":"claude"}}),
+        )
+        .unwrap();
+        let old = thread(&mut runtime, "회의", 1, |_| {});
+        let message = format!("{}결제{}", "가".repeat(250), "나".repeat(250));
+        say(&mut runtime, old, &[&message]);
+        let newer = thread(&mut runtime, "결제", 2, |_| {});
+        let search = |runtime: &mut Runtime, cursor: Value| {
+            runtime.desk_thread_command(
+                "pane",
+                &serde_json::from_value(
+                    json!({"search":{"words":"결제","bot":"hide","cursor":cursor}}),
+                )
+                .unwrap(),
+            )
+        };
+        let first = search(&mut runtime, Value::Null).unwrap();
+        assert_eq!(first["hits"][0]["thread"], newer);
+        let excerpt = first["hits"][1]["text"].as_str().unwrap();
+        assert!(excerpt.contains("결제") && excerpt.chars().count() <= 200);
+        assert!(first["next"].is_null());
+        let other = thread(&mut runtime, "결제", 3, |line| {
+            line.bot = Some("b1".into())
+        });
+        for source in [
+            DeskThreadSource::Hotkey,
+            DeskThreadSource::Terminal,
+            DeskThreadSource::Program,
+        ] {
+            thread(&mut runtime, "결제", 4, |line| line.source = Some(source));
+        }
+        for at in 5..60 {
+            thread(&mut runtime, "결제", at, from_connection("outside"));
+        }
+        assert_eq!(search(&mut runtime, Value::Null).unwrap(), first);
+        assert_eq!(
+            search(&mut runtime, json!(format!("{other}:3:-:0"))).unwrap_err(),
+            "desk_search_cursor"
+        );
+        assert_eq!(
+            search(&mut runtime, json!("bad")).unwrap_err(),
+            "desk_search_cursor"
+        );
+        let read = serde_json::from_value(json!({"read":{"thread":other}})).unwrap();
+        assert_eq!(
+            runtime.desk_thread_command("pane", &read).unwrap()["head"]["text"],
+            "결제"
+        );
+        for at in 60..108 {
+            thread(&mut runtime, "another", at, |_| {});
+        }
+        let empty = search(&mut runtime, Value::Null).unwrap();
+        assert_eq!(empty["hits"], json!([]));
+        assert_eq!(search(&mut runtime, empty["next"].clone()).unwrap(), first);
+    }
+
     /// Bot contract B20: the thread that moved last stands first, however
     /// long ago it was opened, a page at a time; what was written from
     /// outside stands in its own list alone (B17), and the bot's numbers

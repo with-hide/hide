@@ -527,3 +527,74 @@ async fn hide_bot_is_on_at_a_new_daemon_and_its_switch_reaches_a_connection() {
     assert!(on.json()["value"]["threads"].is_array(), "{}", on.out);
     running.stop();
 }
+
+/// A wait was assigned 3 before reply 4 was placed. A missing range
+/// between this older part and the live tail must leave both readable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_search_resumes_inside_an_archived_part_and_reads_around_a_hit_by_placement() {
+    use hide_kit::layout::{desk_store, desk_thread_parts, desk_threads_dir};
+    let root = tempfile::tempdir().unwrap();
+    let env = daemon_env(root.path());
+    let parts = desk_threads_dir(&env.state_dir).join(desk_thread_parts(1));
+    hide_platform::fs::private::create_dir_all(&parts).unwrap();
+    let mut store = older_conversation();
+    let conversation = &mut store["conversation"];
+    let message =
+        |id, text: &str| json!({"kind":"user","id":id,"text":text,"at_ms":1000+id,"mentions":[]});
+    let mut items = vec![
+        message(1, "회의"),
+        message(2, "결제 A 확정"),
+        message(4, "결제 B로 변경 확정"),
+        message(3, "결제 C 검토 중"),
+    ];
+    items.extend((5..=53).map(|id| message(id, "결제 내역")));
+    let ids: std::collections::BTreeMap<_, _> = (1..=53).map(|id| (id, 1)).collect();
+    std::fs::write(
+        parts.join("1.json"),
+        json!({"thread":1,"number":1,"items":items}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(parts.join("ids-0.json"), serde_json::to_vec(&ids).unwrap()).unwrap();
+    conversation["items"] = json!([message(55, "결제 마감")]);
+    conversation["archive"] =
+        json!({"parts":2,"replies":0,"last_reply_part":0,"first_user":1,"pins":[]});
+    conversation["next_id"] = json!(56);
+    std::fs::write(desk_store(&env.state_dir), store.to_string()).unwrap();
+    let running = hided::start_daemon(env).await.unwrap();
+    let local = crate::access::Tool::new(root.path(), "local");
+    let run = |args: &[&str]| {
+        let result = local.run(args);
+        assert!(result.ok, "{}", result.out);
+        result.json()["value"].clone()
+    };
+    let args = ["thread", "search", "결제", "--bot", "hide", "--json"];
+    let first = run(&args);
+    assert_eq!(first["unreadable"], json!([1]), "{first}");
+    assert_eq!(first["hits"][0]["item"], 55);
+    let cursor = first["next"].as_str().unwrap();
+    let second = run(&[&args[..], &["--cursor", cursor]].concat());
+    assert!(second["next"].is_null());
+    let hits: Vec<_> = [&first, &second]
+        .into_iter()
+        .flat_map(|p| p["hits"].as_array().unwrap())
+        .map(|hit| hit["item"].as_u64().unwrap())
+        .collect();
+    let expected: Vec<_> = [55]
+        .into_iter()
+        .chain((5..=53).rev())
+        .chain([3, 4, 2])
+        .collect();
+    assert_eq!(hits, expected);
+    assert_eq!(
+        second["hits"][1],
+        json!({"thread":1,"item":4,"at_unix_ms":1004,"text":"결제 B로 변경 확정"})
+    );
+    let before = run(&["thread", "read", "1", "--before", "3", "--json"]);
+    assert_eq!(
+        before["items"].as_array().unwrap().last().unwrap()["text"],
+        "결제 B로 변경 확정"
+    );
+    let after = run(&["thread", "read", "1", "--after", "4", "--json"]);
+    assert_eq!(after["items"][0]["text"], "결제 C 검토 중");
+    running.stop();
+}
