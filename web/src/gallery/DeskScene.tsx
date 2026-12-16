@@ -115,6 +115,7 @@ export const DESK_SCENES = [
   { state: "command-unread", label: "/ 메뉴: 로그인이 필요해 목록을 못 읽음" },
   { state: "command-not-installed", label: "/ 메뉴: 이 컴퓨터에 설치되지 않음" },
   { state: "command-answers", label: "명령 답: 말 없이 끝난 명령 한 줄, Desk가 보내지 않는 명령" },
+  { state: "new-topic", label: "새 주제로 시작: 구분선, 그 뒤의 다음 메시지, 기본 대화에서 보내지 않은 재시작 명령" },
   { state: "composer-chips", label: "입력창 칩 · 보낸 말 칩 (B49)" },
   { state: "attachments", label: "첨부: 입력칸 타일, 20MB 넘는 파일, 올리는 중, 보낸 말 (desk-2-ui B41, B42)" },
   { state: "ask-window", label: "단축키 작은 창의 여덟 상태 · Mac (mission-156, Doop 리디자인 ②)" },
@@ -738,6 +739,19 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
         { kind: "reply", id: 94, agent: "claude", text: "", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [] },
         { kind: "user", id: 95, text: "/logout", at_ms: now - 10_000, mentions: [] },
         { kind: "notice", id: 96, notice: "command_left_out", agent: "codex", detail: null },
+      ];
+      body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />)} />;
+      break;
+    }
+    case "new-topic": {
+      const items: DeskItem[] = [
+        { kind: "user", id: 90, text: "결제는 카드로 하고 청구서는 보내지 마", at_ms: now - 120_000, mentions: [] },
+        { kind: "reply", id: 91, agent: "claude", text: "카드 결제로 정리했어요. 청구서는 보내지 않을게요.", at_ms: now - 110_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+        { kind: "topic", id: 92, at_ms: now - 100_000 },
+        { kind: "user", id: 93, text: "다음 주 부산 여행 일정 짜 줘", at_ms: now - 60_000, mentions: [] },
+        { kind: "reply", id: 94, agent: "claude", text: "부산 2박 3일 일정을 짜 볼게요.", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+        { kind: "user", id: 95, text: "/clear", at_ms: now - 10_000, mentions: [] },
+        { kind: "notice", id: 96, notice: "restart_in_room", agent: "claude", detail: null },
       ];
       body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />)} />;
       break;

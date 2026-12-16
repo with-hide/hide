@@ -1877,6 +1877,10 @@ pub enum DeskNotice {
     /// The message starts with a command Desk keeps from this agent (its
     /// definition's `[desk] left_out`), so it was not sent.
     CommandLeftOut,
+    /// The message starts with a command its agent listed that starts the
+    /// session over (`[desk] restart`), in the room, so it was not sent: the
+    /// room starts over with `새 주제로 시작` (mission-163).
+    RestartInRoom,
     /// An older part of this conversation could not be read.
     HistoryGap,
     /// A notice this build no longer makes or does not know, read from a

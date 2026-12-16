@@ -148,6 +148,13 @@ impl AdapterId {
             .map_or(&[], |definition| &definition.desk.left_out)
     }
 
+    /// The commands that start the agent's session over, as its definition
+    /// file names them (`[desk] restart`, [`crate::commands::restarts`]).
+    pub fn restarts(self) -> &'static [String] {
+        hide_agent_adapter::definition::builtin(self.catalog().id)
+            .map_or(&[], |definition| &definition.desk.restart)
+    }
+
     /// How the adapter marks a turn that failed when it still answers the
     /// prompt as ended: codex-acp passes Codex's own thread status on, which
     /// is `systemError` only after a failed turn, and then writes the

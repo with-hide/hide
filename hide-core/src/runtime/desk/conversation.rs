@@ -11,6 +11,26 @@ use crate::model::{
 };
 use crate::runtime::Runtime;
 
+/// Thread `line` goes on with `pick` from its next turn, the messages that
+/// wait included: a hotkey message's own pick (`DeskHotkeyAsk::pick`) is
+/// what the small window showed when it was sent, so the explicit choice
+/// replaces it in each, or the old agent's pick would take the turn back
+/// (mission-163).
+pub(super) fn go_on_with(
+    line: &mut ThreadLine,
+    body: &mut ThreadBody,
+    pick: crate::model::DeskSelection,
+) {
+    for message in &mut body.queued {
+        if let Some(ask) = &mut message.hotkey
+            && ask.pick.is_some()
+        {
+            ask.pick = Some(pick.clone());
+        }
+    }
+    line.switch = Some(pick);
+}
+
 pub(super) fn number(bot: Option<&str>) -> Result<u64, &'static str> {
     crate::desk::bots::checked_conversation_number(bot).ok_or("desk_bot_unknown")
 }
@@ -272,17 +292,19 @@ impl Runtime {
                 item: None,
             }));
         }
-        self.desk_switch_choose(
-            thread,
-            crate::model::DeskSelection {
-                agent: Some(agent),
-                ..Default::default()
-            },
-        )?;
-        if resume {
-            if let Some(line) = self.desk.threads.line_mut(thread) {
+        let pick = crate::model::DeskSelection {
+            agent: Some(agent),
+            ..Default::default()
+        };
+        self.desk_switch_choose(thread, pick.clone())?;
+        if let Some((line, body)) = self.desk.threads.parts_mut(thread) {
+            go_on_with(line, body, pick);
+            if resume {
                 line.continued = send.intent.clone().zip(waiting);
             }
+        }
+        self.desk.threads.changed(thread);
+        if resume {
             self.desk_changed();
             return Ok(Some(DeskThreadSent {
                 thread,
@@ -558,11 +580,71 @@ impl Runtime {
 #[cfg(test)]
 mod tests {
     use super::super::seat::{SeatReport, TurnOutcome};
-    use super::super::tests::{event, opened, sent};
+    use super::super::tests::{event, listed, opened, sent};
     use super::super::thread_call::tests::{call, started};
     use crate::desk::AdapterId;
     use crate::model::DeskItem;
     use serde_json::json;
+
+    /// Mission-163, G5, N3: in the room a command its agent listed that its
+    /// definition names as starting the session over stays in the record
+    /// with a notice pointing to `새 주제로 시작` and starts no turn; the same
+    /// words quoted in a sentence, a restart the agent does not list, a
+    /// `left_out` command as before, and the same command in a work thread
+    /// each go as they did.
+    #[test]
+    fn a_restart_command_in_the_room_points_to_a_new_topic_and_goes_anywhere_else() {
+        use super::super::seat::SeatOrder;
+        use super::super::Order;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        runtime.test_restarts(&["clear", "new"]);
+        listed(&mut runtime, AdapterId::CLAUDE, &["clear", "compact"]);
+        let room = |text: &str| json!({"send":{"text":text,"source":"conversation","intent":text}});
+        call(&mut runtime, room("hello")).unwrap();
+        let first = sent(&received);
+        let number = first.thread;
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        call(&mut runtime, room("/clear")).unwrap();
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_)))),
+            "the restart starts no turn"
+        );
+        let items = &runtime.desk.threads.body(number).unwrap().conversation.items;
+        assert!(items
+            .iter()
+            .any(|item| matches!(item, DeskItem::User { text, .. } if text == "/clear")));
+        assert!(items.iter().any(|item| matches!(
+            item,
+            DeskItem::Notice { notice: crate::model::DeskNotice::RestartInRoom, .. }
+        )));
+        assert!(runtime.desk.threads.body(number).unwrap().queued.is_empty());
+        for words in ["what does /clear do?", "/new"] {
+            call(&mut runtime, room(words)).unwrap();
+            let went = sent(&received);
+            assert_eq!(went.text, words, "{words} goes");
+            runtime.test_seat_report(SeatReport::TurnEnded {
+                tag: went.tag,
+                outcome: TurnOutcome::Done,
+            });
+        }
+        // A work thread is one job: its agent's command runs there.
+        call(&mut runtime, json!({"send":{"text":"work"}})).unwrap();
+        let work = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: work.tag,
+            outcome: TurnOutcome::Done,
+        });
+        call(&mut runtime, json!({"send":{"thread":work.thread,"text":"/clear","intent":"c"}})).unwrap();
+        assert_eq!(sent(&received).text, "/clear");
+    }
 
     /// Mission-163: a divider asked for while the room answered and a
     /// restart before that answer ended still stands before the next

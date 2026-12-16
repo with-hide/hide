@@ -165,6 +165,19 @@ pub fn kind(adapter: AdapterId, commands: &[Command], message: &str) -> Kind {
     }
 }
 
+/// Whether `message` runs a command that starts the session over: its first
+/// word is a command the agent listed (`commands`, as [`kind`] reads it) and
+/// one of `restart` (`[desk] restart`, [`AdapterId::restarts`]). The same
+/// words elsewhere in the message, or a command the agent did not list, are
+/// no such command (mission-163).
+pub fn restarts(restart: &[String], commands: &[Command], message: &str) -> bool {
+    let first = message.split_whitespace().next().unwrap_or_default();
+    commands.iter().any(|command| command.name == first)
+        && first
+            .strip_prefix('/')
+            .is_some_and(|name| restart.iter().any(|one| one == name))
+}
+
 /// A command as the operator types it: `/` and the name the agent lists, or
 /// that name alone when it starts with a sigil of its own (Codex's
 /// `$skill`).
@@ -294,5 +307,44 @@ mod tests {
         assert_eq!(kind("please /compact"), Kind::Message);
         assert_eq!(kind("compact"), Kind::Message);
         assert_eq!(kind("/init ."), Kind::Command);
+    }
+
+    /// Mission-163, G5: a restart is a command the agent listed and its
+    /// definition names as starting over, written first; the same words
+    /// quoted in a sentence, or a restart the agent does not list (Claude
+    /// Code's ACP list has no `/clear`), are not one, and no word is
+    /// refused for every agent.
+    #[test]
+    fn a_restart_is_a_listed_command_its_definition_names_written_first() {
+        let listed = |names: &[&str]| -> Vec<Command> {
+            names
+                .iter()
+                .map(|name| Command {
+                    name: (*name).into(),
+                    description: String::new(),
+                    hint: None,
+                })
+                .collect()
+        };
+        let restart = ["clear".to_owned(), "new".to_owned()];
+        let offered = listed(&["/clear", "/compact"]);
+        assert!(restarts(&restart, &offered, "/clear"));
+        assert!(restarts(&restart, &offered, "  /clear keep the notes"));
+        assert!(!restarts(&restart, &offered, "what does /clear do?"));
+        assert!(!restarts(&restart, &offered, "/compact"));
+        assert!(!restarts(&restart, &offered, "/new"), "not listed by the agent");
+        assert!(!restarts(&restart, &listed(&["/compact"]), "/clear"));
+        assert!(!restarts(&[], &offered, "/clear"), "no definition names it");
+        assert!(!restarts(&restart, &listed(&["clear"]), "clear"));
+    }
+
+    /// The agents Hide Bot runs list no command that starts their session
+    /// over, as measured on 2026-12-17 (docs/ARCHITECTURE.md, Desk's
+    /// commands), so none of their definitions names one.
+    #[test]
+    fn no_measured_agent_names_a_restart() {
+        for agent in AdapterId::all() {
+            assert!(agent.restarts().is_empty(), "{agent:?}");
+        }
     }
 }

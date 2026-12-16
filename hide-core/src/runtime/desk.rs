@@ -233,6 +233,10 @@ pub(super) struct Desk {
     /// Why a read ahead of the operator brought no list, by agent, until a
     /// list comes; never stored, since the next start reads it again.
     unread: BTreeMap<AdapterId, crate::model::DeskCommandsUnread>,
+    /// A test's `[desk] restart` for every agent in place of their
+    /// definitions', none of which names one (mission-163).
+    #[cfg(test)]
+    restarts: Option<Vec<String>>,
     /// The agents whose `/` menu the operator opened since launch: with the
     /// agents a thread runs, the ones whose commands are read ahead
     /// (`desk_reading`); never stored, since a thread outlives a restart.
@@ -1839,6 +1843,7 @@ impl Runtime {
         if let Some(code) = Self::desk_message_refusal(text, &files, &mentions) {
             return Err(code);
         }
+        let picked = pick.clone();
         // Thread 1 moved from a `desk.json` that named no agent takes the
         // box's on its first reply once the reply is admitted, and keeps it.
         let (agent, profile) = match pick.and_then(|pick| Some((pick.agent?, pick.profile))) {
@@ -1862,13 +1867,29 @@ impl Runtime {
         // away rather than answer: that message goes as it is.
         let answers = ask.is_some() || (kind == hide_desk::commands::Kind::Message && !folded);
         let left_out = !answers && kind == hide_desk::commands::Kind::LeftOut;
+        // In the room, a command its agent listed that starts the session
+        // over never goes: the room starts over with `새 주제로 시작`, which
+        // carry and the summary read (mission-163, G5). Anywhere else it goes
+        // as any command does.
+        let restart = !answers
+            && kind == hide_desk::commands::Kind::Command
+            && self
+                .desk
+                .threads
+                .line(thread)
+                .is_some_and(|line| line.source == Some(crate::model::DeskThreadSource::Conversation))
+            && hide_desk::commands::restarts(
+                self.desk_restarts(agent),
+                self.agent_commands_of(agent),
+                text,
+            );
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
         // A reply to a stopped line goes ahead of it, alone, and the rest
         // stay stopped (PRD desk-queue B16).
         let once = line.paused;
-        if !left_out && !body.reply_room(line) {
+        if !left_out && !restart && !body.reply_room(line) {
             return Err("desk_queued_full");
         }
         // A follow-up in the thread can arrive before the room's
@@ -1885,6 +1906,21 @@ impl Runtime {
         // hotkey message's pick moves its thread only at its own turn
         // (`desk_hotkey_switch`).
         line.agent.get_or_insert(agent);
+        // A hotkey message that picks another agent or profile, first in a
+        // line its old account's sign-in refusal holds, is that choice's turn
+        // now: the old account's refusal holds only its own agent's messages
+        // (mission-163, with-hide/hide#4085 review m3).
+        if let Some(pick) = picked.filter(|pick| pick.agent.is_some())
+            && line.stopped == Some(ThreadStopped::SignIn)
+            && line.switch.is_none()
+            && (line.agent != pick.agent || line.profile != profiles::kept(pick.profile.clone()))
+        {
+            let pick = crate::model::DeskSelection {
+                profile: profiles::kept(pick.profile.clone()),
+                ..pick
+            };
+            conversation::go_on_with(line, body, pick);
+        }
         // A reply can release a process stop, but words alone cannot
         // prove that the account signed in again.
         if stopped.is_some() || line.held() && line.stopped != Some(ThreadStopped::SignIn) {
@@ -1904,6 +1940,20 @@ impl Runtime {
                 intent,
             });
             self.push_notice(thread, DeskNotice::CommandLeftOut, Some(agent), None);
+            return Ok(id);
+        }
+        if restart {
+            let id = body.conversation.next_id();
+            body.conversation.push(DeskItem::User {
+                id,
+                text: text.to_owned(),
+                at_ms: crate::links::now_ms(),
+                mentions,
+                attachments: files,
+                author,
+                intent,
+            });
+            self.push_notice(thread, DeskNotice::RestartInRoom, Some(agent), None);
             return Ok(id);
         }
         // It waits in its thread's line; `desk_dispatch`, the one place a
@@ -1966,6 +2016,16 @@ impl Runtime {
 
     /// The turn under way in `seat` ends as `outcome` says: requests the
     /// agent made in it end with it.
+    /// The commands `agent`'s definition names as starting its session over
+    /// (`[desk] restart`).
+    fn desk_restarts(&self, agent: AdapterId) -> &[String] {
+        #[cfg(test)]
+        if let Some(restarts) = &self.desk.restarts {
+            return restarts;
+        }
+        agent.restarts()
+    }
+
     fn desk_close_turn(&mut self, seat: usize, outcome: TurnOutcome) {
         self.close_approvals(seat);
         let ended = self
@@ -5013,6 +5073,12 @@ impl Runtime {
             choices: Choices::default(),
             grant: TEST_DESK_GRANT,
         });
+    }
+
+    /// Every agent names `restart` as starting its session over, in place
+    /// of the definitions (`[desk] restart`).
+    pub(in crate::runtime) fn test_restarts(&mut self, restart: &[&str]) {
+        self.desk.restarts = Some(restart.iter().map(|name| (*name).to_owned()).collect());
     }
 
     /// Thread `thread`'s agent and whether another one waits for its next
@@ -8696,6 +8762,65 @@ mod tests {
                 outcome: TurnOutcome::Done,
             });
         }
+    }
+
+    /// Mission-163, with-hide/hide#4085 review m3: a hotkey conversation
+    /// its agent's own sign-in refusal holds takes a message that picks
+    /// another, ready agent at once; that agent opens with the conversation
+    /// handed over, the old account stays refused, and the conversation
+    /// moves to the new agent once its session opened.
+    #[test]
+    fn a_hotkey_pick_of_a_ready_agent_goes_past_the_old_agent_s_sign_in_hold() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = super::thread_call::tests::started(root.path());
+        let pick = |agent: &str| json!({"agent": agent, "model": null, "effort": null, "profile": null});
+        let first = super::thread_call::tests::call(
+            &mut runtime,
+            json!({"send": {"text": "초안만 써 줘", "source": "hotkey", "pick": pick("claude")}}),
+        )
+        .unwrap();
+        let thread = first["thread"].as_u64().unwrap();
+        let turn = sent(&received);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::CLAUDE,
+            error: OpenError::Login,
+            turn: turn.tag,
+        });
+        assert_eq!(
+            runtime.desk.threads.line(thread).unwrap().stopped,
+            Some(ThreadStopped::SignIn)
+        );
+        // The refused message waits first in line for its own agent.
+        assert_eq!(runtime.desk.threads.body(thread).unwrap().queued.len(), 1);
+        super::thread_call::tests::call(
+            &mut runtime,
+            json!({"send": {"text": "Pi로 이어서", "source": "hotkey", "pick": pick("pi")}}),
+        )
+        .unwrap();
+        // The choice takes the line: the waiting message goes first, once,
+        // to the new agent, which opens with the conversation handed over.
+        let next = sent(&received);
+        assert_eq!((next.adapter, next.text.as_str()), (AdapterId::PI, "초안만 써 줘"));
+        assert!(next.resume.is_none());
+        assert_eq!(
+            runtime.desk.threads.line(thread).unwrap().agent,
+            Some(AdapterId::CLAUDE)
+        );
+        opened(&mut runtime, AdapterId::PI);
+        let line = runtime.desk.threads.line(thread).unwrap();
+        assert_eq!((line.agent, line.stopped), (Some(AdapterId::PI), None));
+        assert_eq!(
+            runtime.desk.sign_in.get(&(AdapterId::CLAUDE, None)),
+            Some(&false),
+            "the old account stays refused"
+        );
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: next.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let last = sent(&received);
+        assert_eq!((last.adapter, last.text.as_str()), (AdapterId::PI, "Pi로 이어서"));
+        assert!(runtime.desk.threads.body(thread).unwrap().queued.is_empty());
     }
 
     /// An open that failed for a turn `다시 시작` already ended gives back
