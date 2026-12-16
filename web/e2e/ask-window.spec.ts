@@ -124,7 +124,7 @@ test("a question from the small window joins the hotkey conversation, answers th
     await expect(page.locator("[data-desk-line]")).toHaveCount(0);
     await page.locator('[data-desk-glance-line="outside"]').click();
     const source = page.locator('[data-desk-outside-place="hotkey"]');
-    await expect(source).toContainText("Hotkey");
+    await expect(source).toContainText("Hide & Peek");
     await source.locator("[data-desk-thread-row]").click();
     const thread = page.locator("[data-hide-bot-thread]");
     await expect(thread).toContainText("What does this ask?");

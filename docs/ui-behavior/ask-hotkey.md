@@ -8,10 +8,10 @@
 Desktop owner: `desktop/src/main/ask/hotkey.ts` (`AskHotkey`, `AskSwitch`), `desktop/src/main/menu.ts` (`askHotkeyItem`), `desktop/src/main/tray.ts`, `desktop/src/main/index.ts`.
 Web owner: `web/src/settings/LabsTab.tsx`, `web/src/askHotkey.ts`.
 
-Ask with a hotkey lets the operator press a chord anywhere, pick what is on the screen and ask Hide about it.
+Ask with a hotkey, shown to a person as **Hide & Peek** in every language (operator decision, 2026-12-16; only the line beside the name is translated, and a name in code, a file, an event or a comment keeps `Ask with a hotkey`), lets the operator press a chord anywhere, pick what is on the screen and ask Hide about it.
 The chord is ⌘⇧Space on macOS and Ctrl+Shift+Space on Windows.
 It is off until the operator turns it on in [Settings › 실험실](settings.md#labs), the one place that offers it while it is off (operator decision, 2026-12-15: only people who turn it on themselves have it, until it is steady enough for everyone); the choice is kept in `ask-hotkey.json` in the profile, its one owner, and taken again at the next launch, so someone who had it on keeps it.
-While it is on, the checkable `⌘⇧Space 단축키로 묻기` item stands under Settings in the app menu (Windows: in the tray's menu too) and turns it off from there, and Settings follows; the item for the arrow a background press shows ([ask-window.md](ask-window.md#acting-inside-another-app-hide-app)) stands under it.
+While it is on, the checkable `Hide & Peek` item, the chord beside it as the menu shows an accelerator (`registerAccelerator: false`, the global shortcut owns the press), stands under Settings in the app menu (Windows: in the tray's menu too) and turns it off from there, and Settings follows; the item for the arrow a background press shows ([ask-window.md](ask-window.md#acting-inside-another-app-hide-app)) stands under it.
 While it is off the app has nothing of it: no item in a menu, no tray icon, no chord, no window made ahead, no run of agent-desktop, no permission asked for, and `hide app` is refused `host_unavailable`, saying where it is turned on; turning it off takes the overlay and the small window away at once, and with them the arrow and every question that waits for the operator's word before Hide uses the screen (`AskSwitch`, the one switch all of it asks; `AskHost.turnOff`, `Takeover.off`).
 When another app already holds the chord the switch goes back to off, stored off, and its row in Settings says why; at a launch, where no one is looking at Settings, a system notification says so (`ask.hotkey_taken` in the host log).
 Only Windows says so: macOS gives one chord to two apps and refuses neither, so there the switch turns on (measured on 15.1).
@@ -72,7 +72,7 @@ The overlay windows are made again when a display is added, removed or changed, 
 While the overlay is up, the apps under it neither scroll nor resize, by design: the pick is of the moment of the press.
 Escape belongs to the pick from the press until the pick ends, wherever the keyboard is.
 Every end of a pick (Escape, the small window's close or its `endPicking`, the switch going off, quit) stops what is still being read for it.
-When the overlay, the small window's page or the window list cannot be had, the pick ends, a system notification says so, and the next press makes them again.
+When the overlay, the small window's page or the window list cannot be had, the pick ends, a system notification says so (titled `Hide & Peek을 열지 못했어요` in Korean), and the next press makes them again.
 The small window opens where the operator picked, on that display: over a window, from where the face stood beside the pointer; beside a region or an element, clear of it on the side nearest the pointer that has room for the card with its picture, so the card never changes sides as the picture comes in.
 A quit waits, at most three seconds, for the pick's children to exit and the reader's state to go, in the same wait the browser control's cleanup holds; a stop that runs out of time is logged and the next start clears what it left.
 The pick ends when the page says the question went out (`endPicking`): the overlay goes, the app under it takes the mouse at once, and the small window stays for the answer in the Space it was asked in; the chord starts a new pick.

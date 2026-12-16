@@ -52,6 +52,13 @@ it("shows the app's own switch, turns it, and follows the app wherever it was tu
   expect(toggle.getAttribute("aria-checked")).toBe("true");
 });
 
+it("names the feature Hide & Peek and its note says which chord to press", async () => {
+  const container = await page(true, { on: false, chord: "⌘⇧Space", taken: false });
+  expect(container.textContent).toContain("Hide & Peek");
+  expect(container.textContent).toContain("In any app, press ⌘⇧Space, pick what's on the screen and ask Hide.");
+  expect(container.textContent).not.toContain("Ask with a hotkey");
+});
+
 it("says on its row why it stayed off when another app holds the chord", async () => {
   const container = await page(true, { on: false, chord: "Ctrl+Shift+Space", taken: true });
   expect(container.querySelector("[data-ask-hotkey-taken]")!.textContent).toBe("Another app uses Ctrl+Shift+Space, so this stays off.");
