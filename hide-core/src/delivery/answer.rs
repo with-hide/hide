@@ -553,7 +553,7 @@ mod tests {
         }
         assert_eq!(
             schemas["agent"]["definitions"]["Runtime"]["enum"],
-            json!(["running", "asleep", "closed", "ended"])
+            json!(["running", "asleep", "closed", "background", "ended"])
         );
     }
 
