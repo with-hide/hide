@@ -553,7 +553,7 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
           <AskCard platform={platform}>
             <AskHead platform={platform} canOpen={talk !== undefined || Boolean(box.draft)} onMove={noop} onOpen={noop} onHide={noop} />
             {talk ? <div className="px-xs pt-sm pb-xs"><DeskChat size="window" jobs={{}} agents={[]} {...talk} {...CHAT_ACTIONS} /></div> : null}
-            <AskBox update={null} draft="" platform={platform} onChange={noop} onSend={noop} onRemove={noop} bar={<DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />} {...box} />
+            <AskBox update={null} draft="" onChange={noop} onSend={noop} onRemove={noop} bar={<DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />} {...box} />
           </AskCard>
         </div>
       ))}

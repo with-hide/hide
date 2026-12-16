@@ -31,11 +31,13 @@ pub(crate) enum WorkerLife {
 
 impl WorkerLife {
     /// A registration's life (`coordination::life`) as these rules read it:
-    /// a closed one has ended.
+    /// a closed one has ended, and one whose conversation went on in its
+    /// agent's background session still works (`worker_life` hands it on
+    /// as running).
     pub(crate) fn of(life: crate::delivery::answer::Runtime) -> Self {
         use crate::delivery::answer::Runtime as Life;
         match life {
-            Life::Running => Self::Running,
+            Life::Running | Life::Background => Self::Running,
             Life::Asleep => Self::Asleep,
             Life::Ended | Life::Closed => Self::Ended,
         }

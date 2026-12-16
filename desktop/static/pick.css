@@ -157,14 +157,7 @@ html[data-platform="win32"] #hover[data-kind="window"] {
   animation: none;
 }
 
-/* The whole-window click, said in small words after the question. */
-#face small {
-  font-size: var(--text-micro);
-  color: var(--muted-foreground);
-}
-
-#face[data-dragging="true"] span,
-#face[data-dragging="true"] small {
+#face[data-dragging="true"] span {
   display: none;
 }
 

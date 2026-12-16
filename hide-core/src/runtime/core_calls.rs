@@ -584,8 +584,15 @@ impl Runtime {
                 Some(record) => Outcome::Taken {
                     recipient: agent_of(record),
                 },
+                // Why it came back travels with it: an agent in its
+                // background is not one that ended.
                 None => Outcome::Refused {
-                    reason: NO_RECIPIENT.into(),
+                    reason: if kept.ended_in_background() {
+                        crate::delivery::IN_BACKGROUND
+                    } else {
+                        NO_RECIPIENT
+                    }
+                    .into(),
                 },
             }));
         }
@@ -925,6 +932,9 @@ fn note_body(recipient: &str, kind: &str, letter: &str, reason: &str) -> String 
         "capacity" => "that machine holds as many letters as it can",
         MACHINE_NOT_PERMITTED => "that machine does not let this one write to its agents first",
         NO_RECIPIENT => "its agent ended and no agent took its place",
+        crate::delivery::IN_BACKGROUND => {
+            "its agent moved its conversation to its own background session, outside its pane, where no letter reaches it"
+        }
         "target_unavailable" | "target_ambiguous" | "target_identity_changed" => {
             "that machine found no single agent by that id or name"
         }

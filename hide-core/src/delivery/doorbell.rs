@@ -122,6 +122,11 @@ pub(crate) enum Hold {
     /// The operator's own words wait in the pane's line: they go first, and
     /// the bell at the rest after the turn they start (PRD desk-queue D-13).
     Queued,
+    /// The agent moved its conversation to its own background session,
+    /// outside its pane (`Runtime::in_background`): what the pane shows is
+    /// not its conversation, so nothing is typed there, and the store ends
+    /// its letters (with-hide/hide#4066).
+    Background,
 }
 
 impl Hold {
@@ -164,6 +169,7 @@ impl Hold {
             Self::ComposerUnreadable => "composer_unreadable",
             Self::Rides => "rides_next_handover",
             Self::Queued => "operator_line_first",
+            Self::Background => "in_background",
         }
     }
 }

@@ -125,7 +125,7 @@ async function press(key: string, over: KeyboardEventInit = {}) {
 it("draws the pick as the box's chip and sends nothing on an empty Enter", async () => {
   await render();
   await act(async () => push(ready("p1")));
-  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("Slack · whole window");
+  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("Slack · whole app");
   await press("Enter");
   await type("   ");
   await press("Enter");
@@ -202,7 +202,7 @@ it("sends the words with the picture and the read to the hotkey conversation on 
   expect(calls.sends).toHaveLength(1);
   expect(calls.sends[0]).toMatchObject({ bot: "hide", text: "이거 뭐야?", source: "hotkey", stages: ["r-0"] });
   expect((calls.sends[0] as { context: string }).context).toContain('"배포 몇 시?"');
-  expect((calls.staged[0] as { name: string }[])[0]!.name).toBe("Slack · whole window.jpg");
+  expect((calls.staged[0] as { name: string }[])[0]!.name).toBe("Slack · whole app.jpg");
   expect(bridge.endPicking).toHaveBeenCalledOnce();
   expect(bridge.close).not.toHaveBeenCalled();
   expect(box().value).toBe("");
@@ -232,7 +232,7 @@ it("hides on Esc and keeps the words for the next press", async () => {
   expect(calls.sends).toEqual([]);
   await act(async () => push(ready("p2", "KakaoTalk")));
   expect(box().value).toBe("쓰던 글");
-  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · whole window");
+  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · whole app");
 });
 
 it("sends with no attachment once the chip's × was pressed, until the next press", async () => {
@@ -316,11 +316,11 @@ it("brings a pick back with the words kept when the operator picks again after �
   await act(async () => push(ready("p1", "Slack", 1)));
   expect(document.querySelector("[data-ask-target]")).toBeNull();
   await act(async () => push(ready("p1", "KakaoTalk", 2)));
-  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · whole window");
+  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · whole app");
   expect(box().value).toBe("이거 뭐야?");
   await press("Enter");
   expect(calls.sends).toHaveLength(1);
-  expect((calls.staged[0] as { name: string }[])[0]!.name).toBe("KakaoTalk · whole window.jpg");
+  expect((calls.staged[0] as { name: string }[])[0]!.name).toBe("KakaoTalk · whole app.jpg");
 });
 
 it("sends a message pressed while the pick is read once the read ends", async () => {
@@ -420,7 +420,7 @@ it("leaves the next press's words, pick and window alone when an earlier send's 
   await type("같은 글");
   await act(async () => release());
   expect(box().value).toBe("같은 글");
-  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · whole window");
+  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · whole app");
   expect(bridge.endPicking).not.toHaveBeenCalled();
   expect(bridge.openHide).not.toHaveBeenCalled();
   expect(bridge.close).toHaveBeenCalledOnce();
@@ -544,7 +544,7 @@ it("leaves a new pick of the same press alone when an earlier send's answer come
   await press("Enter");
   await act(async () => push({ ...ready("p1", "KakaoTalk", 1), state: "reading", bundle: null }));
   await act(async () => release());
-  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · whole window");
+  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · whole app");
   expect(bridge.endPicking).not.toHaveBeenCalled();
 });
 
@@ -629,7 +629,7 @@ it("starts each press with its pick and no talk, and goes on from the bot's last
 it("draws the sent message as a bubble under its pick, its answer under the bot's one line, and leaves the steps to Hide", async () => {
   const call = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "t", title: "Bash", kind: "execute", status: "completed", rawInput: { command: "hide app read" } } };
   conversationOf([
-    { kind: "user", id: 7, text: "이거 뭐야?", at_ms: 7, mentions: [], attachments: [{ name: "Slack · whole window.jpg", bytes: 3, path: "/state/attachments/6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b-0-Slack · whole window.jpg" }] },
+    { kind: "user", id: 7, text: "이거 뭐야?", at_ms: 7, mentions: [], attachments: [{ name: "Slack · whole app.jpg", bytes: 3, path: "/state/attachments/6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b-0-Slack · whole app.jpg" }] },
     { kind: "reply", id: 8, agent: "claude", text: "배포 시간이에요.", at_ms: new Date(2026, 11, 22, 14, 14).getTime(), state: "done", thought_ms: 1200, lines: [call], mentions: [], missions: [] },
   ]);
   calls.answers.push({ ok: true, value: { thread: 4, item: 7 } });
@@ -640,7 +640,7 @@ it("draws the sent message as a bubble under its pick, its answer under the bot'
   await settle();
   const talk = document.querySelector("[data-ask-conversation]")!;
   const mine = talk.querySelector('[data-desk-message="me"]')!;
-  expect(mine.querySelector("[data-ask-picked]")!.textContent).toBe("Slack · whole window");
+  expect(mine.querySelector("[data-ask-picked]")!.textContent).toBe("Slack · whole app");
   expect(mine.querySelector("[data-my-face], time")).toBeNull();
   expect(talk.querySelector('[data-desk-message="bot"] [data-desk-message-head]')!.textContent).toBe("Hide2:14 PM");
   // The call it made is Hide's window's to show.
@@ -768,11 +768,11 @@ it("names a pick that had no picture, in the box and over the message it went wi
   await render();
   await act(async () => push({ ...ready("p1"), bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, image: "failed" } } }));
   expect(document.querySelector("[data-ask-picture]")).toBeNull();
-  expect(document.querySelector("[data-ask-target]")!.textContent).toBe("Slack · whole window1 line");
+  expect(document.querySelector("[data-ask-target]")!.textContent).toBe("Slack · whole app1 line");
   await type("요약해 줘");
   await press("Enter");
   await settle();
-  expect(document.querySelector('[data-desk-message="me"] [data-ask-picked]')!.textContent).toBe("Slack · whole window");
+  expect(document.querySelector('[data-desk-message="me"] [data-ask-picked]')!.textContent).toBe("Slack · whole app");
 });
 
 it("keeps the next press's talk empty when an earlier press's send is answered late", async () => {

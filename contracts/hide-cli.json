@@ -89,6 +89,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -455,6 +456,13 @@
                             "type": "string"
                         },
                         {
+                            "description": "Left open: the agent moved its conversation to its own background session, outside the pane, and the pane shows that session, another one or the agent's list of them, which closing it would not end.",
+                            "enum": [
+                                "background"
+                            ],
+                            "type": "string"
+                        },
+                        {
                             "description": "Left open: the registration is from before Hide recorded its pane's terminal, and no agent shows in the pane, so nothing proves the pane is still the registration's.",
                             "enum": [
                                 "left"
@@ -468,6 +476,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -861,6 +870,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -1307,6 +1317,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -3708,7 +3719,7 @@
                     "type": "object"
                 },
                 "PsState": {
-                    "description": "The row's mark as every surface draws it (docs/status-model.md, The mark), `disconnected` for a row on a device that does not answer, `closed` for a registration whose pane was closed for Reopen closed, and `ended` for an ended registration.",
+                    "description": "The row's mark as every surface draws it (docs/status-model.md, The mark), `disconnected` for a row on a device that does not answer, `closed` for a registration whose pane was closed for Reopen closed, `background` for a registration whose agent moved its conversation to its own background session outside its pane, and `ended` for an ended registration.",
                     "enum": [
                         "turn",
                         "look",
@@ -3720,6 +3731,7 @@
                         "unknown",
                         "asleep",
                         "closed",
+                        "background",
                         "disconnected",
                         "ended"
                     ],
@@ -3821,6 +3833,13 @@
                             "description": "Another conversation runs in the pane now, so it was left open.",
                             "enum": [
                                 "other_agent"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Left open: the agent moved its conversation to its own background session, outside the pane, and the pane shows that session, another one or the agent's list of them, which closing it would not end.",
+                            "enum": [
+                                "background"
                             ],
                             "type": "string"
                         },
@@ -4097,6 +4116,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -9293,7 +9313,8 @@
                 "outbox_unavailable",
                 "participant_registering",
                 "recipient_not_agent",
-                "sender_not_registered"
+                "sender_not_registered",
+                "target_in_background"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -9374,7 +9395,8 @@
                 "outbox_unavailable",
                 "participant_registering",
                 "recipient_not_agent",
-                "sender_not_registered"
+                "sender_not_registered",
+                "target_in_background"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -14352,7 +14374,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:089604aa4bef2437f873f86db60e31c066402fe2e06d3665c1695c805febcbe7",
+    "digest": "sha256:ca9a3fe4be197c6f82680956a5372d6c6d7dd9c1193caac8a131f5ac586e370c",
     "envelopes": {
         "access": {
             "answer": "value",

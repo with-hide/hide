@@ -206,6 +206,9 @@ impl StateFacts {
             pending,
         } = self;
         let resting = matches!(life, Some(Life::Asleep | Life::Closed | Life::Ended));
+        // The conversation runs on in the agent's background session, which
+        // Hide does not read: the pane's row is what the pane shows, not it.
+        let unknown = unknown || life == Some(Life::Background);
         let activity = match &row {
             _ if resting => Activity::Stopped,
             Some(row) if !unknown => match row.turn.phase {

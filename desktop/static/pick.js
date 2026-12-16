@@ -11,9 +11,10 @@
 // each change of what it outlines (which reads an unread window, and is what typing without a pick asks about),
 // the start of a drag, a click, with the ids of what it outlined there, or a finished drag, in screen DIPs. The keyboard
 // never comes here: the window cannot be focused, and Escape is the host's.
-// Held down with the system's own modifier (⌘ on macOS, Ctrl on Windows), the pointer outlines and a click picks the
-// whole window under it, whatever element it is over: the overlay takes every click while it is up, so the app under it
-// never sees that modifier's click.
+// The whole window comes first: before anything is picked the pointer outlines, and a click picks, the window under it
+// alone. Once a pick stands, the elements of its window are outlined and a click there narrows the pick to one; any
+// other window is still outlined, and picked, whole. A drag picks a region at any time. The overlay takes every click
+// while it is up, so the app under it never sees one.
 "use strict";
 
 // A press that moves less than this many DIPs is a click; the main process takes the page's call (`ask/pick.ts`).
@@ -28,8 +29,6 @@ let press = null;
 let lastPoint = null;
 /** The window and element last told to the host as outlined. */
 let told = "";
-/** The whole-window modifier was held at the pointer's last move. */
-let whole = false;
 
 const target = document.getElementById("target");
 const targetTag = document.getElementById("target-tag");
@@ -39,7 +38,6 @@ const drag = document.getElementById("drag");
 const dragLabel = document.getElementById("drag-label");
 const face = document.getElementById("face");
 const faceWords = document.getElementById("face-words");
-const faceWhole = document.getElementById("face-whole");
 const dims = ["top", "bottom", "left", "right"].map((side) => document.getElementById(`dim-${side}`));
 
 /**
@@ -177,9 +175,14 @@ function elementAt(win, x, y) {
   return null;
 }
 
-/** Whether `event` holds the whole-window modifier: ⌘ on macOS, Ctrl on Windows. */
-function wholeWindow(event) {
-  return state.platform === "darwin" ? event.metaKey : event.ctrlKey;
+/**
+ * What the page outlines, and a click picks, at a point: the window under it, and an element of it only when that window
+ * is the one already picked, so the first click takes the whole window and a second one inside it narrows the pick.
+ */
+function outlineAt(x, y) {
+  const under = windowAt(x, y);
+  const picked = state.target && state.target.windowId;
+  return { under, el: under && picked === under.id ? elementAt(under, x, y) : null };
 }
 
 function screenPoint(event) {
@@ -222,8 +225,7 @@ function tellOutline(under, el) {
 
 function updateHover(point) {
   if (!state || !point) return;
-  const under = windowAt(point.x, point.y);
-  const el = whole ? null : elementAt(under, point.x, point.y);
+  const { under, el } = outlineAt(point.x, point.y);
   tellOutline(under, el);
   if (!under) {
     hideHover();
@@ -269,7 +271,6 @@ function clear() {
   press = null;
   lastPoint = null;
   told = "";
-  whole = false;
   for (const element of [target, targetTag, hover, hoverLabel, drag, dragLabel, face]) element.hidden = true;
   for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
   window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.hidePick.pointer("cleared", 0, 0)));
@@ -284,13 +285,10 @@ window.hidePick.onState((next) => {
     press = null;
     lastPoint = next.pointer;
     told = "";
-    // A modifier held at an earlier press says nothing of this one until the pointer moves or clicks.
-    whole = false;
     hideHover();
   }
   state = next;
   faceWords.textContent = next.words.face;
-  faceWhole.textContent = next.words.whole;
   if (document.documentElement) {
     if (document.documentElement.classList) document.documentElement.classList.toggle("dark", Boolean(next.dark));
     if (document.documentElement.dataset) document.documentElement.dataset.platform = next.platform || "";
@@ -308,7 +306,6 @@ document.addEventListener("mousemove", (event) => {
   if (!state) return;
   const point = screenPoint(event);
   lastPoint = point;
-  whole = wholeWindow(event);
   if (press && (Math.abs(point.x - press.x) >= DRAG_THRESHOLD || Math.abs(point.y - press.y) >= DRAG_THRESHOLD) && !press.dragging) {
     press.dragging = true;
     window.hidePick.pointer("drag", point.x, point.y);
@@ -355,9 +352,7 @@ document.addEventListener("mouseup", (event) => {
   if (dragged) window.hidePick.pointer("region", press.x, press.y, point.x, point.y);
   else {
     // The click picks what this page outlines at the point, by the same test as the hover, so the two never differ.
-    whole = wholeWindow(event);
-    const under = windowAt(point.x, point.y);
-    const el = whole ? null : elementAt(under, point.x, point.y);
+    const { under, el } = outlineAt(point.x, point.y);
     window.hidePick.pointer("click", point.x, point.y, under ? under.id : null, el ? el.id : null);
   }
   press = null;

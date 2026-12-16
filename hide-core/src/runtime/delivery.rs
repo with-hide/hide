@@ -379,6 +379,7 @@ impl Runtime {
         labels: Option<&LabelOverlay>,
     ) -> ObservedPass {
         self.continue_moved_registrations(device, payload, host_scope);
+        self.lay_agents_in_background(device, labels);
         self.delivery_observe_generation += 1;
         let generation = self.delivery_observe_generation;
         let now = unix_milliseconds();
@@ -2226,6 +2227,16 @@ impl Runtime {
         }
     }
 
+    /// Whether `target` names a live agent that moved its conversation to
+    /// its own background session (`Runtime::in_background`).
+    fn named_in_background(&self, target: &Target) -> bool {
+        match target {
+            Target::Agent(record) => !record.ended && self.in_background(&record.actor),
+            Target::Observed(observation) => self.in_background(&observation.actor),
+            Target::Spawn | Target::Core(_) => false,
+        }
+    }
+
     /// The agent `target` reaches now: the one its registration's identity
     /// runs as, and for a letter (`asleep`) one Hide put to sleep, which
     /// takes letters that wait for its wake (PRD mission-worker-sleep B1),
@@ -2705,6 +2716,16 @@ impl Runtime {
                     hide_node_link::panes::PullPoint::Tool | hide_node_link::panes::PullPoint::TurnEnd,
                 ..
             } => self.delivery_observations.get(actor_pane).cloned(),
+            // No letter reaches an agent that moved its conversation to its
+            // own background session: it is refused at once with why, never
+            // stored to be typed into whatever its pane shows (#4066).
+            Command::Send { .. }
+                if named
+                    .as_ref()
+                    .is_some_and(|named| self.named_in_background(named)) =>
+            {
+                return Err(crate::delivery::IN_BACKGROUND.into());
+            }
             Command::Send { .. } | Command::WatchStart { .. } | Command::WatchAssign { .. } => {
                 let first = named
                     .as_ref()
@@ -3447,6 +3468,9 @@ impl Runtime {
         if !current.actor.same_identity(recipient) {
             return Err(Hold::Session);
         }
+        if self.in_background(recipient) {
+            return Err(Hold::Background);
+        }
         // The operator's own words that wait for this rest go before it; a
         // bell the doorbell lets into a turn (five minutes, `--now`) rings
         // as it did (PRD desk-queue D-13).
@@ -3489,6 +3513,9 @@ impl Runtime {
             .ok_or(Hold::Absent)?;
         if !current.actor.same_identity(&observed.actor) {
             return Err(Hold::Session);
+        }
+        if self.in_background(&current.actor) {
+            return Err(Hold::Background);
         }
         if current.status != observed.status
             || current.state_change_seq != observed.state_change_seq

@@ -228,6 +228,13 @@ fn close(client: &Client, record: &AgentRecord) -> Result<(PaneEnd, Conversation
     };
     let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
     let lock = || runtime.lock().map_err(|_| "delivery_unavailable");
+    // The agent's conversation runs on in its own background session, which
+    // the pane may be showing to the operator: the pane is left as it is,
+    // and the answer says why (with-hide/hide#4066).
+    if lock()?.in_background(&record.actor) {
+        logged("left", Some("in_background"));
+        return Ok((PaneEnd::Background, ConversationEnd::None));
+    }
     let plan = lock()?.end_pane_plan(&record.actor.pane_id, record.actor.session.as_deref());
     let keep = match plan {
         EndPlan::OtherAgent => {

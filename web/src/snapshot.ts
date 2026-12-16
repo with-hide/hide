@@ -503,9 +503,17 @@ export type PaneChildren = {
 /**
  * Why a session is not connected: `codex_shared_server`, `started_before_hide`, `setup_needed` (fix it in Settings, no
  * Reopen), `update_agent` (the machine's copy of the agent is older than Hide's minimum; `update` says how to update it),
- * or `session_unreadable` (Hide cannot read the session, so letters and mission answers to it wait; a new session fixes it).
+ * `session_unreadable` (Hide cannot read the session, so letters and mission answers to it wait; a new session fixes it),
+ * or `in_background` (the agent moved its conversation to its own background session outside the pane, so no letter
+ * reaches it; resuming the session in the pane brings it back, no Reopen).
  */
-export type PaneConnectionReason = "codex_shared_server" | "started_before_hide" | "setup_needed" | "update_agent" | "session_unreadable";
+export type PaneConnectionReason =
+  | "codex_shared_server"
+  | "started_before_hide"
+  | "setup_needed"
+  | "update_agent"
+  | "session_unreadable"
+  | "in_background";
 
 /** `PaneConnectionSnapshot`: `reason` is present exactly when `connected` is false; `reopen` is the last Reopen of the pane. */
 export type PaneConnection = {

@@ -351,6 +351,12 @@ impl Actor {
     }
 }
 
+/// Why no letter reaches an agent that moved its conversation to its own
+/// background session, outside its pane (Claude Code's `/bg` or `←`): a send
+/// to it is refused with it, and a letter that waited for it ends
+/// `no_recipient` keeping it as its `bell_failure` (with-hide/hide#4066).
+pub const IN_BACKGROUND: &str = "target_in_background";
+
 /// What a command refused `native_identity_required` tells its caller to
 /// do: the agent, its own or the one it names, has no session because that
 /// agent's hook never reported one, so the same command fails the same way

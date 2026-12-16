@@ -94,7 +94,7 @@ test("a question from the small window joins the hotkey conversation, answers th
     await host.push(pick("p1"));
     const box = ask.locator("[data-desk-composer-input]");
     await expect(box).toBeFocused();
-    await expect(ask.locator("[data-ask-target-name]")).toHaveText("Slack · whole window");
+    await expect(ask.locator("[data-ask-target-name]")).toHaveText("Slack · whole app");
 
     // An empty Enter sends nothing.
     await box.press("Enter");
@@ -128,7 +128,7 @@ test("a question from the small window joins the hotkey conversation, answers th
     await source.locator("[data-desk-thread-row]").click();
     const thread = page.locator("[data-hide-bot-thread]");
     await expect(thread).toContainText("What does this ask?");
-    await expect(thread.locator('[data-desk-attachment-open="Slack · whole window.jpg"], [role="img"][aria-label="Slack · whole window.jpg"]')).toHaveCount(1);
+    await expect(thread.locator('[data-desk-attachment-open="Slack · whole app.jpg"], [role="img"][aria-label="Slack · whole app.jpg"]')).toHaveCount(1);
     const number = await thread.getAttribute("data-hide-bot-thread");
 
     // ⌘Enter from the next press: the same conversation, and Hide's window comes to it from another screen.

@@ -1852,14 +1852,17 @@ fn registering(ledger: &Ledger, caller: &Actor, running: Option<&str>) -> bool {
     })
 }
 
-/// The live registrations whose agent Hide put to sleep, and those whose
-/// pane was closed for Reopen closed, by id, as the runtime reads them under
-/// its lock (`Runtime::sleeping_registrations`), and the profile each live
-/// agent runs with, as its row names it (`Runtime::registration_profiles`).
+/// The live registrations whose agent Hide put to sleep, those whose pane
+/// was closed for Reopen closed, and those whose agent moved its
+/// conversation to its own background session, by id, as the runtime reads
+/// them under its lock (`Runtime::sleeping_registrations`), and the profile
+/// each live agent runs with, as its row names it
+/// (`Runtime::registration_profiles`).
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct RegistrationFacts {
     pub(crate) asleep: std::collections::BTreeSet<String>,
     pub(crate) closed: std::collections::BTreeSet<String>,
+    pub(crate) background: std::collections::BTreeSet<String>,
     pub(crate) profiles: std::collections::BTreeMap<String, String>,
 }
 
@@ -1869,14 +1872,17 @@ impl RegistrationFacts {
     pub(crate) const NONE: Self = Self {
         asleep: std::collections::BTreeSet::new(),
         closed: std::collections::BTreeSet::new(),
+        background: std::collections::BTreeSet::new(),
         profiles: std::collections::BTreeMap::new(),
     };
 }
 
 /// Where a registration's agent is in its life: ended with its record,
 /// asleep while Hide holds it asleep, closed while its pane is closed and
-/// Reopen closed can bring it back, running otherwise. The one decision
-/// `hide agent list`, `hide agent show` and `hide ps` answer from.
+/// Reopen closed can bring it back, in the background while the agent runs
+/// its conversation in its own background session outside the pane, running
+/// otherwise. The one decision `hide agent list`, `hide agent show` and
+/// `hide ps` answer from.
 pub(crate) fn life(record: &AgentRecord, sleeping: &RegistrationFacts) -> Runtime {
     if record.ended {
         Runtime::Ended
@@ -1884,6 +1890,8 @@ pub(crate) fn life(record: &AgentRecord, sleeping: &RegistrationFacts) -> Runtim
         Runtime::Asleep
     } else if sleeping.closed.contains(&record.id) {
         Runtime::Closed
+    } else if sleeping.background.contains(&record.id) {
+        Runtime::Background
     } else {
         Runtime::Running
     }
@@ -1941,7 +1949,9 @@ pub(crate) fn agent_view(
         profile: sleeping.profiles.get(&record.id).cloned(),
         runtime,
         // Only a running agent has a connection; a sleeping one has none
-        // until it wakes (status-model.md, Not connected).
+        // until it wakes, and one in its background none while its
+        // conversation runs outside its pane (status-model.md, Not
+        // connected).
         connection: if runtime == Runtime::Running {
             Connection::Connected
         } else {

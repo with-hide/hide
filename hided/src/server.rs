@@ -1857,6 +1857,11 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "target_unavailable" => {
             "No agent answers to that; a bare pane ID names a pane on your own machine. Find the recipient in hide agent list and send to its name or registration ID"
         }
+        // Its agent moved its conversation to its own background session
+        // (Claude Code's /bg or the agent list): `runtime: background`.
+        "target_in_background" => {
+            "That agent moved its conversation to its own background session, outside its pane, so no letter can reach it; hide agent show names it with runtime background. It is reachable again once its session is resumed in its pane, so tell the operator instead if it matters now"
+        }
         "no_parent" => {
             "You have no parent: no agent answers for you, so your work is the operator's to read; send to a named agent from hide agent list instead"
         }
@@ -7996,6 +8001,7 @@ mod tests {
             "session_too_long",
             "target_ambiguous",
             "target_unavailable",
+            "target_in_background",
             "no_parent",
             "participant_registering",
             "codex_capability_unknown",
