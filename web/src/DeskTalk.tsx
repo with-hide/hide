@@ -41,7 +41,7 @@ import { outsideReaches } from "./externalTools";
 import { useInterfaceTranslation } from "./i18n/client";
 import { withParticle } from "./i18n/particle";
 import { allAgents, agentsByPane } from "./paneAgents";
-import { localDeviceId, type DeskAgent, type DeskAgentId, type DeskBot, type DeskGlanceFile, type DeskThreadBlocked, type DeskThreadMade, type DeskThreadRow } from "./snapshot";
+import { localDeviceId, type DeskAgent, type DeskAgentId, type DeskBot, type DeskGlanceFile, type DeskThreadBlocked, type DeskThreadMade, type DeskThreadPage, type DeskThreadRow } from "./snapshot";
 import { startRequestId } from "./startAnswer";
 import { startTargets } from "./startTargets";
 import { FixCommand } from "./settings/FixCommand";
@@ -576,7 +576,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
                   {agentContinues(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={started} onPick={(id) => { send.goOn(id, queued.length > 0); unfold(); }} /> : null}
                 </span>
               ) : !row ? bar : agent && desk && thread !== null ? (
-                <DeskAgentBar fixed fixedHint={centre ? t("desk.talk.agentFixed") : undefined} agents={desk.agents} selection={{ agent: agent.id, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }} choice={page?.choice} usage={usage} onAgent={(_, profile) => actions.deskThreadSelect(thread, null, null, profile)} onModel={(model) => actions.deskThreadSelect(thread, model, null)} onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)} />
+                <ThreadAgentBar thread={thread} agents={desk.agents} agent={agent.id} page={page} usage={usage} actions={actions} />
               ) : null}
             </DraftComposer>
           </div>
@@ -584,6 +584,35 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
       </div>
       )}
     </FileDropZone>
+  );
+}
+
+/**
+ * A thread's and the room's agent bar (mission-163): the agent, its profile, model and effort the next turn runs on. Another
+ * agent picked here waits for the next turn and the thread moves once its session opened (`page.switch`), so the bar shows
+ * that pick with a hint that it answers from the next message; picking the thread's own agent again drops it.
+ */
+function ThreadAgentBar({ thread, agents, agent, page, usage, actions }: { thread: number; agents: readonly DeskAgent[]; agent: DeskAgentId; page: DeskThreadPage | null | undefined; usage: Parameters<typeof DeskAgentBar>[0]["usage"]; actions: Actions }) {
+  const { t } = useInterfaceTranslation();
+  const switching = page?.switch?.agent ? page.switch : null;
+  const selection = switching
+    ? { agent: switching.agent, model: switching.model, effort: switching.effort, profile: switching.profile ?? null }
+    : { agent, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null };
+  const chosen = switching ? agents.find((one) => one.id === switching.agent) : undefined;
+  const pick = (next: { agent: DeskAgentId; model?: string | null; effort?: string | null; profile?: string }) => actions.deskThreadSwitch(thread, next);
+  return (
+    <span className="flex min-w-0 items-center gap-xs" data-desk-switch={switching?.agent ?? undefined}>
+      {chosen ? <span className="min-w-0 truncate text-micro text-muted-foreground" data-desk-switch-next={chosen.id}>{t("desk.switch.next")}</span> : null}
+      <DeskAgentBar
+        agents={agents}
+        selection={selection}
+        choice={switching ? undefined : page?.choice}
+        usage={usage}
+        onAgent={(id, profile) => pick({ agent: id, profile })}
+        onModel={(model) => (switching ? pick({ agent: selection.agent!, model, effort: selection.effort, profile: selection.profile ?? undefined }) : actions.deskThreadSelect(thread, model, null))}
+        onEffort={(effort) => (switching ? pick({ agent: selection.agent!, model: selection.model, effort, profile: selection.profile ?? undefined }) : actions.deskThreadSelect(thread, null, effort))}
+      />
+    </span>
   );
 }
 

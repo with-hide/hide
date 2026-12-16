@@ -1,4 +1,4 @@
-import { PanelRightIcon, SettingsIcon } from "lucide-react";
+import { EllipsisIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { DividerGrip } from "../../LaneDivider";
 import { holdShellDrag } from "../../shellDrag";
@@ -15,6 +15,7 @@ import type { NowPart } from "../../deskNow";
 import { NowButton } from "./glance-now";
 import { FileDropZone } from "./file-drop";
 import { ESCAPE_PLACE } from "../../escapeStops";
+import { EntryDropdown, type MenuEntry } from "../entry-menu";
 
 /** One arrow key on a focused edge moves it this many pixels, as the lane's divider does. */
 const EDGE_STEP = 32;
@@ -23,19 +24,21 @@ const EDGE_STEP = 32;
  * The room's head (PRD hide-bot-threads B4; Hide Bot 2 B7, B11; drawing ⑪ ①; operator decision 2026-12-10, thread #85):
  * the bot's face and name, and at the
  * right the bot's threads in 내 차례, 읽을 것 and 작업 중 as one pill (`NowButton`), whose press brings 개요 to the
- * right at its top, then `⚙`, the bot's settings, which stands in this head whatever the right shows, 개요 folded or a thread
+ * right at its top, then `⋯`, the conversation's menu, whose `새 주제로 시작` starts a new topic (mission-163), then `⚙`, the bot's settings, which stands in this head whatever the right shows, 개요 folded or a thread
  * open, pressed while the settings stand at the right, and pressed again closes them (operator 2026-12-13). The agent a
  * new post goes to is the box's agent bar's, and the projects are 개요's. 개요's unfold stands at the end while it is
  * folded and nothing is open at the right. Leaving is the bot's tile in the sidebar and the recent-tab chord (operator
  * decision 2026-11-27).
  */
-export function DeskChatHead({ bot = null, now = [], settings = null, onNow, onGlance = null }: {
+export function DeskChatHead({ bot = null, now = [], settings = null, onTopic = null, onNow, onGlance = null }: {
   /** The bot whose room this is; null on a core before many bots, whose one room is Hide Bot's. */
   bot?: DeskBot | null;
   /** The groups that hold a thread of the bot, as the core counted them (`nowParts`). */
   now?: readonly NowPart[];
   /** `⚙`: whether the bot's settings stand at the right, and the press that stands or closes them; null on a core before many bots, which keeps no bot settings. */
   settings?: { open: boolean; onToggle: () => void } | null;
+  /** `새 주제로 시작` in the conversation's menu; null while the room holds no conversation to start over from. */
+  onTopic?: (() => void) | null;
   onNow?: () => void;
   /** 개요 is folded with nothing at the right: this unfolds it. */
   onGlance?: (() => void) | null;
@@ -48,6 +51,7 @@ export function DeskChatHead({ bot = null, now = [], settings = null, onNow, onG
         <span className="min-w-0 max-w-(--size-desk-head-name) shrink-0 truncate text-title font-semibold text-foreground">{bot?.name ?? t("desk.name")}</span>
       </span>
       <NowButton parts={now} onOpen={onNow} />
+      {onTopic ? <RoomMenu onTopic={onTopic} /> : null}
       {settings ? (
         <Hint label={t("deskBots.menu.settings")}>
           <Button variant={settings.open ? "tint" : "ghost"} size="icon-sm" className={cn(!settings.open && "text-subtle-foreground")} aria-label={t("deskBots.menu.settings")} aria-pressed={settings.open} data-desk-head-settings={settings.open ? "open" : "closed"} onClick={settings.onToggle}><SettingsIcon /></Button>
@@ -59,6 +63,23 @@ export function DeskChatHead({ bot = null, now = [], settings = null, onNow, onG
         </Hint>
       ) : null}
     </>
+  );
+}
+
+/** The conversation's `⋯` menu in the room's head, the phone's at its size: `새 주제로 시작` (mission-163). */
+export function RoomMenu({ onTopic, size = "desktop" }: { onTopic: () => void; size?: "desktop" | "phone" }) {
+  const { t } = useInterfaceTranslation();
+  const label = t("desk.room.menu");
+  const items: MenuEntry<"topic">[] = [{ id: "topic", label: t("desk.topic.title"), unavailable: null }];
+  return (
+    <EntryDropdown
+      label={label}
+      hint={label}
+      items={items}
+      onSelect={onTopic}
+      data-desk-room-menu="true"
+      trigger={<Button variant="ghost" size={size === "phone" ? "icon" : "icon-sm"} className={cn("text-subtle-foreground", size === "phone" && "size-(--size-touch-target)")} aria-label={label} data-desk-room-more="true"><EllipsisIcon /></Button>}
+    />
   );
 }
 

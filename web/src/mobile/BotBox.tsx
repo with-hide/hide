@@ -68,9 +68,10 @@ function namedAgent(id: DeskAgentId, model: string | null, effort: string | null
  * the box asks for one before a send, and with one the core takes no message to now send waits, the bar saying why. A
  * computer that takes no pick from the phone sends no agents: its bar shows the names alone.
  */
-export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: DeskAgentId | null; selection: DeskSelection | null; choice?: ThreadChoice }): BotBar {
+export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: DeskAgentId | null; selection: DeskSelection | null; choice?: ThreadChoice; switch?: DeskSelection }): BotBar {
   const { t } = useInterfaceTranslation();
   const agents = usePhone((s) => s.bots?.agents);
+  const switches = usePhone((s) => s.switches);
   if ("bot" in target) {
     const { bot } = target;
     if (agents && bot.selection) {
@@ -86,15 +87,24 @@ export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: D
     if (!bot.agent) return OLDER;
     return { ...OLDER, bar: <DeskAgentBar size="phone" agents={[namedAgent(bot.agent, bot.model, bot.effort)]} selection={{ agent: bot.agent, model: bot.model, effort: bot.effort }} still={t("mobile.bots.modelHint")} onAgent={nothing} onModel={nothing} onEffort={nothing} /> };
   }
-  const { thread, selection, choice } = target;
+  const { thread, choice } = target;
+  // Another agent picked for the thread's next turn shows in its place (mission-163), on a computer that takes it.
+  const waiting = switches && target.switch?.agent ? target.switch : null;
+  const selection = waiting ?? target.selection;
   if (agents && selection) {
     // A thread whose agent the computer no longer offers draws no bar, as the desktop's does not.
     const chosen = deskChosenAgent(selection, agents);
     if (chosen === undefined) return { bar: null, pickFirst: false, sends: false };
+    // Another agent's model or effort is picked with it, so the wait keeps the whole pick.
+    const keep = waiting ? { agent: waiting.agent ?? undefined, model: waiting.model ?? undefined, effort: waiting.effort ?? undefined, profile: waiting.profile ?? undefined } : {};
     return {
       pickFirst: false,
       sends: deskBoxSends(chosen),
-      bar: <DeskAgentBar size="phone" fixed agents={agents} selection={selection} choice={choice} onAgent={(_, profile) => selectBot({ thread, profile })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })} />,
+      bar: switches ? (
+        <DeskAgentBar size="phone" agents={agents} selection={selection} choice={waiting ? undefined : choice} onAgent={(agent, profile) => selectBot({ thread, agent, profile })} onModel={(model) => selectBot({ thread, ...keep, model })} onEffort={(effort) => selectBot({ thread, ...keep, effort })} />
+      ) : (
+        <DeskAgentBar size="phone" fixed agents={agents} selection={selection} choice={choice} onAgent={(_, profile) => selectBot({ thread, profile })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })} />
+      ),
     };
   }
   if (!target.agent) return OLDER;

@@ -54,6 +54,12 @@ enum Call {
     },
     Threads(Threads),
     Send(Box<Send>),
+    /// `새 주제로 시작` in a bot room (mission-163), the desktop's own
+    /// `topic`: settled by the core, which places one divider however often
+    /// it is pressed.
+    Topic {
+        bot: String,
+    },
 }
 
 /// A bot's threads as the core's `DeskThreadsRead` names them, with no
@@ -128,7 +134,8 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             "bot": read.bot, "place": if read.outside { "outside" } else { "room" },
             "find": read.find, "from": read.from, "since": read.since,
         }}),
-        Call::List { .. } | Call::Threads(_) => return Err("gone"),
+        Call::Topic { bot } if listed(bot) => json!({"topic": {"bot": bot}}),
+        Call::List { .. } | Call::Threads(_) | Call::Topic { .. } => return Err("gone"),
         Call::Send(send) => {
             if send
                 .source
@@ -186,7 +193,7 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         Call::Threads(_) => {
             serde_json::to_value(PhoneThreadsPage::of_wire(value).map_err(|_| "unavailable")?)
         }
-        Call::Send(_) => Ok(json!({"thread": value.get("thread")})),
+        Call::Send(_) | Call::Topic { .. } => Ok(json!({"thread": value.get("thread")})),
     };
     shown.map_err(|_| "unavailable")
 }
@@ -364,8 +371,8 @@ struct Select {
 
 /// A phone's `bot_select`: the desktop's own `desk_select`, which the core
 /// judges as it judges a window's (no rule of the phone's own). It names a
-/// bot the phone was sent, or a thread, whose agent stays its own (D-10);
-/// only while Hide Bot is on.
+/// bot the phone was sent, or a thread, whose agent its next turn opens
+/// (mission-163); only while Hide Bot is on.
 pub(super) fn select_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>, &'static str> {
     if bots.bots.is_empty() {
         return Err("desk_off");
@@ -378,8 +385,7 @@ pub(super) fn select_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>,
         .ok_or("invalid_request")?;
     match (&select.bot, select.thread) {
         (Some(bot), None) if bots.bot(bot).is_none() => return Err("gone"),
-        (Some(_), None) => {}
-        (None, Some(_)) if select.agent.is_none() => {}
+        (Some(_), None) | (None, Some(_)) => {}
         _ => return Err("invalid_request"),
     }
     Ok(json!({

@@ -3354,6 +3354,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * B33). When the core gives the message back, the bot having done nothing yet (mission-135), its words stand in
      * its box before any typed since, and its files are held there as a taken-back post's are.
      */
+    /** `새 주제로 시작` in bot `bot`'s room (mission-163): the core places the divider now, or once the turn under way ends. */
+    deskNewTopic(bot: string) {
+      void callDeskThreads({ topic: { bot } }).then((answer) => {
+        if (!answer.ok) useShellStore.getState().noteDiagnostic(`desk new topic: ${answer.code}`);
+      });
+    },
+
     deskStop(thread: number) {
       void callDeskThreads({ stop: { thread } }).then((answer) => {
         if (!answer.ok) return useShellStore.getState().noteDiagnostic(`desk thread stop: ${answer.code}`);
@@ -3417,6 +3424,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** A thread's model, effort or profile, in its own box (PRD hide-bot-threads D-10, B30; mission-132): its agent never changes, and a new profile opens its next turn in that profile's account, carrying the conversation. */
     deskThreadSelect(thread: number, model: string | null, effort: string | null, profile?: string) {
       dispatch({ schema_version: 2, kind: "desk_select", payload: { thread, model, effort, ...(profile !== undefined ? { profile } : {}) } });
+    },
+
+    /**
+     * Thread `thread`'s agent bar picked an agent (mission-163): another one than the thread's waits for its next turn,
+     * with the profile, model and effort picked beside it; the thread's own drops that wait and takes the profile.
+     */
+    deskThreadSwitch(thread: number, pick: { agent: DeskAgentId; model?: string | null; effort?: string | null; profile?: string }) {
+      dispatch({ schema_version: 2, kind: "desk_select", payload: { thread, agent: pick.agent, model: pick.model ?? null, effort: pick.effort ?? null, ...(pick.profile !== undefined ? { profile: pick.profile } : {}) } });
     },
 
     /** `다시 받기` after an agent's adapter failed to install (B5). */

@@ -67,6 +67,12 @@ pub struct PhoneThreadPage {
     /// desktop's agent bar, its agent fixed (D-10, mission-135). An
     /// addition an older phone page reads past.
     pub selection: DeskSelection,
+    /// Another agent chosen for the thread that its next turn opens, the
+    /// desktop page's own (`DeskThreadPage::switch`, mission-163), which the
+    /// bar shows in place of `selection`. Absent while none waits, so an
+    /// older phone reads past it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch: Option<DeskSelection>,
     /// The model and the effort the bar shows, each with where it came from,
     /// the desktop page's own (`DeskThreadPage::choice`): what was picked,
     /// else what the thread's session ran with. Absent where neither says,
@@ -398,6 +404,8 @@ struct PageIn {
     #[serde(default)]
     choice: ThreadChoice,
     #[serde(default)]
+    switch: Option<DeskSelection>,
+    #[serde(default)]
     question: Option<QuestionIn>,
     #[serde(default)]
     held_question: Option<QuestionIn>,
@@ -657,6 +665,7 @@ impl PhoneThreadPage {
                 effort: page.effort,
                 profile: page.profile,
             },
+            switch: page.switch,
             choice: page.choice,
             question: page.question.map(PhoneThreadQuestion::from),
             held_question: page.held_question.map(PhoneThreadQuestion::from),

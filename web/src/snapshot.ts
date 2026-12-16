@@ -3643,6 +3643,8 @@ export type DeskItem =
    */
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
+  /** The room's new topic began here (`새 주제로 시작`, mission-163): the divider, and the boundary nothing before it is carried past. */
+  | { kind: "topic"; id: number; at_ms: number }
   /** The thread's profile changed: its next turn opens a new session in that profile's account, carrying the conversation; `name` is null for the built-in one (mission-132). */
   | { kind: "profile"; id: number; name: string | null; agent?: DeskAgentId }
   /**
@@ -4351,6 +4353,8 @@ export type DeskThreadPage = {
   choice?: ThreadChoice;
   /** A hotkey conversation's own choice in its small window's bar, which its next messages carry; absent until chosen, on every other thread and from an older core. */
   next?: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
+  /** Another agent the operator chose for the thread, which its next turn opens (mission-163); absent while it runs on its own and from an older core. */
+  switch?: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
   /** The first post; `item` is its id, which `다시 시도` sends as `again` (the head is never among `items`). */
   head: DeskThreadHeadFlags & DeskThreadMessage;
   start?: DeskThreadMessage & { author: DeskThreadOpener; agent: DeskAgentId | null };

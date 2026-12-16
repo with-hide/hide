@@ -3172,11 +3172,11 @@ impl Runtime {
             }
             return;
         }
+        let to_default = (line.model.is_some() && pick.model.is_none())
+            || (line.effort.is_some() && pick.effort.is_none());
         if line.switch.take().is_some() {
             self.desk.threads.changed(thread);
         }
-        let to_default = (line.model.is_some() && pick.model.is_none())
-            || (line.effort.is_some() && pick.effort.is_none());
         if !to_default {
             self.desk_thread_run_on(thread, agent, pick.model.clone(), pick.effort.clone());
             return;

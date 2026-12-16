@@ -337,6 +337,8 @@ type PhoneState = QuestionFolds & {
    * a sent file as its name.
    */
   sentFiles: boolean;
+  /** Whether the open computer takes another agent for a Hide Bot thread's next turn and `새 주제로 시작` (`switch` in its hello on this page, mission-163); false until it says so, so a computer before it keeps a thread's agent fixed and no room menu. */
+  switches: boolean;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
   /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
@@ -488,6 +490,7 @@ const initial: PhoneState = {
   answer: false,
   takesFiles: false,
   sentFiles: false,
+  switches: false,
   queues: false,
   terminalKeys: false,
   files: [],
@@ -596,6 +599,7 @@ export function applyFrame(frame: ServerFrame): void {
         answer: frame.answer === true,
         takesFiles: frame.attachments === true,
         sentFiles: frame.sent_files === true,
+        switches: frame.switch === true,
         queues: frame.queue === true,
         terminalKeys: frame.terminal_keys === true,
       });

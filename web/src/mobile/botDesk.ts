@@ -187,6 +187,8 @@ export function deskItemsOf(items: readonly PhoneItem[]): { items: DeskItem[]; j
         return PHONE_NOTICES.has(item.notice) ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: null }] : [];
       case "switched":
         return [{ kind: "profile", id: item.id, name: null, agent: item.agent }];
+      case "topic":
+        return [{ kind: "topic", id: item.id, at_ms: item.at_ms }];
       case "job": {
         if (!item.title) return [];
         const job = jobOf(item);
