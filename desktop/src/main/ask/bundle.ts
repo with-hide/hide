@@ -14,7 +14,7 @@ import { ENTRY_ROLES, PAGE_ROLES, ROWS_ROLES } from "./act/find";
 import { clickable } from "./act/press";
 import { findNodeByPath, type PickElement } from "./pick";
 import { area, intersect } from "./rect";
-import { CONTROL_ROLES, foldRole, innerText, nodeRole, ownText, repeatsInnerText, shownAtPress } from "./roles";
+import { CONTROL_ROLES, foldRole, nodeRole, ownText, repeatsInnerText, shownAtPress } from "./roles";
 
 /** agent-desktop's action names as the bundle spells them. */
 const ACTIONS: Readonly<Record<string, string>> = { Click: "click", SetValue: "set-value", TypeText: "type", Scroll: "scroll", Select: "select", Toggle: "toggle", Expand: "expand", Collapse: "collapse" };
@@ -182,6 +182,9 @@ export function buildBundle(input: BundleInput): AskBundle {
   };
   const bounds = (b: AdRect | undefined): AskBounds | null => (b ? { screen: rect(b), window: rect({ ...b, x: b.x - win.x, y: b.y - win.y }) } : null);
 
+  // The words inside `node` as its lines would say them: in a region, only what lies in it, as `visit` keeps it.
+  const wordsShown = (node: AdNode): string =>
+    (node.children ?? []).map((child) => (!region || (child.bounds !== undefined && intersect(child.bounds, region) !== null) ? ownText(child, nodeRole(child)) : "") + wordsShown(child)).join("");
   // `outer`: the nearest element given above `node`, which a part with no name of its own at the same place is one with.
   const visit = (node: AdNode, depth: number, labelAbove: string, inWeb: boolean, inList: boolean, outer: Offered | null) => {
     const role = nodeRole(node);
@@ -241,7 +244,7 @@ export function buildBundle(input: BundleInput): AskBundle {
       if (PRESSABLE.has(role) && !actions.includes("click")) actions.unshift("click");
       // One with no name is called by the words in it, as a person reads it, and its line says them for the lines
       // below it, which are then not said again (`labelAbove`): its words count once against the text cap.
-      if (!text) text = clean(innerText(node)).replace(/\s+/g, " ");
+      if (!text) text = clean(wordsShown(node)).replace(/\s+/g, " ");
       const element: AskElement = { ref: node.ref_id!, role: foldRole(role), name: cut(text, ASK_LIMITS.nameChars), actions, bounds: bounds(node.bounds), visible };
       if (value) element.value = cut(value, ASK_LIMITS.valueChars);
       if (kept.length > 0) element.states = kept;

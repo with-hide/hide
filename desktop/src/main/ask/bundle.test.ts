@@ -194,15 +194,27 @@ describe("the ask bundle", () => {
     ]);
   });
 
+  it("calls a part with no name in a region only by the words that lie in the region", () => {
+    const tree: AdNode = { role: "window", bounds: box(100, 50, 800, 600), children: [{ role: "group", ref_id: "@s1:row", available_actions: ["Click"], bounds: box(100, 50, 60, 28), children: [{ role: "statictext", value: "A", bounds: box(100, 50, 50, 28) }, { role: "statictext", value: "B", bounds: box(320, 50, 30, 28) }] }] };
+    const bundle = buildBundle({ ...INPUT, kind: "region", inFront: [], region: box(100, 50, 60, 28), snapshot: { ...SNAPSHOT, tree } });
+    expect(bundle.elements.map((element) => element.name)).toEqual(["A"]);
+    expect(bundle.pieces.map((piece) => piece.text).join("")).not.toContain("B");
+  });
+
   it("hands no more refs than the element cap and keeps a window of 3,000 rows within the text cap", () => {
-    const rows = Array.from({ length: 3_000 }, (_, n): AdNode => ({ role: "group", ref_id: `@s1:r${n}`, available_actions: ["Click"], bounds: box(110, 60 + (n % 20) * 25, 600, 24), children: [{ role: "statictext", value: `row ${n} ${"x".repeat(40)}`, bounds: box(120, 62 + (n % 20) * 25, 300, 18) }] }));
-    const bundle = buildBundle({ ...INPUT, inFront: [], snapshot: { ...SNAPSHOT, tree: { role: "window", bounds: box(100, 50, 800, 600), children: rows } } });
+    // The reviewer's input: a page's list of 3,000 rows with no name that take a click, each holding one letter, most below the window.
+    const rows = Array.from({ length: 3_000 }, (_, n): AdNode => ({ role: "group", ref_id: `@s1:e${n}`, available_actions: ["Click"], bounds: box(0, n * 25, 300, 24), children: [{ role: "statictext", value: "x", bounds: box(0, n * 25, 30, 20) }] }));
+    const page = box(0, 0, 800, 600);
+    const tree: AdNode = { role: "window", bounds: page, children: [{ role: "webarea", bounds: page, children: [{ role: "list", bounds: page, children: rows }] }] };
+    const bundle = buildBundle({ ...INPUT, window: { ...WINDOW, title: "T", bounds: page }, displays: [page], inFront: [], snapshot: { app: "A", snapshot_id: "s1", complete: true, tree } });
     expect(bundle.elements).toHaveLength(80);
     const refs = bundle.pieces.filter((piece) => piece.ref !== undefined).map((piece) => piece.ref);
     expect(refs.length).toBeLessThanOrEqual(80);
     expect(refs.every((ref) => bundle.elements.some((element) => element.ref === ref))).toBe(true);
     expect(bundle.pieces.reduce((sum, piece) => sum + piece.text.length + (piece.value?.length ?? 0), 0)).toBeLessThanOrEqual(16_000);
-    expect(bundle.completeness.dropped).toMatchObject({ elements: 2_920 });
+    expect(bundle.completeness.dropped).toMatchObject({ offscreen_elements: 2_920 });
+    // What the conversation is handed fits the core's cap on it (`DESK_CONTEXT_BYTES`, 128 KiB).
+    expect(new TextEncoder().encode(askBundleText(bundle)).length).toBeLessThanOrEqual(128 * 1024);
   });
 
   it("presses a row at the largest part filling it, and never at a small part inside it", () => {
