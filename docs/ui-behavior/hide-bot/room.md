@@ -131,7 +131,8 @@ A row found by words said in it shows the line that holds them, lit, in place of
 A thread that moves while the list is read or searched stands ahead of what is still to be read, so what changed since is read by itself and none is passed over (`since`, by the core's count of changes, since two can move in one millisecond).
 A list whose connection closed is read again from its top once it is back.
 Another word or leaving the page ends the search at the part under way, and closing the window does too.
-A thread whose record could not be read whole is never taken for one without the words: the list ends in `스레드 n개는 다 읽지 못했어요` with `다시 시도`, which searches again from the top.
+If the search encounters a gap, the list ends in `스레드 n개는 다 읽지 못했어요` even when another part of the same thread matches.
+Each thread counts once across pages. `다시 시도` searches again from the top with a fresh count.
 Over the list stand the chips `전체`, each project the bot's threads worked in and `프로젝트 없음`, with how many threads each lists, once there is something to choose between; the picked one is the room's filter the core keeps (`desk.lane.bot_filters`), which a press on a project in 개요's `프로젝트` picks too.
 With nothing found the page offers `찾기 지우기`, and with no thread in the picked project `모든 프로젝트 보기`; a page that could not be read says so with `다시 시도` under the rows that came.
 A core before this call sends no `listed`: the line then says no number, and the page reads its older threads by number (`list`) and finds in their titles and lines.

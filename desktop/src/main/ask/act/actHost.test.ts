@@ -3221,14 +3221,15 @@ describe("a step the operator confirmed", () => {
   const confirmed = (harness: Harness, asked: ActConfirm, begin: () => boolean = () => true) => harness.host.exclusive(() => harness.host.confirmed(asked, conversation.conversationId, begin));
   const received = (harness: Harness) => harness.world.messages.length - 1;
 
-  it("sends once, by its button or by Return, and says so only by the new line that shows", async () => {
+  it("sends once by its button, a Return in its box too, and says so only by the new line that shows", async () => {
+    // A key reaches no app's window in the background: a Return beside the one send button is that button's press, asked as the same one card.
     for (const action of [undefined, () => ({ kind: "press", key: "return" })]) {
       const harness = chat();
       const asked = await asks(harness, action);
-      expect(asked).toMatchObject({ kind: "send", press: action ? action() : { kind: "click" }, texts: [{ name: "Message", text: "내일 봐요" }], whole: true, windowTitle: "Self DM" });
+      expect(asked).toMatchObject({ kind: "send", press: { kind: "click" }, texts: [{ name: "Message", text: "내일 봐요" }], whole: true, windowTitle: "Self DM" });
       const began: string[] = [];
       expect(await confirmed(harness, asked, () => (began.push(`${harness.world.clickCalls.length + harness.world.pressCalls.length} pressed`), true))).toMatchObject({ outcome: "done", did: expect.stringContaining("new line") });
-      expect([received(harness), harness.world.clickCalls.length, harness.world.pressCalls.length, began]).toEqual([1, action ? 0 : 1, action ? 1 : 0, ["0 pressed"]]);
+      expect([received(harness), harness.world.clickCalls.length, harness.world.pressCalls.length, began]).toEqual([1, 1, 0, ["0 pressed"]]);
       // What Hide was told to send is gone, so nothing there is held back any more.
       expect(JSON.stringify(harness.events)).not.toContain("내일 봐요");
     }

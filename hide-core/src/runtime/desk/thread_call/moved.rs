@@ -4,6 +4,8 @@
 //! under the lock; a thread's own record is read after it, on the caller's
 //! thread ([`ThreadsRead::run`]), a bounded number of files at a time.
 
+mod search;
+
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -299,56 +301,36 @@ impl ThreadsRead {
                     if self.stopped.load(Ordering::SeqCst) {
                         return Err(STOPPED.into());
                     }
-                    let Some(allowed) = budget.left() else {
-                        page.next = done;
-                        return Ok(page);
-                    };
                     let mut whole = true;
-                    // A record memory holds is paid for as it is looked
-                    // through, part by part; one from disk as it is read.
-                    let paid = held.is_none();
-                    let body = match held {
-                        Some(body) => Some(body),
-                        None => match read_file(dir, number, allowed) {
-                            Within::Over => {
-                                page.next = done;
-                                return Ok(page);
-                            }
-                            Within::Read { value, bytes } => {
-                                budget.charge(bytes);
-                                Some(Box::new(value))
-                            }
-                            Within::Failed { bytes, .. } => {
-                                budget.charge(bytes);
-                                None
-                            }
-                            Within::Missing => {
-                                budget.charge(0);
-                                None
-                            }
-                        },
-                    };
-                    let walked = match body {
-                        None => {
-                            whole = false;
-                            Walked::Nothing
-                        }
-                        Some(body) => Walk {
-                            body: &body,
-                            paid,
+                    let mut hit = None;
+                    let walked = Record { number, held }.walk(
+                        Scan {
                             dir,
                             needle: &self.needle,
                             stopped: &self.stopped,
+                            budget: &mut budget,
                             whole: &mut whole,
-                        }
-                        .back(part, &mut budget)?,
-                    };
-                    if !whole && !matches!(walked, Walked::Found(_)) {
+                        },
+                        Start::Window(part),
+                        |found, _| {
+                            hit = Some(DeskThreadHit {
+                                thread: number,
+                                item: Some(found.item),
+                                text: found.text,
+                            });
+                            false
+                        },
+                    )?;
+                    if !whole {
                         page.unreadable.push(number);
                     }
                     match walked {
+                        Walked::Full => {
+                            page.next = done;
+                            return Ok(page);
+                        }
                         Walked::Nothing => None,
-                        Walked::Found(hit) => Some(Some(hit)),
+                        Walked::Found => Some(hit),
                         Walked::Until(part) => {
                             page.next = Some(DeskThreadSpot {
                                 part: Some(part),
@@ -442,8 +424,91 @@ fn numbered(number: u64, needle: &str) -> bool {
     !digits.is_empty() && number.to_string().starts_with(digits)
 }
 
+/// The next part to visit (zero is the head) and, inside it, the next
+/// matching message. An item identifies a place even if the tail grows.
+#[derive(Clone, Copy, Default)]
+struct Position {
+    part: Option<u64>,
+    item: Option<u64>,
+}
+
+enum Start {
+    Window(Option<u64>),
+    Search(Position),
+}
+
+#[derive(serde::Serialize)]
+struct Match {
+    thread: u64,
+    item: u64,
+    at_unix_ms: u64,
+    text: String,
+}
+
+struct Record {
+    number: u64,
+    held: Option<Box<ThreadBody>>,
+}
+
+struct Scan<'a> {
+    dir: Option<&'a Path>,
+    needle: &'a str,
+    stopped: &'a AtomicBool,
+    budget: &'a mut Budget,
+    whole: &'a mut bool,
+}
+
+impl Record {
+    fn walk(
+        self,
+        scan: Scan<'_>,
+        from: Start,
+        visit: impl FnMut(Match, Position) -> bool,
+    ) -> Result<Walked, String> {
+        let Scan {
+            dir,
+            needle,
+            stopped,
+            budget,
+            whole,
+        } = scan;
+        let Some(allowed) = budget.left() else {
+            return Ok(Walked::Full);
+        };
+        let paid = self.held.is_none();
+        let body = match self.held {
+            Some(body) => body,
+            None => match read_file(dir, self.number, allowed) {
+                Within::Over => return Ok(Walked::Full),
+                Within::Read { value, bytes } => {
+                    budget.charge(bytes);
+                    Box::new(value)
+                }
+                failed => {
+                    budget.charge(match failed {
+                        Within::Failed { bytes, .. } => bytes,
+                        _ => 0,
+                    });
+                    *whole = false;
+                    return Ok(Walked::Nothing);
+                }
+            },
+        };
+        Walk {
+            body: &body,
+            paid,
+            dir,
+            needle,
+            stopped,
+            whole,
+        }
+        .back(from, budget, visit)
+    }
+}
+
 enum Walked {
-    Found(DeskThreadHit),
+    Full,
+    Found,
     Nothing,
     /// The budget ran out before this part was read.
     Until(u64),
@@ -462,20 +527,30 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// The newest message that holds the words, the operator's or the
-    /// bot's, as [`super::desk_body_hits`] finds them, from part `from`
-    /// back.
-    fn back(self, from: Option<u64>, budget: &mut Budget) -> Result<Walked, String> {
+    /// Visit matching posts and replies in reverse placement order.
+    /// A window stops at one. A search can resume at a specific post.
+    fn back(
+        self,
+        start: Start,
+        budget: &mut Budget,
+        mut visit: impl FnMut(Match, Position) -> bool,
+    ) -> Result<Walked, String> {
         let Self { body, needle, .. } = self;
-        let hit = |item, text| {
-            Walked::Found(DeskThreadHit {
-                thread: body.number,
-                item: Some(item),
-                text,
-            })
+        let hit = |item, at_unix_ms, text| Match {
+            thread: body.number,
+            item,
+            at_unix_ms,
+            text,
         };
         let newest = body.conversation.archive.parts + 1;
-        let first = from.unwrap_or(newest).min(newest);
+        let (from, resume) = match start {
+            Start::Window(part) => (part.map(|n| n.min(newest)), None),
+            Start::Search(position) => (position.part, position.item),
+        };
+        let first = from.unwrap_or(newest);
+        if first > newest {
+            return Err(search::BAD_CURSOR.into());
+        }
         for number in (1..=first).rev() {
             if self.stopped.load(Ordering::SeqCst) {
                 return Err(STOPPED.into());
@@ -510,9 +585,22 @@ impl Walk<'_> {
                     continue;
                 }
             };
-            for item in part.iter().rev() {
-                let text = match item {
-                    DeskItem::User { text, .. } | DeskItem::Reply { text, .. } => text,
+            let end = if number == first
+                && let Some(id) = resume
+            {
+                let at = part
+                    .iter()
+                    .rposition(|item| item.id() == id)
+                    .ok_or(search::BAD_CURSOR)?;
+                at + 1
+            } else {
+                part.len()
+            };
+            for item in part[..end].iter().rev() {
+                let (text, time) = match item {
+                    DeskItem::User { text, at_ms, .. } | DeskItem::Reply { text, at_ms, .. } => {
+                        (text, *at_ms)
+                    }
                     DeskItem::Notice {
                         notice: DeskNotice::HistoryGap,
                         ..
@@ -524,13 +612,30 @@ impl Walk<'_> {
                 };
                 if item.id() != body.head.item
                     && let Some(text) = found_line(text, needle)
+                    && !visit(
+                        hit(item.id(), time, text),
+                        Position {
+                            part: Some(number),
+                            item: Some(item.id()),
+                        },
+                    )
                 {
-                    return Ok(hit(item.id(), text));
+                    return Ok(Walked::Found);
                 }
             }
         }
-        let head = found_line(&body.head.text, needle);
-        Ok(head.map_or(Walked::Nothing, |text| hit(body.head.item, text)))
+        if let Some(text) = found_line(&body.head.text, needle)
+            && !visit(
+                hit(body.head.item, body.head.at_ms, text),
+                Position {
+                    part: Some(0),
+                    item: None,
+                },
+            )
+        {
+            return Ok(Walked::Found);
+        }
+        Ok(Walked::Nothing)
     }
 }
 
@@ -649,6 +754,154 @@ mod tests {
             .iter()
             .map(|row| row["number"].as_u64().unwrap())
             .collect()
+    }
+
+    #[test]
+    fn a_connected_pane_searches_the_host_and_skips_a_migrated_title() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let number = thread(&mut runtime, "port title", 1, |_| {});
+        let item = say(&mut runtime, number, &["port decision"])[0];
+        let host = runtime.node.as_str();
+        let search = |device: Option<&str>| {
+            let command = serde_json::from_value(json!({
+                "search":{"words":"port","bot":"hide","device":device}
+            }))
+            .unwrap();
+            runtime
+                .desk_thread_search("connected", "pane", &command)?
+                .settle()
+        };
+        for device in [None, Some(host)] {
+            let page = search(device).unwrap();
+            assert_eq!(page["device_id"], host);
+            assert_eq!(page["hits"].as_array().unwrap().len(), 1);
+            assert_eq!(page["hits"][0]["item"], item);
+            assert_eq!(page["hits"][0]["text"], "port decision");
+        }
+        assert_eq!(
+            search(Some("connected")).unwrap_err(),
+            "thread_on_another_device"
+        );
+    }
+
+    fn search_port(runtime: &mut Runtime, cursor: Value) -> Result<Value, String> {
+        let command = json!({"search":{"words":"port","bot":"hide","cursor":cursor}});
+        runtime.desk_thread_command("pane", &serde_json::from_value(command).unwrap())
+    }
+
+    #[test]
+    fn a_live_search_resumes_at_the_same_message_after_a_notice() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let number = thread(&mut runtime, "title", 1, |_| {});
+        let items = say(&mut runtime, number, &["port"; DESK_THREAD_ROWS + 1]);
+        let first = search_port(&mut runtime, Value::Null).unwrap();
+        assert_eq!(first["hits"].as_array().unwrap().len(), DESK_THREAD_ROWS);
+        let body = runtime.desk.threads.body_mut(number).unwrap();
+        let id = body.conversation.next_id();
+        body.conversation.push(DeskItem::Notice {
+            id,
+            notice: crate::model::DeskNotice::Preparing,
+            agent: None,
+            detail: None,
+        });
+        let next = search_port(&mut runtime, first["next"].clone()).unwrap();
+        assert_eq!(next["hits"].as_array().unwrap().len(), 1);
+        assert_eq!(next["hits"][0]["item"], items[0]);
+        assert!(next["next"].is_null());
+    }
+
+    #[test]
+    fn a_search_refuses_a_missing_part_or_message_in_the_cursor() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let number = thread(&mut runtime, "title", 1, |_| {});
+        say(&mut runtime, number, &["port"; 3]);
+        for position in ["99:2", "99:0", "1:100"] {
+            let cursor = format!("{number}:1:{position}");
+            assert_eq!(
+                search_port(&mut runtime, json!(cursor)).unwrap_err(),
+                "desk_search_cursor"
+            );
+        }
+    }
+
+    #[test]
+    fn excluded_threads_cannot_change_a_search_page_or_supply_a_cursor() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"bot_create":{"name":"other","agent":"claude"}}),
+        )
+        .unwrap();
+        let old = thread(&mut runtime, "회의", 1, |_| {});
+        let message = format!("{}결제{}", "가".repeat(250), "나".repeat(250));
+        say(&mut runtime, old, &[&message]);
+        let newer = thread(&mut runtime, "회의", 2, |_| {});
+        say(&mut runtime, newer, &["결제"]);
+        let search = |runtime: &mut Runtime, cursor: Value| {
+            runtime.desk_thread_command(
+                "pane",
+                &serde_json::from_value(
+                    json!({"search":{"words":"결제","bot":"hide","cursor":cursor}}),
+                )
+                .unwrap(),
+            )
+        };
+        let first = search(&mut runtime, Value::Null).unwrap();
+        assert_eq!(first["hits"][0]["thread"], newer);
+        let excerpt = first["hits"][1]["text"].as_str().unwrap();
+        assert!(excerpt.contains("결제") && excerpt.chars().count() <= 200);
+        assert!(first["next"].is_null());
+        let recent = runtime.desk_recent_threads(newer);
+        assert_eq!(recent.threads.len(), 1);
+        assert_eq!(recent.threads[0].number, old);
+        assert!(!recent.more);
+        let other = thread(&mut runtime, "결제", 3, |line| {
+            line.bot = Some("b1".into())
+        });
+        say(&mut runtime, other, &["결제"]);
+        let orphan = thread(&mut runtime, "회의", 3, |line| {
+            line.bot = Some("gone".into())
+        });
+        say(&mut runtime, orphan, &["결제"]);
+        for source in [
+            DeskThreadSource::Hotkey,
+            DeskThreadSource::Terminal,
+            DeskThreadSource::Program,
+        ] {
+            let excluded = thread(&mut runtime, "회의", 4, |line| line.source = Some(source));
+            say(&mut runtime, excluded, &["결제"]);
+        }
+        for at in 5..60 {
+            let outside = thread(&mut runtime, "회의", at, from_connection("outside"));
+            say(&mut runtime, outside, &["결제"]);
+        }
+        assert_eq!(runtime.desk_recent_threads(newer), recent);
+        assert_eq!(runtime.desk_recent_threads(orphan), Default::default());
+        assert_eq!(runtime.desk_recent_threads(u64::MAX), Default::default());
+        assert_eq!(search(&mut runtime, Value::Null).unwrap(), first);
+        assert_eq!(
+            search(&mut runtime, json!(format!("{other}:3:-:0"))).unwrap_err(),
+            "desk_search_cursor"
+        );
+        assert_eq!(
+            search(&mut runtime, json!("bad")).unwrap_err(),
+            "desk_search_cursor"
+        );
+        let read = serde_json::from_value(json!({"read":{"thread":other}})).unwrap();
+        assert_eq!(
+            runtime.desk_thread_command("pane", &read).unwrap()["head"]["text"],
+            "결제"
+        );
+        for at in 60..108 {
+            thread(&mut runtime, "another", at, |_| {});
+        }
+        let empty = search(&mut runtime, Value::Null).unwrap();
+        assert_eq!(empty["hits"], json!([]));
+        assert_eq!(search(&mut runtime, empty["next"].clone()).unwrap(), first);
     }
 
     /// Bot contract B20: the thread that moved last stands first, however
@@ -985,6 +1238,11 @@ mod tests {
         let dir = runtime.desk.threads.dir().unwrap();
         std::fs::write(hide_kit::layout::desk_thread_file(&dir, broken), "{").unwrap();
         let parts = dir.join(format!("{cut}.parts"));
+        // The missing part is visited before the match in the oldest part.
+        std::fs::remove_file(parts.join("2.json")).unwrap();
+        let partial = read(&mut runtime, json!({"bot": "hide", "find": "찾을 말"}));
+        assert_eq!(numbers(&partial), [sound, cut]);
+        assert_eq!(partial["unreadable"], json!([cut, broken]));
         for part in std::fs::read_dir(&parts).unwrap() {
             std::fs::write(part.unwrap().path(), "{").unwrap();
         }

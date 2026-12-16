@@ -283,6 +283,7 @@ hide session read <id> --request <n> | --from <n> [--events <n>] [--json]
 hide session rename <id> (<name> | --clear) [--json]
 hide session fold-ask <id> --reason <text> [--json]
 hide thread list [--limit <n>] [--json]
+hide thread search <words> [--bot <id|name>] [--device <device id>] [--cursor <cursor>] [--json]
 hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]
 hide thread open --brief <text> --intent <key> [--json]
 hide thread stop <n> [--json]
@@ -297,7 +298,18 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 - `rename <id> <name>` gives a session the name every screen then calls it by, as the operator's `Rename…` does; `--clear` takes it back to its automatic name. Rename a session only when the operator asks you to; a rename made later inside the agent (Claude Code's `/rename`) wins over it.
 - `fold-ask` folds a question your own session asked, as your prompt's open questions list it, out of the operator's Needs You.
 - `hide thread list` prints the lasting conversation first when present, then the newest threads (20 unless you ask, 100 at most), one line each with its number, state, who opened it, its agent, replies, sessions and title.
-- `hide thread read <n>` (or `#<n>`) prints the first post, then the replies up to 64 KiB with a line for each session, letter and question; when earlier replies were left out it names the `--before <item>` that reads them.
+- To find an earlier decision without a title, use `hide thread search <words>`. In a pane name one bot from `hide bot list` with `--bot`. In a bot thread omit it to search your own bot.
+  A pane on a connected device searches the conversation and work threads on the host that owns them. The returned device identifies that host. Use `--device` to check it.
+  Repeat with the returned `--cursor` even if this page has no hits. If the position is no longer valid, restart without it. Report unreadable threads and say what you searched if you cannot establish a decision.
+  Quote phrases with spaces. For automatic lookup, read only threads with earlier matching messages, including a matching first post.
+  Keep the lookup within thread search and those reads. Never widen it to a thread, bot or session list, even when the only hit is the current question, a record disappears or a search fails.
+  If the operator requests a list or names a thread, use that list or thread. A handoff can also give you a source to read directly.
+  Skip the current question, titles and numbers listed only as unreadable. If a thread has both a hit and a gap, read the hit and mention the gap.
+  Read either side of a hit with `hide thread read <n> --before <item>` and `--after <item>`. Follow message order, since item numbers can go backwards.
+  When threads disagree, cite both messages and ask which choice applies. A later timestamp alone cannot settle the question.
+  If the operator explicitly replaced a decision, cite the change as #thread:item. Keep later proposals separate from confirmed choices.
+- `hide thread read <n>` (or `#<n>`) prints the first post and a page of replies with a line for each session, letter and question.
+  A page targets 64 KiB and keeps one larger item whole. When earlier replies were left out it names the `--before <item>` that reads them.
 - Reads have the same scope as `hide session` and leave the operator's screen alone.
 - Only the bot in its conversation opens work under its current reply or stops one of its threads.
   Reuse the opening intent on retry. Use a fresh key for another task or turn. If four bot threads or eight threads in total are waiting, tell the operator and try again when one starts.

@@ -66,13 +66,35 @@ describe("which steps are hard to undo", () => {
     expect(await kindOf(page(box("", "쓴 글", { role: "textarea" }), button("B", { description: "Ctrl+B" })), "B")).toBeNull();
   });
 
-  it("keeps a Return the key itself, called by what the one kind of button beside it does", async () => {
+  it("takes a plain Return in a box for the press of the one send, submit or pay button beside it, and keeps the key with none, two or one disabled", async () => {
     const back = async (...children: AdNode[]) => {
       const final = await judge(page({ role: "form", bounds: WINDOW.bounds, children: [box("본문", "글", { role: "textarea" }), ...children] }), "본문", RETURN);
-      expect([final!.press, final!.control.name]).toEqual([RETURN, "본문"]);
-      return final!.kind;
+      return [final!.kind, final!.press.kind, final!.control.name];
     };
-    for (const [children, kind] of [[[button("제출")], "submit"], [[button("굵게"), button("전송")], "send"], [[button("결제하기")], "pay"], [[button("삭제")], "submit"], [[button("전송"), button("결제하기")], "submit"], [[box("쿠폰", ""), button("적용")], "submit"]] as const) expect(await back(...children), JSON.stringify(children.map((one) => one.name))).toBe(kind);
+    for (const [children, asked] of [
+      [[button("제출")], ["submit", "click", "제출"]],
+      [[button("굵게"), button("전송")], ["send", "click", "전송"]],
+      [[button("결제하기")], ["pay", "click", "결제하기"]],
+      [[button("삭제")], ["submit", "press", "본문"]],
+      [[button("전송"), button("결제하기")], ["submit", "press", "본문"]],
+      [[button("전송", { states: ["disabled"] })], ["send", "press", "본문"]],
+      [[box("쿠폰", ""), button("적용")], ["submit", "press", "본문"]],
+    ] as const)
+      expect(await back(...children), JSON.stringify(children.map((one) => one.name))).toEqual(asked);
+    // A button that would send another box too, or instead, never stands for the key: a message being edited in a
+    // list with the composer below holding a draft of its own, and a box beside another composer's send.
+    const edit = page(node("list", "대화", [node("listitem", "", [{ role: "group", bounds: at(), children: [box("Edit message", "x", { role: "textarea" }), button("Cancel"), button("Save")] }])]), { role: "group", bounds: at(), children: [box("Message", "y", { role: "textarea" }), button("Send now")] });
+    const two = page({ role: "group", bounds: at(), children: [box("A", "x", { role: "textarea" })] }, { role: "group", bounds: at(), children: [box("B", "y", { role: "textarea" }), button("Send B")] });
+    for (const [tree, name] of [[edit, "Edit message"], [two, "A"]] as const) {
+      const kept = await judge(tree, name, RETURN);
+      expect([kept?.press, kept?.control.name], name).toEqual([RETURN, name]);
+    }
+    // Slack's composer: a rich editor between its formatting and its actions, whose one send is pressed, not the key.
+    const tools = ["Bold", "Attach", "Emoji", "Schedule for later"].map((name) => button(name));
+    const slack = page({ role: "group", bounds: WINDOW.bounds, name: "composer", children: [...tools.slice(0, 1), box("Message", "\n", { children: [text("글")] }), ...tools.slice(1), button("Send now")] });
+    const sent = await judge(slack, "Message", RETURN);
+    expect(sent).toMatchObject({ kind: "send", press: { kind: "click" }, control: { name: "Send now" }, label: "Send now" });
+    expect(sent!.boxes.map((one) => one.line.at(-1)!.name)).toEqual(["Message"]);
   });
 
   it("takes what only opens something for none: a menu, a part it folds, a dialog an ellipsis promises, a compose box", async () => {
@@ -127,9 +149,11 @@ describe("which steps are hard to undo", () => {
 
   it("takes Return in a box for what the button beside it does, a search for none, and Delete on an item for a delete", async () => {
     const chat = page({ role: "group", bounds: WINDOW.bounds, children: [box("메시지", "안녕"), button("전송")] });
-    for (const key of ["return", "shift+enter", "cmd+return"]) expect(await judge(chat, "메시지", { kind: "press", key }), key).toMatchObject({ kind: "send", press: { kind: "press", key }, control: { name: "메시지" } });
+    // A plain Return is the press of the one button beside the box; with a modifier the key stays itself.
+    expect(await judge(chat, "메시지", RETURN)).toMatchObject({ kind: "send", press: { kind: "click" }, control: { name: "전송" }, label: "전송" });
+    for (const key of ["shift+enter", "cmd+return"]) expect(await judge(chat, "메시지", { kind: "press", key }), key).toMatchObject({ kind: "send", press: { kind: "press", key }, control: { name: "메시지" } });
     const form = page({ role: "form", bounds: WINDOW.bounds, children: [box("이름", "김"), button("등록")] });
-    expect(await judge(form, "이름", RETURN)).toMatchObject({ kind: "submit", control: { name: "이름" } });
+    expect(await judge(form, "이름", RETURN)).toMatchObject({ kind: "submit", press: { kind: "click" }, control: { name: "등록" } });
     const search = page({ role: "search", bounds: WINDOW.bounds, children: [box("q", "단축키"), button(" ")] }, box("검색", "단축키"));
     for (const name of ["q", "검색"]) expect(await kindOf(search, name, RETURN), name).toBeNull();
     expect(await kindOf(search, " ")).toBeNull();

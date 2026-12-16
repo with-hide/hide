@@ -331,9 +331,8 @@ fn recent_block(recent: &Recent) -> Option<String> {
     if recent.threads.is_empty() {
         return None;
     }
-    let mut block = String::from(
-        "\nThe operator's other threads with you, newest first; `hide thread read <n>` reads one:\n<threads>\n",
-    );
+    let mut block =
+        String::from("\nThe operator's other threads with you, newest first:\n<threads>\n");
     for thread in &recent.threads {
         block.push_str(&format!(
             "#{} · {} · {}",
@@ -543,6 +542,8 @@ mod tests {
             ],
             more: true,
         };
+        let titles = recent_block(&recent).unwrap();
+        assert!(!titles.contains("hide thread read"));
         let mut guide = Guide::new_session(None, recent);
         let first = guide.message(Placement::PerTask, Kind::Message, "아까 그거 이어서");
         let block = format!(
@@ -566,6 +567,18 @@ mod tests {
                 conversation
             );
             for command in [
+                "hide thread search",
+                "A thread listed only as unreadable",
+                "the current question",
+                "a matching first post",
+                "Never fall back to `hide thread list`",
+                "only the current question matches",
+                "the operator explicitly requests a list",
+                "a source supplied for a handoff",
+                "explicitly replaces the earlier decision",
+                "cite both sources and ask one question",
+                "hide thread read <n> --before <item>",
+                "hide thread read <n> --after <item>",
                 "hide thread open --brief",
                 "hide letter send hide:thread:",
                 "hide thread stop",

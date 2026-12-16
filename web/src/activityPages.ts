@@ -40,7 +40,7 @@ type Pages<R> = {
   next: DeskThreadSpot | null;
   /** How far the threads had changed when the list was first read: what changed after is read by itself (`since`); null from a core that counts none. */
   rev: number | null;
-  /** Threads a find could not read whole and has found nothing in. */
+  /** Threads where this search encountered a gap, including threads with a hit. */
   unreadable: ReadonlySet<number>;
   state: "reading" | "ready" | "failed";
 };
@@ -50,7 +50,7 @@ export type ThreadPages<R = DeskThreadRow> = {
   hits: ReadonlyMap<number, DeskThreadHit>;
   /** More can be read by `onMore`. */
   more: boolean;
-  /** How many threads may still hold the words, their record not read whole. */
+  /** How many distinct threads had an unreadable part. */
   unreadable: number;
   state: Pages<R>["state"];
   onMore: () => void;
@@ -73,8 +73,8 @@ const NONE: ReadonlySet<number> = new Set();
 function joined<R extends PagedRow>(pages: Pages<R>, { rows, hits, unreadable }: PageRead<R>): Pages<R> {
   const brought = new Set(rows.map((row) => row.number));
   const all = [...pages.rows.filter((row) => !brought.has(row.number)), ...rows];
-  const found = new Set(all.map((row) => row.number));
-  return { ...pages, rows: all, hits: new Map([...pages.hits, ...hits.map((hit) => [hit.thread, hit] as const)]), unreadable: new Set([...pages.unreadable, ...unreadable].filter((thread) => !found.has(thread))) };
+  // A hit on a later page cannot fill an earlier gap. A retry starts fresh.
+  return { ...pages, rows: all, hits: new Map([...pages.hits, ...hits.map((hit) => [hit.thread, hit] as const)]), unreadable: new Set([...pages.unreadable, ...unreadable]) };
 }
 
 /**

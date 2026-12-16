@@ -3733,6 +3733,22 @@ pub const COMMANDS: &[Spec] = &[
         &["desk_thread_list"],
     ),
     spec(
+        &["thread", "search"],
+        &[Arg {
+            name: "words",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        &[
+            optional("--bot", Text),
+            optional("--device", Text),
+            optional("--cursor", Text),
+            switch("--json"),
+        ],
+        &["desk_thread_search"],
+    ),
+    spec(
         &["thread", "read"],
         &[Arg {
             name: "thread",
@@ -4759,6 +4775,10 @@ fn core_answers() -> Value {
     // A bot's threads, or every bot's, the newest first (`bot list <bot>`,
     // `thread list`).
     map.insert("desk_thread_list".into(), shape(&["threads", "more"]));
+    map.insert(
+        "desk_thread_search".into(),
+        shape(&["bot", "device_id", "hits", "unreadable", "next"]),
+    );
     map.insert("desk_sent".into(), shape(&["thread"]));
     map.insert("access_left".into(), shape(&["state", "name"]));
     map.insert(

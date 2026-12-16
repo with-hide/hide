@@ -33,6 +33,7 @@ import { GuestWorkScene } from "./GuestWorkScene";
 import { RemoteSettingsScene } from "./RemoteSettingsScene";
 import { AddProjectScene } from "./AddProjectScene";
 import { HideAiSettingsScene } from "./HideAiSettingsScene";
+import { LabsSettingsScene } from "./LabsSettingsScene";
 import { AgentsSettingsScene } from "./AgentsSettingsScene";
 import { AgentProfilesScene } from "./AgentProfilesScene";
 import { SessionWorkScene } from "./SessionWorkScene";
@@ -112,6 +113,11 @@ export function mountGallery(root: Root) {
     if (scene === "hide-ai-settings") {
       document.title = "hide · Hide AI settings scene";
       root.render(<StrictMode><HideAiSettingsScene params={params} /></StrictMode>);
+      return;
+    }
+    if (scene === "labs-settings") {
+      document.title = "hide · Labs settings scene";
+      root.render(<StrictMode><LabsSettingsScene params={params} /></StrictMode>);
       return;
     }
     if (scene === "agents-settings") {
