@@ -755,14 +755,17 @@ pub fn request_memory(
     })
 }
 
-/// `hide app read|fill|click|scroll|type|press|note`: forwarded by `hided`
+/// `hide app read|fill|click|scroll|type|press|note|screenshot`: forwarded by `hided`
 /// to the desktop host's act module over its loopback gateway.
 pub fn request_app_act(
     credential: &mut Credential,
     command: &crate::app_cli::AppActCommand,
 ) -> Result<Value, String> {
     const APP_ACT_TIMEOUT: Duration = Duration::from_secs(22);
-    let action = !matches!(command.action, crate::app_cli::AppActAction::Read);
+    let action = !matches!(
+        command.action,
+        crate::app_cli::AppActAction::Read | crate::app_cli::AppActAction::Screenshot
+    );
     credential.run(|path, after| {
         let reference = read_reference(path)?;
         let request_id = fresh_request_id()?;

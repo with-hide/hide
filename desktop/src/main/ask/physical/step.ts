@@ -149,7 +149,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     const target = lineTo(snapshot.tree, asked.at[0] ?? [])?.at(-1);
     const ask: AskBox = (box) => (box.ref_id ? tool.value(box.ref_id).catch(() => null) : Promise.resolve(null));
     if (action.kind === "click" && target && (await options.hardToUndo(window, snapshot, target, point, ask))) throw new Halt("send_by_user");
-    const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit);
+    const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit, action.kind === "click" && action.pointed ? point : undefined);
     if (now === "sends") throw new Halt("send_by_user");
     if (now === "ambiguous") throw new Halt("target_ambiguous");
     if (now === "moved" || now === "covered") throw new Halt("target_moved", now === "covered" ? "covered" : "shown");

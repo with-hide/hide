@@ -15,13 +15,14 @@ use crate::env::Env;
 
 pub const USAGE: &str = "hide app read [--app <name>] [--window <id>] [--json]\n\
      hide app fill <ref> <text> [--replace] [--app <name>] [--window <id>] [--json]\n\
-     hide app click <ref> [--final] [--app <name>] [--window <id>] [--json]\n\
+     hide app click (<ref> | --xy <x> <y> --screenshot <id> [--why <words>]) [--final] [--app <name>] [--window <id>] [--json]\n\
      hide app scroll (up|down|left|right|<ref>) [--amount <n>] [--app <name>] [--window <id>] [--json]\n\
      hide app type <text> [--ref <ref>] [--app <name>] [--window <id>] [--json]\n\
      hide app press <key> [--ref <ref>] [--final] [--app <name>] [--window <id>] [--json]\n\
-     hide app note <line> [--app <name>] [--window <id>] [--json]";
+     hide app note <line> [--app <name>] [--window <id>] [--json]\n\
+     hide app screenshot [--app <name>] [--window <id>] [--json]";
 
-pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action but `note` re-reads the window. Use `fill` to put text in a box and stop there; over words Hide did not write it is refused (`replaces_text`) unless `--replace` says the operator means them replaced. A step that is hard to undo (sending, submitting, deleting, paying) is confirmed by the operator once before Hide makes it: run it as any other, and it answers `needs_confirm`. Add `--final` to a click or a key that reaches other people or is hard to undo when its name does not say so; it only adds that question. `note` reads and does nothing in the window: it leaves one short line about how an app works, which the next hotkey conversation over that app starts with: never what the app shows or holds, names of people or rooms, titles or addresses.";
+pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action but `note` and `screenshot` re-reads the window. Use refs first; when what you need is not in the read, `screenshot` saves a picture of the window, and `click --xy <x> <y> --screenshot <id>` presses what stands at that place of it, in its pixels from its top left, without moving the operator's mouse, or asks the operator for the real mouse once per app in the conversation when nothing there can be pressed in the background. Use `fill` to put text in a box and stop there; over words Hide did not write it is refused (`replaces_text`) unless `--replace` says the operator means them replaced. A step that is hard to undo (sending, submitting, deleting, paying) is confirmed by the operator once before Hide makes it: run it as any other, and it answers `needs_confirm`. Add `--final` to a click or a key that reaches other people or is hard to undo when its name does not say so; it only adds that question. `note` reads and does nothing in the window: it leaves one short line about how an app works, which the next hotkey conversation over that app starts with: never what the app shows or holds, names of people or rooms, titles or addresses.";
 
 /// The desktop host's call for `hide app` (`ACT_PATH`, `desktop/src/main/ask/act/contract.ts`).
 const HOST_PATH: &str = "/app-act";
@@ -38,6 +39,11 @@ pub const MAX_TEXT_BYTES: usize = 16_000;
 /// The longest line `note` leaves about an app, in characters (matches
 /// `ACT_MAX_NOTE_CHARS`).
 pub const MAX_NOTE_CHARS: usize = 200;
+/// The longest `--why` a click at a place carries, in characters (matches
+/// `ACT_MAX_WHY_CHARS`).
+pub const MAX_WHY_CHARS: usize = 120;
+/// The longest picture id `--screenshot` takes.
+const MAX_SHOT_ID: usize = 64;
 /// Maximum scroll amount forwarded to the desktop host (matches `ACT_MAX_SCROLL_AMOUNT`).
 pub const MAX_SCROLL_AMOUNT: u32 = 50;
 
@@ -67,13 +73,24 @@ pub enum AppActAction {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         replace: bool,
     },
+    /// A click on a ref, or at a place in a picture `screenshot` took
+    /// (`xy` in its pixels, `shot` its id, `why` what the press is for).
     Click {
-        r#ref: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r#ref: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        xy: Option<Xy>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        shot: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        why: Option<String>,
         /// The agent says the step is hard to undo: it is confirmed first,
         /// whatever the screen tells.
         #[serde(default, rename = "final", skip_serializing_if = "std::ops::Not::not")]
         is_final: bool,
     },
+    /// A picture of the window, saved to a file the agent opens.
+    Screenshot,
     Scroll {
         #[serde(skip_serializing_if = "Option::is_none")]
         direction: Option<String>,
@@ -101,6 +118,15 @@ pub enum AppActAction {
     },
 }
 
+/// A place in a picture, in its pixels from its top left.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Xy {
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Eq for Xy {}
+
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct AppActCommand {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -124,9 +150,21 @@ impl AppActCommand {
             }
         }
         match &self.action {
-            AppActAction::Read => true,
+            AppActAction::Read | AppActAction::Screenshot => true,
             AppActAction::Fill { r#ref, text, .. } => valid_ref(r#ref) && valid_field_text(text),
-            AppActAction::Click { r#ref, .. } => valid_ref(r#ref),
+            AppActAction::Click {
+                r#ref,
+                xy,
+                shot,
+                why,
+                ..
+            } => match (r#ref, xy, shot) {
+                (Some(r), None, None) => valid_ref(r) && why.is_none(),
+                (None, Some(xy), Some(shot)) => {
+                    valid_xy(*xy) && valid_shot(shot) && why.as_deref().is_none_or(valid_why)
+                }
+                _ => false,
+            },
             AppActAction::Scroll {
                 direction,
                 r#ref,
@@ -154,9 +192,13 @@ impl AppActCommand {
         }
     }
 
-    /// Whether the command changes the window: anything but a read or a note.
+    /// Whether the command changes the window: anything but a read, a
+    /// picture or a note.
     pub fn acts(&self) -> bool {
-        !matches!(self.action, AppActAction::Read | AppActAction::Note { .. })
+        !matches!(
+            self.action,
+            AppActAction::Read | AppActAction::Screenshot | AppActAction::Note { .. }
+        )
     }
 
     /// Builds the `POST /app-act` JSON frame sent to the desktop host: the
@@ -278,6 +320,26 @@ fn valid_field_text(text: &str) -> bool {
             .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
 }
 
+/// A place in a picture: finite, not before its top left.
+fn valid_xy(xy: Xy) -> bool {
+    xy.x.is_finite() && xy.y.is_finite() && xy.x >= 0.0 && xy.y >= 0.0
+}
+
+/// A picture id as `screenshot` gives it.
+fn valid_shot(id: &str) -> bool {
+    valid_key(id) && id.len() <= MAX_SHOT_ID
+}
+
+/// What a press at a place is for: one line of words, within [`MAX_WHY_CHARS`].
+fn valid_why(text: &str) -> bool {
+    !text.trim().is_empty()
+        && text.chars().count() <= MAX_WHY_CHARS
+        && !text.chars().any(char::is_control)
+}
+
+/// Why `click --xy` refused its place, picture or words.
+const CLICK_AT: &str = "hide app click --xy takes two numbers, the place in the picture's pixels from its top left, and --screenshot with the id `hide app screenshot` gave; --why is one line of at most 120 characters";
+
 /// A line `note` keeps: one line of words, within [`MAX_NOTE_CHARS`].
 fn valid_note(text: &str) -> bool {
     !text.trim().is_empty()
@@ -325,6 +387,9 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
     let mut window_id: Option<String> = None;
     let mut amount: Option<u32> = None;
     let mut ref_opt: Option<String> = None;
+    let mut xy: Option<Xy> = None;
+    let mut shot: Option<String> = None;
+    let mut why: Option<String> = None;
     let mut words: Vec<&str> = Vec::new();
     let mut after_dash = false;
 
@@ -354,6 +419,35 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 let parsed = raw.parse::<u32>().map_err(|_| USAGE.to_owned())?;
                 amount = Some(parsed);
             }
+            "--xy" if xy.is_none() && verb == "click" => {
+                let mut number = || {
+                    args.next()
+                        .and_then(|raw| raw.parse::<f64>().ok())
+                        .ok_or_else(|| format!("{CLICK_AT}\n{USAGE}"))
+                };
+                let at = Xy {
+                    x: number()?,
+                    y: number()?,
+                };
+                if !valid_xy(at) {
+                    return Err(format!("{CLICK_AT}\n{USAGE}"));
+                }
+                xy = Some(at);
+            }
+            "--screenshot" if shot.is_none() && verb == "click" => {
+                let value = args
+                    .next()
+                    .filter(|v| valid_shot(v))
+                    .ok_or_else(|| format!("{CLICK_AT}\n{USAGE}"))?;
+                shot = Some(value.clone());
+            }
+            "--why" if why.is_none() && verb == "click" => {
+                let value = args
+                    .next()
+                    .filter(|v| valid_why(v) && !v.starts_with("--"))
+                    .ok_or_else(|| format!("{CLICK_AT}\n{USAGE}"))?;
+                why = Some(value.trim().to_owned());
+            }
             "--ref" if ref_opt.is_none() => {
                 let value = args.next().filter(|v| valid_ref(v)).ok_or(USAGE)?;
                 ref_opt = Some(value.clone());
@@ -368,6 +462,9 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             return Err(text_too_long());
         }
         "read" if words.is_empty() && amount.is_none() && ref_opt.is_none() => AppActAction::Read,
+        "screenshot" if words.is_empty() && amount.is_none() && ref_opt.is_none() => {
+            AppActAction::Screenshot
+        }
         "fill"
             if words.len() == 2 && amount.is_none() && ref_opt.is_none() && valid_ref(words[0]) =>
         {
@@ -378,10 +475,31 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
             }
         }
         "click"
-            if words.len() == 1 && amount.is_none() && ref_opt.is_none() && valid_ref(words[0]) =>
+            if words.len() == 1
+                && amount.is_none()
+                && ref_opt.is_none()
+                && xy.is_none()
+                && shot.is_none()
+                && why.is_none()
+                && valid_ref(words[0]) =>
         {
             AppActAction::Click {
-                r#ref: words[0].to_owned(),
+                r#ref: Some(words[0].to_owned()),
+                xy: None,
+                shot: None,
+                why: None,
+                is_final,
+            }
+        }
+        "click" if words.is_empty() && amount.is_none() && ref_opt.is_none() => {
+            let (Some(xy), Some(shot)) = (xy, shot) else {
+                return Err(format!("{CLICK_AT}\n{USAGE}"));
+            };
+            AppActAction::Click {
+                r#ref: None,
+                xy: Some(xy),
+                shot: Some(shot),
+                why,
                 is_final,
             }
         }
@@ -592,6 +710,19 @@ pub(crate) fn format_result(result: &Value) -> String {
     let mut out = String::new();
     let status = result["status"].as_str().unwrap_or("unknown");
     let changed = result["changed"].as_bool().unwrap_or(false);
+    if status == "screenshot" {
+        let path = result["path"].as_str().unwrap_or("");
+        let id = result["id"].as_str().unwrap_or("");
+        let width = result["width"].as_u64().unwrap_or(0);
+        let height = result["height"].as_u64().unwrap_or(0);
+        let _ = writeln!(out, "status: screenshot  id: {id}  size: {width}x{height}");
+        let _ = writeln!(out, "path: {path}");
+        let _ = writeln!(
+            out,
+            "Open the picture to look at the window. To press something there that the read does not give, run `hide app click --xy <x> <y> --screenshot {id} --why <what it is for>` with the place in its pixels from its top left; the picture is good only while it is this window's latest and the window does not move or change size."
+        );
+        return out;
+    }
     if status == "noted" {
         let app = result["app"].as_str().unwrap_or("");
         let _ = writeln!(
@@ -1233,6 +1364,48 @@ mod tests {
             text.contains("already waits") && text.contains("screen step: asking"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn a_click_at_a_place_names_its_picture_and_a_screenshot_acts_on_nothing() {
+        let at = parse(
+            words(&[
+                "click",
+                "--xy",
+                "120",
+                "48.5",
+                "--screenshot",
+                "shot-1",
+                "--why",
+                "open the channel",
+            ])
+            .iter(),
+        )
+        .unwrap();
+        assert_eq!(
+            json!(at.command.action),
+            json!({"kind": "click", "xy": {"x": 120.0, "y": 48.5}, "shot": "shot-1", "why": "open the channel"})
+        );
+        assert!(at.command.valid() && at.command.acts());
+        // A place needs its picture, and a ref takes neither.
+        for wrong in [
+            &["click", "--xy", "1", "2"][..],
+            &["click", "--screenshot", "shot-1"],
+            &["click", "@e1", "--xy", "1", "2", "--screenshot", "shot-1"],
+            &["click", "--xy", "-1", "2", "--screenshot", "shot-1"],
+            &["click", "--xy", "1", "--screenshot", "shot-1"],
+            &["screenshot", "@e1"],
+            &["read", "--xy", "1", "2"],
+        ] {
+            assert!(parse(words(wrong).iter()).is_err(), "{wrong:?}");
+        }
+        let shot = parse(words(&["screenshot", "--app", "Slack"]).iter()).unwrap();
+        assert_eq!(json!(shot.command.action), json!({"kind": "screenshot"}));
+        assert!(shot.command.valid() && !shot.command.acts());
+        let both: AppActCommand = serde_json::from_value(json!({"action": {"kind": "click", "ref": "@e1", "xy": {"x": 1.0, "y": 2.0}, "shot": "s"}})).unwrap();
+        assert!(!both.valid());
+        let text = format_result(&json!({"status": "screenshot", "changed": false, "id": "shot-1", "path": "/tmp/shot-1.jpg", "width": 800, "height": 600, "app": "Slack", "windowId": "w-1", "windowTitle": "t"}));
+        assert!(text.contains("/tmp/shot-1.jpg") && text.contains("800x600") && text.contains("--screenshot shot-1"), "{text}");
     }
 
     #[test]

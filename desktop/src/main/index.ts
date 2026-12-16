@@ -25,7 +25,9 @@ import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
 import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
-import { macAppIcon } from "./ask/capture";
+import { macAppIcon, windowPicture } from "./ask/capture";
+import { MacHitTester, WinHitTester } from "./ask/act/hit";
+import { Shots } from "./ask/act/shots";
 import type { AskArrowItem, AskHotkeyItem } from "./menu";
 import { arrowFile, makeArrowWindow, PressArrow } from "./ask/act/arrowWindow";
 
@@ -179,6 +181,9 @@ if (!app.requestSingleInstanceLock()) {
         const notes = new AppNotes({ file: appNotesFile(app.getPath("userData")), on: askOn, log, changed: () => learned.tell() });
         const learned = host.serveAppNotes(notes);
         const passThrough = (window: AdWindow) => ask?.passesMouse(window) ?? false;
+        // The pictures `hide app screenshot` keeps, for this run alone: the folder is emptied as it starts.
+        const shots = new Shots(path.join(app.getPath("userData"), "ask-screenshots"));
+        const hitFailed = (fields: { code: number | null; timed_out: boolean }) => log.event("ask.act_hit_failed", fields);
         act = new ActHost({
           passThrough,
           on: askOn,
@@ -191,6 +196,12 @@ if (!app.requestSingleInstanceLock()) {
           log,
           marker: arrow,
           notes,
+          shots: {
+            store: shots,
+            // A window's own pixels per unit: 1 on Windows, whose unit is the pixel; its display's scale on macOS, whose unit is the point.
+            take: (window) => windowPicture(window, process.platform === "win32" ? 1 : screen.getDisplayMatching(window.bounds).scaleFactor),
+          },
+          hits: process.platform === "darwin" ? new MacHitTester(hitFailed) : process.platform === "win32" ? new WinHitTester(() => readerEnvironment(env.inherited), hitFailed) : null,
         });
         // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
         const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`, process.platform === "darwin" ? new MacStack() : null, displays, passThrough);
@@ -266,6 +277,7 @@ if (!app.requestSingleInstanceLock()) {
           },
           off: () => {
             ask?.turnOff();
+            shots.clear();
             // What waited for the operator's word goes with it, its question taken off its thread, and so does the press's arrow.
             host.endScreenAsks(screenControl?.off() ?? []);
             arrow?.stop();

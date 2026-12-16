@@ -24,6 +24,13 @@
 // (`ActHost.confirmed`) with no mouse, after `journal` wrote down that it
 // starts. It waits at most `CONFIRM_WAIT_MS`.
 //
+// The real mouse is asked for once per conversation and app: once the
+// operator allowed a screen step in an app's window, the conversation's later
+// screen steps in that app (its process) run without a question, the mini
+// still showing what runs with 멈추기. A step that may already have run is
+// asked about each time, since the operator looks first, and a step that is
+// hard to undo is never let through this way.
+//
 // Allowed, the step runs in the act host's one queue (`ActHost.exclusive`),
 // so one screen user at a time for the whole app and no background step
 // beside it; the mini shows "화면 쓰는 중 · 멈추기" while it runs, then the
@@ -48,6 +55,8 @@ type Log = { event(name: string, fields: LogFields): void };
 export const MAX_ASKING = 4;
 /** Conversations whose last screen outcome waits for their next act result; past it the oldest is dropped, logged. */
 export const MAX_OUTCOMES = 32;
+/** Conversations that let the real mouse into an app, the newest kept; past it the oldest asks again. */
+export const MAX_MOUSE_ALLOWED = 32;
 /** Requests whose answer this host already took, so an answer delivered again changes nothing. */
 const MAX_SETTLED = 64;
 /**
@@ -126,6 +135,8 @@ export class Takeover {
   private readonly outcomes = new Map<string, ActScreenOutcome>();
   private readonly settled: string[] = [];
   private readonly askedTimers = new Map<string, { cancel(): void }>();
+  /** By conversation, the app processes the operator let the real mouse into, oldest conversation first. */
+  private readonly mouseAllowed = new Map<string, Set<number>>();
   private quitting = false;
   /** The step in the act host's queue that runs or waits last, which quitting waits for. */
   private current: Promise<void> | null = null;
@@ -157,6 +168,11 @@ export class Takeover {
     if (!step) {
       this.deps.log.event("ask.screen_refused", { reason: "keyboard", kind: result.physical.kind });
       return answer;
+    }
+    // Allowed in this app before, in this conversation: it runs, with no question, unless it may already have run.
+    if (!(step.kind === "click" && step.mayHaveRun) && this.mouseAllowed.get(conversationId)?.has(step.target.pid)) {
+      const id = this.runAllowed(conversationId, threadId, step);
+      return { ...answer, physical: { ...step, target: undefined }, screen: { id, outcome: "running", did: "the operator already let Hide use the real mouse in this app in this conversation, so Hide does this step now; run `hide app read` after it for how it ended" } };
     }
     const full = this.full();
     if (full) return full;
@@ -253,6 +269,7 @@ export class Takeover {
   }
 
   private letGo(): void {
+    this.mouseAllowed.clear();
     this.asking.splice(0);
     this.allowed.splice(0);
     this.clearDone();
@@ -346,6 +363,32 @@ export class Takeover {
       this.refresh();
       return;
     }
+    if (request.wanted.kind === "screen") this.allowMouse(request.conversationId, request.wanted.action.target.pid);
+    this.queue(request);
+  }
+
+  /** Remembers that the conversation let the real mouse into the app of process `pid`. */
+  private allowMouse(conversationId: string, pid: number): void {
+    const pids = this.mouseAllowed.get(conversationId) ?? new Set<number>();
+    this.mouseAllowed.delete(conversationId);
+    this.mouseAllowed.set(conversationId, pids.add(pid));
+    while (this.mouseAllowed.size > MAX_MOUSE_ALLOWED) this.mouseAllowed.delete(this.mouseAllowed.keys().next().value!);
+  }
+
+  /** A screen step in an app the conversation already let the real mouse into: allowed as it opens, with no question. */
+  private runAllowed(conversationId: string, threadId: number | null, action: ScreenAction): string {
+    this.seq += 1;
+    const id = `s-${this.deps.ownPid}-${Date.now().toString(36)}${this.seq}`.slice(0, SCREEN_ID_MAX);
+    const { line, language } = this.deps.line(action);
+    const request: Request = { id, line: line.slice(0, SCREEN_LINE_MAX), language, conversationId, threadId, wanted: { kind: "screen", action }, openedAt: Date.now(), asked: "mini" };
+    this.deps.log.event("ask.screen_allowed_before", { request: id, kind: action.kind, thread_id: threadId ?? undefined });
+    this.queue(request);
+    this.refresh();
+    return id;
+  }
+
+  /** Puts an allowed request in the act host's one queue, behind any step before it. */
+  private queue(request: Request): void {
     this.allowed.push(request);
     const turn = this.deps.act.exclusive(() => (request.wanted.kind === "final" ? this.runFinal(request, request.wanted.confirm) : this.runStep(request, request.wanted.action)));
     this.current = turn;

@@ -180,3 +180,17 @@ export function windowImage(pictures: WindowPictures | null, window: { id: strin
   const image = pixels.width > own.width + 1 ? cut.resize({ ...own, quality: "best" }) : cut;
   return toImage(image, shown, "window", takenAt, element ? area(shown) >= area(element) - 1 : true);
 }
+
+/**
+ * A fresh picture of one window alone, as `hide app screenshot` keeps it
+ * (`act/shots.ts`): the same capture a pick takes, of `window`'s listed
+ * bounds, at most the bundle's long edge and the window's own pixels; null
+ * when the system gave none.
+ */
+export async function windowPicture(window: { id: string; bounds: AdRect }, pixelsPerUnit: number): Promise<{ jpeg: Buffer; width: number; height: number; area: AdRect } | null> {
+  const taken = await captureWindowPictures();
+  const image = windowImage(taken?.pictures ?? null, window, window.bounds, pixelsPerUnit, Date.now());
+  if (!image) return null;
+  const [x, y, width, height] = image.area;
+  return { jpeg: Buffer.from(image.data, "base64"), width: image.width, height: image.height, area: { x: x!, y: y!, width: width!, height: height! } };
+}
