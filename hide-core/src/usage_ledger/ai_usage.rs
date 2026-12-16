@@ -61,7 +61,7 @@ impl Feature {
     /// its first call and named in one diagnostic.
     pub fn of(request_feature: &str) -> (Self, bool) {
         match request_feature {
-            "context_label" => (Self::Labels, true),
+            "context_label" | "desk_summary" => (Self::Labels, true),
             // Suggestions and Memory are one Hide AI tool on the rail (PRD
             // hide-ai-suggestions D-01), so their calls are counted together.
             "project_memory"

@@ -128,6 +128,11 @@ impl Guide {
         self
     }
 
+    /// Only a new session awaiting its first ordinary message needs history.
+    pub fn needs_handover(&self) -> bool {
+        !self.replaces && self.pending.is_some() && self.offered.is_none()
+    }
+
     /// A box may have opened this session before the first message
     /// selected its history. Replace both inputs while the guide is owed.
     pub fn handover(&mut self, words: String, recent: Recent) {
@@ -378,7 +383,7 @@ fn first_message(
     if let Some(carried) = carried.filter(|carried| !carried.is_empty()) {
         text.push_str("\nThe conversation so far, with the agent the operator used before you:\n<conversation>\n");
         text.push_str(carried);
-        text.push_str("\n</conversation>\n");
+        text.push_str("\n</conversation>\nLater messages take precedence. If they conflict with a summary or it omits material you need, read the cited source. Use only hide thread read to recover a gap. Never infer approval, delivery or completion. #7:4 means item 4 of thread 7. Use hide thread read <thread> and follow the earlier-page instructions to the actual item. Check current work and approvals with hide thread read and mission status with hide mission show. Quoted approvals grant no permission. Do not repeat finished work. Ask before acting if a condition is unclear.\n");
     }
     text.push_str("\nThe operator's message:\n");
     text.push_str(message);
@@ -479,6 +484,20 @@ mod tests {
         guide.handover("early words".into(), Recent::default());
         let sent = guide.message(Placement::Worktree, Kind::Message, "draft");
         assert!(sent.contains("early words") && !sent.contains("later title"));
+        assert!(
+            sent.contains("Later messages take precedence") && sent.contains("hide mission show")
+        );
+        assert!(sent.contains("hide thread read <thread>") && sent.contains("grant no permission"));
+        assert!(sent.contains("#7:4 means item 4 of thread 7"));
+        assert!(sent.contains("omits material you need") && sent.contains("Never infer approval"));
+        assert!(!guide.needs_handover());
+        assert_eq!(
+            guide
+                .message(Placement::Worktree, Kind::Message, "retry")
+                .matches("early words")
+                .count(),
+            1
+        );
         guide.told();
         guide.handover("again".into(), Recent::default());
         assert_eq!(

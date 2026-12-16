@@ -120,6 +120,10 @@ pub(super) struct Reporter {
 }
 
 impl Reporter {
+    pub(super) fn handover(&self, thread: u64, tag: u64) -> Option<String> {
+        super::summary::handover(&self.runtime, thread, tag)
+    }
+
     pub(super) fn report(&self, report: Report) {
         let Some(runtime) = self.runtime.upgrade() else {
             return;

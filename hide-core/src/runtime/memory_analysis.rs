@@ -4554,6 +4554,24 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_bot_session_is_not_analyzed_for_another_project() {
+        let fixture = Fixture::new();
+        let folder = fixture.home.join("desk/bots/b1");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut lines = fixture.lines.clone();
+        for line in &mut lines {
+            line["cwd"] = json!(folder);
+        }
+        fixture.write(&lines);
+        fixture.answer(&[]);
+        assert!(fixture.pass(false, true).is_empty());
+        assert!(fixture.backend.inputs.lock().unwrap().is_empty());
+
+        fixture.write(&fixture.lines);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
+    }
+
+    #[test]
     fn a_pass_records_receipts_a_live_pane_cannot_and_analyzes_a_closed_session_once() {
         // B1, B2, B3, B27, D-16.
         let fixture = Fixture::new();

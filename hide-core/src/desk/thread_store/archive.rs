@@ -37,6 +37,8 @@ const MAX_WAITING: usize = 32;
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Archive {
     pub(crate) parts: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) topic: Option<u64>,
     replies: u32,
     pub(super) last_reply_part: u64,
     first_user: Option<u64>,
@@ -127,6 +129,10 @@ impl Archive {
     fn stage(&mut self, number: u64, items: Vec<DeskItem>) {
         for item in &items {
             match item {
+                DeskItem::Topic { id, .. } => {
+                    self.topic = Some(*id);
+                    continue;
+                }
                 DeskItem::Ask { id, .. } => {
                     self.closed_ask = self.closed_ask.max(*id);
                     continue;
@@ -695,6 +701,8 @@ impl ThreadBody {
             head: self.head.clone(),
             conversation: super::Conversation {
                 results: live.results.clone(),
+                summary: live.summary.clone(),
+                summary_retry: live.summary_retry.clone(),
                 generation: live.generation,
                 initial: live.initial.clone(),
                 next_id: live.next_id,
@@ -715,15 +723,15 @@ impl ThreadBody {
         through: Option<u64>,
         check: bool,
     ) -> impl FnOnce(Option<&Path>) -> Result<crate::desk::Initial, String> + use<> {
-        let mut carry = crate::desk::Carry::default();
+        let mut carry = self.conversation.carry();
         let tail = self.conversation.archive.parts + 1;
         let items = self.history_part(None, tail);
         let at = through.and_then(|id| items.iter().position(|item| item.id() == id));
         let archived = through.is_some() && at.is_none();
         let invalid = at.is_some_and(|at| !starts_thread(&items[at]));
-        let mut cut =
+        let stopped =
             !check && !archived && !carry.take(&items[..at.map_or(items.len(), |at| at + 1)]);
-        let older = (!cut && tail > 1 && (archived || !check)).then(|| self.parts_only());
+        let older = (!stopped && tail > 1 && (archived || !check)).then(|| self.parts_only());
         let number = self.number;
         move |dir: Option<&Path>| {
             if invalid {
@@ -750,8 +758,11 @@ impl ThreadBody {
                     if check {
                         break;
                     }
-                    if !carry.take(slice) || (n > 1 && n + 31 <= last) {
-                        cut = true;
+                    if !carry.take(slice) {
+                        break;
+                    }
+                    if n > 1 && n + 31 <= last {
+                        carry.cut = true;
                         break;
                     }
                 }
@@ -760,7 +771,7 @@ impl ThreadBody {
             }
             Ok(crate::desk::Initial {
                 start: through,
-                carried: carry.finish(cut.then_some(number)),
+                carried: carry.finish(number),
             })
         }
     }

@@ -959,7 +959,7 @@ mod tests {
         };
         assert_eq!(next.resume, None, "the dropped session is not loaded again");
         assert!(
-            next.carried.is_some(),
+            next.fresh_words(&runtime).is_some(),
             "a new session carries the conversation"
         );
         let tag = next.tag;
@@ -1362,7 +1362,11 @@ mod tests {
         let open = again[0].1;
         assert_eq!(open.profile.target.profile.0, "p-work");
         assert_eq!(open.resume, None, "a new account loads no session");
-        assert!(open.carried.is_some(), "it carries the conversation");
+        assert!(open.carried.is_none(), "history waits for the first prompt");
+        reply(&mut runtime, thread, "continue");
+        assert!(orders(&received).iter().any(|(_,order)| matches!(order,
+            SeatOrder::Send(send) if send.thread == thread && send.fresh_words(&runtime).is_some_and(|words|words.contains("Operator: a"))
+        )));
     }
 
     /// Mission-132 (verify round 2, S1): a thread whose body is on disk

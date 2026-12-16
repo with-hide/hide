@@ -145,7 +145,9 @@ impl AiBackend for Scripted {
         // An answer that does not script its request summaries summarizes
         // every request the input owes one, as a provider is asked to.
         let mut value = value;
-        if let Some(answer) = value.as_object_mut() {
+        if request.feature_id != "desk_summary"
+            && let Some(answer) = value.as_object_mut()
+        {
             let summary = match answer.get("goal").and_then(Value::as_str) {
                 Some(goal) => format!("{goal} 요청"),
                 None => "요청 요약".to_owned(),
@@ -297,6 +299,28 @@ impl Harness {
             watch_sessions: false,
             watch_node: None,
         }
+    }
+
+    pub(crate) fn services(&self) -> Arc<super::LabelServices> {
+        Arc::new(super::LabelServices {
+            ledger: Arc::default(),
+            suggestions: Arc::default(),
+            store: self.store(),
+            analyzer: self.analyzer.clone(),
+            standing: Arc::default(),
+            input: self.input.clone(),
+            local_wake: Mutex::new(None),
+            home: None,
+            runtime: Default::default(),
+        })
+    }
+
+    pub(crate) fn respond(&self, answer: Value) {
+        self.backend.answers.lock().unwrap().push_back(answer);
+    }
+
+    pub(crate) fn requests(&self) -> Vec<String> {
+        self.backend.inputs.lock().unwrap().clone()
     }
 
     pub(crate) fn store(&self) -> Arc<LabelStore> {

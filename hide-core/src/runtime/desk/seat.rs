@@ -405,7 +405,7 @@ pub(super) struct Send {
     pub thread: u64,
     pub adapter: AdapterId,
     pub text: String,
-    /// The conversation so far, for a session that starts new.
+    /// Only a draft has an initial prefix from a different conversation.
     pub carried: Option<String>,
     /// The other threads a new session is told of (D-04).
     pub recent: hide_desk::Recent,
@@ -536,7 +536,16 @@ impl SeatMemory {
 
     /// The index and receipt the bot's Memory renders for a session start.
     fn context(&self, adapter: AdapterId, session_id: &str) -> Option<String> {
-        let until = std::time::Instant::now() + MEMORY_READ;
+        self.context_at(adapter, session_id, std::time::Instant::now)
+    }
+
+    fn context_at(
+        &self,
+        adapter: AdapterId,
+        session_id: &str,
+        now: impl Fn() -> std::time::Instant + std::marker::Send + Clone + 'static,
+    ) -> Option<String> {
+        let until = now() + MEMORY_READ;
         let identity = self
             .memory
             .identity(&self.node)
@@ -558,7 +567,7 @@ impl SeatMemory {
                 task_context: None,
                 card_owner: Some(&self.bot),
             },
-            move || std::time::Instant::now() >= until,
+            move || now() >= until,
         )
         .context
     }
@@ -917,10 +926,23 @@ impl SeatWorker {
         if !self.ready(&send.opening()) || self.given_up(send.ends) {
             return;
         }
+        let history = if send.kind == hide_desk::commands::Kind::Message
+            && self
+                .running
+                .as_ref()
+                .is_some_and(|r| r.guide.needs_handover())
+        {
+            self.reporter.handover(send.thread, send.tag)
+        } else {
+            None
+        };
+        if self.given_up(send.ends) {
+            return;
+        }
         let Some(running) = &mut self.running else {
             return;
         };
-        if let Some(carried) = send.carried {
+        if let Some(carried) = history.or(send.carried) {
             running.guide.handover(carried, send.recent);
         }
         let text = running.guide.message(send.placement, send.kind, &send.text);
@@ -2232,6 +2254,20 @@ pub(super) mod tests {
             params: json!({"sessionId": "s1", "update": {"sessionUpdate": "usage_update",
                 "used": used, "size": 1_000_000}}),
         };
+        for adapter in [AdapterId::GROK, AdapterId::ANTIGRAVITY] {
+            let other = tempfile::tempdir().unwrap();
+            let (rt, _orders, turn) = a_turn_and_one_waiting(other.path(), adapter);
+            let mut seat = worker_running(&rt, other.path(), adapter, turn);
+            assert_eq!(live(&rt.lock().unwrap()).unwrap().context, None);
+            seat.incoming(1, usage(800_000));
+            assert_eq!(
+                live(&rt.lock().unwrap()).unwrap().context,
+                Some(DeskContextUsage {
+                    used: 800_000,
+                    size: 1_000_000
+                })
+            );
+        }
         worker.incoming(1, usage(30_000));
         worker.incoming(2, usage(45_210));
         let told = DeskContextUsage {
@@ -3304,6 +3340,17 @@ pub(super) mod tests {
             },
         };
 
+        let start = std::time::Instant::now();
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let expired = memory.context_at(AdapterId::CLAUDE, "expired", move || {
+            if first.swap(false, Ordering::Relaxed) {
+                start
+            } else {
+                start + std::time::Duration::from_secs(2)
+            }
+        });
+        assert!(expired.is_none());
+
         // The thread's next message opens a new session of the bot.
         let record = root.path().join("requests.jsonl");
         let mut worker =
@@ -3311,6 +3358,7 @@ pub(super) mod tests {
         let mut two = the_next_message(&runtime, &received, one);
         two.resume = None;
         two.bot.memory = Some(memory);
+        let retell = two.opening();
         let opened = worker.running.take().unwrap();
         let session = opened.session_id.clone();
         assert!(worker.start_opened(&two.opening(), opened, false, Choices::default()));
@@ -3373,6 +3421,21 @@ pub(super) mod tests {
             .expect("the first message");
         assert!(first.contains("\nb1:m1 "), "{first}");
         assert!(first.contains("items=\"m1@"), "{first}");
+        let running = worker.running.as_mut().unwrap();
+        running.guide.told();
+        let message = |running: &mut Running| {
+            running.guide.message(
+                hide_desk::Placement::PerTask,
+                hide_desk::commands::Kind::Message,
+                "continue",
+            )
+        };
+        assert!(!message(running).contains("\nb1:m1 "));
+        running.prepare_guide(&retell, false);
+        assert_eq!(message(running).matches("\nb1:m1 ").count(), 1);
+        running.guide.told();
+        assert!(!message(running).contains("\nb1:m1 "));
+        assert_eq!(MEMORY_READ, std::time::Duration::from_secs(2));
         worker.end_process();
     }
 

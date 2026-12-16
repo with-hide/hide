@@ -175,6 +175,7 @@ Past the bound the oldest attempt is dropped and counted by the quarter hour it 
 The worker drains the queue at most once a second and writes the batch in one transaction into `ai_daily(day, provider, model, feature)`, a table of the same `usage.sqlite3` that holds totals and an unknown count and nothing that names a request, prompt, subject or path.
 Each row's totals JSON also keeps an `attempts` count separate from the per-model call count used to price its tokens.
 One attempt increments only its first successfully stored model row, so an earlier model refused at the row cap cannot hide the call or the surviving day's tokens.
+Agent summaries (`labels`) include both context labels and bot handover summaries.
 Feature ids outside the closed list (labels, memory, factory, issue) are counted as `other` and named once in an `ai_usage_feature_unmapped` diagnostic, so a new feature is counted from its first call.
 A write that fails loses its batch with the transaction, so each failed write names the number of calls it lost in a diagnostic; a Hide AI table that cannot be read at open is named in a diagnostic and does not stop the session ledger.
 A usage report that contradicts itself (an invalid model name, one-hour writes above all writes, reasoning above output) makes that attempt one unknown call with an `ai_usage_tokens_invalid` diagnostic.
