@@ -27,8 +27,11 @@ function harness(answers: unknown[], file = path.join(fs.mkdtempSync(path.join(o
   const events: string[] = [];
   const finals: { asked: ActConfirm; conversationId: string; began: boolean; finish: (outcome: FinalOutcome) => void }[] = [];
   const ended: string[] = [];
+  // When each process started: a process number another run took again starts later.
+  const starts = new Map<number, number>();
   const takeover = new Takeover({
     ownPid: 41,
+    instanceOf: async (pid) => `${pid}@${starts.get(pid) ?? 1}`,
     miniShowing: async (id) => {
       showing.push(id);
       return ready.mini && !ready.unshown.has(id);
@@ -60,7 +63,7 @@ function harness(answers: unknown[], file = path.join(fs.mkdtempSync(path.join(o
     },
   });
   const fire = (ms: number) => timers.find((timer) => timer.ms === ms)!.run();
-  return { takeover, shown, finals, ended, file, runs, timers, fire, ready, showing, events, cancels: () => cancels, idle: () => queue };
+  return { takeover, shown, finals, ended, file, runs, timers, fire, ready, showing, events, starts, cancels: () => cancels, idle: () => queue };
 }
 
 const request = (conversationId = "thread:4", threadId: number | null = 4) => ({ conversationId, ...(threadId ? { threadId } : {}), action: { kind: "click", ref: "@r1:5" } });
@@ -154,14 +157,17 @@ describe("screen control asks before anything moves", () => {
     expect(((await h.takeover.handle(request())) as { takeover?: { id: string }; screen?: { id: string; outcome: string } }).takeover?.id).toMatch(/^s-41-/);
   });
 
-  it("asks again for another app that took the same process number, and keeps at most MAX_MOUSE_ALLOWED leaves", async () => {
+  it("asks again for another app, or another run of one, that took the same process number, and keeps at most MAX_MOUSE_ALLOWED leaves", async () => {
     const other: PhysicalAction = { ...PHYSICAL, app: "Other" };
-    const h = harness([needsPhysical(), needsPhysical(other)]);
+    const h = harness([needsPhysical(), needsPhysical(other), needsPhysical()]);
     const first = await opened(h);
     h.takeover.note(answer(first, true));
     await tick();
     h.runs[0]!.finish(done);
     await h.idle();
+    expect(((await h.takeover.handle(request())) as { takeover?: { id: string } }).takeover?.id).toMatch(/^s-41-/);
+    // The same name and number, started again later: another run.
+    h.starts.set(PHYSICAL.target.pid, 2);
     expect(((await h.takeover.handle(request())) as { takeover?: { id: string } }).takeover?.id).toMatch(/^s-41-/);
     // Past the cap the leave used longest ago goes.
     const many = Array.from({ length: MAX_MOUSE_ALLOWED + 1 }, (_, n) => needsPhysical({ ...PHYSICAL, target: { ...PHYSICAL.target, pid: 100 + n } }));

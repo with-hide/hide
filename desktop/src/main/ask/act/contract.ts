@@ -369,6 +369,7 @@ export type ActResult =
       message: string;
       confirm: ActConfirm;
       read: ActReadView;
+      found?: ActFound;
       takeover?: ActTakeover;
     }
   | {
@@ -377,6 +378,7 @@ export type ActResult =
       code: ActRefusalCode;
       message: string;
       nextAction: string;
+      found?: ActFound;
     };
 
 /** A request `takeover` opened for a `needs_physical` or a `needs_confirm` result: its id and what the step will do, in the operator's language; for a hard-to-undo step the card's words too (`ConfirmWords`). */

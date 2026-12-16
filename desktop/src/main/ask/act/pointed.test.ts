@@ -3,10 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { type AdNode, type AdSnapshot, type AdWindow } from "../agentDesktop";
-import { ActHost, type ActReader } from "./actHost";
+import { ActHost, otherNamed, type ActReader } from "./actHost";
 import { ACT_MAX_WHY_CHARS, isActResult, parseActRequest, type ActResult, type PhysicalPoint } from "./contract";
 import { aimAt, parseHit, type Hit, type HitPart } from "./hit";
-import { pointOnScreen, Shots, MAX_SHOTS } from "./shots";
+import { pointOnScreen, Shots, MAX_SHOTS, SHOT_LIFE_MS } from "./shots";
 import type { WinBackgroundFallback } from "./winMsaa";
 import { sceneOf } from "./scene";
 
@@ -295,6 +295,18 @@ describe("what stands at the place, and whether it is the picture's window still
     expect(h.world.presses).toEqual(["@s:r2"]);
   });
 
+  it("compares the row a button sits in, and names as whole words", () => {
+    const row = (name: string, y: number): AdNode => ({ role: "row", name, bounds: { x: 0, y, width: 300, height: 30 }, children: [{ ref_id: `@t:${name}`, role: "button", name: "열기", available_actions: ["Click"], bounds: { x: 250, y, width: 50, height: 30 } }] });
+    const table: AdNode = { role: "table", bounds: { x: 0, y: 0, width: 300, height: 120 }, children: [row("A행", 0), row("B행", 30), row("개발", 60), row("개발팀", 90)] };
+    const root: AdNode = { role: "window", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: [table] };
+    const button = (n: number) => table.children![n]!.children![0]!;
+    expect(otherNamed(root, button(1), "A행 열기")).toBe("A행");
+    expect(otherNamed(root, button(1), "B행 열기")).toBeNull();
+    expect(otherNamed(root, button(2), "개발팀 채널 열기")).toBe("개발팀");
+    expect(otherNamed(root, button(3), "개발 채널 열기")).toBe("개발");
+    expect(otherNamed(root, button(3), "개발팀 열기")).toBeNull();
+  });
+
   it("holds every later look at the window to the picture: one that changed size after the first look is refused", async () => {
     const h = harness();
     const shot = await h.shoot();
@@ -335,6 +347,17 @@ describe("where a place in a picture is on the screen", () => {
     const page: AdNode = { role: "document", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: [a, b] };
     const root: AdNode = { role: "window", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: [page] };
     expect(aimAt(root, [{ role: "document", bounds: page.bounds! }], { x: 100, y: 92, unit: "pixel" })).toBe("ambiguous");
+  });
+
+  it("lets a picture go at its age, so a conversation that ends with no next turn leaves none", () => {
+    const clock = { now: 1_000 };
+    const store = new Shots(fs.mkdtempSync(path.join(os.tmpdir(), "ask-shots-")), () => clock.now);
+    const picture = { jpeg: Buffer.from([1]), width: 1, height: 1, area: { x: 0, y: 0, width: 1, height: 1 } };
+    const shot = store.keep(picture, "thread:1", 1, { id: "w-1", pid: 1, bounds: picture.area });
+    clock.now += SHOT_LIFE_MS;
+    expect(store.find(shot.id, "thread:1")).toBeUndefined();
+    expect(fs.existsSync(shot.path)).toBe(false);
+    store.clear();
   });
 
   it("keeps counting a file it could not remove, and keeps no more than MAX_SHOTS", () => {

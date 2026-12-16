@@ -85,6 +85,8 @@ export type TakeoverDeps = {
   miniShowing(id: string, ms: number): Promise<boolean>;
   /** Runs one allowed click or scroll with the real mouse (`step.ts` over `headed.ts`). */
   run(action: ScreenAction, stop: StopSignal): Promise<StepOutcome>;
+  /** Which run of an app a process is (`instance.ts`): a leave for the real mouse is for that run alone; null asks every time. */
+  instanceOf?: (pid: number) => Promise<string | null>;
   /** Ends the headed command in flight (멈추기). */
   cancel(): void;
   /** What the step will do, in the operator's language, for the mini and the thread's question. */
@@ -109,10 +111,11 @@ type ScreenLine = Pick<ActTakeover, "line" | "language">;
 export type HostMiniView = Exclude<MiniView, { kind: "asking" }> | (Extract<MiniView, { kind: "asking" }> & ScreenLine);
 
 /** `byLeave`: it runs on the leave the operator gave earlier in the conversation for its app, not on an answer of its own. */
-type Request = ActTakeover & { conversationId: string; threadId: number | null; wanted: Wanted; openedAt: number; asked: MiniAsked; byLeave?: true };
+/** `leave`: the conversation and the run of the app the real mouse would be let into on its allow (`mouseKey`); none when the run could not be told. */
+type Request = ActTakeover & { conversationId: string; threadId: number | null; wanted: Wanted; openedAt: number; asked: MiniAsked; byLeave?: true; leave?: string };
 
-/** A conversation and an app, as the real mouse is let into it: the app's process and its name, so a process number another app took again is another app. */
-const mouseKey = (conversationId: string, action: ScreenAction): string => JSON.stringify([conversationId, action.target.pid, action.app]);
+/** A conversation and one run of an app (its process, when it started, and its name), as the real mouse is let into it: a process number another app took again is another app. */
+const mouseKey = (conversationId: string, instance: string, action: ScreenAction): string => JSON.stringify([conversationId, instance, action.app]);
 
 /** A step's stop: 멈추기 sets `stopped`; the step sets `restoring` while it puts the front window and the pointer back, which a stop no longer cuts. */
 type Stop = { stopped: boolean; restoring: boolean };
@@ -173,16 +176,19 @@ export class Takeover {
       this.deps.log.event("ask.screen_refused", { reason: "keyboard", kind: result.physical.kind });
       return answer;
     }
-    // Allowed in this app before, in this conversation: it runs, with no question, unless it may already have run.
-    if (!(step.kind === "click" && step.mayHaveRun) && this.allowedIn(conversationId, step)) {
-      const id = this.runAllowed(conversationId, threadId, step);
+    const instance = (await this.deps.instanceOf?.(step.target.pid)) ?? null;
+    const leave = instance === null ? undefined : mouseKey(conversationId, instance, step);
+    if (this.quitting) return refusal("host_unavailable", "Hide desktop app is shutting down", "Reopen the Hide desktop app and retry");
+    // Allowed in this run of this app before, in this conversation: it runs, with no question, unless it may already have run.
+    if (leave && !(step.kind === "click" && step.mayHaveRun) && this.allowedIn(leave)) {
+      const id = this.runAllowed(conversationId, threadId, step, leave);
       // How the step before ended is told with it, never lost under this one's `running`.
       const before = stands && stands.outcome !== "asking" && stands.outcome !== "running" ? `; the step before ended ${stands.outcome}: ${stands.did}` : "";
       return { ...answer, physical: { ...step, target: undefined }, screen: { id, outcome: "running", did: `the operator already let Hide use the real mouse in this app in this conversation, so Hide does this step now; run \`hide app read\` after it for how it ended${before}` } };
     }
     const full = this.full();
     if (full) return full;
-    const takeover = this.open(conversationId, threadId, { kind: "screen", action: step }, this.deps.line(step));
+    const takeover = this.open(conversationId, threadId, { kind: "screen", action: step }, this.deps.line(step), leave);
     // Who it was asked about stays here for the step; the agent is told what will be done, not how Hide knows it.
     return { ...answer, physical: { ...step, target: undefined }, takeover };
   }
@@ -260,11 +266,10 @@ export class Takeover {
     this.running.stop.stopped = true;
     this.deps.cancel();
     // 멈추기 takes back the real mouse in that app for the conversation: what waits on that leave does not run, and the next step asks again.
-    const { request } = this.running;
-    if (request.wanted.kind !== "screen") return;
-    const key = mouseKey(request.conversationId, request.wanted.action);
+    const key = this.running.request.leave;
+    if (!key) return;
     this.mouseAllowed.delete(key);
-    for (const waiting of this.allowed.filter((one) => one.byLeave && one.wanted.kind === "screen" && mouseKey(one.conversationId, one.wanted.action) === key)) {
+    for (const waiting of this.allowed.filter((one) => one.byLeave && one.leave === key)) {
       this.allowed.splice(this.allowed.indexOf(waiting), 1);
       this.keepFor(waiting.conversationId, { id: waiting.id, outcome: "stopped", did: "the operator pressed 멈추기 on an earlier step in this app, so this one did not run; it asks them anew" });
     }
@@ -378,7 +383,7 @@ export class Takeover {
       this.refresh();
       return;
     }
-    if (request.wanted.kind === "screen") this.allowMouse(mouseKey(request.conversationId, request.wanted.action));
+    if (request.leave) this.allowMouse(request.leave);
     this.queue(request);
   }
 
@@ -389,20 +394,19 @@ export class Takeover {
     while (this.mouseAllowed.size > MAX_MOUSE_ALLOWED) this.mouseAllowed.delete(this.mouseAllowed.values().next().value!);
   }
 
-  /** Whether the conversation let the real mouse into `action`'s app: used again, it is kept longest. */
-  private allowedIn(conversationId: string, action: ScreenAction): boolean {
-    const key = mouseKey(conversationId, action);
+  /** Whether the conversation let the real mouse into that run of the app (`key`): used again, it is kept longest. */
+  private allowedIn(key: string): boolean {
     if (!this.mouseAllowed.has(key)) return false;
     this.allowMouse(key);
     return true;
   }
 
   /** A screen step in an app the conversation already let the real mouse into: allowed as it opens, with no question. */
-  private runAllowed(conversationId: string, threadId: number | null, action: ScreenAction): string {
+  private runAllowed(conversationId: string, threadId: number | null, action: ScreenAction, leave: string): string {
     this.seq += 1;
     const id = `s-${this.deps.ownPid}-${Date.now().toString(36)}${this.seq}`.slice(0, SCREEN_ID_MAX);
     const { line, language } = this.deps.line(action);
-    const request: Request = { id, line: line.slice(0, SCREEN_LINE_MAX), language, conversationId, threadId, wanted: { kind: "screen", action }, openedAt: Date.now(), asked: "mini", byLeave: true };
+    const request: Request = { id, line: line.slice(0, SCREEN_LINE_MAX), language, conversationId, threadId, wanted: { kind: "screen", action }, openedAt: Date.now(), asked: "mini", byLeave: true, leave };
     this.deps.log.event("ask.screen_allowed_before", { request: id, kind: action.kind, thread_id: threadId ?? undefined });
     this.queue(request);
     this.refresh();
@@ -438,7 +442,7 @@ export class Takeover {
     this.refresh();
   }
 
-  private open(conversationId: string, threadId: number | null, wanted: Wanted, words: Omit<ActTakeover, "id">): ActTakeover {
+  private open(conversationId: string, threadId: number | null, wanted: Wanted, words: Omit<ActTakeover, "id">, leave?: string): ActTakeover {
     this.seq += 1;
     const takeover: ActTakeover = {
       ...words,
@@ -450,6 +454,7 @@ export class Takeover {
       conversationId,
       threadId,
       wanted,
+      ...(leave ? { leave } : {}),
       openedAt: Date.now(),
       // Every request waits for `hided` to say where it was asked, a pane's too (only the mini asks it): one `hided`
       // refused is never answered in the mini.

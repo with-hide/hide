@@ -727,11 +727,12 @@ pub(crate) fn format_result(result: &Value) -> String {
         let id = result["id"].as_str().unwrap_or("");
         let width = result["width"].as_u64().unwrap_or(0);
         let height = result["height"].as_u64().unwrap_or(0);
+        let window = result["windowId"].as_str().unwrap_or("");
         let _ = writeln!(out, "status: screenshot  id: {id}  size: {width}x{height}");
         let _ = writeln!(out, "path: {path}");
         let _ = writeln!(
             out,
-            "Open the picture to look at the window. To press something there that the read does not give, run `hide app click --xy <x> <y> --screenshot {id} --why <what it is for>` with the place in its pixels from its top left; the picture is good only while it is this window's latest and the window does not move or change size."
+            "Open the picture to look at the window. To press something there that the read does not give, run `hide app click --xy <x> <y> --screenshot {id} --window {window} --why <what it is for>` with the place in its pixels from its top left; the picture is good only while it is this window's latest and the window does not move or change size."
         );
         screen_line(&mut out, result);
         return out;
@@ -1436,7 +1437,7 @@ mod tests {
         assert!(
             text.contains("/tmp/shot-1.jpg")
                 && text.contains("800x600")
-                && text.contains("--screenshot shot-1"),
+                && text.contains("--screenshot shot-1 --window w-1"),
             "{text}"
         );
     }

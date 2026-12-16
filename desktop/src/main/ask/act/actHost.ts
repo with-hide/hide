@@ -362,26 +362,37 @@ function foundAt(tree: AdNode, node: AdNode): ActFound {
 }
 
 /**
- * The name of another entry beside the one at the place that the agent's
- * own words name, when they do not name this one: a row next to the one
- * meant. Null when the words name this one, name none of its neighbours, or
- * the place is in no entry.
+ * The name of another entry beside one the place is in, at any level (a
+ * row, the cell in it), that the agent's own words name, when they do not
+ * name the one the place is in: the row next to the one meant, whatever the
+ * control pressed in it is called. Names are matched as whole words, so
+ * `개발` is not `개발팀`. Null when the words name the place's own entry,
+ * none of its neighbours, or the place is in no entry.
  */
-function otherNamed(tree: AdNode, node: AdNode, why: string): string | null {
-  const entry = entryOf(tree, node);
-  const holder = entry && pathTo(tree, entry)?.at(-2);
-  if (!entry || !holder) return null;
+export function otherNamed(tree: AdNode, node: AdNode, why: string): string | null {
   const said = ` ${wordsOf(why)} `;
   const names = (part: AdNode) => wordsOf(labelOf(part));
-  const own = names(entry);
-  if (own === "" || said.includes(` ${own} `)) return null;
-  const other = (holder.children ?? []).find((part) => part !== entry && part.role === entry.role && names(part) !== "" && said.includes(` ${names(part)} `));
-  return other ? labelOf(other) : null;
+  const line = pathTo(tree, node) ?? [];
+  for (const [at, entry] of line.entries()) {
+    const holder = line[at - 1];
+    if (!holder || !ENTRY_ROLES.has(entry.role)) continue;
+    const own = names(entry);
+    if (own === "" || said.includes(` ${own} `)) continue;
+    const other = (holder.children ?? []).find((part) => part !== entry && part.role === entry.role && names(part) !== "" && said.includes(` ${names(part)} `));
+    if (other) return labelOf(other);
+  }
+  return null;
 }
 
 /** The place holds another entry than the one the agent's words name: nothing is pressed, and both are told. */
-const notMeant = (found: ActFound, meant: string): ActResult =>
-  refused("element_not_found", `At that place stands ${JSON.stringify(found.entry ?? found.name)}, not ${JSON.stringify(meant)} that the words name; nothing was pressed`, "Look at the picture again and point at the one meant, or say in --why what stands there");
+const notMeant = (found: ActFound, meant: string): ActResult => ({
+  status: "refused",
+  changed: false,
+  code: "element_not_found",
+  message: `At that place stands ${JSON.stringify(found.entry ?? found.name)}, not ${JSON.stringify(meant)} that the words name; nothing was pressed`,
+  nextAction: "Look at the picture again and point at the one meant, or say in --why what stands there",
+  found,
+});
 
 /** Why a picture is not one a point may go by, and what to do. */
 const SHOT_REFUSED: Record<ShotRefusal, string> = {
@@ -1673,7 +1684,8 @@ export class ActHost {
     const meant = action.why ? otherNamed(session.snapshot.tree, node, action.why) : null;
     if (meant) return notMeant(found, meant);
     const result = await this.pressIn(session, node, action.final === true, request, { point, control, ...(action.why ? { why: action.why } : {}) });
-    return result.status === "ok" || result.status === "needs_physical" ? { ...result, found } : result;
+    // What was found goes with whatever came of it, a refusal and a question included.
+    return result.status === "noted" || result.status === "screenshot" ? result : ({ ...result, found } as ActResult);
   }
 
   /**

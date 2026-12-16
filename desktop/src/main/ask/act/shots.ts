@@ -17,6 +17,12 @@ import type { PhysicalPoint } from "./contract";
 
 /** Pictures kept at once, across conversations. */
 export const MAX_SHOTS = 16;
+/**
+ * How long a picture is kept: a conversation that ends, or is deleted,
+ * starts no next turn, and its last pictures go at this age. A point is
+ * seldom made in a picture older than this; one that goes asks for a new one.
+ */
+export const SHOT_LIFE_MS = 30 * 60_000;
 
 /** One picture as the capture gave it: JPEG bytes, its size, and the part of the screen it shows in the act's unit (`AskImage.area`). */
 export type Picture = { jpeg: Buffer; width: number; height: number; area: AdRect };
@@ -24,6 +30,8 @@ export type Picture = { jpeg: Buffer; width: number; height: number; area: AdRec
 /** A kept picture: whose and of what it is, where it is, and where on the screen it shows. */
 export type Shot = Picture & {
   id: string;
+  /** When it was kept, on the store's clock. */
+  at: number;
   path: string;
   conversationId: string;
   turn: number | undefined;
@@ -55,7 +63,12 @@ export class Shots {
   /** Files of pictures let go whose removal failed: still this store's, counted in its cap and removed again at the next keep. */
   private left: string[] = [];
 
-  constructor(private readonly dir: string) {
+  private timer: ReturnType<typeof setTimeout> | null = null;
+
+  constructor(
+    private readonly dir: string,
+    private readonly now: () => number = Date.now,
+  ) {
     this.clear();
   }
 
@@ -67,6 +80,7 @@ export class Shots {
    */
   keep(picture: Picture, conversationId: string, turn: number | undefined, window: Shot["window"]): Shot {
     this.sweep();
+    this.expire();
     this.drop(this.kept.filter((one) => one.conversationId === conversationId && (one.turn !== turn || (one.window.id === window.id && one.window.pid === window.pid))));
     while (this.kept.length > 0 && this.kept.length + this.left.length >= MAX_SHOTS) this.drop([this.kept[0]!]);
     if (this.left.length >= MAX_SHOTS) throw new Error("shots_full");
@@ -80,13 +94,15 @@ export class Shots {
       this.drop([], [file]);
       throw error;
     }
-    const shot: Shot = { ...picture, id, path: file, conversationId, turn, window: { id: window.id, pid: window.pid, bounds: { ...window.bounds } } };
+    const shot: Shot = { ...picture, id, at: this.now(), path: file, conversationId, turn, window: { id: window.id, pid: window.pid, bounds: { ...window.bounds } } };
     this.kept.push(shot);
+    this.arm();
     return shot;
   }
 
   /** The conversation's picture `id`, whatever window or turn it is of. */
   find(id: string, conversationId: string): Shot | undefined {
+    this.expire();
     return this.kept.find((one) => one.id === id && one.conversationId === conversationId);
   }
 
@@ -112,6 +128,8 @@ export class Shots {
   clear(): void {
     this.kept = [];
     this.left = [];
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
     try {
       fs.rmSync(this.dir, { recursive: true, force: true });
     } catch {
@@ -129,6 +147,27 @@ export class Shots {
         this.left.push(file);
       }
     }
+  }
+
+  /** Lets the pictures past `SHOT_LIFE_MS` go, and the files whose removal failed before go again. */
+  private expire(): void {
+    const old = this.now() - SHOT_LIFE_MS;
+    this.drop(this.kept.filter((one) => one.at <= old));
+  }
+
+  /** One timer, unreferenced, for the oldest picture's end, so a conversation that never acts again still lets its pictures go. */
+  private arm(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    const first = this.kept[0];
+    if (!first) return;
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.sweep();
+      this.expire();
+      this.arm();
+    }, Math.max(0, first.at + SHOT_LIFE_MS - this.now()) + 1_000);
+    this.timer.unref?.();
   }
 
   /** Removes again the files whose removal failed before. */

@@ -28,6 +28,7 @@ import { MacStack } from "./ask/stack";
 import { macAppIcon, windowPicture } from "./ask/capture";
 import { MacHitTester, WinHitTester } from "./ask/act/hit";
 import { Shots } from "./ask/act/shots";
+import { ProcessInstances } from "./ask/physical/instance";
 import type { AskArrowItem, AskHotkeyItem } from "./menu";
 import { arrowFile, makeArrowWindow, PressArrow } from "./ask/act/arrowWindow";
 
@@ -78,6 +79,8 @@ if (!app.requestSingleInstanceLock()) {
   let ask: AskHost | null = null;
   let act: ActHost | null = null;
   let mini: MiniWindow | null = null;
+  /** Reads which run of an app a process is, for the real mouse's leave (`ask/physical/instance.ts`). */
+  let instances: ProcessInstances | null = null;
   let headed: HeadedAgentDesktop | null = null;
   let screenControl: Takeover | null = null;
   let hotkey: AskHotkey | null = null;
@@ -117,6 +120,7 @@ if (!app.requestSingleInstanceLock()) {
     const stopping = headed;
     if (stopping) host.holdQuitFor(restored.then(() => stopping.stop()));
     if (ask) host.holdQuitFor(ask.stop());
+    if (instances) host.holdQuitFor(instances.stop());
     tray?.destroy();
     globalShortcut.unregisterAll();
     host.quit();
@@ -226,8 +230,11 @@ if (!app.requestSingleInstanceLock()) {
           toDip: (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point),
         });
         const shownMini = mini;
+        instances = new ProcessInstances(process.platform, () => readerEnvironment(env.inherited));
+        const started = instances;
         takeover = new Takeover({
           ownPid: process.pid,
+          instanceOf: (pid) => started.of(pid),
           act: actHost,
           miniShowing: (id, ms) => shownMini.showing(id, "using", ms),
           run: (action, stop) =>
