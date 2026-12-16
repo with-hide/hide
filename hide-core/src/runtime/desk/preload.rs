@@ -369,10 +369,7 @@ impl Runtime {
         let agent = wanted.pick.agent?;
         let profile = wanted.pick.profile.as_deref();
         let ready = self.desk_agent_state(agent) == DeskAgentState::Ready
-            && !self
-                .desk
-                .sign_in_refused
-                .contains(&(agent, profile.map(str::to_owned)))
+            && self.desk_sign_in_word(agent, profile) != Some(false)
             && self.desk_profile_refusal(agent, profile).is_none();
         ready.then_some(wanted)
     }

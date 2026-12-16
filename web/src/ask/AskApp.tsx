@@ -14,6 +14,7 @@
 
 import { ArrowUpRightIcon, MinusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
+import { agentProductName } from "../agentAdapters";
 import { useAppearance } from "../appearance";
 import { createActions } from "../actions";
 import { useDeskTyping } from "../deskTyping";
@@ -256,10 +257,10 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // keeps the window and says why (review round 2, S13). The core also moves the bot's kept side to it, so a main window
   // the host makes now lands on it.
   const drawn = row !== null && shown?.thread === row.number ? row.number : null;
-  const openHide = async () => {
-    if (drawn === null) return;
+  const openHide = async (thread: number | null = drawn) => {
+    if (thread === null) return;
     const from = { ...now.current };
-    const answer = await callDeskThreads({ open: { thread: drawn } });
+    const answer = await callDeskThreads({ open: { thread } });
     // The window hid, a new press or another read came while it was on its way: what is in front stays as it is.
     if (now.current.press !== from.press || now.current.pick !== from.pick || now.current.hid !== from.hid) return;
     if (!answer.ok) return setNotice(deskSendRefusal(answer.code, row?.agent ?? null, t));
@@ -363,6 +364,11 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const liveTurn = useShellStore((s) => (row ? (s.deskLive?.threads?.[String(row.number)] ?? null) : null));
   const asks = section?.asks ?? NO_ASKS;
   const { working, asking } = hotkeyActivity(row, liveTurn !== null, asks);
+  // A conversation whose agent cannot take its messages now (signed out, off, not installed) says so under the box, as
+  // the room's box does, with Hide's window, where the room offers the fix, a press away: a message that waits there
+  // never waits unseen (engineering principle 10).
+  const agents = useShellStore((s) => s.desk?.agents);
+  const held = row?.blocked ? { blocked: row.blocked, agent: agents?.find((one) => one.id === row.agent)?.label ?? agentProductName(row.agent) ?? "" } : null;
   useEffect(() => {
     bridge?.activity({ working, asking });
   }, [bridge, working, asking]);
@@ -378,8 +384,9 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         textRef={textRef}
         talking={drawn !== null}
         waiting={sending || pending !== null}
-        held={!live}
+        offline={!live}
         notice={notice}
+        held={held ? { words: t(`desk.talk.blocked.${held.blocked}`, { agent: held.agent }), onOpen: () => void openHide(row?.number ?? null) } : null}
         hint={pending ? t("ask.waiting") : choosing ? t("ask.pickFirst") : !live ? t("ask.connecting") : null}
         bar={<AskAgentBar shown={hotkeyPick.shown} onChoose={hotkeyPick.choose} />}
         onChange={(words) => {
@@ -414,7 +421,7 @@ export function AskCard({ platform, known = true, folded = false, cardRef, maxHe
  * the room's agent bar (`bar`); it takes no files and no mentions. The page decides what a send and a key do; the keys are
  * told by the send button's and the head's tooltips. Drawn alone by the gallery.
  */
-export function AskBox({ update, draft, platform, textRef, talking = false, waiting = false, held = false, notice = null, hint = null, bar = null, onChange, onKeyDown, onSend, onRemove, onSettings }: {
+export function AskBox({ update, draft, platform, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, bar = null, onChange, onKeyDown, onSend, onRemove, onSettings }: {
   update: AskPicked | null;
   draft: string;
   platform: string;
@@ -423,8 +430,11 @@ export function AskBox({ update, draft, platform, textRef, talking = false, wait
   talking?: boolean;
   /** The words are on their way, or wait for the pick to be read. */
   waiting?: boolean;
-  held?: boolean;
+  /** Hide is not connected: nothing can be sent. */
+  offline?: boolean;
   notice?: string | null;
+  /** Why the conversation's agent cannot take its messages now, and Hide's window, where the room offers the fix. */
+  held?: { words: string; onOpen: () => void } | null;
   hint?: string | null;
   /** Which agent answers, the room's own bar (`AskAgentBar`). */
   bar?: ReactNode;
@@ -446,8 +456,8 @@ export function AskBox({ update, draft, platform, textRef, talking = false, wait
       target={update ? <TargetChip update={update} platform={platform} onRemove={onRemove} /> : null}
       focused
       waiting={waiting}
-      held={held || waiting}
-      notice={notice ?? (reason ? <PickTrouble reason={reason} next={next} onSettings={onSettings} /> : null)}
+      held={offline || waiting}
+      notice={notice ?? (reason ? <PickTrouble reason={reason} next={next} onSettings={onSettings} /> : held ? <PickTrouble reason={held.words} next="hide" onOpen={held.onOpen} /> : null)}
       hint={hint}
       onChange={(value) => onChange(value)}
       onKeyDown={onKeyDown}
@@ -576,7 +586,7 @@ function AskAgentBar({ shown, onChoose }: { shown: AskPick; onChoose: (pick: Ask
 }
 
 /** Why the pick could not be read, and what to do about it: the settings open from here, and an area is dragged on the screen itself. */
-function PickTrouble({ reason, next, onSettings }: { reason: string; next?: "settings" | "drag"; onSettings?: () => void }) {
+function PickTrouble({ reason, next, onSettings, onOpen }: { reason: string; next?: "settings" | "drag" | "hide"; onSettings?: () => void; onOpen?: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
     <span className="flex flex-wrap items-center gap-x-[calc(var(--spacing-xs)+var(--spacing-xxs))]">
@@ -584,6 +594,7 @@ function PickTrouble({ reason, next, onSettings }: { reason: string; next?: "set
       {next ? <span aria-hidden="true" className="text-muted-foreground">·</span> : null}
       {next === "settings" ? <Button variant="text" size="inline" className="text-caption leading-[calc(16/12)] text-foreground underline decoration-input underline-offset-2" onClick={onSettings} data-ask-settings="true">{t("ask.target.permissionOpen")}</Button> : null}
       {next === "drag" ? <span className="text-foreground" data-ask-drag="true">{t("ask.target.dragInstead")}</span> : null}
+      {next === "hide" ? <Button variant="text" size="inline" className="text-caption leading-[calc(16/12)] text-foreground underline decoration-input underline-offset-2" onClick={onOpen} data-ask-held-open="true">{t("ask.keys.open")}</Button> : null}
     </span>
   );
 }

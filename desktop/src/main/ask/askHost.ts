@@ -77,7 +77,8 @@ export type AskHostDeps = {
   windowsChanged: () => void;
   /** `dist/`, where the preloads are; the overlay page is in its `static/`. */
   distDir: string;
-  chord: string;
+  /** The chord as this system writes it now, which the operator may change while the app runs. */
+  chord: () => string;
   /** Under the e2e switch nothing takes the keyboard. */
   showInactive: boolean;
 };
@@ -1148,7 +1149,7 @@ export class AskHost {
     this.close("load_failed");
     this.destroyOverlays();
     const { t } = this.deps.language();
-    this.deps.notify("ask-failed", t("native.ask.failedTitle"), t("native.ask.failed", { chord: this.deps.chord }));
+    this.deps.notify("ask-failed", t("native.ask.failedTitle"), t("native.ask.failed", { chord: this.deps.chord() }));
   }
 
   private holdEscape(): void {
@@ -1442,6 +1443,6 @@ export class AskHost {
       this.openPrivacy(missing[0]!);
     }
     const names = new Intl.ListFormat(this.deps.language().code, { type: "conjunction" }).format(missing.map((name) => t(`native.ask.${name}`)));
-    this.deps.notify("ask-permission", t("native.ask.permissionTitle"), t("native.ask.permission", { missing: names, chord: this.deps.chord }));
+    this.deps.notify("ask-permission", t("native.ask.permissionTitle"), t("native.ask.permission", { missing: names, chord: this.deps.chord() }));
   }
 }

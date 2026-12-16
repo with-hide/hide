@@ -1,5 +1,5 @@
 // Ask with a hotkey: what the desktop host hands the small window it opens
-// after ⌘⇧Space (Ctrl+Shift+Space on Windows and Linux) and a pick of a window
+// after Hide & Peek's chord (⇧⌘Space or Ctrl+Shift+Space until the operator picks another) and a pick of a window
 // or a region (UI_BEHAVIOR.md, Ask with a hotkey). The host reads the screen
 // at the press, builds one bundle (`desktop/src/main/ask/bundle.ts`) and sends
 // it to the page through `window.hideAsk`, which only the small window's
