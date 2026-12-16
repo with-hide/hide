@@ -700,6 +700,21 @@ const APP_BASE_OPTIONS: &[Opt] = &[
     switch("--json"),
 ];
 const APP_CLICK_OPTIONS: &[Opt] = &[
+    Opt {
+        conflicts: &["ref"],
+        requires: &["--screenshot"],
+        ..several("--xy", Number, 2)
+    },
+    Opt {
+        conflicts: &["ref"],
+        requires: &["--xy"],
+        ..optional("--screenshot", Key)
+    },
+    Opt {
+        conflicts: &["ref"],
+        requires: &["--xy"],
+        ..optional("--why", Text)
+    },
     switch("--final"),
     optional("--app", Text),
     optional("--window", Key),
@@ -3874,7 +3889,22 @@ pub const COMMANDS: &[Spec] = &[
         answers: &[],
         refusals: &[],
     },
-    spec(&["app", "click"], &[APP_REF_ARG], APP_CLICK_OPTIONS, &[]),
+    Spec {
+        words: &["app", "click"],
+        arguments: &[Arg {
+            name: "ref",
+            value: Ref,
+            required: false,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &["ref", "--xy"],
+        options: APP_CLICK_OPTIONS,
+        rest: None,
+        answers: &[],
+        refusals: &[],
+    },
+    spec(&["app", "screenshot"], &[], APP_BASE_OPTIONS, &[]),
     spec(
         &["app", "scroll"],
         &[Arg {
@@ -4047,7 +4077,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("resume", "start again what pause stopped"),
     ("retry", "try a failed connection again now"),
     ("run", "run an automation now"),
-    ("screenshot", "save a picture of a page or an element"),
+    (
+        "screenshot",
+        "save a picture of a page, an element or an app window",
+    ),
     (
         "scroll",
         "scroll a page or an app window, or bring an element into view",

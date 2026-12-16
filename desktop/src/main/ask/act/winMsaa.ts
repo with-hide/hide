@@ -21,19 +21,8 @@ export const WIN_ACT_DEADLINE_MS = 4_000;
 /** Bounds tolerance in physical pixels when matching the MSAA edit control. */
 const BOUNDS_TOLERANCE_PX = 4;
 
-/**
- * C# helper compiled once inside PowerShell to locate the unique editable MSAA
- * element (`ROLE_SYSTEM_TEXT = 0x2A`) matching the target rectangle and write
- * `accValue` without changing foreground window, focus, or pointer.
- */
-const MSAA_SCRIPT = [
-  "$ErrorActionPreference = 'Stop'",
-  "$code = @'",
-  "using System;",
-  "using System.Collections.Generic;",
-  "using System.Runtime.InteropServices;",
-  "using System.Text;",
-  "namespace HideAct {",
+/** MSAA's `IAccessible` as C# declares it, inside `namespace HideAct { … }`: shared by every helper that reads it. */
+export const IACCESSIBLE_CS: readonly string[] = [
   "  [ComImport, Guid(\"618736e0-3c3d-11cf-810c-00aa00389b71\"), InterfaceType(ComInterfaceType.InterfaceIsDual)]",
   "  public interface IAccessible {",
   "    [DispId(-5000)] object accParent { get; }",
@@ -58,6 +47,22 @@ const MSAA_SCRIPT = [
   "    [DispId(-5003)] void set_accName(object varChild, string szName);",
   "    [DispId(-5004)] void set_accValue(object varChild, string szValue);",
   "  }",
+];
+
+/**
+ * C# helper compiled once inside PowerShell to locate the unique editable MSAA
+ * element (`ROLE_SYSTEM_TEXT = 0x2A`) matching the target rectangle and write
+ * `accValue` without changing foreground window, focus, or pointer.
+ */
+const MSAA_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  "$code = @'",
+  "using System;",
+  "using System.Collections.Generic;",
+  "using System.Runtime.InteropServices;",
+  "using System.Text;",
+  "namespace HideAct {",
+  ...IACCESSIBLE_CS,
   "  public static class Msaa {",
   "    [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();",
   "    [DllImport(\"oleacc.dll\")] static extern int AccessibleObjectFromWindow(IntPtr hwnd, uint id, ref Guid iid, [MarshalAs(UnmanagedType.Interface)] out object acc);",

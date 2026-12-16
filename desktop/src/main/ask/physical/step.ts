@@ -103,7 +103,7 @@ class Halt extends Error {
 const describe = (action: ScreenAction): string => (action.label ? `"${action.label.slice(0, 60)}"` : action.kind);
 
 /** What an agent does once the screen is not the one the operator allowed. */
-const ASK_AGAIN = "; the screen is not the one the operator was asked about, so read the window again and, if the step is still needed, run it with a fresh ref, which asks them anew. If this step ended this way twice in a row, do not ask again: tell the operator the screen keeps changing and ask them to press or scroll it themselves";
+const ASK_AGAIN = "; the screen is not the one the operator was asked about, so read the window again and, if the step is still needed, run it again on a fresh read (a fresh ref, or a new picture for a place), which asks them anew unless they already let Hide use the real mouse in this app in this conversation. If this step ended this way twice in a row, do not ask again: tell the operator the screen keeps changing and ask them to press or scroll it themselves";
 const COVERED = "; another window, perhaps Hide's own, stands over the place, so ask the operator to move it or to do this step themselves";
 const CHANGED: ReadonlySet<string> = new Set(["target_changed", "target_moved", "target_ambiguous"]);
 
@@ -149,7 +149,7 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     const target = lineTo(snapshot.tree, asked.at[0] ?? [])?.at(-1);
     const ask: AskBox = (box) => (box.ref_id ? tool.value(box.ref_id).catch(() => null) : Promise.resolve(null));
     if (action.kind === "click" && target && (await options.hardToUndo(window, snapshot, target, point, ask))) throw new Halt("send_by_user");
-    const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit);
+    const now = sceneOf({ window, snapshot }, action.kind, asked.at, point.unit, action.kind === "click" && action.pointed ? point : undefined);
     if (now === "sends") throw new Halt("send_by_user");
     if (now === "ambiguous") throw new Halt("target_ambiguous");
     if (now === "moved" || now === "covered") throw new Halt("target_moved", now === "covered" ? "covered" : "shown");
@@ -189,6 +189,9 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     if (action.kind === "click") {
       // On Windows a click alone can reach the control without a mousemove to activate hover.
       await tool.moveCursor(point);
+      // The move takes time: a window that came over the point meanwhile (a popup, a notice) would take the click, so the front is looked at once more.
+      const after = await inFront();
+      if (!after.ready) throw after.covered ? new Halt("not_front", "covered") : new Halt("not_front");
       check();
       acting = true;
       await tool.click(point);

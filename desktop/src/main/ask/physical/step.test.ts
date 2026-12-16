@@ -46,6 +46,8 @@ type World = {
   reaches: boolean;
   /** Reshapes the target window's tree on each read. */
   change: ((tree: AdNode) => void) | null;
+  /** Another app's window that comes up over the point while the pointer moves onto it. */
+  popupOnMove?: AdWindow;
   /** What happens right after a read of the target window, before the windows are looked at again. */
   afterRead: ((w: World) => void) | null;
 };
@@ -121,6 +123,7 @@ function tool(w: World, stop: { stopped: boolean; restoring: boolean }): HeadedT
     async moveCursor(point) {
       step(`move ${point.x},${point.y}${stop.restoring ? " restoring" : ""}`);
       if (!w.pointerStuck) w.cursor = point;
+      if (!stop.restoring && w.popupOnMove) w.windows = [w.popupOnMove, ...w.windows];
     },
   };
 }
@@ -164,13 +167,20 @@ describe("a screen step the operator allowed", () => {
     expect(w.front).toBe(OTHER.id);
   });
 
+  it("clicks nothing when a window comes over the point while the pointer moves onto it", async () => {
+    const w = world({ popupOnMove: { id: "w-pop", title: "", app_name: "Notice", pid: 99, bounds: { x: 440, y: 100, width: 100, height: 60 }, is_focused: false } });
+    const outcome = await run(click, w);
+    expect(outcome).toMatchObject({ outcome: "failed", code: "not_front" });
+    expect(acts(w)).toEqual([]);
+  });
+
   // The operator allowed one action on one screen: a window that moved, by however little, is another one.
   it("does nothing once its window moved or changed its size, and says to ask again", async () => {
     for (const bounds of [{ ...TARGET.bounds!, x: 120, y: 90 }, { ...TARGET.bounds!, x: 101 }, { ...TARGET.bounds!, height: 641 }]) {
       const w = world({ windows: [{ ...TARGET, bounds }, OTHER] });
       const outcome = await run(click, w);
       expect(outcome).toMatchObject({ outcome: "failed", code: "target_moved", check: "frame", restored: true });
-      expect(outcome.did).toContain("run it with a fresh ref");
+      expect(outcome.did).toContain("run it again on a fresh read");
       expect(outcome.did).toContain("twice in a row, do not ask again");
       expect(acts(w)).toEqual([]);
     }

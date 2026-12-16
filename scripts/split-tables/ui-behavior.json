@@ -215,6 +215,17 @@
       "sections": []
     },
     {
+      "name": "ask-point",
+      "title": "Ask with a hotkey: a picture of the window and a click at a place in it",
+      "code": [
+        "desktop/src/main/ask/act/shots.ts",
+        "desktop/src/main/ask/act/hit.ts",
+        "desktop/src/main/ask/physical/takeover.ts",
+        "hided/src/app_cli.rs"
+      ],
+      "sections": []
+    },
+    {
       "name": "ask-window",
       "title": "Ask with a hotkey: the small window's page and the hotkey conversation",
       "code": [
