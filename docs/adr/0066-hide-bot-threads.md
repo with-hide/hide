@@ -241,12 +241,13 @@ A body never rides it.
 Above 200 older live rows, it drops the oldest rows with only an unread reply or a question first and keeps every row with work in progress.
 Each active or resting ask carries its desktop menu's reply count, unread flag and running-session count even when the full row was cut; copying from such a menu reads the first post through the page call.
 A window reads a body with the call `desk_thread_call` (`read`, `list`, `send`, `cancel`, `delete`), answered by `desk_thread_result` to the asking window only, a page of at most 100 items and 256 KiB, its head (the first post) never repeated among them and never counted in the cut, so `more` says only that an older reply is left out.
-`hide thread list [--limit <n>]` (20 by default, at most 100, `conversation` first, then newest posts) and `hide thread read <n> [--before <item> | --after <item>]` (the first post, then a chronological page up to 64 KiB) are scoped requests answered from the same pages, allowed and refused as `hide session` is, an impossible limit or thread refused `invalid_request` (D-05).
+Like `hide session`, `hide thread list` (conversation then newest, default 20, limit 100) and `read <n>` (first post and 64 KiB page) check scope and refuse invalid ranges (D-05).
+For `hide thread search`, see `hide guide past-sessions` and with-hide/hide-private, `docs/desk-threads.md`, Finding earlier words.
 A read names a chip by its name, never its hidden form, and carries no guide.
 The single owner keeps the requested body resident until it finishes the answer; an actual deletion still wins.
 Pages follow placement across the live tail and at most six ranges per call, by `before` going back and `after` going forward, allowing one whole item even past a page's byte budget.
 A poll anchored farther back copies the bounded body and pending references under the runtime lock, then reads up to two 32 KiB maps and six 8 MiB ranges outside it.
-A find in one thread reads one part at a time off the runtime lock, checking cancellation between parts, searches the words of posts and replies only, and keeps the newest 1,000 hits plus one to detect overflow.
+A single-thread find reads one part at a time off the runtime lock, checks cancellation between parts, flags skipped parts as unavailable and keeps the newest 1,000 post or reply matches plus one for overflow.
 An item of an unknown kind is skipped as in a live body, and a part with no readable item is a gap.
 A `through` read starts at the hit and reports `newer` when the next page continues from its last item.
 An unreadable, missing or incomplete part yields a logged `history_gap` notice with its own paging id and leaves the other parts readable.

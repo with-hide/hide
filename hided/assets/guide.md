@@ -282,6 +282,7 @@ hide session read <id> --request <n> | --from <n> [--events <n>] [--json]
 hide session rename <id> (<name> | --clear) [--json]
 hide session fold-ask <id> --reason <text> [--json]
 hide thread list [--limit <n>] [--json]
+hide thread search <words> [--bot <id|name>] [--device <device id>] [--cursor <cursor>] [--json]
 hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]
 hide thread open --brief <text> --intent <key> [--json]
 hide thread stop <n> [--json]
@@ -296,6 +297,10 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 - `rename <id> <name>` gives a session the name every screen then calls it by, as the operator's `Rename…` does; `--clear` takes it back to its automatic name. Rename a session only when the operator asks you to; a rename made later inside the agent (Claude Code's `/rename`) wins over it.
 - `fold-ask` folds a question your own session asked, as your prompt's open questions list it, out of the operator's Needs You.
 - `hide thread list` prints the lasting conversation first when present, then the newest threads (20 unless you ask, 100 at most), one line each with its number, state, who opened it, its agent, replies, sessions and title.
+- To find an earlier decision without a title, use `hide thread search <words>`. In a pane name one bot from `hide bot list` with `--bot`. In a bot thread omit it to search your own bot.
+  This searches the conversation and work threads on this device only. Repeat with the returned `--cursor` even if this page has no hits. Report unreadable threads and say what you searched if you cannot establish a decision.
+  Read either side of a hit with `hide thread read <n> --before <item>` and `--after <item>`. Follow message order, since item numbers can go backwards.
+  Cite the operator's last confirmed choice as #thread:item and label later proposals as such. If threads disagree, ask one question distinguishing the choices.
 - `hide thread read <n>` (or `#<n>`) prints the first post, then the replies up to 64 KiB with a line for each session, letter and question; when earlier replies were left out it names the `--before <item>` that reads them.
 - Reads have the same scope as `hide session` and leave the operator's screen alone.
 - Only the bot in its conversation opens work under its current reply or stops one of its threads.
