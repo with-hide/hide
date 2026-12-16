@@ -257,6 +257,28 @@ it("says how many threads a search could not read whole in place of no match, an
   expect([unreadable(), listed()]).toEqual([null, [7, 8]]);
 });
 
+it("keeps a single warning across pages with both a match and gaps until a fresh search", async () => {
+  await section([row(1, 1)]);
+  await render();
+  const match = row(7, 5);
+  calls.answer = (call) => (call as { threads: DeskThreadsRead }).threads.from
+    ? page([match], { hits: [{ thread: 7, item: 2, text: "썸네일" }], unreadable: [7] })
+    : page([], { next: { at_unix_ms: 5, thread: 7, part: 2 }, unreadable: [7] });
+  await type("썸네일");
+  expect([listed(), unreadable()]).toEqual([[7], "Couldn't read 1 thread whole"]);
+  calls.answer = () => page([match]);
+  await act(async () => document.body.querySelector<HTMLElement>("[data-desk-threads-retry]")!.click());
+  await settle();
+  expect([listed(), unreadable()]).toEqual([[7], null]);
+
+  calls.answer = () => page([match], { unreadable: [7] });
+  await type("회의");
+  expect(unreadable()).toBe("Couldn't read 1 thread whole");
+  calls.answer = () => page([]);
+  await type("달력");
+  expect(unreadable()).toBeNull();
+});
+
 // A thread stands by when it last moved, so one that moves is ahead of every page still to come. The core here answers as
 // hide-core does: a bounded share of the records at a time, held to the place each answer named and to the count of
 // changes, since a thread can move within the millisecond of the newest, or to a time before it once a clock is set back.

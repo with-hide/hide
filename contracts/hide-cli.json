@@ -1907,6 +1907,33 @@
             ],
             "type": "object"
         },
+        "desk_thread_search": {
+            "properties": {
+                "bot": {
+                    "type": "object"
+                },
+                "device_id": {
+                    "type": "object"
+                },
+                "hits": {
+                    "type": "object"
+                },
+                "next": {
+                    "type": "object"
+                },
+                "unreadable": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "bot",
+                "device_id",
+                "hits",
+                "unreadable",
+                "next"
+            ],
+            "type": "object"
+        },
         "device_accepted": {
             "properties": {
                 "accepted": {
@@ -13401,6 +13428,54 @@
             "rest": null
         },
         {
+            "answers": [
+                "desk_thread_search"
+            ],
+            "arguments": [
+                {
+                    "name": "words",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "thread search",
+            "options": [
+                {
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--device",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--cursor",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
             "answers": [],
             "arguments": [
                 {
@@ -14255,7 +14330,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:770320fc6c415b8ec1fd503339b4d6cb7bfbea63de048d92bd552af1dad1b0bf",
+    "digest": "sha256:564cc58e70b93f84a23bd1c1f3d7de0aef344b62c59a8df2bbe5710d55ad2fd2",
     "envelopes": {
         "access": {
             "answer": "value",

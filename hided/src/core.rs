@@ -195,7 +195,7 @@ enum Command {
         device: String,
         caller: String,
         command: hide_core::DeskThreadCommand,
-        reply: Sender<Result<serde_json::Value, String>>,
+        reply: Sender<Result<hide_core::DeskThreadAnswer, String>>,
     },
     DeskTalk {
         caller: String,
@@ -1263,7 +1263,8 @@ impl CoreHandle {
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
         result
             .recv()
-            .map_err(|_| "desk_thread_unavailable".to_owned())?
+            .map_err(|_| "desk_thread_unavailable".to_owned())??
+            .settle()
     }
 
     /// An outside connection's post or reply (`hide bot send|reply`),
@@ -2601,13 +2602,13 @@ fn owner_loop(
             } => {
                 let _ = reply.send(match command {
                     hide_core::DeskThreadCommand::Open { .. }
-                    | hide_core::DeskThreadCommand::Stop { .. } => {
-                        core.desk_delegate(&device, &caller, &command)
-                    }
-                    hide_core::DeskThreadCommand::Ask { .. } => {
-                        core.desk_thread_ask(&device, &caller, &command)
-                    }
-                    _ => core.desk_thread_command(&caller, &command),
+                    | hide_core::DeskThreadCommand::Stop { .. } => core
+                        .desk_delegate(&device, &caller, &command)
+                        .map(hide_core::DeskThreadAnswer::ready),
+                    hide_core::DeskThreadCommand::Ask { .. } => core
+                        .desk_thread_ask(&device, &caller, &command)
+                        .map(hide_core::DeskThreadAnswer::ready),
+                    _ => core.desk_thread_command(&device, &caller, &command),
                 });
             }
             Command::DeskTalk {

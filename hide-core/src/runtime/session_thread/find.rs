@@ -586,13 +586,19 @@ impl Runtime {
                             .map(Box::new)
                     });
                     match body {
-                        Some(body) => Walked::capped(crate::runtime::desk::desk_body_hits(
-                            &body,
-                            &dir,
-                            &needle,
-                            MAX_HITS + 1,
-                            &cancel,
-                        )),
+                        Some(body) => {
+                            let (hits, incomplete) = crate::runtime::desk::desk_body_hits(
+                                &body,
+                                &dir,
+                                &needle,
+                                MAX_HITS + 1,
+                                &cancel,
+                            );
+                            Walked {
+                                unavailable: incomplete.then_some("unavailable"),
+                                ..Walked::capped(hits)
+                            }
+                        }
                         None => Walked {
                             unavailable: Some("unavailable"),
                             ..Walked::default()

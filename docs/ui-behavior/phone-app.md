@@ -316,6 +316,7 @@ The pill opens the bot's threads (`BotThreadList`): 내 차례, 읽을 것 and �
 Every thread uses the [desktop row](hide-bot/room.md#now), with its number after the title and the time at the right.
 The list reads on near its end through `threads` (`listed` on the bot's frame).
 Its field finds a thread by its title, the words exchanged in it or `#n`, and a thread whose words were found opens at that message; the search and the place in the list stand when a thread opened from it is left.
+As on the [desktop](hide-bot/room.md#every-thread), a thread with a match can also count once in the warning about gaps.
 A computer that sends no `listed` is asked for older threads by number instead, with `이전 스레드 더 보기`, and there the field finds a thread by its title, its first words, its last reply's line or `#n`, reading back through the older threads while a search stands.
 개요's automations, projects, files and usage stay on the computer.
 With nothing said yet the room is the desktop's empty one (`DeskEmpty`), its examples one to a row.

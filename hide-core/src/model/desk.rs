@@ -3377,8 +3377,8 @@ pub struct DeskThreadsPage {
     /// How far the threads had changed when this was answered, which a
     /// later read takes as `since`; counted anew by each core that starts.
     pub rev: u64,
-    /// The threads a find could not read whole, on none of whose read words
-    /// it found anything: the words may still be in them.
+    /// Threads where the search encountered a gap. A readable part of
+    /// the same thread may also have supplied a hit.
     pub unreadable: Vec<u64>,
 }
 
@@ -3681,6 +3681,14 @@ pub enum DeskThreadCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
     },
+    /// Words in one local bot's room and work threads. A seat supplies
+    /// its own bot, other callers name one explicitly.
+    Search {
+        words: String,
+        bot: Option<String>,
+        device: Option<String>,
+        cursor: Option<String>,
+    },
     /// A thread's first post and its newest replies within
     /// [`DESK_THREAD_READ_BYTES`], those before item `before` when given,
     /// or the oldest after item `after` (B8). A `device` names the machine
@@ -3759,6 +3767,20 @@ impl DeskThreadCommand {
             Self::List { limit, bot } => {
                 bot.as_ref().is_none_or(|bot| !bot.is_empty())
                     && limit.is_none_or(|limit| (1..=DESK_THREAD_LIST_MAX).contains(&limit))
+            }
+            Self::Search {
+                words,
+                bot,
+                device,
+                cursor,
+            } => {
+                !words.trim().is_empty()
+                    && !words.chars().any(char::is_control)
+                    && words.chars().count() <= DESK_FIND_CHARS
+                    && [bot, device, cursor]
+                        .into_iter()
+                        .flatten()
+                        .all(|s| !s.trim().is_empty())
             }
             Self::Read {
                 thread,

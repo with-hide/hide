@@ -565,8 +565,12 @@
     "line": "Lists Hide Bot's threads, newest first, one line each with its state, agent, replies and sessions; 20 by default and up to 100 with --limit.",
     "example": "hide thread list --limit 50"
   },
+  "thread search": {
+    "line": "Finds messages in one bot's conversation and work threads on the host, even from a connected pane. In a bot thread omit --bot. Read around a match by its item id and follow --cursor for more.",
+    "example": "hide thread search payment --bot hide"
+  },
   "thread read": {
-    "line": "Reads one Hide Bot thread: its first post, then its newest replies up to 64 KiB, and says how to read the earlier ones.",
+    "line": "Reads the first post and newest replies, aiming for 64 KiB while keeping a larger item whole. Shows how to read earlier replies.",
     "example": "hide thread read #12"
   },
   "thread open": {
