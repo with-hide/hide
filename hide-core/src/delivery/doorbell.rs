@@ -3979,10 +3979,14 @@ mod tests {
         }
     }
 
+    /// Lays on a pane something that reached it after its last prompt hook,
+    /// which ran at the time given.
+    type Since = fn(&mut Runtime, u64);
+
     /// What can have put text in a pane's composer since a prompt hook of
     /// its own session took it, each laid on a pane whose last such hook ran
     /// at the time given.
-    fn someone_may_have_typed() -> [(&'static str, fn(&mut Runtime, u64)); 4] {
+    fn someone_may_have_typed() -> [(&'static str, Since); 4] {
         [
             ("a key", |runtime, hook| {
                 runtime.note_delivery_key_at("recipient", hook + 10);
@@ -4091,11 +4095,11 @@ mod tests {
         let mut guard = bell.runtime.lock().unwrap();
         guard.drive_held_letters(start);
         assert!(
-            told(&mut *guard).is_empty(),
+            told(&mut guard).is_empty(),
             "not before the waiting mark's rest"
         );
         guard.drive_held_letters(start + WAITING_MARK_REST_MS);
-        let cells = told(&mut *guard);
+        let cells = told(&mut guard);
         assert_eq!(cells.len(), 1);
         assert!(
             cells[0].line.starts_with("Your report letter")

@@ -5592,15 +5592,19 @@ pub(crate) mod tests {
         let sent = prepared.run(Duration::from_secs(5)).unwrap();
         let id = sent["id"].as_str().unwrap().to_owned();
         let mut guard = runtime.lock().unwrap();
-        let letter = guard
-            .delivery_state()
-            .unwrap()
-            .letters
-            .iter()
-            .find(|letter| letter.id == id)
-            .cloned()
-            .unwrap();
         answered_mission(&mut guard, "sender");
+        // The recipient as a mission's worker: a registration a node binds,
+        // which the letter is addressed to. The lock is held from here on,
+        // so no publish of the store's copy comes between.
+        let mut ledger = (*guard.delivery_state().unwrap()).clone();
+        let letter = ledger
+            .letters
+            .iter_mut()
+            .find(|letter| letter.id == id)
+            .unwrap();
+        letter.to = Some("agent-worker".into());
+        let created = letter.created_at_unix_ms;
+        guard.delivery_ledger = Ok(Arc::new(ledger));
         let conductor = Actor {
             pane_id: "conductor".into(),
             name: "conductor".into(),
@@ -5610,13 +5614,12 @@ pub(crate) mod tests {
             let mission = &mut guard.missions.book.missions[0];
             mission.conductor.actor = conductor.clone();
             mission.conductor.agent_id = None;
-            mission.nodes[0].agent_id = letter.to.clone();
+            mission.nodes[0].agent_id = Some("agent-worker".into());
         }
         let held = |hold: Option<Hold>| HoldsMoved {
             letters: Some(hold.map(|hold| (id.clone(), hold)).into_iter().collect()),
             notices: None,
         };
-        let created = letter.created_at_unix_ms;
         guard.publish_delivery_holds(held(Some(Hold::Draft)), created);
         guard.drive_held_letters(created);
         assert!(
@@ -5624,7 +5627,7 @@ pub(crate) mod tests {
             "not before the mark's rest"
         );
         guard.drive_held_letters(created + WAITING_MARK_REST_MS);
-        assert_eq!(guard.held_letters_noted(), [id.clone()]);
+        assert_eq!(guard.held_letters_noted(), std::slice::from_ref(&id));
         let ledger = guard.delivery_state().unwrap();
         for (actor, opens) in [
             (&sender, "Your request letter"),
