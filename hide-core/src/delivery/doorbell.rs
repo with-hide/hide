@@ -2160,16 +2160,29 @@ fn deliver(
     // never the operator's request (PRD session-record-goal-flow D-19): the
     // label reads it as a letter from `writer` by this record, as it reads
     // an operator's message by a submit.
-    {
+    let typing = {
         let mut guard = owner
             .lock()
             .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?;
         guard.record_bell(&observed.actor.pane_id, line, sender, writer);
-        guard.note_hide_typed_line(&observed.actor.pane_id, line);
-    }
+        guard.note_hide_typed_line(&observed.actor.pane_id, line)
+    };
     // Arrival is not intake. Only a flushed prompt-hook confirmation clears
     // it, even where the agent's own way in took the line.
-    sent(super::ladder::deliver(engine, &target, line))
+    let delivered = super::ladder::deliver(engine, &target, line);
+    write_ended(owner, observed, typing);
+    sent(delivered)
+}
+
+/// Hide's typing `typing` into the observed pane ended, whatever the engine
+/// answered: a prompt hook for its line can take it now
+/// (`Runtime::note_hide_typing_landed`).
+fn write_ended(owner: &Mutex<Runtime>, observed: &Observation, typing: Option<u64>) {
+    if let Some(number) = typing
+        && let Ok(mut guard) = owner.lock()
+    {
+        guard.note_hide_typing_landed(&observed.actor.pane_id, number);
+    }
 }
 
 /// Spends one of `letter`'s bells on `line`, saved before anything is typed,
@@ -2356,13 +2369,15 @@ fn after_lost(
         return Ok(Some(held));
     }
     // The Enter submits the line already in the composer.
-    owner
+    let typing = owner
         .lock()
         .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?
         .note_hide_typed_line(&observed.actor.pane_id, held);
     crate::diagnostic!(json!({"component":"delivery","kind":"doorbell.entered",
         "letter_id":letter.id,"pane_id":observed.actor.pane_id}));
-    sent(super::ladder::press_enter(engine, &target)).map(Some)
+    let pressed = super::ladder::press_enter(engine, &target);
+    write_ended(owner, observed, typing);
+    sent(pressed).map(Some)
 }
 
 /// A ladder's answer as one attempt's outcome: a lost answer may have
@@ -2407,7 +2422,7 @@ fn ring_status(
     {
         return Ok(Outcome::Held(unclear.hold()));
     }
-    let target = {
+    let (target, typing) = {
         let mut guard = owner
             .lock()
             .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?;
@@ -2426,10 +2441,12 @@ fn ring_status(
                 answer: false,
             },
         );
-        guard.note_hide_typed_line(&observed.actor.pane_id, line);
-        guard.input_target(observed)
+        let typing = guard.note_hide_typed_line(&observed.actor.pane_id, line);
+        (guard.input_target(observed), typing)
     };
-    sent(super::ladder::deliver(engine, &target, line))
+    let delivered = super::ladder::deliver(engine, &target, line);
+    write_ended(owner, observed, typing);
+    sent(delivered)
 }
 
 fn type_answer(
@@ -2447,7 +2464,7 @@ fn type_answer(
     {
         return Ok(Outcome::Held(unclear.hold()));
     }
-    {
+    let typing = {
         let mut guard = owner
             .lock()
             .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?;
@@ -2456,15 +2473,17 @@ fn type_answer(
         }
         // From here the answer may reach the conversation.
         guard.mission_answer_typing(&work.mission, work.key);
-        guard.note_hide_typed_line(&observed.actor.pane_id, &work.line);
-    }
+        guard.note_hide_typed_line(&observed.actor.pane_id, &work.line)
+    };
     // The operator's own words: typed, as the operator types them, down the
     // same rung every other typed input takes.
     let target = owner
         .lock()
         .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?
         .input_target(observed);
-    sent(super::ladder::deliver(engine, &target, &work.line))
+    let delivered = super::ladder::deliver(engine, &target, &work.line);
+    write_ended(owner, observed, typing);
+    sent(delivered)
 }
 
 #[cfg(test)]
@@ -2511,8 +2530,7 @@ mod tests {
             observed_at_unix_ms: 0,
             hook_submit_at_unix_ms: 0,
             hide_typings: 0,
-            hide_typed_line: None,
-            hide_typings_taken: 0,
+            hide_lines: Default::default(),
             submitted: None,
             at_work: None,
             writes_in_flight: 0,
@@ -2873,6 +2891,10 @@ mod tests {
         /// A key arriving after the durable reservation, while the engine
         /// still answers with the native state the bell was admitted for.
         key_after_reservation: Arc<Mutex<Option<u64>>>,
+        /// The agent's prompt hook for a line typed into the pane reaches the
+        /// core while the engine still answers that typing: the hook beats
+        /// the engine's answer.
+        hook_during_typing: Arc<Mutex<bool>>,
         _worker: crate::delivery::worker::Worker,
         _root: tempfile::TempDir,
     }
@@ -2911,8 +2933,10 @@ mod tests {
             let typed_during_read = Arc::clone(&key_during_read);
             let key_after_reservation = Arc::new(Mutex::new(None::<u64>));
             let reserved_key = Arc::clone(&key_after_reservation);
+            let hook_during_typing = Arc::new(Mutex::new(false));
+            let hooking = Arc::clone(&hook_during_typing);
             let owner = Arc::downgrade(&runtime);
-            let fake = crate::engine::fake::FakeEngine::start(move |method, _| {
+            let fake = crate::engine::fake::FakeEngine::start(move |method, params| {
                 use crate::engine::fake::{refused, reply, unanswered};
                 match method {
                     "read_screen" => {
@@ -2948,6 +2972,16 @@ mod tests {
                         None => {
                             if let Some(typed) = drawn.lock().unwrap().take() {
                                 *drawn_on.lock().unwrap() = typed;
+                            }
+                            if *hooking.lock().unwrap()
+                                && let Some(runtime) = owner.upgrade()
+                                && let Some(line) = params["text"].as_str()
+                            {
+                                crate::runtime::delivery::tests::submit_prompt_line(
+                                    &mut runtime.lock().unwrap(),
+                                    "recipient",
+                                    line,
+                                );
                             }
                             reply(())
                         }
@@ -3032,6 +3066,7 @@ mod tests {
                 read_answer,
                 key_during_read,
                 key_after_reservation,
+                hook_during_typing,
                 letter: sent["id"].as_str().unwrap().to_owned(),
                 _worker: worker,
                 _root: root,
@@ -3973,7 +4008,8 @@ mod tests {
                     let mut guard = bell.runtime.lock().unwrap();
                     observe_turn_ended(&mut guard, "recipient", start - 120_000);
                     work_from(&mut guard, "recipient", start - 90_000);
-                    guard.note_hide_typed_line("recipient", BELL);
+                    let typing = guard.note_hide_typed_line("recipient", BELL).unwrap();
+                    guard.note_hide_typing_landed("recipient", typing);
                     if key {
                         guard.note_delivery_key_at("recipient", start - 80_000);
                     }
@@ -4000,6 +4036,93 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// Review of #4080: the same bell line written again while the first
+    /// write's hook arrives, as a retried bell can be, and the second write
+    /// leaves its text with its Enter failed. The first hook proves the first
+    /// write alone, so at rest the next bell holds behind the text the second
+    /// write left, which the composer reads as text.
+    #[test]
+    fn a_late_hook_of_an_earlier_write_leaves_the_same_line_written_again_untaken() {
+        use crate::runtime::delivery::tests::{
+            end_turn, observe_turn_ended, submit_prompt_line, work_from,
+        };
+        const BELL: &str = "🦉 a letter from the Conductor";
+        let bell = Bell::of_kind("claude", CLAUDE_TAKEN);
+        let start = now();
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            observe_turn_ended(&mut guard, "recipient", start - 120_000);
+            work_from(&mut guard, "recipient", start - 90_000);
+            let first = guard.note_hide_typed_line("recipient", BELL).unwrap();
+            guard.note_hide_typing_landed("recipient", first);
+            // The second write is in flight when the first one's hook comes.
+            let again = guard.note_hide_typed_line("recipient", BELL).unwrap();
+            submit_prompt_line(&mut guard, "recipient", BELL);
+            guard.note_hide_typing_landed("recipient", again);
+            end_turn(&mut guard, "recipient", start - 60_000);
+        }
+        let mut doorbell = Doorbell::default();
+        bell.pass(&mut doorbell, start);
+        assert!(
+            bell.typed().is_empty(),
+            "nothing is typed over the second write"
+        );
+        assert!(doorbell.held.contains_key(&bell.letter), "the letter waits");
+    }
+
+    /// Review of #4080: an agent can take a bell typed while it works and run
+    /// its prompt hook before the engine's answer to that typing reaches the
+    /// core. The hook comes while the write is in flight, and takes it once
+    /// the write ends, so at rest the next letter is typed over text no one
+    /// can have typed, as after a hook that came after the answer.
+    #[test]
+    fn a_bells_own_hook_that_beats_the_engines_answer_takes_it_once_the_write_ends() {
+        use crate::runtime::delivery::tests::{end_turn, observe_turn_ended};
+        let bell = Bell::of_kind("claude", CLAUDE_SUGGESTED);
+        // In the past, so the rest that follows the bell is over 30 s old
+        // by the clock its reservation reads.
+        let start = now() - 120_000;
+        observe_turn_ended(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            start - 120_000,
+        );
+        bell.working_since(start - 90_000);
+        *bell.hook_during_typing.lock().unwrap() = true;
+        let urgent = bell.send_another("now", true);
+        let mut doorbell = Doorbell::default();
+        bell.pass(&mut doorbell, start);
+        assert_eq!(
+            bell.typed().len(),
+            1,
+            "the --now bell is typed while it works"
+        );
+        *bell.hook_during_typing.lock().unwrap() = false;
+        // Its turn took the letter, and ends with Claude Code's suggestion
+        // drawn as text, the report's screen.
+        bell.ack(&urgent);
+        *bell.screen.lock().unwrap() = CLAUDE_TAKEN.into();
+        *bell.flags.lock().unwrap() = json!({});
+        end_turn(
+            &mut bell.runtime.lock().unwrap(),
+            "recipient",
+            start + 1_000,
+        );
+        let ((), logged) = crate::diagnostics::capture(|| {
+            doorbell.pass(
+                &bell.runtime,
+                &bell.client,
+                &AtomicBool::new(false),
+                start + 60_000,
+            )
+        });
+        assert_eq!(
+            bell.typed().len(),
+            2,
+            "the fixture's letter is typed at rest over the agent's own text: {logged:?}"
+        );
     }
 
     /// The same text refuses `--force` wherever its author cannot be known:
