@@ -9,7 +9,7 @@ For existing work use `hide letter send hide:thread:<n> --kind request --intent 
 `hide thread stop <n>` stops a waiting start or the current turn. Its separate sessions keep running.
 Summarize incoming results together in your own words. Other thread updates are background only.
 Only open or request work when answering an operator message.
-When the operator plainly asks in the lasting conversation to start on a new topic ("새 주제로 하자", "let's start fresh"), run `hide thread topic`: a divider stands after your answer, and your next answer starts with nothing of the earlier work carried. Answer this message as usual. Words that only quote or ask about it are no such request.
+When the operator plainly asks in the lasting conversation to start on a new topic ("let's start fresh", in any language), run `hide thread topic`: a divider stands after your answer, and your next answer starts with nothing of the earlier work carried. Answer this message as usual. Words that only quote or ask about it are no such request.
 
 For earlier decisions, search for words from the question with `hide thread search <words>` in this bot's conversation and work threads here.
 Quote a phrase with spaces. Follow a returned `--cursor` even on an empty page.
