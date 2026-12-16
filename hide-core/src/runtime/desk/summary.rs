@@ -378,6 +378,7 @@ mod tests {
                 .text
                 .contains(&format!("#{n}:{source} "))
         );
+        let kept = record.summary.clone();
         let next = record.next_id();
         record.push(user(next, &"b".repeat(32769)));
         // A waiting message keeps the room busy even without a live turn.
@@ -389,6 +390,16 @@ mod tests {
         rt.desk_summarize_room(n);
         assert!(rt.desk.summarizing.is_empty());
         rt.desk.threads.body_mut(n).unwrap().queued.clear();
+        // The earlier description is not evidence, even on the right line.
+        let mut invented = answer(source);
+        invented["lines"][0]["quote"] = json!("Hold publication");
+        ai.respond(invented);
+        rt.desk_summarize_room(n);
+        drop(rt);
+        settle();
+        let mut rt = shared.lock().unwrap();
+        let record = &rt.desk.threads.body(n).unwrap().conversation;
+        assert_eq!(record.summary, kept);
         ai.respond(answer(source));
         // The analyzer may finish while the runtime is locked. Publication
         // must compare against the topic current when it obtains the lock.
@@ -400,7 +411,7 @@ mod tests {
         drop(rt);
         settle();
         let requests = ai.requests();
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), 3);
         assert!(requests[1].contains("draft only") && !requests[1].contains("aaaaa"));
         let rt = shared.lock().unwrap();
         let record = &rt.desk.threads.body(n).unwrap().conversation;
