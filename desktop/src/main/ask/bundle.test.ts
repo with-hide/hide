@@ -196,6 +196,32 @@ describe("the ask bundle", () => {
     ]);
   });
 
+  it("presses a row at the largest part filling it, and never at a small part inside it", () => {
+    const part = (ref: string, b: ReturnType<typeof box>, children: AdNode[] = []): AdNode => ({ role: "group", ref_id: ref, available_actions: ["Click"], bounds: b, children });
+    const tree: AdNode = {
+      role: "window",
+      bounds: box(100, 50, 800, 600),
+      children: [
+        {
+          role: "list",
+          bounds: box(110, 60, 300, 100),
+          children: [
+            // Two parts fill the row, one inside the other: the larger one is where the row is pressed, and the other is no element of its own.
+            { role: "listitem", ref_id: "@s1:row1", name: "alpha", bounds: box(110, 60, 300, 30), children: [part("@s1:big", box(112, 60, 296, 30), [part("@s1:mid", box(115, 61, 280, 28), [{ role: "statictext", value: "alpha", bounds: box(120, 65, 60, 18) }])])] },
+            // A small part inside a row (its own button drawn as a plain group) is not the row: the row keeps its ref, the part is listed by its words.
+            { role: "listitem", ref_id: "@s1:row2", name: "beta", bounds: box(110, 100, 300, 30), children: [{ role: "statictext", value: "beta", bounds: box(120, 105, 60, 18) }, part("@s1:mute", box(370, 102, 30, 26), [{ role: "statictext", value: "mute", bounds: box(372, 105, 26, 18) }])] },
+          ],
+        },
+      ],
+    };
+    const bundle = buildBundle({ ...INPUT, inFront: [], snapshot: { ...SNAPSHOT, tree } });
+    expect(bundle.elements.map(({ ref, name }) => [ref, name])).toEqual([
+      ["@s1:big", "alpha"],
+      ["@s1:row2", "beta"],
+      ["@s1:mute", "mute"],
+    ]);
+  });
+
   it("cuts a text past its cap within the cap, and counts the cut", () => {
     const long = buildBundle({ ...INPUT, snapshot: { ...SNAPSHOT, tree: { role: "window", bounds: box(100, 50, 800, 600), children: [{ role: "statictext", value: "y".repeat(2_500), bounds: box(110, 60, 600, 20) }] } } });
     expect(long.pieces[0]!.text).toHaveLength(2_000);

@@ -10,7 +10,7 @@
 
 import { ASK_BUNDLE_VERSION, ASK_LIMITS, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPickedElement, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
-import { ENTRY_ROLES, PAGE_ROLES, ROWS_ROLES, samePlace } from "./act/find";
+import { ENTRY_ROLES, PAGE_ROLES, ROWS_ROLES } from "./act/find";
 import { clickable } from "./act/press";
 import { findNodeByPath, type PickElement } from "./pick";
 import { area, intersect } from "./rect";
@@ -85,7 +85,31 @@ export function addressOf(tree: AdNode): string | null {
 type Drafted = AskPiece & { structural: boolean };
 
 /** An element given to the reader, with the line that shows it and the node it was read from. */
-type Offered = { element: AskElement; piece: Drafted; node: AdNode };
+type Offered = { element: AskElement; piece: Drafted; node: AdNode; lands: AdNode | undefined };
+
+/** How much of an element a part inside it covers, across and down, to be that element to a person (a row and the part filling it). */
+const COVERS = 0.9;
+
+/** Whether `inner` covers nearly all of `outer`: its width and its height are each at least `COVERS` of the other's. */
+const covers = (inner: AdRect | undefined, outer: AdRect | undefined): boolean =>
+  inner !== undefined && outer !== undefined && outer.width > 0 && outer.height > 0 && inner.width >= COVERS * outer.width && inner.height >= COVERS * outer.height;
+
+/** Whether `node` is a part that only takes a click: no name, and no role of a control or an entry of its own. */
+const isPart = (node: AdNode, role: string, inList: boolean): boolean => !CONTROL_ROLES.has(role) && !ENTRY_ROLES.has(role) && !inList && unnamed(node) && clickable(node);
+
+/** Where a click on `element` (not a control) lands: the largest part inside it that only takes a click and covers it, if any. */
+function landsOn(element: AdNode, panes: ReadonlySet<AdNode>): AdNode | undefined {
+  let best: AdNode | undefined;
+  const walk = (node: AdNode, inList: boolean) => {
+    for (const child of node.children ?? []) {
+      const role = nodeRole(child);
+      if (child.ref_id !== undefined && !panes.has(child) && isPart(child, role, inList) && covers(child.bounds, element.bounds) && (!best || area(child.bounds!) > area(best.bounds!))) best = child;
+      walk(child, ROWS_ROLES.has(role));
+    }
+  };
+  walk(element, ROWS_ROLES.has(nodeRole(element)));
+  return best;
+}
 
 const unnamed = (node: AdNode): boolean => clean(node.name) === "" && clean(node.description) === "";
 
@@ -191,12 +215,12 @@ export function buildBundle(input: BundleInput): AskBundle {
     }
     let text = clean(ownText(node, role));
     let control = isOffered(node, role, inList, panes);
-    // A part with no name that only takes a click, where an element above it stands, is that element to a person: a
-    // row and the part inside it a click lands on. The element is pressed there, since a press on a part reaches what
-    // holds it and not the other way; a control above keeps its own press.
-    if (control && outer && !CONTROL_ROLES.has(role) && !ENTRY_ROLES.has(role) && !inList && unnamed(node) && samePlace(node.bounds, outer.node.bounds)) {
+    // A part with no name that only takes a click, inside an element given above it, is part of that element: inside
+    // a control always, inside a row or another part only when it covers it (`covers`). The row is pressed at the largest
+    // such part, where a click on it lands (`landsOn`), since a press on a part reaches what holds it and not the other way.
+    if (node.ref_id !== undefined && outer && isPart(node, role, inList) && (CONTROL_ROLES.has(outer.node.role) || covers(node.bounds, outer.node.bounds))) {
       control = false;
-      if (!CONTROL_ROLES.has(outer.node.role)) {
+      if (node === outer.lands) {
         outer.element.ref = node.ref_id!;
         outer.piece.ref = node.ref_id!;
         if (focus !== null && focus.ref === outer.node.ref_id) focus.ref = node.ref_id!;
@@ -225,7 +249,7 @@ export function buildBundle(input: BundleInput): AskBundle {
       piece = { role: element.role, text: cut(text, ASK_LIMITS.pieceChars), depth, ref: element.ref, bounds: element.bounds, visible, structural: false, ...coverage };
       if (element.value) piece.value = element.value;
       if (kept.length > 0) piece.states = kept;
-      offered = { element, piece, node };
+      offered = { element, piece, node, lands: CONTROL_ROLES.has(role) ? undefined : landsOn(node, panes) };
     } else if (text && role !== "window") {
       // A container whose name only repeats the words inside it keeps its place and loses the name.
       if (repeatsInnerText(node, text)) {
