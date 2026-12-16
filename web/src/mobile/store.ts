@@ -3,6 +3,7 @@
 // can stay dimmed under the unreachable line (B23); the detail keeps the
 // agent it opened by id, never by name (D-17).
 
+import type { QuestionFolds } from "../deskBoxes";
 import type { ComposerFile, FileNotice } from "./uploads";
 import { useMemo } from "react";
 import { create } from "zustand";
@@ -266,7 +267,7 @@ export function withoutEnded(answers: Record<string, ChoiceState>, key: AgentKey
   return Object.fromEntries(Object.entries(answers).filter(([identity]) => !gone.has(identity)));
 }
 
-type PhoneState = {
+type PhoneState = QuestionFolds & {
   /** The sample host is open (demoSocket.ts): every host name is marked as sample data and nothing is stored. */
   demo: boolean;
   screen: Screen;
@@ -520,6 +521,7 @@ const initial: PhoneState = {
   botPage: null,
   botTalk: null,
   botRoomOlder: null,
+  foldedQuestions: {},
   botDrafts: {},
   botSending: null,
   botRefusal: null,

@@ -51,7 +51,7 @@ import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView } from "../conversation/tool-lines";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource, windowRows } from "./desk-turns";
-import { DeskBotAskCard } from "./bot-ask-card";
+import { DeskBotAskCard, type QuestionFold } from "./bot-ask-card";
 import { useOverflowing } from "./useOverflowing";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { FoundWash } from "../conversation/found-wash";
@@ -788,6 +788,7 @@ export type DeskChatActions = DeskJobCardActions & {
   /** The agent's option pressed on card `id`, with `거절…`'s line for a refusal. */
   /** Absent where the card is answered elsewhere (the phone, which is not sent the agent's options): the card says so in place of its buttons. */
   onApproval?: (id: number, option: string | null, text?: string) => void;
+  questionFold?: QuestionFold;
   /** The operator's answer to the bot's question, sent as the thread's reply; false when the core refused it. */
   onAsk: (card: number, text: string, way: AskWay) => Promise<boolean>;
   /** Absent where a notice's answer is the desktop's (the phone): the notice says what happened and offers nothing. */
@@ -1406,7 +1407,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           </div>
         );
       case "ask":
-        return <DeskBotAskCard item={item} who={posts?.bot || bot?.name || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
+        return <DeskBotAskCard item={item} fold={actions.questionFold} who={posts?.bot || bot?.name || undefined} onAnswer={(text, way) => actions.onAsk(item.id, text, way)} onSession={actions.onHanded} size={size === "phone" ? "touch" : "compact"} />;
       case "job":
         return <DeskStartLine job={jobOf(jobs, item.job_id)} actions={actions} link={link} />;
       case "reply":

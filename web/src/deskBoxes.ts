@@ -36,6 +36,18 @@ export type DeskBox = {
 const NO_DRAFT: DeskDraft = { text: "", mentions: [] };
 export const EMPTY_BOX: DeskBox = { draft: NO_DRAFT, quote: null, kept: [], caret: null, pending: null, refusal: null, next: null };
 
+/** A card folds in this window only. A later question in the same thread opens in full. */
+export type QuestionFolds = { foldedQuestions: Readonly<Record<string, number>> };
+
+export function foldQuestion(key: string, item: number | null) {
+  return (state: QuestionFolds): QuestionFolds => {
+    const foldedQuestions = { ...state.foldedQuestions };
+    if (item === null) delete foldedQuestions[key];
+    else foldedQuestions[key] = item;
+    return { foldedQuestions };
+  };
+}
+
 /** The message a thread starts from: its item in a bot's conversation. */
 export type ThreadStart = { conversation: number; item: number };
 

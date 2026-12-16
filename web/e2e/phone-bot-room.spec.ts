@@ -352,3 +352,32 @@ test("a bot's one conversation: hold a message to start a thread, and go back to
   await page.locator('[data-phone-back="threads"]').tap();
   await expect(room).toBeVisible();
 });
+
+// The phone leaves the thread to show its list. The card's fold survives that trip, and the box still sends to the same thread.
+test("fold a question on the phone, come back, reopen it and reply from the box while folded", async ({ page, relay }) => {
+  relay.state.bots = relay.state.botRoom = relay.state.botTalk = true;
+  relay.state.interfaceLanguage = "ko";
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-bot="hide"] button').tap();
+  await page.locator("[data-desk-head-now]").tap();
+  const row = page.locator('[data-phone-bot-item="43"] [data-desk-thread-row-open]');
+  await expect(row).toBeVisible();
+  await screenshot(page, "phone-list");
+  await row.tap();
+  const thread = page.locator('[data-phone-bot-thread="43"]');
+  const collapse = thread.locator("[data-desk-ask-collapse]");
+  await expect(thread.locator("[data-desk-ask-question]")).toHaveText("다크 모드도 찍을까요?");
+  await screenshot(page, "phone-ask");
+  await collapse.tap();
+  await expect(thread.locator("[data-desk-ask-reopen]")).toHaveText("Hide의 질문 · 다시 보기");
+  await screenshot(page, "phone-fold");
+  await page.locator('[data-phone-back="thread"]').tap();
+  await row.tap();
+  await thread.locator("[data-desk-ask-reopen]").tap();
+  await expect(thread.locator("[data-desk-ask-choice]")).toHaveCount(2);
+  await collapse.tap();
+  await thread.locator('[data-phone-bot-input="thread:43"]').fill("둘 다 찍어 주세요");
+  await thread.locator("[data-phone-bot-send]").tap();
+  await expect.poll(() => relay.received.filter((one) => one.type === "bot_thread" && (one.call as { send?: object }).send))
+    .toMatchObject([{ call: { send: { thread: 43, text: "둘 다 찍어 주세요" } } }]);
+});

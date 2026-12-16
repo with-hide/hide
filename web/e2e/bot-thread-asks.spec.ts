@@ -110,7 +110,16 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
     const asking = page.locator('[data-desk-line="1"][data-desk-line-state="asking"]');
     await expect(asking).toBeVisible();
 
-    // × folds it: struck through with 되돌리기 while the thread stays open, and the thread asks nothing.
+    // The card's own × only changes this window. Returning to the thread keeps it folded, still asking.
+    await thread.locator("[data-desk-ask-collapse]").click();
+    await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveText(QUESTION);
+    await expect(asking).toBeVisible();
+    await thread.locator("[data-desk-thread-close]").click();
+    await asking.locator("[data-desk-line-open]").click();
+    await thread.locator("[data-desk-ask-reopen]").click();
+    await expect(thread.locator("[data-desk-ask-question]")).toHaveText(QUESTION);
+
+    // The tray's × folds it: struck through with 되돌리기 while the thread stays open, and the thread asks nothing.
     await tray.locator("[data-desk-thread-ask-dismiss]").click();
     await expect(tray.locator("[data-desk-thread-ask-row]")).toHaveAttribute("data-dismissed", "true");
     await expect(asking).toHaveCount(0);
@@ -120,6 +129,15 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
     await expect(tray.locator("[data-desk-thread-ask-row]")).not.toHaveAttribute("data-dismissed", /.*/);
     await expect(asking).toBeVisible();
     await expect(line).toHaveCount(0);
+
+    await thread.locator("[data-desk-ask-collapse]").click();
+    const input = thread.locator("[data-desk-composer-input]");
+    await input.fill("그대로 두세요");
+    await input.press("Enter");
+    await expect(thread.locator('[data-desk-ask-card="answered"]')).toBeVisible();
+    // This stack has no agent to run the reply. That separate block can still call for attention.
+    await expect(thread.getByText("그대로 두세요", { exact: true })).toBeVisible();
+    await expect(tray.locator("[data-desk-thread-ask-words]", { hasText: QUESTION })).toHaveCount(0);
   } finally {
     daemon.stop();
     engine.stop();

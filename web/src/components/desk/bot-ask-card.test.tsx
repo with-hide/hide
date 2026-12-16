@@ -37,6 +37,19 @@ function press(host: HTMLElement, selector: string) {
   act(() => button!.click());
 }
 
+it("folds only the waiting question selected in this thread, leaving a new question open", async () => {
+  const onAnswer = vi.fn();
+  const fold = { item: ask.id, set: vi.fn() };
+  const closed = await render(<DeskBotAskCard item={ask} who="Marketing" fold={fold} onAnswer={onAnswer} />);
+  expect(closed.querySelector("[data-desk-ask-choice]")).toBeNull();
+  press(closed, "[data-desk-ask-reopen]");
+  expect(fold.set).toHaveBeenCalledWith(null);
+  const next = await render(<DeskBotAskCard item={{ ...ask, id: 10 }} fold={fold} onAnswer={onAnswer} />);
+  press(next, "[data-desk-ask-collapse]");
+  expect(fold.set).toHaveBeenLastCalledWith(10);
+  expect(onAnswer).not.toHaveBeenCalled();
+});
+
 /** B18, B46, B52: a choice sends its words as a choice; `직접 답하기` opens one line under the choices whose words go as the operator's own. */
 it("sends a choice's words or the operator's own, and goes to the session it is about", async () => {
   const onAnswer = vi.fn(() => Promise.resolve(true));
@@ -91,7 +104,7 @@ it("draws what goes with Hide's own question apart, whole and as written, and of
   const onAnswer = vi.fn(() => Promise.resolve(true));
   const words = "첫 줄\n\n  둘째 줄 <b>";
   const step: DeskBotAsk = { ...ask, session: null, screen: "s-1-a", question: `카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?\n글을 전부 읽지 못했어요.\n\n${words}`, choices: ["보내기", "직접 할게요"] };
-  const host = await render(<DeskBotAskCard item={step} onAnswer={onAnswer} />);
+  const host = await render(<DeskBotAskCard item={step} fold={{ item: step.id, set: vi.fn() }} onAnswer={onAnswer} />);
   expect(host.querySelector("[data-desk-ask-question]")?.textContent).toBe("카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?");
   expect(host.querySelector("[data-ask-note]")?.textContent).toBe("글을 전부 읽지 못했어요.");
   expect(host.querySelector("[data-ask-words]")?.textContent).toBe(words);

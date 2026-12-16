@@ -4,6 +4,7 @@
 // held by a finger opens its tools (`MessageSheet`). The room (`BotRoom`) and the thread (`BotThread`) say what stands over it and
 // under its messages; a mission, an automation and a thread its words name open their phone pages while the phone holds them.
 
+import { foldQuestion } from "../deskBoxes";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { contextShown } from "../components/desk/context-meter";
 import { DeskChat, DeskUserMessage, ReplyChips, type DeskChatActions, type DeskLiveAnswer, type MessageHold, type MessageLines, type ReplyChipSource } from "../components/desk/desk-chat";
@@ -270,7 +271,10 @@ function Messages({ bot, thread, row, page, items, jobs, first, lasting, lines, 
   // revision, so it would keep the state the reply was read in. The phone is sent no running turn's words (Q-35), so the
   // turn it stands under is the desktop's before its first word (`NO_WORDS_YET`).
   const working = useMemo(() => threadTurnLine(null, row, row.state === "asking", null), [row]);
+  const key = usePhone((s) => `${s.room}:${thread}`);
+  const folded = usePhone((s) => s.foldedQuestions[key]);
   const actions: DeskChatActions = {
+    questionFold: { item: folded, set: (id) => usePhone.setState(foldQuestion(key, id)) },
     onAsk: (card, text, way) => answerBot(thread, card, text, way === "choice" ? "choice" : "direct"),
     onCopy: copyOnPhone,
     onMention: openMention,
