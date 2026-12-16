@@ -81,6 +81,7 @@ export class Shots {
   constructor(
     private readonly dir: string,
     private readonly now: () => number = Date.now,
+    private readonly pixelBytes = MAX_SHOT_PIXEL_BYTES,
   ) {
     this.clear();
   }
@@ -97,7 +98,7 @@ export class Shots {
     this.drop(this.kept.filter((one) => one.conversationId === conversationId && (one.turn !== turn || (one.window.id === window.id && one.window.pid === window.pid))));
     const packed = packPixels(picture.bitmap);
     const bytes = () => this.kept.reduce((sum, one) => sum + one.packed.length, packed.length);
-    while (this.kept.length > 0 && (this.kept.length + this.left.length >= MAX_SHOTS || bytes() > MAX_SHOT_PIXEL_BYTES)) this.drop([this.kept[0]!]);
+    while (this.kept.length > 0 && (this.kept.length + this.left.length >= MAX_SHOTS || bytes() > this.pixelBytes)) this.drop([this.kept[0]!]);
     if (this.left.length >= MAX_SHOTS) throw new Error("shots_full");
     this.seq += 1;
     const id = `shot-${Date.now().toString(36)}-${this.seq}`;
@@ -109,8 +110,7 @@ export class Shots {
       this.drop([], [file]);
       throw error;
     }
-    const { bitmap: _bitmap, ...taken } = picture;
-    const shot: Shot = { ...taken, packed, id, at: this.now(), path: file, conversationId, turn, window: { id: window.id, pid: window.pid, bounds: { ...window.bounds } }, way };
+    const shot: Shot = { jpeg: picture.jpeg, width: picture.width, height: picture.height, area: picture.area, packed, id, at: this.now(), path: file, conversationId, turn, window: { id: window.id, pid: window.pid, bounds: { ...window.bounds } }, way };
     this.kept.push(shot);
     this.arm();
     return shot;

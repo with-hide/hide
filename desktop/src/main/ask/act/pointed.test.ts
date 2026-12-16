@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -610,6 +611,17 @@ describe("where a place in a picture is on the screen", () => {
     expect(pointOnScreen(shot, { x: 200, y: 184 }, "point")).toEqual({ x: 200, y: 142, unit: "point" });
     expect(pointOnScreen(shot, { x: 1599.9, y: 1199 }, "point")).toEqual({ x: 899, y: 649, unit: "point" });
     expect(pointOnScreen(shot, { x: 1600, y: 0 }, "point")).toBeNull();
+  });
+
+  it("keeps the packed pixels of its pictures within its byte cap, the oldest dropped first", () => {
+    const noisy = () => ({ jpeg: Buffer.from([1]), width: 64, height: 64, area: { x: 0, y: 0, width: 64, height: 64 }, bitmap: crypto.randomBytes(64 * 64 * 4) });
+    // About two noisy pictures fit.
+    const store = new Shots(fs.mkdtempSync(path.join(os.tmpdir(), "ask-shots-")), Date.now, 2.5 * 64 * 64 * 4);
+    const kept = [0, 1, 2].map((n) => store.keep(noisy(), `thread:${n}`, 1, { id: "w-1", pid: 1, bounds: { x: 0, y: 0, width: 64, height: 64 } }, KEPT));
+    expect(store.find(kept[0]!.id, "thread:0")).toBeUndefined();
+    expect(fs.existsSync(kept[0]!.path)).toBe(false);
+    expect(store.find(kept[2]!.id, "thread:2")).toBeDefined();
+    store.clear();
   });
 
   it("keeps at most MAX_SHOTS pictures, the oldest dropped with its file", () => {
