@@ -186,14 +186,18 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     check();
     await options.avoid?.(point);
     await settle();
-    acting = true;
     if (action.kind === "click") {
+      // On Windows a click alone can reach the control without a mousemove to activate hover.
+      await tool.moveCursor(point);
+      check();
+      acting = true;
       await tool.click(point);
       result = { outcome: "unconfirmed", did: `clicked ${describe(action)} once; Hide could not see its effect, so read the window` };
     } else {
       const lines = action.amount;
       const dy = action.direction === "up" ? lines : action.direction === "down" ? -lines : 0;
       const dx = action.direction === "right" ? lines : action.direction === "left" ? -lines : 0;
+      acting = true;
       await tool.wheel(point, dx, dy);
       result = { outcome: "unconfirmed", did: `scrolled ${action.direction} ${lines}${action.whole ? "" : ` at ${describe(action)}`}; read the window for where it stands` };
     }
