@@ -43,7 +43,7 @@ it("draws nothing in a browser tab or an app without the feature", async () => {
 it("shows the app's own switch, turns it, and follows the app wherever it was turned", async () => {
   const container = await page(true, { on: false, chord: "⌘⇧Space", taken: false });
   const toggle = container.querySelector<HTMLElement>('[role="switch"]')!;
-  expect([toggle.getAttribute("aria-checked"), container.querySelector("kbd")!.textContent]).toEqual(["false", "⌘⇧Space"]);
+  expect(toggle.getAttribute("aria-checked")).toBe("false");
   await act(async () => toggle.click());
   expect(app.set).toHaveBeenCalledExactlyOnceWith(true);
   // The switch is the app's: it moves when the app says so.
@@ -57,6 +57,9 @@ it("names the feature Hide & Peek and its note says which chord to press", async
   expect(container.textContent).toContain("Hide & Peek");
   expect(container.textContent).toContain("In any app, press ⌘⇧Space, pick what's on the screen and ask Hide.");
   expect(container.textContent).not.toContain("Ask with a hotkey");
+  // The chord stands once on the row, in the note (the approved mockup), not again as a keycap beside the title.
+  expect(container.textContent!.split("⌘⇧Space").length - 1).toBe(1);
+  expect(container.querySelector("kbd")).toBeNull();
 });
 
 it("says on its row why it stayed off when another app holds the chord", async () => {

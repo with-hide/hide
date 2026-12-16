@@ -136,11 +136,15 @@ function items(layout: readonly (CommandId | null)[], send: (id: CommandId) => v
 export const QUIT_CHORD_PC = "Control+Shift+Q";
 
 /** Ask with a hotkey's switch as a menu shows it; the tray draws the same item (`tray.ts`). */
-export type AskHotkeyItem = { on: boolean; accelerator: string; toggle: (on: boolean) => void };
+export type AskHotkeyItem = { on: boolean; chord: string; toggle: (on: boolean) => void };
 
-/** The checkable Ask with a hotkey item, shown as Hide & Peek with its chord beside it as the menu shows an accelerator (the global shortcut owns the press, so the menu registers none); a click hands the new state to the switch. */
+/**
+ * The checkable Ask with a hotkey item, shown as Hide & Peek with its chord after the name in the label: an accelerator would give the
+ * checkbox the chord's real key on macOS too (`registerAccelerator` is Windows and Linux only) beside the global shortcut. A native menu reads a single
+ * `&` as a mnemonic mark and drops it, so the name's `&` is doubled. A click hands the new state to the switch.
+ */
 export function askHotkeyItem(item: AskHotkeyItem, t: TFunction<"translation">): MenuItemConstructorOptions {
-  return { id: "ask_hotkey", type: "checkbox", label: t("native.menu.askHotkey"), accelerator: item.accelerator, registerAccelerator: false, checked: item.on, click: (menuItem) => item.toggle(menuItem.checked) };
+  return { id: "ask_hotkey", type: "checkbox", label: `${t("native.menu.askHotkey").replaceAll("&", "&&")} ${item.chord}`, checked: item.on, click: (menuItem) => item.toggle(menuItem.checked) };
 }
 
 export type AskArrowItem = { on: boolean; toggle: (on: boolean) => void };

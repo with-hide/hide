@@ -109,7 +109,7 @@ if (!app.requestSingleInstanceLock()) {
   };
   // In the menus only while it is on, to turn it off there too: off, only Settings › Labs names it (operator, 2026-12-15).
   const arrowItem = (): AskArrowItem | undefined => (arrow && askOn() ? { on: arrow.on, toggle: (on) => (arrow?.set(on), showMenu(current, true)) } : undefined);
-  const askItem = (): AskHotkeyItem | undefined => (askOn() ? { on: true, accelerator: askAccelerator(process.platform), toggle: (on) => askSwitch?.set(on) } : undefined);
+  const askItem = (): AskHotkeyItem | undefined => (askOn() ? { on: true, chord, toggle: (on) => askSwitch?.set(on) } : undefined);
   app.on("before-quit", () => {
     hotkey?.stop();
     arrow?.stop();

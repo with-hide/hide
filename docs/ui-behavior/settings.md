@@ -22,7 +22,7 @@ Settings opens on General unless the way in names a page: Explorer's and a devic
 ### Labs
 
 Settings › 실험실 (`Labs`, the App group's last page) holds features a person turns on themselves before they are everyone's (operator decision, 2026-12-15).
-It has one feature now: `Hide & Peek` with its chord as a keycap (⌘⇧Space, Ctrl+Shift+Space on Windows), one line of what it does that names the chord (`어느 앱에서든 ⌘⇧Space 키를 누르고, 콕 집어서 Hide에게 물어봐요.`), and its switch, off at first ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
+It has one feature now: `Hide & Peek`, one line of what it does that names the chord once (⌘⇧Space, Ctrl+Shift+Space on Windows) (`어느 앱에서든 ⌘⇧Space 키를 누르고, 콕 집어서 Hide에게 물어봐요.`), and its switch, off at first ([Ask with a hotkey](ask-hotkey.md#the-switch-and-the-resident-app)).
 The switch is the desktop app's own (`ask-hotkey.json`), read and turned over the bridge (`hideHost.askHotkey`), so it moves when the app says so, also when the app menu or the tray turned it off.
 When another app holds the chord the switch stays off and the row says so in the warning colour (`다른 앱이 ⌘⇧Space 단축키를 쓰고 있어서 켤 수 없어요.`), until it can be turned on; macOS refuses no chord, so the line is seen on Windows.
 While the switch is on and Hide has learned something about an app, one folded line stands under it, `앱별로 알게 된 것 N개`, N being the apps; it opens the plain list of them, the one learned about last first: the app's name, the lines agents left, how many tries did not go through in the background (`뒤에서 안 된 시도 N번`), and `지우기`, with `모두 지우기` at the foot ([What Hide learns about each app](ask-window.md#what-hide-learns-about-each-app)).

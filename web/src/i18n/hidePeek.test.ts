@@ -7,7 +7,6 @@ import { catalogs, english } from "./catalogs";
 const NAME = "Hide & Peek";
 const OLD_WORDS = ["Ask with a hotkey", "Ask with {{chord}}", "단축키로 묻기", "快捷键提问", "ショートカットで質問"];
 const NAMED_BY_ITS_OWN_STRING = ["settings.labs.askHotkey", "native.menu.askHotkey", "ask.source.hotkey"] as const;
-const NAMING_LINES = ["native.ask.hotkeyTaken", "native.ask.failedTitle", "settings.labs.askHotkeyNote", "practice.bots.open.text"] as const;
 
 describe("the name Hide & Peek", () => {
   for (const language of ["en", "ko", "ja", "zh-CN"] as const) {
@@ -23,8 +22,7 @@ describe("the name Hide & Peek", () => {
     });
 
     it(`keeps the chord in the lines that told it in ${language}`, () => {
-      for (const key of ["native.ask.hotkeyTaken", "native.ask.failed", "native.ask.permission", "settings.labs.askHotkeyNote"] as const) expect(catalog[key]).toContain("{{chord}}");
-      for (const key of NAMING_LINES) expect(catalog[key]).toBeTruthy();
+      for (const key of ["native.ask.hotkeyTaken", "native.ask.failed", "native.ask.permission", "settings.labs.askHotkeyNote"] as const) expect(catalog[key]!.split("{{chord}}").length - 1).toBe(1);
     });
   }
 
