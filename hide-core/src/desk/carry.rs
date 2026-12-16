@@ -70,6 +70,14 @@ pub(crate) struct Carry {
 impl Carry {
     /// False ends the walk, either at the boundary or at a missing part.
     pub(crate) fn take(&mut self, items: &[DeskItem]) -> bool {
+        self.collect(items, false)
+    }
+
+    pub(crate) fn read_delta(&mut self, items: &[DeskItem]) -> bool {
+        self.collect(items, true)
+    }
+
+    fn collect(&mut self, items: &[DeskItem], delta: bool) -> bool {
         for item in items.iter().rev() {
             let (author, text) = match item {
                 DeskItem::Topic { .. } => return false,
@@ -104,6 +112,10 @@ impl Carry {
                 author,
                 text: text.clone(),
             });
+            if !delta && self.candidate.is_none() && self.bytes >= MAX_CARRIED_BYTES {
+                self.cut = true;
+                return false;
+            }
         }
         true
     }

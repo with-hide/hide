@@ -28,8 +28,8 @@ impl History {
             Some(id) => items.iter().position(|item| item.id() == id)?,
             None => items.len(),
         };
-        let older =
-            (carry.take(&items[..end]) && !conversation.archive.empty()).then(|| body.parts_only());
+        let older = (carry.read_delta(&items[..end]) && !conversation.archive.empty())
+            .then(|| body.parts_only());
         Some(Self {
             carry,
             older,
