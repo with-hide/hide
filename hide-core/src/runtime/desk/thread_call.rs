@@ -597,7 +597,9 @@ impl Runtime {
                 // A hotkey conversation's message goes on the agent its bot
                 // picks now, which it moves to (`desk_source_follow`).
                 let pick = source
-                    .then(|| self.desk_post_selection(self.desk.bots.owner(line.bot.as_deref()), None))
+                    .then(|| {
+                        self.desk_post_selection(self.desk.bots.owner(line.bot.as_deref()), None)
+                    })
                     .filter(|pick| pick.agent.is_some() && pick.agent != line.agent);
                 match pick {
                     Some(pick) => (pick.agent, super::profiles::kept(pick.profile)),
@@ -3610,7 +3612,11 @@ pub(super) mod tests {
             let (seat, first) = sends(&received).pop().expect("the question went");
             assert_eq!(first.adapter, AdapterId::CLAUDE);
             opened_in(&mut runtime, seat, AdapterId::CLAUDE);
-            assert!(event(&mut runtime, "desk_select", json!({"agent": "codex"})));
+            assert!(event(
+                &mut runtime,
+                "desk_select",
+                json!({"agent": "codex"})
+            ));
             call(&mut runtime, ask("이어서")).unwrap();
             let moved = page(&mut runtime, hotkey);
             assert_eq!(moved["agent"], "codex");
