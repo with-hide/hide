@@ -21,6 +21,7 @@ fn utc() -> jiff::tz::TimeZone {
 fn request_feature_ids_fall_into_the_closed_list_and_an_unknown_one_is_other() {
     for (id, expected) in [
         ("context_label", Feature::Labels),
+        ("desk_summary", Feature::Labels),
         ("project_memory", Feature::Memory),
         ("project_memory_verify", Feature::Memory),
         ("project_memory_promote_check", Feature::Memory),
@@ -39,14 +40,21 @@ fn request_feature_ids_fall_into_the_closed_list_and_an_unknown_one_is_other() {
 
 #[test]
 fn a_drain_dates_answers_and_counts_unknown_attempts_apart() {
+    check_drain("context_label");
+    check_drain("desk_summary");
+}
+
+fn check_drain(feature: &str) {
     let queue = AiUsageQueue::new();
-    queue.attempt("context_label", ProviderId::CLAUDE, &[tokens("m-1", 10)]);
-    queue.attempt("context_label", ProviderId::CLAUDE, &[]);
+    queue.attempt(feature, ProviderId::CLAUDE, &[tokens("m-1", 10)]);
+    queue.attempt(feature, ProviderId::CLAUDE, &[]);
     queue.attempt("context_label", ProviderId::CLAUDE, &[]);
     queue.attempt("project_memory", ProviderId::GROK, &[]);
     let batch = queue.take(&utc());
+    assert!(batch.unmapped.is_empty());
     let day = jiff::Timestamp::now().to_zoned(utc()).date().to_string();
     assert_eq!(batch.parts.len(), 1);
+    assert!(batch.parts[0].starts_attempt);
     assert_eq!(
         (
             batch.parts[0].provider.as_str(),
