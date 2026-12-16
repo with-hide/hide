@@ -1759,3 +1759,40 @@ fn two_bad_cursor_copies_still_let_new_placements_commit() {
     );
     assert_eq!(saved.history_part(Some(dir), 1)[0], user(1, "post 1", 1));
 }
+
+#[test]
+fn a_branch_reads_the_topic_and_summary_at_its_placement_even_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    written_body(dir.path(), 1, None);
+    let body = read_body(dir.path(), 1).unwrap().unwrap();
+    let mut disk = serde_json::to_value(body).unwrap();
+    disk["conversation"]["items"] = serde_json::json!([
+        user(1,"old topic",1), {"kind":"topic","id":2,"at_ms":2},
+        user(3,"draft only",3), reply(6,"acknowledged",vec![]),
+        user(4,"correction",4), user(5,"later",5)
+    ]);
+    disk["conversation"]["summary"] = serde_json::json!({
+        "topic":2,"cover":6,"text":"#1:3 draft only"
+    });
+    let body: ThreadBody = serde_json::from_value(disk.clone()).unwrap();
+    let through = |id| {
+        body.initial(Some(id), false)(Some(dir.path()))
+            .unwrap()
+            .carried
+            .unwrap()
+    };
+    assert!(through(1).contains("old topic"));
+    assert!(!through(3).contains("old topic"));
+    assert!(!through(3).contains("acknowledged"));
+    let text = through(4);
+    assert!(
+        text.contains("#1:3 draft only") && text.contains("correction"),
+        "{text}"
+    );
+    assert!(!text.contains("later") && !text.contains("acknowledged"));
+    assert_eq!(text.matches("draft only").count(), 1);
+    disk["conversation"]["summary"] = serde_json::json!({"cover":"unreadable"});
+    let body: ThreadBody = serde_json::from_value(disk).unwrap();
+    let raw = body.initial(Some(4), false)(None).unwrap().carried.unwrap();
+    assert!(raw.contains("acknowledged") && !raw.contains("old topic"));
+}

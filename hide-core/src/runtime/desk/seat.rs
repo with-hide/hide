@@ -2232,6 +2232,20 @@ pub(super) mod tests {
             params: json!({"sessionId": "s1", "update": {"sessionUpdate": "usage_update",
                 "used": used, "size": 1_000_000}}),
         };
+        for adapter in [AdapterId::GROK, AdapterId::ANTIGRAVITY] {
+            let other = tempfile::tempdir().unwrap();
+            let (rt, _orders, turn) = a_turn_and_one_waiting(other.path(), adapter);
+            let mut seat = worker_running(&rt, other.path(), adapter, turn);
+            assert_eq!(live(&rt.lock().unwrap()).unwrap().context, None);
+            seat.incoming(1, usage(800_000));
+            assert_eq!(
+                live(&rt.lock().unwrap()).unwrap().context,
+                Some(DeskContextUsage {
+                    used: 800_000,
+                    size: 1_000_000
+                })
+            );
+        }
         worker.incoming(1, usage(30_000));
         worker.incoming(2, usage(45_210));
         let told = DeskContextUsage {
@@ -3311,6 +3325,7 @@ pub(super) mod tests {
         let mut two = the_next_message(&runtime, &received, one);
         two.resume = None;
         two.bot.memory = Some(memory);
+        let retell = two.opening();
         let opened = worker.running.take().unwrap();
         let session = opened.session_id.clone();
         assert!(worker.start_opened(&two.opening(), opened, false, Choices::default()));
@@ -3373,6 +3388,21 @@ pub(super) mod tests {
             .expect("the first message");
         assert!(first.contains("\nb1:m1 "), "{first}");
         assert!(first.contains("items=\"m1@"), "{first}");
+        let running = worker.running.as_mut().unwrap();
+        running.guide.told();
+        let message = |running: &mut Running| {
+            running.guide.message(
+                hide_desk::Placement::PerTask,
+                hide_desk::commands::Kind::Message,
+                "continue",
+            )
+        };
+        assert!(!message(running).contains("\nb1:m1 "));
+        running.prepare_guide(&retell, false);
+        assert_eq!(message(running).matches("\nb1:m1 ").count(), 1);
+        running.guide.told();
+        assert!(!message(running).contains("\nb1:m1 "));
+        assert_eq!(MEMORY_READ, std::time::Duration::from_secs(2));
         worker.end_process();
     }
 
