@@ -124,6 +124,17 @@ function landsOn(element: AdNode, panes: ReadonlySet<AdNode>): AdNode | undefine
 
 const unnamed = (node: AdNode): boolean => clean(node.name) === "" && clean(node.description) === "";
 
+/** The parts of `tree` that stand inside a list, each with the nearest list it stands in: one walk, for the whole read. */
+function listedOf(tree: AdNode): ReadonlyMap<AdNode, AdNode> {
+  const listed = new Map<AdNode, AdNode>();
+  const walk = (node: AdNode, list: AdNode | undefined): void => {
+    if (list) listed.set(node, list);
+    for (const child of node.children ?? []) walk(child, ROWS_ROLES.has(node.role) ? node : list);
+  };
+  walk(tree, undefined);
+  return listed;
+}
+
 /** The parts of `tree` that hold a list or a page somewhere inside them: one walk, for the whole read. */
 function panesOf(tree: AdNode): ReadonlySet<AdNode> {
   const panes = new Set<AdNode>();
@@ -183,6 +194,8 @@ export function buildBundle(input: BundleInput): AskBundle {
   const lists: AskList[] = [];
   const pieces: Drafted[] = [];
   const elements: AskElement[] = [];
+  // The elements that stand in a list, with that list (`listedOf`).
+  const inLists = new Map<AskElement, AdNode>();
   let focus: AskBundle["focus"] = null;
 
   // A text past its cap keeps its first characters and an ellipsis, within the cap, and the cut is counted.
@@ -260,6 +273,8 @@ export function buildBundle(input: BundleInput): AskBundle {
       if (value) element.value = cut(value, ASK_LIMITS.valueChars);
       if (kept.length > 0) element.states = kept;
       elements.push(element);
+      const list = listed.get(node);
+      if (list) inLists.set(element, list);
       if (states.includes("focused")) focus = { ref: element.ref, role: element.role, name: element.name, value: element.value ?? "" };
       piece = { role: element.role, text: cut(text, ASK_LIMITS.pieceChars), depth, ref: element.ref, bounds: element.bounds, visible, structural: false, ...coverage };
       if (element.value) piece.value = element.value;
@@ -287,6 +302,7 @@ export function buildBundle(input: BundleInput): AskBundle {
   // The element was found in this same snapshot, so its path always resolves; one that does not is a host bug, not a smaller pick.
   if (!root) throw new Error("the picked element is not in the snapshot it was found in");
   const panes = panesOf(root);
+  const listed = listedOf(root);
   const rootInWeb = picked ? ancestorInWeb(input.snapshot.tree, picked.id) : false;
   visit(root, 0, "", rootInWeb, false, null);
 
@@ -315,13 +331,29 @@ export function buildBundle(input: BundleInput): AskBundle {
     return without(low);
   };
   const kept = trim(prune(pieces), (piece) => piece.text.length + (piece.value?.length ?? 0), ASK_LIMITS.textChars, "over_budget");
-  // Over the element cap: what did not show goes first, from the end, then the end of the list (report-round3-context).
+  // Over the element cap: what did not show goes first, from the end; then what stands in a list, a scroll of which
+  // brings it back, from the list that holds the most, its oldest first (from the top), as the text cap keeps a
+  // chat's newest lines; then the end of the rest. A window's own controls outside every list (a composer's send, its
+  // toolbars, its tabs) are reached no other way, and the composer stands last in a chat window.
   const shownElements = [...elements];
   while (shownElements.length > ASK_LIMITS.elements) {
     const hidden = shownElements.findLastIndex((element) => !element.visible);
     if (hidden < 0) break;
     shownElements.splice(hidden, 1);
     drop("offscreen_elements");
+  }
+  const perList = new Map<AdNode, number>();
+  for (const element of shownElements) {
+    const list = inLists.get(element);
+    if (list) perList.set(list, (perList.get(list) ?? 0) + 1);
+  }
+  while (shownElements.length > ASK_LIMITS.elements && perList.size > 0) {
+    const [longest] = [...perList].reduce((most, one) => (one[1] > most[1] ? one : most));
+    shownElements.splice(shownElements.findIndex((element) => inLists.get(element) === longest), 1);
+    const left = perList.get(longest)! - 1;
+    if (left > 0) perList.set(longest, left);
+    else perList.delete(longest);
+    drop("elements");
   }
   if (shownElements.length > ASK_LIMITS.elements) {
     drop("elements", shownElements.length - ASK_LIMITS.elements);
