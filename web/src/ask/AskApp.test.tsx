@@ -839,3 +839,31 @@ it("tells the host whether the hotkey conversation works or asks, on each change
   await act(async () => useShellStore.setState({ connection: "live" }));
   expect(bridge.activity.mock.calls.length).toBe(told);
 });
+
+it("takes what went out of the box even when the window hid before the answer, so ↗ sends nothing again", async () => {
+  withConversation();
+  let answer!: (value: unknown) => void;
+  calls.answers.push(() => new Promise((resolve) => (answer = resolve)));
+  await render();
+  await act(async () => push(ready("p1")));
+  await type("질문");
+  await press("Enter");
+  await press("Escape");
+  await act(async () => answer({ ok: true, value: { thread: 4, item: 1 } }));
+  await settle();
+  expect(box().value).toBe("");
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-open]")!.click());
+  await settle();
+  expect(calls.sends).toHaveLength(1);
+});
+
+it("draws the conversation in a window brought back with no pick, its press cancelled before it picked", async () => {
+  conversationOf(OLD);
+  await render();
+  await act(async () => push({ ...ready("p1"), state: "choosing", target: null, bundle: null, folded: true }));
+  await act(async () => push({ ...ready("p1"), state: "choosing", target: null, bundle: null, folded: true, picking: false }));
+  expect(document.querySelector("[data-ask-conversation]")).toBeNull();
+  await act(async () => push({ ...ready("p1"), state: "choosing", target: null, bundle: null, folded: false, picking: false }));
+  await settle();
+  expect(document.querySelector("[data-ask-conversation] [data-desk-reply]")).not.toBeNull();
+});

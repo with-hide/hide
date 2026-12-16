@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { ASK_CONTEXT_BYTES, type AskBundle, type AskPicked } from "../hostAsk";
 import { safeName } from "../attachments";
-import { askCall, askKey, bundleFiles, hotkeyActivity, targetWords } from "./ask";
-import type { DeskThreadAsk, DeskThreadRow } from "../snapshot";
+import { askCall, askKey, bundleFiles, hotkeyActivity, talkFrom, targetWords } from "./ask";
+import type { DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 
 // Mission-156, E1 and E2 (the brief's decisions): ⌘Enter on macOS and Ctrl+Enter elsewhere opens Hide, Esc hides, the
 // chip says `<app> · 창` or `<app> · 고른 영역`, and one send carries the words, the picture as its file and the
@@ -158,4 +158,12 @@ it("tells the host the hotkey conversation works while a turn runs or waits for 
   const asks = [ask("desk:4:7", 4, "approval", 1), ask("desk:4:9", 4, "bot", 2), ask("desk:4:11", 4, "question", 3), ask("desk:4:12", 4, "session", 4), ask("desk:5:1", 5, "bot", 5)];
   expect(hotkeyActivity(row("asking"), false, asks).asking).toBe("desk:4:9");
   expect(hotkeyActivity(row("asking"), false, asks.slice(2)).asking).toBeNull();
+});
+
+it("starts the talk drawn in the window at the line saying the conversation moved to another agent from that message", () => {
+  const user = (id: number) => ({ kind: "user", id, text: "q", at_ms: id, mentions: [] }) as DeskItem;
+  const moved = { kind: "profile", id: 9, name: null, agent: "codex" } as DeskItem;
+  const profileOnly = { kind: "profile", id: 3, name: "work" } as DeskItem;
+  expect(talkFrom([user(1), moved, user(5)], null, 5)!.items.map((item) => item.id)).toEqual([9, 5]);
+  expect(talkFrom([user(1), profileOnly, user(5)], null, 5)!.items.map((item) => item.id)).toEqual([5]);
 });

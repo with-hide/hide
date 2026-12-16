@@ -208,8 +208,11 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     // Hided let its staging go (a restart): the same picture is staged again and goes with the same key, once.
     if (!answer.ok && answer.code === STAGE_LOST && bundle && !retried) return go(pressed, true, from);
     setSending(false);
-    const current = now.current.press === from.press && now.current.pick === from.pick && now.current.hid === from.hid;
-    if (!answer.ok) return current ? setNotice(deskSendRefusal(answer.code, row?.agent ?? null, t)) : undefined;
+    // The same press and pick, whether or not the window hid meanwhile: what went is taken out of the box either way, so
+    // nothing sends it a second time from the pill's window; whether it is still shown decides only what moves now.
+    const same = now.current.press === from.press && now.current.pick === from.pick;
+    const shownStill = same && now.current.hid === from.hid;
+    if (!answer.ok) return same ? setNotice(deskSendRefusal(answer.code, row?.agent ?? null, t)) : undefined;
     key.current.taken();
     const { thread, item } = answer.value as { thread: number; item?: number | null };
     // The conversation drawn here starts at this press's first message in it, again when a new conversation took the
@@ -218,11 +221,13 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
       if (name !== null && !bundle!.image && item != null) setNamed((all) => new Map(all).set(item, name));
       setShown((shownNow) => (shownNow?.thread === thread ? shownNow : { thread, since: item ?? null }));
     }
-    // The window hid or a new press came while it was on its way: the press in front keeps its words, pick and window.
-    if (!current) return;
+    // A new press or another pick came while it was on its way: the press in front keeps its words and pick.
+    if (!same) return;
     // Words typed while it was on its way stay.
     setDraft((words) => (words.trim() === pressed.text ? "" : words));
     if (target) setSpent({ press: target.session, pick: target.pick });
+    // The window hid meanwhile: it stays as the operator left it.
+    if (!shownStill) return;
     // Only a pick still up reports its end, which then is this page's.
     if (update?.picking) ending.current = true;
     bridge?.endPicking();
@@ -321,6 +326,14 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
       resized.disconnect();
     };
   }, [bridge]);
+
+  // A window the host brought back with no pick (a press cancelled before it picked, then a question or the pill): its
+  // conversation stands in it, from the bot's last answer, as after the chip's ×.
+  const back = update !== null && !update.folded && !update.picking && update.state === "choosing";
+  const hotkeyThread = row?.number ?? null;
+  useEffect(() => {
+    if (back && hotkeyThread !== null) setShown((now) => now ?? { thread: hotkeyThread, since: null });
+  }, [back, hotkeyThread]);
 
   // Whether the conversation works or asks, which the host follows while the window is hidden (the pill, a question
   // that brings the window back).

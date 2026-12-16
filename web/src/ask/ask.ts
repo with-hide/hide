@@ -87,7 +87,9 @@ export function lastAnswerStart(items: readonly DeskItem[], head: number | null)
  */
 export function talkFrom(items: readonly DeskItem[], head: number | null, start: number): { head: boolean; items: readonly DeskItem[] } | null {
   if (start === head) return { head: true, items };
-  const at = items.findIndex((item) => item.id === start);
+  let at = items.findIndex((item) => item.id === start);
+  // The line that says the conversation moved to another agent from this message stands just before it: it goes too.
+  while (at > 0 && items[at - 1]!.kind === "profile" && (items[at - 1] as { agent?: string }).agent) at -= 1;
   if (at >= 0) return { head: false, items: items.slice(at) };
   return items.some((item) => item.id > start) ? { head: false, items } : null;
 }

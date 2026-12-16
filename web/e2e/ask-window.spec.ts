@@ -31,6 +31,9 @@ async function standInHost(page: Page) {
       openHide: () => host.calls.push("openHide"),
       card: () => undefined,
       setHeight: (height: number) => host.heights.push(height),
+      move: (phase: string) => host.calls.push(`move:${phase}`),
+      activity: () => undefined,
+      openSettings: () => host.calls.push("openSettings"),
     };
   });
   return {
