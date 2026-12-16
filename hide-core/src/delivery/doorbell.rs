@@ -2509,7 +2509,10 @@ mod tests {
             answered_at_unix_ms: 0,
             observed_at_unix_ms: 0,
             hook_submit_at_unix_ms: 0,
-            hide_typed_at_unix_ms: 0,
+            hide_typings: 0,
+            submitted: None,
+            at_work: None,
+            writes_in_flight: 0,
             session: None,
             thread: None,
             host_scope: None,
@@ -4059,6 +4062,111 @@ mod tests {
                 doorbell.held.contains_key(&bell.letter),
                 "{name}: the letter waits"
             );
+        }
+    }
+
+    /// #4077 review, finding 1: a key the core saw after the agent's last
+    /// prompt counts as input whatever time its screen or device stamped it
+    /// with. One stamped before the prompt by a clock that runs behind the
+    /// core's still holds the letter, and nothing is typed over the text.
+    #[test]
+    fn a_key_seen_after_the_prompt_holds_the_letter_whatever_its_clock_says() {
+        use crate::runtime::delivery::tests::observe_turn_ended;
+        let bell = Bell::of_kind("claude", CLAUDE_TAKEN);
+        let start = now();
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            observe_turn_ended(&mut guard, "recipient", start - 120_000);
+            // Reported after the prompt, stamped a minute before it.
+            guard.note_delivery_key_at("recipient", start - 180_000);
+        }
+        let mut doorbell = Doorbell::default();
+        bell.pass(&mut doorbell, start);
+        assert!(bell.typed().is_empty(), "nothing is typed over the text");
+        assert!(doorbell.held.contains_key(&bell.letter), "the letter waits");
+    }
+
+    /// #4077 review, finding 2: a `hide pane send` notes its write as input
+    /// only once the engine answers, while its text may stand in the
+    /// composer from the moment it is written. A letter's bell is never
+    /// typed into that pane meanwhile, and the write counts as input after
+    /// it, also when the engine call unwinds instead of answering.
+    #[test]
+    fn a_letter_waits_while_a_pane_send_is_writing_into_its_pane() {
+        use crate::runtime::delivery::tests::observe_turn_ended;
+        use std::sync::mpsc;
+        for unwinds in [false, true] {
+            let bell = Bell::of_kind("claude", CLAUDE_SUGGESTED);
+            let start = now();
+            observe_turn_ended(
+                &mut bell.runtime.lock().unwrap(),
+                "recipient",
+                start - 120_000,
+            );
+            let (placed, landed) = mpsc::channel::<()>();
+            let (release, released) = mpsc::channel::<()>();
+            let released = Mutex::new(released);
+            let screen = Arc::clone(&bell.screen);
+            // The send's own engine: the text is on the pane's screen before
+            // the engine answers, and the answer waits for the test.
+            let writer = crate::engine::fake::FakeEngine::start(move |method, _| match method {
+                "send_text" => {
+                    *screen.lock().unwrap() = CLAUDE_TAKEN.into();
+                    placed.send(()).unwrap();
+                    // Bounded, so a test that failed before the release
+                    // ends instead of holding its thread.
+                    let _ = released
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(30));
+                    assert!(!unwinds, "the engine call unwinds after the text landed");
+                    crate::engine::fake::reply(())
+                }
+                other => panic!("a send only writes its text, got {other}"),
+            });
+            let mut prepared = {
+                let guard = bell.runtime.lock().unwrap();
+                let context = guard
+                    .workspace_control_query(
+                        crate::node::TEST_NODE,
+                        "sender",
+                        crate::workspace_control::Query::Info,
+                    )
+                    .unwrap()
+                    .context;
+                guard
+                    .prepare_pane_command(
+                        crate::node::TEST_NODE,
+                        "sender",
+                        &context,
+                        crate::pane_command::PaneCommand::Send {
+                            pane: "recipient".into(),
+                            text: Some("half a line".into()),
+                            keys: Vec::new(),
+                            enter: false,
+                            paste: false,
+                        },
+                    )
+                    .unwrap()
+            };
+            prepared.engine = Some(writer.engine());
+            prepared.runtime = Arc::downgrade(&bell.runtime);
+            let mut doorbell = Doorbell::default();
+            std::thread::scope(|scope| {
+                let sending = scope.spawn(move || prepared.run());
+                landed
+                    .recv_timeout(Duration::from_secs(30))
+                    .expect("the send's text reaches the pane");
+                bell.pass(&mut doorbell, start);
+                assert!(
+                    bell.typed().is_empty(),
+                    "unwinds {unwinds}: while it writes"
+                );
+                release.send(()).unwrap();
+                assert_eq!(sending.join().is_err(), unwinds);
+            });
+            bell.pass(&mut doorbell, start + RETRY_LIMIT_MS);
+            assert!(bell.typed().is_empty(), "unwinds {unwinds}: after it");
         }
     }
 

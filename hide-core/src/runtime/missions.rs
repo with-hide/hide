@@ -2676,7 +2676,7 @@ fn settle_closed_refusals(book: &mut crate::missions::MissionBook) {
 }
 
 /// Why automatic binding must wait. Stable tags in the low three bits of
-/// a repository notice revision (status_cells::repo_revision).
+/// a repository notice revision (status_cells::reason_revision).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum WorkerRepoIssue {
     Ledger = 1,
@@ -3011,6 +3011,9 @@ impl Runtime {
     pub(crate) fn save_missions(&mut self) {
         self.missions.book_edit = self.missions.book_edit.wrapping_add(1);
         self.desk_mission_inputs_changed();
+        // Who a held letter to a mission's worker is told to (its Conductor)
+        // may have moved (`held_letters.rs`).
+        self.held_letters.touch();
         // A reopened mission is held open until a node moves (B18); the
         // move is seen here, where every change is saved, so a node that
         // went back to work and finished again has moved even though it

@@ -18,6 +18,18 @@ use super::{Runtime, unix_milliseconds};
 
 pub(crate) const OBSERVATION_LIMIT: usize = 2048;
 
+/// Everything that has reached a pane, counted in the order the core saw
+/// it, never by the clocks it was stamped with: a screen's or a device's
+/// clock can run behind the core's, so only the order says that one fact
+/// came after another.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Inputs {
+    /// The pane's input generation (`Observation::input_generation`).
+    pub input_generation: u64,
+    /// Hide's own typings (`Observation::hide_typings`).
+    pub hide_typings: u64,
+}
+
 #[derive(Clone)]
 pub(crate) struct Observation {
     pub actor: Actor,
@@ -75,12 +87,25 @@ pub(crate) struct Observation {
     /// leaves the composer known empty, the moment an agent version's
     /// composer declaration is checked (`composer_check_due`).
     pub hook_submit_at_unix_ms: u64,
-    /// The last moment Hide itself typed into the pane: a bell, a mission
+    /// How many times Hide itself typed into the pane: a bell, a mission
     /// answer, a brief typed again or its Enter, a 마무리 맡기기's words
     /// (`Runtime::note_hide_typing`). It is no person's draft, so it holds no
-    /// bell, but the composer shows it until the agent takes it, so a hook
-    /// moment before it is no known-empty moment (`composer_check_due`).
-    pub hide_typed_at_unix_ms: u64,
+    /// bell, but the composer shows it until the agent takes it.
+    pub hide_typings: u64,
+    /// What had reached the pane, as the core saw it, when the last prompt
+    /// hook of its own session that counts as a submission ran: at rest, or
+    /// right after the core saw the turn take input with nothing reached
+    /// since (`Runtime::note_prompt_submitted`). `None` until one does in
+    /// this core's life.
+    pub submitted: Option<Inputs>,
+    /// What had reached the pane, as the core saw it, when it first saw the
+    /// current turn take input (`lay_delivery_turns`), which a prompt hook
+    /// that arrives after the engine reported the turn is held to.
+    pub at_work: Option<Inputs>,
+    /// `hide pane send` writes into the pane that the engine was asked for
+    /// and whose input is not noted yet: text may stand in the composer that
+    /// no input record shows (`Runtime::begin_pane_send_write`).
+    pub writes_in_flight: u32,
     pub session: Option<hide_session::session_activity::SessionActivityRequest>,
     /// The session a thread of this pane reads, for every agent with a
     /// thread reader.
@@ -293,16 +318,37 @@ impl Observation {
         self.unsent_draft() && self.pane_send_generation != Some(self.input_generation)
     }
 
+    /// Lays the core's turn for the pane. A turn that took input the core had
+    /// not seen it take marks what had reached the pane by then (`at_work`):
+    /// all a prompt hook arriving after it can have taken.
+    pub(crate) fn lay_turn(&mut self, projected: ProjectedTurn) {
+        if projected.took_input_at_unix_ms.is_some()
+            && self
+                .projected
+                .is_none_or(|old| old.took_input_at_unix_ms != projected.took_input_at_unix_ms)
+        {
+            self.at_work = Some(self.inputs());
+        }
+        self.projected = Some(projected);
+    }
+
+    /// What has reached the pane so far, as the core saw it.
+    pub(crate) fn inputs(&self) -> Inputs {
+        Inputs {
+            input_generation: self.input_generation,
+            hide_typings: self.hide_typings,
+        }
+    }
+
     /// Nothing reached the pane since a prompt hook of its own session took
-    /// what its composer held: no key, no `hide pane send`, no phone reply
-    /// and no typing of Hide's own, so the composer shows only what the
-    /// agent drew there since. The clocks [`Observation::person_draft`]
-    /// reads, with every input counted and the submission proven: false
-    /// until such a hook runs in this core's life, as after a restart, when
-    /// a draft from before could still stand there.
+    /// what its composer held: no key, no `hide pane send`, written or on
+    /// its way, no phone reply and no typing of Hide's own, so the composer
+    /// shows only what the agent drew there since. Read by the order the
+    /// core saw each fact in ([`Inputs`]), never by their times: false until
+    /// such a hook runs in this core's life, as after a restart, when a
+    /// draft from before could still stand there.
     pub(crate) fn untouched_since_submission(&self) -> bool {
-        let hook = self.hook_submit_at_unix_ms;
-        hook > 0 && self.last_input_at_unix_ms <= hook && self.hide_typed_at_unix_ms <= hook
+        self.writes_in_flight == 0 && self.submitted == Some(self.inputs())
     }
 }
 
@@ -527,7 +573,10 @@ impl Runtime {
                     now
                 },
                 hook_submit_at_unix_ms: previous.map_or(0, |old| old.hook_submit_at_unix_ms),
-                hide_typed_at_unix_ms: previous.map_or(0, |old| old.hide_typed_at_unix_ms),
+                hide_typings: previous.map_or(0, |old| old.hide_typings),
+                submitted: previous.and_then(|old| old.submitted),
+                at_work: previous.and_then(|old| old.at_work),
+                writes_in_flight: previous.map_or(0, |old| old.writes_in_flight),
                 session,
                 thread: super::session_thread::ThreadReference::of(agent, account),
                 host_scope: host_scope
@@ -666,7 +715,7 @@ impl Runtime {
                     .last_submit_at_unix_ms
                     .max(observation.observed_since_unix_ms);
             }
-            observation.projected = Some(ProjectedTurn {
+            observation.lay_turn(ProjectedTurn {
                 seq,
                 turn: turn.projection,
                 phase: turn.shown.phase,
@@ -1447,7 +1496,25 @@ impl Runtime {
     /// before it in the fork's new pane.
     pub(crate) fn note_hide_typing(&mut self, pane_id: &str) {
         if let Some(observation) = self.delivery_observations.get_mut(pane_id) {
-            observation.hide_typed_at_unix_ms = unix_milliseconds();
+            observation.hide_typings += 1;
+        }
+    }
+
+    /// A `hide pane send` is about to ask the engine to write into
+    /// `pane_id`: from now until [`Runtime::end_pane_send_write`] the write
+    /// may stand in the composer with no input noted for it yet, so nothing
+    /// there is taken for the agent's own (`untouched_since_submission`).
+    pub(crate) fn begin_pane_send_write(&mut self, pane_id: &str) {
+        if let Some(observation) = self.delivery_observations.get_mut(pane_id) {
+            observation.writes_in_flight += 1;
+        }
+    }
+
+    /// The write [`Runtime::begin_pane_send_write`] began has ended and its
+    /// input, if it may have landed, is noted.
+    pub(crate) fn end_pane_send_write(&mut self, pane_id: &str) {
+        if let Some(observation) = self.delivery_observations.get_mut(pane_id) {
+            observation.writes_in_flight = observation.writes_in_flight.saturating_sub(1);
         }
     }
 
@@ -1536,9 +1603,12 @@ impl Runtime {
     ///
     /// The engine can report the turn `working` before the hook that started it
     /// reaches the core. A hook within `HOOK_AFTER_WORK_MS` of that entry,
-    /// with no key since it, is that turn's own prompt, so it marks the
-    /// moment an agent version's composer is checked at (`composer_check_due`)
-    /// as a hook at rest does; a queued prompt was typed after the entry.
+    /// with nothing reached the pane since the core saw it (`at_work`, in
+    /// the order the core saw facts, never their times), is that turn's own
+    /// prompt, so it marks the moment an agent version's composer is checked
+    /// at (`composer_check_due`) and counts as the submission
+    /// `untouched_since_submission` reads, as a hook at rest does; a queued
+    /// prompt was typed after the entry.
     fn note_prompt_submitted(&mut self, pane_id: &str) {
         const HOOK_AFTER_WORK_MS: u64 = 10_000;
         self.reopen_resolved_session(pane_id);
@@ -1553,11 +1623,17 @@ impl Runtime {
         {
             observation.last_submit_at_unix_ms = now;
             observation.hook_submit_at_unix_ms = now;
+            observation.submitted = Some(observation.inputs());
             self.sync_composer_mark(pane_id, now);
-        } else if observation.last_input_at_unix_ms <= started
+        } else if observation.at_work == Some(observation.inputs())
             && now.saturating_sub(started) <= HOOK_AFTER_WORK_MS
         {
+            // Nothing reached the pane since the core saw the turn take
+            // input, in the order the core saw it: a key a slow clock
+            // stamped before the turn but reported after it is no part of
+            // what the hook took.
             observation.hook_submit_at_unix_ms = started;
+            observation.submitted = observation.at_work;
         }
     }
 
@@ -4088,6 +4164,7 @@ pub(crate) mod tests {
         observation.last_input_at_unix_ms = hook - 1;
         observation.last_submit_at_unix_ms = hook;
         observation.hook_submit_at_unix_ms = hook;
+        observation.submitted = Some(observation.inputs());
         observation.turn_started(hook + 1);
         observation.turn_moved(hook + 2);
         observation.status_changed_at_unix_ms = hook + 2;
@@ -4102,7 +4179,9 @@ pub(crate) mod tests {
         observation.last_input_at_unix_ms = now;
         observation.last_submit_at_unix_ms = now;
         observation.hook_submit_at_unix_ms = 0;
-        observation.hide_typed_at_unix_ms = 0;
+        observation.hide_typings = 0;
+        observation.submitted = None;
+        observation.at_work = None;
     }
 
     /// The engine's state of the pane moves to `status` at `at` without a
@@ -4242,9 +4321,10 @@ pub(crate) mod tests {
             if self.projected.is_none() {
                 *self = self.clone().laid(None, None);
             }
-            if let Some(projected) = self.projected.as_mut() {
+            if let Some(mut projected) = self.projected {
                 projected.started_at_unix_ms = Some(at);
                 projected.took_input_at_unix_ms = Some(at);
+                self.lay_turn(projected);
             }
         }
 
@@ -4254,13 +4334,14 @@ pub(crate) mod tests {
             if self.projected.is_none() {
                 *self = self.clone().laid(None, None);
             }
-            if let Some(projected) = self.projected.as_mut() {
+            if let Some(mut projected) = self.projected {
                 if projected.working() {
                     projected.started_at_unix_ms = Some(at);
                     projected.took_input_at_unix_ms = Some(at);
                 } else {
                     projected.rested_at_unix_ms = Some(at);
                 }
+                self.lay_turn(projected);
             }
         }
 
@@ -5459,6 +5540,40 @@ pub(crate) mod tests {
         drop(worker);
     }
 
+    /// #4077 review: a prompt hook that arrives after the core saw the turn
+    /// take input counts as that turn's submission only while nothing reached
+    /// the pane since, in the order the core saw it. A key reported in
+    /// between, stamped before the turn by a clock that runs behind the
+    /// core's, keeps the pane touched; and a core that started since the
+    /// agent's last prompt knows of no submission at all.
+    #[test]
+    fn a_late_prompt_hook_counts_only_while_nothing_reached_the_pane_since_the_turn_began() {
+        for key in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, _, _, _) = fixture(root.path());
+            let mut guard = runtime.lock().unwrap();
+            let actor = observed(&guard, "recipient").actor;
+            observe_after_restart(&mut guard, "recipient");
+            assert!(
+                !guard.untouched_since_submission(&actor),
+                "a restarted core knows no submission"
+            );
+            let now = unix_milliseconds();
+            observe_turn_ended(&mut guard, "recipient", now - 120_000);
+            let started = now - 2_000;
+            {
+                let observation = guard.delivery_observations.get_mut("recipient").unwrap();
+                observation.engine("working");
+                observation.turn_started(started);
+            }
+            if key {
+                guard.note_delivery_key_at("recipient", started - 60_000);
+            }
+            submit_prompt(&mut guard, "recipient");
+            assert_eq!(guard.untouched_since_submission(&actor), !key, "key {key}");
+        }
+    }
+
     /// A letter to an agent whose session read refused for a reason reading
     /// again cannot clear is held as unread, and its sender is told once;
     /// the refusal's session being replaced and a read that lands each leave
@@ -5553,11 +5668,15 @@ pub(crate) mod tests {
         drop(worker);
     }
 
-    /// with-hide/hide#4054: a letter held by its recipient's input box for
-    /// the two minutes a pane's waiting mark rests is told to its sender and,
-    /// when the agent it is addressed to works a node of an open mission
-    /// another agent conducts, to that Conductor, each by the letter's cell
-    /// in its own words; the cells go once the letter is held no more.
+    /// with-hide/hide#4054 and its review: a letter held by its recipient's
+    /// input box for the two minutes a pane's waiting mark rests is told to
+    /// its sender and, when the agent it is addressed to works a node of an
+    /// open mission another agent conducts, to that Conductor, each by the
+    /// letter's standing cell in its own words. A new reason reaches the
+    /// sender as an update of its cell, before and after a restart, while
+    /// the same reason judged again after one is no news; a Conductor that
+    /// handed the mission on loses its cell to the one that took it; and
+    /// every cell goes once the letter is held no more.
     #[test]
     fn a_letter_held_by_a_mission_workers_input_box_is_told_to_its_sender_and_conductor() {
         use crate::delivery::doorbell::{Hold, WAITING_MARK_REST_MS};
@@ -5620,36 +5739,88 @@ pub(crate) mod tests {
             letters: Some(hold.map(|hold| (id.clone(), hold)).into_iter().collect()),
             notices: None,
         };
-        guard.publish_delivery_holds(held(Some(Hold::Draft)), created);
+        let subject = format!("letter:{id}");
+        let key = |guard: &Runtime, actor: &Actor| {
+            crate::runtime::status_recipient(guard.delivery_state().ok().as_deref(), actor)
+        };
+        // What stands for `actor` now, seen or not, and what it is given.
+        let standing = |guard: &Runtime, actor: &Actor| -> Vec<String> {
+            guard
+                .cells_of(&key(guard, actor))
+                .into_iter()
+                .filter(|cell| cell.subject == subject)
+                .map(|cell| cell.line)
+                .collect()
+        };
+        let take = |guard: &mut Runtime, actor: &Actor| -> Vec<String> {
+            let ledger = guard.delivery_state().unwrap();
+            let recipient = crate::runtime::status_recipient(Some(&*ledger), actor);
+            guard
+                .take_status_of(&recipient, Some(&*ledger), None)
+                .into_iter()
+                .filter(|cell| cell.subject == subject)
+                .map(|cell| cell.line)
+                .collect()
+        };
+        let rested = created + WAITING_MARK_REST_MS;
+        guard.publish_delivery_holds(held(Some(Hold::ComposerUnreadable)), created);
         guard.drive_held_letters(created);
         assert!(
-            guard.held_letters_noted().is_empty(),
+            standing(&guard, &sender).is_empty(),
             "not before the mark's rest"
         );
-        guard.drive_held_letters(created + WAITING_MARK_REST_MS);
-        assert_eq!(guard.held_letters_noted(), std::slice::from_ref(&id));
-        let ledger = guard.delivery_state().unwrap();
+        guard.drive_held_letters(rested);
         for (actor, opens) in [
             (&sender, "Your request letter"),
             (&conductor, "sender's request letter"),
         ] {
-            let key = crate::runtime::status_recipient(Some(&*ledger), actor);
-            // The mission's own cells for its Conductor are not this test's.
-            let cells: Vec<_> = guard
-                .take_status_of(&key, Some(&*ledger), None)
-                .into_iter()
-                .filter(|cell| cell.subject == format!("letter:{id}"))
-                .collect();
-            assert_eq!(cells.len(), 1, "{opens}");
+            let lines = standing(&guard, actor);
+            assert_eq!(lines.len(), 1, "{opens}");
             assert!(
-                cells[0].line.starts_with(opens) && cells[0].line.contains("input box holds text"),
+                lines[0].starts_with(opens) && lines[0].contains("cannot see"),
                 "{}",
-                cells[0].line
+                lines[0]
             );
         }
-        // The letter no longer waits on the input box: both cells go.
+        assert_eq!(take(&mut guard, &sender).len(), 1);
+        // A new reason reaches the sender that read the last one.
+        guard.publish_delivery_holds(held(Some(Hold::Draft)), created);
+        guard.drive_held_letters(rested);
+        let lines = take(&mut guard, &sender);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("input box holds text"), "{}", lines[0]);
+        // A restart: the notes and the posted cells are memory only, what the
+        // sender saw is kept. The same reason judged again is no news, and
+        // the next new one reaches it.
+        guard.held_letters = Default::default();
+        guard.retract_status(&subject);
+        guard.held_letters.touch();
+        guard.drive_held_letters(rested);
+        assert_eq!(standing(&guard, &sender).len(), 1, "it stands again");
+        assert!(take(&mut guard, &sender).is_empty(), "the same reason");
+        guard.publish_delivery_holds(held(Some(Hold::ComposerUnreadable)), created);
+        guard.drive_held_letters(rested);
+        let lines = take(&mut guard, &sender);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("cannot see"), "{}", lines[0]);
+        // The mission is handed to another Conductor: the one that handed it
+        // on loses its cell, the one that took it is given it.
+        let taker = Actor {
+            pane_id: "taker".into(),
+            name: "taker".into(),
+            ..sender.clone()
+        };
+        guard.missions.book.missions[0].conductor.actor = taker.clone();
+        guard.save_missions();
+        guard.drive_held_letters(rested);
+        assert!(standing(&guard, &conductor).is_empty());
+        assert_eq!(standing(&guard, &taker).len(), 1);
+        // The letter is held no more: every cell goes.
         guard.publish_delivery_holds(held(None), created);
-        guard.drive_held_letters(created + WAITING_MARK_REST_MS);
+        guard.drive_held_letters(rested);
+        for actor in [&sender, &conductor, &taker] {
+            assert!(standing(&guard, actor).is_empty(), "{}", actor.pane_id);
+        }
         assert!(guard.held_letters_noted().is_empty());
         drop(guard);
         drop(worker);

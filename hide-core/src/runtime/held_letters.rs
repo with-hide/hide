@@ -46,8 +46,23 @@ pub(in crate::runtime) struct HeldLetterNotes {
     /// When the next letter held by its recipient's input box has waited
     /// `WAITING_MARK_REST_MS`, so a tick then looks with nothing else moved.
     due: Option<u64>,
-    /// Letters whose cells say they are held, now, and why.
-    noted: BTreeMap<String, Why>,
+    /// Letters whose cells say they are held, now: why, and to whom at which
+    /// revision.
+    noted: BTreeMap<String, Noted>,
+}
+
+/// What a held letter's cells say and to whom, kept so that a new reason
+/// reaches the receivers that stay as an update of their cell, and a
+/// receiver that is no longer responsible loses its cell.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct Noted {
+    why: Why,
+    /// The receivers given the cell, by their status key
+    /// (`status_cells::recipient_key`), each with the revision posted to it:
+    /// the reason in its low bits (`status_cells::reason_revision`), so the
+    /// same reason judged again, before or after a restart, is the revision
+    /// the receiver saw, and a new reason a revision past it.
+    told: BTreeMap<String, u64>,
 }
 
 impl HeldLetterNotes {
@@ -138,34 +153,54 @@ impl Runtime {
                     continue;
                 }
             };
-            let told = self.held_letter_receivers(&ledger, letter, &why);
-            if told.is_empty() {
+            let receivers = self.held_letter_receivers(&ledger, letter, &why);
+            if receivers.is_empty() {
                 continue;
             }
-            if self.held_letters.noted.get(&letter.id) != Some(&why) {
+            let before = self.held_letters.noted.get(&letter.id).cloned();
+            if before.as_ref().is_none_or(|noted| noted.why != why) {
                 crate::diagnostic!(json!({
                     "component": "delivery", "kind": "delivery.held_letter_noted",
                     "letter_id": letter.id, "pane_id": letter.recipient.pane_id,
-                    "reason": why.code(), "receivers": told.len(),
+                    "reason": why.code(), "receivers": receivers.len(),
                 }));
             }
-            for (receiver, line) in told {
-                // The held letter is the fact: its revision is the letter's.
-                posts.push((receiver, letter.id.clone(), line, letter.created_at_unix_ms));
+            let subject = super::status_cells::letter_subject(&letter.id);
+            let mut told = BTreeMap::new();
+            for (receiver, line) in receivers {
+                let key = super::status_cells::recipient_key(Some(&*ledger), &receiver);
+                // The held letter is the fact: its revision starts from the
+                // letter's creation, or from what the receiver last saw or
+                // was given of it, and carries the reason it is held for.
+                let previous = before
+                    .as_ref()
+                    .and_then(|noted| noted.told.get(&key).copied())
+                    .into_iter()
+                    .chain(self.status_seen_revision(&key, &subject))
+                    .max()
+                    .unwrap_or(letter.created_at_unix_ms);
+                let revision = super::status_cells::reason_revision(previous, why.tag());
+                told.insert(key, revision);
+                posts.push((receiver, letter.id.clone(), line, revision));
             }
-            held.insert(letter.id.clone(), why);
+            held.insert(letter.id.clone(), Noted { why, told });
         }
-        // A letter no longer held, or held for another reason (whose cells
-        // go to other receivers), loses its standing cells first.
-        let moved: Vec<String> = self
-            .held_letters
-            .noted
-            .iter()
-            .filter(|(id, why)| held.get(*id) != Some(*why))
-            .map(|(id, _)| id.clone())
-            .collect();
-        for id in moved {
-            self.retract_standing_status(&super::status_cells::letter_subject(&id));
+        // A letter no longer held loses its standing cells, and a receiver no
+        // longer responsible for it (a Conductor that handed its mission on,
+        // a node or mission that closed, a sender gone) loses its own.
+        let mut gone = Vec::new();
+        for (id, noted) in &self.held_letters.noted {
+            for receiver in noted.told.keys() {
+                if held
+                    .get(id)
+                    .is_none_or(|kept: &Noted| !kept.told.contains_key(receiver))
+                {
+                    gone.push((receiver.clone(), super::status_cells::letter_subject(id)));
+                }
+            }
+        }
+        for (receiver, subject) in gone {
+            self.retract_standing_status_of(&receiver, &subject);
         }
         self.held_letters.noted = held;
         for (receiver, id, line, revision) in posts {
@@ -232,6 +267,16 @@ impl Runtime {
 }
 
 impl Why {
+    /// The reason's tag in its cells' revisions, one of eight
+    /// (`status_cells::reason_revision`).
+    fn tag(&self) -> u64 {
+        match self {
+            Self::Session(_) => 1,
+            Self::Draft => 2,
+            Self::NoInputBox => 3,
+        }
+    }
+
     fn code(&self) -> &'static str {
         match self {
             Self::Session(_) => "session_unreadable",
