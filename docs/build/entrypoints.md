@@ -144,6 +144,7 @@ Of the other 10, 8 committed a file that lacks what the Rust source at the same 
 `HIDE_POSTHOG_PROJECT_TOKEN` is an optional public ingestion token embedded into hided at build time, validated by `hided/build.rs` and listed in `hided/src/env.rs` and `hided/.env.example`.
 It must start with `phc_`, contain only ASCII letters, digits or underscores, and have 20 to 128 bytes; invalid values fail the build without printing the value.
 An absent or empty value produces a build with no external analytics transport.
+A test build, whose version starts with `0.0.0-` (`0.0.0-ci.<run>` from `pr.yml`, `0.0.0-nightly.<run>` from `nightly.yml`), starts no transport either, although `package.yml` gives it the token; a release and a release candidate are built under their tag's version and do.
 The disable-only `~/.hide/product-analytics-disabled` marker suppresses transport even in a configured build; shared browser/desktop fixtures and package smoke homes write it on every system, without granting the privileged device fixture's service-control rights.
 `package.yml` supplies the repository Actions variable of the same name on every packaging system; a personal PostHog API key must never be used.
 Local builders export the variable before the build; the example file is not auto-loaded, and the running binary does not read a runtime override.
