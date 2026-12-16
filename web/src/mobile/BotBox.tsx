@@ -101,7 +101,10 @@ export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: D
       pickFirst: false,
       sends: deskBoxSends(chosen),
       bar: switches ? (
-        <DeskAgentBar size="phone" agents={agents} selection={selection} choice={waiting ? undefined : choice} onAgent={(agent, profile) => selectBot({ thread, agent, profile })} onModel={(model) => selectBot({ thread, ...keep, model })} onEffort={(effort) => selectBot({ thread, ...keep, effort })} />
+        <span className="flex min-w-0 items-center gap-xs" data-desk-switch={waiting?.agent ?? undefined}>
+          {waiting ? <span className="min-w-0 truncate text-caption text-muted-foreground" data-desk-switch-next={waiting.agent ?? ""}>{t("desk.switch.next")}</span> : null}
+          <DeskAgentBar size="phone" agents={agents} selection={selection} choice={waiting ? undefined : choice} onAgent={(agent, profile) => selectBot({ thread, agent, profile })} onModel={(model) => selectBot({ thread, ...keep, model })} onEffort={(effort) => selectBot({ thread, ...keep, effort })} />
+        </span>
       ) : (
         <DeskAgentBar size="phone" fixed agents={agents} selection={selection} choice={choice} onAgent={(_, profile) => selectBot({ thread, profile })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })} />
       ),

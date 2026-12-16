@@ -48,11 +48,13 @@ type Pick = { agent: DeskAgentId | null; model: string | null; effort: string | 
  * its uploaded files (`stages`, with the name each was uploaded under in `uploaded`) opens thread 49 with them as the core's
  * `PhoneFile`s, so the phone reads its thread back as hided's would.
  */
-export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined, made: () => boolean = () => false, tray: () => boolean = () => false, authors: () => boolean = () => false, talk: () => boolean = () => false) {
+export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[] = () => [], uploaded: (stage: string) => string | undefined = () => undefined, made: () => boolean = () => false, tray: () => boolean = () => false, authors: () => boolean = () => false, talk: () => boolean = () => false, switches: () => boolean = () => false) {
   const now = Date.now();
   const at = (minutes: number) => now - minutes * MINUTE;
   const picks: Record<string, Pick> = { hide: { agent: "claude", model: "opus", effort: "high", profile: null }, notes: { agent: null, model: null, effort: null, profile: null } };
   const threadPick: Pick = { agent: "claude", model: "opus", effort: "high", profile: null };
+  // Another agent picked for thread 42's next turn on a computer that takes it (`switches`, mission-163).
+  let waiting: Pick | null = null;
   const revs: Record<number, number> = {};
   let posted: { text: string; files: PhoneFile[] } | null = null;
   // The thread the phone opened from a message of the conversation.
@@ -138,6 +140,7 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
       queued: [],
       context: { used: 45_210, size: 1_000_000 },
       selection: threadPick,
+      ...(number === 42 && waiting ? { switch: waiting } : {}),
       // With `tray`, the reply Hide AI read as a question stands over thread 42's box until it is answered.
       ...(number === 42 && tray() ? { question: { id: "desk:42:21", since_unix_ms: at(5), ask: { kind: "question" as const, line: "테스트가 끝나면 PR까지 바로 올릴까요?" } } } : {}),
     } as PhoneThreadPage;
@@ -146,6 +149,12 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
   const answer = (call: Record<string, Record<string, unknown>>): { ok: boolean; value?: unknown; code?: string } => {
     if (call.read) return { ok: true, value: page(Number(call.read.thread)) };
     if (call.list) return { ok: true, value: { rows: [], more: false } };
+    // `새 주제로 시작`: the room gains its divider, read again on its next page (mission-163).
+    if (call.topic && switches()) {
+      told.push({ kind: "topic", id: 30 + told.length, at_ms: at(0) });
+      revs[TALK] = told.length + 1;
+      return { ok: true, value: { thread: TALK } };
+    }
     // A search finds what the operator wrote in thread 41.
     if (call.threads) return { ok: true, value: call.threads.outside || !call.threads.find ? { rows: [], hits: [], next: null, rev: 1, unreadable: [] } : { rows: rows().filter((one) => one.number === 41), hits: [{ thread: 41, item: 20, text: "테스트도 같이 돌려 줘" }], next: null, rev: 1, unreadable: [] } };
     if (call.send) {
@@ -170,6 +179,12 @@ export function botRoom(off: () => boolean, files: () => readonly PhoneFileWire[
   };
   /** A pick from a box's agent bar, as the core's `desk_select` keeps it: a thread's moves its row's revision, so the phone reads it again. */
   const select = (pick: BotSelect) => {
+    // Another agent for a thread waits for its next turn on a computer that takes it (mission-163).
+    if ("thread" in pick && pick.agent && switches()) {
+      waiting = pick.agent === threadPick.agent ? null : { agent: pick.agent, model: null, effort: null, profile: null };
+      revs[pick.thread] = (revs[pick.thread] ?? 1) + 1;
+      return;
+    }
     const into = "thread" in pick ? threadPick : picks[pick.bot]!;
     if ("agent" in pick && pick.agent) Object.assign(into, { agent: pick.agent, model: null, effort: null });
     if (pick.profile !== undefined) into.profile = pick.profile === "default" ? null : pick.profile;
