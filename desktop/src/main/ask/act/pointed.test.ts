@@ -44,8 +44,8 @@ function tree(world: World): AdNode {
         bounds: { x: 0, y: 40, width: 200, height: 400 },
         children: [row("general", 80, "@s:r1"), row("random", 120, "@s:r2")],
       },
-      // A canvas that takes clicks, its OK button drawn off its middle: pressing the canvas would miss it.
-      { role: "group", name: "", bounds: { x: 200, y: 0, width: 600, height: 600 }, children: [{ ref_id: "@s:canvas", role: "image", name: "", available_actions: ["Click"], bounds: { x: 400, y: 400, width: 200, height: 100 } }] },
+      // A canvas that takes clicks, its OK button drawn off its middle (pressing the canvas would miss it), in a box of its very place, as apps nest them.
+      { role: "group", name: "", bounds: { x: 200, y: 0, width: 600, height: 600 }, children: [{ role: "image", name: "", bounds: { x: 400, y: 400, width: 200, height: 100 }, children: [{ ref_id: "@s:canvas", role: "image", name: "", available_actions: ["Click"], bounds: { x: 400, y: 400, width: 200, height: 100 } }] }] },
       { ref_id: "@s:send", role: "button", name: "Send", available_actions: ["Click"], bounds: { x: 700, y: 550, width: 60, height: 30 } },
     ],
   };
@@ -56,6 +56,8 @@ type World = {
   presses: string[];
   posted: PhysicalPoint[];
   hits: PhysicalPoint[];
+  /** The window takes a posted click (Chromium's page), and shows nothing of it to accessibility. */
+  postTakes?: boolean;
   windows: AdWindow[];
   /** What the app says stands at a place, by the point. */
   at: (point: PhysicalPoint) => Hit;
@@ -95,7 +97,7 @@ function harness(platform: NodeJS.Platform = "darwin", world: Partial<World> = {
       ? {
           postClick: async (_id, point) => {
             w.posted.push({ ...point, unit: "pixel" });
-            return "kind";
+            return w.postTakes ? "sent" : "kind";
           },
           setMsaaValue: async () => "no_match",
           postWheel: async () => false,
@@ -181,6 +183,23 @@ describe("a picture of the window and a click at a place in it", () => {
     const plain: AdNode = { role: "window", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: [{ role: "group", available_actions: ["Click"], bounds: { x: 10, y: 80, width: 180, height: 28 }, children: [words] }] };
     const at = { x: 60, y: 92, unit: "point" as const };
     expect(aimAt(plain, (standing(plain, at) as { parts: HitPart[] }).parts, at)).toEqual({ node: words, control: true });
+    // Windows' MSAA stops at a browser's page: the read goes on down from there; a box of the page's place that holds nothing is no second candidate.
+    const text: AdNode = { role: "statictext", value: "# random", bounds: { x: 227, y: 361, width: 95, height: 28 } };
+    const row: AdNode = { ref_id: "@w:row", role: "group", available_actions: ["Click"], bounds: { x: 191, y: 354, width: 286, height: 42 }, children: [text] };
+    const doc: AdNode = { role: "document", bounds: { x: 191, y: 294, width: 1029, height: 626 }, children: [{ role: "group", bounds: { x: 191, y: 294, width: 286, height: 738 }, children: [row] }] };
+    // An empty box drawn over the row (a page's layout) says nothing and is passed over.
+    doc.children!.push({ role: "group", bounds: { x: 191, y: 354, width: 286, height: 42 } });
+    const browser: AdNode = { role: "window", bounds: { x: 180, y: 210, width: 1050, height: 720 }, children: [{ role: "group", bounds: { x: 191, y: 294, width: 1030, height: 626 }, children: [doc] }, { role: "group", bounds: { x: 191, y: 294, width: 1030, height: 626 } }] };
+    const inRow = { x: 275, y: 377, unit: "pixel" as const };
+    const msaa = [{ role: "16", bounds: { x: 191, y: 294, width: 1030, height: 626 } }, { role: "16", bounds: { x: 191, y: 255, width: 1030, height: 665 } }];
+    expect(aimAt(browser, msaa, inRow)).toEqual({ node: row, control: true });
+    // A list that takes clicks for every row inside it is not pressed for one of them: its middle is another row.
+    const list: AdNode = { role: "group", available_actions: ["Click"], bounds: { x: 0, y: 0, width: 200, height: 100 }, children: [
+      { role: "statictext", value: "general", bounds: { x: 10, y: 10, width: 80, height: 20 } },
+      { role: "statictext", value: "random", bounds: { x: 10, y: 60, width: 80, height: 20 } },
+    ] };
+    const listed: AdNode = { role: "window", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: [list] };
+    expect(aimAt(listed, [{ role: "AXGroup", bounds: list.bounds! }], { x: 20, y: 15, unit: "point" })).toMatchObject({ control: false });
     // Nothing of the read stands there: unmatched, never guessed.
     expect(aimAt(root, [{ role: "AXGroup", bounds: { x: 1, y: 1, width: 3, height: 3 } }], { x: 2, y: 2, unit: "point" })).toBe("unmatched");
   });
@@ -195,11 +214,17 @@ describe("a picture of the window and a click at a place in it", () => {
     expect(h.world.presses).toEqual([]);
   });
 
-  it("posts the click to the window's own queue first on Windows, at the place", async () => {
+  it("posts the click to the window's own queue first on Windows, at the place, and leaves its effect to a new picture", async () => {
     const h = harness("win32");
     const shot = await h.shoot();
     await h.act({ kind: "click", xy: { x: 1000, y: 900 }, shot: shot.id });
     expect(h.world.posted).toEqual([{ x: 500, y: 450, unit: "pixel" }]);
+    // The window took it, and a canvas tells accessibility nothing: no question, and nothing pressed again.
+    h.world.postTakes = true;
+    const taken = await h.act({ kind: "click", xy: { x: 1000, y: 900 }, shot: shot.id });
+    expect(taken).toMatchObject({ status: "refused", code: "unconfirmed" });
+    expect(taken.status === "refused" && taken.nextAction).toContain("hide app screenshot");
+    expect(h.world.posted).toHaveLength(2);
     expect(h.world.presses).toEqual([]);
   });
 

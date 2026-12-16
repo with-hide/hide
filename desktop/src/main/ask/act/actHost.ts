@@ -322,6 +322,20 @@ const coveredOver = (): ActResult =>
 const noListAround = (): ActResult =>
   refused("element_not_found", "No list around the element scrolled it into view, and no other list is guessed", "Run `hide app read` and scroll the list it is in by direction");
 
+/**
+ * `like` in the read `tree` for a click at `point`: of the parts of its role,
+ * name, description and place that hold the point, the innermost, when they
+ * sit one in another (an app's nested boxes of one place); none when two
+ * stand apart.
+ */
+function innermostAt(tree: AdNode, like: AdNode, point: PhysicalPoint): AdNode | undefined {
+  const there = alike(tree, like).filter((node) => node.bounds && like.bounds && sameBounds(node.bounds, like.bounds) && holds(node.bounds, point));
+  const inner = there.filter((node) => !there.some((other) => other !== node && (pathTo(node, other) ?? []).length > 0));
+  return inner.length === 1 ? inner[0] : undefined;
+}
+
+const sameBounds = (a: AdRect, b: AdRect): boolean => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
 /** Why a picture is not one a point may go by, and what to do. */
 const SHOT_REFUSED: Record<ShotRefusal, string> = {
   unknown: "That picture is not the latest Hide took of this window for this conversation",
@@ -345,6 +359,10 @@ const behindAnother = (): ActResult =>
  * is pressed, by place), and what it is for, in the agent's words.
  */
 type Pointed = { point: PhysicalPoint; control: boolean; why?: string };
+
+/** A click went to a place with no control there: what it did shows only in a picture, so the agent looks before anything else. */
+const placePressed = (): ActResult =>
+  refused("unconfirmed", "The click went to that place once; nothing there tells its effect to accessibility", "Run `hide app screenshot` and look at whether it took effect; never press it again until you know it did not");
 
 /** A press that went, or may have, with nothing seen of it: it is never made again, by this way or another. */
 const mayHaveRun = (): ActResult =>
@@ -1350,8 +1368,8 @@ export class ActHost {
 
   /** Where a screen step may go for `node` in the latest read `after`: its fresh ref and its middle, or why it may not (gone, or not showing whole in the window's frame). */
   private locate(after: ReadSession, node: AdNode, pointed?: Pointed): { at: { ref?: string; point: PhysicalPoint }; node: AdNode } | { refusal: ActResult } {
-    // The part at a pointed place may be the window itself, or a page larger than it: found by its place in the tree, it need only show at the point (`sceneOf`).
-    const matched = pointed ? findSameNode(after.snapshot.tree, node) : findSameNode(after.snapshot.tree, node, after.window.bounds);
+    // The part at a pointed place may be the window itself, or a page larger than it, and boxes of its very place may hold it: the innermost of them at the point is it, and it need only show there (`sceneOf`).
+    const matched = pointed ? innermostAt(after.snapshot.tree, node, pointed.point) : findSameNode(after.snapshot.tree, node, after.window.bounds);
     if (!matched?.bounds) return { refusal: this.missed(after, node, gone()) };
     const point = pointed ? pointed.point : shownWhole(matched, after.window.bounds) ? pointIn(matched.bounds, this.unit()) : null;
     if (!point) return { refusal: outOfFrame() };
@@ -1668,6 +1686,8 @@ export class ActHost {
       attempts.push(attemptOf("window_event", posted, "the window took the click and nothing around the element changed"));
       if (posted.observed) return this.ok("window_event", true, posted.observed, attempts, posted.after);
       if (this.effectUnseen(posted)) return this.readInPart();
+      // A place with no control shows its effect in pictures, not in a read: the agent looks at a new one, and nothing is pressed again meanwhile.
+      if (pointed && !pointed.control && (!posted.error || posted.error.outcome === "failed")) return placePressed();
       if (!posted.error || posted.error.outcome === "failed") return this.askIfNotPressed(posted.after, node, attempts, pointed);
       latest = posted.after;
     }

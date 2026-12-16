@@ -55,34 +55,53 @@ export const sameWindow = (frame: AdRect, listed: AdRect): boolean => near(frame
  * is; or only the place (`control: false`), the deepest part of that line
  * the read holds, when no control is on it; `unmatched` when the read holds
  * none of it, `ambiguous` when two parts that hold no one another both do.
- * A part that only says it can be clicked counts only when it is the very
- * one at the place and holds words, since a press goes to its middle, which
- * on a canvas may be another drawn button; a control counts when it holds
- * no other of its own kind (a section of rows is not the row).
+ * A part that only says it can be clicked counts only when its middle does
+ * what the place does: it holds words and nothing worded or pressable off
+ * the way down to the place, never a canvas whose drawn parts its middle may
+ * miss; a control counts when it holds no other of its own kind (a section
+ * of rows is not the row). Where the app's answer stops at a part the read
+ * sees inside, the read's own parts at the place go on down.
  */
 export type Aim = { node: AdNode; control: boolean } | "unmatched" | "ambiguous";
 
 /** Whether a part holds words of its own or inside it: drawn content (a canvas, a picture with no name) holds none. */
 const saysWords = (node: AdNode): boolean => /[\p{L}\p{N}]/u.test(`${node.name ?? ""} ${node.value ?? ""} ${innerText(node)}`);
 
+/** Whether a part says words of its own (its name or its value), apart from those inside it. */
+const ownWords = (node: AdNode): boolean => /[\p{L}\p{N}]/u.test(`${node.name ?? ""} ${node.value ?? ""}`);
+
+/** A box that says and holds nothing and takes no press: it tells nothing of what stands at a place. */
+const empty = (node: AdNode): boolean => (node.children ?? []).length === 0 && !saysWords(node) && !takesPress(node);
+
 export function aimAt(tree: AdNode, parts: readonly HitPart[], point: PhysicalPoint): Aim {
   const leaf = parts[0];
   if (!leaf) return "unmatched";
-  const onLine = nodesWhere(tree, (node) => node.bounds !== undefined && !hiddenByState(node.states) && holds(node.bounds, point) && parts.some((part) => near(part.bounds, node.bounds!)));
+  const stands = (node: AdNode): boolean => node.bounds !== undefined && !hiddenByState(node.states) && holds(node.bounds, point);
+  const onLine = nodesWhere(tree, (node) => stands(node) && parts.some((part) => near(part.bounds, node.bounds!)));
   if (onLine.length === 0) return "unmatched";
   const lines = new Map(onLine.map((node) => [node, pathTo(tree, node)!]));
   const deepest = onLine.filter((node) => !onLine.some((other) => other !== node && lines.get(other)!.includes(node)));
-  if (deepest.length > 1) return "ambiguous";
-  const found = deepest[0]!;
-  const up = [...lines.get(found)!].reverse();
-  for (const node of up) {
+  // An empty box of the same place as the part meant says nothing of the place, and is no second candidate.
+  const meant = deepest.length > 1 ? deepest.filter((node) => !empty(node)) : deepest;
+  if (meant.length !== 1) return "ambiguous";
+  let found = meant[0]!;
+  // Where the app's answer stops at a part the read sees inside (a browser's page, whose hit test Windows' MSAA does not take further), the read's own parts at the place go on down, the one drawn last first, an empty box passed over.
+  if (near(leaf.bounds, found.bounds!)) {
+    const within = (node: AdNode) => [...(node.children ?? [])].reverse().find((child) => stands(child) && !empty(child));
+    for (let next = within(found); next; next = within(next)) found = next;
+  }
+  const line = pathTo(tree, found)!;
+  for (const node of [...line].reverse()) {
     if (node !== found && PAGE_ROLES.has(node.role)) break;
     if (!takesPress(node) || hiddenByState(node.states)) continue;
-    // A press goes to a part's middle: a part with no control role is pressed only as the very part at the place, and only when it holds words, never a picture or a canvas whose drawn parts its middle may miss.
-    const itself = node === found && near(leaf.bounds, node.bounds!) && saysWords(node);
-    if (!isOwnControl(node) && !itself) continue;
-    if (nodesWhere(node, (other) => other !== node && other.role === node.role && !hiddenByState(other.states)).length > 0) break;
-    return { node, control: true };
+    if (isOwnControl(node)) {
+      // A control holding others of its kind (a section of rows) is not what the place is.
+      if (nodesWhere(node, (other) => other !== node && other.role === node.role && !hiddenByState(other.states)).length > 0) break;
+      return { node, control: true };
+    }
+    // A part that only says it can be clicked is pressed at its middle: only when that does what the place does, as a row of words does, holding nothing worded or pressable off the way down to the place; never a canvas or a picture, whose drawn parts its middle may miss.
+    const elsewhere = nodesWhere(node, (other) => other !== node && !line.includes(other) && !hiddenByState(other.states) && (takesPress(other) || ownWords(other)));
+    if (saysWords(node) && elsewhere.length === 0) return { node, control: true };
   }
   return { node: found, control: false };
 }
