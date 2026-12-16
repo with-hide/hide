@@ -158,7 +158,7 @@ function LineDetail({ children, ...marks }: { children: ReactNode } & Record<`da
 
 /**
  * A call of an opened run (B25, mockup v3 section 4): its head line, as a terminal lists what ran; what came out and the
- * file's change stay in the session's terminal and its View. A failed call says under it why and where (#3915): the
+ * file's change stay in the session's terminal and its View. A failed call says under it why and where (issue 3915): the
  * first line of what it printed in red, cut where long and ending in `…` where more was left out (`failedCallReason`), and
  * the folder it ran in, home as `~`, each only when its agent's record says it, so a call whose record says neither
  * reads `실패` alone.

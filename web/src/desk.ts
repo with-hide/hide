@@ -618,7 +618,7 @@ export function callName(line: Extract<ThreadLine, { kind: "tool" }>): string {
 export const CALL_REASON_CHARS = 200;
 
 /**
- * Why a call failed, as the first line of what it printed says (#3915): its first line with words in it, ending in `…`
+ * Why a call failed, as the first line of what it printed says (issue 3915): its first line with words in it, ending in `…`
  * where `CALL_REASON_CHARS` cut it or more lines follow; null when it printed nothing, so its line says `실패` alone.
  */
 export function failedCallReason(output: string | null): string | null {

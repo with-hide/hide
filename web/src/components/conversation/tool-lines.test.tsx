@@ -39,7 +39,7 @@ function command(status: "completed" | "failed", printed: string | null, cwd: st
 const reason = (host: HTMLElement) => host.querySelector("[data-tool-failure-reason]")?.textContent ?? null;
 const folder = (host: HTMLElement) => host.querySelector("[data-tool-failure-folder]")?.textContent ?? null;
 
-describe("a failed command in an opened run (#3915)", () => {
+describe("a failed command in an opened run (issue 3915)", () => {
   it("says under its head the first line it printed and the folder it ran in", async () => {
     const host = await render(<ToolLineView line={command("failed", "\nfatal: not a git repository (or any of the parent directories): .git\n", "~/hide-bot/rooms/1")} />);
     expect(host.querySelector("[data-desk-thread-line='tool'] p")?.textContent).toBe("git branch --show-currentFailed");

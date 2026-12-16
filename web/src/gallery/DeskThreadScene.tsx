@@ -26,7 +26,7 @@ import { planFixture } from "./PlanScene";
 export const DESK_THREAD_SCENES = [
   { state: "live", label: "Thread from the store: Hide's parts, a letter each way, a running command (B25, B26, D-75)" },
   { state: "rows", label: "Thread from the store: the agent's words always, the tools between them as gray lines with a failure, a letter each way by kind, a reply, and a question with its answer (mockup v3 sections 2, 4, 5)" },
-  { state: "rows-failed-open", label: "Thread from the store: the run with two failed commands opened, one saying under it the first line it printed and the folder it ran in, the other whose record says neither reading 실패 alone (#3915)" },
+  { state: "rows-failed-open", label: "Thread from the store: the run with two failed commands opened, one saying under it the first line it printed and the folder it ran in, the other whose record says neither reading 실패 alone (issue 3915)" },
   { state: "asking", label: "Thread from the store: code blocks, and the questions Hide found as a tray behind the box's top (Doop B4, N)" },
   { state: "asking-one", label: "Thread from the store: one question Hide found, a tray behind the box's top in Hide AI's one sentence, the agent's own on a rest, read without Markdown marks" },
   { state: "failed", label: "Thread from the store: a record it cannot read (B27)" },
@@ -185,7 +185,7 @@ function rowsPage(): ThreadPage {
       said("근거는 다 모았어요. 계획 문서를 쓸게요."),
       { sessionUpdate: "tool_call", toolCallId: "rd", kind: "read", title: "Read presentation/AGENTS.md", status: "completed" },
       shell("g1", "grep -E \"^#{1,3} \" 09-05-modakbul-intermediate/slides.md", "completed"),
-      // A failed command whose record says what it printed and where it ran (#3915), and one whose record says neither.
+      // A failed command whose record says what it printed and where it ran (issue 3915), and one whose record says neither.
       { ...shell("b1", "git branch --show-current", "completed", { _meta: { hide: { cwd: "~/hide-bot/rooms/1" } } }), status: "failed", content: [{ type: "content", content: { type: "text", text: "fatal: not a git repository (or any of the parent directories): .git\n" } }] },
       { ...shell("a1", "aside repl --account u2 \"await page.goto(...)\"", "completed"), status: "failed" },
       edit("e1", "parikrasang-plan.md", "", "# 파리크라상 교육 계획\n\n1. 입문반", "completed"),
