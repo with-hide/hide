@@ -2470,7 +2470,8 @@ pub const COMMANDS: &[Spec] = &[
     // someone's text shows there (PRD engine-bundle-1 D-14). The target
     // `parent` is refused `no_parent` for a sender no agent answers for, and
     // `participant_registering` for the seconds the spawn that started the
-    // sender takes to register it.
+    // sender takes to register it. A recipient that moved its conversation
+    // to its own background session is refused `target_in_background`.
     Spec {
         words: &["letter", "send"],
         arguments: TARGET,
@@ -2498,6 +2499,7 @@ pub const COMMANDS: &[Spec] = &[
             "participant_registering",
             "recipient_not_agent",
             "sender_not_registered",
+            "target_in_background",
         ],
     },
     spec(
