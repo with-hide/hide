@@ -15,22 +15,18 @@ This record holds the core side: the store, the seat a thread runs in, the one p
 
 ### The room conversation
 
-The first message creates a thread named for the bot with `source: conversation`.
-It lasts until the bot is deleted.
-Send to that source to continue, or use `start: "new"` to place a message and open a thread together.
-A window or phone post without either field also opens a thread.
-A draft sends `start: {conversation, item}` and an intent with its first words.
-Only a message or reply in that bot's conversation qualifies.
-Retries return the same thread.
-Its `origin` records the item, opener and request location.
-Shortcuts and [work the bot opens or requests](../delivery/identities-and-views.md#delegating-from-the-conversation) return a result to the conversation.
+The first message starts the bot's named room (`source: conversation`), kept until bot deletion.
+Send to that source to continue.
+Window and phone posts otherwise open threads, with `start: "new"` also placing the message in the room.
+Drafts send `start: {conversation, item}` for a message or reply in that room, with an intent for retries.
+The thread's `origin` records the item, opener and request location.
+Shortcuts and [bot requests](../delivery/identities-and-views.md#delegating-from-the-conversation) return results to the room.
 Drafts and automation runs finish in the thread.
-Pages link items to threads, which can quote a start even after it moves to a part.
-Every adapter gets the latest 64 KiB of text through that message in placement order, with a read command if cut.
-A draft omits previews that could reveal later words.
-A session opened while typing gets this handover with its first prompt.
-If the agent signs out, is disabled or goes missing, the operator can choose another ready agent for that conversation or thread alone.
-This marks the switch like a profile change and carries the text and queue.
+Pages link items to threads even after paging.
+A new session's first prompt carries 64 KiB at most through that placement, with any cited summary, recent words and a read command if cut.
+Drafts and new topics omit previews.
+See `runtime/desk/summary.rs` and with-hide/hide-private, `docs/desk-threads.md`, “Why a conversation carries on”.
+If the agent signs out, is disabled or goes missing, the operator can switch that room or thread alone, retaining text and queue.
 An empty `continue_with` send resumes waiting work once per intent.
 New words go behind it.
 Agent and profile defaults govern new threads, while a compatible model and effort follow the bot.
