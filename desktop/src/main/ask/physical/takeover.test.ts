@@ -29,9 +29,16 @@ function harness(answers: unknown[], file = path.join(fs.mkdtempSync(path.join(o
   const ended: string[] = [];
   // When each process started: a process number another run took again starts later.
   const starts = new Map<number, number>();
+  // A read of when a process started that the check holds until it lets it go.
+  const held: { gate: Promise<void> | null } = { gate: null };
+  const gone: string[] = [];
   const takeover = new Takeover({
     ownPid: 41,
-    instanceOf: async (pid) => `${pid}@${starts.get(pid) ?? 1}`,
+    conversationGone: (conversationId) => gone.push(conversationId),
+    instanceOf: async (pid) => {
+      await held.gate;
+      return `${pid}@${starts.get(pid) ?? 1}`;
+    },
     miniShowing: async (id) => {
       showing.push(id);
       return ready.mini && !ready.unshown.has(id);
@@ -63,7 +70,7 @@ function harness(answers: unknown[], file = path.join(fs.mkdtempSync(path.join(o
     },
   });
   const fire = (ms: number) => timers.find((timer) => timer.ms === ms)!.run();
-  return { takeover, shown, finals, ended, file, runs, timers, fire, ready, showing, events, starts, cancels: () => cancels, idle: () => queue };
+  return { takeover, shown, finals, ended, file, runs, timers, fire, ready, showing, events, starts, held, gone, cancels: () => cancels, idle: () => queue };
 }
 
 const request = (conversationId = "thread:4", threadId: number | null = 4) => ({ conversationId, ...(threadId ? { threadId } : {}), action: { kind: "click", ref: "@r1:5" } });
@@ -192,6 +199,37 @@ describe("screen control asks before anything moves", () => {
     const next = (await h.takeover.handle(request())) as { screen: { outcome: string; did: string } };
     expect(next.screen.outcome).toBe("running");
     expect(next.screen.did).toContain('the step before ended unconfirmed: clicked "Search"');
+  });
+
+  it("gives no leave for the app on the allow of a step that may already have run", async () => {
+    const maybe: PhysicalAction = { ...PHYSICAL, mayHaveRun: true } as PhysicalAction;
+    const h = harness([needsPhysical(maybe), needsPhysical()]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    expect(((await h.takeover.handle(request())) as { takeover?: { id: string } }).takeover?.id).toMatch(/^s-41-/);
+  });
+
+  it("tells the act host a conversation was deleted, so its pictures go", async () => {
+    const h = harness([needsPhysical()]);
+    const id = await opened(h);
+    h.takeover.note(answer(id, false, "gone"));
+    expect(h.gone).toEqual(["thread:4"]);
+  });
+
+  it("opens no question for an act begun before Ask with a hotkey was turned off", async () => {
+    const h = harness([needsPhysical()]);
+    let free!: () => void;
+    h.held.gate = new Promise((resolve) => (free = resolve));
+    const pending = h.takeover.handle(request());
+    await tick();
+    h.takeover.off();
+    free();
+    expect(await pending).toMatchObject({ status: "refused", code: "host_unavailable" });
+    expect(h.shown.filter((view) => view.kind === "asking")).toEqual([]);
+    expect(h.events).not.toContain("ask.screen_asked");
   });
 
   it("forgets every app the real mouse was let into when Ask with a hotkey is turned off", async () => {

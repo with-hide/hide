@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { AgentDesktopError, type AdNode, type AdSnapshot, type AdWindow } from "../agentDesktop";
-import { ActHost, otherNamed, type ActReader } from "./actHost";
+import { ActHost, type ActReader } from "./actHost";
 import { ACT_MAX_WHY_CHARS, isActResult, parseActRequest, type ActResult, type PhysicalPoint } from "./contract";
 import { aimAt, parseHit, type Hit, type HitPart } from "./hit";
 import { pointOnScreen, Shots, MAX_SHOTS, SHOT_LIFE_MS } from "./shots";
@@ -64,6 +64,12 @@ type World = {
   reads?: number;
   /** The reader saves a picture of the window: the arguments it was given. */
   readerShots?: string[][];
+  /** The reader's picture is held until this lets it go, then fails, as one that ran out of time. */
+  readerHeld?: Promise<void>;
+  /** The app's capture of every window, counted. */
+  takes?: number;
+  /** Whether Ask with a hotkey is on. */
+  on?: boolean;
   windows: AdWindow[];
   /** What the app says stands at a place, by the point. */
   at: (point: PhysicalPoint) => Hit;
@@ -109,6 +115,10 @@ function harness(platform: NodeJS.Platform = "darwin", world: Partial<World> = {
       job(async (args) => {
         if (args[0] !== "screenshot" || !w.readerShots) throw new Error("no write here");
         w.readerShots.push([...args]);
+        if (w.readerHeld) {
+          await w.readerHeld;
+          throw new AgentDesktopError("read", "timed_out");
+        }
         return {};
       }),
   } as unknown as ActReader;
@@ -125,7 +135,7 @@ function harness(platform: NodeJS.Platform = "darwin", world: Partial<World> = {
         }
       : null;
   const host = new ActHost({
-    on: () => true,
+    on: () => w.on !== false,
     platform,
     ownPid: 1,
     reader,
@@ -137,7 +147,11 @@ function harness(platform: NodeJS.Platform = "darwin", world: Partial<World> = {
     seeThrough: (window) => window.id === OWN.id,
     sleep: async () => undefined,
     // The picture is twice the window's size, as a Retina display draws it.
-    shots: { store, fromFile: () => (w.readerShots ? { jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 1600, height: 1200, area: { x: 0, y: 0, width: 800, height: 600 } } : null), take: async () => ({ jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 1600, height: 1200, area: { x: 0, y: 0, width: 800, height: 600 } }) },
+    shots: { store, fromFile: () => (w.readerShots ? { jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 1600, height: 1200, area: { x: 0, y: 0, width: 800, height: 600 } } : null), take: async () => {
+        w.takes = (w.takes ?? 0) + 1;
+        return { jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 1600, height: 1200, area: { x: 0, y: 0, width: 800, height: 600 } };
+      },
+    },
     hits: {
       at: async (_window, point) => {
         w.hits.push(point);
@@ -238,6 +252,26 @@ describe("a picture of the window and a click at a place in it", () => {
     expect(h.world.presses).toEqual([]);
   });
 
+  it("starts no capture of every window once Ask with a hotkey was turned off while the reader took its picture", async () => {
+    let free!: () => void;
+    const h = harness("darwin", { readerShots: [], readerHeld: new Promise((resolve) => (free = resolve)) });
+    const taking = h.act({ kind: "screenshot" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    h.host.off();
+    free();
+    expect(await taking).toMatchObject({ status: "refused", code: "host_unavailable" });
+    expect(h.world.takes ?? 0).toBe(0);
+    expect(fs.existsSync(h.dir) ? fs.readdirSync(h.dir) : []).toEqual([]);
+  });
+
+  it("lets a conversation's pictures go when it is deleted", async () => {
+    const h = harness();
+    const shot = await h.shoot();
+    h.host.ended("thread:1");
+    expect(fs.existsSync(shot.path)).toBe(false);
+    expect(await h.act({ kind: "click", xy: { x: 200, y: 184 }, shot: shot.id })).toMatchObject({ status: "refused", code: "stale_ref" });
+  });
+
   it("takes the reader's picture of the one window, and goes on at once from a press the reader refused", async () => {
     const h = harness("win32", { readerShots: [], clickRefused: true });
     const shot = await h.shoot();
@@ -306,29 +340,13 @@ describe("a picture of the window and a click at a place in it", () => {
 });
 
 describe("what stands at the place, and whether it is the picture's window still", () => {
-  it("tells what it found, and presses nothing when the words name the row beside it", async () => {
+  it("tells what it pressed, the very part it found at the place, whatever the words say it is for", async () => {
     const h = harness();
     const shot = await h.shoot();
-    // The second row's name, as a row of the picture: the words say the first row.
-    const wrong = await h.act({ kind: "click", xy: { x: 200, y: 264 }, shot: shot.id, why: "open general" });
-    expect(wrong).toMatchObject({ status: "refused", code: "element_not_found" });
-    expect(wrong.status === "refused" && wrong.message).toContain("random");
-    expect(h.world.presses).toEqual([]);
-    const right = await h.act({ kind: "click", xy: { x: 200, y: 264 }, shot: shot.id, why: "open #random" });
-    expect(right).toMatchObject({ status: "ok", found: { role: "treeitem", name: "random" } });
+    // The second row's name in the picture; the words, which only say what the press is for, name the first.
+    const result = await h.act({ kind: "click", xy: { x: 200, y: 264 }, shot: shot.id, why: "open general" });
+    expect(result).toMatchObject({ status: "ok", found: { role: "treeitem", name: "random" } });
     expect(h.world.presses).toEqual(["@s:r2"]);
-  });
-
-  it("compares the row a button sits in, and names as whole words", () => {
-    const row = (name: string, y: number): AdNode => ({ role: "row", name, bounds: { x: 0, y, width: 300, height: 30 }, children: [{ ref_id: `@t:${name}`, role: "button", name: "열기", available_actions: ["Click"], bounds: { x: 250, y, width: 50, height: 30 } }] });
-    const table: AdNode = { role: "table", bounds: { x: 0, y: 0, width: 300, height: 120 }, children: [row("A행", 0), row("B행", 30), row("개발", 60), row("개발팀", 90)] };
-    const root: AdNode = { role: "window", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: [table] };
-    const button = (n: number) => table.children![n]!.children![0]!;
-    expect(otherNamed(root, button(1), "A행 열기")).toBe("A행");
-    expect(otherNamed(root, button(1), "B행 열기")).toBeNull();
-    expect(otherNamed(root, button(2), "개발팀 채널 열기")).toBe("개발팀");
-    expect(otherNamed(root, button(3), "개발 채널 열기")).toBe("개발");
-    expect(otherNamed(root, button(3), "개발팀 열기")).toBeNull();
   });
 
   it("holds every later look at the window to the picture: one that changed size after the first look is refused", async () => {
@@ -382,6 +400,30 @@ describe("where a place in a picture is on the screen", () => {
     expect(store.find(shot.id, "thread:1")).toBeUndefined();
     expect(fs.existsSync(shot.path)).toBe(false);
     store.clear();
+  });
+
+  it("keeps counting the files a clear could not remove", () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ask-shots-"));
+    const store = new Shots(dir);
+    const picture = { jpeg: Buffer.from([1]), width: 1, height: 1, area: { x: 0, y: 0, width: 1, height: 1 } };
+    const first = store.keep(picture, "thread:1", 1, { id: "w-1", pid: 1, bounds: picture.area });
+    const rm = fs.rmSync;
+    let failing = true;
+    (fs as { rmSync: typeof fs.rmSync }).rmSync = ((file: fs.PathLike, options?: fs.RmOptions) => {
+      if (failing && (file === dir || file === first.path)) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return rm(file, options);
+    }) as typeof fs.rmSync;
+    try {
+      store.clear();
+      for (let n = 0; n < MAX_SHOTS + 2; n += 1) store.keep(picture, `thread:${n + 2}`, 1, { id: "w-1", pid: 1, bounds: picture.area });
+      expect(fs.readdirSync(dir).length).toBeLessThanOrEqual(MAX_SHOTS);
+      failing = false;
+      store.keep(picture, "thread:99", 1, { id: "w-1", pid: 1, bounds: picture.area });
+      expect(fs.existsSync(first.path)).toBe(false);
+    } finally {
+      (fs as { rmSync: typeof fs.rmSync }).rmSync = rm;
+      store.clear();
+    }
   });
 
   it("keeps counting a file it could not remove, and keeps no more than MAX_SHOTS", () => {

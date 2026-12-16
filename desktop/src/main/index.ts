@@ -237,6 +237,7 @@ if (!app.requestSingleInstanceLock()) {
         takeover = new Takeover({
           ownPid: process.pid,
           instanceOf: (pid) => started.of(pid),
+          conversationGone: (conversationId) => actHost.ended(conversationId),
           act: actHost,
           miniShowing: (id, ms) => shownMini.showing(id, "using", ms),
           run: (action, stop) =>
@@ -291,7 +292,7 @@ if (!app.requestSingleInstanceLock()) {
           },
           off: () => {
             ask?.turnOff();
-            shots.clear();
+            act?.off();
             // What waited for the operator's word goes with it, its question taken off its thread, and so does the press's arrow.
             host.endScreenAsks(screenControl?.off() ?? []);
             arrow?.stop();

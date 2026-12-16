@@ -113,7 +113,7 @@ export type ActHostDeps = {
     fromFile?(file: string, window: PickWindow): Picture | null;
     /** A capture of the window by the app, when the reader gave none. */
     take(window: PickWindow): Promise<Picture | null>;
-    store: Pick<Shots, "keep" | "usable" | "clear" | "find" | "turnBegan">;
+    store: Pick<Shots, "keep" | "usable" | "clear" | "find" | "turnBegan" | "forget">;
   } | null;
   /** What stands at a place of a window, by its app's accessibility (`hit.ts`); none: `click --xy` does not run. */
   hits?: HitTester | null;
@@ -351,9 +351,6 @@ const ENTRY_ROLES: ReadonlySet<string> = new Set(["row", "treeitem", "listitem",
 /** The longest name told back of what stands at a place. */
 const FOUND_CHARS = 80;
 
-/** A label's words alone, lower case: `# general` and `▶ # general` are `general`. */
-const wordsOf = (text: string): string => (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ");
-
 /** What a part is called as a person reads it: its name, else the words in it. */
 const labelOf = (node: AdNode): string => [...(called(node) || (node.value ?? "").trim() || innerText(node)).replace(/\s+/g, " ").trim()].slice(0, FOUND_CHARS).join("");
 
@@ -362,44 +359,11 @@ function entryOf(tree: AdNode, node: AdNode): AdNode | undefined {
   return [...(pathTo(tree, node) ?? [])].reverse().find((part) => ENTRY_ROLES.has(part.role));
 }
 
-/** What a press at a place found there: its role and name, and the entry it sits in when it is not one itself. */
+/** What a press at a place goes to (the very part pressed): its role and name, and the entry of a list it sits in when it is not one itself. */
 function foundAt(tree: AdNode, node: AdNode): ActFound {
   const entry = entryOf(tree, node);
   return { role: node.role, name: labelOf(node), ...(entry && entry !== node ? { entry: labelOf(entry) } : {}) };
 }
-
-/**
- * The name of another entry beside one the place is in, at any level (a
- * row, the cell in it), that the agent's own words name, when they do not
- * name the one the place is in: the row next to the one meant, whatever the
- * control pressed in it is called. Names are matched as whole words, so
- * `개발` is not `개발팀`. Null when the words name the place's own entry,
- * none of its neighbours, or the place is in no entry.
- */
-export function otherNamed(tree: AdNode, node: AdNode, why: string): string | null {
-  const said = ` ${wordsOf(why)} `;
-  const names = (part: AdNode) => wordsOf(labelOf(part));
-  const line = pathTo(tree, node) ?? [];
-  for (const [at, entry] of line.entries()) {
-    const holder = line[at - 1];
-    if (!holder || !ENTRY_ROLES.has(entry.role)) continue;
-    const own = names(entry);
-    if (own === "" || said.includes(` ${own} `)) continue;
-    const other = (holder.children ?? []).find((part) => part !== entry && part.role === entry.role && names(part) !== "" && said.includes(` ${names(part)} `));
-    if (other) return labelOf(other);
-  }
-  return null;
-}
-
-/** The place holds another entry than the one the agent's words name: nothing is pressed, and both are told. */
-const notMeant = (found: ActFound, meant: string): ActResult => ({
-  status: "refused",
-  changed: false,
-  code: "element_not_found",
-  message: `At that place stands ${JSON.stringify(found.entry ?? found.name)}, not ${JSON.stringify(meant)} that the words name; nothing was pressed`,
-  nextAction: "Look at the picture again and point at the one meant, or say in --why what stands there",
-  found,
-});
 
 /** Why a picture is not one a point may go by, and what to do. */
 const SHOT_REFUSED: Record<ShotRefusal, string> = {
@@ -496,6 +460,10 @@ export class ActHost {
   /** The boxes whose words Hide itself put there, each with the conversation and window it was in and a digest of the last words read in it, newest last: those words are no one else's to ask about. */
   private wrote: { at: string; box: ElementIdentity; digest: string }[] = [];
   private readSeq = 0;
+  /** Bumped when Ask with a hotkey is turned off (`off`): an act begun before it starts no further step, capture or question. */
+  private era = 0;
+  /** The running act's era. */
+  private actEra = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private waiting = 0;
   private stopped = false;
@@ -582,6 +550,7 @@ export class ActHost {
     this.picked = request.picked ?? null;
     this.request = request;
     this.open = null;
+    this.actEra = this.era;
     this.deadline = deadline;
     this.acted = false;
     this.readMs = 0;
@@ -776,9 +745,28 @@ export class ActHost {
     this.deps.log.event("ask.act", base);
   }
 
-  /** The act's time left, none once Ask with a hotkey is turned off: the act then ends as one out of time does. */
+  /** The act's time left, none once Ask with a hotkey is turned off, also off and on again since it began: the act then ends as one out of time does. */
   private left(): number {
-    return this.deps.on() ? this.deadline - this.now() : 0;
+    return this.live() ? this.deadline - this.now() : 0;
+  }
+
+  /** Whether the running act may start its next step: Ask with a hotkey is on, and was not turned off since the act began. */
+  private live(): boolean {
+    return this.deps.on() && this.actEra === this.era;
+  }
+
+  /**
+   * Ask with a hotkey was turned off: an act under way starts nothing more
+   * (each step looks at its era first), and every picture goes.
+   */
+  off(): void {
+    this.era += 1;
+    this.deps.shots?.store.clear();
+  }
+
+  /** A conversation ended or was deleted: its pictures go at once. */
+  ended(conversationId: string): void {
+    this.deps.shots?.store.forget(conversationId);
   }
 
   /** Whether one more child fits in the act's time left, and a whole read of this window in it. */
@@ -1626,8 +1614,11 @@ export class ActHost {
     const resolved = await this.resolveWindow(request.target);
     if ("refusal" in resolved) return resolved.refusal;
     const { window } = resolved;
-    const picture = (await this.readerPicture(window)) ?? (await shots.take(window));
-    if (!this.deps.on()) return featureOff();
+    const fromReader = await this.readerPicture(window);
+    // The app's capture of every window starts only while the act is still live.
+    if (!this.live()) return featureOff();
+    const picture = fromReader ?? (await shots.take(window));
+    if (!this.live()) return featureOff();
     if (!picture) {
       return refused(
         "read_failed",
@@ -1693,7 +1684,9 @@ export class ActHost {
     const session = await this.readNow(window, request.conversationId);
     const root = session.snapshot.tree.bounds;
     if (root && !sameWindow(root, shot.window.bounds)) return staleShot("moved");
+    if (!this.live()) return featureOff();
     const hit = await hits.at(window, point, this.stepMs());
+    if (!this.live()) return featureOff();
     if (hit === "failed") return refused("read_failed", "Hide could not ask the app what stands at that place", "Retry once; if it fails again, use `hide app read` and refs, or ask the operator to do this step");
     if (hit !== "nothing" && hit.window && !sameWindow(hit.window, window.bounds)) return behindAnother();
     const aim = hit === "nothing" ? ({ node: session.snapshot.tree, control: false } as const) : aimAt(session.snapshot.tree, hit.parts, point);
@@ -1702,10 +1695,8 @@ export class ActHost {
     if (aim === "unmatched" && !isWhole(session.snapshot)) return this.readInPart();
     const { node, control } = aim === "unmatched" ? { node: session.snapshot.tree, control: false } : aim;
     this.about = node;
+    // What is told back is what is pressed: the part at the place, or the nearest that does the same thing, never another.
     const found = foundAt(session.snapshot.tree, node);
-    // What stands there is told apart from what the agent meant only where its own words name another entry beside it.
-    const meant = action.why ? otherNamed(session.snapshot.tree, node, action.why) : null;
-    if (meant) return notMeant(found, meant);
     const result = await this.pressIn(session, node, action.final === true, request, { point, control, ...(action.why ? { why: action.why } : {}) });
     // What was found goes with whatever came of it, a refusal and a question included.
     return result.status === "noted" || result.status === "screenshot" ? result : ({ ...result, found } as ActResult);

@@ -124,8 +124,14 @@ export class Shots {
     this.drop(this.kept.filter((one) => one.conversationId === conversationId && one.turn !== undefined && one.turn < turn));
   }
 
-  /** Every picture goes, its file too. */
+  /** A conversation ended or was deleted: its pictures go at once. */
+  forget(conversationId: string): void {
+    this.drop(this.kept.filter((one) => one.conversationId === conversationId));
+  }
+
+  /** Every picture goes, its file too; a file that could not be removed stays counted (`left`) and is removed again at the next keep. */
   clear(): void {
+    const files = [...this.kept.map((one) => one.path), ...this.left];
     this.kept = [];
     this.left = [];
     if (this.timer) clearTimeout(this.timer);
@@ -133,7 +139,14 @@ export class Shots {
     try {
       fs.rmSync(this.dir, { recursive: true, force: true });
     } catch {
-      // A file the system holds open goes at the next start.
+      // What is left of the folder is what failed: each file is tried again, and what still fails is counted.
+      let present: string[] = files;
+      try {
+        present = fs.readdirSync(this.dir).map((name) => path.join(this.dir, name));
+      } catch {
+        // Unreadable: the files known are what may be left.
+      }
+      this.drop([], present);
     }
   }
 

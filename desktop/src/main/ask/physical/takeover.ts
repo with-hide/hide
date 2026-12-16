@@ -94,6 +94,8 @@ export type TakeoverDeps = {
   /** What a hard-to-undo step will do and what goes with it, in the operator's language, for every screen that asks. */
   confirmWords(confirm: ActConfirm): ScreenLine & ConfirmWords;
   journal: FinalJournal;
+  /** A conversation was deleted (its request answered `gone`): what is kept for it elsewhere goes too (`ActHost.ended`). */
+  conversationGone?: (conversationId: string) => void;
   /** Requests this host let go by itself, whose questions `hided` takes down. */
   ended(ids: readonly string[]): void;
   /** Shows the mini's view, or hides it for `idle`. */
@@ -128,6 +130,9 @@ const defaultTimer = (run: () => void, ms: number) => {
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** Ask with a hotkey was turned off while an act ran: nothing is asked or run for it. */
+const turnedOff = (): ActResult => refusal("host_unavailable", "Ask with a hotkey was turned off on this computer, and app actions are part of it", "Tell the operator it is turned on in Settings › Labs; do not retry until then");
+
 /** The act host's refusal shape, for what this layer refuses before asking anything. */
 const refusal = (code: "invalid_request" | "busy" | "host_unavailable", message: string, nextAction: string): ActResult => ({ status: "refused", changed: false, code, message, nextAction });
 
@@ -144,6 +149,8 @@ export class Takeover {
   private readonly askedTimers = new Map<string, { cancel(): void }>();
   /** The conversation and app (its process and name, so a number another app took again asks anew) pairs the operator let the real mouse into, the one used last at the end. */
   private readonly mouseAllowed = new Set<string>();
+  /** Bumped when Ask with a hotkey is turned off, or the app quits: an act begun before it opens and runs nothing (`handle`). */
+  private era = 0;
   private quitting = false;
   /** The step in the act host's queue that runs or waits last, which quitting waits for. */
   private current: Promise<void> | null = null;
@@ -159,9 +166,12 @@ export class Takeover {
   /** `POST /app-act`: the act host's answer, with a screen request opened for `needs_physical` and where the conversation's step stands. */
   async handle(raw: unknown): Promise<unknown> {
     if (this.quitting) return refusal("host_unavailable", "Hide desktop app is shutting down", "Reopen the Hide desktop app and retry");
+    // Turning Ask with a hotkey off begins a new era: what an act begun before it would open or run is let go.
+    const era = this.era;
     const result = (await this.deps.act.handle(raw)) as ActResult;
     // The app began to quit while the act ran: no request opens now.
     if (this.quitting) return refusal("host_unavailable", "Hide desktop app is shutting down", "Reopen the Hide desktop app and retry");
+    if (era !== this.era) return turnedOff();
     const conversationId = isRecord(raw) && typeof raw.conversationId === "string" ? raw.conversationId : null;
     if (!conversationId || !isRecord(result)) return result;
     const threadId = isRecord(raw) && typeof raw.threadId === "number" ? raw.threadId : null;
@@ -179,6 +189,7 @@ export class Takeover {
     const instance = (await this.deps.instanceOf?.(step.target.pid)) ?? null;
     const leave = instance === null ? undefined : mouseKey(conversationId, instance, step);
     if (this.quitting) return refusal("host_unavailable", "Hide desktop app is shutting down", "Reopen the Hide desktop app and retry");
+    if (era !== this.era) return turnedOff();
     // Allowed in this run of this app before, in this conversation: it runs, with no question, unless it may already have run.
     if (leave && !(step.kind === "click" && step.mayHaveRun) && this.allowedIn(leave)) {
       const id = this.runAllowed(conversationId, threadId, step, leave);
@@ -281,6 +292,7 @@ export class Takeover {
    * question may still stand on a thread, for `hided` to take down.
    */
   off(): string[] {
+    this.era += 1;
     const asked = this.asking.map((request) => request.id);
     this.letGo();
     this.stop();
@@ -304,6 +316,7 @@ export class Takeover {
    */
   quit(): Promise<void> {
     this.quitting = true;
+    this.era += 1;
     this.letGo();
     const running = this.current;
     if (!this.running || !running) return Promise.resolve();
@@ -363,6 +376,7 @@ export class Takeover {
   }
 
   private settle(request: Request, allow: boolean, how: "choice" | "words" | "replaced" | "gone"): void {
+    if (how === "gone") this.deps.conversationGone?.(request.conversationId);
     const at = this.asking.indexOf(request);
     if (at < 0) return;
     this.asking.splice(at, 1);
@@ -383,7 +397,8 @@ export class Takeover {
       this.refresh();
       return;
     }
-    if (request.leave) this.allowMouse(request.leave);
+    // An allow of a step that may already have run is for that one step: the operator looked, and said only that it did not run.
+    if (request.leave && !(request.wanted.kind === "screen" && request.wanted.action.kind === "click" && request.wanted.action.mayHaveRun)) this.allowMouse(request.leave);
     this.queue(request);
   }
 
