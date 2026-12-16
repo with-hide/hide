@@ -3963,7 +3963,8 @@ impl Runtime {
                 // thread.
                 let said = matches!(error, OpenError::Refused(_));
                 // A sign-in the agent asked for leaves its state as it is: the
-                // bar's sign-in word is Settings' read of the agent (D-81).
+                // bar's sign-in word is this refusal (`Desk::sign_in`), which
+                // goes before Settings' read of the agent (D-81).
                 let (state, notice, detail) = match error {
                     // A profile's account names its profile; its sign-in is
                     // Settings' (mission-132).
