@@ -453,7 +453,7 @@ export function AskBox({ update, draft, platform, textRef, talking = false, wait
       textRef={textRef}
       label={t("ask.label")}
       placeholder={t(talking ? "ask.placeholderNone" : "ask.placeholder")}
-      target={update ? <TargetChip update={update} platform={platform} onRemove={onRemove} /> : null}
+      target={update ? <TargetChip update={update} onRemove={onRemove} /> : null}
       focused
       waiting={waiting}
       held={offline || waiting}
@@ -607,17 +607,17 @@ const ON_PICTURE = "absolute -top-xs -right-xs rounded-full border border-border
  * took of it, with `읽는 중` beside it while its text is read, and under it the app's icon, when the system gave one, its
  * name (`<앱> · 창`, `<앱> · 고른 영역`, `<앱> · <요소>`) and what was read; × sends without it. With no picture the name stands alone.
  */
-function TargetChip({ update, platform, onRemove }: { update: AskPicked; platform: string; onRemove: () => void }) {
+function TargetChip({ update, onRemove }: { update: AskPicked; onRemove: () => void }) {
   const { t } = useInterfaceTranslation();
   const { name, detail, failed = false } = targetWords(update, t);
   const image = update.bundle?.image ?? update.preview;
   const data = { "data-ask-target": update.target.kind, "data-ask-target-state": update.state };
-  // While the overlay is up its name says how to pick another, and the whole window under a ⌘-click (Ctrl off macOS).
+  // While the overlay is up its name says how to pick another.
   const nameText = <span className="min-w-0 shrink truncate font-medium text-foreground" data-ask-target-name="true">{name}</span>;
   const said = (
     <>
       {update.icon ? <img src={update.icon} alt="" className="size-(--size-icon) shrink-0" data-ask-target-icon="true" /> : null}
-      {update.picking ? <Hint label={t("ask.keys.again", { key: modKey(platform) })}>{nameText}</Hint> : nameText}
+      {update.picking ? <Hint label={t("ask.keys.again")}>{nameText}</Hint> : nameText}
     </>
   );
   const read = (

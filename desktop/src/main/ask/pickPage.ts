@@ -51,8 +51,8 @@ export type OverlayState = {
   choosing: boolean;
   windows: OverlayWindow[];
   target: OverlayTarget | null;
-  /** The face's question and, after it in small words, the click that picks a whole window (`native.pick.whole`). */
-  words: { window: string; face: string; whole: string };
+  /** A window's outline's words after its app (`native.pick.window`) and the face's question. */
+  words: { window: string; face: string };
 };
 
 /**
@@ -110,7 +110,6 @@ export function buildOverlayState(input: {
       })),
     })),
     target: target && overlayTarget(target, cardAbove, coords, t),
-    // ⌘ on macOS, Ctrl on Windows: the modifier `pick.js` reads for a whole window.
-    words: { window: t("native.pick.window"), face: t("native.pick.face"), whole: t("native.pick.whole", { key: platform === "darwin" ? "⌘" : "Ctrl" }) },
+    words: { window: t("native.pick.window"), face: t("native.pick.face") },
   };
 }
