@@ -121,11 +121,27 @@ async fn a_bot_connection_reads_its_own_bots_threads_and_is_refused_another_bots
     assert_eq!(value["hits"][0]["item"], 2);
     assert_eq!(value["hits"][0]["at_unix_ms"], 1001);
     assert_eq!(value["hits"][0]["text"], "열린 PR은 두 개예요.");
-    let empty = local.run(&["thread", "search", "열린 PR", "--bot", "아침 정리", "--json"]);
+    let empty = local.run(&[
+        "thread",
+        "search",
+        "열린 PR",
+        "--bot",
+        "아침 정리",
+        "--json",
+    ]);
     assert!(empty.ok, "{}", empty.out);
     assert_eq!(empty.json()["value"]["hits"], json!([]));
     assert!(empty.json()["value"]["next"].is_null());
-    local.run(&["thread", "search", "열린 PR", "--bot", "hide", "--device", "elsewhere"])
+    local
+        .run(&[
+            "thread",
+            "search",
+            "열린 PR",
+            "--bot",
+            "hide",
+            "--device",
+            "elsewhere",
+        ])
         .refused("thread_on_another_device");
     let listed = other.run(&["thread", "list", "--json"]);
     assert!(numbers(&listed).is_empty(), "{}", listed.out);

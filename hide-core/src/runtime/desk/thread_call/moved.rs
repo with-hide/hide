@@ -4,6 +4,8 @@
 //! under the lock; a thread's own record is read after it, on the caller's
 //! thread ([`ThreadsRead::run`]), a bounded number of files at a time.
 
+mod search;
+
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -299,56 +301,36 @@ impl ThreadsRead {
                     if self.stopped.load(Ordering::SeqCst) {
                         return Err(STOPPED.into());
                     }
-                    let Some(allowed) = budget.left() else {
-                        page.next = done;
-                        return Ok(page);
-                    };
                     let mut whole = true;
-                    // A record memory holds is paid for as it is looked
-                    // through, part by part; one from disk as it is read.
-                    let paid = held.is_none();
-                    let body = match held {
-                        Some(body) => Some(body),
-                        None => match read_file(dir, number, allowed) {
-                            Within::Over => {
-                                page.next = done;
-                                return Ok(page);
-                            }
-                            Within::Read { value, bytes } => {
-                                budget.charge(bytes);
-                                Some(Box::new(value))
-                            }
-                            Within::Failed { bytes, .. } => {
-                                budget.charge(bytes);
-                                None
-                            }
-                            Within::Missing => {
-                                budget.charge(0);
-                                None
-                            }
-                        },
-                    };
-                    let walked = match body {
-                        None => {
-                            whole = false;
-                            Walked::Nothing
-                        }
-                        Some(body) => Walk {
-                            body: &body,
-                            paid,
+                    let mut hit = None;
+                    let walked = Record { number, held }.walk(
+                        Scan {
                             dir,
                             needle: &self.needle,
                             stopped: &self.stopped,
+                            budget: &mut budget,
                             whole: &mut whole,
-                        }
-                        .back(part, &mut budget)?,
-                    };
-                    if !whole && !matches!(walked, Walked::Found(_)) {
+                        },
+                        Position { part, skip: 0 },
+                        |found, _| {
+                            hit = Some(DeskThreadHit {
+                                thread: number,
+                                item: Some(found.item),
+                                text: found.text,
+                            });
+                            false
+                        },
+                    )?;
+                    if !whole && hit.is_none() {
                         page.unreadable.push(number);
                     }
                     match walked {
+                        Walked::Full => {
+                            page.next = done;
+                            return Ok(page);
+                        }
                         Walked::Nothing => None,
-                        Walked::Found(hit) => Some(Some(hit)),
+                        Walked::Found => Some(hit),
                         Walked::Until(part) => {
                             page.next = Some(DeskThreadSpot {
                                 part: Some(part),
@@ -442,8 +424,86 @@ fn numbered(number: u64, needle: &str) -> bool {
     !digits.is_empty() && number.to_string().starts_with(digits)
 }
 
+/// The next part to visit (zero is the head), and messages already
+/// examined from its end, in placement order.
+#[derive(Clone, Copy, Default)]
+struct Position {
+    part: Option<u64>,
+    skip: usize,
+}
+
+#[derive(serde::Serialize)]
+struct Match {
+    thread: u64,
+    item: u64,
+    at_unix_ms: u64,
+    text: String,
+}
+
+struct Record {
+    number: u64,
+    held: Option<Box<ThreadBody>>,
+}
+
+struct Scan<'a> {
+    dir: Option<&'a Path>,
+    needle: &'a str,
+    stopped: &'a AtomicBool,
+    budget: &'a mut Budget,
+    whole: &'a mut bool,
+}
+
+impl Record {
+    fn walk(
+        self,
+        scan: Scan<'_>,
+        from: Position,
+        visit: impl FnMut(Match, Position) -> bool,
+    ) -> Result<Walked, String> {
+        let Scan {
+            dir,
+            needle,
+            stopped,
+            budget,
+            whole,
+        } = scan;
+        let Some(allowed) = budget.left() else {
+            return Ok(Walked::Full);
+        };
+        let paid = self.held.is_none();
+        let body = match self.held {
+            Some(body) => body,
+            None => match read_file(dir, self.number, allowed) {
+                Within::Over => return Ok(Walked::Full),
+                Within::Read { value, bytes } => {
+                    budget.charge(bytes);
+                    Box::new(value)
+                }
+                failed => {
+                    budget.charge(match failed {
+                        Within::Failed { bytes, .. } => bytes,
+                        _ => 0,
+                    });
+                    *whole = false;
+                    return Ok(Walked::Nothing);
+                }
+            },
+        };
+        Walk {
+            body: &body,
+            paid,
+            dir,
+            needle,
+            stopped,
+            whole,
+        }
+        .back(from, budget, visit)
+    }
+}
+
 enum Walked {
-    Found(DeskThreadHit),
+    Full,
+    Found,
     Nothing,
     /// The budget ran out before this part was read.
     Until(u64),
@@ -465,14 +525,19 @@ impl Walk<'_> {
     /// The newest message that holds the words, the operator's or the
     /// bot's, as [`super::desk_body_hits`] finds them, from part `from`
     /// back.
-    fn back(self, from: Option<u64>, budget: &mut Budget) -> Result<Walked, String> {
+    fn back(
+        self,
+        start: Position,
+        budget: &mut Budget,
+        mut visit: impl FnMut(Match, Position) -> bool,
+    ) -> Result<Walked, String> {
         let Self { body, needle, .. } = self;
-        let hit = |item, text| {
-            Walked::Found(DeskThreadHit {
-                thread: body.number,
-                item: Some(item),
-                text,
-            })
+        let from = start.part;
+        let hit = |item, at_unix_ms, text| Match {
+            thread: body.number,
+            item,
+            at_unix_ms,
+            text,
         };
         let newest = body.conversation.archive.parts + 1;
         let first = from.unwrap_or(newest).min(newest);
@@ -510,9 +575,15 @@ impl Walk<'_> {
                     continue;
                 }
             };
-            for item in part.iter().rev() {
-                let text = match item {
-                    DeskItem::User { text, .. } | DeskItem::Reply { text, .. } => text,
+            let skip = if number == first { start.skip } else { 0 };
+            if skip > part.len() {
+                return Err("desk_search_cursor".into());
+            }
+            for (at, item) in part.iter().rev().enumerate().skip(skip) {
+                let (text, time) = match item {
+                    DeskItem::User { text, at_ms, .. } | DeskItem::Reply { text, at_ms, .. } => {
+                        (text, *at_ms)
+                    }
                     DeskItem::Notice {
                         notice: DeskNotice::HistoryGap,
                         ..
@@ -524,13 +595,30 @@ impl Walk<'_> {
                 };
                 if item.id() != body.head.item
                     && let Some(text) = found_line(text, needle)
+                    && !visit(
+                        hit(item.id(), time, text),
+                        Position {
+                            part: Some(number),
+                            skip: at,
+                        },
+                    )
                 {
-                    return Ok(hit(item.id(), text));
+                    return Ok(Walked::Found);
                 }
             }
         }
-        let head = found_line(&body.head.text, needle);
-        Ok(head.map_or(Walked::Nothing, |text| hit(body.head.item, text)))
+        if let Some(text) = found_line(&body.head.text, needle)
+            && !visit(
+                hit(body.head.item, body.head.at_ms, text),
+                Position {
+                    part: Some(0),
+                    skip: 0,
+                },
+            )
+        {
+            return Ok(Walked::Found);
+        }
+        Ok(Walked::Nothing)
     }
 }
 
@@ -555,8 +643,10 @@ fn found_line(text: &str, needle: &str) -> Option<String> {
         if start > 0 {
             found.push('…');
         }
-        found.extend(line.chars().skip(start).take(DESK_FOUND_CHARS));
-        if start + DESK_FOUND_CHARS < length {
+        let room = DESK_FOUND_CHARS - usize::from(start > 0);
+        let cut = start + room < length;
+        found.extend(line.chars().skip(start).take(room - usize::from(cut)));
+        if cut {
             found.push('…');
         }
         Some(found)
