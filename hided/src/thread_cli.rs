@@ -727,6 +727,23 @@ mod tests {
     }
 
     #[test]
+    fn a_search_without_earlier_evidence_does_not_suggest_a_wider_list() {
+        let current = json!({"thread":1, "item":6, "at_unix_ms":4, "text":"보관 기간은?"});
+        for page in [
+            json!({"hits":[]}),
+            json!({"hits":[current]}),
+            json!({"hits":[], "unreadable":[7], "next":"7:9:1:2"}),
+        ] {
+            let text = draw_search(&page);
+            assert!(text.contains("Do not list threads or sessions"), "{text}");
+            assert!(text.contains("earlier matches"), "{text}");
+        }
+        let missing = next_action("thread_not_found");
+        assert!(!missing.contains("list"), "{missing}");
+        assert!(missing.contains("thread number"), "{missing}");
+    }
+
+    #[test]
     fn a_search_across_threads_warns_against_choosing_by_time() {
         let hit = |n, i| json!({"thread":n, "item":i, "at_unix_ms":i, "text":"day"});
         let mut page = json!({"bot":"hide", "device_id":"here", "hits":[hit(7, 2), hit(7, 3)]});
