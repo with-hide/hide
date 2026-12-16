@@ -40,17 +40,26 @@ export type Reaching = (target: AdNode, sends: boolean) => Promise<Reached>;
 const ASKING_ROLES: ReadonlySet<string> = new Set(["dialog", "alertdialog", "alert", "sheet"]);
 const DELETE_KEYS: ReadonlySet<string> = new Set(["delete", "backspace", "forwarddelete"]);
 
-/**
- * What a Return in the box at the end of `box` does, told by the buttons of
- * the nearest part that holds one sending, submitting or paying; with none
- * or with more than one kind there, a form is submitted and the rest is sent.
- */
-function byReturn(tree: AdNode, box: readonly AdNode[]): FinalKind {
+/** A control beside a box that sends, submits or pays what is written in it, and which of those it does. */
+type SendBeside = { node: AdNode; kind: FinalKind };
+
+/** The controls shown beside the box at the end of `box` that send, submit or pay: those of the nearest part that holds one. */
+function sendsBeside(tree: AdNode, box: readonly AdNode[]): SendBeside[] {
   const buttons = nodesWhere(tree, (node) => takesPress(node) && !isEditable(node) && !hiddenByState(node.states))
-    .map((node) => ({ kind: actOf(node), line: pathTo(tree, node)! }))
+    .map((node) => ({ node, kind: actOf(node), line: pathTo(tree, node)! }))
     .filter(({ kind, line }) => (kind === "send" || kind === "submit" || kind === "pay") && !apart(box, line, true));
   const nearest = Math.max(0, ...buttons.map(({ line }) => sharedParts(box, line)));
-  const kinds = new Set(buttons.filter(({ line }) => sharedParts(box, line) === nearest).map(({ kind }) => kind!));
+  return buttons.filter(({ line }) => sharedParts(box, line) === nearest).map(({ node, kind }) => ({ node, kind: kind! }));
+}
+
+/**
+ * What a Return in the box at the end of `box` does, told by the buttons of
+ * the nearest part that holds one sending, submitting or paying (`beside`);
+ * with none or with more than one kind there, a form is submitted and the
+ * rest is sent.
+ */
+function byReturn(box: readonly AdNode[], beside: readonly SendBeside[]): FinalKind {
+  const kinds = new Set(beside.map(({ kind }) => kind));
   return kinds.size === 1 ? [...kinds][0]! : box.some((node) => node.role === "form") ? "submit" : "send";
 }
 
@@ -126,17 +135,31 @@ async function ofControl(tree: AdNode, control: AdNode, reaching: Reaching): Pro
   return asked ? { kind: asked, control, label, boxes: [], more: false } : null;
 }
 
-async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reaching): Promise<Omit<Final, "press"> | null> {
+/**
+ * What a key does when that is hard to undo. A plain Return in a box with
+ * words, beside one control that sends, submits or pays them, is that
+ * control's press (`press` says so), asked about and made as one: a key
+ * reaches no app's window in the background on macOS or Windows, while the
+ * control's own press does, and the card says what will be pressed. With
+ * none, several, one disabled, or a modifier (Shift+Return adds a line in
+ * most boxes), the key stays itself.
+ */
+async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reaching): Promise<(Omit<Final, "press"> & { press?: FinalPress }) | null> {
   const line = pathTo(tree, control) ?? [control];
   const inBox = line.findIndex((node) => isEditable(node));
-  const last = normalizeKeyCombo(key).split("+").at(-1)!;
+  const combo = normalizeKeyCombo(key);
+  const last = combo.split("+").at(-1)!;
   if (isSendKey(key)) {
     if (inBox >= 0) {
       const box = line.slice(0, inBox + 1);
       if (searches(box) || !returnSends(box)) return null;
       const { reach, boxes, more } = await reaching(box.at(-1)!, false);
       if (reach === "clear") return null;
-      return { kind: byReturn(tree, box), control, label: "", boxes, more };
+      const beside = sendsBeside(tree, box);
+      const one = beside.length === 1 && !combo.includes("+") && !(beside[0]!.node.states ?? []).includes("disabled") ? beside[0]!.node : null;
+      const pressed = one && (await ofControl(tree, one, reaching));
+      if (pressed) return { ...pressed, press: { kind: "click" } };
+      return { kind: byReturn(box, beside), control, label: "", boxes, more };
     }
     const pressed = await ofControl(tree, control, reaching);
     if (pressed) return pressed;
@@ -154,6 +177,7 @@ async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reach
 /** Whether `press` on `control` (for a key, the element with the focus) is hard to undo in this read, and what it is. `said`: the agent says it is. */
 export async function finalOf(tree: AdNode, press: FinalPress, control: AdNode, said: boolean, reaching: Reaching): Promise<Final | null> {
   const found = press.kind === "click" ? await ofControl(tree, control, reaching) : await ofKey(tree, press.key, control, reaching);
+  // A key may stand for the control it does the same as (`ofKey`), which is then what is pressed.
   if (found) return { press, ...found };
   if (!said) return null;
   const { boxes, more } = await reaching(control, true);
