@@ -453,6 +453,14 @@ impl Runtime {
         }
         let mut files = send.files;
         files.extend(kept);
+        // A hotkey message goes on the agent, profile, model and effort its
+        // small window showed at Enter (`DeskThreadSend::pick`), kept with
+        // the message until its own turn (`desk_hotkey_switch`); without
+        // one, on its conversation's own, or the bot's for its first.
+        let pick = send
+            .pick
+            .take()
+            .filter(|pick| hotkey && pick.agent.is_some());
         if send.check {
             let again = match (send.thread, send.again) {
                 (Some(thread), Some(again)) if files.is_empty() => self
@@ -469,6 +477,7 @@ impl Runtime {
                 &send.mentions,
                 files.len() + send.staged + again,
                 None,
+                pick.as_ref(),
             )?;
             // A source message's thread is found again on its send, so a
             // check names none: a check naming a thread answers a post sent
@@ -478,13 +487,6 @@ impl Runtime {
                 item: None,
             });
         }
-        // What the small window shows a hotkey message goes on, kept with
-        // the message until its own turn (`desk_hotkey_switch`).
-        let pick = send
-            .bot
-            .as_deref()
-            .filter(|_| hotkey)
-            .map(|bot| self.desk_hotkey_pick(bot));
         let (thread, item) = match send.thread {
             Some(thread) => {
                 let item = self.desk_thread_reply(
@@ -530,6 +532,7 @@ impl Runtime {
                         opener: send.author,
                         surface,
                         context: send.context.as_deref(),
+                        pick: pick.clone(),
                     },
                 )?;
                 let item = self
@@ -668,6 +671,7 @@ impl Runtime {
         mentions: &[crate::model::DeskMention],
         files: usize,
         switching: Option<crate::desk::AdapterId>,
+        pick: Option<&crate::model::DeskSelection>,
     ) -> Result<(), &'static str> {
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable");
@@ -690,21 +694,12 @@ impl Runtime {
         // A reply goes on its thread's agent (thread 1 moved from a
         // `desk.json` that named none, on the default bot's pick); a post on
         // its bot's pick.
-        // A hotkey message, the first or a later one, goes on what the
-        // small window shows (`desk_hotkey_pick`).
-        let hotkey = (source == Some(DeskThreadSource::Hotkey))
-            .then(|| match parts {
-                Some((line, _)) => Ok(self.desk.bots.owner(line.bot.as_deref())),
-                None => self.desk.bots.live(bot).map(|bot| bot.id.as_str()),
-            })
-            .transpose()?
-            .map(|bot| self.desk_hotkey_pick(bot))
-            .filter(|pick| pick.agent.is_some());
+        // A hotkey message, the first or a later one, goes on the pick its
+        // small window sent with it (`DeskThreadSend::pick`).
         let (agent, profile) = match parts {
             Some(_) if switching.is_some() => (switching, None),
-            _ if hotkey.is_some() => {
-                let pick = hotkey.unwrap_or_default();
-                (pick.agent, super::profiles::kept(pick.profile))
+            _ if let Some(pick) = pick.filter(|pick| pick.agent.is_some()) => {
+                (pick.agent, super::profiles::kept(pick.profile.clone()))
             }
             Some((line, _)) => (
                 line.agent.or(self.desk.stored.selection.agent),
@@ -4009,12 +4004,9 @@ pub(super) mod tests {
             assert_eq!(first.adapter, AdapterId::CLAUDE);
             opened_in(&mut runtime, seat, AdapterId::CLAUDE);
             call(&mut runtime, ask("둘째")).unwrap();
-            call(
-                &mut runtime,
-                json!({"bot_edit": {"id": "hide", "agent": "codex"}}),
-            )
-            .unwrap();
-            call(&mut runtime, ask("셋째")).unwrap();
+            let picked =
+                json!({"send": {"text": "셋째", "source": "hotkey", "pick": {"agent": "codex"}}});
+            call(&mut runtime, picked).unwrap();
             let lines = |runtime: &mut Runtime| -> Vec<Value> {
                 page(runtime, hotkey)["items"]
                     .as_array()
@@ -4055,7 +4047,12 @@ pub(super) mod tests {
                 "claude",
                 "a room thread keeps its agent"
             );
-            // The same pick again moves nothing more.
+            assert_eq!(
+                runtime.desk.stored.selection.agent,
+                Some(AdapterId::CLAUDE),
+                "the room box's pick stays"
+            );
+            // A message with no pick goes on the conversation's own agent.
             call(&mut runtime, ask("넷째")).unwrap();
             assert_eq!(lines(&mut runtime).len(), 1);
         }

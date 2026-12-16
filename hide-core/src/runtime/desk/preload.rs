@@ -347,19 +347,7 @@ impl Runtime {
                 {
                     return None;
                 }
-                // A hotkey conversation's next message moves it to its bot's
-                // pick when that is another agent or profile
-                // (`desk_hotkey_switch`): the process it has now is not the
-                // one that message takes, so nothing opens ahead of it.
-                if line.source == Some(crate::model::DeskThreadSource::Hotkey) {
-                    let pick = self.desk_hotkey_pick(self.desk.bots.owner(line.bot.as_deref()));
-                    if pick.agent.is_some()
-                        && (pick.agent != line.agent
-                            || super::profiles::kept(pick.profile) != line.profile)
-                    {
-                        return None;
-                    }
-                }
+
                 Wanted {
                     thread: Some(*thread),
                     pick: DeskSelection {
@@ -1158,9 +1146,7 @@ mod tests {
     }
 
     /// The small window's box written in opens the hotkey conversation's
-    /// own process ahead, its thread's, which its next message takes; a
-    /// bot pick that moves the conversation to another agent opens nothing
-    /// for it and lets go of what was opened.
+    /// own process ahead, its thread's, which its next message takes.
     #[test]
     fn typing_in_the_small_window_loads_the_hotkey_conversation_ahead_and_its_message_takes_it() {
         let root = tempfile::tempdir().unwrap();
@@ -1181,23 +1167,6 @@ mod tests {
         assert!(ends(&sent).is_empty() && opens(&sent).is_empty());
         assert!(
             matches!(&sent[..], [(at, SeatOrder::Send(send))] if *at == seat && send.thread == thread)
-        );
-
-        let other = tempfile::tempdir().unwrap();
-        let (mut runtime, received) = seated(other.path(), 8);
-        let thread = call(&mut runtime, ask("b")).unwrap()["thread"]
-            .as_u64()
-            .unwrap();
-        answered_and_closed(&mut runtime, &received, thread);
-        call(
-            &mut runtime,
-            json!({"bot_edit": {"id": "hide", "agent": "codex"}}),
-        )
-        .unwrap();
-        typing(&mut runtime, json!({"thread": thread}), true);
-        assert!(
-            opens(&orders(&received)).is_empty(),
-            "its next message runs on another agent"
         );
     }
 

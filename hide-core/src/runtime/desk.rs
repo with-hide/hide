@@ -746,6 +746,8 @@ pub(super) struct PostFrom<'a> {
     pub source: Option<crate::model::DeskThreadSource>,
     /// What its agent alone reads after the words (`DeskThreadSend::context`).
     pub context: Option<&'a str>,
+    /// The pick a hotkey message was sent with (`DeskThreadSend::pick`).
+    pub pick: Option<crate::model::DeskSelection>,
 }
 
 /// What reaches a source message's agent (mission-156, E2; round 2 A5): its
@@ -1465,15 +1467,17 @@ impl Runtime {
             surface,
             source,
             context,
+            pick,
         } = from;
         let bot = self.desk.bots.live(bot)?.id.clone();
         // A source conversation runs on the bot's own settings and leaves
         // the room box's pick for the box's next post (review S3); the
-        // hotkey's is what its small window shows (`desk_hotkey_pick`).
-        let selection = match source {
-            Some(crate::model::DeskThreadSource::Hotkey) => self.desk_hotkey_pick(&bot),
-            Some(_) => self.desk_post_selection(&bot, None),
-            None => self.desk_box_selection(&bot),
+        // hotkey's first message on what its small window showed, when it
+        // sent a pick (`DeskThreadSend::pick`).
+        let selection = match (source, pick) {
+            (Some(_), Some(pick)) => pick,
+            (Some(_), None) => self.desk_post_selection(&bot, None),
+            (None, _) => self.desk_box_selection(&bot),
         };
         let thread = self.desk_thread_from_post(Post {
             initial,
@@ -2981,16 +2985,6 @@ impl Runtime {
         self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
         Ok(true)
-    }
-
-    /// What a hotkey message goes on (`DeskHotkeyAsk::pick`): the bot's
-    /// own settings, which the small window's agent bar shows and changes
-    /// as the bot's settings do (`bot_edit`), never the room box's pick for
-    /// its next post (review S3), for its first message and every later one
-    /// alike, so what it shows, what is checked and what runs are one
-    /// choice.
-    pub(super) fn desk_hotkey_pick(&self, bot: &str) -> crate::model::DeskSelection {
-        self.desk_post_selection(bot, None)
     }
 
     /// A hotkey message's turn starts on the pick it was sent with

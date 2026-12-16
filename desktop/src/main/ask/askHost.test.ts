@@ -345,6 +345,8 @@ describe("a press", () => {
     const again = setup();
     await again.host.press();
     again.frames.resolve(new Map());
+    // The pointer stands where the overlay outlines.
+    world.cursor = { x: 300, y: 300 };
     again.hover(300, 300, "w-1");
     again.typed();
     expect(again.updates().at(-1)).toMatchObject({ state: "reading", folded: false, pick: 1, target: { kind: "window", app: "Chat" } });
@@ -1200,6 +1202,50 @@ describe("the small window held, hidden or brought back", () => {
     expect(pill.visible).toBe(true);
     ask().page["render-process-gone"]!({}, { reason: "crashed" });
     expect(pill.visible).toBe(false);
+    host.cool();
+  });
+
+  it("decides a click before the frames again as the same pick, without the keyboard, and picks nothing where only the desktop shows", async () => {
+    const FRONT = win("w-1", "Front", { x: 100, y: 100, width: 600, height: 400 });
+    const BACK = win("w-2", "Back", { x: 0, y: 0, width: 1000, height: 800 });
+    for (const [windows, app] of [[[FRONT, BACK], "Back"], [[FRONT], null]] as const) {
+      const { host, click, frames, updates } = setup({ list: Promise.resolve([...windows]), focus: true });
+      await host.press();
+      await flush();
+      click(104, 180, "w-1");
+      const pick = updates().at(-1)!.pick;
+      world.steps = [];
+      frames.resolve(new Map([["w-1", { x: 109, y: 100, width: 582, height: 391 }]]));
+      await flush();
+      const last = updates().at(-1)!;
+      expect([last.pick, world.steps.includes("focus")]).toEqual([pick, false]);
+      if (app) expect(last).toMatchObject({ target: { kind: "window", app } });
+      else expect(last).toMatchObject({ state: "choosing", target: null });
+      host.cool();
+    }
+  });
+
+  it("takes on letting go the height asked for while held, also when it did not move", async () => {
+    const { host, click, move, ask } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    world.cursor = { x: 400, y: 330 };
+    move("start");
+    world.ipc.get(ASK_HEIGHT_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, 420);
+    move("end");
+    expect(cardOf(ask().bounds).height).toBe(420);
+    host.cool();
+  });
+
+  it("comes back for a question with its conversation and no pick, a pick under way cancelled with the window", async () => {
+    const { host, click, activity, closePick, updates } = setup();
+    await host.press();
+    click(300, 300, "w-1");
+    expect(updates().at(-1)).toMatchObject({ state: "reading" });
+    activity(true);
+    closePick();
+    activity(true, "desk:4:9");
+    expect(updates().at(-1)).toMatchObject({ state: "choosing", target: null, folded: false, picking: false, bundle: null });
     host.cool();
   });
 

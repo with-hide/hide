@@ -3174,6 +3174,12 @@ pub struct DeskThreadSend {
     /// (`Runtime::desk_caller_picked`); only a source message carries it.
     #[serde(default)]
     pub picked: Option<DeskPicked>,
+    /// A hotkey message's agent, profile, model and effort, as its small
+    /// window showed them at Enter: the message is checked and runs on
+    /// them, and its conversation moves to them at its own turn; only a
+    /// hotkey message carries it, and none leaves it on its conversation's.
+    #[serde(default)]
+    pub pick: Option<DeskSelection>,
     /// hided's alone: once the message is taken, the windows of this
     /// machine come forward on its thread (`window_call`, the small
     /// window's ⌘Enter). The core reads nothing of it.

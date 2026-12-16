@@ -136,6 +136,7 @@ impl Runtime {
                 &send.mentions,
                 send.files.len() + send.staged + send.kept.len(),
                 Some(agent),
+                None,
             )?;
         }
         if send.check {

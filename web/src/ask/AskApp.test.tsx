@@ -886,3 +886,19 @@ it("opens the hotkey conversation's agent ahead once words are typed, and lets i
   expect(told().at(-1)).toEqual({ thread: 4, typing: false });
   Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
 });
+
+it("sends the bar's own choice with the message and keeps it for the next press, never touching the bot or the room", async () => {
+  localStorage.setItem("hide.ask.pick", JSON.stringify({ agent: "codex", model: null, effort: null, profile: null }));
+  const claude = { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "", models: [], efforts: [] };
+  const codex = { ...claude, id: "codex", label: "Codex" };
+  useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", agent: "claude", model: null, effort: null, selection: { agent: "claude", model: null, effort: null } }] } as never });
+  await render();
+  await act(async () => push(ready("p1")));
+  expect(document.querySelector("[data-desk-agent-bar] [data-desk-bar='agent']")?.textContent).toContain("Codex");
+  await type("질문");
+  await press("Enter");
+  await settle();
+  expect(calls.sends).toEqual([expect.objectContaining({ text: "질문", pick: { agent: "codex", model: null, effort: null, profile: null } })]);
+  expect(calls.sends.some((one) => "bot_edit" in (one as object))).toBe(false);
+  localStorage.removeItem("hide.ask.pick");
+});

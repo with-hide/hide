@@ -299,11 +299,8 @@ export class AskHost {
       const resized = askWindowResized(this.ask.getBounds(), height, area);
       if (!resized) return;
       this.askHeight = height as number;
-      // Where the operator put it, it stays as it grows; else while a pick stands the card keeps its place beside it, and after, its top.
-      // A window the operator holds is where the pointer puts it.
-      if (this.held) return;
-      const kept = this.deps.places.of("card", placeDisplays());
-      this.ask.setBounds(kept ? askWindowAt(kept, workAreas(), this.askHeight) : this.session?.place ? askWindowBounds(this.session.place, area, this.askHeight) : resized);
+      // A window the operator holds is where the pointer puts it, and takes this height once let go (`letGo`).
+      if (!this.held) this.fitAsk();
     });
     ipcMain.on(PICK_POINTER_CHANNEL, (event, kind: unknown, x: unknown, y: unknown, x2: unknown, y2: unknown) => {
       const from = this.overlays.find((overlay) => overlay.window.webContents === event.sender);
@@ -476,12 +473,24 @@ export class AskHost {
         this.pointer?.pass();
       }
     }
+    // A window clicked before the frames came is decided again by its point, as the same pick: a send that waits on it
+    // still goes, and the keyboard stays where it is; a point over no window picks nothing, and nothing goes for it.
     const { unseen } = session;
     session.unseen = null;
-    const shown = unseen && session.target?.kind === "window" ? windowAt(session.windows, this.native(session, unseen)) : null;
-    if (unseen && shown && session.target?.kind === "window" && shown.id !== session.target.window.id) {
-      this.nextPick(session);
-      return this.retarget(session, { kind: "window", window: shown }, unseen);
+    if (unseen && session.target?.kind === "window") {
+      const shown = windowAt(session.windows, this.native(session, unseen));
+      if (!shown) {
+        session.target = null;
+        session.turn += 1;
+        this.sendChoosing(session);
+        this.drawOverlays(session);
+        return;
+      }
+      if (shown.id !== session.target.window.id) {
+        session.target = { kind: "window", window: shown };
+        this.drawOverlays(session);
+        return void this.read(session);
+      }
     }
     const { target } = session;
     if (target?.kind === "region") session.target = { ...target, window: regionWindow(session.windows, target.from, target.region) };
@@ -1029,8 +1038,9 @@ export class AskHost {
     const ask = this.ask;
     if (!ask || ask.isDestroyed() || this.session) return;
     this.deps.log.event("ask.window_back", { focus });
-    // A press cancelled before it picked left its card folded: it comes back open, with the conversation and no pick.
-    if (this.last) this.send({ ...this.last, folded: false, picking: false });
+    // It comes back with its conversation and no pick: a pick cancelled with it, read or not, is not brought back, while
+    // the words typed stay in its box.
+    if (this.last) this.send({ ...this.last, state: "choosing", target: null, bundle: null, preview: null, failure: null, icon: null, folded: false, picking: false });
     if (ask.isMinimized()) {
       // Windows keeps it minimized: shown again without being activated unless the operator asked for it.
       if (focus) ask.restore();
@@ -1046,6 +1056,19 @@ export class AskHost {
     ask.moveTop();
     this.pointer?.follow();
     this.deps.windowsChanged();
+  }
+
+  /**
+   * The small window at the height its page asked for: where the operator put it, it stays as it grows; else while a pick
+   * stands the card keeps its place beside it, and after, its top.
+   */
+  private fitAsk(): void {
+    const ask = this.ask;
+    if (!ask || ask.isDestroyed()) return;
+    const area = screen.getDisplayMatching(ask.getBounds()).workArea;
+    const kept = this.deps.places.of("card", placeDisplays());
+    const bounds = kept ? askWindowAt(kept, workAreas(), this.askHeight) : this.session?.place ? askWindowBounds(this.session.place, area, this.askHeight) : askWindowResized(ask.getBounds(), this.askHeight, area);
+    if (bounds) ask.setBounds(bounds);
   }
 
   /** The window, or the feature, went while it was held: nothing more follows the pointer or moves. */
@@ -1072,17 +1095,19 @@ export class AskHost {
     this.held = null;
     if (!held) return;
     const { moved, bounds } = held.end();
-    if (!moved) return;
-    const card = cardOf(bounds);
-    this.deps.places.keep("card", { x: card.x, y: card.y }, placeDisplays());
-    this.deps.log.event("ask.window_moved", {});
-    // A height the page asked for while it was held, and the room of the screen it was let go on, apply now.
-    const ask = this.ask;
-    if (ask && !ask.isDestroyed()) {
-      ask.setBounds(askWindowAt(card, workAreas(), this.askHeight));
-      const room = screen.getDisplayMatching(ask.getBounds()).workArea.height;
-      if (this.last) this.send({ ...this.last, maxHeight: Math.min(ASK_WINDOW.maxHeight, room) });
+    if (moved) {
+      const card = cardOf(bounds);
+      this.deps.places.keep("card", { x: card.x, y: card.y }, placeDisplays());
+      this.deps.log.event("ask.window_moved", {});
     }
+    // A height the page asked for while it was held, and the room of the screen it was let go on, apply now, moved or not.
+    this.fitAsk();
+    const ask = this.ask;
+    if (ask && !ask.isDestroyed() && this.last) {
+      const room = screen.getDisplayMatching(ask.getBounds()).workArea.height;
+      this.send({ ...this.last, maxHeight: Math.min(ASK_WINDOW.maxHeight, room) });
+    }
+    if (!moved) return;
     const session = this.session;
     if (session) {
       session.above = false;

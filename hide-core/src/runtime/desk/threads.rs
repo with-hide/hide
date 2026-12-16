@@ -1843,6 +1843,21 @@ impl Runtime {
     }
 
     /// Why thread `line`'s agent cannot take a message now, if it cannot.
+    /// The agent thread `line`'s next turn runs on: the pick of the hotkey
+    /// message that starts it, which its thread moves to then
+    /// (`desk_hotkey_switch`), else its own.
+    pub(super) fn desk_next_agent(&self, line: &ThreadLine) -> Option<crate::desk::AdapterId> {
+        let body = self.desk.threads.body(line.number);
+        let next = body.and_then(|body| {
+            body.queued
+                .iter()
+                .find(|message| message.once)
+                .or_else(|| body.queued.first().filter(|_| !line.paused))
+        });
+        next.and_then(|message| message.hotkey.as_ref()?.pick.as_ref()?.agent)
+            .or(line.agent)
+    }
+
     pub(super) fn desk_thread_blocked(&self, line: &ThreadLine) -> Option<DeskThreadBlocked> {
         let agent = line.agent?;
         match self.desk_agent_state(agent) {
@@ -2826,7 +2841,7 @@ impl Runtime {
             .filter(|line| self.desk_goes(line))
             .filter(|line| self.desk.threads.body(line.number).is_some())
             .filter(|line| {
-                line.agent
+                self.desk_next_agent(line)
                     .is_some_and(|agent| self.desk_agent_state(agent) == DeskAgentState::Ready)
             })
             .map(|line| {

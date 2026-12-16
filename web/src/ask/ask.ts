@@ -6,7 +6,7 @@
 import { askBundleText, askElementLabel, shownAppName, type AskActivity, type AskBundle, type AskPicked } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
 import type { DeskThreadCall } from "../deskThreadCall";
-import type { DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
+import type { DeskAgentId, DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 import type { TFunction } from "i18next";
 import { composingKey } from "../keys";
 
@@ -128,7 +128,7 @@ export function bundleFiles(bundle: AskBundle, name: string): AttachmentInput[] 
  * that conversation (round 2, A2; a region over no window names none), or none of them when the chip was taken off or nothing was read; `open` brings
  * Hide's windows forward on the conversation once it is taken (⌘Enter).
  */
-export function askCall({ bot, text, bundle, stages, intent, open }: { bot: string; text: string; bundle: AskBundle | null; stages: string[]; intent: string; open: boolean }): Extract<DeskThreadCall, { send: unknown }> {
+export function askCall({ bot, text, bundle, stages, intent, open, pick = null }: { bot: string; text: string; bundle: AskBundle | null; stages: string[]; intent: string; open: boolean; /** The agent the small window's bar chose, which the message runs on; none leaves it on the conversation's own. */ pick?: AskPick | null }): Extract<DeskThreadCall, { send: unknown }> {
   return {
     send: {
       bot,
@@ -139,9 +139,33 @@ export function askCall({ bot, text, bundle, stages, intent, open }: { bot: stri
       ...(stages.length > 0 ? { stages } : {}),
       ...(bundle ? { context: askBundleText(bundle) } : {}),
       ...(bundle && bundle.window.id !== "" ? { picked: { app: bundle.app.name, pid: bundle.app.pid, window_id: bundle.window.id, title: bundle.window.title } } : {}),
+      ...(pick ? { pick } : {}),
       ...(open ? { open: true } : {}),
     },
   };
+}
+
+/** An agent, profile, model and effort the small window's bar chose for the hotkey conversation (`DeskThreadSend::pick`). */
+export type AskPick = { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
+
+const PICK_STORE = "hide.ask.pick";
+
+/** The bar's choice kept in the page's own storage, so it stays for the next questions; none while never chosen or unreadable. */
+export function storedPick(storage: Pick<Storage, "getItem"> | null): AskPick | null {
+  try {
+    const value = JSON.parse(storage?.getItem(PICK_STORE) ?? "null") as AskPick | null;
+    return value && typeof value === "object" && typeof value.agent === "string" ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function keepPick(storage: Pick<Storage, "setItem"> | null, pick: AskPick): void {
+  try {
+    storage?.setItem(PICK_STORE, JSON.stringify(pick));
+  } catch {
+    // A store that cannot be written keeps the choice for this page alone.
+  }
 }
 
 /**
