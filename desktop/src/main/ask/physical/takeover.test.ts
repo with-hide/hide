@@ -50,7 +50,7 @@ function harness(answers: unknown[], file = path.join(fs.mkdtempSync(path.join(o
     cancel: () => {
       cancels += 1;
     },
-    line: (action) => `${action.app}: press ${action.label}`,
+    line: (action) => ({ line: `${action.app}: press ${action.label}`, language: "ko" }),
     show: (view) => shown.push(view),
     log: { event: (name) => events.push(name) },
     setTimer: (run, ms) => {
@@ -73,12 +73,12 @@ describe("screen control asks before anything moves", () => {
   it("opens a request for needs_physical and moves nothing until the thread's question is answered", async () => {
     const h = harness([needsPhysical()]);
     const answered = (await h.takeover.handle(request())) as { takeover: { id: string; line: string } };
-    expect(answered.takeover.line).toBe("KakaoTalk: press Search");
+    expect(answered.takeover).toMatchObject({ line: "KakaoTalk: press Search", language: "ko" });
     // The agent is told the step; who it was asked about stays in the app, and runs with it.
     const told = (JSON.parse(JSON.stringify(answered)) as { physical: Record<string, unknown> }).physical;
     expect(told).toMatchObject({ kind: "click", windowId: "w-1", label: "Search" });
     expect(told).not.toHaveProperty("target");
-    expect(h.shown.at(-1)).toEqual({ kind: "asking", id: answered.takeover.id, threadId: 4, line: "KakaoTalk: press Search", asked: "pending" });
+    expect(h.shown.at(-1)).toEqual({ kind: "asking", id: answered.takeover.id, threadId: 4, line: "KakaoTalk: press Search", language: "ko", asked: "pending" });
     expect(h.takeover.note({ id: answered.takeover.id, asked: "thread" })).toEqual({ known: true });
     expect(h.shown.at(-1)).toMatchObject({ kind: "asking", asked: "thread" });
     // A thread's request is answered on its card: the mini's own answer is not taken.
@@ -332,11 +332,11 @@ describe("a step that is hard to undo is confirmed once", () => {
     const h = harness([needsConfirm()]);
     const told = await asks(h);
     const { id } = told.takeover!;
-    expect(told.takeover).toEqual({ id, line: "KakaoTalk ‘나와의 채팅’에 이 글을 보낼까요?", confirm: { text: "내일 봐요", note: "", yes: "보내기", language: "ko" } });
+    expect(told.takeover).toEqual({ id, line: "KakaoTalk ‘나와의 채팅’에 이 글을 보낼까요?", language: "ko", confirm: { text: "내일 봐요", note: "", yes: "보내기" } });
     // The agent is told what is asked; the text and the facts it is held to stay with the card and the request.
     expect(JSON.stringify(told.confirm)).not.toMatch(/내일 봐요|facts/);
     h.takeover.note({ id, asked: "thread" });
-    expect(h.shown.at(-1)).toEqual({ kind: "asking", id, threadId: 4, line: "KakaoTalk ‘나와의 채팅’에 이 글을 보낼까요?", asked: "thread", confirm: { text: "내일 봐요", note: "", yes: "보내기", language: "ko" } });
+    expect(h.shown.at(-1)).toEqual({ kind: "asking", id, threadId: 4, line: "KakaoTalk ‘나와의 채팅’에 이 글을 보낼까요?", asked: "thread", language: "ko", confirm: { text: "내일 봐요", note: "", yes: "보내기" } });
     await tick();
     expect(h.finals).toEqual([]);
     // Two answers at once, from the phone and the desktop, and one of them delivered twice.

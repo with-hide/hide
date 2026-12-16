@@ -226,7 +226,7 @@ if (!app.requestSingleInstanceLock()) {
               },
             }),
           cancel: () => tool.cancel(),
-          line: (action) => screenLine(action, language.t),
+          line: (action) => ({ line: screenLine(action, language.t), language: language.language }),
           confirmWords: (confirm) => confirmWords(confirm, language.t, language.language),
           journal: new FinalJournal(path.join(app.getPath("userData"), "ask-final.json"), (code) => log.event("ask.final_journal_failed", { code })),
           ended: (ids) => host.endScreenAsks(ids),

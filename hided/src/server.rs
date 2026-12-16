@@ -2801,7 +2801,7 @@ async fn scoped_client_loop(
                                         if let Some((id, asked)) = crate::app_cli::ask_for_screen(
                                             &mut result,
                                             conversation.is_some(),
-                                            |id, line, confirm| {
+                                            |id, ask| {
                                                 // The question waits only while the host
                                                 // instance holding the request runs (S7).
                                                 let host = id
@@ -2814,8 +2814,7 @@ async fn scoped_client_loop(
                                                     &cap.context.device_id,
                                                     &cap.pane_id,
                                                     (id, &host),
-                                                    line,
-                                                    confirm,
+                                                    ask,
                                                 )
                                             },
                                         ) {
