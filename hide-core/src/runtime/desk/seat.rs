@@ -405,7 +405,7 @@ pub(super) struct Send {
     pub thread: u64,
     pub adapter: AdapterId,
     pub text: String,
-    /// The conversation so far, for a session that starts new.
+    /// Only a draft has an initial prefix from a different conversation.
     pub carried: Option<String>,
     /// The other threads a new session is told of (D-04).
     pub recent: hide_desk::Recent,
@@ -932,7 +932,7 @@ impl SeatWorker {
                 .as_ref()
                 .is_some_and(|r| r.guide.needs_handover())
         {
-            super::summary::handover(&self.reporter.runtime, send.thread, send.tag)
+            self.reporter.handover(send.thread, send.tag)
         } else {
             None
         };

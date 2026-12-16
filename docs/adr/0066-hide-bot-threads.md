@@ -2,7 +2,7 @@
 
 - Status: Accepted
 - Date: 2026-12-02
-- Code: `hided/src/demand.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/overview.rs`, `hide-core/src/runtime/desk/thread_call/moved.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-platform/src/memory.rs`, `hide-core/src/runtime/desk/preload.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/thread_end.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/thread_tab.rs`, `hide-core/src/runtime/desk/opens.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
+- Code: `hided/src/demand.rs`, `hide-core/src/desk/carry.rs`, `hide-core/src/desk/carry/evidence.rs`, `hide-core/src/runtime/desk/summary.rs`, `hide-core/src/desk/thread_store.rs`, `hide-core/src/desk/thread_store/`, `hide-core/src/desk/bots.rs`, `hide-core/src/desk/bots/`, `hide-core/src/runtime/desk/bots.rs`, `hide-core/src/runtime/desk/bots/`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/runtime/desk/overview.rs`, `hide-core/src/runtime/desk/thread_call/moved.rs`, `hide-core/src/runtime/desk/seats.rs`, `hide-platform/src/memory.rs`, `hide-core/src/runtime/desk/preload.rs`, `hide-core/src/runtime/desk/seat.rs`, `hide-core/src/runtime/desk/worker.rs`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/thread_end.rs`, `hide-core/src/runtime/desk/parent.rs`, `hide-core/src/runtime/desk/ask.rs`, `hide-core/src/runtime/desk/thread_tab.rs`, `hide-core/src/runtime/desk/opens.rs`, `hided/src/thread_cli.rs`, `hided/src/desk_thread_call.rs`
 
 ## Context
 
@@ -25,6 +25,13 @@ Drafts and automation runs finish in the thread.
 Pages link items to threads even after paging.
 A new session's first prompt carries 64 KiB at most through that placement, with any cited summary, recent words and a read command if cut.
 Drafts and new topics omit previews.
+Both a room and a work thread keep recent words verbatim alongside cited decisions.
+The first prompt follows the actual order of messages and names the read command for a gap between the two.
+A room needs more than 32 KiB of new words beyond those already seen before another background update.
+One update reads up to 64 KiB of older message text, oldest first.
+For a single longer reply it reads separate excerpts from the start and end.
+After a failure, the next eligible turn needs more than 32 KiB of new words or a ten-minute interval.
+A fresh work session waits up to eight seconds, while an analysis that started in time can finish within sixty seconds and serve a later session if its sources still apply.
 See `runtime/desk/summary.rs` and with-hide/hide-private, `docs/desk-threads.md`, “Why a conversation carries on”.
 If the agent signs out, is disabled or goes missing, the operator can switch that room or thread alone, retaining text and queue.
 An empty `continue_with` send resumes waiting work once per intent.

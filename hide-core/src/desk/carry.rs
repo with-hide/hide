@@ -4,13 +4,26 @@
 use super::{Conversation, DeskItem, MAX_CARRIED_BYTES, MAX_TEXT_BYTES};
 use serde::{Deserialize, Serialize};
 
+mod evidence;
+
 pub(crate) const SUMMARY_BYTES: usize = 8 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Summary {
     pub topic: Option<u64>,
     pub cover: u64,
+    /// The last placement seen at the room update. Words kept verbatim
+    /// between cover and seen are not fresh changes on the next turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen: Option<u64>,
     pub text: String,
+}
+
+/// Only a later eligible turn can retry. No timer owns the conversation.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Retry {
+    pub through: u64,
+    pub at_ms: u64,
 }
 
 impl Summary {
@@ -102,20 +115,34 @@ impl Carry {
                 self.summary = self.candidate.take();
                 return false;
             }
+            if !delta
+                && !self.words.is_empty()
+                && (self.cut || self.bytes + text.len() > MAX_CARRIED_BYTES)
+            {
+                // A draft still has to locate the stored cover by place.
+                // Do not copy any more words while looking for it.
+                self.cut = true;
+                if self.candidate.is_none() {
+                    return false;
+                }
+                continue;
+            }
             if self.bytes + text.len() > MAX_TEXT_BYTES && !self.words.is_empty() {
                 self.cut = true;
                 return false;
             }
+            let text = if !delta && text.len() > MAX_CARRIED_BYTES {
+                self.cut = true;
+                &text[text.ceil_char_boundary(text.len() - MAX_CARRIED_BYTES)..]
+            } else {
+                text.as_str()
+            };
             self.bytes += text.len();
             self.words.push(Word {
                 id: item.id(),
                 author,
-                text: text.clone(),
+                text: text.to_owned(),
             });
-            if !delta && self.candidate.is_none() && self.bytes >= MAX_CARRIED_BYTES {
-                self.cut = true;
-                return false;
-            }
         }
         true
     }
@@ -127,17 +154,35 @@ impl Carry {
             .map(|w| w.author.len() + 3 + w.text.len())
             .sum::<usize>();
         !self.cut
-            && size.saturating_sub(1) + self.summary.as_ref().map_or(0, |s| s.text.len() + 1)
+            && size.saturating_sub(1)
+                + self.summary.as_ref().map_or(0, |s| {
+                    s.text.len() + 1 + "Sources: hide thread read ".len() + 20 + 1
+                })
                 <= MAX_CARRIED_BYTES
     }
 
-    pub(crate) fn finish(self, earlier: Option<u64>) -> Option<String> {
+    pub(crate) fn bytes_since(&self, at: u64) -> usize {
+        self.words
+            .iter()
+            .take_while(|w| w.id != at)
+            .map(|w| w.text.len())
+            .sum()
+    }
+
+    pub(crate) fn finish(self, thread: u64) -> Option<String> {
         if self.words.is_empty() && self.summary.is_none() {
             return None;
         }
-        let mut out = earlier
-            .map(|n| format!("Earlier messages: hide thread read {n}\n"))
-            .unwrap_or_default();
+        let fits = self.fits();
+        let mut out = match &self.summary {
+            Some(summary) if !fits => format!(
+                "Some messages between the summary and the recent words are missing. Read them with hide thread read {thread} --after {}.\n",
+                summary.cover
+            ),
+            Some(_) => format!("Sources: hide thread read {thread}\n"),
+            None if !fits => format!("Earlier messages: hide thread read {thread}\n"),
+            None => String::new(),
+        };
         if let Some(summary) = self.summary {
             out.push_str(&summary.text);
             if !self.words.is_empty() {
@@ -165,95 +210,5 @@ impl Carry {
             out.push_str(&word.text[cut..]);
         }
         Some(out)
-    }
-}
-
-#[derive(Deserialize)]
-struct Answer {
-    lines: Vec<Line>,
-}
-
-#[derive(Deserialize)]
-struct Line {
-    item: String,
-    text: String,
-    quote: String,
-}
-
-impl Carry {
-    /// Keep a recent suffix verbatim for a work handover. A room checkpoint
-    /// consumes the full delta so a short next turn cannot trigger it again.
-    pub(crate) fn summarize(
-        &self,
-        thread: u64,
-        topic: Option<u64>,
-        work: bool,
-        ask: impl FnOnce(String, serde_json::Value, u64) -> Option<serde_json::Value>,
-    ) -> Option<Summary> {
-        use crate::labels::analysis::mask;
-        use serde_json::json;
-        let mut recent = 0;
-        let mut bytes = 0;
-        if work && self.words.len() > 1 {
-            for word in &self.words {
-                bytes += word.text.len() + word.author.len() + 3;
-                if recent > 0 && bytes > MAX_CARRIED_BYTES / 2 {
-                    break;
-                }
-                recent += 1;
-            }
-        }
-        let delta = self.words.get(recent..)?;
-        let cover = delta.first()?.id;
-        let previous = self.summary.as_ref().map(|s| mask(&s.text));
-        let messages: Vec<_> = delta.iter().rev().map(|word| {
-            json!({"item":word.id.to_string(),"author":word.author,"words":mask(&word.text)})
-        }).collect();
-        let input =
-            json!({"previous":previous,"messages":messages,"earlier_missing":self.cut}).to_string();
-        let schema = json!({
-            "type":"object","required":["lines"],"additionalProperties":false,
-            "properties":{"lines":{"type":"array","items":{
-                "type":"object","additionalProperties":false,"required":["item","text","quote"],
-                "properties":{"item":{"type":"string"},"text":{"type":"string"},"quote":{"type":"string"}}
-            }}}
-        });
-        let answer: Answer = serde_json::from_value(ask(input, schema, cover)?).ok()?;
-        let mut text = String::new();
-        for line in answer.lines {
-            let item = line.item.parse::<u64>().ok()?;
-            let source = format!("#{thread}:{item} ");
-            let quote = line.quote.trim();
-            if quote.is_empty()
-                || quote.contains(['\r', '\n'])
-                || line.text.contains(['\r', '\n'])
-                || !(messages.iter().any(|m| {
-                    m["item"] == line.item
-                        && m["words"]
-                            .as_str()
-                            .is_some_and(|words| words.contains(quote))
-                }) || previous.as_ref().is_some_and(|notes| {
-                    notes.lines().any(|s| {
-                        s.strip_prefix(&source)
-                            .and_then(|s| s.split_once(" “"))
-                            .and_then(|(_, words)| words.strip_suffix('”'))
-                            == Some(quote)
-                    })
-                }))
-            {
-                return None;
-            }
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            // Reserve the opening delimiter for the verbatim evidence. A
-            // later update must never cite the generated description.
-            let description = mask(&line.text).replace('“', "\"");
-            text.push_str(&format!("{source}{description} “{quote}”"));
-            if text.len() > SUMMARY_BYTES {
-                return None;
-            }
-        }
-        (!text.is_empty()).then_some(Summary { topic, cover, text })
     }
 }

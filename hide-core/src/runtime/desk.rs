@@ -2296,14 +2296,7 @@ impl Runtime {
         }
         // A process opened before a draft knew neither its starting
         // message nor the limit that puts on its recent previews.
-        let first_post = self.desk.threads.body(thread).is_some_and(|body| {
-            body.conversation.items.is_empty() && body.conversation.initial.is_some()
-        });
-        let carried = if open && !first_post {
-            None
-        } else {
-            opening.carried
-        };
+        let carried = opening.carried;
         let sent = if opening.bot.brief.conversation && kind == hide_desk::commands::Kind::Message {
             self.desk_with_changes(thread, sent, open || opening.resume.is_some())
         } else {
@@ -2937,7 +2930,7 @@ impl Runtime {
     /// box (mission-132), refused while a bot cannot take it: its next turn
     /// opens a new session in that profile's account, carrying the
     /// conversation as a session that could not be loaded again does
-    /// (`seat::Send::carried`), and a line in the conversation says so. The
+    /// (`summary::handover`), and a line in the conversation says so. The
     /// turn under way, if any, ends in the process it started in; the seat's
     /// runner ends that process before the next turn
     /// (`seat::SeatWorker::send`). Whether it moved.
@@ -9323,11 +9316,11 @@ mod tests {
         let next = sent(&received);
         assert_eq!(next.resume, None);
         assert!(
-            next.carried
+            next.fresh_words(&runtime)
                 .as_deref()
                 .is_some_and(|carried| carried.contains("Operator: /context")),
             "{:?}",
-            next.carried
+            next.fresh_words(&runtime)
         );
         // The new session hears the guide with that message, so it is the
         // one loaded after the next end.

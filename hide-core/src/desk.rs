@@ -911,6 +911,8 @@ pub(crate) struct ThreadResult {
 pub(crate) struct Conversation {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<Summary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_retry: Option<carry::Retry>,
     /// A conversation's received results. A present key with no text is a
     /// receipt, kept across paging until the originating thread is removed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -941,6 +943,8 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
         #[serde(default)]
         summary: serde_json::Value,
         #[serde(default)]
+        summary_retry: serde_json::Value,
+        #[serde(default)]
         results: Vec<ThreadResult>,
         #[serde(default)]
         initial: Option<String>,
@@ -956,6 +960,7 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
     let loose = Loose::deserialize(deserializer)?;
     Ok(Conversation {
         summary: Summary::read(loose.summary),
+        summary_retry: serde_json::from_value(loose.summary_retry).ok(),
         results: loose.results,
         initial: loose.initial,
         generation: loose.generation,
@@ -1023,6 +1028,7 @@ impl Conversation {
     pub(crate) fn push(&mut self, item: DeskItem) {
         if matches!(item, DeskItem::Topic { .. }) {
             self.summary = None;
+            self.summary_retry = None;
         }
         self.items.push(item);
         self.trim();
@@ -1130,21 +1136,17 @@ impl Conversation {
         if self.summary.as_ref().is_some_and(|s| s.cover == id) {
             self.summary = None;
         }
+        if self.summary_retry.as_ref().is_some_and(|r| r.through == id) {
+            self.summary_retry = None;
+        }
         self.items.retain(|item| item.id() != id);
     }
 
-    /// The operator's messages and the replies, newest last, as the next
-    /// agent reads them; the oldest are left out past
-    /// [`MAX_CARRIED_BYTES`].
+    #[cfg(test)]
     pub(crate) fn carried(&self) -> Option<String> {
         let mut carry = self.carry();
         carry.take(&self.items);
-        carry.finish(None).or_else(|| {
-            self.topic()
-                .is_none()
-                .then(|| self.initial.clone())
-                .flatten()
-        })
+        carry.finish(1)
     }
 }
 
@@ -2694,7 +2696,7 @@ mod tests {
         let mut carry = super::Carry::default();
         let latest = "가".repeat(24_000) + "끝";
         assert!(!carry.take(&[user(8, "earlier"), user(5, &latest)]));
-        let text = carry.finish(Some(123)).unwrap();
+        let text = carry.finish(123).unwrap();
         assert!(text.len() <= 64 * 1024);
         assert!(text.starts_with("Earlier messages: hide thread read 123\nOperator: "));
         assert!(text.ends_with("끝"));
@@ -3558,7 +3560,10 @@ mod tests {
             files: Vec::new(),
         });
         let carried = conversation.carried().unwrap();
-        assert_eq!(carried, "Operator: what runs now?\nCodex: two sessions");
+        assert_eq!(
+            carried,
+            "Earlier messages: hide thread read 1\nOperator: what runs now?\nCodex: two sessions"
+        );
     }
 
     /// A queued spawn that names a profile is stored so that Desk 1.2.4

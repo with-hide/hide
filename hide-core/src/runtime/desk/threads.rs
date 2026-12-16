@@ -2311,14 +2311,12 @@ impl Runtime {
         };
         let (carried, resume, retell, known) = match line {
             Some((line, body)) => (
-                if line.is_conversation() {
-                    let mut carry = body.conversation.carry();
-                    let cut = !carry.take(&body.conversation.items)
-                        || !carry.fits()
-                        || !body.conversation.archive.empty();
-                    carry.finish(cut.then_some(line.number))
+                // A branch alone brings a prefix from another thread. The
+                // seat reads its own words only after a fresh session opens.
+                if body.conversation.items.is_empty() && body.conversation.archive.empty() {
+                    body.conversation.initial.clone()
                 } else {
-                    body.conversation.carried()
+                    None
                 },
                 line.session.clone(),
                 line.session.is_some() && line.guide.as_deref() != Some(guide.as_str()),

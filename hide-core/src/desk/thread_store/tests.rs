@@ -1792,6 +1792,24 @@ fn a_branch_reads_the_topic_and_summary_at_its_placement_even_after_restart() {
     );
     assert!(!text.contains("later") && !text.contains("acknowledged"));
     assert_eq!(text.matches("draft only").count(), 1);
+    // Read the cited source on the earlier page. Item 6 was placed
+    // before item 4 and belongs on this page as well.
+    let page = body
+        .window(
+            Some(dir.path()),
+            &crate::model::DeskThreadRead {
+                before: Some(4),
+                ..Default::default()
+            },
+            65536,
+        )
+        .unwrap();
+    assert!(
+        page.items
+            .iter()
+            .any(|item| matches!(item, DeskItem::User { id: 3, text, .. } if text == "draft only"))
+    );
+    assert_eq!(page.items.last().unwrap().id(), 6);
     disk["conversation"]["summary"] = serde_json::json!({"cover":"unreadable"});
     let body: ThreadBody = serde_json::from_value(disk).unwrap();
     let raw = body.initial(Some(4), false)(None).unwrap().carried.unwrap();
@@ -1813,6 +1831,7 @@ fn a_checkpoint_and_topic_in_older_parts_survive_a_disk_round_trip() {
     record.summary = Some(crate::desk::Summary {
         topic: Some(2),
         cover: 6,
+        seen: None,
         text: "#1:3 draft only".into(),
     });
     record.push(user(4, "later correction", 5));
@@ -1840,4 +1859,33 @@ fn a_checkpoint_and_topic_in_older_parts_survive_a_disk_round_trip() {
         assert!(!text.contains("private past") && !text.contains("covered words"));
         assert_eq!(text.matches("draft only").count(), 1);
     }
+}
+
+#[test]
+fn a_single_long_reply_cannot_block_the_next_update_or_join_unrelated_quotes() {
+    let large = format!(
+        "keep this{}middle{}draft only",
+        "한".repeat(14000),
+        "글".repeat(14000)
+    );
+    let mut carry = crate::desk::Carry::default();
+    carry.read_delta(&[reply(7, &large, vec![]), user(5, "latest correction", 8)]);
+    let summary = carry
+        .summarize(1, None, |input, _, cover| {
+            assert_eq!(cover, 7);
+            let request: serde_json::Value = serde_json::from_str(&input).unwrap();
+            let rows = request["messages"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            let start = rows[0]["words"].as_str().unwrap();
+            let end = rows[1]["words"].as_str().unwrap();
+            assert!(start.starts_with("keep this") && end.ends_with("draft only"));
+            assert!(start.len() + end.len() <= 65536);
+            assert!(!input.contains("middle") && !input.contains("latest correction"));
+            Ok(serde_json::json!({"lines":[
+                {"item":"7","text":"reject the splice","quote":"한글"},
+                {"item":"7","text":"wait","quote":"draft only"}
+            ]}))
+        })
+        .unwrap();
+    assert_eq!(summary.text, "#1:7 wait “draft only”");
 }

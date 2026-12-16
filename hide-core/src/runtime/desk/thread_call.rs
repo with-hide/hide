@@ -2631,7 +2631,7 @@ pub(super) mod tests {
             (resumed.adapter, resumed.text.as_str()),
             (AdapterId::PI, "waiting")
         );
-        assert!(resumed.carried.as_deref().unwrap().contains("initial"));
+        assert!(resumed.fresh_words(&runtime).unwrap().contains("initial"));
         assert_eq!(call(&mut runtime, choose), Ok(json!({"thread":1})));
         opened(&mut runtime, AdapterId::PI);
         runtime.test_seat_report(SeatReport::TurnEnded {
