@@ -379,6 +379,12 @@ mod tests {
                 .contains(&format!("#{n}:{source} "))
         );
         let kept = record.summary.clone();
+        assert!(record.carried().unwrap().contains("Operator: more"));
+        let short = record.next_id();
+        record.push(user(short, "still draft only"));
+        rt.desk_summarize_room(n);
+        assert!(rt.desk.summarizing.is_empty());
+        let record = &mut rt.desk.threads.body_mut(n).unwrap().conversation;
         let next = record.next_id();
         record.push(user(next, &"b".repeat(32769)));
         // A waiting message keeps the room busy even without a live turn.
@@ -400,13 +406,31 @@ mod tests {
         let mut rt = shared.lock().unwrap();
         let record = &rt.desk.threads.body(n).unwrap().conversation;
         assert_eq!(record.summary, kept);
-        ai.respond(answer(source));
+        // A short next turn cannot spend another request on a failed prefix.
+        let record = &mut rt.desk.threads.body_mut(n).unwrap().conversation;
+        let id = record.next_id();
+        record.push(user(id, "short"));
+        rt.desk_summarize_room(n);
+        assert!(rt.desk.summarizing.is_empty());
+        let record = &mut rt.desk.threads.body_mut(n).unwrap().conversation;
+        let id = record.next_id();
+        record.push(user(id, &"d".repeat(32769)));
+        let id = record.next_id();
+        record.push(user(id, "correction: blue"));
+        ai.respond(json!({"lines":[
+            {"item":source.to_string(),"quote":"drafts only","text":"imprecise"},
+            {"item":short.to_string(),"quote":"draft only","text":"still on hold"},
+            {"item":next.to_string(),"quote":"invented","text":"unsafe"}
+        ]}));
         rt.desk_summarize_room(n);
         drop(rt);
         settle();
         let mut rt = shared.lock().unwrap();
         let record = &mut rt.desk.threads.body_mut(n).unwrap().conversation;
-        assert_eq!(record.summary.as_ref().unwrap().cover, next);
+        let updated = &record.summary.as_ref().unwrap().text;
+        assert!(updated.contains(&kept.unwrap().text));
+        assert!(updated.contains("still on hold") && !updated.contains("unsafe"));
+        assert!(record.carried().unwrap().contains("correction: blue"));
         let more = record.next_id();
         record.push(user(more, &"c".repeat(32769)));
         ai.respond(answer(source));
@@ -473,6 +497,18 @@ mod tests {
             fallback.contains(&format!("hide thread read {n}")) && fallback.contains("do not send")
         );
         assert!(!fallback.contains("draft only") && !fallback.contains("current prompt"));
+        // A failed handover is not re-billed on every immediate reopen.
+        assert_eq!(fresh(), fallback);
+        assert_eq!(ai.requests().len(), 1);
+        let mut rt = shared.lock().unwrap();
+        let record = &mut rt.desk.threads.body_mut(n).unwrap().conversation;
+        let current = record.items.pop().unwrap();
+        let extra = record.next_id();
+        record.push(user(extra, &"y".repeat(32769)));
+        let final_id = record.next_id();
+        record.push(user(final_id, "latest: hold"));
+        record.push(current);
+        drop(rt);
         ai.respond(answer(old));
         let text = fresh();
         assert!(
@@ -481,8 +517,9 @@ mod tests {
         );
         assert_eq!(text.matches("do not send").count(), 1);
         assert!(!text.contains("current prompt") && text.len() <= 65536);
-        assert_eq!(fresh(), text);
+        assert!(text.contains("latest: hold") && text.contains(&format!("--after {old}")));
         assert_eq!(ai.requests().len(), 2);
+        assert!(!ai.requests()[1].contains("xxxxx"));
 
         // The core can know the process is open before the adapter has
         // accepted its first ordinary prompt. Only Guide knows what it owes.
@@ -497,5 +534,94 @@ mod tests {
         assert!(next.carried.is_none());
         assert!(!next.recent.threads.is_empty());
         assert_eq!(next.recent, rt.desk_recent_threads(n));
+    }
+    #[test]
+    fn a_full_worker_and_an_oversize_answer_leave_the_room_readable() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, orders) = started(root.path());
+        let ai = Harness::new();
+        let shared = connect(runtime, &ai);
+        let mut rt = shared.lock().unwrap();
+        call(
+            &mut rt,
+            json!({"send":{"source":"conversation","text":"draft only"}}),
+        )
+        .unwrap();
+        let send = sent(&orders);
+        let n = send.thread;
+        opened(&mut rt, send.adapter);
+        let record = &mut rt.desk.threads.body_mut(n).unwrap().conversation;
+        let id = record.items.last().unwrap().id();
+        let next = record.next_id();
+        record.push(user(next, &"a".repeat(32769)));
+        let last = record.next_id();
+        record.push(user(last, "recent"));
+        rt.desk.summarizing.extend(1..=8);
+        assert!(!rt.desk.summarizing.contains(&n));
+        rt.test_seat_report(SeatReport::TurnEnded {
+            tag: send.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert!(!rt.desk.summarizing.contains(&n));
+        rt.desk.summarizing.clear();
+        let mut large = answer(id);
+        large["lines"][0]["text"] = json!("한".repeat(2731));
+        ai.respond(large);
+        rt.desk_summarize_room(n);
+        drop(rt);
+        crate::runtime::tests::wait_for("oversize answer", || {
+            shared.lock().unwrap().desk.summarizing.is_empty()
+        });
+        let rt = shared.lock().unwrap();
+        assert_eq!(ai.requests().len(), 1);
+        let record = &rt.desk.threads.body(n).unwrap().conversation;
+        assert!(record.summary.is_none());
+        assert!(record.carried().unwrap().contains("recent"));
+    }
+
+    #[test]
+    fn a_fresh_seat_can_use_a_checkpoint_inside_an_older_part() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, orders) = started(root.path());
+        let ai = Harness::new();
+        let shared = connect(runtime, &ai);
+        let mut rt = shared.lock().unwrap();
+        call(&mut rt, json!({"send":{"text":"continue"}})).unwrap();
+        let send = sent(&orders);
+        let n = send.thread;
+        let body = rt.desk.threads.body_mut(n).unwrap();
+        let record = &mut body.conversation;
+        let current = record.items.pop().unwrap();
+        let old = record.next_id();
+        record.push(user(old, "draft only"));
+        let fill = record.next_id();
+        record.push(user(fill, &"x".repeat(60000)));
+        for _ in 0..610 {
+            let id = record.next_id();
+            record.push(user(id, "newer words"));
+        }
+        record.push(current);
+        assert!(!record.items.iter().any(|i| i.id() == fill));
+        drop(rt);
+        ai.respond(answer(old));
+        let fresh = || handover(&Arc::downgrade(&shared), n, send.tag).unwrap();
+        let text = fresh();
+        assert!(text.contains(&format!("#{n}:{old} ")) && text.contains("newer words"));
+        assert_eq!(fresh(), text);
+        assert_eq!(ai.requests().len(), 1);
+        let mut rt = shared.lock().unwrap();
+        let body = rt.desk.threads.body_mut(n).unwrap();
+        assert_eq!(body.conversation.summary.as_ref().unwrap().cover, fill);
+        // Staged parts are read like published ones. Do not walk unbounded
+        // history even when a long series of small messages still fits.
+        for _ in 0..3500 {
+            let id = body.conversation.next_id();
+            body.conversation.push(user(id, "z"));
+        }
+        assert!(body.conversation.archive.parts > 32);
+        let mut history = History::from(&rt, rt.desk.threads.body(n).unwrap(), None).unwrap();
+        history.read();
+        assert!(history.carry.cut && history.carry.summary.is_none());
+        assert!(history.carry.words.len() <= 32 * 100 + 500);
     }
 }

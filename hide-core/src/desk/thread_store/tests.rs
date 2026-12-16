@@ -1783,6 +1783,7 @@ fn a_branch_reads_the_topic_and_summary_at_its_placement_even_after_restart() {
     };
     assert!(through(1).contains("old topic"));
     assert!(!through(3).contains("old topic"));
+    assert!(!through(3).contains("Earlier messages"));
     assert!(!through(3).contains("acknowledged"));
     let text = through(4);
     assert!(
