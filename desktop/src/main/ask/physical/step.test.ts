@@ -155,12 +155,12 @@ async function run(action: ScreenAction, w: World, stop = { stopped: false, rest
 const acts = (w: World) => w.log.filter((line) => /^(click|wheel) /.test(line));
 
 describe("a screen step the operator allowed", () => {
-  it("finds the target again, clicks it once, leaves its effect to a read, and puts the front window and the pointer back", async () => {
+  it("moves onto the checked point before clicking it once, then restores the front window and pointer", async () => {
     const w = world();
     const outcome = await run(click, w);
     expect(outcome).toMatchObject({ outcome: "unconfirmed", restored: true, refocused: 0 });
     expect(outcome.did).toContain('clicked "Search" once');
-    expect(w.log).toEqual([`focus ${TARGET.id}`, "click 470,130", `focus ${OTHER.id}`, "move 5,6 restoring"]);
+    expect(w.log).toEqual([`focus ${TARGET.id}`, "move 470,130", "click 470,130", `focus ${OTHER.id}`, "move 5,6 restoring"]);
     expect(w.front).toBe(OTHER.id);
   });
 
@@ -212,7 +212,7 @@ describe("a screen step the operator allowed", () => {
   it("puts the target in front after the mini moved, never acting on the window the mini gave the front to", async () => {
     const w = world({ front: TARGET.id, miniGivesFrontTo: OTHER.id });
     expect((await run(click, w)).outcome).toBe("unconfirmed");
-    expect(w.log.slice(0, 2)).toEqual([`focus ${TARGET.id}`, "click 470,130"]);
+    expect(w.log.slice(0, 3)).toEqual([`focus ${TARGET.id}`, "move 470,130", "click 470,130"]);
   });
 
   it("reads the window again when the front was taken during the read, and sees what changed meanwhile", async () => {
@@ -333,6 +333,13 @@ describe("what a screen step never does", () => {
   it("fails when the target window is gone", async () => {
     const w = world({ windows: [OTHER] });
     expect(await run(click, w)).toMatchObject({ code: "window_gone", did: "failed (window_gone): nothing was done" });
+  });
+
+  it("restores without clicking when stopped during the move or as it finishes", async () => {
+    for (const w of [world({ cutOn: "move 470,130" }), world({ stopOn: "move 470,130" })]) {
+      expect(await run(click, w)).toMatchObject({ outcome: "stopped", did: "stopped by the operator: nothing was done", restored: true });
+      expect(w.log).toEqual([`focus ${TARGET.id}`, "move 470,130", `focus ${OTHER.id}`, "move 5,6 restoring"]);
+    }
   });
 
   it("stops before acting on 멈추기, and says a click cut off by it may have gone", async () => {
