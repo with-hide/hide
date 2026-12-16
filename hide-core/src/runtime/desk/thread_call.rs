@@ -4022,22 +4022,37 @@ pub(super) mod tests {
                     .cloned()
                     .collect()
             };
-            assert_eq!(page(&mut runtime, hotkey)["agent"], "claude", "nothing moves while they wait");
+            assert_eq!(
+                page(&mut runtime, hotkey)["agent"],
+                "claude",
+                "nothing moves while they wait"
+            );
             assert!(lines(&mut runtime).is_empty());
             assert!(sends(&received).is_empty(), "the answer under way goes on");
             done(&mut runtime, seat, first.tag);
             let (seat, second) = sends(&received).pop().expect("the second went");
-            assert_eq!(second.adapter, AdapterId::CLAUDE, "sent before the pick changed");
+            assert_eq!(
+                second.adapter,
+                AdapterId::CLAUDE,
+                "sent before the pick changed"
+            );
             assert!(lines(&mut runtime).is_empty());
             done(&mut runtime, seat, second.tag);
             let (_, third) = sends(&received).pop().expect("the third went");
             assert_eq!(third.adapter, AdapterId::CODEX);
-            assert!(third.carried.is_some(), "the new session carries the conversation");
+            assert!(
+                third.carried.is_some(),
+                "the new session carries the conversation"
+            );
             let moved = lines(&mut runtime);
             assert_eq!(moved.len(), 1, "one line says it moved");
             assert_eq!(moved[0]["agent"], "codex");
             assert_eq!(page(&mut runtime, hotkey)["agent"], "codex");
-            assert_eq!(page(&mut runtime, room)["agent"], "claude", "a room thread keeps its agent");
+            assert_eq!(
+                page(&mut runtime, room)["agent"],
+                "claude",
+                "a room thread keeps its agent"
+            );
             // The same pick again moves nothing more.
             call(&mut runtime, ask("넷째")).unwrap();
             assert_eq!(lines(&mut runtime).len(), 1);

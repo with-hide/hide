@@ -1826,7 +1826,10 @@ impl Runtime {
         // box's on its first reply once the reply is admitted, and keeps it.
         let (agent, profile) = match pick.and_then(|pick| Some((pick.agent?, pick.profile))) {
             Some((agent, profile)) => (agent, profiles::kept(profile)),
-            None => (line.agent.or(selected).ok_or("no_agent")?, line.profile.clone()),
+            None => (
+                line.agent.or(selected).ok_or("no_agent")?,
+                line.profile.clone(),
+            ),
         };
         let stopped = self.desk_message_agent(agent, profile.as_deref(), true, false)?;
         let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text);
