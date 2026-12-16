@@ -10,9 +10,10 @@
 
 import { ASK_BUNDLE_VERSION, ASK_LIMITS, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPickedElement, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
+import { ENTRY_ROLES, PAGE_ROLES, ROWS_ROLES, nodesWhere, samePlace } from "./act/find";
 import { findNodeByPath, type PickElement } from "./pick";
 import { area, intersect } from "./rect";
-import { CONTROL_ROLES, foldRole, nodeRole, ownText, repeatsInnerText, shownAtPress } from "./roles";
+import { CONTROL_ROLES, foldRole, innerText, nodeRole, ownText, repeatsInnerText, shownAtPress } from "./roles";
 
 /** agent-desktop's action names as the bundle spells them. */
 const ACTIONS: Readonly<Record<string, string>> = { Click: "click", SetValue: "set-value", TypeText: "type", Scroll: "scroll", Select: "select", Toggle: "toggle", Expand: "expand", Collapse: "collapse" };
@@ -82,6 +83,37 @@ export function addressOf(tree: AdNode): string | null {
 
 type Drafted = AskPiece & { structural: boolean };
 
+/** An element given to the reader, with the line that shows it and the node it was read from. */
+type Offered = { element: AskElement; piece: Drafted; node: AdNode };
+
+const takesClick = (node: AdNode): boolean => (node.available_actions ?? []).includes("Click");
+const unnamed = (node: AdNode): boolean => clean(node.name) === "" && clean(node.description) === "";
+
+/**
+ * What of the window a person presses, by its ref: a control, an entry of a
+ * list (a row, an item, whatever a list holds, since macOS reads a page's
+ * entry as a plain group), or anything else the reader says takes a click,
+ * such as a page's row drawn as a plain group. Never the window, a page or a
+ * list itself, which are pressed through what they hold; and never a part
+ * with no name that a person does not read as one thing: one whose only part
+ * is given already (a wrapper), or one that holds a list or a page (a pane).
+ */
+function isOffered(node: AdNode, role: string, inList: boolean): boolean {
+  if (node.ref_id === undefined || role === "window" || PAGE_ROLES.has(role) || ROWS_ROLES.has(role)) return false;
+  if (CONTROL_ROLES.has(role) || ENTRY_ROLES.has(role) || inList) return true;
+  if (!takesClick(node)) return false;
+  if (!unnamed(node)) return true;
+  return !wraps(node) && nodesWhere(node, (part) => part !== node && (ROWS_ROLES.has(part.role) || PAGE_ROLES.has(part.role))).length === 0;
+}
+
+/** Whether `node`'s only part, down a line of only parts, is one given already (`isOffered`). */
+function wraps(node: AdNode): boolean {
+  const kids = node.children ?? [];
+  if (kids.length !== 1) return false;
+  const only = kids[0]!;
+  return isOffered(only, nodeRole(only), ROWS_ROLES.has(nodeRole(node))) || wraps(only);
+}
+
 /** Whether any ancestor along `path` in `tree` is a `webarea` (so element subtrees keep web-list semantics). */
 function ancestorInWeb(tree: AdNode, id: string): boolean {
   if (!id) return tree.role === "webarea";
@@ -114,7 +146,8 @@ export function buildBundle(input: BundleInput): AskBundle {
   };
   const bounds = (b: AdRect | undefined): AskBounds | null => (b ? { screen: rect(b), window: rect({ ...b, x: b.x - win.x, y: b.y - win.y }) } : null);
 
-  const visit = (node: AdNode, depth: number, labelAbove: string, inWeb: boolean) => {
+  // `outer`: the nearest element given above `node`, which a part with no name of its own at the same place is one with.
+  const visit = (node: AdNode, depth: number, labelAbove: string, inWeb: boolean, inList: boolean, outer: Offered | null) => {
     const role = nodeRole(node);
     const states = node.states ?? [];
     const kids = node.children ?? [];
@@ -129,7 +162,7 @@ export function buildBundle(input: BundleInput): AskBundle {
     if (region && !node.bounds && role !== "window") {
       // With no place on the screen it cannot be shown to lie in the region: a control or a leaf is left out and counted, a container walked.
       if (kids.length === 0 || CONTROL_ROLES.has(role)) drop("unplaced");
-      else for (const child of kids) visit(child, depth, labelAbove, web);
+      else for (const child of kids) visit(child, depth, labelAbove, web, ROWS_ROLES.has(role), outer);
       return;
     }
     if (region && node.bounds && role !== "window") {
@@ -137,7 +170,7 @@ export function buildBundle(input: BundleInput): AskBundle {
       if (!inside) {
         // Nothing of it is in the region: a control or a leaf goes, a container is walked for what is.
         if (kids.length === 0 || CONTROL_ROLES.has(role)) drop("outside");
-        else for (const child of kids) visit(child, depth, labelAbove, web);
+        else for (const child of kids) visit(child, depth, labelAbove, web, ROWS_ROLES.has(role), outer);
         return;
       }
       const covered = area(node.bounds) > 0 ? area(inside) / area(node.bounds) : 1;
@@ -145,7 +178,18 @@ export function buildBundle(input: BundleInput): AskBundle {
       coverage = { coverage: full ? "full" : "partial", covered: Math.round(covered * 100) / 100, confidence: full ? 1 : 0.5 };
     }
     let text = clean(ownText(node, role));
-    const control = CONTROL_ROLES.has(role) && node.ref_id !== undefined;
+    let control = isOffered(node, role, inList);
+    // A part with no name that only takes a click, where an element above it stands, is that element to a person: a
+    // row and the part inside it a click lands on. The element is pressed there, since a press on a part reaches what
+    // holds it and not the other way; a control above keeps its own press.
+    if (control && outer && !CONTROL_ROLES.has(role) && !ENTRY_ROLES.has(role) && !inList && unnamed(node) && samePlace(node.bounds, outer.node.bounds)) {
+      control = false;
+      if (!CONTROL_ROLES.has(outer.node.role)) {
+        outer.element.ref = node.ref_id!;
+        outer.piece.ref = node.ref_id!;
+        if (focus?.ref === outer.node.ref_id) focus.ref = node.ref_id!;
+      }
+    }
     // A label inside a control that only repeats the control's name is said once.
     if (text && labelAbove && labelAbove.includes(text) && !control) {
       drop("duplicate");
@@ -155,10 +199,13 @@ export function buildBundle(input: BundleInput): AskBundle {
     const kept = states.filter((state) => KEPT_STATES.has(state)).sort();
     const value = VALUED.has(role) ? clean(node.value) : "";
     let piece: Drafted | null = null;
+    let offered: Offered | null = null;
     if (control) {
       const actions = (node.available_actions ?? []).map((action) => ACTIONS[action]).filter((action): action is string => action !== undefined);
       if (PRESSABLE.has(role) && !actions.includes("click")) actions.unshift("click");
-      const element: AskElement = { ref: node.ref_id!, role: foldRole(role), name: cut(text, ASK_LIMITS.nameChars), actions, bounds: bounds(node.bounds), visible };
+      // One with no name is called by the words in it, as a person reads it; its line leaves them to the lines below.
+      const name = text || clean(innerText(node)).replace(/\s+/g, " ");
+      const element: AskElement = { ref: node.ref_id!, role: foldRole(role), name: cut(name, ASK_LIMITS.nameChars), actions, bounds: bounds(node.bounds), visible };
       if (value) element.value = cut(value, ASK_LIMITS.valueChars);
       if (kept.length > 0) element.states = kept;
       elements.push(element);
@@ -166,6 +213,7 @@ export function buildBundle(input: BundleInput): AskBundle {
       piece = { role: element.role, text: cut(text, ASK_LIMITS.pieceChars), depth, ref: element.ref, bounds: element.bounds, visible, structural: false, ...coverage };
       if (element.value) piece.value = element.value;
       if (kept.length > 0) piece.states = kept;
+      offered = { element, piece, node };
     } else if (text && role !== "window") {
       // A container whose name only repeats the words inside it keeps its place and loses the name.
       if (repeatsInnerText(node, text)) {
@@ -181,13 +229,14 @@ export function buildBundle(input: BundleInput): AskBundle {
     }
     if (piece) pieces.push(piece);
     const below = piece ? depth + 1 : depth;
-    for (const child of kids) visit(child, below, control ? text : "", web);
+    // A part with no line of its own passes on the words above it, so a label two parts down is said once too.
+    for (const child of kids) visit(child, below, control ? text : piece ? "" : labelAbove, web, ROWS_ROLES.has(role), offered ?? outer);
   };
   const root = picked ? findNodeByPath(input.snapshot.tree, picked.id) : input.snapshot.tree;
   // The element was found in this same snapshot, so its path always resolves; one that does not is a host bug, not a smaller pick.
   if (!root) throw new Error("the picked element is not in the snapshot it was found in");
   const rootInWeb = picked ? ancestorInWeb(input.snapshot.tree, picked.id) : false;
-  visit(root, 0, "", rootInWeb);
+  visit(root, 0, "", rootInWeb, false, null);
 
   let kept = prune(pieces);
   // Over the cap: what did not show goes first, from the top, then the oldest lines from the top, never the newest at

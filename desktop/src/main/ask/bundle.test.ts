@@ -139,6 +139,63 @@ describe("the ask bundle", () => {
     expect(hidden.completeness.dropped).toEqual({ offscreen: 4 });
   });
 
+  it("gives every row and part a person presses a ref, called by its words, and one part once", () => {
+    const text = (value: string, y: number): AdNode => ({ role: "statictext", value, bounds: box(120, y + 5, 100, 18) });
+    // A sidebar as Slack's reads on macOS: a tree whose entry has a part with no name inside it, where a click lands.
+    const entry = (name: string, ref: number, y: number): AdNode => ({
+      role: "treeitem",
+      ref_id: `@s1:t${ref}`,
+      name,
+      available_actions: ["Click", "Expand", "Collapse"],
+      states: ref === 1 ? ["selected"] : [],
+      bounds: box(110, y, 300, 28),
+      children: [{ role: "group", ref_id: `@s1:g${ref}`, available_actions: ["Click"], bounds: box(118, y, 284, 28), children: [text(name, y)] }],
+    });
+    // A page's rows drawn as plain groups with no name, that take a click.
+    const row = (words: string, ref: number, y: number): AdNode => ({ role: "group", ref_id: `@s1:r${ref}`, available_actions: ["Click"], bounds: box(110, y, 300, 28), children: [text(words, y)] });
+    const tree: AdNode = {
+      role: "window",
+      bounds: box(100, 50, 800, 600),
+      children: [
+        // A pane that takes a click (Chromium's click ancestor) and holds a list: pressed through what it holds.
+        {
+          role: "group",
+          ref_id: "@s1:pane",
+          available_actions: ["Click"],
+          bounds: box(100, 60, 320, 200),
+          children: [{ role: "outline", ref_id: "@s1:tree", available_actions: ["Select"], bounds: box(100, 60, 320, 200), children: [entry("alpha", 1, 70), entry("beta", 2, 100)] }],
+        },
+        row("first row", 1, 300),
+        row("second row", 2, 330),
+        // A wrapper with no name whose only part is a link: the link once.
+        { role: "group", ref_id: "@s1:wrap", available_actions: ["Click"], bounds: box(110, 400, 300, 28), children: [{ role: "group", children: [{ role: "link", ref_id: "@s1:link", name: "docs", available_actions: ["Click"], bounds: box(110, 400, 300, 28) }] }] },
+        // A button keeps its own press; a picture inside it that says it takes a click is no element of its own.
+        { role: "button", ref_id: "@s1:b", name: "Bold", available_actions: ["Click"], bounds: box(110, 440, 30, 20), children: [{ role: "image", ref_id: "@s1:img", available_actions: ["Click"], bounds: box(110, 440, 30, 20) }] },
+      ],
+    };
+    const bundle = buildBundle({ ...INPUT, inFront: [], snapshot: { ...SNAPSHOT, tree } });
+    expect(bundle.elements.map(({ ref, role, name, actions, states }) => ({ ref, role, name, actions, ...(states ? { states } : {}) }))).toEqual([
+      { ref: "@s1:g1", role: "item", name: "alpha", actions: ["click", "expand", "collapse"], states: ["selected"] },
+      { ref: "@s1:g2", role: "item", name: "beta", actions: ["click", "expand", "collapse"] },
+      { ref: "@s1:r1", role: "group", name: "first row", actions: ["click"] },
+      { ref: "@s1:r2", role: "group", name: "second row", actions: ["click"] },
+      { ref: "@s1:link", role: "link", name: "docs", actions: ["click"] },
+      { ref: "@s1:b", role: "button", name: "Bold", actions: ["click"] },
+    ]);
+    // Each row's words are said once: an entry's in its own line, a row's with no name in the line under it.
+    expect(bundle.pieces.map(({ role, text, ref }) => [role, text, ref ?? null])).toEqual([
+      ["list", "", null],
+      ["item", "alpha", "@s1:g1"],
+      ["item", "beta", "@s1:g2"],
+      ["group", "", "@s1:r1"],
+      ["text", "first row", null],
+      ["group", "", "@s1:r2"],
+      ["text", "second row", null],
+      ["link", "docs", "@s1:link"],
+      ["button", "Bold", "@s1:b"],
+    ]);
+  });
+
   it("cuts a text past its cap within the cap, and counts the cut", () => {
     const long = buildBundle({ ...INPUT, snapshot: { ...SNAPSHOT, tree: { role: "window", bounds: box(100, 50, 800, 600), children: [{ role: "statictext", value: "y".repeat(2_500), bounds: box(110, 60, 600, 20) }] } } });
     expect(long.pieces[0]!.text).toHaveLength(2_000);
