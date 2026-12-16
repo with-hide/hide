@@ -60,7 +60,8 @@ export const sameWindow = (frame: AdRect, listed: AdRect): boolean => near(frame
  * the way down to the place, never a canvas whose drawn parts its middle may
  * miss; a control counts when it holds no other of its own kind (a section
  * of rows is not the row). Where the app's answer stops at a part the read
- * sees inside, the read's own parts at the place go on down.
+ * sees inside, the read's own parts at the place go on down, while one
+ * part alone holds it at each level.
  */
 export type Aim = { node: AdNode; control: boolean } | "unmatched" | "ambiguous";
 
@@ -85,10 +86,15 @@ export function aimAt(tree: AdNode, parts: readonly HitPart[], point: PhysicalPo
   const meant = deepest.length > 1 ? deepest.filter((node) => !empty(node)) : deepest;
   if (meant.length !== 1) return "ambiguous";
   let found = meant[0]!;
-  // Where the app's answer stops at a part the read sees inside (a browser's page, whose hit test Windows' MSAA does not take further), the read's own parts at the place go on down, the one drawn last first, an empty box passed over.
+  // Where the app's answer stops at a part the read sees inside (a browser's page, whose hit test Windows' MSAA does not take further), the read's own parts at the place go on down, an empty box passed over; two that both hold the place are not told apart.
   if (near(leaf.bounds, found.bounds!)) {
-    const within = (node: AdNode) => [...(node.children ?? [])].reverse().find((child) => stands(child) && !empty(child));
-    for (let next = within(found); next; next = within(next)) found = next;
+    // Two parts side by side at the place tell nothing of which is drawn over the other: that is not guessed.
+    for (;;) {
+      const within = (found.children ?? []).filter((child) => stands(child) && !empty(child));
+      if (within.length > 1) return "ambiguous";
+      if (within.length === 0) break;
+      found = within[0]!;
+    }
   }
   const line = pathTo(tree, found)!;
   for (const node of [...line].reverse()) {

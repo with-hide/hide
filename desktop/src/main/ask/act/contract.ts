@@ -334,6 +334,9 @@ export type ActRefusalCode =
   | "unconfirmed"
   | "not_focused";
 
+/** What a click at a place found there (`click --xy`): its role and name, and the entry of a list it sits in, for the agent to hold to what it meant. */
+export type ActFound = { role: string; name: string; entry?: string };
+
 export type ActResult =
   | {
       status: "ok";
@@ -342,6 +345,7 @@ export type ActResult =
       observed: string;
       attempts: ActStepAttempt[];
       read: ActReadView;
+      found?: ActFound;
     }
   | {
       status: "needs_physical";
@@ -351,6 +355,7 @@ export type ActResult =
       attempts: ActStepAttempt[];
       physical: PhysicalAction;
       read: ActReadView;
+      found?: ActFound;
       /** The screen request `takeover` holds for it and the line its mini and question show (`../physical/`). */
       takeover?: ActTakeover;
     }
@@ -488,7 +493,8 @@ function parseAction(value: unknown): ActAction | null {
       if (value.ref !== undefined) return isActRef(value.ref) && value.xy === undefined && value.shot === undefined && value.why === undefined ? { kind: "click", ref: value.ref, ...final } : null;
       const xy = value.xy;
       if (!isRecord(xy) || !isPixel(xy.x) || !isPixel(xy.y) || !isNonEmptyLine(value.shot, 64)) return null;
-      if (value.why !== undefined && (!isNonEmptyLine(value.why, ACT_MAX_WHY_CHARS) || value.why.trim() === "")) return null;
+      // Counted in characters, as `hided` counts them.
+      if (value.why !== undefined && (typeof value.why !== "string" || value.why.trim() === "" || hasControlChar(value.why) || [...value.why].length > ACT_MAX_WHY_CHARS)) return null;
       return { kind: "click", xy: { x: xy.x, y: xy.y }, shot: value.shot, ...(value.why === undefined ? {} : { why: value.why.trim() }), ...final };
     }
     case "screenshot":

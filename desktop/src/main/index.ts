@@ -184,8 +184,13 @@ if (!app.requestSingleInstanceLock()) {
         // The pictures `hide app screenshot` keeps, for this run alone: the folder is emptied as it starts.
         const shots = new Shots(path.join(app.getPath("userData"), "ask-screenshots"));
         const hitFailed = (fields: { code: number | null; timed_out: boolean }) => log.event("ask.act_hit_failed", fields);
+        // The reader's id of one of Hide's own windows: its window number on macOS, its handle on Windows.
+        const readerId = (window: BrowserWindow): string => `w-${process.platform === "win32" ? window.getNativeWindowHandle().readBigUInt64LE() : window.getMediaSourceId().split(":")[1]}`;
+        // Hide's small windows a background press goes through: the idle pick overlay, the small window and the mini; its main window covers as any window does.
+        const seeThrough = (window: AdWindow) => passThrough(window) || BrowserWindow.getAllWindows().some((own) => !own.isDestroyed() && (ask?.isSmall(own) || mini?.owns(own)) && readerId(own) === window.id);
         act = new ActHost({
           passThrough,
+          seeThrough,
           on: askOn,
           platform: process.platform,
           ownPid: process.pid,

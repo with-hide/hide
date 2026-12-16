@@ -236,7 +236,7 @@ Its page is the shell's own with `?mini=1` (`web/src/ask/MiniApp.tsx`), on a con
 It is the notice table's `screen_mini` surface ([row-presentation.md](../status-model/row-presentation.md#the-notice-table)).
 
 The step itself (`runScreenStep`, `desktop/src/main/ask/physical/step.ts`) runs `agent-desktop --headed` (`focus-window`, `mouse-click`, `mouse-wheel`, `mouse-move`) from a child of its own (`headed.ts`).
-What `허락` allows is one exact action on one exact screen: a screen that changed since the operator was asked, however little, is another one, so nothing is done there and the agent reads again and asks anew.
+What `허락` allows is the real mouse in that app for the conversation, each step on one exact screen: a screen that changed since the step was asked, however little, is another one, so nothing is done there and the agent reads again and runs it anew, which asks again only once 멈추기 took the leave back ([ask-point.md](ask-point.md#the-real-mouse-once-per-app)).
 The outcome tells the agent so, and to stop asking once the same step ended this way twice in a row: it then tells the operator the screen keeps changing and asks them to do the step themselves (Hide keeps no count).
 When it asks, the act host keeps that screen's fingerprint (`sceneOf`, `desktop/src/main/ask/act/scene.ts`; `PhysicalTarget`), which stays inside the desktop app, is in no answer an agent reads, and keeps what the target says of itself but only digests of everything else:
 

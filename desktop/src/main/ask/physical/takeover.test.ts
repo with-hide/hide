@@ -8,7 +8,7 @@ import { FinalJournal } from "./journal";
 import type { MiniView } from "../../../../../web/src/ask/hostMini";
 import type { StepOutcome, StopSignal } from "./step";
 import { MINI_DONE_MS } from "../../../../../web/src/ask/hostMini";
-import { ASKED_WAIT_MS, CONFIRM_WAIT_MS, MAX_ASKING, MAX_OUTCOMES, Takeover } from "./takeover";
+import { ASKED_WAIT_MS, CONFIRM_WAIT_MS, MAX_ASKING, MAX_MOUSE_ALLOWED, MAX_OUTCOMES, Takeover } from "./takeover";
 
 const PHYSICAL: PhysicalAction = { kind: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", target: { pid: 11, frame: { x: 0, y: 0, width: 9, height: 9 }, parts: [{ role: "button", name: "Search" }], at: [[0]], around: "a", line: "l", beside: "b", complete: true }, label: "Search", point: { x: 1, y: 2, unit: "point" } };
 const needsPhysical = (physical: PhysicalAction = PHYSICAL) => ({ status: "needs_physical", changed: false, reason: "no_background_action", message: "m", attempts: [], physical, read: {} });
@@ -133,6 +133,59 @@ describe("screen control asks before anything moves", () => {
     expect(await opened(h, "thread:5", 5)).toMatch(/^s-41-/);
     expect(await opened(h)).toMatch(/^s-41-/);
     expect(h.runs).toHaveLength(2);
+  });
+
+  it("takes the leave back on 멈추기: what waits on it does not run, and the next step asks again", async () => {
+    const h = harness([needsPhysical(), needsPhysical(), needsPhysical(), needsPhysical()]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    // A second step runs on the leave; a third waits behind it on the same leave.
+    await h.takeover.handle(request());
+    await h.takeover.handle(request());
+    await tick();
+    expect(h.runs).toHaveLength(2);
+    h.takeover.stop();
+    h.runs[1]!.finish({ ...done, outcome: "stopped" });
+    await h.idle();
+    expect(h.runs).toHaveLength(2);
+    expect(((await h.takeover.handle(request())) as { takeover?: { id: string }; screen?: { id: string; outcome: string } }).takeover?.id).toMatch(/^s-41-/);
+  });
+
+  it("asks again for another app that took the same process number, and keeps at most MAX_MOUSE_ALLOWED leaves", async () => {
+    const other: PhysicalAction = { ...PHYSICAL, app: "Other" };
+    const h = harness([needsPhysical(), needsPhysical(other)]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    expect(((await h.takeover.handle(request())) as { takeover?: { id: string } }).takeover?.id).toMatch(/^s-41-/);
+    // Past the cap the leave used longest ago goes.
+    const many = Array.from({ length: MAX_MOUSE_ALLOWED + 1 }, (_, n) => needsPhysical({ ...PHYSICAL, target: { ...PHYSICAL.target, pid: 100 + n } }));
+    const g = harness([...many, needsPhysical({ ...PHYSICAL, target: { ...PHYSICAL.target, pid: 100 } })]);
+    for (let n = 0; n <= MAX_MOUSE_ALLOWED; n += 1) {
+      const id = await opened(g);
+      g.takeover.note(answer(id, true));
+      await tick();
+      g.runs[n]!.finish(done);
+      await g.idle();
+    }
+    expect(((await g.takeover.handle(request())) as { takeover?: { id: string } }).takeover?.id).toMatch(/^s-41-/);
+  });
+
+  it("tells how the step before ended when the next runs on the leave, never losing it under running", async () => {
+    const h = harness([needsPhysical(), needsPhysical()]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    const next = (await h.takeover.handle(request())) as { screen: { outcome: string; did: string } };
+    expect(next.screen.outcome).toBe("running");
+    expect(next.screen.did).toContain('the step before ended unconfirmed: clicked "Search"');
   });
 
   it("forgets every app the real mouse was let into when Ask with a hotkey is turned off", async () => {

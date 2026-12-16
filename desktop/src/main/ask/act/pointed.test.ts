@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { type AdNode, type AdSnapshot, type AdWindow } from "../agentDesktop";
 import { ActHost, type ActReader } from "./actHost";
-import { isActResult, type ActResult, type PhysicalPoint } from "./contract";
+import { ACT_MAX_WHY_CHARS, isActResult, parseActRequest, type ActResult, type PhysicalPoint } from "./contract";
 import { aimAt, parseHit, type Hit, type HitPart } from "./hit";
 import { pointOnScreen, Shots, MAX_SHOTS } from "./shots";
 import type { WinBackgroundFallback } from "./winMsaa";
@@ -63,6 +63,12 @@ type World = {
   at: (point: PhysicalPoint) => Hit;
 };
 
+/** Each harness's pictures folder, removed after its test. */
+const made: string[] = [];
+afterEach(() => {
+  for (const dir of made.splice(0)) fs.rmSync(dir, { recursive: true, force: true });
+});
+
 function harness(platform: NodeJS.Platform = "darwin", world: Partial<World> = {}) {
   const w: World = {
     opened: null,
@@ -75,6 +81,7 @@ function harness(platform: NodeJS.Platform = "darwin", world: Partial<World> = {
   };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ask-shots-"));
   const store = new Shots(dir);
+  made.push(dir);
   const snapshot = (): AdSnapshot => ({ app: "Slack", snapshot_id: "s", complete: true, tree: tree(w) });
   const reader = {
     actFolder: (seq: number) => `/tmp/pointed-${seq}`,
@@ -113,6 +120,8 @@ function harness(platform: NodeJS.Platform = "darwin", world: Partial<World> = {
     winFallback,
     displays: () => [{ x: 0, y: 0, width: 1440, height: 900 }],
     log: { event: () => undefined },
+    // The small window lets a background press through; Hide's main window does not.
+    seeThrough: (window) => window.id === OWN.id,
     sleep: async () => undefined,
     // The picture is twice the window's size, as a Retina display draws it.
     shots: { store, take: async () => ({ jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 1600, height: 1200, area: { x: 0, y: 0, width: 800, height: 600 } }) },
@@ -157,9 +166,11 @@ describe("a picture of the window and a click at a place in it", () => {
     // The older picture went, its file too.
     expect(fs.existsSync(first.path)).toBe(false);
     expect(await h.act({ kind: "click", xy: { x: 200, y: 190 }, shot: first.id })).toMatchObject({ status: "refused", code: "stale_ref" });
-    expect(await h.act({ kind: "click", xy: { x: 200, y: 190 }, shot: second.id }, 2)).toMatchObject({ status: "refused", code: "stale_ref" });
     expect(await h.act({ kind: "click", xy: { x: 1600, y: 10 }, shot: second.id })).toMatchObject({ status: "refused", code: "invalid_request" });
     expect(await h.act({ kind: "click", xy: { x: -1, y: 10 }, shot: second.id })).toMatchObject({ status: "refused", code: "invalid_request" });
+    // A later turn: the earlier turn's picture is no longer good, and its file goes.
+    expect(await h.act({ kind: "click", xy: { x: 200, y: 190 }, shot: second.id }, 2)).toMatchObject({ status: "refused", code: "stale_ref" });
+    expect(fs.existsSync(second.path)).toBe(false);
     expect(h.world.presses).toEqual([]);
   });
 
@@ -228,7 +239,7 @@ describe("a picture of the window and a click at a place in it", () => {
     expect(h.world.presses).toEqual([]);
   });
 
-  it("refuses a place another app's window stands over, but not one under Hide's own small window", async () => {
+  it("refuses a place another window stands over, Hide's own main window included, but not one under Hide's small window", async () => {
     const covered = harness("darwin", { windows: [COVER, SLACK] });
     const shot = await covered.shoot();
     expect(await covered.act({ kind: "click", xy: { x: 200, y: 184 }, shot: shot.id })).toMatchObject({ status: "refused", code: "element_not_found" });
@@ -237,6 +248,10 @@ describe("a picture of the window and a click at a place in it", () => {
     const mine = await own.shoot();
     await own.act({ kind: "click", xy: { x: 200, y: 184 }, shot: mine.id });
     expect(own.world.presses).toEqual(["@s:r1"]);
+    const main = harness("darwin", { windows: [{ ...OWN, id: "w-401" }, SLACK] });
+    const under = await main.shoot();
+    expect(await main.act({ kind: "click", xy: { x: 200, y: 184 }, shot: under.id })).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(main.world.presses).toEqual([]);
   });
 
   it("refuses a window that moved since its picture, and an answer from another of the app's windows", async () => {
@@ -266,7 +281,82 @@ describe("a picture of the window and a click at a place in it", () => {
   });
 });
 
+describe("what stands at the place, and whether it is the picture's window still", () => {
+  it("tells what it found, and presses nothing when the words name the row beside it", async () => {
+    const h = harness();
+    const shot = await h.shoot();
+    // The second row's name, as a row of the picture: the words say the first row.
+    const wrong = await h.act({ kind: "click", xy: { x: 200, y: 264 }, shot: shot.id, why: "open general" });
+    expect(wrong).toMatchObject({ status: "refused", code: "element_not_found" });
+    expect(wrong.status === "refused" && wrong.message).toContain("random");
+    expect(h.world.presses).toEqual([]);
+    const right = await h.act({ kind: "click", xy: { x: 200, y: 264 }, shot: shot.id, why: "open #random" });
+    expect(right).toMatchObject({ status: "ok", found: { role: "treeitem", name: "random" } });
+    expect(h.world.presses).toEqual(["@s:r2"]);
+  });
+
+  it("holds every later look at the window to the picture: one that changed size after the first look is refused", async () => {
+    const h = harness();
+    const shot = await h.shoot();
+    let looks = 0;
+    // The first list of windows is as the picture was; every one after it says the window is narrower.
+    h.world.windows = new Proxy([SLACK], { get: (target, key) => (key === "find" || key === "filter" || key === "map" || key === Symbol.iterator || key === "length" || typeof key === "string" && /^\d+$/.test(key) ? (looks++ < 1 ? Reflect.get(target, key) : Reflect.get([{ ...SLACK, bounds: { x: 0, y: 0, width: 700, height: 600 } }], key)) : Reflect.get(target, key)) }) as AdWindow[];
+    expect(await h.act({ kind: "click", xy: { x: 200, y: 184 }, shot: shot.id })).toMatchObject({ status: "refused", code: "stale_ref" });
+    expect(h.world.presses).toEqual([]);
+  });
+
+  it("takes the picture's own window when no window is named and none was asked over", async () => {
+    const h = harness();
+    const result = await h.host.handle({ conversationId: "pane:h1:p1", action: { kind: "screenshot" }, target: { app: "Slack" } });
+    if (result.status !== "screenshot") throw new Error(JSON.stringify(result));
+    await h.host.handle({ conversationId: "pane:h1:p1", action: { kind: "click", xy: { x: 200, y: 184 }, shot: result.id } });
+    expect(h.world.presses).toEqual(["@s:r1"]);
+  });
+});
+
 describe("where a place in a picture is on the screen", () => {
+  it("counts what a press is for in characters, as hided does: an emoji is one", () => {
+    const why = (text: string) => parseActRequest({ conversationId: "thread:1", action: { kind: "click", xy: { x: 1, y: 1 }, shot: "s", why: text } });
+    expect(why(`${"가".repeat(ACT_MAX_WHY_CHARS - 1)}😀`)).not.toBeNull();
+    expect(why(`${"가".repeat(ACT_MAX_WHY_CHARS)}😀`)).toBeNull();
+  });
+
+  it("puts a pixel on a boundary in the part it shows, at 150% and on a Retina display", () => {
+    // Two buttons meeting at x = 100: pixel 99 shows the left one.
+    expect(pointOnScreen({ width: 1050, height: 10, area: { x: 0, y: 0, width: 1050, height: 10 } }, { x: 99, y: 1 }, "pixel")!.x).toBe(99);
+    expect(pointOnScreen({ width: 1050, height: 10, area: { x: 0, y: 0, width: 1050, height: 10 } }, { x: 100, y: 1 }, "pixel")!.x).toBe(100);
+    expect(pointOnScreen({ width: 1400, height: 10, area: { x: 0, y: 0, width: 700, height: 5 } }, { x: 199, y: 1 }, "point")!.x).toBe(99);
+    expect(pointOnScreen({ width: 1400, height: 10, area: { x: 0, y: 0, width: 700, height: 5 } }, { x: 200, y: 1 }, "point")!.x).toBe(100);
+  });
+
+  it("does not guess which of two parts side by side at the place is drawn over the other", () => {
+    const a: AdNode = { ref_id: "@x:a", role: "button", name: "A", available_actions: ["Click"], bounds: { x: 90, y: 80, width: 40, height: 40 } };
+    const b: AdNode = { ref_id: "@x:b", role: "button", name: "B", available_actions: ["Click"], bounds: { x: 85, y: 75, width: 60, height: 60 } };
+    const page: AdNode = { role: "document", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: [a, b] };
+    const root: AdNode = { role: "window", bounds: { x: 0, y: 0, width: 800, height: 600 }, children: [page] };
+    expect(aimAt(root, [{ role: "document", bounds: page.bounds! }], { x: 100, y: 92, unit: "pixel" })).toBe("ambiguous");
+  });
+
+  it("keeps counting a file it could not remove, and keeps no more than MAX_SHOTS", () => {
+    const store = new Shots(fs.mkdtempSync(path.join(os.tmpdir(), "ask-shots-")));
+    const picture = { jpeg: Buffer.from([1]), width: 1, height: 1, area: { x: 0, y: 0, width: 1, height: 1 } };
+    const first = store.keep(picture, "thread:1", 1, { id: "w-1", pid: 1, bounds: picture.area });
+    const rm = fs.rmSync;
+    (fs as { rmSync: typeof fs.rmSync }).rmSync = ((file: fs.PathLike, options?: fs.RmOptions) => {
+      if (file === first.path) throw Object.assign(new Error("busy"), { code: "EBUSY" });
+      return rm(file, options);
+    }) as typeof fs.rmSync;
+    try {
+      store.keep(picture, "thread:1", 1, { id: "w-1", pid: 1, bounds: picture.area });
+      for (let n = 0; n < MAX_SHOTS + 2; n += 1) store.keep(picture, `thread:${n + 2}`, 1, { id: "w-1", pid: 1, bounds: picture.area });
+      const dir = path.dirname(first.path);
+      expect(fs.readdirSync(dir).length).toBeLessThanOrEqual(MAX_SHOTS);
+    } finally {
+      (fs as { rmSync: typeof fs.rmSync }).rmSync = rm;
+      store.clear();
+    }
+  });
+
   it("maps a picture's pixels to the part of the screen it shows, inside it", () => {
     const shot = { width: 1600, height: 1200, area: { x: 100, y: 50, width: 800, height: 600 } };
     expect(pointOnScreen(shot, { x: 0, y: 0 }, "point")).toEqual({ x: 100, y: 50, unit: "point" });

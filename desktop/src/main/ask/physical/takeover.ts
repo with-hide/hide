@@ -55,7 +55,7 @@ type Log = { event(name: string, fields: LogFields): void };
 export const MAX_ASKING = 4;
 /** Conversations whose last screen outcome waits for their next act result; past it the oldest is dropped, logged. */
 export const MAX_OUTCOMES = 32;
-/** Conversations that let the real mouse into an app, the newest kept; past it the oldest asks again. */
+/** Apps a conversation let the real mouse into, each pair counted, the one used last kept longest; past it the oldest asks again. */
 export const MAX_MOUSE_ALLOWED = 32;
 /** Requests whose answer this host already took, so an answer delivered again changes nothing. */
 const MAX_SETTLED = 64;
@@ -108,7 +108,11 @@ type ScreenLine = Pick<ActTakeover, "line" | "language">;
 /** The host chooses the mini URL before handing the view to the page. */
 export type HostMiniView = Exclude<MiniView, { kind: "asking" }> | (Extract<MiniView, { kind: "asking" }> & ScreenLine);
 
-type Request = ActTakeover & { conversationId: string; threadId: number | null; wanted: Wanted; openedAt: number; asked: MiniAsked };
+/** `byLeave`: it runs on the leave the operator gave earlier in the conversation for its app, not on an answer of its own. */
+type Request = ActTakeover & { conversationId: string; threadId: number | null; wanted: Wanted; openedAt: number; asked: MiniAsked; byLeave?: true };
+
+/** A conversation and an app, as the real mouse is let into it: the app's process and its name, so a process number another app took again is another app. */
+const mouseKey = (conversationId: string, action: ScreenAction): string => JSON.stringify([conversationId, action.target.pid, action.app]);
 
 /** A step's stop: 멈추기 sets `stopped`; the step sets `restoring` while it puts the front window and the pointer back, which a stop no longer cuts. */
 type Stop = { stopped: boolean; restoring: boolean };
@@ -135,8 +139,8 @@ export class Takeover {
   private readonly outcomes = new Map<string, ActScreenOutcome>();
   private readonly settled: string[] = [];
   private readonly askedTimers = new Map<string, { cancel(): void }>();
-  /** By conversation, the app processes the operator let the real mouse into, oldest conversation first. */
-  private readonly mouseAllowed = new Map<string, Set<number>>();
+  /** The conversation and app (its process and name, so a number another app took again asks anew) pairs the operator let the real mouse into, the one used last at the end. */
+  private readonly mouseAllowed = new Set<string>();
   private quitting = false;
   /** The step in the act host's queue that runs or waits last, which quitting waits for. */
   private current: Promise<void> | null = null;
@@ -170,9 +174,11 @@ export class Takeover {
       return answer;
     }
     // Allowed in this app before, in this conversation: it runs, with no question, unless it may already have run.
-    if (!(step.kind === "click" && step.mayHaveRun) && this.mouseAllowed.get(conversationId)?.has(step.target.pid)) {
+    if (!(step.kind === "click" && step.mayHaveRun) && this.allowedIn(conversationId, step)) {
       const id = this.runAllowed(conversationId, threadId, step);
-      return { ...answer, physical: { ...step, target: undefined }, screen: { id, outcome: "running", did: "the operator already let Hide use the real mouse in this app in this conversation, so Hide does this step now; run `hide app read` after it for how it ended" } };
+      // How the step before ended is told with it, never lost under this one's `running`.
+      const before = stands && stands.outcome !== "asking" && stands.outcome !== "running" ? `; the step before ended ${stands.outcome}: ${stands.did}` : "";
+      return { ...answer, physical: { ...step, target: undefined }, screen: { id, outcome: "running", did: `the operator already let Hide use the real mouse in this app in this conversation, so Hide does this step now; run \`hide app read\` after it for how it ended${before}` } };
     }
     const full = this.full();
     if (full) return full;
@@ -253,6 +259,15 @@ export class Takeover {
     if (!this.running || this.running.stop.restoring) return;
     this.running.stop.stopped = true;
     this.deps.cancel();
+    // 멈추기 takes back the real mouse in that app for the conversation: what waits on that leave does not run, and the next step asks again.
+    const { request } = this.running;
+    if (request.wanted.kind !== "screen") return;
+    const key = mouseKey(request.conversationId, request.wanted.action);
+    this.mouseAllowed.delete(key);
+    for (const waiting of this.allowed.filter((one) => one.byLeave && one.wanted.kind === "screen" && mouseKey(one.conversationId, one.wanted.action) === key)) {
+      this.allowed.splice(this.allowed.indexOf(waiting), 1);
+      this.keepFor(waiting.conversationId, { id: waiting.id, outcome: "stopped", did: "the operator pressed 멈추기 on an earlier step in this app, so this one did not run; it asks them anew" });
+    }
   }
 
   /**
@@ -363,16 +378,23 @@ export class Takeover {
       this.refresh();
       return;
     }
-    if (request.wanted.kind === "screen") this.allowMouse(request.conversationId, request.wanted.action.target.pid);
+    if (request.wanted.kind === "screen") this.allowMouse(mouseKey(request.conversationId, request.wanted.action));
     this.queue(request);
   }
 
-  /** Remembers that the conversation let the real mouse into the app of process `pid`. */
-  private allowMouse(conversationId: string, pid: number): void {
-    const pids = this.mouseAllowed.get(conversationId) ?? new Set<number>();
-    this.mouseAllowed.delete(conversationId);
-    this.mouseAllowed.set(conversationId, pids.add(pid));
-    while (this.mouseAllowed.size > MAX_MOUSE_ALLOWED) this.mouseAllowed.delete(this.mouseAllowed.keys().next().value!);
+  /** Remembers that the conversation let the real mouse into the app of `key`, as the one used last. */
+  private allowMouse(key: string): void {
+    this.mouseAllowed.delete(key);
+    this.mouseAllowed.add(key);
+    while (this.mouseAllowed.size > MAX_MOUSE_ALLOWED) this.mouseAllowed.delete(this.mouseAllowed.values().next().value!);
+  }
+
+  /** Whether the conversation let the real mouse into `action`'s app: used again, it is kept longest. */
+  private allowedIn(conversationId: string, action: ScreenAction): boolean {
+    const key = mouseKey(conversationId, action);
+    if (!this.mouseAllowed.has(key)) return false;
+    this.allowMouse(key);
+    return true;
   }
 
   /** A screen step in an app the conversation already let the real mouse into: allowed as it opens, with no question. */
@@ -380,7 +402,7 @@ export class Takeover {
     this.seq += 1;
     const id = `s-${this.deps.ownPid}-${Date.now().toString(36)}${this.seq}`.slice(0, SCREEN_ID_MAX);
     const { line, language } = this.deps.line(action);
-    const request: Request = { id, line: line.slice(0, SCREEN_LINE_MAX), language, conversationId, threadId, wanted: { kind: "screen", action }, openedAt: Date.now(), asked: "mini" };
+    const request: Request = { id, line: line.slice(0, SCREEN_LINE_MAX), language, conversationId, threadId, wanted: { kind: "screen", action }, openedAt: Date.now(), asked: "mini", byLeave: true };
     this.deps.log.event("ask.screen_allowed_before", { request: id, kind: action.kind, thread_id: threadId ?? undefined });
     this.queue(request);
     this.refresh();

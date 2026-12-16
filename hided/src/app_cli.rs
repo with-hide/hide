@@ -706,7 +706,18 @@ fn confirm_line(result: &Value) -> String {
     }
 }
 
-/// Formats an `ok`, `needs_physical`, `needs_confirm` or `noted` `ActResult` as concise text an agent can read directly.
+/// Where the conversation's screen step stands, or how it ended (told once).
+fn screen_line(out: &mut String, result: &Value) {
+    if let Some(screen) = result.get("screen")
+        && screen.is_object()
+    {
+        let outcome = screen["outcome"].as_str().unwrap_or("");
+        let did = screen["did"].as_str().unwrap_or("");
+        let _ = writeln!(out, "screen step: {outcome} · {did}");
+    }
+}
+
+/// Formats an `ok`, `needs_physical`, `needs_confirm`, `noted` or `screenshot` `ActResult` as concise text an agent can read directly.
 pub(crate) fn format_result(result: &Value) -> String {
     let mut out = String::new();
     let status = result["status"].as_str().unwrap_or("unknown");
@@ -722,6 +733,7 @@ pub(crate) fn format_result(result: &Value) -> String {
             out,
             "Open the picture to look at the window. To press something there that the read does not give, run `hide app click --xy <x> <y> --screenshot {id} --why <what it is for>` with the place in its pixels from its top left; the picture is good only while it is this window's latest and the window does not move or change size."
         );
+        screen_line(&mut out, result);
         return out;
     }
     if status == "noted" {
@@ -799,7 +811,7 @@ pub(crate) fn format_result(result: &Value) -> String {
             if result["takeover"]["asked"] == "thread" {
                 let _ = writeln!(
                     out,
-                    "screen: Hide asked the operator to let it use the real mouse for this step (request {id}). End your turn and wait for their answer, which comes as your next message. If they allow, Hide does this step itself; then run `hide app read` to check the result. If they say they will do it themselves, do not retry."
+                    "screen: Hide asked the operator to let it use the real mouse in this app for this conversation (request {id}); once they allow, later screen steps in this app run without asking. End your turn and wait for their answer, which comes as your next message. If they allow, Hide does this step itself; then run `hide app read` to check the result. If they say they will do it themselves, do not retry."
                 );
             } else if result["takeover"]["asked"] == "failed" {
                 let _ = writeln!(
@@ -809,18 +821,23 @@ pub(crate) fn format_result(result: &Value) -> String {
             } else {
                 let _ = writeln!(
                     out,
-                    "screen: Hide asked the operator in its screen mini to let it use the real mouse for this step (request {id}); their answer does not come to you as a message. Tell the operator plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, stopped, failed, declined or expired. Never retry the step yourself."
+                    "screen: Hide asked the operator in its screen mini to let it use the real mouse in this app for this conversation (request {id}); once they allow, later screen steps in this app run without asking. Their answer does not come to you as a message. Tell the operator plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, stopped, failed, declined or expired. Never retry the step yourself."
                 );
             }
         }
     }
-    if let Some(screen) = result.get("screen")
-        && screen.is_object()
+    if let Some(found) = result.get("found")
+        && found.is_object()
     {
-        let outcome = screen["outcome"].as_str().unwrap_or("");
-        let did = screen["did"].as_str().unwrap_or("");
-        let _ = writeln!(out, "screen step: {outcome} · {did}");
+        let role = found["role"].as_str().unwrap_or("");
+        let name = found["name"].as_str().unwrap_or("");
+        let _ = write!(out, "found at the place: {role} {name:?}");
+        if let Some(entry) = found["entry"].as_str() {
+            let _ = write!(out, " in {entry:?}");
+        }
+        out.push('\n');
     }
+    screen_line(&mut out, result);
     if let Some(read) = result.get("read") {
         let cut: Vec<String> = read["dropped"]
             .as_object()
@@ -1408,6 +1425,14 @@ mod tests {
         let text = format_result(
             &json!({"status": "screenshot", "changed": false, "id": "shot-1", "path": "/tmp/shot-1.jpg", "width": 800, "height": 600, "app": "Slack", "windowId": "w-1", "windowTitle": "t"}),
         );
+        let told = format_result(
+            &json!({"status": "screenshot", "changed": false, "id": "shot-2", "path": "/tmp/shot-2.jpg", "width": 8, "height": 6, "app": "A", "windowId": "w-1", "windowTitle": "t", "screen": {"id": "s-1", "outcome": "stopped", "did": "stopped by the operator"}}),
+        );
+        assert!(told.contains("screen step: stopped"), "{told}");
+        let found = format_result(
+            &json!({"status": "ok", "changed": true, "via": "ax_press", "observed": "x", "attempts": [], "found": {"role": "treeitem", "name": "random", "entry": "Channels"}}),
+        );
+        assert!(found.contains("found at the place: treeitem \"random\" in \"Channels\""), "{found}");
         assert!(
             text.contains("/tmp/shot-1.jpg")
                 && text.contains("800x600")

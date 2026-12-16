@@ -4,9 +4,11 @@
 // its window for the same conversation and turn, and while the window stands
 // where it stood and is as large: a point is then mapped back to the screen
 // by the picture's own place and scale, nothing else. Each conversation keeps
-// the latest of each window it looked at, `MAX_SHOTS` in all, oldest dropped
-// first (principle 15); the folder is emptied when the host starts, when
-// Ask with a hotkey is turned off and when the app quits.
+// the latest of each window it looked at in its turn under way, its earlier
+// turns' going as a later one begins; `MAX_SHOTS` in all, oldest dropped
+// first, a file whose removal failed counted until it goes (principle 15);
+// the folder is emptied when the host starts, when Ask with a hotkey is
+// turned off and when the app quits.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -41,33 +43,51 @@ const sameRect = (a: AdRect, b: AdRect): boolean => a.x === b.x && a.y === b.y &
 export function pointOnScreen(shot: Pick<Shot, "width" | "height" | "area">, xy: { x: number; y: number }, unit: "point" | "pixel"): PhysicalPoint | null {
   if (!(xy.x >= 0 && xy.x < shot.width && xy.y >= 0 && xy.y < shot.height)) return null;
   const { area } = shot;
-  const x = Math.min(area.x + area.width - 1, Math.max(area.x, Math.round(area.x + ((xy.x + 0.5) * area.width) / shot.width)));
-  const y = Math.min(area.y + area.height - 1, Math.max(area.y, Math.round(area.y + ((xy.y + 0.5) * area.height) / shot.height)));
+  // The unit the pixel's middle falls in: a pixel on a boundary between two parts belongs to the one it shows.
+  const x = Math.min(area.x + area.width - 1, Math.floor(area.x + ((Math.floor(xy.x) + 0.5) * area.width) / shot.width));
+  const y = Math.min(area.y + area.height - 1, Math.floor(area.y + ((Math.floor(xy.y) + 0.5) * area.height) / shot.height));
   return { x, y, unit };
 }
 
 export class Shots {
   private seq = 0;
   private kept: Shot[] = [];
+  /** Files of pictures let go whose removal failed: still this store's, counted in its cap and removed again at the next keep. */
+  private left: string[] = [];
 
   constructor(private readonly dir: string) {
     this.clear();
   }
 
-  /** Keeps `picture` of `window` as the latest of that window for the conversation, in place of the one before. */
+  /**
+   * Keeps `picture` of `window` as the latest of that window for the
+   * conversation, in place of the one before; the conversation's pictures of
+   * earlier turns go too, and past `MAX_SHOTS` the oldest. Throws, keeping
+   * nothing, when files it could not remove fill the cap.
+   */
   keep(picture: Picture, conversationId: string, turn: number | undefined, window: Shot["window"]): Shot {
+    this.sweep();
+    this.drop(this.kept.filter((one) => one.conversationId === conversationId && (one.turn !== turn || (one.window.id === window.id && one.window.pid === window.pid))));
+    while (this.kept.length > 0 && this.kept.length + this.left.length >= MAX_SHOTS) this.drop([this.kept[0]!]);
+    if (this.left.length >= MAX_SHOTS) throw new Error("shots_full");
     this.seq += 1;
     const id = `shot-${Date.now().toString(36)}-${this.seq}`;
     const file = path.join(this.dir, `${id}.jpg`);
     fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
-    fs.writeFileSync(file, picture.jpeg, { mode: 0o600 });
+    try {
+      fs.writeFileSync(file, picture.jpeg, { mode: 0o600 });
+    } catch (error) {
+      this.drop([], [file]);
+      throw error;
+    }
     const shot: Shot = { ...picture, id, path: file, conversationId, turn, window: { id: window.id, pid: window.pid, bounds: { ...window.bounds } } };
-    const replaced = this.kept.filter((one) => one.conversationId === conversationId && one.window.id === window.id && one.window.pid === window.pid);
-    this.kept = [...this.kept.filter((one) => !replaced.includes(one)), shot];
-    const over = this.kept.length - MAX_SHOTS;
-    const dropped = [...replaced, ...(over > 0 ? this.kept.splice(0, over) : [])];
-    for (const one of dropped) this.remove(one);
+    this.kept.push(shot);
     return shot;
+  }
+
+  /** The conversation's picture `id`, whatever window or turn it is of. */
+  find(id: string, conversationId: string): Shot | undefined {
+    return this.kept.find((one) => one.id === id && one.conversationId === conversationId);
   }
 
   /**
@@ -75,7 +95,7 @@ export class Shots {
    * and the window as it stands now (`now`, its id, process and frame).
    */
   usable(id: string, conversationId: string, turn: number | undefined, now: Shot["window"]): Shot | ShotRefusal {
-    const shot = this.kept.find((one) => one.id === id && one.conversationId === conversationId);
+    const shot = this.find(id, conversationId);
     if (!shot) return "unknown";
     if (shot.window.id !== now.id || shot.window.pid !== now.pid) return "other_window";
     if (shot.turn !== turn) return "earlier_turn";
@@ -83,9 +103,15 @@ export class Shots {
     return shot;
   }
 
+  /** A conversation's turn `turn` began: its pictures of earlier turns, which no point may go by now, go. */
+  turnBegan(conversationId: string, turn: number): void {
+    this.drop(this.kept.filter((one) => one.conversationId === conversationId && one.turn !== undefined && one.turn < turn));
+  }
+
   /** Every picture goes, its file too. */
   clear(): void {
     this.kept = [];
+    this.left = [];
     try {
       fs.rmSync(this.dir, { recursive: true, force: true });
     } catch {
@@ -93,7 +119,22 @@ export class Shots {
     }
   }
 
-  private remove(shot: Shot): void {
-    fs.rmSync(shot.path, { force: true });
+  /** Lets `shots` go, and their files with `files`; a file not removed stays counted (`left`). */
+  private drop(shots: readonly Shot[], files: readonly string[] = []): void {
+    this.kept = this.kept.filter((one) => !shots.includes(one));
+    for (const file of [...shots.map((one) => one.path), ...files]) {
+      try {
+        fs.rmSync(file, { force: true });
+      } catch {
+        this.left.push(file);
+      }
+    }
+  }
+
+  /** Removes again the files whose removal failed before. */
+  private sweep(): void {
+    const left = this.left;
+    this.left = [];
+    this.drop([], left);
   }
 }

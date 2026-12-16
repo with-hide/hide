@@ -40,6 +40,7 @@ import {
   type ActAction,
   type ActConfirm,
   type ActDirection,
+  type ActFound,
   type ActPhysicalReason,
   type ActRefusalCode,
   type ActRequest,
@@ -56,8 +57,8 @@ import { detectScrollChange, detectUiChange } from "./change";
 import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFocused, isNodeVisible, isWhole, nodesWhere, pathTo, pinList, shownWhole, type PinnedList } from "./find";
 import { askedWords, cardOf, changedFact, dialogFact, finalOf, sameRoom, yesOf, type Final, type FinalFact, type FinalPress, type Reaching } from "./final";
 import { openedOver, receiptOf } from "./receipt";
-import { hiddenByState } from "../roles";
-import { actOf, pressedByMouse, takesPress, tellsItself } from "./press";
+import { hiddenByState, innerText } from "../roles";
+import { actOf, called, pressedByMouse, takesPress, tellsItself } from "./press";
 import { reachOf, type AskBox, type Reached } from "./reach";
 import { directionToward, findScrollbar, findScrollContainer, listAround, nextScrollbarValue, scrollsOnly } from "./scroll";
 import { resolveTargetWindow, type PickedTarget } from "./target";
@@ -94,6 +95,8 @@ export type ActHostDeps = {
   platform: NodeJS.Platform;
   ownPid: number;
   passThrough?: (window: AdWindow) => boolean;
+  /** Hide's own small windows a background press goes through (the idle pick overlay, the small window, the mini): they do not cover a place pointed at in a picture. Any other window does. */
+  seeThrough?: (window: AdWindow) => boolean;
   reader: ActReader | null;
   stack: Pick<MacStack, "read"> | null;
   winFallback: WinBackgroundFallback | null;
@@ -104,7 +107,7 @@ export type ActHostDeps = {
   /** What is learned of each app: the acts that did not go through, and the lines agents leave (`../notes/`); none in tests. */
   notes?: Pick<AppNotes, "ended" | "keep"> | null;
   /** Pictures of a window for `screenshot`, and where they are kept for `click --xy` (`shots.ts`); none: neither runs. */
-  shots?: { take(window: PickWindow): Promise<Picture | null>; store: Pick<Shots, "keep" | "usable" | "clear"> } | null;
+  shots?: { take(window: PickWindow): Promise<Picture | null>; store: Pick<Shots, "keep" | "usable" | "clear" | "find" | "turnBegan"> } | null;
   /** What stands at a place of a window, by its app's accessibility (`hit.ts`); none: `click --xy` does not run. */
   hits?: HitTester | null;
   sleep?: (ms: number) => Promise<void>;
@@ -336,6 +339,50 @@ function innermostAt(tree: AdNode, like: AdNode, point: PhysicalPoint): AdNode |
 
 const sameBounds = (a: AdRect, b: AdRect): boolean => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
+/** An entry of a list, as a person tells one from another: by the words it shows. */
+const ENTRY_ROLES: ReadonlySet<string> = new Set(["row", "treeitem", "listitem", "option", "cell", "tab", "menuitem", "link"]);
+/** The longest name told back of what stands at a place. */
+const FOUND_CHARS = 80;
+
+/** A label's words alone, lower case: `# general` and `▶ # general` are `general`. */
+const wordsOf = (text: string): string => (text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).join(" ");
+
+/** What a part is called as a person reads it: its name, else the words in it. */
+const labelOf = (node: AdNode): string => [...(called(node) || (node.value ?? "").trim() || innerText(node)).replace(/\s+/g, " ").trim()].slice(0, FOUND_CHARS).join("");
+
+/** The entry `node` is, or sits in: what a row's press is told by. */
+function entryOf(tree: AdNode, node: AdNode): AdNode | undefined {
+  return [...(pathTo(tree, node) ?? [])].reverse().find((part) => ENTRY_ROLES.has(part.role));
+}
+
+/** What a press at a place found there: its role and name, and the entry it sits in when it is not one itself. */
+function foundAt(tree: AdNode, node: AdNode): ActFound {
+  const entry = entryOf(tree, node);
+  return { role: node.role, name: labelOf(node), ...(entry && entry !== node ? { entry: labelOf(entry) } : {}) };
+}
+
+/**
+ * The name of another entry beside the one at the place that the agent's
+ * own words name, when they do not name this one: a row next to the one
+ * meant. Null when the words name this one, name none of its neighbours, or
+ * the place is in no entry.
+ */
+function otherNamed(tree: AdNode, node: AdNode, why: string): string | null {
+  const entry = entryOf(tree, node);
+  const holder = entry && pathTo(tree, entry)?.at(-2);
+  if (!entry || !holder) return null;
+  const said = ` ${wordsOf(why)} `;
+  const names = (part: AdNode) => wordsOf(labelOf(part));
+  const own = names(entry);
+  if (own === "" || said.includes(` ${own} `)) return null;
+  const other = (holder.children ?? []).find((part) => part !== entry && part.role === entry.role && names(part) !== "" && said.includes(` ${names(part)} `));
+  return other ? labelOf(other) : null;
+}
+
+/** The place holds another entry than the one the agent's words name: nothing is pressed, and both are told. */
+const notMeant = (found: ActFound, meant: string): ActResult =>
+  refused("element_not_found", `At that place stands ${JSON.stringify(found.entry ?? found.name)}, not ${JSON.stringify(meant)} that the words name; nothing was pressed`, "Look at the picture again and point at the one meant, or say in --why what stands there");
+
 /** Why a picture is not one a point may go by, and what to do. */
 const SHOT_REFUSED: Record<ShotRefusal, string> = {
   unknown: "That picture is not the latest Hide took of this window for this conversation",
@@ -555,6 +602,7 @@ export class ActHost {
 
   /** A later message of a conversation ends its turn: the windows it wrote into in the one before are let go. */
   private observeTurn(request: ActRequest): void {
+    if (request.turn !== undefined) this.deps.shots?.store.turnBegan(request.conversationId, request.turn);
     const held = this.locks.get(request.conversationId);
     if (held && request.turn !== undefined && (held.turn === undefined || request.turn > held.turn)) this.locks.delete(request.conversationId);
   }
@@ -1585,7 +1633,10 @@ export class ActHost {
   private async runPointed(action: Extract<ActAction, { kind: "click"; xy: unknown }>, request: ActRequest): Promise<ActResult> {
     const { shots, hits } = this.deps;
     if (!shots || !hits) return refused("unsupported_os", "A click at a place in a picture is not made on this system", "Use `hide app read` and click by ref");
-    const resolved = await this.resolveWindow(request.target);
+    // With no window named and none asked over, the picture names its own: the one it was taken of, as it is open now.
+    const taken = shots.store.find(action.shot, request.conversationId);
+    const selector = request.target?.app || request.target?.windowId || this.picked ? request.target : taken ? { windowId: taken.window.id } : undefined;
+    const resolved = await this.resolveWindow(selector);
     if ("refusal" in resolved) return resolved.refusal;
     const { window } = resolved;
     const shot = shots.store.usable(action.shot, request.conversationId, request.turn, window);
@@ -1600,9 +1651,14 @@ export class ActHost {
       this.deps.reader!.releaseActFolder(homeDir);
     }
     if (!stacked.ordered) return refused("read_failed", "Which window stands in front could not be read", "Retry once; if it fails again, use `hide app read` and refs");
-    // Hide's own small windows may stand there: they let a background press through, and a screen step moves past them.
-    if (!inSight(stacked.windows.filter((one) => one.pid !== this.deps.ownPid), true, window, point, this.deps.displays())) return behindAnother();
+    // Each later look at the window holds it to the picture too: one that moved or changed size since is another picture's.
+    const listed = stacked.windows.find((one) => one.id === window.id && one.pid === window.pid);
+    if (!listed?.bounds || !sameBounds(listed.bounds, shot.window.bounds)) return staleShot("moved");
+    // Only Hide's own small windows let a background press through; any other window over the place covers it.
+    if (!inSight(stacked.windows.filter((one) => !this.deps.seeThrough?.(one)), true, window, point, this.deps.displays())) return behindAnother();
     const session = await this.readNow(window, request.conversationId);
+    const root = session.snapshot.tree.bounds;
+    if (root && !sameWindow(root, shot.window.bounds)) return staleShot("moved");
     const hit = await hits.at(window, point, this.stepMs());
     if (hit === "failed") return refused("read_failed", "Hide could not ask the app what stands at that place", "Retry once; if it fails again, use `hide app read` and refs, or ask the operator to do this step");
     if (hit !== "nothing" && hit.window && !sameWindow(hit.window, window.bounds)) return behindAnother();
@@ -1612,7 +1668,12 @@ export class ActHost {
     if (aim === "unmatched" && !isWhole(session.snapshot)) return this.readInPart();
     const { node, control } = aim === "unmatched" ? { node: session.snapshot.tree, control: false } : aim;
     this.about = node;
-    return this.pressIn(session, node, action.final === true, request, { point, control, ...(action.why ? { why: action.why } : {}) });
+    const found = foundAt(session.snapshot.tree, node);
+    // What stands there is told apart from what the agent meant only where its own words name another entry beside it.
+    const meant = action.why ? otherNamed(session.snapshot.tree, node, action.why) : null;
+    if (meant) return notMeant(found, meant);
+    const result = await this.pressIn(session, node, action.final === true, request, { point, control, ...(action.why ? { why: action.why } : {}) });
+    return result.status === "ok" || result.status === "needs_physical" ? { ...result, found } : result;
   }
 
   /**
