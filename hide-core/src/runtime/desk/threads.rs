@@ -3493,6 +3493,7 @@ mod tests {
             effort: None,
             profile: None,
             profile_name: None,
+            next: None,
             session: None,
             guide: None,
             text: "  \n첫 줄\u{7}이에요\n둘째 줄".into(),

@@ -666,6 +666,7 @@ impl ThreadLine {
             effort: None,
             profile: None,
             profile_name: None,
+            next: None,
             session: None,
             guide: None,
             text: text[..end].to_owned(),
