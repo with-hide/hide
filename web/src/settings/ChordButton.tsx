@@ -11,8 +11,8 @@ import { useUiStore } from "../ui";
  * A chord that is its own control, as Settings › Shortcuts and Settings › Labs draw it: pressing it (or Enter on it) waits
  * for the next chord, which `check` judges and `onChord` applies at once; Escape cancels and keeps the old one (B61).
  * While it waits the window's own shortcuts stand aside (`recordingShortcut`), and `onRefused` hears why a chord was
- * not taken, or null when a new recording starts or ends without one; `onRecording` hears it start and end (pass a
- * stable function).
+ * not taken, or null when a new recording starts or ends without one; `onRecording` hears it start and end, in the
+ * same handler as the press that starts or ends it, after `onRefused` and `onChord`.
  */
 export function ChordButton({
   shows,
@@ -36,11 +36,14 @@ export function ChordButton({
   const [recording, setRecording] = useState(false);
   const setRecordingFlag = useUiStore((s) => s.setRecordingShortcut);
   useEffect(() => {
-    onRecording?.(recording);
     if (!recording) return;
     setRecordingFlag(true);
     return () => setRecordingFlag(false);
-  }, [recording, setRecordingFlag, onRecording]);
+  }, [recording, setRecordingFlag]);
+  const stop = () => {
+    setRecording(false);
+    onRecording?.(false);
+  };
   const record = (event: KeyboardEvent<HTMLButtonElement>) => {
     // IME composition and lone modifiers are not chords; the recorder waits.
     if (composingKey(event)) return;
@@ -48,8 +51,8 @@ export function ChordButton({
     event.preventDefault();
     event.stopPropagation();
     if (event.key === "Escape" && !event.metaKey && !event.altKey && !event.ctrlKey) {
-      setRecording(false);
       onRefused(null);
+      stop();
       return;
     }
     const chord = chordFromEvent(event.nativeEvent);
@@ -57,9 +60,9 @@ export function ChordButton({
     // as Ctrl+Alt), so a key pressed with it is never a chord, as the window
     // listener already treats it.
     const reason: ChordRefusal | null = keySystem() === "pc" && event.nativeEvent.getModifierState?.("AltGraph") ? "altgr" : check(chord);
-    setRecording(false);
     onRefused(reason);
     if (!reason) onChord(chord);
+    stop();
   };
   return (
     <Button
@@ -67,10 +70,14 @@ export function ChordButton({
       size="sm"
       aria-label={recording ? recordAria : ariaLabel}
       onKeyDown={recording ? record : undefined}
-      onBlur={() => setRecording(false)}
+      onBlur={() => {
+        if (recording) stop();
+      }}
       onClick={() => {
         onRefused(null);
+        if (recording) return;
         setRecording(true);
+        onRecording?.(true);
       }}
       {...data}
     >

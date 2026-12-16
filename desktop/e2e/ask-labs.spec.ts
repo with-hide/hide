@@ -87,18 +87,19 @@ test("Ask with a hotkey leaves nothing in the app until it is turned on in Labs,
     await page.locator("[data-ask-hotkey-record]").click();
     await page.keyboard.press(own);
     await expect(page.locator("[data-ask-hotkey-chord]")).toHaveText(shown);
-    expect([await registered(own), await registered(CHORD), await label()]).toEqual([true, false, `Hide && Peek ${shown}`]);
+    // The app's chord is another process's state: what the page shows does not wait for it, so it is polled.
+    await expect.poll(async () => [await registered(own), await registered(CHORD), await label()]).toEqual([true, false, `Hide && Peek ${shown}`]);
     const stored = path.join(path.dirname(kept), "ask-hotkey.json");
     expect(JSON.parse(fs.readFileSync(stored, "utf8"))).toEqual({ on: true, chord: "ctrl+alt+KeyK" });
     // A chord the system keeps is refused on the row and changes nothing.
     await page.locator("[data-ask-hotkey-record]").click();
     await page.keyboard.press(process.platform === "darwin" ? "Meta+Space" : "Alt+Space");
     await expect(page.locator("[data-ask-hotkey-refused]")).toBeVisible();
-    expect(await registered(own)).toBe(true);
+    await expect.poll(() => registered(own)).toBe(true);
     // Back to the default, which is stored as no chord at all.
     await page.locator("[data-ask-hotkey-reset]").click();
     await expect(page.locator("[data-ask-hotkey-chord]")).toHaveText(process.platform === "darwin" ? "⇧⌘Space" : "Ctrl+Shift+Space");
-    expect([await registered(own), await registered(CHORD)]).toEqual([false, true]);
+    await expect.poll(async () => [await registered(own), await registered(CHORD)]).toEqual([false, true]);
     expect(JSON.parse(fs.readFileSync(stored, "utf8"))).toEqual({ on: true });
 
     // Turned off in the menu, which then has no such item, and Settings follows.

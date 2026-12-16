@@ -165,6 +165,20 @@ describe("the app's chord while the chip records", () => {
     expect(app.choose.mock.invocationCallOrder[0]!).toBeLessThan(app.pause.mock.invocationCallOrder[1]!);
   });
 
+  // Windows CI, PR 4083: the refusal showed about 12 ms before the app had its chord back, so a check that followed the refusal found none.
+  it("is taken back before the row says a chord was refused", async () => {
+    const container = await page(true, told({ on: true }));
+    await act(async () => chip(container).focus());
+    await act(async () => chip(container).click());
+    const shown: boolean[] = [];
+    app.pause.mockImplementation((paused: boolean) => {
+      if (!paused) shown.push(container.querySelector("[data-ask-hotkey-refused]") !== null);
+    });
+    await act(async () => chip(container).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "k", code: "KeyK" })));
+    expect(container.querySelector("[data-ask-hotkey-refused]")).not.toBeNull();
+    expect(shown).toEqual([false]);
+  });
+
   it.each([
     ["Escape", async (container: HTMLElement) => chip(container).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Escape", code: "Escape" }))],
     ["a refused chord", async (container: HTMLElement) => chip(container).dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "k", code: "KeyK" }))],

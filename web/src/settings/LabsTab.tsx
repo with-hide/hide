@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { chooseAskHotkey, pauseAskHotkey, setAskHotkey, useAskHotkey } from "../askHotkey";
 import { Group, Note, Row } from "../components/settings-rows";
 import { Button } from "../components/ui/button";
@@ -23,12 +23,19 @@ export function LabsTab() {
   const [refusal, setRefusal] = useState<ChordRefusal | null>(null);
   const [recording, setRecording] = useState(false);
   // While the chip records, the app's own chord stands aside so pressing it (or a near one) is recorded rather than opening a pick; every end
-  // of the recording, a closed page included, takes it back.
-  useEffect(() => {
-    if (!recording) return;
-    pauseAskHotkey(true);
-    return () => pauseAskHotkey(false);
-  }, [recording]);
+  // of the recording takes it back in the handler that ends it, before the row draws the outcome, and a page closed while recording does too.
+  const recordingNow = useRef(false);
+  const record = (on: boolean) => {
+    recordingNow.current = on;
+    setRecording(on);
+    pauseAskHotkey(on);
+  };
+  useEffect(
+    () => () => {
+      if (recordingNow.current) pauseAskHotkey(false);
+    },
+    [],
+  );
   if (!hotkey) return null;
   const name = t("settings.labs.askHotkey");
   return (
@@ -47,7 +54,7 @@ export function LabsTab() {
                 check={(chord) => globalChordProblem(chord, registry, keySystem())}
                 onChord={chooseAskHotkey}
                 onRefused={setRefusal}
-                onRecording={setRecording}
+                onRecording={record}
                 data-ask-hotkey-record="true"
               />
               {recording ? null : (
