@@ -60,8 +60,10 @@ pub(super) fn parse(body: &str, now_s: u64) -> Result<LimitReading, Cause> {
                     resets_at_s,
                 },
                 // agy 1.5.30 leaves the refill time out of a bucket nothing
-                // has spent yet: its window has not started.
-                (Some(1.0), None) => WindowOutcome::NotStarted,
+                // has spent yet. As for Claude Code and Codex CLI, an unspent
+                // five-hour window has not started, and a weekly one with no
+                // reset stays unreadable.
+                (Some(1.0), None) if kind == WindowKind::FiveHour => WindowOutcome::NotStarted,
                 _ => WindowOutcome::Unreadable {
                     cause: Cause::FormatChanged,
                 },

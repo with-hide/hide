@@ -376,7 +376,7 @@ fn agys_gemini_bucket_is_the_weekly_window_and_other_groups_are_scoped() {
     );
 }
 #[test]
-fn agys_gemini_five_hour_bucket_is_the_five_hour_window_and_unspent_groups_have_not_started() {
+fn agys_gemini_five_hour_bucket_is_the_five_hour_window_and_an_unspent_group_reads_like_claudes() {
     let reading = parse(
         LimitSource::AntigravityUsage,
         include_str!("../../../tests/fixtures/usage/antigravity/usage-1.5.31.json"),
@@ -406,6 +406,8 @@ fn agys_gemini_five_hour_bucket_is_the_five_hour_window_and_unspent_groups_have_
         .filter(|w| w.scope != Scope::All)
         .map(|w| (w.kind, &w.scope, &w.outcome))
         .collect();
+    // Nothing spent and no reset: a five-hour window has not started and a
+    // weekly one is unreadable, as Claude Code's and Codex CLI's are.
     let group = Scope::Model {
         label: "Claude and GPT models".into(),
     };
@@ -413,7 +415,13 @@ fn agys_gemini_five_hour_bucket_is_the_five_hour_window_and_unspent_groups_have_
         scoped,
         [
             (WindowKind::FiveHour, &group, &WindowOutcome::NotStarted),
-            (WindowKind::Weekly, &group, &WindowOutcome::NotStarted),
+            (
+                WindowKind::Weekly,
+                &group,
+                &WindowOutcome::Unreadable {
+                    cause: Cause::FormatChanged
+                }
+            ),
         ]
     );
 }

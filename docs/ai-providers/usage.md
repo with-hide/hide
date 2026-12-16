@@ -75,7 +75,8 @@ It runs `agy models` first and `/usage` only when that listed a model: print mod
 Each read starts agy's whole runtime, its language server included, and takes about 5.5 s (measured 2026-10-18 on agy 1.4.0); its log goes to `usage.log` as described under [Antigravity](providers.md#antigravity).
 The parser (`hide-core/src/usage/limits/antigravity.rs`) reads `/command/data/groups`: each group of models shares a weekly bucket and, since at least agy 1.5.30, a five-hour one (`window` `weekly` and `5h`), each saying what fraction is left and when it refills.
 The `gemini-weekly` and `gemini-5h` buckets are the account's weekly and five-hour windows, and every other group's buckets are windows scoped to that group's models; agy has no monthly window.
-An agy without five-hour buckets reads as `NotOffered` for that window, as a Codex plan without one does, and a full bucket with no refill time, which agy 1.5.30 and 1.5.31 print for a group nothing has spent, is `NotStarted`.
+An agy without five-hour buckets reads as `NotOffered` for that window, as a Codex plan without one does.
+agy 1.5.30 and 1.5.31 print no refill time for a bucket nothing has spent; that reads as the Claude Code and Codex CLI windows above do: a five-hour one is `NotStarted` and a weekly one `Unreadable`.
 The observed 1.4.0 and 1.5.31 answers are fixtures under `hide-core/tests/fixtures/usage/antigravity/`.
 A sign-in answer is `NotAuthenticated`, and a frame with no groups is `FormatChanged`.
 
