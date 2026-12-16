@@ -1068,13 +1068,13 @@ impl Runtime {
     }
 
     /// The call of thread `line`'s sessions that stands in its 내 차례 until
-    /// answered, read or not (B17, B19, B45): a person's step one of them
-    /// waits on, at once; any of their asks or a letter that wakes it while
-    /// the thread cannot move; and, at rest, an ask its turns read that Hide
-    /// AI did not read as a question, or a letter still unanswered. None
+    /// answered or folded, read or not (B17, B19, B45): a person's step one of
+    /// them waits on, at once; any of their asks or a letter that wakes it
+    /// while the thread cannot move; and, at rest, an ask its turns read that
+    /// Hide AI did not read as a question, or a letter still unanswered. None
     /// while a turn runs, the thread waits for a seat or owes a read, since
-    /// it will answer then. A question Hide AI read is the thread's to hold
-    /// ([`Self::desk_session_question`]).
+    /// it will answer then, and never one the operator folded. A question Hide
+    /// AI read is the thread's to hold ([`Self::desk_session_question`]).
     pub(super) fn desk_session_call(
         &self,
         line: &ThreadLine,
@@ -1083,7 +1083,10 @@ impl Runtime {
         let parent = &self.desk.parent;
         let number = line.number;
         let asks = parent.asks.get(&number).map(Vec::as_slice).unwrap_or(&[]);
-        if let Some(ask) = asks.iter().find(|ask| ask.human) {
+        if let Some(ask) = asks
+            .iter()
+            .find(|ask| ask.human && !line.folds(ask.since_ms))
+        {
             return Some(SessionCall::ask(ask, true));
         }
         let letters = parent
@@ -1092,12 +1095,12 @@ impl Runtime {
             .map(Vec::as_slice)
             .unwrap_or(&[]);
         if !self.desk_thread_can_move(line) {
-            if let Some(ask) = asks.first() {
+            if let Some(ask) = asks.iter().find(|ask| !line.folds(ask.since_ms)) {
                 return Some(SessionCall::ask(ask, true));
             }
             return letters
                 .iter()
-                .find(|owed| owed.wakes)
+                .find(|owed| owed.wakes && !line.folds(owed.at_ms))
                 .map(|owed| SessionCall::letter(owed, true));
         }
         if !self.desk_rests_for_sessions(line, facts) {
@@ -1105,7 +1108,9 @@ impl Runtime {
         }
         let told = parent.told.get(&number);
         if let Some(ask) = asks.iter().find(|ask| {
-            !ask.read_by_ai && told.is_some_and(|told| told.asks.contains_key(&ask.key))
+            !ask.read_by_ai
+                && !line.folds(ask.since_ms)
+                && told.is_some_and(|told| told.asks.contains_key(&ask.key))
         }) {
             return Some(SessionCall::ask(ask, false));
         }
@@ -1113,13 +1118,16 @@ impl Runtime {
         // took its confirmation yet, so a confirmation that failed never
         // hides it from the operator.
         let handed = letters.iter().filter(|owed| {
-            owed.waiting && told.is_some_and(|told| told.letters.contains(&owed.id))
+            owed.waiting
+                && !line.folds(owed.at_ms)
+                && told.is_some_and(|told| told.letters.contains(&owed.id))
         });
         parent
             .unanswered
             .get(&number)
             .into_iter()
             .flatten()
+            .filter(|owed| !line.folds(owed.at_ms))
             .chain(handed)
             // A conversation request is answered by the result receipt,
             // never by asking the operator for a reply to the bot itself.
@@ -1160,14 +1168,22 @@ impl Runtime {
         first
     }
 
-    /// Whether an ask of thread `number`'s sessions named after `since_ms`
-    /// still stands, so a fold of it is no finished one.
+    /// Whether an ask or letter of thread `number`'s sessions named after
+    /// `since_ms` still stands, so a fold of it is no finished one.
     pub(super) fn desk_session_ask_stands(&self, number: u64, since_ms: u64) -> bool {
-        self.desk
-            .parent
+        let parent = &self.desk.parent;
+        parent
             .asks
             .get(&number)
             .is_some_and(|asks| asks.iter().any(|ask| ask.since_ms == since_ms))
+            || parent
+                .letters
+                .get(&number)
+                .is_some_and(|letters| letters.iter().any(|owed| owed.at_ms == since_ms))
+            || parent
+                .unanswered
+                .get(&number)
+                .is_some_and(|letters| letters.iter().any(|owed| owed.at_ms == since_ms))
     }
 
     /// The line `call` gives the thread's Needs You row: who asks and what.
@@ -2992,8 +3008,8 @@ pub(super) mod tests {
 
     /// with-hide/hide#3838: a thread that asks shows, over its box, what it
     /// asks. Resting with its session's prompt open, its 내 차례 line and
-    /// its `확인할 것` are the same ask, which `×` does not fold, since only
-    /// its answer ends it; answered, the dot and the tray go together.
+    /// its `확인할 것` are the same ask, which `×` can fold; answered, the dot
+    /// and the tray go together.
     #[test]
     fn a_thread_asking_for_its_sessions_prompt_shows_that_prompt_over_its_box() {
         let root = tempfile::tempdir().unwrap();
@@ -3019,11 +3035,84 @@ pub(super) mod tests {
         );
         let page = super::super::tests::page(&bot.runtime);
         assert_eq!(page.question, Some(line), "the tray shows the line");
-        assert!(!page.question_folds, "a session's call is never folded");
+        assert!(page.question_folds, "a session's call can be folded");
 
         bot.row(|row| row.set_activity("working"));
         assert_ne!(bot.state(), DeskThreadState::Asking);
         assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+    }
+
+    /// Folding a session's call (`desk_ask_fold` `dismissed`) takes it out of
+    /// 내 차례, 쉬는 중 and the tray so the thread rests without answering the
+    /// session; `open` brings it back, and a newer ask from the session still
+    /// comes to 내 차례.
+    #[test]
+    fn a_session_call_folds_and_reopens_without_answering_the_session() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.row(|row| {
+            asking(row);
+            row.detail = Some("Update profile link before posting".into());
+        });
+        let (tag, _) = bot.sends().pop().expect("woke");
+        ended(&mut bot.runtime, 0, tag);
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        let id = super::super::tests::page(&bot.runtime)
+            .question
+            .expect("session call")
+            .id;
+
+        assert!(super::super::tests::event(
+            &mut bot.runtime,
+            "desk_ask_fold",
+            json!({"id": id, "status": "dismissed"}),
+        ));
+        assert!(bot.asks().is_empty(), "left 내 차례");
+        assert!(
+            bot.runtime
+                .snapshot
+                .desk_threads
+                .as_deref()
+                .is_none_or(|section| section.resting.is_empty()),
+            "left 쉬는 중"
+        );
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+        assert_eq!(bot.state(), DeskThreadState::Done);
+        assert!(bot.sends().is_empty(), "nothing sent to the thread");
+
+        assert!(super::super::tests::event(
+            &mut bot.runtime,
+            "desk_ask_fold",
+            json!({"id": id, "status": "open"}),
+        ));
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        assert_eq!(
+            super::super::tests::page(&bot.runtime)
+                .question
+                .map(|ask| ask.id),
+            Some(id.clone())
+        );
+
+        assert!(super::super::tests::event(
+            &mut bot.runtime,
+            "desk_ask_fold",
+            json!({"id": id, "status": "dismissed"}),
+        ));
+        assert!(bot.asks().is_empty());
+
+        bot.row(|row| {
+            asking(row);
+            row.changed_at_unix_ms = Some(99);
+            row.detail = Some("Second question".into());
+        });
+        let (tag, _) = bot.sends().pop().expect("new ask wakes the thread");
+        ended(&mut bot.runtime, 0, tag);
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        assert!(
+            matches!(bot.asks().as_slice(), [DeskThreadAskKind::Session { line, .. }] if line == "Second question"),
+            "{:?}",
+            bot.asks()
+        );
     }
 
     /// with-hide/hide#3841: a thread whose session stopped on a screen only

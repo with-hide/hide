@@ -466,34 +466,6 @@ fn take(source: &mut dyn io::Read, file: &BuildFile, into: &mut dyn io::Write) -
     Ok(())
 }
 
-/// Removes every build under `root` but the ones named in `keep`, which a
-/// host passes the build it is placing and those the guest may still run
-/// or is sending (`launch::BUILDS_KEPT`), and those a process on this
-/// machine runs (`hide_host::kit::remove_build`): the root may be the
-/// device helper's, from which a core moved before 1.2.0 runs. Nothing but
-/// a build's folder is touched: the guest build keeps its own files beside
-/// them. Answers the builds removed.
-pub fn prune(root: &Path, keep: &[&str]) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(root) else {
-        return Vec::new();
-    };
-    let mut removed = Vec::new();
-    for entry in entries.flatten() {
-        let name = entry.file_name().to_string_lossy().into_owned();
-        if !build::is_id(&name)
-            || keep.contains(&name.as_str())
-            || !entry.file_type().is_ok_and(|kind| kind.is_dir())
-        {
-            continue;
-        }
-        if hide_host::kit::remove_build(&entry.path()) {
-            removed.push(name);
-        }
-    }
-    removed.sort();
-    removed
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -799,32 +771,5 @@ mod tests {
             let mode = std::fs::metadata(&placed_at).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o700);
         }
-    }
-
-    #[test]
-    fn a_prune_keeps_the_named_builds_and_everything_that_is_not_a_build() {
-        let root = tempfile::tempdir().unwrap();
-        for name in [
-            "0000000000000001",
-            "0000000000000002",
-            "0000000000000003",
-            ".hide",
-        ] {
-            std::fs::create_dir_all(root.path().join(name).join("x")).unwrap();
-        }
-        std::fs::write(root.path().join("current"), b"").unwrap();
-        assert_eq!(
-            prune(root.path(), &["0000000000000003", "0000000000000002"]),
-            ["0000000000000001"]
-        );
-        let mut left: Vec<String> = std::fs::read_dir(root.path())
-            .unwrap()
-            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
-            .collect();
-        left.sort();
-        assert_eq!(
-            left,
-            [".hide", "0000000000000002", "0000000000000003", "current"]
-        );
     }
 }

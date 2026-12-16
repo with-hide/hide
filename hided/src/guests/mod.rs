@@ -76,6 +76,16 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Where a removal pointed an install root's `current` again
+/// (`hide_host::kit::Removed::current`), as a diagnostic carries it.
+fn repointed(current: &Option<Result<String, String>>) -> serde_json::Value {
+    match current {
+        None => serde_json::Value::Null,
+        Some(Ok(build)) => json!({"build": build}),
+        Some(Err(reason)) => json!({"failed": reason}),
+    }
+}
+
 fn record(kind: &str, guest: &PeerKey, extra: serde_json::Value) {
     let mut record = json!({
         "component": "guests",
@@ -722,9 +732,9 @@ impl Guests {
     /// build its `current` leads to. A build that never brings a node up so
     /// takes the place of the one before it, and the folder cannot grow by
     /// builds that are only ever sent. A build a process on this machine
-    /// runs stays as well (`guest_build::prune`): in the device helper's
-    /// root a guest took over, that is the build a core moved there before
-    /// 1.2.0 runs from (with-hide/hide#4015). Called under
+    /// runs stays as well (`hide_host::kit::remove_builds`): in the device
+    /// helper's root a guest took over, that is the build a core moved there
+    /// before 1.2.0 runs from (with-hide/hide#4015). Called under
     /// [`Guests::builds`], which `_held` proves. Blocking.
     fn make_room(&self, _held: &MutexGuard<'_, ()>, guest: &PeerKey, root: &Path, id: &str) {
         let [running, starting, asked, recorded, current] = self.in_use(guest, root);
@@ -737,9 +747,13 @@ impl Guests {
             .map(String::as_str)
             .chain([id])
             .collect();
-        let removed = guest_build::prune(root, &kept);
-        if !removed.is_empty() {
-            record("guests.builds_pruned", guest, json!({"removed": removed}));
+        let pruned = hide_host::kit::remove_builds(root, &kept);
+        if !pruned.removed.is_empty() || pruned.current.is_some() {
+            record(
+                "guests.builds_pruned",
+                guest,
+                json!({"removed": pruned.removed, "current": repointed(&pruned.current)}),
+            );
         }
     }
 
@@ -1105,15 +1119,16 @@ impl Guests {
         // The node of a guest that took the device helper's folder ran
         // there, so that folder and the helper root go with the guest as a
         // folder of its own would. A build a process here still runs stays,
-        // and the root with it: a core moved before 1.2.0 runs from that
-        // root (with-hide/hide#4015). A guest whose pairing never finished
-        // ran nothing there: only its record goes, and the helper's panes
-        // stay for the machine that still dials them.
+        // and the root with it, its `current` leading to that build: a core
+        // moved before 1.2.0 runs from that root (with-hide/hide#4015), and
+        // its hook entries and `hide` name `current`. A guest whose pairing
+        // never finished ran nothing there: only its record goes, and the
+        // helper's panes stay for the machine that still dials them.
         let mut gone = Vec::new();
         if place.helper {
             if self.remembered(guest).is_some() {
                 gone.push(place.node);
-                guest_build::prune(&place.install, &[]);
+                let pruned = hide_host::kit::remove_builds(&place.install, &[]);
                 let left: Vec<String> = std::fs::read_dir(&place.install)
                     .map(|entries| {
                         entries
@@ -1126,7 +1141,11 @@ impl Guests {
                 if left.is_empty() {
                     gone.push(place.install);
                 } else {
-                    record("guests.helper_root_kept", guest, json!({"builds": left}));
+                    record(
+                        "guests.helper_root_kept",
+                        guest,
+                        json!({"builds": left, "current": repointed(&pruned.current)}),
+                    );
                 }
             } else if let Err(error) = std::fs::remove_file(layout::device_node_guest(&self.home))
                 && error.kind() != io::ErrorKind::NotFound
@@ -2615,6 +2634,14 @@ mod tests {
                     .join(format!("hided{}", std::env::consts::EXE_SUFFIX)),
             )
             .unwrap();
+            for program in ["hide", "hide-agent-hooks"] {
+                std::fs::write(
+                    root.join(MOVED_CORE)
+                        .join(format!("{program}{}", std::env::consts::EXE_SUFFIX)),
+                    MOVED_CORE,
+                )
+                .unwrap();
+            }
             private::create_dir_all(&root.join(GUEST_RAN)).unwrap();
             for program in ["hided", "hide", "hide-agent-hooks"] {
                 std::fs::write(
@@ -2645,6 +2672,19 @@ mod tests {
             }
         }
 
+        /// Whether the core's build is whole: its running `hided` and the
+        /// programs beside it. Windows refuses to delete a running program
+        /// and removes the rest of its folder, so the folder alone says
+        /// nothing there.
+        fn core_whole(&self) -> bool {
+            ["hided", "hide", "hide-agent-hooks"].iter().all(|program| {
+                self.root
+                    .join(MOVED_CORE)
+                    .join(format!("{program}{}", std::env::consts::EXE_SUFFIX))
+                    .is_file()
+            })
+        }
+
         fn builds(&self) -> Vec<String> {
             let mut builds: Vec<String> = std::fs::read_dir(&self.root)
                 .unwrap()
@@ -2658,10 +2698,12 @@ mod tests {
 
     /// A build a process on this machine runs is never taken with a
     /// guest's builds: room made for the guest's next one leaves it, and so
-    /// does removing the guest. On with-hide/hide#4015 room made for that
-    /// guest's 1.4.3 took the build the moved core ran from, every agent
-    /// start after it failed with the holder's files gone, and the core's
-    /// next kit pass pointed `current` at the missing folder.
+    /// does removing the guest, which points the root's `current` back at
+    /// it. On with-hide/hide#4015 room made for that guest's 1.4.3 took the
+    /// build the moved core ran from, every agent start after it failed
+    /// with the holder's files gone, and the core's next kit pass pointed
+    /// `current` at the missing folder; a live check of the fix then found
+    /// `current` left on the removed guest's build.
     #[tokio::test]
     async fn a_build_a_process_here_runs_stays_when_a_guests_builds_go() {
         let here = MovedCore::new();
@@ -2674,12 +2716,24 @@ mod tests {
             [ran, core],
             "room for {sent} leaves the core's build"
         );
+        assert!(here.core_whole());
 
         here.guests.remove_folder(&here.guest);
         assert_eq!(
             here.builds(),
             [core],
             "the guest's builds go and the core's stays"
+        );
+        assert!(here.core_whole());
+        // `current` led to the guest's build, which went: it leads to the
+        // build that runs, whose `hide` and hooks the core's hook entries
+        // and command name.
+        assert_eq!(hide_kit::current::build(&here.root).as_deref(), Some(core));
+        assert!(
+            here.root
+                .join(hide_kit::CURRENT)
+                .join(format!("hide{}", std::env::consts::EXE_SUFFIX))
+                .is_file()
         );
         assert!(!layout::guest_dir(here.state.path(), &here.guest).exists());
     }

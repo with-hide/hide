@@ -2495,8 +2495,8 @@ pub struct DeskThreadRow {
     /// A `turn` drawn hollow: the ask has left Needs You because the operator
     /// read it (its bot's question, or a reply or a session's ask Hide AI
     /// read as one), as a session's question does. A card that waits, a
-    /// session's call and a mission's question stay filled until answered,
-    /// read or not.
+    /// session's call and a mission's question stay filled, read or not,
+    /// until answered, or for a session's call folded.
     pub mark_read: bool,
     pub blocked: Option<DeskThreadBlocked>,
     /// What the sessions it started made, which its head draws as
@@ -3563,10 +3563,10 @@ pub struct DeskThreadPage {
     /// question or a session's ask or call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<DeskThreadAsk>,
-    /// `×` folds `question`: only a question the thread holds folds (its
-    /// agent's own, a reply or a session's ask Hide AI read), never a card
-    /// that waits, a session's call or a mission's question, which their
-    /// answer ends.
+    /// `×` folds `question`: a question the thread holds (its agent's own,
+    /// a reply or a session's ask Hide AI read) or a session's call, put away
+    /// with nothing sent to the session (with-hide/hide#4058); never a card
+    /// that waits or a mission's question, which their answer ends.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub question_folds: bool,
     /// The question the thread holds, read or not, while `question` is
