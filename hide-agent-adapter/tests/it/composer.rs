@@ -206,6 +206,30 @@ fn claude_reads_its_suggestion_as_empty_and_anything_typed_or_taken_as_text() {
     assert_eq!(claude.draft_or_empty(&taken, "CI 결과 알려줘"), Ok(true));
 }
 
+/// Claude Code 2.1.346, the version with-hide/hide#4054 reported, in a pane
+/// of Hide 1.4.3's own engine at 81 columns on macOS on 2026-12-16, read with
+/// `hide pane read --source visible --format ansi` after a turn ended: the
+/// reporter's suggestion, `계약 오면 이어서 진행해`, put through
+/// `prompt.suggest`. Every cell of it, the wide Hangul ones included, is dim
+/// and no cell carries a drawn cursor, so it reads as the agent's own; the
+/// light ANSI theme drew it the same. The report's own read named every
+/// character of the line typed, which only a line with no dim cell at all
+/// gives, as a suggestion Tab took is drawn (`claude-2.1.332-suggest-6-taken`).
+#[test]
+fn claude_2_1_346_draws_a_korean_suggestion_dim_in_every_cell() {
+    let claude = AgentId::ClaudeCode.adapter().composer.supported().unwrap();
+    let suggested = screen("claude-2.1.346-suggest-korean");
+    assert_eq!(claude.judge(&suggested), Verdict::Empty);
+    assert_eq!(
+        claude.input(&suggested),
+        Input::Suggestion("계약 오면 이어서 진행해".to_owned())
+    );
+    assert_eq!(
+        claude.draft_or_empty(&suggested, "계약 오면 이어서 진행해"),
+        Ok(false)
+    );
+}
+
 /// omp 19.2.1 in the agent journey's pane at 80 columns on Linux on
 /// 2026-11-28 (hand run 46094104848), after its last turn ended: the next
 /// prompt it predicts stands in the empty composer as ghost text in its

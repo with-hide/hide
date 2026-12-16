@@ -1,6 +1,5 @@
 import { setAskHotkey, useAskHotkey } from "../askHotkey";
 import { Group, Note, Row } from "../components/settings-rows";
-import { Kbd } from "../components/ui/kbd";
 import { Switch } from "../components/ui/switch";
 import { useInterfaceTranslation } from "../i18n/client";
 import { AppNotes } from "./AppNotes";
@@ -16,8 +15,8 @@ export function LabsTab() {
   return (
     <Group data-settings-group="labs">
       <Row
-        label={<span className="flex items-center gap-sm">{t("settings.labs.askHotkey")}<Kbd>{hotkey.chord}</Kbd></span>}
-        detail={<><Note>{t("settings.labs.askHotkeyNote")}</Note>{hotkey.taken ? <Note tone="warn" data-ask-hotkey-taken="true">{t("settings.labs.askHotkeyTaken", { chord: hotkey.chord })}</Note> : null}</>}
+        label={t("settings.labs.askHotkey")}
+        detail={<><Note>{t("settings.labs.askHotkeyNote", { chord: hotkey.chord })}</Note>{hotkey.taken ? <Note tone="warn" data-ask-hotkey-taken="true">{t("settings.labs.askHotkeyTaken", { chord: hotkey.chord })}</Note> : null}</>}
       >
         <Switch aria-label={t("settings.labs.askHotkey")} checked={hotkey.on} onCheckedChange={setAskHotkey} data-ask-hotkey-switch="true" />
       </Row>

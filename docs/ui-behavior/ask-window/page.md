@@ -78,11 +78,11 @@ Check: `hotkey_messages_join_one_source_conversation_off_the_center_list`, `a_ho
 ## Where it shows
 
 Rule: the bot's conversation and its `모든 스레드` keep only the threads a person started in Hide: a source conversation is in none of `desk_threads.rows`, `live_rows`, a `list` page or a `threads` page, in none of the room's project parts and not in the room's find; it rides in `desk_threads.sources`, which every reader of a thread by its number also searches (`threadRow` in `web/src/deskThreads.ts`), and it counts in its bot's dot and in 내 차례 as any thread does, in the bot's other groups never.
-In the bot's 개요 it stands in [외부 대화](../external-connections.md#a-bots-외부-대화), the first group, `단축키`, its one row the thread's dot, the conversation's title over its one line and how long ago it last moved, a press opening it at the room's right; while it asks it also stands in 개요's 내 차례, and while it holds an answer to read the 외부 대화 line says `· 새 답`.
+In the bot's 개요 it stands in [외부 대화](../external-connections.md#a-bots-외부-대화), the first group, `Hide & Peek` (`ask.source.hotkey`), its one row the thread's dot, the conversation's title over its one line and how long ago it last moved, a press opening it at the room's right; while it asks it also stands in 개요's 내 차례, and while it holds an answer to read the 외부 대화 line says `· 새 답`.
 In the sidebar it is one row of the 태스크 list as any thread is, standing in 읽을 것 once a finished answer waits, until it is read.
 Plain Enter leaves the bot's kept side alone.
 A hotkey send with `open: true` (Hide에서 열기) moves the bot's kept side (`desk.lane.bot_sides`) to its conversation, as a window naming its room does ([room.md](../hide-bot/room.md#the-room)).
-On the phone the conversation is `단축키` under 외부 대화 in the bot's threads ([phone-app.md](../phone-app.md)); the computer sends the row with its `source` and keeps it before the list's rows in the frame's budget, and the bot carries the conversation's number (`PhoneBot::sources`), so a row the budget still left out stands by its place and opens by its number; a phone before it lists the conversation as any thread.
+On the phone the conversation is `Hide & Peek` under 외부 대화 in the bot's threads ([phone-app.md](../phone-app.md)); the computer sends the row with its `source` and keeps it before the list's rows in the frame's budget, and the bot carries the conversation's number (`PhoneBot::sources`), so a row the budget still left out stands by its place and opens by its number; a phone before it lists the conversation as any thread.
 
 Why: a hotkey used many times a day would bury the threads the operator started in the room; the conversation still has one place to be found on every screen.
 

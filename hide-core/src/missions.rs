@@ -3142,10 +3142,21 @@ impl MissionBook {
         ledger: &crate::delivery::ledger::Ledger,
         agent: &str,
     ) -> bool {
+        self.open_node_conductor(ledger, agent).is_some()
+    }
+
+    /// The Conductor of the open mission whose node registration `agent`
+    /// works or checks, followed through successors in `ledger` as
+    /// [`MissionBook::open_node_role_in`] is.
+    pub(crate) fn open_node_conductor(
+        &self,
+        ledger: &crate::delivery::ledger::Ledger,
+        agent: &str,
+    ) -> Option<&Conductor> {
         self.missions
             .iter()
             .filter(|mission| mission.status.open())
-            .any(|mission| {
+            .find(|mission| {
                 mission.nodes().any(|node| {
                     node.state.bound_agents().any(|bound| {
                         bound == agent
@@ -3155,6 +3166,7 @@ impl MissionBook {
                     })
                 })
             })
+            .map(|mission| &mission.conductor)
     }
 
     /// The worker registered as `worker` sent its `report` letter `body`
