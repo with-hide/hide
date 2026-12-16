@@ -211,8 +211,7 @@ enum Command {
         caller: String,
         id: String,
         host: String,
-        line: String,
-        confirm: Option<hide_core::ScreenConfirm>,
+        ask: hide_core::ScreenAsk,
         reply: Sender<Result<serde_json::Value, String>>,
     },
     Automation {
@@ -1227,8 +1226,7 @@ impl CoreHandle {
         device: &str,
         caller: &str,
         (id, host): (&str, &str),
-        line: &str,
-        confirm: Option<hide_core::ScreenConfirm>,
+        ask: hide_core::ScreenAsk,
     ) -> Result<serde_json::Value, String> {
         let (reply, result) = mpsc::channel();
         self.commands
@@ -1237,8 +1235,7 @@ impl CoreHandle {
                 caller: caller.to_owned(),
                 id: id.to_owned(),
                 host: host.to_owned(),
-                line: line.to_owned(),
-                confirm,
+                ask,
                 reply,
             })
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
@@ -2619,17 +2616,11 @@ fn owner_loop(
                 caller,
                 id,
                 host,
-                line,
-                confirm,
+                ask,
                 reply,
             } => {
-                let _ = reply.send(core.desk_thread_screen_ask(
-                    &device,
-                    &caller,
-                    (&id, &host),
-                    &line,
-                    confirm.as_ref(),
-                ));
+                let _ =
+                    reply.send(core.desk_thread_screen_ask(&device, &caller, (&id, &host), &ask));
             }
             Command::Automation {
                 call,
