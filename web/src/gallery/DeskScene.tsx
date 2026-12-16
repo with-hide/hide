@@ -23,7 +23,7 @@ import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
 import { botGlance, GlanceCrumb, GlanceLine, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
 import { GlanceAutomations } from "../components/desk/glance-automations";
-import { AskBox, AskCard } from "../ask/AskApp";
+import { AskBox, AskCard, AskHead } from "../ask/AskApp";
 import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked } from "../hostAsk";
 import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
@@ -549,8 +549,9 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
         <div key={name} data-scene-state={name} style={{ width: ASK_WINDOW.width + CARD_SHADOW.side * 2 }}>
           <p className="px-xl pt-lg text-subhead font-semibold text-foreground">{name}</p>
           <AskCard platform={platform}>
+            <AskHead platform={platform} canOpen={talk !== undefined || Boolean(box.draft)} onMove={noop} onOpen={noop} onHide={noop} />
             {talk ? <div className="px-xs pt-sm pb-xs"><DeskChat size="window" jobs={{}} agents={[]} {...talk} {...CHAT_ACTIONS} /></div> : null}
-            <AskBox update={null} draft="" platform={platform} onChange={noop} onSend={noop} onRemove={noop} {...box} />
+            <AskBox update={null} draft="" platform={platform} onChange={noop} onSend={noop} onRemove={noop} bar={<DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />} {...box} />
           </AskCard>
         </div>
       ))}

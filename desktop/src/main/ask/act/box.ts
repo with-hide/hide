@@ -3,10 +3,10 @@
 
 import type { AdNode, AdRect } from "../agentDesktop";
 import { addressOf } from "../bundle";
-import { isTextRole, nodeRole, ownText } from "../roles";
+import { hiddenByState, isTextRole, nodeRole, ownText } from "../roles";
 import { ENTRY_ROLES, inPage, insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole, SENT_ALONE } from "./find";
 import { namedIn, plain } from "./finalWords";
-import { PRESSED_ROLES } from "./press";
+import { actOf, besideOf, PRESSED_ROLES, takesPress, tellsItself } from "./press";
 import { LIST_ROLES } from "./scroll";
 
 /** Roles of a box whatever its read actions say (a composer, a form's box). */
@@ -115,6 +115,59 @@ export function searches(line: readonly AdNode[]): boolean {
   if ([box.name, box.description].some((said) => SEARCH_WORDS.test(plain(said)))) return true;
   return line.some((part) => part.role === "toolbar") && !line.some((part) => PAGE_ROLES.has(part.role)) && pageAddress(line[0]!) !== null;
 }
+
+/**
+ * Whether the box at the end of `line` holds lines, where Return sends what
+ * is written, as a message box does: one called a text area, a rich editor
+ * (its words drawn as runs inside it, or the lone line break such an editor
+ * holds when empty), one whose value holds a line break, and every box of an
+ * app's own window, since no read tells its lines (macOS gives a text area
+ * and a one-line box the same role). A page's one-line box (`<input>`) is
+ * none.
+ */
+function holdsLines(line: readonly AdNode[]): boolean {
+  const box = line.at(-1)!;
+  if (box.role === "textarea" || !line.some((part) => part !== box && PAGE_ROLES.has(part.role))) return true;
+  return /[\r\n]/.test(box.value ?? "") || words(box).length > 0;
+}
+
+/** Whether a press on `node` sends, submits or pays, by what it is called. */
+const namedSend = (node: AdNode): boolean => {
+  const kind = actOf(node) ?? besideOf(node);
+  return kind === "send" || kind === "submit" || kind === "pay";
+};
+
+/** Whether `node` is a control that says nothing of what it does (a sign, no name), which may send. */
+const signOnly = (node: AdNode): boolean => actOf(node) === null && besideOf(node) === null && !tellsItself(node);
+
+/**
+ * Whether a Return in the box at the end of `line` may send what is written
+ * in it: a box in a form, a box that holds lines (`holdsLines`), or a
+ * one-line box with a send in its place: the outermost part around it that
+ * holds no other box, searched whole, lists included, but nothing hidden.
+ * A send there is a control called by sending, submitting or paying, or one
+ * that says nothing of what it does standing beside the box (its parent's or
+ * the part above's own child), since signs with no name stand in any list.
+ * Any other one-line box (a search, a jump to a channel or a file) only
+ * looks something up or opens it.
+ */
+export function returnSends(line: readonly AdNode[]): boolean {
+  if (line.some((part) => part.role === "form") || holdsLines(line)) return true;
+  const box = line.at(-1)!;
+  const shown = (part: AdNode, keep: (node: AdNode) => boolean): AdNode[] => nodesWhere(part, (node) => keep(node) && !(pathTo(part, node) ?? []).some((on) => hiddenByState(on.states)));
+  const ancestors = line.slice(0, -1);
+  let place: AdNode | undefined;
+  for (const part of [...ancestors].reverse()) {
+    if (shown(part, (node) => node !== box && isEditable(node)).length > 0) break;
+    place = part;
+  }
+  const near = new Set(ancestors.slice(-2));
+  const sends = (node: AdNode): boolean => node !== box && takesPress(node) && !isEditable(node) && (namedSend(node) || (signOnly(node) && near.has(parentIn(line[0]!, node)!)));
+  return place !== undefined && shown(place, sends).length > 0;
+}
+
+/** The node `node` is a child of in `tree`. */
+const parentIn = (tree: AdNode, node: AdNode): AdNode | undefined => (pathTo(tree, node) ?? []).at(-2);
 
 /** What a box holds as a read gave it. */
 export type BoxRead = {

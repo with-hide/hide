@@ -14018,19 +14018,95 @@
             "arguments": [
                 {
                     "name": "ref",
+                    "required": false,
                     "value": {
                         "type": "ref"
                     }
                 }
             ],
             "command": "app click",
+            "needs_one_of": [
+                "ref",
+                "--xy"
+            ],
             "options": [
+                {
+                    "conflicts": [
+                        "ref"
+                    ],
+                    "name": "--xy",
+                    "required": false,
+                    "requires": [
+                        "--screenshot"
+                    ],
+                    "value": {
+                        "type": "number"
+                    },
+                    "values": 2
+                },
+                {
+                    "conflicts": [
+                        "ref"
+                    ],
+                    "name": "--screenshot",
+                    "required": false,
+                    "requires": [
+                        "--xy"
+                    ],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "ref"
+                    ],
+                    "name": "--why",
+                    "required": false,
+                    "requires": [
+                        "--xy"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
                 {
                     "name": "--final",
                     "required": false,
                     "requires": [],
                     "value": null
                 },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "app screenshot",
+            "options": [
                 {
                     "name": "--app",
                     "required": false,
@@ -14254,7 +14330,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:4dff18b12b6d1b222ae9edd9c4ba2da23c9c81e43a0a688b224f4405f8921899",
+    "digest": "sha256:564cc58e70b93f84a23bd1c1f3d7de0aef344b62c59a8df2bbe5710d55ad2fd2",
     "envelopes": {
         "access": {
             "answer": "value",

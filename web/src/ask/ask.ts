@@ -3,10 +3,10 @@
 // the chip says, and what one send carries to the bot's hotkey
 // conversation. The page (`AskApp.tsx`) draws them.
 
-import { askBundleText, askElementLabel, shownAppName, type AskBundle, type AskPicked } from "../hostAsk";
+import { askBundleText, askElementLabel, shownAppName, type AskActivity, type AskBundle, type AskPicked } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
 import type { DeskThreadCall } from "../deskThreadCall";
-import type { DeskItem } from "../snapshot";
+import type { DeskAgentId, DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 import type { TFunction } from "i18next";
 import { composingKey } from "../keys";
 
@@ -34,7 +34,7 @@ const clipSnippet = (text: string): string => {
 };
 
 /**
- * The chip's words (Doop ②): `<app> · 창`, `<app> · 고른 영역`, or `<app> · <요소>` (I4), then what was read of it, or
+ * The chip's words (Doop ②): `<app> · 창 전체`, `<app> · 고른 영역`, or `<app> · <요소>` (I4), then what was read of it, or
  * that nothing was; and why, for the line under the words, with what the operator can do about it (`next`): macOS's
  * settings when Accessibility is missing, or dragging an area of an app that gave nothing.
  */
@@ -87,7 +87,9 @@ export function lastAnswerStart(items: readonly DeskItem[], head: number | null)
  */
 export function talkFrom(items: readonly DeskItem[], head: number | null, start: number): { head: boolean; items: readonly DeskItem[] } | null {
   if (start === head) return { head: true, items };
-  const at = items.findIndex((item) => item.id === start);
+  let at = items.findIndex((item) => item.id === start);
+  // The line that says the conversation moved to another agent from this message stands just before it: it goes too.
+  while (at > 0 && items[at - 1]!.kind === "profile" && (items[at - 1] as { agent?: string }).agent) at -= 1;
   if (at >= 0) return { head: false, items: items.slice(at) };
   return items.some((item) => item.id > start) ? { head: false, items } : null;
 }
@@ -126,7 +128,7 @@ export function bundleFiles(bundle: AskBundle, name: string): AttachmentInput[] 
  * that conversation (round 2, A2; a region over no window names none), or none of them when the chip was taken off or nothing was read; `open` brings
  * Hide's windows forward on the conversation once it is taken (⌘Enter).
  */
-export function askCall({ bot, text, bundle, stages, intent, open }: { bot: string; text: string; bundle: AskBundle | null; stages: string[]; intent: string; open: boolean }): Extract<DeskThreadCall, { send: unknown }> {
+export function askCall({ bot, text, bundle, stages, intent, open, pick = null }: { bot: string; text: string; bundle: AskBundle | null; stages: string[]; intent: string; open: boolean; /** The agent the small window's bar chose, which the message runs on; none leaves it on the conversation's own. */ pick?: AskPick | null }): Extract<DeskThreadCall, { send: unknown }> {
   return {
     send: {
       bot,
@@ -137,24 +139,25 @@ export function askCall({ bot, text, bundle, stages, intent, open }: { bot: stri
       ...(stages.length > 0 ? { stages } : {}),
       ...(bundle ? { context: askBundleText(bundle) } : {}),
       ...(bundle && bundle.window.id !== "" ? { picked: { app: bundle.app.name, pid: bundle.app.pid, window_id: bundle.window.id, title: bundle.window.title } } : {}),
+      ...(pick ? { pick } : {}),
       ...(open ? { open: true } : {}),
     },
   };
 }
 
-/** Presses whose small window still shows the keys under the box (mission-156 round 2: shown only the first few times). */
-export const KEY_HINT_PRESSES = 5;
-const KEY_HINT_STORE = "hide.ask.keyHints";
+/** An agent, profile, model and effort the small window's bar chose for the hotkey conversation (`DeskThreadSend::pick`). */
+export type AskPick = { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
 
-/** Whether this press's window shows the keys, counting the press; a store that cannot be read shows them. */
-export function keyHintsFor(storage: Pick<Storage, "getItem" | "setItem"> | null): boolean {
-  try {
-    const seen = Number(storage?.getItem(KEY_HINT_STORE) ?? "0");
-    const count = Number.isFinite(seen) ? seen : 0;
-    if (count >= KEY_HINT_PRESSES) return false;
-    storage?.setItem(KEY_HINT_STORE, String(count + 1));
-    return true;
-  } catch {
-    return true;
-  }
+/**
+ * What the hotkey conversation does now, for the host while the operator hid the small window (`AskActivity`): it works
+ * while a turn runs or waits for its seat, and it asks with a card of its own (a step hard to undo, the screen, its
+ * agent's question), the newest of them; a reply only read as a question, a session's or a mission's ask brings nothing
+ * back, since the conversation itself waits on none of them.
+ */
+export function hotkeyActivity(row: Pick<DeskThreadRow, "number" | "state" | "blocked"> | null, live: boolean, asks: readonly Pick<DeskThreadAsk, "id" | "thread" | "ask" | "since_unix_ms">[]): AskActivity {
+  if (row === null) return { working: false, asking: null };
+  const working = live || row.state === "thinking" || row.state === "working" || (row.state === "waiting" && row.blocked === null);
+  const own = asks.filter((one) => one.thread === row.number && (one.ask.kind === "approval" || one.ask.kind === "bot"));
+  const newest = own.reduce<(typeof own)[number] | null>((last, one) => (last === null || one.since_unix_ms > last.since_unix_ms ? one : last), null);
+  return { working, asking: newest?.id ?? null };
 }

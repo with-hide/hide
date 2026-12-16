@@ -23,6 +23,7 @@ import { ASK_LIMITS } from "../../../../../web/src/hostAsk";
 import type { LogFields } from "../../log";
 import { AgentDesktopError, parseSnapshot, parseWindows, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
 import { createHash } from "node:crypto";
+import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { holds } from "../rect";
 import { pickable, type PickWindow } from "../pick";
@@ -40,10 +41,12 @@ import {
   type ActAction,
   type ActConfirm,
   type ActDirection,
+  type ActFound,
   type ActPhysicalReason,
   type ActRefusalCode,
   type ActRequest,
   type ActResult,
+  type PlaceHeld,
   type ActStepAttempt,
   type ActStepOutcome,
   type ActTargetSelector,
@@ -56,8 +59,8 @@ import { detectScrollChange, detectUiChange } from "./change";
 import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFocused, isNodeVisible, isWhole, nodesWhere, pathTo, pinList, shownWhole, type PinnedList } from "./find";
 import { askedWords, cardOf, changedFact, dialogFact, finalOf, sameRoom, yesOf, type Final, type FinalFact, type FinalPress, type Reaching } from "./final";
 import { openedOver, receiptOf } from "./receipt";
-import { hiddenByState } from "../roles";
-import { actOf, pressedByMouse, takesPress, tellsItself } from "./press";
+import { hiddenByState, innerText } from "../roles";
+import { actOf, called, pressedByMouse, takesPress, tellsItself } from "./press";
 import { reachOf, type AskBox, type Reached } from "./reach";
 import { directionToward, findScrollbar, findScrollContainer, listAround, nextScrollbarValue, scrollsOnly } from "./scroll";
 import { resolveTargetWindow, type PickedTarget } from "./target";
@@ -66,6 +69,9 @@ import { placeIn, pointFor, pointIn, sceneOf, type Scene, drawnAt } from "./scen
 import { inSight, type PressMarker } from "./arrow";
 import type { AppNotes } from "../notes/appNotes";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
+import { aimAt, sameWindow, type HitTester } from "./hit";
+import { heldParts, pixelsOf, samePixels } from "./held";
+import { pointOnScreen, type Picture, type Shot, type ShotRefusal, type ShotWay, type Shots } from "./shots";
 
 type Log = { event(name: string, fields: LogFields): void };
 
@@ -92,6 +98,8 @@ export type ActHostDeps = {
   platform: NodeJS.Platform;
   ownPid: number;
   passThrough?: (window: AdWindow) => boolean;
+  /** Hide's own small windows a background press goes through (the idle pick overlay, the small window, the mini): they do not cover a place pointed at in a picture. Any other window does. */
+  seeThrough?: (window: AdWindow) => boolean;
   reader: ActReader | null;
   stack: Pick<MacStack, "read"> | null;
   winFallback: WinBackgroundFallback | null;
@@ -101,9 +109,24 @@ export type ActHostDeps = {
   marker?: PressMarker | null;
   /** What is learned of each app: the acts that did not go through, and the lines agents leave (`../notes/`); none in tests. */
   notes?: Pick<AppNotes, "ended" | "keep"> | null;
+  /** Pictures of a window for `screenshot`, and where they are kept for `click --xy` (`shots.ts`); none: neither runs. */
+  shots?: {
+    /** The reader's picture of the window, saved to `file`, as kept (`readerPicture`); null when it is not one. */
+    fromFile?(file: string, window: ShotWindow): Picture | null;
+    /** A capture of the window by the host (macOS: the system's capture of the window alone; else the app's capture of every window), when the reader gave none. */
+    take(window: ShotWindow): Promise<Picture | null>;
+    store: Pick<Shots, "keep" | "usable" | "clear" | "find" | "get" | "turnBegan" | "forget">;
+    /** Ends the capture's helper, when it has one. */
+    stop?(): Promise<void>;
+  } | null;
+  /** What stands at a place of a window, by its app's accessibility (`hit.ts`); none: `click --xy` does not run. */
+  hits?: HitTester | null;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 };
+
+/** The window a picture is taken of: its id and its frame. */
+type ShotWindow = { id: string; bounds: AdRect };
 
 type ReadSession = {
   readId: string;
@@ -177,7 +200,7 @@ const defaultSleep = (ms: number): Promise<void> =>
 /** One act verb's arguments with its own deadline (at most a step's) before its words. */
 const timed = (verb: readonly string[], words: readonly string[], ms: number): string[] => [...verb, "--timeout-ms", String(Math.max(250, Math.min(Math.floor(ms), STEP_MS))), "--", ...words];
 
-function refused(code: ActRefusalCode, message: string, nextAction: string): ActResult {
+function refused(code: ActRefusalCode, message: string, nextAction: string): Extract<ActResult, { status: "refused" }> {
   return { status: "refused", changed: false, code, message, nextAction };
 }
 
@@ -316,6 +339,84 @@ const coveredOver = (): ActResult =>
 const noListAround = (): ActResult =>
   refused("element_not_found", "No list around the element scrolled it into view, and no other list is guessed", "Run `hide app read` and scroll the list it is in by direction");
 
+/**
+ * `like` in the read `tree` for a click at `point`: of the parts of its role,
+ * name, description and place that hold the point, the innermost, when they
+ * sit one in another (an app's nested boxes of one place); none when two
+ * stand apart.
+ */
+function innermostAt(tree: AdNode, like: AdNode, point: PhysicalPoint): AdNode | undefined {
+  const there = alike(tree, like).filter((node) => node.bounds && like.bounds && sameBounds(node.bounds, like.bounds) && holds(node.bounds, point));
+  const inner = there.filter((node) => !there.some((other) => other !== node && (pathTo(node, other) ?? []).length > 0));
+  return inner.length === 1 ? inner[0] : undefined;
+}
+
+const sameBounds = (a: AdRect, b: AdRect): boolean => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+
+/** An entry of a list, as a person tells one from another: by the words it shows. */
+const ENTRY_ROLES: ReadonlySet<string> = new Set(["row", "treeitem", "listitem", "option", "cell", "tab", "menuitem", "link"]);
+/** The longest name told back of what stands at a place. */
+const FOUND_CHARS = 80;
+
+/** What a part is called as a person reads it: its name, else the words in it. */
+const labelOf = (node: AdNode): string => [...(called(node) || (node.value ?? "").trim() || innerText(node)).replace(/\s+/g, " ").trim()].slice(0, FOUND_CHARS).join("");
+
+/** A row of a list: what a control in it is held to with it, since the same control on another row is another press. */
+const ROW_ROLES: ReadonlySet<string> = new Set(["row", "treeitem", "listitem", "option"]);
+
+/** The row `node` is, or sits in nearest, else the entry it is or sits in, else itself: the part a press at a place on it is held to (`held.ts`). */
+function heldOf(tree: AdNode, node: AdNode): AdNode {
+  const line = [...(pathTo(tree, node) ?? [node])].reverse();
+  return line.find((part) => ROW_ROLES.has(part.role)) ?? entryOf(tree, node) ?? node;
+}
+
+/** The entry `node` is, or sits in: what a row's press is told by. */
+function entryOf(tree: AdNode, node: AdNode): AdNode | undefined {
+  return [...(pathTo(tree, node) ?? [])].reverse().find((part) => ENTRY_ROLES.has(part.role));
+}
+
+/** What a press at a place goes to (the very part pressed): its role and name, and the entry of a list it sits in when it is not one itself. */
+function foundAt(tree: AdNode, node: AdNode): ActFound {
+  const entry = entryOf(tree, node);
+  return { role: node.role, name: labelOf(node), ...(entry && entry !== node ? { entry: labelOf(entry) } : {}) };
+}
+
+/** Why a picture is not one a point may go by, and what to do. */
+const SHOT_REFUSED: Record<ShotRefusal, string> = {
+  unknown: "That picture is not the latest Hide took of this window for this conversation",
+  other_window: "That picture is of another window than the one this click goes to",
+  earlier_turn: "That picture was taken in an earlier turn of this conversation",
+  moved: "The window moved or changed size since that picture was taken",
+  outside: "The point is outside that picture",
+};
+const staleShot = (why: ShotRefusal): ActResult =>
+  why === "outside"
+    ? refused("invalid_request", SHOT_REFUSED.outside, "Pass a point inside the picture's width and height, in its pixels from its top left")
+    : refused("stale_ref", SHOT_REFUSED[why], "Run `hide app screenshot` again, look at the new picture and point in it");
+
+/** What stands at the place now is not what stood there in the picture: a list reordered, a row replaced, a drawn part redrawn. */
+const changedSincePicture = (): Extract<ActResult, { status: "refused" }> =>
+  refused(
+    "changed_since_picture",
+    "What stands at that place now is not what stood there in the picture; nothing was pressed",
+    "Run `hide app screenshot` again, find what you meant in the new picture and point at it there; if the same place changes again right after a new picture, it is moving: do not point at it again, use `hide app read` and a ref, or ask the operator",
+  );
+
+/** The place is behind another window: the picture may not show what is there now, and a screen step could not reach it. */
+const behindAnother = (): ActResult =>
+  refused("element_not_found", "Another window stands over that place of the window", "Ask the operator to bring the window forward, or to do this step themselves; then take a new picture");
+
+/**
+ * A press at the place an agent pointed at in a picture (`click --xy`): the
+ * point on the screen, whether a control stands there (else only the place
+ * is pressed, by place), and what it is for, in the agent's words.
+ */
+type Pointed = { point: PhysicalPoint; control: boolean; why?: string; held: PlaceHeld };
+
+/** A click went to a place with no control there: what it did shows only in a picture, so the agent looks before anything else. */
+const placePressed = (): ActResult =>
+  refused("unconfirmed", "The click went to that place once; nothing there tells its effect to accessibility", "Run `hide app screenshot` and look at whether it took effect; never press it again until you know it did not");
+
 /** A press that went, or may have, with nothing seen of it: it is never made again, by this way or another. */
 const mayHaveRun = (): ActResult =>
   refused("unconfirmed", "The press went, but nothing it reaches changed in the read after it; it may still take effect", "Run `hide app read` and check what changed; never press it again, by any way, until you know it did not run");
@@ -383,6 +484,10 @@ export class ActHost {
   /** The boxes whose words Hide itself put there, each with the conversation and window it was in and a digest of the last words read in it, newest last: those words are no one else's to ask about. */
   private wrote: { at: string; box: ElementIdentity; digest: string }[] = [];
   private readSeq = 0;
+  /** Bumped when Ask with a hotkey is turned off (`off`): an act begun before it starts no further step, capture or question. */
+  private era = 0;
+  /** The running act's era. */
+  private actEra = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private waiting = 0;
   private stopped = false;
@@ -409,7 +514,8 @@ export class ActHost {
     const held = this.latestRead;
     this.latestRead = null;
     if (held && this.deps.reader) this.deps.reader.releaseActFolder(held.homeDir);
-    await this.deps.winFallback?.stop();
+    this.deps.shots?.store.clear();
+    await Promise.all([this.deps.winFallback?.stop(), this.deps.hits?.stop(), this.deps.shots?.stop?.()]);
   }
 
   /**
@@ -468,6 +574,7 @@ export class ActHost {
     this.picked = request.picked ?? null;
     this.request = request;
     this.open = null;
+    this.actEra = this.era;
     this.deadline = deadline;
     this.acted = false;
     this.readMs = 0;
@@ -506,6 +613,7 @@ export class ActHost {
 
   /** A later message of a conversation ends its turn: the windows it wrote into in the one before are let go. */
   private observeTurn(request: ActRequest): void {
+    if (request.turn !== undefined) this.deps.shots?.store.turnBegan(request.conversationId, request.turn);
     const held = this.locks.get(request.conversationId);
     if (held && request.turn !== undefined && (held.turn === undefined || request.turn > held.turn)) this.locks.delete(request.conversationId);
   }
@@ -661,9 +769,28 @@ export class ActHost {
     this.deps.log.event("ask.act", base);
   }
 
-  /** The act's time left, none once Ask with a hotkey is turned off: the act then ends as one out of time does. */
+  /** The act's time left, none once Ask with a hotkey is turned off, also off and on again since it began: the act then ends as one out of time does. */
   private left(): number {
-    return this.deps.on() ? this.deadline - this.now() : 0;
+    return this.live() ? this.deadline - this.now() : 0;
+  }
+
+  /** Whether the running act may start its next step: Ask with a hotkey is on, and was not turned off since the act began. */
+  private live(): boolean {
+    return this.deps.on() && this.actEra === this.era;
+  }
+
+  /**
+   * Ask with a hotkey was turned off: an act under way starts nothing more
+   * (each step looks at its era first), and every picture goes.
+   */
+  off(): void {
+    this.era += 1;
+    this.deps.shots?.store.clear();
+  }
+
+  /** A conversation ended or was deleted: its pictures go at once. */
+  ended(conversationId: string): void {
+    this.deps.shots?.store.forget(conversationId);
   }
 
   /** Whether one more child fits in the act's time left, and a whole read of this window in it. */
@@ -702,6 +829,16 @@ export class ActHost {
     this.latestRead = next;
     if (previous && previous.homeDir !== next.homeDir) {
       this.deps.reader!.releaseActFolder(previous.homeDir);
+    }
+  }
+
+  /** `listStackedWindows` into a folder of its own, let go again. */
+  private async stackedNow(): Promise<{ windows: AdWindow[]; ordered: boolean }> {
+    const { homeDir } = this.nextReadFolder();
+    try {
+      return await this.listStackedWindows(homeDir);
+    } finally {
+      this.deps.reader!.releaseActFolder(homeDir);
     }
   }
 
@@ -770,14 +907,8 @@ export class ActHost {
   }
 
   /** Resolves the target window by selector or the conversation's picked window, or refuses. */
-  private async resolveWindow(selector: ActTargetSelector | undefined): Promise<{ window: PickWindow } | { refusal: ActResult }> {
-    const { homeDir } = this.nextReadFolder();
-    let listed: { windows: AdWindow[]; ordered: boolean };
-    try {
-      listed = await this.listStackedWindows(homeDir);
-    } finally {
-      this.deps.reader!.releaseActFolder(homeDir);
-    }
+  private async resolveWindow(selector: ActTargetSelector | undefined, read?: { windows: AdWindow[]; ordered: boolean }): Promise<{ window: PickWindow } | { refusal: ActResult }> {
+    const listed = read ?? (await this.stackedNow());
     const resolved = resolveTargetWindow(pickable(listed.windows, this.deps.ownPid), listed.ordered, selector, this.picked);
     if ("window" in resolved) return resolved;
     switch (resolved.code) {
@@ -1248,14 +1379,14 @@ export class ActHost {
    * did not happen, told so (`mayHaveRun`); with nowhere a screen step could
    * go, it ends `unconfirmed`.
    */
-  private askIfNotPressed(after: ReadSession, node: AdNode, attempts: ActStepAttempt[]): ActResult {
-    const at = this.locate(after, node);
-    const scene = "refusal" in at ? null : this.askAbout(after, "click", [at.node]);
+  private askIfNotPressed(after: ReadSession, node: AdNode, attempts: ActStepAttempt[], pointed?: Pointed): ActResult {
+    const at = this.locate(after, node, pointed);
+    const scene = "refusal" in at ? null : this.askAbout(after, "click", [at.node], pointed);
     if ("refusal" in at || !scene || "refusal" in scene) return mayHaveRun();
     return this.needsPhysical(
       "The press went and nothing it reaches changed, so it may have run: the operator is asked to look and to allow one real click only if it did not",
       attempts,
-      { kind: "click", ...this.window(after), ...at.at, ...scene, label: this.labelOf(after, node, "button"), mayHaveRun: true },
+      { kind: "click", ...this.window(after), ...at.at, ...scene, label: pointed?.why ?? this.labelOf(after, node, "button"), mayHaveRun: true, ...(pointed ? { pointed: true as const } : {}) },
       after,
       "unchanged_after_background",
     );
@@ -1267,9 +1398,9 @@ export class ActHost {
    * the first on the screen there, in an order read now; null otherwise, or
    * with the arrow off.
    */
-  private async markAt(at: ReadSession, node: AdNode): Promise<PhysicalPoint | null> {
-    if (!this.deps.marker?.on || !node.bounds || !shownWhole(node, at.window.bounds)) return null;
-    const point = pointIn(node.bounds, this.unit());
+  private async markAt(at: ReadSession, node: AdNode, pointed?: Pointed): Promise<PhysicalPoint | null> {
+    if (!this.deps.marker?.on || !node.bounds || (!pointed && !shownWhole(node, at.window.bounds))) return null;
+    const point = pointed?.point ?? pointIn(node.bounds, this.unit());
     if (!point) return null;
     const { homeDir } = this.nextReadFolder();
     try {
@@ -1318,10 +1449,11 @@ export class ActHost {
   }
 
   /** Where a screen step may go for `node` in the latest read `after`: its fresh ref and its middle, or why it may not (gone, or not showing whole in the window's frame). */
-  private locate(after: ReadSession, node: AdNode): { at: { ref?: string; point: PhysicalPoint }; node: AdNode } | { refusal: ActResult } {
-    const matched = findSameNode(after.snapshot.tree, node, after.window.bounds);
+  private locate(after: ReadSession, node: AdNode, pointed?: Pointed): { at: { ref?: string; point: PhysicalPoint }; node: AdNode } | { refusal: ActResult } {
+    // The part at a pointed place may be the window itself, or a page larger than it, and boxes of its very place may hold it: the innermost of them at the point is it, and it need only show there (`sceneOf`).
+    const matched = pointed ? innermostAt(after.snapshot.tree, node, pointed.point) : findSameNode(after.snapshot.tree, node, after.window.bounds);
     if (!matched?.bounds) return { refusal: this.missed(after, node, gone()) };
-    const point = shownWhole(matched, after.window.bounds) ? pointIn(matched.bounds, this.unit()) : null;
+    const point = pointed ? pointed.point : shownWhole(matched, after.window.bounds) ? pointIn(matched.bounds, this.unit()) : null;
     if (!point) return { refusal: outOfFrame() };
     return { at: { ...(matched.ref_id ? { ref: matched.ref_id } : {}), point }, node: matched };
   }
@@ -1332,14 +1464,15 @@ export class ActHost {
    * could not go right now is refused here and never put to them. Its point
    * must be on a display, since the mouse stops at a display's edge.
    */
-  private askAbout(after: ReadSession, kind: "click" | "scroll", nodes: readonly AdNode[]): Scene | { refusal: ActResult } {
+  private askAbout(after: ReadSession, kind: "click" | "scroll", nodes: readonly AdNode[], pointed?: Pointed): Scene | { refusal: ActResult } {
     const places = nodes.map((node) => placeIn(after.snapshot.tree, node));
-    const scene = places.includes(null) ? "moved" : sceneOf({ window: after.window, snapshot: after.snapshot }, kind, places as number[][], this.unit());
+    const scene = places.includes(null) ? "moved" : sceneOf({ window: after.window, snapshot: after.snapshot }, kind, places as number[][], this.unit(), pointed?.point);
     if (scene === "ambiguous") return { refusal: twoAlike() };
     if (scene === "covered") return { refusal: coveredOver() };
     if (scene === "sends") return { refusal: sendByUser() };
     if (scene === "moved" || !this.deps.displays().some((display) => holds(display, scene.point))) return { refusal: outOfFrame() };
-    return scene;
+    // A step at a place named in a picture is held to that picture up to the mouse; it stays with what the step is held to, never in the answer.
+    return pointed ? { ...scene, target: { ...scene.target, held: pointed.held } } : scene;
   }
 
   private window(after: ReadSession) {
@@ -1356,7 +1489,9 @@ export class ActHost {
       case "fill":
         return this.runFill(action.ref, action.text, action.replace === true, request);
       case "click":
-        return this.runClick(action.ref, action.final === true, request);
+        return "ref" in action ? this.runClick(action.ref, action.final === true, request) : this.runPointed(action, request);
+      case "screenshot":
+        return this.runScreenshot(request);
       case "scroll":
         return this.runScroll(action, request);
       case "type":
@@ -1496,22 +1631,176 @@ export class ActHost {
     // Only what stands in the window's frame is pressed, in the background too: a copy of a page beside the window is never the target, and a row out of view is scrolled to first.
     const node = findSameNode(session.snapshot.tree, found.node, session.window.bounds);
     if (!node?.ref_id) return this.outOfView(session, found.node) ? outOfFrame() : gone();
+    return this.pressIn(session, node, said, request);
+  }
+
+  // --- screenshot and click at a place ------------------------------------------
+
+  /** A picture of the target window, kept for the conversation's turn as that window's latest (`shots.ts`). */
+  private async runScreenshot(request: ActRequest): Promise<ActResult> {
+    const shots = this.deps.shots;
+    if (!shots) return refused("unsupported_os", "Pictures of an app window are not taken on this system", "Use `hide app read` and refs");
+    const resolved = await this.resolveWindow(request.target);
+    if ("refusal" in resolved) return resolved.refusal;
+    const { window } = resolved;
+    const taken = await this.pictureOf(window);
+    if (!this.live()) return featureOff();
+    if (!taken) {
+      return refused(
+        "read_failed",
+        "Hide could not take a picture of the window",
+        this.deps.platform === "darwin" ? "Ask the operator to let Hide record the screen (System Settings › Privacy & Security › Screen Recording), then retry; meanwhile use `hide app read`" : "Retry once; meanwhile use `hide app read`",
+      );
+    }
+    const shot = shots.store.keep(taken.picture, request.conversationId, request.turn, window, taken.way);
+    return { status: "screenshot", changed: false, id: shot.id, path: shot.path, width: shot.width, height: shot.height, app: window.app_name, windowId: window.id, windowTitle: window.title };
+  }
+
+  /** A picture of `window` and how it was taken: the reader's own, else the host's own capture (`take`), which starts only while the act is still live; `way` takes it only that way, as a picture compared with one is. Null when none came. */
+  private async pictureOf(window: ShotWindow, way?: ShotWay): Promise<{ picture: Picture; way: ShotWay } | null> {
+    const fromReader = way === "app" ? null : await this.readerPicture(window);
+    if (fromReader) return { picture: fromReader, way: "reader" };
+    if (way === "reader" || !this.live()) return null;
+    const picture = await this.deps.shots!.take(window);
+    return picture && { picture, way: "app" };
+  }
+
+  /**
+   * Whether `areas` of the screen show what they did in `shot`: a new picture
+   * of the window, taken the way `shot` was (`again`, or taken now), alike in
+   * every pixel of it (`held.ts`); `failed` when no new picture came. A
+   * picture of another size or place is of a window drawn otherwise, and
+   * nothing in it is held to the first.
+   */
+  private async heldSince(shot: Shot, areas: readonly AdRect[], again?: Promise<{ picture: Picture } | null>): Promise<"same" | "changed" | "failed"> {
+    const started = this.now();
+    const now = await (again ?? this.pictureOf(shot.window, shot.way));
+    const same = now ? now.picture.width === shot.width && now.picture.height === shot.height && sameBounds(now.picture.area, shot.area) && areas.every((area) => samePixels(shot, now.picture, pixelsOf(area, shot))) : null;
+    this.deps.log.event("ask.act_place_held", { same, ms: this.now() - started });
+    return same === null ? "failed" : same ? "same" : "changed";
+  }
+
+  /**
+   * Whether the parts of the screen a screen step's click is held to still
+   * show what its picture did, right before the real mouse goes
+   * (`StepOptions.pictured`): false when they do not, when the picture is
+   * gone, when Ask with a hotkey was turned off, or when no new picture came.
+   * It runs in the host's queue, in the screen step's turn (`exclusive`),
+   * the operator having allowed it maybe long after the act that asked: it
+   * takes one step's time of its own for the new picture.
+   */
+  async pictured(held: PlaceHeld): Promise<boolean> {
+    const shot = this.deps.shots?.store.get(held.shot);
+    if (!shot || !this.deps.on()) return false;
+    this.actEra = this.era;
+    this.deadline = this.now() + STEP_MS + CHILD_RESERVE_MS;
+    // An earlier act's long read is no measure of this one picture.
+    this.readMs = 0;
+    return (await this.heldSince(shot, held.areas)) === "same" && this.live();
+  }
+
+  /** The reader's own picture of `window` alone, or null when it gave none in time or takes none here (macOS): then the host's own capture is the way. */
+  private async readerPicture(window: ShotWindow): Promise<Picture | null> {
+    const fromFile = this.deps.shots?.fromFile;
+    if (!fromFile || !this.timeFor()) return null;
+    const { homeDir } = this.nextReadFolder();
+    try {
+      const file = path.join(homeDir, "window.png");
+      await this.deps.reader!.actUnit(homeDir, this.stepMs(), (run) => run(["screenshot", "--window-id", window.id, file]));
+      return fromFile(file, window);
+    } catch {
+      return null;
+    } finally {
+      this.deps.reader!.releaseActFolder(homeDir);
+    }
+  }
+
+  /**
+   * A click at the place an agent pointed at in a picture: the picture must
+   * be the window's latest for this conversation's turn, with the window
+   * where it stood and as large, and nothing of another app over the place.
+   * The app tells what stands there (`hits`), which is laid over a read of
+   * the window now (`aimAt`): a control there is pressed as a ref is, by the
+   * same ways and checks; with none, only the place is, by place (a posted
+   * click on Windows, else the real mouse, asked).
+   */
+  private async runPointed(action: Extract<ActAction, { kind: "click"; xy: unknown }>, request: ActRequest): Promise<ActResult> {
+    const { shots, hits } = this.deps;
+    if (!shots || !hits) return refused("unsupported_os", "A click at a place in a picture is not made on this system", "Use `hide app read` and click by ref");
+    // With no window named and none asked over, the picture names its own: the one it was taken of, as it is open now.
+    const taken = shots.store.find(action.shot, request.conversationId);
+    const selector = request.target?.app || request.target?.windowId || this.picked ? request.target : taken ? { windowId: taken.window.id } : undefined;
+    // One look at the windows, front to back, both finds the window and tells what stands over the place (a list takes about 0.8 s on macOS).
+    const stacked = await this.stackedNow();
+    const resolved = await this.resolveWindow(selector, stacked);
+    if ("refusal" in resolved) return resolved.refusal;
+    const { window } = resolved;
+    const shot = shots.store.usable(action.shot, request.conversationId, request.turn, window);
+    if (typeof shot === "string") return staleShot(shot);
+    const point = pointOnScreen(shot, action.xy, this.unit());
+    if (!point) return staleShot("outside");
+    if (!stacked.ordered) return refused("read_failed", "Which window stands in front could not be read", "Retry once; if it fails again, use `hide app read` and refs");
+    // Each later look at the window holds it to the picture too: one that moved or changed size since is another picture's.
+    const listed = stacked.windows.find((one) => one.id === window.id && one.pid === window.pid);
+    if (!listed?.bounds || !sameBounds(listed.bounds, shot.window.bounds)) return staleShot("moved");
+    // Only Hide's own small windows let a background press through; any other window over the place covers it.
+    if (!inSight(stacked.windows.filter((one) => !this.deps.seeThrough?.(one)), true, window, point, this.deps.displays())) return behindAnother();
+    const session = await this.readNow(window, request.conversationId);
+    const root = session.snapshot.tree.bounds;
+    if (root && !sameWindow(root, shot.window.bounds)) return staleShot("moved");
+    if (!this.live()) return featureOff();
+    // The new picture the place is held to is taken after the read, beside the app's answer, so it costs little of the act's time; a change after the read shows in it.
+    const again = this.pictureOf(window, shot.way).catch(() => null);
+    const hit = await hits.at(window, point, this.stepMs());
+    if (!this.live()) return featureOff();
+    if (hit === "failed") return refused("read_failed", "Hide could not ask the app what stands at that place", "Retry once; if it fails again, use `hide app read` and refs, or ask the operator to do this step");
+    if (hit !== "nothing" && hit.window && !sameWindow(hit.window, window.bounds)) return behindAnother();
+    const aim = hit === "nothing" ? ({ node: session.snapshot.tree, control: false } as const) : aimAt(session.snapshot.tree, hit.parts, point);
+    if (aim === "ambiguous") return twoAlike();
+    // The read holds nothing of what stands there: whole, the place is only the window's; in part, what it left out may be.
+    if (aim === "unmatched" && !isWhole(session.snapshot)) return this.readInPart();
+    const { node, control } = aim === "unmatched" ? { node: session.snapshot.tree, control: false } : aim;
+    this.about = node;
+    // What is told back is what is pressed: the part at the place, or the nearest that does the same thing, never another.
+    const found = foundAt(session.snapshot.tree, node);
+    // Right before the press: the part it goes to must show what the picture did there, that part alone, so a change elsewhere in the window is no matter. A control is held with the row it sits in: the same button in another row is another press, and one reaching past its row is held to its own pixels too.
+    const areas = heldParts(point, shot.area, control ? node.bounds : undefined, control ? heldOf(session.snapshot.tree, node).bounds : undefined);
+    const held = areas.length > 0 ? await this.heldSince(shot, areas, again) : "changed";
+    if (!this.live()) return featureOff();
+    if (held === "failed") return { ...refused("read_failed", "Hide could not take a new picture to see whether that place still shows what the picture did", "Retry once; if it fails again, use `hide app read` and refs"), found };
+    if (held === "changed") return { ...changedSincePicture(), found };
+    const result = await this.pressIn(session, node, action.final === true, request, { point, control, held: { shot: shot.id, areas }, ...(action.why ? { why: action.why } : {}) });
+    // What was found goes with whatever came of it, a refusal and a question included.
+    return result.status === "noted" || result.status === "screenshot" ? result : ({ ...result, found } as ActResult);
+  }
+
+  /**
+   * The click ladder on `node` of the read `session`, as a ref's: what is
+   * hard to undo is asked about first; the reader's press, but where Windows
+   * makes it with the real mouse; a click posted to the window's own queue
+   * where its kind takes one; then the real mouse, asked. `pointed`: at the
+   * place an agent named, where the reader's press goes only to a control.
+   */
+  private async pressIn(session: ReadSession, node: AdNode, said: boolean, request: ActRequest, pointed?: Pointed): Promise<ActResult> {
     // What is pressed is the node read now, so what it does is judged by this read.
     const press: FinalPress = { kind: "click" };
     const final = await this.final(session, press, node, said);
-    if (final) return this.needsConfirm(session, final, said);
+    // A step hard to undo is made, once the operator said yes, by its control's own press: a place with none is theirs.
+    if (final) return pointed && !pointed.control ? sendByUser() : this.needsConfirm(session, final, said);
     const before = { tree: session.snapshot.tree, view: session.view };
-    const mark = await this.markAt(session, node);
-    // A press Windows would make with the real mouse is not made: the next way goes, as after one the app refused.
-    const made = !this.byRealMouse(node);
+    const mark = await this.markAt(session, node, pointed);
+    // A press Windows would make with the real mouse is not made: the next way goes, as after one the app refused. A place with no control there is pressed by place alone.
+    const made = !this.byRealMouse(node) && (!pointed || (pointed.control && node.ref_id !== undefined));
     const pressed: Attempted =
       !made
-        ? { observed: null, after: session, error: { outcome: "unsupported", detail: "real_mouse" } }
+        ? { observed: null, after: session, error: { outcome: "unsupported", detail: pointed && !pointed.control ? "no_control" : "real_mouse" } }
         : await this.attempt(
             (ms) => this.marked(mark, () => this.deps.reader!.actClick(node.ref_id!, session.homeDir, ms)),
             session.window,
             request.conversationId,
             (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
+            // A press the reader refused did nothing: one read, not the wait for an effect (about 1 s of reads on Windows, where a tree row takes no Invoke).
+            waitsIfRan,
           );
     const attempts = [attemptOf("ax_press", pressed, "reported success but nothing around the element changed")];
     if (pressed.observed) return this.ok("ax_press", true, pressed.observed, attempts, pressed.after);
@@ -1523,18 +1812,19 @@ export class ActHost {
     }
     if (this.effectUnseen(pressed)) return this.readInPart();
     // Unless the app refused it, the press went, and an effect may come late: it is never made again by itself (principle 11); the operator, who sees the screen, is asked.
-    if (!pressed.error || pressed.error.outcome === "failed") return this.askIfNotPressed(pressed.after, node, attempts);
+    if (!pressed.error || pressed.error.outcome === "failed") return this.askIfNotPressed(pressed.after, node, attempts, pointed);
     // The app refused it, or it was not made, so nothing ran: the next way may go, the window's own event first where its kind is known to take one.
     let latest = pressed.after;
-    const at = this.locate(latest, node);
+    const at = this.locate(latest, node, pointed);
     if ("refusal" in at) return at.refusal;
-    const asked = this.askAbout(latest, "click", [at.node]);
+    const asked = this.askAbout(latest, "click", [at.node], pointed);
     if ("refusal" in asked) return asked.refusal;
     // What the next press would reach is judged by the read it goes by, as the first one was.
     const turned = await this.final(latest, press, at.node, said);
     if (turned) return this.needsConfirm(latest, turned, said);
     // From here a click goes to a place, and so to whatever of the element's own stands there: one that may be hard to undo is asked about as the agent's own mark is.
     if (await this.byPlace(at.node, asked.point, (part) => this.final(latest, press, part, false))) {
+      if (pointed && !pointed.control) return sendByUser();
       const marked = await this.final(latest, press, at.node, true);
       if (marked) return this.needsConfirm(latest, marked, true);
     }
@@ -1557,17 +1847,19 @@ export class ActHost {
       attempts.push(attemptOf("window_event", posted, "the window took the click and nothing around the element changed"));
       if (posted.observed) return this.ok("window_event", true, posted.observed, attempts, posted.after);
       if (this.effectUnseen(posted)) return this.readInPart();
-      if (!posted.error || posted.error.outcome === "failed") return this.askIfNotPressed(posted.after, node, attempts);
+      // A place with no control shows its effect in pictures, not in a read: the agent looks at a new one, and nothing is pressed again meanwhile.
+      if (pointed && !pointed.control && (!posted.error || posted.error.outcome === "failed")) return placePressed();
+      if (!posted.error || posted.error.outcome === "failed") return this.askIfNotPressed(posted.after, node, attempts, pointed);
       latest = posted.after;
     }
-    const again = this.locate(latest, node);
+    const again = this.locate(latest, node, pointed);
     if ("refusal" in again) return again.refusal;
-    const scene = this.askAbout(latest, "click", [again.node]);
+    const scene = this.askAbout(latest, "click", [again.node], pointed);
     if ("refusal" in scene) return scene.refusal;
     return this.needsPhysical(
-      "No background way could press the element; physical click is needed",
+      pointed && !pointed.control ? "Nothing at that place can be pressed in the background; physical click is needed" : "No background way could press the element; physical click is needed",
       attempts,
-      { kind: "click", ...this.window(latest), ...again.at, ...scene, label: this.labelOf(latest, node, "button") },
+      { kind: "click", ...this.window(latest), ...again.at, ...scene, label: pointed?.why ?? this.labelOf(latest, node, "button"), ...(pointed ? { pointed: true as const } : {}) },
       latest,
     );
   }

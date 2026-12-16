@@ -8,7 +8,7 @@ import { FinalJournal } from "./journal";
 import type { MiniView } from "../../../../../web/src/ask/hostMini";
 import type { StepOutcome, StopSignal } from "./step";
 import { MINI_DONE_MS } from "../../../../../web/src/ask/hostMini";
-import { ASKED_WAIT_MS, CONFIRM_WAIT_MS, MAX_ASKING, MAX_OUTCOMES, Takeover } from "./takeover";
+import { ASKED_WAIT_MS, CONFIRM_WAIT_MS, MAX_ASKING, MAX_MOUSE_ALLOWED, MAX_OUTCOMES, Takeover } from "./takeover";
 
 const PHYSICAL: PhysicalAction = { kind: "click", app: "KakaoTalk", windowId: "w-1", windowTitle: "Friends", target: { pid: 11, frame: { x: 0, y: 0, width: 9, height: 9 }, parts: [{ role: "button", name: "Search" }], at: [[0]], around: "a", line: "l", beside: "b", complete: true }, label: "Search", point: { x: 1, y: 2, unit: "point" } };
 const needsPhysical = (physical: PhysicalAction = PHYSICAL) => ({ status: "needs_physical", changed: false, reason: "no_background_action", message: "m", attempts: [], physical, read: {} });
@@ -27,8 +27,18 @@ function harness(answers: unknown[], file = path.join(fs.mkdtempSync(path.join(o
   const events: string[] = [];
   const finals: { asked: ActConfirm; conversationId: string; began: boolean; finish: (outcome: FinalOutcome) => void }[] = [];
   const ended: string[] = [];
+  // When each process started: a process number another run took again starts later.
+  const starts = new Map<number, number>();
+  // A read of when a process started that the check holds until it lets it go.
+  const held: { gate: Promise<void> | null } = { gate: null };
+  const gone: string[] = [];
   const takeover = new Takeover({
     ownPid: 41,
+    conversationGone: (conversationId) => gone.push(conversationId),
+    instanceOf: async (pid) => {
+      await held.gate;
+      return `${pid}@${starts.get(pid) ?? 1}`;
+    },
     miniShowing: async (id) => {
       showing.push(id);
       return ready.mini && !ready.unshown.has(id);
@@ -60,7 +70,7 @@ function harness(answers: unknown[], file = path.join(fs.mkdtempSync(path.join(o
     },
   });
   const fire = (ms: number) => timers.find((timer) => timer.ms === ms)!.run();
-  return { takeover, shown, finals, ended, file, runs, timers, fire, ready, showing, events, cancels: () => cancels, idle: () => queue };
+  return { takeover, shown, finals, ended, file, runs, timers, fire, ready, showing, events, starts, held, gone, cancels: () => cancels, idle: () => queue };
 }
 
 const request = (conversationId = "thread:4", threadId: number | null = 4) => ({ conversationId, ...(threadId ? { threadId } : {}), action: { kind: "click", ref: "@r1:5" } });
@@ -106,6 +116,131 @@ describe("screen control asks before anything moves", () => {
     expect(h.shown.at(-1)).toEqual({ kind: "idle" });
     expect(((await h.takeover.handle(request())) as Record<string, unknown>).screen).toEqual({ id, outcome: "unconfirmed", did: 'clicked "Search"' });
     expect(((await h.takeover.handle(request())) as Record<string, unknown>).screen).toBeUndefined();
+  });
+
+  it("asks for the real mouse once per conversation and app: a later step there runs with no question, 멈추기 still in the mini", async () => {
+    const inSlack = (label: string, pid = 11, mayHaveRun = false): PhysicalAction => ({ ...PHYSICAL, label, target: { ...PHYSICAL.target, pid }, ...(mayHaveRun ? { mayHaveRun: true as const } : {}) });
+    const h = harness([needsPhysical(inSlack("first")), needsPhysical(inSlack("second")), needsPhysical(inSlack("other app", 12)), needsPhysical(inSlack("other talk")), needsPhysical(inSlack("maybe ran", 11, true))]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    // The same conversation, the same app: allowed already, so it runs, and no question is raised.
+    const second = (await h.takeover.handle(request())) as { takeover?: unknown; screen: { id: string; outcome: string } };
+    expect(second.takeover).toBeUndefined();
+    expect(second.screen).toMatchObject({ outcome: "running" });
+    await tick();
+    expect(h.runs).toHaveLength(2);
+    expect(h.runs[1]!.action.label).toBe("second");
+    expect(h.shown.at(-1)).toMatchObject({ kind: "using", id: second.screen.id, line: "KakaoTalk: press second" });
+    h.takeover.stop();
+    expect(h.runs[1]!.stop.stopped).toBe(true);
+    h.runs[1]!.finish({ ...done, outcome: "stopped" });
+    await h.idle();
+    // Another app, another conversation, and a step that may already have run are each asked.
+    expect(await opened(h)).toMatch(/^s-41-/);
+    expect(await opened(h, "thread:5", 5)).toMatch(/^s-41-/);
+    expect(await opened(h)).toMatch(/^s-41-/);
+    expect(h.runs).toHaveLength(2);
+  });
+
+  it("takes the leave back on 멈추기: what waits on it does not run, and the next step asks again", async () => {
+    const h = harness([needsPhysical(), needsPhysical(), needsPhysical(), needsPhysical()]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    // A second step runs on the leave; a third waits behind it on the same leave.
+    await h.takeover.handle(request());
+    await h.takeover.handle(request());
+    await tick();
+    expect(h.runs).toHaveLength(2);
+    h.takeover.stop();
+    h.runs[1]!.finish({ ...done, outcome: "stopped" });
+    await h.idle();
+    expect(h.runs).toHaveLength(2);
+    expect(((await h.takeover.handle(request())) as { takeover?: { id: string }; screen?: { id: string; outcome: string } }).takeover?.id).toMatch(/^s-41-/);
+  });
+
+  it("asks again for another app, or another run of one, that took the same process number, and keeps at most MAX_MOUSE_ALLOWED leaves", async () => {
+    const other: PhysicalAction = { ...PHYSICAL, app: "Other" };
+    const h = harness([needsPhysical(), needsPhysical(other), needsPhysical()]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    expect(((await h.takeover.handle(request())) as { takeover?: { id: string } }).takeover?.id).toMatch(/^s-41-/);
+    // The same name and number, started again later: another run.
+    h.starts.set(PHYSICAL.target.pid, 2);
+    expect(((await h.takeover.handle(request())) as { takeover?: { id: string } }).takeover?.id).toMatch(/^s-41-/);
+    // Past the cap the leave used longest ago goes.
+    const many = Array.from({ length: MAX_MOUSE_ALLOWED + 1 }, (_, n) => needsPhysical({ ...PHYSICAL, target: { ...PHYSICAL.target, pid: 100 + n } }));
+    const g = harness([...many, needsPhysical({ ...PHYSICAL, target: { ...PHYSICAL.target, pid: 100 } })]);
+    for (let n = 0; n <= MAX_MOUSE_ALLOWED; n += 1) {
+      const id = await opened(g);
+      g.takeover.note(answer(id, true));
+      await tick();
+      g.runs[n]!.finish(done);
+      await g.idle();
+    }
+    expect(((await g.takeover.handle(request())) as { takeover?: { id: string } }).takeover?.id).toMatch(/^s-41-/);
+  });
+
+  it("tells how the step before ended when the next runs on the leave, never losing it under running", async () => {
+    const h = harness([needsPhysical(), needsPhysical()]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    const next = (await h.takeover.handle(request())) as { screen: { outcome: string; did: string } };
+    expect(next.screen.outcome).toBe("running");
+    expect(next.screen.did).toContain('the step before ended unconfirmed: clicked "Search"');
+  });
+
+  it("gives no leave for the app on the allow of a step that may already have run", async () => {
+    const maybe: PhysicalAction = { ...PHYSICAL, mayHaveRun: true } as PhysicalAction;
+    const h = harness([needsPhysical(maybe), needsPhysical()]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    expect(((await h.takeover.handle(request())) as { takeover?: { id: string } }).takeover?.id).toMatch(/^s-41-/);
+  });
+
+  it("tells the act host a conversation was deleted, so its pictures go", async () => {
+    const h = harness([needsPhysical()]);
+    const id = await opened(h);
+    h.takeover.note(answer(id, false, "gone"));
+    expect(h.gone).toEqual(["thread:4"]);
+  });
+
+  it("opens no question for an act begun before Ask with a hotkey was turned off", async () => {
+    const h = harness([needsPhysical()]);
+    let free!: () => void;
+    h.held.gate = new Promise((resolve) => (free = resolve));
+    const pending = h.takeover.handle(request());
+    await tick();
+    h.takeover.off();
+    free();
+    expect(await pending).toMatchObject({ status: "refused", code: "host_unavailable" });
+    expect(h.shown.filter((view) => view.kind === "asking")).toEqual([]);
+    expect(h.events).not.toContain("ask.screen_asked");
+  });
+
+  it("forgets every app the real mouse was let into when Ask with a hotkey is turned off", async () => {
+    const h = harness([needsPhysical(), needsPhysical()]);
+    const first = await opened(h);
+    h.takeover.note(answer(first, true));
+    await tick();
+    h.runs[0]!.finish(done);
+    await h.idle();
+    h.takeover.off();
+    expect(await opened(h)).toMatch(/^s-41-/);
   });
 
   it("drops the request on 직접 할게요, the operator's own words or the agent asking something else, and tells the conversation", async () => {

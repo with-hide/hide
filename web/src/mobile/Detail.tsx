@@ -602,8 +602,8 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
-        {/* The conversation's tray stands directly over the field, tucked behind its top edge as over the desktop's box. */}
-        {tray}
+        {/* The conversation's tray stands directly over the field while reading, and steps aside while the keyboard is up so the conversation stays readable. */}
+        {composing ? null : tray}
         <div className="relative min-w-0">
         <Composer
           value={text}

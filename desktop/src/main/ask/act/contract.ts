@@ -48,6 +48,9 @@ export const ACT_MAX_READ_BYTES = 256 * 1024;
 /** The longest line `hide app note` leaves about an app, in characters (`MAX_NOTE_CHARS` in `hided/src/app_cli.rs`). */
 export const ACT_MAX_NOTE_CHARS = 200;
 
+/** The longest `why` a click at a place carries, in characters (`MAX_WHY_CHARS` in `hided/src/app_cli.rs`). */
+export const ACT_MAX_WHY_CHARS = 120;
+
 /** Maximum scroll amount accepted in one `scroll` call. */
 export const ACT_MAX_SCROLL_AMOUNT = 50;
 
@@ -102,6 +105,13 @@ export type ActAction =
   | { kind: "fill"; ref: string; text: string; replace?: true }
   /** `final`: the agent says the step is hard to undo, which can only add the question (`final.ts`). */
   | { kind: "click"; ref: string; final?: true }
+  /**
+   * A click at a place in a picture `screenshot` took (`shot`, its id): `xy` in that picture's pixels, from its top left.
+   * `why`: what the press is for, in the agent's words, said where the operator is asked.
+   */
+  | { kind: "click"; xy: { x: number; y: number }; shot: string; why?: string; final?: true }
+  /** A fresh picture of the target window, saved to a file the agent opens (`shots.ts`); nothing in the window is done. */
+  | { kind: "screenshot" }
   | { kind: "scroll"; direction?: ActDirection; ref?: string; amount?: number }
   | { kind: "type"; text: string; ref?: string }
   | { kind: "press"; key: string; ref?: string; final?: true }
@@ -159,9 +169,14 @@ export type PhysicalTarget = {
   line: string;
   /** What else in the window stands at the point. */
   beside: string;
+  /** A click at a place named in a picture: that picture and the part of the screen it is held to (`held.ts`), which must still show what the picture did right before the mouse, in place of all that shows of the page. */
+  held?: PlaceHeld;
   /** Whether the read was whole. */
   complete: boolean;
 };
+
+/** What a click at a place is held to: the picture `shot` it was named in, and the parts of the screen, in the act's unit, that must still show what the picture did. */
+export type PlaceHeld = { shot: string; areas: { x: number; y: number; width: number; height: number }[] };
 
 /** Exact physical action `takeover` asks permission for and runs via `--headed`. */
 export type PhysicalAction =
@@ -178,6 +193,8 @@ export type PhysicalAction =
       point: PhysicalPoint;
       /** A background press went and nothing it reaches changed: it may have run, so the operator is told to look first and allow only if it did not. */
       mayHaveRun?: true;
+      /** The point is the one the agent named in a picture (`click --xy`), not a place Hide chose in the element: the step goes there and nowhere else. */
+      pointed?: true;
     }
   | {
       kind: "fill";
@@ -320,7 +337,11 @@ export type ActRefusalCode =
   | "invalid_request"
   | "ambiguous_target"
   | "unconfirmed"
-  | "not_focused";
+  | "not_focused"
+  | "changed_since_picture";
+
+/** What a click at a place found there (`click --xy`): its role and name, and the entry of a list it sits in, for the agent to hold to what it meant. */
+export type ActFound = { role: string; name: string; entry?: string };
 
 export type ActResult =
   | {
@@ -330,6 +351,7 @@ export type ActResult =
       observed: string;
       attempts: ActStepAttempt[];
       read: ActReadView;
+      found?: ActFound;
     }
   | {
       status: "needs_physical";
@@ -339,17 +361,21 @@ export type ActResult =
       attempts: ActStepAttempt[];
       physical: PhysicalAction;
       read: ActReadView;
+      found?: ActFound;
       /** The screen request `takeover` holds for it and the line its mini and question show (`../physical/`). */
       takeover?: ActTakeover;
     }
   /** The line was kept for `app`. */
   | { status: "noted"; changed: false; app: string }
+  /** A picture of the window was saved at `path` (`shots.ts`): `id` names it to `click --xy`, whose point is in its `width` by `height` pixels. */
+  | { status: "screenshot"; changed: false; id: string; path: string; width: number; height: number; app: string; windowId: string; windowTitle: string }
   | {
       status: "needs_confirm";
       changed: false;
       message: string;
       confirm: ActConfirm;
       read: ActReadView;
+      found?: ActFound;
       takeover?: ActTakeover;
     }
   | {
@@ -358,6 +384,7 @@ export type ActResult =
       code: ActRefusalCode;
       message: string;
       nextAction: string;
+      found?: ActFound;
     };
 
 /** A request `takeover` opened for a `needs_physical` or a `needs_confirm` result: its id and what the step will do, in the operator's language; for a hard-to-undo step the card's words too (`ConfirmWords`). */
@@ -388,6 +415,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "ambiguous_target",
   "unconfirmed",
   "not_focused",
+  "changed_since_picture",
 ]);
 
 export const ACT_PHYSICAL_REASONS: ReadonlySet<ActPhysicalReason> = new Set([
@@ -454,6 +482,9 @@ function parseTarget(value: unknown): ActTargetSelector | undefined | null {
   return target;
 }
 
+/** A place in a picture, in its pixels: a finite number; one outside the picture is refused by the act (`pointOnScreen`). */
+const isPixel = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
 const isFlag = (value: unknown): value is boolean | undefined => value === undefined || typeof value === "boolean";
 
 function parseAction(value: unknown): ActAction | null {
@@ -465,9 +496,18 @@ function parseAction(value: unknown): ActAction | null {
       if (!isActRef(value.ref) || typeof value.text !== "string" || utf8Bytes(value.text) > ACT_MAX_TEXT_BYTES || hasStrayControl(value.text)) return null;
       if (value.replace !== undefined && typeof value.replace !== "boolean") return null;
       return { kind: "fill", ref: value.ref, text: value.text, ...(value.replace === true ? { replace: true as const } : {}) };
-    case "click":
-      if (!isActRef(value.ref) || !isFlag(value.final)) return null;
-      return { kind: "click", ref: value.ref, ...(value.final ? { final: true as const } : {}) };
+    case "click": {
+      if (!isFlag(value.final)) return null;
+      const final = value.final ? { final: true as const } : {};
+      if (value.ref !== undefined) return isActRef(value.ref) && value.xy === undefined && value.shot === undefined && value.why === undefined ? { kind: "click", ref: value.ref, ...final } : null;
+      const xy = value.xy;
+      if (!isRecord(xy) || !isPixel(xy.x) || !isPixel(xy.y) || !isNonEmptyLine(value.shot, 64)) return null;
+      // Counted in characters, as `hided` counts them.
+      if (value.why !== undefined && (typeof value.why !== "string" || value.why.trim() === "" || hasControlChar(value.why) || [...value.why].length > ACT_MAX_WHY_CHARS)) return null;
+      return { kind: "click", xy: { x: xy.x, y: xy.y }, shot: value.shot, ...(value.why === undefined ? {} : { why: value.why.trim() }), ...final };
+    }
+    case "screenshot":
+      return { kind: "screenshot" };
     case "scroll": {
       const hasDirection = value.direction !== undefined;
       const hasRef = value.ref !== undefined;
@@ -603,6 +643,7 @@ export function isActResult(value: unknown): value is ActResult {
   }
   if (value.status === "needs_confirm") return value.changed === false && typeof value.message === "string" && isRecord(value.confirm) && typeof value.confirm.kind === "string" && isReadView(value.read);
   if (value.status === "noted") return value.changed === false && typeof value.app === "string";
+  if (value.status === "screenshot") return value.changed === false && typeof value.id === "string" && typeof value.path === "string" && typeof value.width === "number" && typeof value.height === "number" && typeof value.app === "string" && typeof value.windowId === "string" && typeof value.windowTitle === "string";
   if (value.status === "refused") {
     return (
       value.changed === false &&

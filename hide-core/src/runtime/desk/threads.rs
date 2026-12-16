@@ -1855,6 +1855,21 @@ impl Runtime {
     }
 
     /// Why thread `line`'s agent cannot take a message now, if it cannot.
+    /// The agent thread `line`'s next turn runs on: the pick of the hotkey
+    /// message that starts it, which its thread moves to then
+    /// (`desk_hotkey_switch`), else its own.
+    pub(super) fn desk_next_agent(&self, line: &ThreadLine) -> Option<crate::desk::AdapterId> {
+        let body = self.desk.threads.body(line.number);
+        let next = body.and_then(|body| {
+            body.queued
+                .iter()
+                .find(|message| message.once)
+                .or_else(|| body.queued.first().filter(|_| !line.paused))
+        });
+        next.and_then(|message| message.hotkey.as_ref()?.pick.as_ref()?.agent)
+            .or(line.agent)
+    }
+
     pub(super) fn desk_thread_blocked(&self, line: &ThreadLine) -> Option<DeskThreadBlocked> {
         let agent = line.agent?;
         match self.desk_agent_state(agent) {
@@ -2666,7 +2681,7 @@ impl Runtime {
     /// own while it waits, else a session's ask Hide AI read, else a reply
     /// Hide AI read as one, an unread one before a read one; never one the
     /// operator folded, nor a card that waits or a session's call, which
-    /// their answer ends. The one pick its 내 차례 line, its `확인할 것`, a
+    /// stand before it. The one pick its 내 차례 line, its `확인할 것`, a
     /// fold and its agent's list read.
     fn desk_thread_held_question(
         &self,
@@ -2757,10 +2772,10 @@ impl Runtime {
     /// What stands over thread `line`'s box (`확인할 것`): its one 내 차례
     /// pick ([`Self::desk_thread_ask`]), the value its state reads, so the
     /// thread never asks with nothing in it to answer (with-hide/hide#3838);
-    /// whether `×` folds it, which only the question it holds does
-    /// ([`Self::desk_thread_question`]); and that question under it while
-    /// the pick is another ask, a card that waits, a mission's question or a
-    /// session's call, which stand until answered and come before it.
+    /// whether `×` folds it, which the question it holds
+    /// ([`Self::desk_thread_question`]) and a session's call both do, while
+    /// a card that waits and a mission's question stand until answered; and
+    /// that held question under the pick whenever the pick is another ask.
     pub(super) fn desk_thread_page_question(
         &self,
         line: &ThreadLine,
@@ -2772,18 +2787,19 @@ impl Runtime {
         };
         // The pick is the held question itself, not one that only shares
         // its id (a session's call is named by when it asked).
-        let folds = held.as_ref() == Some(&ask);
+        let is_held = held.as_ref() == Some(&ask);
+        let folds = is_held || matches!(ask.ask, DeskThreadAskKind::Session { .. });
         PageQuestion {
             question: Some(ask),
             folds,
-            held: held.filter(|_| !folds),
+            held: held.filter(|_| !is_held),
         }
     }
 
-    /// Whether the question thread `line` named after `item` still stands:
-    /// its agent's own, a reply Hide AI read as one, or a session's ask. A
-    /// fold of one that no longer does is finished, and goes first at the
-    /// cap.
+    /// Whether the question or session call thread `line` named after `item`
+    /// still stands: its agent's own, a reply Hide AI read as one, or a
+    /// session's ask or letter. A fold of one that no longer does is finished,
+    /// and goes first at the cap.
     pub(super) fn desk_thread_question_stands(&self, line: &ThreadLine, item: u64) -> bool {
         line.ask.as_ref().is_some_and(|own| own.item == item)
             || line
@@ -2833,7 +2849,7 @@ impl Runtime {
             .filter(|line| self.desk_goes(line))
             .filter(|line| self.desk.threads.body(line.number).is_some())
             .filter(|line| {
-                line.agent
+                self.desk_next_agent(line)
                     .is_some_and(|agent| self.desk_agent_state(agent) == DeskAgentState::Ready)
             })
             .map(|line| {
@@ -3026,14 +3042,23 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts(number) else {
             return false;
         };
-        let Some(agent) = line.agent else {
-            return false;
-        };
         let at = body
             .queued
             .iter()
             .position(|message| message.once)
             .or_else(|| (!line.paused && !body.queued.is_empty()).then_some(0));
+        // A hotkey message runs on what the small window showed when it was
+        // sent, and its conversation moves there only now, at its own turn.
+        let pick = at.and_then(|at| body.queued[at].hotkey.as_ref()?.pick.clone());
+        if let Some(pick) = pick {
+            self.desk_hotkey_switch(number, &pick);
+        }
+        let Some((line, body)) = self.desk.threads.parts(number) else {
+            return false;
+        };
+        let Some(agent) = line.agent else {
+            return false;
+        };
         // What its sessions owe it is read with the operator's message, or
         // alone (`parent.rs`), unless the message is a command of the
         // agent's own, which goes as it is, or nothing holds the line.
@@ -3476,6 +3501,7 @@ mod tests {
             effort: None,
             profile: None,
             profile_name: None,
+            next: None,
             session: None,
             guide: None,
             text: "  \n첫 줄\u{7}이에요\n둘째 줄".into(),

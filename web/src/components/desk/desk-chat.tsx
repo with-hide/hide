@@ -1378,7 +1378,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         return (
           <RuleLine align="center" className="px-lg py-sm" data-desk-item="profile">
             <SlidersHorizontalIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
-            <span className="truncate">{t("desk.profile", { profile: item.name ?? t("agentProfiles.builtIn") })}</span>
+            {/* A hotkey conversation moved to the agent its bot picks, in that agent's profile. */}
+            <span className="truncate">{item.agent ? t("desk.agentMoved", { agent: agents.find((one) => one.id === item.agent)?.label ?? item.agent }) : t("desk.profile", { profile: item.name ?? t("agentProfiles.builtIn") })}</span>
           </RuleLine>
         );
       case "approval":

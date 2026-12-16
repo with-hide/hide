@@ -84,6 +84,7 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         scroll.minimumZoomScale = 1
         scroll.maximumZoomScale = 1
         scroll.pinchGestureRecognizer?.isEnabled = false
+        Self.hideInputAccessoryView(on: webView)
         // Detail screens are page state, not WebKit history. One edge recognizer presses the page's own back
         // control, so a mission, a View and the start pages keep their existing owner and action.
         let back = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(swipeBack(_:)))
@@ -100,6 +101,26 @@ open class ShellViewController: CAPBridgeViewController, UIGestureRecognizerDele
         }
         center.addObserver(self, selector: #selector(keyboardWillChange(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
         center.addObserver(self, selector: #selector(keyboardWillChange(_:)), name: UIResponder.keyboardWillHideNotification, object: nil)
+    }
+
+    /// Hides WKWebView's default form accessory bar (`^ v ✓`) above the keyboard: the phone app's screens each hold one
+    /// composer, so previous/next form navigation does nothing while taking a full row above the keyboard.
+    private static func hideInputAccessoryView(on webView: WKWebView) {
+        guard let target = webView.scrollView.subviews.first(where: {
+            String(describing: type(of: $0)).hasPrefix("WKContent")
+        }) else { return }
+        let noAccessoryClassName = "\(type(of: target))_HideNoInputAccessory"
+        if let existing = NSClassFromString(noAccessoryClassName) {
+            object_setClass(target, existing)
+            return
+        }
+        guard let originalClass = object_getClass(target),
+              let subclass = objc_allocateClassPair(originalClass, noAccessoryClassName, 0) else { return }
+        let block: @convention(block) (AnyObject) -> UIView? = { _ in nil }
+        let imp = imp_implementationWithBlock(block)
+        class_addMethod(subclass, #selector(getter: UIResponder.inputAccessoryView), imp, "@@:")
+        objc_registerClassPair(subclass)
+        object_setClass(target, subclass)
     }
 
     public func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {

@@ -157,7 +157,7 @@ pub enum CommandKind {
     /// `hide thread list|read`: Hide Bot's threads, read as `Session` is
     /// (PRD hide-bot-threads D-05).
     Thread(crate::thread_cli::Cli),
-    /// `hide app read|fill|click|scroll|type|press|note`: read and act inside
+    /// `hide app read|fill|click|scroll|type|press|note|screenshot`: read and act inside
     /// another desktop app's window through the desktop host, and leave a line
     /// about how it works.
     App(crate::app_cli::Cli),

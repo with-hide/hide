@@ -4349,6 +4349,8 @@ export type DeskThreadPage = {
   profile?: string | null;
   /** The model and effort its box's bar shows, each with where it came from: `model` and `effort` as picked, else what its session ran with; absent where neither says and from an older core. */
   choice?: ThreadChoice;
+  /** A hotkey conversation's own choice in its small window's bar, which its next messages carry; absent until chosen, on every other thread and from an older core. */
+  next?: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
   /** The first post; `item` is its id, which `다시 시도` sends as `again` (the head is never among `items`). */
   head: DeskThreadHeadFlags & DeskThreadMessage;
   start?: DeskThreadMessage & { author: DeskThreadOpener; agent: DeskAgentId | null };
@@ -4375,7 +4377,7 @@ export type DeskThreadPage = {
    * Absent for none.
    */
   question?: DeskThreadAsk;
-  /** `×` puts `question` away: only a question the thread holds folds, never a card, a session's call or a mission's question. Absent when it does not. */
+  /** `×` puts `question` away: a question the thread holds or a session's call folds, never a card or a mission's question. Absent when it does not. */
   question_folds?: boolean;
   /** The question the thread holds while `question` is another ask before it (a card, a mission's question, a session's call): the tray lists it second, where `×` folds it. */
   held_question?: DeskThreadAsk;
