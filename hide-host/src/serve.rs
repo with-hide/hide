@@ -1133,7 +1133,7 @@ pub enum KitPlace {
     /// build the running executable sits in ([`KitPlace::installed`]). Each
     /// connection's pass points `current` at its build and removes the
     /// others no process runs, since the connection placed them
-    /// (`kit::remove_build`).
+    /// (`kit::remove_builds`).
     Installed { root: PathBuf, version: String },
     /// A build Hide placed in one of the account's install roots that runs
     /// as a core or a node, as a login item's core runs it
