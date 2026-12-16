@@ -3,7 +3,7 @@ import type { Actions } from "../../actions";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { answerView, reasonKey, useMissionAnswer, type AnswerView } from "../../missionAnswer";
-import { missionNumber, missionPullCard, missionPulls, nodeRepo, pullKey, turnItems, type TurnItem } from "../../missions";
+import { awaitsOperator, missionNumber, missionPullCard, missionPulls, nodeRepo, pullKey, turnItems, type TurnItem } from "../../missions";
 import { repoName } from "../../missionRepos";
 import { useWorkerEscalation } from "../../missionWorkers";
 import { MissionTurnItem } from "../../MissionTurn";
@@ -150,6 +150,8 @@ export function ThreadMissionAsk({ mission, thread, decision, others, device, ac
 }) {
   const { t } = useInterfaceTranslation();
   const since = mission.asks?.[0]?.since_unix_ms ?? null;
+  const owed = (decision ? 1 : 0) + others.filter(awaitsOperator).length;
+  const putAway = <MissionPutAway mission={mission} actions={actions} label={t(owed > 1 ? "mission.putAllAway" : "taskLens.menu.putAway")} />;
   return (
     <div role="group" aria-label={mission.decision ?? t("desk.thread.mission.asks")} className="tone-hold mb-xs flex min-w-0 flex-col gap-sm rounded-lg border border-mission-hold/30 bg-mission-hold/8 px-md py-sm" data-thread-mission-ask={mission.id}>
       {decision ? (
@@ -157,7 +159,7 @@ export function ThreadMissionAsk({ mission, thread, decision, others, device, ac
           <Button variant="text-link" size="inline" className="min-w-0 shrink whitespace-normal text-left text-body font-semibold text-foreground" title={mission.title} onClick={onOpen} data-thread-mission-open="true">
             <span className="min-w-0 break-keep">{missionName(mission)} · <span data-thread-mission-question="true">{mission.decision}</span></span>
           </Button>
-          <MissionPutAway mission={mission} actions={actions} />
+          {putAway}
         </div>
       ) : (
         <div className="flex min-w-0 items-center gap-xs text-caption">
@@ -166,7 +168,7 @@ export function ThreadMissionAsk({ mission, thread, decision, others, device, ac
           <Button variant="text" size="inline" className="min-w-0 truncate text-muted-foreground" title={mission.title} onClick={onOpen} data-thread-mission-open="true">{missionName(mission)}</Button>
           {/* While the mission's device does not answer, the wait is not counted on (B35). */}
           {since !== null && !mission.stale ? <><span aria-hidden="true" className="text-muted-foreground">·</span><Elapsed since={since} className="shrink-0 text-muted-foreground tabular-nums" /></> : null}
-          <MissionPutAway mission={mission} actions={actions} />
+          {putAway}
         </div>
       )}
       {decision ? <DecisionPart mission={mission} view={decision} device={device} onSend={onSend} onView={(linked) => actions.openLinkedView(mission.id, { key: decision.key }, linked, thread)} /> : null}

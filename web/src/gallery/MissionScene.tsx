@@ -38,6 +38,7 @@ import { useInterfaceTranslation } from "../i18n/client";
 import { useFollowInterfaceLanguage } from "../i18n/translator";
 import { requireInterfaceLanguage } from "../i18n/locale";
 import { MissionScreen } from "../MissionScreen";
+import { MissionTurn } from "../MissionTurn";
 import { PaneWorkChip } from "../PaneMissionChip";
 import { ConductorTab } from "../settings/ConductorTab";
 import type { AgentRow, Device, Mission, MissionAnswerHold, MissionAttentionReason, MissionChecker, MissionCriterion, MissionEvent, MissionGate, MissionGateState, MissionIssue, MissionLanding, MissionMapFlow, MissionNode, MissionStopCause, MissionWorker, PlanView, SnapshotRest } from "../snapshot";
@@ -542,6 +543,18 @@ export function fixtureAsks(mission: Mission): NonNullable<Mission["asks"]> {
 }
 
 function fixtureOf(shown: string, now: number): { mission: Mission; rest: SnapshotRest } {
+  if (shown === "put-away-net") return handBackNet(missionFixture("running", now), now, "net-hand-back");
+  // Approved put-away placement: one boxed question, or that question plus held letters.
+  if (shown === "put-away-one" || shown === "put-away-two") {
+    const fixture = missionFixture("running", now);
+    const screen = fixture.mission.nodes.find((one) => one.key === "screen")!;
+    fixture.mission.nodes = [{ ...screen, title: "새 화면 시안", attention: null, merge: undefined, landing: null }];
+    fixture.mission.landing_order = [];
+    fixture.mission.decision = "시안이 괜찮은지 봐 주세요";
+    fixture.mission.question = { key: 2, why: null, options: ["계속 진행", "고칠 점 있음"], recommend: null, node: screen.key, asked_at_unix_ms: now - 6 * MINUTE };
+    fixture.mission.conductor_letters = shown === "put-away-two" ? { count: 2, reason: "draft", since_unix_ms: now - 3 * MINUTE } : null;
+    return fixture;
+  }
   const destination = destinationFixture(shown, now);
   if (destination) return destination;
   if (shown === "repos") return reposFixture(now);
@@ -954,7 +967,9 @@ export function MissionScene({ params }: { params: URLSearchParams }) {
   return (
     <TooltipProvider>
       <div style={{ width }} className="flex h-full min-w-0 flex-col bg-background text-foreground" data-gallery-scene="mission" data-mission-scene={state}>
-        {state === "settings" ? (
+        {state === "put-away-one" || state === "put-away-two" || state === "put-away-net" ? (
+          <MissionTurn mission={fixture.mission} device={null} actions={actions} onSelect={() => {}} />
+        ) : state === "settings" ? (
           <div className="p-xl"><SettingsPageTitle /><ConductorTab actions={actions} /></div>
         ) : pane ? (
           // The pane's container, so `width` below 440 draws the narrow pane head.
