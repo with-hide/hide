@@ -521,7 +521,7 @@ impl SeatMemory {
         let text = self.context(adapter, session_id)?;
         Some(SightedMemoryReceipt {
             context_reset: false,
-            provider: adapter.as_str(),
+            provider: adapter.as_str().to_owned(),
             session_id: session_id.to_owned(),
             // The folder the session runs in is the bot's Memory project's.
             cwd: self.memory.root.clone(),

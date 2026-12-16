@@ -66,7 +66,7 @@ impl Conversation {
 #[derive(Clone)]
 pub(crate) struct Word {
     pub id: u64,
-    pub author: &'static str,
+    pub author: std::borrow::Cow<'static, str>,
     pub text: String,
 }
 
@@ -101,7 +101,7 @@ impl Carry {
                     self.cut = true;
                     return false;
                 }
-                DeskItem::User { text, .. } => ("Operator", text),
+                DeskItem::User { text, .. } => ("Operator".into(), text),
                 DeskItem::Reply { agent, text, .. } if !item.holds_only_its_end() => {
                     (agent.label(), text)
                 }
@@ -240,7 +240,7 @@ impl Carry {
             if i != 0 {
                 out.push('\n');
             }
-            out.push_str(word.author);
+            out.push_str(&word.author);
             out.push_str(": ");
             let cut = word.text.ceil_char_boundary(
                 (out.len() + word.text.len()).saturating_sub(MAX_CARRIED_BYTES),

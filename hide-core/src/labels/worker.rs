@@ -206,8 +206,9 @@ pub(crate) struct SightedPullRequest {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SightedMemoryReceipt {
     pub(crate) context_reset: bool,
-    /// Memory's provider id: the agent's engine kind.
-    pub(crate) provider: &'static str,
+    /// Memory's provider id: the agent's engine kind, or the kind its
+    /// definition file gives an agent Hide Bot talks to by that file.
+    pub(crate) provider: String,
     pub(crate) session_id: String,
     /// The pane's cwd, or the seat's bot folder, which names the Project.
     pub(crate) cwd: String,
@@ -1142,7 +1143,7 @@ impl LabelWorker {
         self.receipts
             .extend(receipts.iter().map(|receipt| SightedMemoryReceipt {
                 context_reset: receipt.context_reset,
-                provider,
+                provider: provider.to_owned(),
                 session_id: session_id.clone(),
                 cwd: cwd.clone(),
                 offset: receipt.offset,

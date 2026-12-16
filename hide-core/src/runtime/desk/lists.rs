@@ -345,7 +345,7 @@ impl Thread {
 /// a new terminal has them; the shared folder for `"shared"`.
 fn skills_folder(agent: AdapterId) -> Option<PathBuf> {
     let home = hide_platform::host::home_dir().ok()?;
-    let catalog = agent.catalog();
+    let catalog = agent.catalog()?;
     let account = hide_platform::programs::account_environment();
     let variable = |name: &str| {
         account.as_deref().and_then(|account| {

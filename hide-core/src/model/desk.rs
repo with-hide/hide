@@ -1067,8 +1067,9 @@ impl DeskProfileRefusal {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeskAgentSnapshot {
     pub id: AdapterId,
-    /// The catalog's name for it (`Claude Code`, `omp`).
-    pub label: &'static str,
+    /// The catalog's name for it (`Claude Code`, `omp`), or the name its
+    /// definition file gives an agent that file adds.
+    pub label: String,
     /// Whether Desk can start it: its adapter and its own CLI.
     pub state: DeskAgentState,
     /// What the state names: the Node version found, the install's last
@@ -1081,7 +1082,7 @@ pub struct DeskAgentSnapshot {
     pub signed_in: Option<bool>,
     /// The command that signs the agent in, shown with a `login_needed`
     /// notice.
-    pub login_command: &'static str,
+    pub login_command: String,
     /// The models and efforts the agent's last session offered; empty until
     /// one has opened.
     pub models: Vec<DeskChoiceSnapshot>,

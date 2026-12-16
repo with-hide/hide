@@ -656,8 +656,11 @@ fn agent_json(agent: &Agent) -> Value {
 fn bot_json(bot: &Bot) -> Result<Value, &'static str> {
     let mut value = json!({"id": bot.bot});
     if let Some(agent) = &bot.agent {
-        // A bot's post goes to an agent Hide Bot talks with, by its name there.
-        hide_desk::AdapterId::parse(&agent.kind).ok_or("automation_agent_unknown")?;
+        // A bot's post goes to an agent Hide Bot talks with, by its name
+        // there. Which kinds those are is the core's to say, since a
+        // definition file adds one while Hide runs: text that is no kind
+        // at all is refused here, before it is sent.
+        hide_desk::AdapterId::named(&agent.kind).ok_or("automation_agent_unknown")?;
         value["agent"] = json!({"agent": agent.kind, "model": agent.model, "effort": agent.effort});
         if let Some(profile) = &agent.profile {
             value["agent"]["profile"] = json!(profile);

@@ -50,8 +50,9 @@ fn a_first_start_makes_the_default_bot_from_the_box_desk_json_kept() {
 
 /// D-36: a read keeps the default bot first, one record per id, names and
 /// words within their caps and at most 32 bots, each bot read on its own:
-/// one that does not read is dropped alone, one on an agent this build does
-/// not speak with keeps the rest of its settings.
+/// one that does not read is dropped alone, and one on a kind this build
+/// lists no agent for keeps it as written with the rest of its settings
+/// (mission-164: a kind is a definition file's id, read after this file).
 #[test]
 fn a_read_keeps_each_bot_on_its_own_within_the_caps() {
     let root = tempfile::tempdir().unwrap();
@@ -82,11 +83,23 @@ fn a_read_keeps_each_bot_on_its_own_within_the_caps() {
     assert_eq!(named[1].0, "b3");
     assert_eq!(named[2], ("b4", "가".repeat(DESK_BOT_NAME_CHARS).as_str()));
     let old = list.get("b3").unwrap();
+    let opencode = hide_desk::AdapterId::named("opencode");
+    assert!(opencode.is_some_and(|kind| !kind.listed()));
     assert_eq!(
         (old.agent, old.selection.agent, old.memory),
-        (None, None, true)
+        (opencode, opencode, true)
     );
     assert!(list.get("b2").is_none());
+    // The settled list is written naming the kind still.
+    let written: serde_json::Value = serde_json::from_slice(&encode(&list).unwrap()).unwrap();
+    let kept = written["bots"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|bot| bot["id"] == "b3")
+        .expect("the bot is written");
+    assert_eq!(kept["agent"], "opencode");
+    assert_eq!(kept["selection"]["agent"], "opencode");
 }
 
 /// A file this build cannot read stays for the build that can: the bots

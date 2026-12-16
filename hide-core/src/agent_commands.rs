@@ -108,7 +108,10 @@ fn decode_commands(bytes: &[u8]) -> Result<SavedCommands, String> {
         .into_iter()
         .flatten()
     {
-        let (Some(adapter), true) = (AdapterId::parse(name), entries.is_array()) else {
+        // Any kind's list is kept: the agents a definition file adds are
+        // known only after this store is read, and the list of a kind that
+        // is no agent then goes (`Runtime::desk_agents_settled`).
+        let (Some(adapter), true) = (AdapterId::named(name), entries.is_array()) else {
             crate::diagnostic!(serde_json::json!({
                 "component": "agent_commands",
                 "kind": "agent_commands.agent_skipped",
@@ -128,7 +131,7 @@ fn decode_commands(bytes: &[u8]) -> Result<SavedCommands, String> {
         .flatten()
     {
         if let (Some(adapter), Ok(read)) = (
-            AdapterId::parse(name),
+            AdapterId::named(name),
             serde_json::from_value::<ReadMark>(read.clone()),
         ) && read.mark.len() <= 64
         {

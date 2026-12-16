@@ -219,6 +219,25 @@ it("lists a thread's own agent's lines alone, and stays a fixed value for an age
   expect(onAgent).toHaveBeenCalledWith("claude", "default");
 });
 
+// mission-164: an agent's kind is the id of any definition file that names `[acp]`, so a bar lists one the start panel has no row
+// for under the name its file gives it; and a box that names a kind the computer lists no agent for (one Hide stopped talking to,
+// a later computer's, one whose definition file is gone) names it as written and asks for another, where it used to stop the page.
+it("lists an agent a definition file adds by its file's name, and names a kind no agent is listed for as written", async () => {
+  const hermes: DeskAgent = { id: "hermes", label: "Hermes Agent", state: "ready", detail: null, signed_in: null, login_command: "hermes", models: [], efforts: [], profiles: [] };
+  const plain = AGENTS.map((agent) => ({ ...agent, profiles: [] }));
+  const onAgent = await mountBar({ agents: [...plain, hermes], usage: null, selection: { agent: "opencode", model: null, effort: null } });
+  // With no usage shown the catalog's agents take the start panel's short names; the added one has none there.
+  expect(line("claude/default")?.textContent).toBe("Claude");
+  // The neutral mark (`>_`) stands where Hide has no logo for the kind.
+  expect(line("hermes/default")?.textContent).toBe(">_Hermes Agent");
+  const bar = document.body.querySelector<HTMLElement>("[data-desk-bar='agent']")!;
+  expect(bar.getAttribute("data-desk-bar-unlisted")).toBe("opencode");
+  expect(bar.textContent).toBe(">_opencode");
+  expect(document.body.querySelector("[data-desk-agent-line][data-state='checked']")).toBeNull();
+  await act(async () => line("hermes/default")!.click());
+  expect(onAgent).toHaveBeenCalledWith("hermes", "default");
+});
+
 it("keeps a thread on an agent with no profile as a fixed value", async () => {
   await mountBar({ fixed: true, selection: { agent: "pi", model: null, effort: null } });
   expect(document.body.querySelector("[data-desk-bar-fixed]")?.textContent).toContain("Pi");

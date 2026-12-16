@@ -2471,6 +2471,53 @@ mod tests {
         };
         assert!(hide_peer::protocol::core::valid_work(&work), "{work:?}");
         assert!(work.iter().all(|told| told.agent.is_some()), "{work:?}");
+
+        // mission-164: a kind an operator's definition file adds to Hide
+        // Bot's agents is one more id on the link, in a work name and on a
+        // told row, which these two checks take as they did in 1.4.3
+        // (neither changed since), so nothing is left out for an older Hide.
+        let read = hide_agent_adapter::definition::Catalog::read(vec![
+            hide_agent_adapter::definition::UserFile::Text {
+                name: "echo-agent.toml".to_owned(),
+                text: "schema = 1\nid = \"echo-agent\"\nname = \"Echo Agent\"\nexecutables = [\"echo-agent\"]\nhooks = \"none\"\n[acp]\nrun = [\"echo-agent\", \"acp\"]\n".to_owned(),
+            },
+        ]);
+        assert_eq!(read.rejected, []);
+        let added = read
+            .definitions
+            .iter()
+            .find(|definition| definition.id == "echo-agent")
+            .expect("the operator's file is read");
+        assert!(added.acp_run.is_some());
+        let CoreMessage::WorkNames { work, .. } =
+            names_out(&[hide_core::work_names::WorkName {
+                pane: "w1:p1".to_owned(),
+                name: None,
+                branch: None,
+                mark: hide_core::agent_state::RowMark::Going,
+                agent: Some(added.id.clone()),
+            }])
+        else {
+            panic!("work names");
+        };
+        assert!(hide_peer::protocol::core::valid_work(&work), "{work:?}");
+        assert_eq!(work[0].agent.as_deref(), Some("echo-agent"));
+        let told = hide_peer::protocol::told::Told {
+            needs_you: 1,
+            done: 0,
+            rows: vec![hide_peer::protocol::told::WorkRow {
+                id: "r1".to_owned(),
+                group: hide_peer::protocol::told::GROUPS[0].to_owned(),
+                title: "t".to_owned(),
+                agent_kind: added.id.clone(),
+                mark: "turn".to_owned(),
+                status_code: "question".to_owned(),
+                ..Default::default()
+            }],
+            lines_needs_you: 0,
+            lines: Vec::new(),
+        };
+        assert!(hide_peer::protocol::told::valid(&told), "{told:?}");
     }
 
     /// B10: an earlier build tells `names` alone; the machine its work runs

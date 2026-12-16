@@ -26,7 +26,7 @@ impl Runtime {
                         == Some(crate::model::DeskProfileRefusal::SignedOut)
                 }
                 None => {
-                    self.catalog_provider(agent.catalog().id)
+                    self.catalog_provider(agent.definition_id())
                         .and_then(super::signed_in)
                         == Some(false)
                 }

@@ -2556,6 +2556,52 @@ mod tests {
         );
     }
 
+    /// mission-164: the agent a bot automation's posts take is a
+    /// definition file's id, read after this book and maybe gone by the
+    /// next start. A book naming a kind this build lists no agent for
+    /// reads whole and is written back naming it, where one such row used
+    /// to fail the whole book; its time is refused where it posts
+    /// (`checked_bot`).
+    #[test]
+    fn a_book_naming_a_kind_no_agent_is_listed_for_reads_and_writes_back_as_written() {
+        let now = at("2026-11-19T09:00");
+        let kept = automation(daily("09:00"), now);
+        let mut theirs = kept.clone();
+        theirs.id = "theirs".into();
+        theirs.runner = Runner::Bot(BotRun {
+            id: "b1".into(),
+            agent: Some(crate::model::DeskSelection {
+                agent: Some(hide_desk::AdapterId::CLAUDE),
+                model: Some("m".into()),
+                effort: None,
+                profile: None,
+            }),
+            project: None,
+        });
+        let book = Stored {
+            automations: vec![kept.clone(), theirs],
+            ..Stored::default()
+        };
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&book).unwrap()).unwrap();
+        value["automations"][1]["bot"]["agent"]["agent"] = "opencode".into();
+
+        let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the book reads");
+        assert_eq!(read.automations[0], kept);
+        let opencode = hide_desk::AdapterId::named("opencode").expect("a well-formed kind");
+        assert!(!opencode.listed());
+        let Runner::Bot(run) = &read.automations[1].runner else {
+            panic!("the bot automation stays one");
+        };
+        assert_eq!(run.agent.as_ref().and_then(|pick| pick.agent), Some(opencode));
+        let written: serde_json::Value =
+            serde_json::from_slice(&encode(&read).unwrap()).unwrap();
+        assert_eq!(
+            written["automations"][1]["bot"]["agent"],
+            serde_json::json!({"agent": "opencode", "model": "m", "effort": null})
+        );
+    }
+
     /// The write side fits the read side: a book at every cap, each text
     /// at its longest in the character JSON spells widest (a control
     /// character, six bytes), is under the size a read refuses, so a book

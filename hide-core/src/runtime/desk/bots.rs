@@ -676,7 +676,7 @@ impl Runtime {
             self.machine_profiles(node)?
                 .profiles
                 .iter()
-                .find(|profile| profile.kind == agent.catalog().id && profile.id == id)
+                .find(|profile| profile.kind == agent.definition_id() && profile.id == id)
                 .and_then(|profile| {
                     Some(crate::launch::LaunchProfile {
                         id: hide_agent_adapter::ProfileId(profile.id.clone()),

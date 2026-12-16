@@ -3,6 +3,8 @@ import { useContext, useEffect, useRef, useState, type ClipboardEvent, type Keyb
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskSelection } from "../../desk";
 import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
+import { agentProductName } from "../../agentAdapters";
+import { PROVIDER_KINDS, type ProviderKind } from "../../agentPicker";
 import { itemName } from "../../agentProfiles";
 import type { AgentUsage } from "../../generated/hided-ws";
 import type { DeskProfileRefusal, ThreadChoice, ThreadChoiceValue } from "../../snapshot";
@@ -553,8 +555,11 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
   onEffort: (effort: string) => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const agent = selection.agent === null ? null : agents.find((one) => one.id === selection.agent);
-  if (agent === undefined) throw new Error(`Desk selection names an unknown agent ${selection.agent}`);
+  const agent = selection.agent === null ? null : (agents.find((one) => one.id === selection.agent) ?? null);
+  // A kind the computer lists no agent for (one Hide stopped talking to, a later computer's, one whose definition file is gone) is
+  // named as written beside the neutral mark, and the menu stands out for another to be picked, as with none chosen.
+  const unlisted = agent === null ? selection.agent : null;
+  const unlistedLabel = unlisted === null ? null : <AgentItemLabel kind={unlisted} label={agentProductName(unlisted)} profile={null} className="truncate" />;
   const picked = (value: string | null): ThreadChoiceValue | undefined => (value === null ? undefined : { value, from: "picked" });
   const slot = (choices: readonly DeskChoice[], value: ThreadChoiceValue | undefined) => shownValue(value, choices, (id) => choices.find((one) => one.id === id)?.label ?? id, t);
   const model = agent ? slot(agent.models, choice ? choice.model : picked(selection.model)) : null;
@@ -577,7 +582,7 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
   if (still !== null) {
     return (
       <div className="flex min-w-0 items-center justify-end gap-xxs" data-desk-agent-bar="still">
-        {agent ? <BarValue touch={touch} name={t("desk.bar.agent")} hint={still} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : null}
+        {agent || unlistedLabel ? <BarValue touch={touch} name={t("desk.bar.agent")} hint={still} data-desk-bar="agent" data-desk-bar-fixed="true">{agent ? label(agent, chosenName) : unlistedLabel}</BarValue> : null}
         {model && model.value !== null ? <BarValue touch={touch} name={t("desk.bar.model")} hint={still} data-desk-bar="model" data-desk-bar-fixed="true">{shown(model)}</BarValue> : null}
         {effort && effort.value !== null ? <BarValue touch={touch} name={t("desk.bar.effort")} hint={still} data-desk-bar="effort" data-desk-bar-fixed="true">{shown(effort)}</BarValue> : null}
       </div>
@@ -591,7 +596,7 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
         </Hint>
       ) : chosenWord && chosenWord !== "signed_in" && (chosenProfile === null || agent?.state !== "ready") ? <span className="mr-auto min-w-0 truncate"><AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /></span> : null}
       {fixedOnly ? <BarValue touch={touch} name={t("desk.bar.agent")} hint={(fixedHint ?? t("desk.panel.agentFixed"))} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : (
-      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${(fixedHint ?? t("desk.panel.agentFixed"))}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent" || pickFirst} picker touch={touch} data-desk-bar="agent" {...(pickFirst ? { "data-desk-bar-pick": "true" } : {})} data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
+      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${(fixedHint ?? t("desk.panel.agentFixed"))}` : ""}` : undefined} value={agent ? label(agent, chosenName) : (unlistedLabel ?? t("desk.bar.agent"))} open={open === "agent" ? true : undefined} highlight={open === "agent" || pickFirst || unlisted !== null} picker touch={touch} data-desk-bar="agent" {...(pickFirst ? { "data-desk-bar-pick": "true" } : {})} {...(unlisted !== null ? { "data-desk-bar-unlisted": unlisted } : {})} data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
         <DropdownMenuRadioGroup
           value={agent ? deskLineKey(agent.id, chosenProfile) : undefined}
           onValueChange={(value) => {
@@ -606,7 +611,7 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
             const word = deskAgentWord(one);
             const item = (
               <DropdownMenuRadioItem key={key} value={key} disabled={!pickable} indicator="check" trailing={showLeft ? itemLeftWord(t, line.left) : undefined} data-desk-agent={one.id} data-desk-agent-line={key} data-desk-agent-line-left={showLeft ? String(line.left ?? "") : undefined} data-desk-agent-line-refused={line.refused ?? undefined} data-desk-agent-state={one.state} data-desk-agent-word={word ?? "none"}>
-                <AgentItemLabel kind={one.id} label={agentItemName(one.id, showLeft)} profile={line.name} className="truncate" />
+                <AgentItemLabel kind={one.id} label={PROVIDER_KINDS.includes(one.id as ProviderKind) ? agentItemName(one.id as ProviderKind, showLeft) : one.label} profile={line.name} className="truncate" />
               </DropdownMenuRadioItem>
             );
             const hint = line.refused ? PROFILE_REFUSED[line.refused].hint : word ? UNPICKABLE_HINT[word] : undefined;
