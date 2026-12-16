@@ -300,3 +300,16 @@ it("shows a thread's model and effort by a session bar's rule: a reply's beside 
   expect(bar("model")).not.toContain("Default");
   await unmount();
 });
+
+// Every window draws this bar (the bot room, a thread, the small window, the phone): a choice naming an agent Hide does not
+// list yet (a page loaded before the agents are read) draws no agent and asks for a pick, and names it once it is listed.
+it("asks for a pick while the chosen agent is not listed yet, and names it once it is", async () => {
+  await mountBar({ agents: [], selection: { agent: "claude", model: null, effort: null, profile: null }, open: null });
+  const bar = () => document.body.querySelector("[data-desk-bar='agent']");
+  expect(bar()?.getAttribute("data-desk-bar-pick")).toBe("true");
+  expect(bar()?.getAttribute("data-desk-bar-item")).toBe("");
+  document.body.innerHTML = "";
+  await mountBar({ agents: AGENTS, selection: { agent: "claude", model: null, effort: null, profile: null }, open: null });
+  expect(bar()?.getAttribute("data-desk-bar-pick")).toBeNull();
+  expect(bar()?.getAttribute("data-desk-bar-item")).toBe("claude/default");
+});

@@ -542,6 +542,7 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
     { name: "그림을 못 찍음", box: { update: pick({ bundle: read(24, null) }) } },
     { name: "그림 없이 보냄", box: { talking: true }, talk: { items: [{ ...mine, attachments: [] }, answer], named: new Map([[1, "메신저 · 고른 영역"]]) } },
     { name: "8 칩 지움", box: { talking: true, draft: "같은 날 오후 6시에 알림도 걸어줘" }, talk: { items: [answer] } },
+    { name: "로그인이 풀려 기다림", box: { talking: true, held: { words: "Claude Code 로그인이 풀렸어요 · 써 둔 말은 풀리면 가요", onOpen: noop } }, talk: { items: [mine] } },
   ];
   return (
     <div className="grid grid-cols-4 items-start bg-card">
