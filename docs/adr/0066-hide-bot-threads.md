@@ -6,10 +6,11 @@
 
 ## Context
 
-Desk ([ADR 0032](0032-desk.md)) is one room with one conversation and one agent process: the core keeps the conversation, its waiting messages and its approval cards, and one worker owns the process.
-Every message the operator sends goes into that one conversation, so a quick question waits behind a long job, and an answer about one task reads in the middle of another.
-PRD hide-bot-threads (mission-122) renames Desk to Hide Bot and makes every post its own thread with its own agent conversation (D-02, D-03), which reverses ADR 0032's one conversation and one process.
-This record holds the core side: the store, the seat a thread runs in, the one place that decides what goes next, a thread's state, and how threads are read; ADR 0032 still owns the agent boundary (`hide-desk`), the approval cards, the commands, the adapters and the switch in Settings › 봇.
+[ADR 0032](0032-desk.md) gave Desk one conversation and one process.
+Questions waited behind long jobs and unrelated replies mixed.
+Hide Bot (mission-122, D-02, D-03) gives each post a thread with its own session.
+This record owns storage, seats, scheduling, state and reads.
+ADR 0032 owns `hide-desk`, approvals, commands, adapters and Settings › 봇.
 
 ## Decision
 
@@ -23,16 +24,15 @@ The thread's `origin` records the item, opener and request location.
 Shortcuts and [bot requests](../delivery/identities-and-views.md#delegating-from-the-conversation) return results to the room.
 Drafts and automation runs finish in the thread.
 Pages link items to threads even after paging.
-A new session's first prompt carries 64 KiB at most through that placement, with any cited summary, recent words and a read command if cut.
+The first prompt carries up to 64 KiB through that placement, with cited decisions, recent words and a read command for gaps.
 Drafts and new topics omit previews.
-Both a room and a work thread keep recent words verbatim alongside cited decisions.
-The first prompt follows the actual order of messages and names the read command for a gap between the two.
-A room needs more than 32 KiB of new words beyond those already seen before another background update.
-One update reads up to 64 KiB of older message text, oldest first.
-For a single longer reply it reads separate excerpts from the start and end.
-After a failure, the next eligible turn needs more than 32 KiB of new words or a ten-minute interval.
-A fresh work session waits up to eight seconds, while an analysis that started in time can finish within sixty seconds and serve a later session if its sources still apply.
-See `runtime/desk/summary.rs` and with-hide/hide-private, `docs/desk-threads.md`, “Why a conversation carries on”.
+A completed turn queues one background update if the room is idle with no waiting messages and more than 32 KiB of unseen text.
+An update takes up to 64 KiB of earlier text in placement order, sampling both ends of a longer reply.
+Retry on a later turn after more than 32 KiB of changes or ten minutes.
+Only a fresh work session needing a summary waits (8 seconds).
+A valid result within 60 seconds can still serve the next session.
+See with-hide/hide-private, `docs/desk-threads.md`, “Why a conversation carries on”.
+
 If the agent signs out, is disabled or goes missing, the operator can switch that room or thread alone, retaining text and queue.
 An empty `continue_with` send resumes waiting work once per intent.
 New words go behind it.
@@ -312,7 +312,8 @@ A mission plan from a pane or thread cannot use a Git repository inside Desk as 
 Move the repository outside Desk and register it as a project.
 One worker changes what a bot keeps outside the runtime, off the lock, a bot at a time, each turn on what the bot wants when it runs (`runtime/desk/bot_files.rs`), started only once Desk's handle exists and given every bot at each start.
 A made bot's folder is used only when it is its own: from Desk's folder as the machine spells it, the bots' folder and the bot's are each a folder of this account and no link, made owner-only name by name and nothing made below one that is refused (`desk::bots::bot_folder`); its Memory, its sessions' working folder and its delete all ask this one check.
-Each bot's Memory switch uses the project of its own folder, including Desk's working folder for the default bot (B25), which every thread of the bot learns into wherever it works; the Memory a seat's hooks give is its default project's, and a seat reads both by a card's name ([ADR 0068](0068-hide-bot-seat-hooks.md#the-folder-a-seat-works-in)).
+Only the bot's own Memory learns from its sessions, in its folder (Desk for the default bot, B25).
+A seat reads bot cards such as `b1:m1` from the first prompt and read-only project cards such as `m1` from the default project's hooks ([ADR 0068](0068-hide-bot-seat-hooks.md#the-folder-a-seat-works-in)).
 Memory turns on only when the folder is its own and resolves to a project of that folder (else `memory_problem` `desk_bot_memory_not_own` on the bot).
 The project it was turned on as is kept on the bot (`memory_project`) and on disk before Memory turns on, and turns on only if the bot still wants it, is not being deleted and kept that project once the write landed, so every later switch, delete and session read uses it even when the folder's ownership changes (`project_memory::switch_bot_memory`); a failure stands on the bot as `desk_bot_memory_failed` until a turn succeeds.
 Hide Bot's folder is refused as a project of this machine by any spelling, its `.` and `..` read and its links followed, on Add a project and on a row's own registration (`workspace.create_bot_folder`, B31); another machine's folder of the same spelling is its own.
