@@ -720,6 +720,18 @@ mod tests {
     }
 
     #[test]
+    fn a_search_across_threads_warns_against_choosing_by_time() {
+        let hit = |n, i| json!({"thread":n, "item":i, "at_unix_ms":i, "text":"day"});
+        let mut page = json!({"bot":"hide", "device_id":"here", "hits":[hit(7, 2), hit(7, 3)]});
+        let advice = "Never choose between threads by timestamp";
+        assert!(!draw_search(&page).contains(advice));
+        page["hits"].as_array_mut().unwrap().push(hit(8, 1));
+        let text = draw_search(&page);
+        assert!(text.contains(advice), "{text}");
+        assert!(text.contains("ask which applies"), "{text}");
+    }
+
+    #[test]
     fn a_search_points_to_the_source_and_says_what_it_skipped_and_where_to_resume() {
         assert!(next_action("desk_bots_unreadable").contains("bot list"));
         let cli = parse(args(&["search", "결제", "--bot", "hide", "--cursor", "1:2:3:4"]).iter())

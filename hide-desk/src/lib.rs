@@ -552,6 +552,8 @@ mod tests {
                 "A thread listed only as unreadable",
                 "the current question",
                 "a matching first post",
+                "explicitly replaces the earlier decision",
+                "cite both sources and ask one question",
                 "hide thread read <n> --before <item>",
                 "hide thread read <n> --after <item>",
                 "hide thread open --brief",
