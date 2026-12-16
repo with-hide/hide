@@ -10,11 +10,21 @@ import { beforeAll, vi } from "vitest";
 const FIRST_IMPORT_BUDGET_MS = 60_000;
 
 /**
+ * The app's modules that hold no state, only tables built from data at import: the file icons' 1252 pictures, one module each,
+ * and every language's messages. Each test's `vi.resetModules()` would read them all again, two thirds of every import's cost,
+ * which on a slow Windows runner ran a test past vitest's 5 s (with-hide/hide#4070). A module mocked with its own exports is
+ * kept across `vi.resetModules()`, so they are read once per file and every test still draws the real ones.
+ */
+const STATELESS = ["../fileIcons", "../i18n/catalogs"] as const;
+
+/**
  * Imports the phone app once before the file's tests, with `socket` as the page's `WebSocket`, so the first test's budget is for
- * what it asserts and the import's cost is paid here, under a budget of its own.
+ * what it asserts and the import's cost is paid here, under a budget of its own; the `STATELESS` modules it imports stay for the
+ * file's later imports.
  */
 export function importAppFirst(socket: unknown): void {
   beforeAll(async () => {
+    for (const path of STATELESS) vi.doMock(path, (original) => original());
     vi.stubGlobal("WebSocket", socket);
     try {
       await import("./App");
