@@ -66,16 +66,18 @@ const WRITTEN_ROLES: ReadonlySet<string> = new Set(["textfield", "textarea", "ed
 
 /**
  * What an element is called when it is told again: its name, or, for a part
- * with no name or description that takes a click and no words (a page's row
- * drawn as a plain group, the part of a list's entry a click lands on), the
- * words in it, as a person reads it and as an agent is told it; else the
- * many wrappers with no name around it at the same place would be it too.
+ * with no name or description that takes a click and neither words nor a
+ * scroll (a page's row drawn as a plain group, the part of a list's entry a
+ * click lands on), the words in it, as a person reads it and as an agent is
+ * told it; else the many wrappers with no name around it at the same place
+ * would be it too.
  */
 export function calledAs(node: ElementIdentity & Partial<Pick<AdNode, "available_actions" | "children" | "value">>): string {
   const name = (node.name ?? "").trim();
   if (name || (node.description ?? "").trim() || node.value !== undefined || WRITTEN_ROLES.has(node.role)) return name;
   const actions = node.available_actions ?? [];
-  if (!actions.includes("Click") || actions.includes("TypeText") || actions.includes("SetValue")) return name;
+  // What scrolls (a list, a scroll area) changes its words with each scroll, and is told by its place (`followList`).
+  if (!actions.includes("Click") || ["TypeText", "SetValue", "Scroll"].some((action) => actions.includes(action)) || ROWS_ROLES.has(node.role) || node.role === "scrollarea") return name;
   return innerText(node as AdNode).replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim();
 }
 
