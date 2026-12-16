@@ -9,11 +9,15 @@
 // since a region is what the screen showed there. Either is scaled to the
 // bundle's long edge.
 
+import fs from "node:fs";
+import path from "node:path";
 import { desktopCapturer, nativeImage, type Display, type NativeImage, type Rectangle } from "electron";
 import { ASK_LIMITS, type AskImage } from "../../../../web/src/hostAsk";
 import type { AdRect } from "./agentDesktop";
 import type { Coords } from "./coords";
+import type { Picture } from "./act/shots";
 import { area, intersect, type Rect } from "./rect";
+import { SerialChild } from "./serial";
 
 /** A display's picture; `scaleFactor` is the display's own, since one capture fits every display to the largest one's size. */
 export type ScreenShot = { dip: Rectangle; image: NativeImage; scaleFactor: number };
@@ -57,11 +61,22 @@ export async function captureScreens(displays: readonly Display[]): Promise<Scre
   return shots.length > 0 ? shots : null;
 }
 
-/** The picture scaled to the long edge, as the bundle carries it, of `area` (in the bundle's unit). */
-function toImage(image: NativeImage, shown: Rect, source: AskImage["source"], takenAt: number, complete: boolean): AskImage {
+/** `image` made no longer than `longest` pixels on its long edge. */
+function toLongEdge(image: NativeImage, longest: number): NativeImage {
   const { width, height } = image.getSize();
   const longEdge = Math.max(width, height);
-  const scaled = longEdge > ASK_LIMITS.imageLongEdge ? image.resize({ width: Math.round((width * ASK_LIMITS.imageLongEdge) / longEdge), height: Math.round((height * ASK_LIMITS.imageLongEdge) / longEdge), quality: "best" }) : image;
+  return longEdge > longest ? image.resize({ width: Math.round((width * longest) / longEdge), height: Math.round((height * longest) / longEdge), quality: "best" }) : image;
+}
+
+/** A picture `hide app screenshot` keeps (`act/shots.ts`), with its pixels as taken, before the JPEG. */
+function keptPicture(image: NativeImage, area: AdRect): Picture {
+  const { width, height } = image.getSize();
+  return { jpeg: image.toJPEG(JPEG_QUALITY), width, height, area, bitmap: image.toBitmap() };
+}
+
+/** The picture scaled to the long edge, as the bundle carries it, of `area` (in the bundle's unit). */
+function toImage(image: NativeImage, shown: Rect, source: AskImage["source"], takenAt: number, complete: boolean): AskImage {
+  const scaled = toLongEdge(image, ASK_LIMITS.imageLongEdge);
   const size = scaled.getSize();
   return {
     mime: "image/jpeg",
@@ -161,6 +176,12 @@ export function windowNumber(id: string): number {
  * the press, so nothing that stood in front of it is in an element's cut.
  */
 export function windowImage(pictures: WindowPictures | null, window: { id: string; bounds?: AdRect }, frame: AdRect, pixelsPerUnit: number, takenAt: number, element?: AdRect): AskImage | null {
+  const cut = windowCut(pictures, window, frame, pixelsPerUnit, element);
+  return cut && toImage(cut.image, cut.shown, "window", takenAt, element ? area(cut.shown) >= area(element) - 1 : true);
+}
+
+/** `windowImage`'s cut of the window's picture, at its own pixels and not yet scaled to the long edge, and the part of the screen it shows. */
+function windowCut(pictures: WindowPictures | null, window: { id: string; bounds?: AdRect }, frame: AdRect, pixelsPerUnit: number, element?: AdRect): { image: NativeImage; shown: Rect } | null {
   const number = windowNumber(window.id);
   const picture = Number.isFinite(number) ? pictures?.get(number) : undefined;
   if (!picture) return null;
@@ -177,8 +198,7 @@ export function windowImage(pictures: WindowPictures | null, window: { id: strin
   const cut = pixels.x > 0 || pixels.y > 0 || pixels.width < size.width || pixels.height < size.height ? picture.crop(pixels) : picture;
   // A small window comes enlarged to the capture's box; it goes back to its own pixels, which hold all its detail.
   const own = { width: Math.max(1, Math.round(shown.width * pixelsPerUnit)), height: Math.max(1, Math.round(shown.height * pixelsPerUnit)) };
-  const image = pixels.width > own.width + 1 ? cut.resize({ ...own, quality: "best" }) : cut;
-  return toImage(image, shown, "window", takenAt, element ? area(shown) >= area(element) - 1 : true);
+  return { image: pixels.width > own.width + 1 ? cut.resize({ ...own, quality: "best" }) : cut, shown };
 }
 
 /**
@@ -187,12 +207,12 @@ export function windowImage(pictures: WindowPictures | null, window: { id: strin
  * bounds, at most the bundle's long edge and the window's own pixels; null
  * when the system gave none.
  */
-export async function windowPicture(window: { id: string; bounds: AdRect }, pixelsPerUnit: number): Promise<{ jpeg: Buffer; width: number; height: number; area: AdRect } | null> {
+export async function windowPicture(window: { id: string; bounds: AdRect }, pixelsPerUnit: number): Promise<Picture | null> {
   const taken = await captureWindowPictures();
-  const image = windowImage(taken?.pictures ?? null, window, window.bounds, pixelsPerUnit, Date.now());
-  if (!image) return null;
-  const [x, y, width, height] = image.area;
-  return { jpeg: Buffer.from(image.data, "base64"), width: image.width, height: image.height, area: { x: x!, y: y!, width: width!, height: height! } };
+  const cut = windowCut(taken?.pictures ?? null, window, window.bounds, pixelsPerUnit);
+  if (!cut) return null;
+  const { x, y, width, height } = cut.shown;
+  return keptPicture(toLongEdge(cut.image, ASK_LIMITS.imageLongEdge), { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) });
 }
 
 /**
@@ -206,17 +226,13 @@ export async function windowPicture(window: { id: string; bounds: AdRect }, pixe
  * wide on each of the three (9 px at 150%, measured). Null when the file is
  * no picture or of any other size, which the frame would not map.
  */
-export function readerPicture(file: string, frame: AdRect, pixelsPerUnit: number, platform: NodeJS.Platform = process.platform): { jpeg: Buffer; width: number; height: number; area: AdRect } | null {
+export function readerPicture(file: string, frame: AdRect, pixelsPerUnit: number, platform: NodeJS.Platform = process.platform): Picture | null {
   const image = nativeImage.createFromPath(file);
   if (image.isEmpty()) return null;
   const size = image.getSize();
   const area = readerArea(size, frame, pixelsPerUnit, platform);
   if (!area) return null;
-  const longest = Math.min(ASK_LIMITS.imageLongEdge, Math.max(area.width, area.height) * pixelsPerUnit);
-  const longEdge = Math.max(size.width, size.height);
-  const scaled = longEdge > longest ? image.resize({ width: Math.round((size.width * longest) / longEdge), height: Math.round((size.height * longest) / longEdge), quality: "best" }) : image;
-  const out = scaled.getSize();
-  return { jpeg: scaled.toJPEG(JPEG_QUALITY), width: out.width, height: out.height, area };
+  return keptPicture(toLongEdge(image, Math.min(ASK_LIMITS.imageLongEdge, Math.max(area.width, area.height) * pixelsPerUnit)), area);
 }
 
 /** The part of the screen a reader's picture of `size` pixels shows of a window of `frame`, as `readerPicture` tells it, or null. */
@@ -229,4 +245,39 @@ export function readerArea(size: { width: number; height: number }, frame: AdRec
   const below = frame.height - size.height;
   if (!(side >= 0 && Number.isInteger(side) && side === below)) return null;
   return { x: frame.x + side, y: frame.y, width: size.width, height: size.height };
+}
+
+/**
+ * macOS: the system's capture of one window alone (`screencapture -l<n> -o`,
+ * no shadow), as `hide app screenshot` keeps it and as a click at a place is
+ * held to (`act/held.ts`): at the window's own pixels, mapped by its size as
+ * the reader's picture is (`readerPicture`). It took about 0.07 s where the
+ * app's capture of every window took 0.5 to 1.2 s, the same pixels each time
+ * for a window that did not change (16 windows open, measured 2026-12-17),
+ * and asks for nothing beyond Screen Recording, which any picture needs. One
+ * capture at a time, its file removed as it is read; null when it gave none.
+ */
+export class MacWindowCapture {
+  private readonly child = new SerialChild();
+  private seq = 0;
+
+  constructor(private readonly dir: string) {}
+
+  async take(window: { id: string; bounds: AdRect }, pixelsPerUnit: number): Promise<Picture | null> {
+    const number = windowNumber(window.id);
+    if (!Number.isFinite(number)) return null;
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    this.seq += 1;
+    const file = path.join(this.dir, `window-${this.seq}.png`);
+    try {
+      const result = await this.child.run("/usr/sbin/screencapture", ["-x", "-o", `-l${number}`, "-t", "png", file], CAPTURE_DEADLINE_MS, () => ({ PATH: "/usr/bin:/bin" })).catch(() => null);
+      return result?.code === 0 && !result.timedOut ? readerPicture(file, window.bounds, pixelsPerUnit, "darwin") : null;
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
+  }
+
+  stop(): Promise<void> {
+    return this.child.stop();
+  }
 }
