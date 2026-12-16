@@ -282,8 +282,11 @@ it("keeps a single warning across pages with both a match and gaps until a fresh
 // A thread stands by when it last moved, so one that moves is ahead of every page still to come. The core here answers as
 // hide-core does: a bounded share of the records at a time, held to the place each answer named and to the count of
 // changes, since a thread can move within the millisecond of the newest, or to a time before it once a clock is set back.
-it("reaches every thread with the words once, whatever moves while a thousand are searched", async () => {
-  const held = Array.from({ length: 1_000 }, (_, at) => ({ number: at + 1, at: at + 1, says: (at + 1) % 7 === 0, rev: 0 }));
+// Five hundred threads are enough for every turn a search takes: its first read stops at a page of matches with more to
+// come, it catches up with what moved, reads on where it was, and catches up again; each answer draws every match found so
+// far, so a longer list only costs time (with-hide/hide#4070).
+it("reaches every thread with the words once, whatever moves while five hundred are searched", async () => {
+  const held = Array.from({ length: 500 }, (_, at) => ({ number: at + 1, at: at + 1, says: (at + 1) % 5 === 0, rev: 0 }));
   type Held = (typeof held)[number];
   const rowOf = (one: Held) => row(one.number, 0, { last_at_unix_ms: one.at, rev: one.rev });
   const after = (one: Held, spot: { at_unix_ms: number; thread: number }) => one.at - spot.at_unix_ms || one.number - spot.thread;
@@ -293,24 +296,29 @@ it("reaches every thread with the words once, whatever moves while a thousand ar
   };
   let asked = 0;
   let long = 0;
+  const moved: number[] = [];
   calls.answer = (call) => {
     if (!("threads" in (call as object))) return { ok: true, value: {} };
     const { from, since } = (call as { threads: DeskThreadsRead }).threads;
     asked += 1;
     const order = [...held].sort((a, b) => b.at - a.at || b.number - a.number);
     const rest = order.filter((one) => (since == null || one.rev > since) && (!from || after(one, from) < 0 || (from.part !== undefined && after(one, from) === 0)));
-    const share = rest.slice(0, 48);
+    const share = rest.slice(0, 24);
     // Every fifth answer ends inside a thread's record, which the next goes on in.
     const inside = asked % 5 === 0 && share.length > 1 ? share.pop()! : null;
     if (inside) long += 1;
     const last = share.at(-1);
     const next = inside ? { at_unix_ms: inside.at, thread: inside.number, part: 2 } : rest.length > share.length && last ? { at_unix_ms: last.at, thread: last.number } : null;
     const answer = page(share.filter((one) => one.says).map(rowOf), { next, rev });
-    // Several pages' worth of threads not read yet move, some of them again while what moved is being read.
-    if (asked === 3) move(100, 300, 1_000);
-    if (asked === 8 || asked === 27) move(250, 160, 999);
-    if (asked === 25) move(1, 60, 1_000);
-    useShellStore.setState(({ deskThreads }) => ({ deskThreads: deskThreads && { ...deskThreads, bots: deskThreads.bots!.map((bot) => ({ ...bot, rows_rev: rev })) } }));
+    // Several pages' worth of threads not read yet move while the first read goes on, some of them again while what moved
+    // is being read, and the oldest once the search reads on.
+    const moves: Record<number, () => void> = { 3: () => move(60, 120, 500), 8: () => move(150, 60, 499), 14: () => move(150, 60, 499), 22: () => move(1, 30, 500) };
+    if (moves[asked]) {
+      moves[asked]();
+      moved.push(asked);
+      // The section tells the screen a thread of the bot moved; with nothing moved it stays as it was.
+      useShellStore.setState(({ deskThreads }) => ({ deskThreads: deskThreads && { ...deskThreads, bots: deskThreads.bots!.map((bot) => ({ ...bot, rows_rev: rev })) } }));
+    }
     return answer;
   };
   await section([]);
@@ -325,10 +333,11 @@ it("reaches every thread with the words once, whatever moves while a thousand ar
   expect(new Set(found).size, "each once").toBe(found.length);
   expect([...found].sort((a, b) => a - b)).toEqual(held.filter((one) => one.says).map((one) => one.number));
   expect([long > 2, document.body.querySelector("[data-desk-threads-state]")]).toEqual([true, null]);
+  expect(moved, "every move happened while the search went on").toEqual([3, 8, 14, 22]);
 });
 
 it("reads a search again from its top under another name once its socket is back, and so does 다시 시도", async () => {
-  const all = Array.from({ length: 120 }, (_, at) => row(120 - at, at));
+  const all = Array.from({ length: 60 }, (_, at) => row(60 - at, at));
   // The core ends a closed socket's lists and takes none of their names again.
   const over = new Set<string>();
   calls.answer = (call) => {
@@ -336,7 +345,7 @@ it("reads a search again from its top under another name once its socket is back
     const { from, search } = (call as { threads: DeskThreadsRead }).threads;
     if (over.has(search!.list)) return { ok: false, code: "desk_threads_stopped" };
     const rest = from ? all.slice(all.findIndex((one) => one.number === from.thread) + 1) : all;
-    return page(rest.slice(0, 48), { next: rest.length > 48 ? spotOf(rest[47]!) : null });
+    return page(rest.slice(0, 24), { next: rest.length > 24 ? spotOf(rest[23]!) : null });
   };
   const connected = (connection: "live" | "reconnecting") => act(async () => useShellStore.setState({ connection }));
   await connected("live");
@@ -350,20 +359,20 @@ it("reads a search again from its top under another name once its socket is back
   await connected("reconnecting");
   await connected("live");
   for (let turns = 0; turns < 3; turns += 1) await settle();
-  expect([name() === first, listed().length, document.body.querySelector("[data-desk-threads-state]")]).toEqual([false, 120, null]);
+  expect([name() === first, listed().length, document.body.querySelector("[data-desk-threads-state]")]).toEqual([false, 60, null]);
   // Another core behind the same socket counts its changes from its own start: the list is read from its top again.
   const held = name();
   const before = reads().length;
   await act(async () => useShellStore.setState({ daemon: { core_instance: "bbbb" } as never }));
   for (let turns = 0; turns < 3; turns += 1) await settle();
-  expect([name() === held, reads()[before]!.from, reads()[before]!.since, listed().length]).toEqual([false, null, undefined, 120]);
+  expect([name() === held, reads()[before]!.from, reads()[before]!.since, listed().length]).toEqual([false, null, undefined, 60]);
   // A list whose name the core let go for another reason is asked for anew by the operator.
   over.add(name());
   await type("다른 말");
   expect(document.body.querySelector("[data-desk-threads-state='failed']")).not.toBeNull();
   await act(async () => document.body.querySelector<HTMLElement>("[data-desk-threads-retry]")!.click());
   for (let turns = 0; turns < 3; turns += 1) await settle();
-  expect([listed().length, document.body.querySelector("[data-desk-threads-state]")]).toEqual([120, null]);
+  expect([listed().length, document.body.querySelector("[data-desk-threads-state]")]).toEqual([60, null]);
 });
 
 it("pages a core's threads by number where it has no list by when they moved, and finds among all of them", async () => {
