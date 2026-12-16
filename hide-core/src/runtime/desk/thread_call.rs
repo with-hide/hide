@@ -332,6 +332,10 @@ impl Runtime {
                     .by_source(&bot, crate::model::DeskThreadSource::Conversation)
                     .ok_or("thread_not_found")?;
                 let changed = self.desk_new_topic(room)?;
+                // The room's row moves, so every window reads its page again.
+                if changed {
+                    self.desk_changed();
+                }
                 Ok((json!({"thread": room}), changed, Vec::new()))
             }
             DeskThreadCall::Delete(delete) => {

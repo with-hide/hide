@@ -665,11 +665,16 @@ mod tests {
         let first = sent(&received);
         let room = first.thread;
         opened(&mut runtime, AdapterId::CLAUDE);
+        let shown = |runtime: &crate::runtime::Runtime| {
+            serde_json::to_value(runtime.snapshot.desk_threads.as_deref()).unwrap()
+        };
+        let before = shown(&runtime);
         assert_eq!(
             call(&mut runtime, json!({"topic":{}})).unwrap(),
             json!({"thread": room})
         );
         assert!(runtime.desk.threads.line(room).unwrap().topic_due);
+        assert_ne!(shown(&runtime), before, "every window reads the room again");
         runtime.desk.threads.test_saved();
         drop(runtime);
         // Hide starts again before that answer ended.
