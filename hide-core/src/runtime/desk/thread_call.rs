@@ -574,8 +574,10 @@ impl Runtime {
             }
         };
         // A source message is not the room box's: the seat the box opened
-        // ahead stays the box's next post's (review S3).
-        if source.is_none() && surface.is_some() {
+        // ahead stays the box's next post's (review S3). The hotkey
+        // conversation's own box, its thread's, hands over the seat its
+        // small window opened while it was written in.
+        if surface.is_some() && (source.is_none() || (hotkey && send.thread.is_some())) {
             self.desk_preload_sent(from, thread);
         }
         self.desk_kept_files(&send.kept, false)?;

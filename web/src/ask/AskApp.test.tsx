@@ -870,3 +870,19 @@ it("draws the conversation in a window brought back with no pick, its press canc
   await settle();
   expect(document.querySelector("[data-ask-conversation] [data-desk-reply]")).not.toBeNull();
 });
+
+it("opens the hotkey conversation's agent ahead once words are typed, and lets it go when the box empties or the window hides", async () => {
+  withConversation();
+  await render();
+  await act(async () => push(ready("p1")));
+  const told = () => calls.dispatched.filter((event) => (event as { kind: string }).kind === "desk_typing").map((event) => (event as { payload: unknown }).payload);
+  await type("질");
+  expect(told()).toEqual([{ thread: 4, typing: true }]);
+  await type("");
+  expect(told().at(-1)).toEqual({ thread: 4, typing: false });
+  await type("다시");
+  Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+  await act(async () => document.dispatchEvent(new Event("visibilitychange")));
+  expect(told().at(-1)).toEqual({ thread: 4, typing: false });
+  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+});

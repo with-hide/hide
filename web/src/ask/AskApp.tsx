@@ -15,6 +15,8 @@
 import { ArrowUpRightIcon, MinusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { useAppearance } from "../appearance";
+import { createActions } from "../actions";
+import { useDeskTyping } from "../deskTyping";
 import { stageDeskFiles } from "../attachments";
 import { browserClipboard } from "../clipboard";
 import { Button } from "../components/ui/button";
@@ -326,6 +328,17 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     };
   }, [bridge]);
 
+  // Written in, the hotkey conversation's own box opens its agent ahead of the message (the room box's way, `desk_typing`):
+  // nothing of the words or the pick goes before Enter, and the box hid, emptied or its agent moved lets it go.
+  const actions = useMemo(() => createActions((event) => dispatch.current?.(event)), [dispatch]);
+  const [visible, setVisible] = useState(typeof document === "undefined" || document.visibilityState === "visible");
+  useEffect(() => {
+    const seen = () => setVisible(document.visibilityState === "visible");
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, []);
+  const typed = useDeskTyping({ thread: row?.number ?? 0 }, draft, actions.deskTyping, visible && row !== null && live);
+
   // A window the host brought back with no pick (a press cancelled before it picked, then a question or the pill): its
   // conversation stands in it, from the bot's last answer, as after the chip's ×.
   const back = update !== null && !update.folded && !update.picking && update.state === "choosing";
@@ -360,6 +373,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         bar={<AskAgentBar />}
         onChange={(words) => {
           setDraft(words);
+          if (row) typed(words);
           if (folded) bridge?.typed();
         }}
         onKeyDown={onKeyDown}

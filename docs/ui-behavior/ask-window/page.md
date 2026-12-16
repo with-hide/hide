@@ -64,6 +64,7 @@ Every hotkey message, the first included, goes on what the small window's bar sh
 The conversation moves to a message's pick only when that message's own turn starts (`desk_hotkey_switch`), as no other thread does (D-10): messages sent before the pick changed still go where they were sent, the answer under way ends where it started, and a refused message moves nothing.
 Another agent or profile drops the session the way a thread's profile switch does: the next process opens a new session that carries the conversation, and a line says `에이전트 <이름> · 다음 말부터 지금까지의 대화를 이어서 답해요`, which the small window draws with the message it came with (`talkFrom`); another model or effort alone is the thread's model line.
 With the picked agent or profile unable to take a message the send is refused as a post would be.
+Typed into, the small window's box opens the conversation's agent ahead of the message as a thread's box in the room does (`desk_typing` naming its thread, `useDeskTyping`): nothing of the words or the pick goes before Enter, its message takes that process (`desk_preload_sent`), and the box emptied, the window hidden or a pick that moves the conversation to another agent lets it go.
 A send keyed with `intent` and sent again answers the message the first made and adds nothing.
 The thread cap never sweeps a source conversation, which is one per bot and place (`Threads::sweep`).
 
