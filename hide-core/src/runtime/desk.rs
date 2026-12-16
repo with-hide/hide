@@ -2340,9 +2340,10 @@ impl Runtime {
         // runner ends it and opens one in the thread's (mission-132). Nor is
         // one that no longer speaks for the thread, whose session a profile
         // switch dropped, whatever profile the thread came back to: it ends
-        // here, so every turn runs in a process opened for its thread. So
-        // does one of the agent before a switch: the old process closes
-        // before the new one opens, and never two speak for the thread.
+        // here, so every turn runs in a process opened for its thread. One of
+        // another agent than the turn's (a switch, mission-163) is not its
+        // either: the runner ends it before it opens the new agent's
+        // (`Running::serves`), so two never speak for the thread.
         let held = self.desk.seats.get(seat).filter(|seat| {
             seat.host.open
                 && seat.thread == Some(thread)
@@ -4992,16 +4993,38 @@ impl Runtime {
     /// session `session`, under the grant it was bound with, a new one when
     /// its resume `failed`.
     pub(in crate::runtime) fn test_desk_seat_opened(&mut self, session: &str, failed: bool) {
+        self.test_desk_seat_opened_as(AdapterId::CLAUDE, session, failed);
+    }
+
+    /// [`Self::test_desk_seat_opened`] for `adapter`'s session.
+    pub(in crate::runtime) fn test_desk_seat_opened_as(
+        &mut self,
+        adapter: AdapterId,
+        session: &str,
+        failed: bool,
+    ) {
         let seat = self.desk.test_seat_mut();
         let tag = *seat.opening.get_or_insert(1);
         self.test_seat_report(SeatReport::Opened {
             tag,
-            adapter: AdapterId::CLAUDE,
+            adapter,
             session_id: session.to_owned(),
             resume_failed: failed,
             choices: Choices::default(),
             grant: TEST_DESK_GRANT,
         });
+    }
+
+    /// Another agent chosen for thread `thread`'s next turn (mission-163).
+    pub(in crate::runtime) fn test_thread_switch(&mut self, thread: u64, agent: AdapterId) {
+        self.desk_switch_choose(
+            thread,
+            crate::model::DeskSelection {
+                agent: Some(agent),
+                ..Default::default()
+            },
+        )
+        .expect("a ready agent");
     }
 
     /// Seat 0's process is bound and its session not open yet: what its

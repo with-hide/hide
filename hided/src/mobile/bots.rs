@@ -462,6 +462,17 @@ mod tests {
         );
         let list = call(json!({"list": {"bot": "b9", "before": 10}})).unwrap();
         assert_eq!(core_call(&list, &bots(&["hide"])).err(), Some("gone"));
+        // `새 주제로 시작` names a bot it was sent (mission-163).
+        let topic = call(json!({"topic": {"bot": "hide"}})).unwrap();
+        let CoreCall::Call(topic) = core_call(&topic, &bots(&["hide"])).unwrap() else {
+            panic!("a call");
+        };
+        let hide_core::DeskThreadCall::Topic(topic) = *topic else {
+            panic!("the desktop's topic");
+        };
+        assert_eq!(topic.bot.as_deref(), Some("hide"));
+        let elsewhere = call(json!({"topic": {"bot": "b9"}})).unwrap();
+        assert_eq!(core_call(&elsewhere, &bots(&["hide"])).err(), Some("gone"));
         let refresh = call(json!({"list": {"bot": "hide", "before": 10, "since": 5}})).unwrap();
         let CoreCall::Call(refresh) = core_call(&refresh, &bots(&["hide"])).unwrap() else {
             panic!("a call");
@@ -654,6 +665,10 @@ mod tests {
         assert_eq!(thread["payload"]["thread"], 4);
         assert_eq!(thread["payload"]["model"], "opus");
         assert!(thread["payload"]["agent"].is_null());
+        // Another agent for a thread's next turn (mission-163).
+        let switch = event(json!({"thread": 4, "agent": "codex"}));
+        assert_eq!(switch["payload"]["thread"], 4);
+        assert_eq!(switch["payload"]["agent"], "codex");
         let refused = |select: Value, on: &[&str]| select_event(&pick(select), &bots(on)).err();
         assert_eq!(
             refused(json!({"bot": "hide", "agent": "claude"}), &[]),
@@ -664,7 +679,6 @@ mod tests {
             Some("gone")
         );
         for invalid in [
-            json!({"thread": 4, "agent": "codex"}),
             json!({"bot": "hide", "thread": 4}),
             json!({"model": "opus"}),
             json!({"bot": "hide", "words": "x"}),

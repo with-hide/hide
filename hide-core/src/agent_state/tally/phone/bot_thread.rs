@@ -1373,6 +1373,31 @@ pub(super) mod tests {
         );
     }
 
+    /// V2, mission-163: the room's new-topic divider and the line where
+    /// another agent went on reach the phone in their place, and a page's
+    /// waiting switch with them; a phone before either passes them by, as
+    /// it does any kind it does not know.
+    #[test]
+    fn a_new_topic_and_a_switch_reach_the_phone_in_their_place() {
+        let mut wire = page(json!([
+            {"kind": "user", "id": 6, "text": "pay by card", "at_ms": 6, "mentions": []},
+            {"kind": "topic", "id": 7, "at_ms": 7},
+            {"kind": "profile", "id": 8, "name": null, "agent": "pi"},
+            {"kind": "user", "id": 9, "text": "plan a trip", "at_ms": 9, "mentions": []}
+        ]));
+        wire["switch"] = json!({"agent": "codex", "model": null, "effort": null});
+        let page = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        let kinds: Vec<&str> = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["user", "topic", "switched", "user"]);
+        assert_eq!(page["items"][1], json!({"kind": "topic", "id": 7, "at_ms": 7}));
+        assert_eq!(page["switch"]["agent"], "codex");
+    }
+
     /// A stopped reply reaches the phone with the end the core wrote, which
     /// it draws as the desktop's end line; a reply without one carries none.
     #[test]

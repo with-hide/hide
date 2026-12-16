@@ -2654,9 +2654,11 @@ pub(super) mod tests {
             outcome: TurnOutcome::Done,
         });
         let choose = json!({"send":{"thread":1,"continue_with":"pi","intent":"choice","text":""}});
+        // Nothing waits to go on with yet (mission-163: a choice is taken
+        // blocked or not).
         assert_eq!(
             call(&mut runtime, choose.clone()),
-            Err("agent_not_ready".into())
+            Err("message_size".into())
         );
         let room = layout::DESK_CONVERSATION_BASE;
         let reply = json!({"send":{"thread":1,"text":"waiting","intent":"held"}});
@@ -2756,6 +2758,7 @@ pub(super) mod tests {
         assert_eq!(retry.adapter, AdapterId::PI);
         assert_eq!(retry.text, "waiting");
         assert_eq!(call(&mut runtime, choose).unwrap(), send);
+        opened(&mut runtime, AdapterId::PI);
         let page = call(&mut runtime, json!({"read":{"thread":first.thread}})).unwrap();
         let items = page["items"].as_array().unwrap();
         assert_eq!(
@@ -2771,6 +2774,144 @@ pub(super) mod tests {
                 .any(|item| item["kind"] == "profile" && item["agent"] == "pi")
         );
         assert!(page["queued"].as_array().unwrap().is_empty());
+    }
+
+    /// Mission-163, W11, W6, W12, G4: another agent picked while a turn
+    /// runs moves nothing until that turn ended and the new agent's session
+    /// opened; the message that waited goes once, to the new agent, with
+    /// the conversation handed over, and the room keeps its own agent.
+    #[test]
+    fn another_agent_picked_while_a_turn_runs_opens_after_it_with_the_waiting_message_once() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"draft only, never send it"}})).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": 1, "agent": "pi"})
+        ));
+        let next = json!({"send":{"thread":1,"text":"next","intent":"next"}});
+        let answer = call(&mut runtime, next.clone()).unwrap();
+        assert_eq!(call(&mut runtime, next).unwrap(), answer, "one message by its intent");
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_)))),
+            "the answer under way goes on"
+        );
+        let line = runtime.desk.threads.line(1).unwrap();
+        assert_eq!(
+            (line.agent, line.session.as_deref()),
+            (Some(AdapterId::CLAUDE), Some("claude-session"))
+        );
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let second = sent(&received);
+        assert_eq!((second.adapter, second.text.as_str()), (AdapterId::PI, "next"));
+        assert!(second.resume.is_none());
+        assert!(
+            second
+                .fresh_words(&runtime)
+                .unwrap()
+                .contains("draft only, never send it")
+        );
+        assert_eq!(
+            runtime.desk.threads.line(1).unwrap().agent,
+            Some(AdapterId::CLAUDE),
+            "nothing moves before the new session opened"
+        );
+        opened(&mut runtime, AdapterId::PI);
+        let line = runtime.desk.threads.line(1).unwrap();
+        assert_eq!(
+            (line.agent, line.session.as_deref(), line.switch.is_none()),
+            (Some(AdapterId::PI), Some("pi-session"), true)
+        );
+        let page = page(&mut runtime, 1);
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(
+            items
+                .iter()
+                .filter(|item| item["kind"] == "profile" && item["agent"] == "pi")
+                .count(),
+            1
+        );
+        assert_eq!(items.iter().filter(|item| item["text"] == "next").count(), 1);
+        assert!(page["queued"].as_array().unwrap().is_empty());
+        assert_eq!(runtime.desk.stored.selection.agent, Some(AdapterId::CLAUDE));
+    }
+
+    /// Mission-163, W7, G4: an agent picked whose session cannot open leaves
+    /// the thread on its agent and its session, its message back first in
+    /// line once and held; `다시 시작` goes on where it was, loading the old
+    /// session again, and another pick tries again.
+    #[test]
+    fn a_switch_whose_session_cannot_open_leaves_the_thread_where_it_was() {
+        use crate::desk::thread_store::ThreadStopped;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"first"}})).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": 1, "agent": "pi"})
+        ));
+        call(&mut runtime, json!({"send":{"thread":1,"text":"next","intent":"next"}})).unwrap();
+        let second = sent(&received);
+        assert_eq!(second.adapter, AdapterId::PI);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::PI,
+            error: hide_desk::session::OpenError::Failed("pi could not start".into()),
+            turn: second.tag,
+        });
+        let line = runtime.desk.threads.line(1).unwrap();
+        assert_eq!(
+            (
+                line.agent,
+                line.session.as_deref(),
+                line.switch.is_none(),
+                line.stopped
+            ),
+            (
+                Some(AdapterId::CLAUDE),
+                Some("claude-session"),
+                true,
+                Some(ThreadStopped::Process)
+            )
+        );
+        let page = page(&mut runtime, 1);
+        let queued = page["queued"].as_array().unwrap();
+        assert_eq!(queued.len(), 1);
+        assert_eq!(queued[0]["text"], "next");
+        assert!(
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["kind"] != "profile"),
+            "no line says it moved"
+        );
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_)))),
+            "held until the operator acts"
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
+        let stay = sent(&received);
+        assert_eq!(
+            (stay.adapter, stay.resume.as_deref(), stay.text.as_str()),
+            (AdapterId::CLAUDE, Some("claude-session"), "next")
+        );
     }
 
     #[test]
@@ -2831,12 +2972,20 @@ pub(super) mod tests {
             Err("invalid_request".into())
         );
         assert!(runtime.desk.threads.line(room).is_some());
-        assert_eq!(
+        // Another agent for the room waits for its next turn; the room
+        // keeps its agent until that session opened (mission-163).
+        assert!(
             call(
                 &mut runtime,
                 json!({"send":{"text":"x","source":"conversation","continue_with":"codex"}})
-            ),
-            Err("agent_not_ready".into())
+            )
+            .is_ok()
+        );
+        let line = runtime.desk.threads.line(room).unwrap();
+        assert_eq!(line.agent, Some(AdapterId::CLAUDE));
+        assert_eq!(
+            line.switch.as_ref().and_then(|switch| switch.agent),
+            Some(AdapterId::CODEX)
         );
     }
 
@@ -3958,18 +4107,23 @@ pub(super) mod tests {
         assert_eq!(reached["more"], false);
     }
 
-    /// Review O6, D-10: a thread's agent is the one it was posted with, so
-    /// a per-thread choice of another is refused, while its model and
-    /// effort are the thread's own and leave the next post's as they were.
+    /// Review O6, D-10, mission-163: another agent picked in a thread's bar
+    /// waits for its next turn and the thread keeps its agent until then;
+    /// its own agent picked again drops the wait. Its model and effort are
+    /// the thread's own and leave the next post's as they were.
     #[test]
     fn a_thread_keeps_its_agent_and_takes_a_model_of_its_own() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         call(&mut runtime, json!({"send": {"text": "A"}})).unwrap();
         sent(&received);
-        let other = json!({"thread": 1, "agent": "codex"});
-        assert!(!event(&mut runtime, "desk_select", other));
+        let other = json!({"thread": 1, "agent": "pi"});
+        assert!(event(&mut runtime, "desk_select", other.clone()));
+        assert!(!event(&mut runtime, "desk_select", other), "the same pick again changes nothing");
         assert_eq!(page(&mut runtime, 1)["agent"], "claude");
+        assert_eq!(page(&mut runtime, 1)["switch"]["agent"], "pi");
+        assert!(event(&mut runtime, "desk_select", json!({"thread": 1, "agent": "claude"})));
+        assert!(page(&mut runtime, 1).get("switch").is_none());
         let model = json!({"thread": 1, "model": "opus"});
         assert!(event(&mut runtime, "desk_select", model));
         assert_eq!(page(&mut runtime, 1)["model"], "opus");
@@ -4197,10 +4351,16 @@ pub(super) mod tests {
                 "the first prompt carries both earlier turns once, in order"
             );
             assert_eq!(third.text, "셋째");
+            // Nothing moves until the new agent's session opened (mission-163).
+            assert!(lines(&mut runtime).is_empty());
+            assert_eq!(page(&mut runtime, hotkey)["agent"], "claude");
+            assert_eq!(page(&mut runtime, hotkey)["switch"]["agent"], "codex");
+            opened_in(&mut runtime, seat, AdapterId::CODEX);
             let moved = lines(&mut runtime);
             assert_eq!(moved.len(), 1, "one line says it moved");
             assert_eq!(moved[0]["agent"], "codex");
             assert_eq!(page(&mut runtime, hotkey)["agent"], "codex");
+            assert!(page(&mut runtime, hotkey).get("switch").is_none());
             assert_eq!(
                 page(&mut runtime, room)["agent"],
                 "claude",
@@ -4212,7 +4372,6 @@ pub(super) mod tests {
                 "the room box's pick stays"
             );
             // The choice stays: the next message carries it and moves nothing more.
-            opened_in(&mut runtime, seat, AdapterId::CODEX);
             call(&mut runtime, ask("넷째")).unwrap();
             done(&mut runtime, seat, third.tag);
             let (_, fourth) = sends(&received).pop().expect("the fourth went");

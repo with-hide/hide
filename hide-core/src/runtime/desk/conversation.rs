@@ -546,9 +546,96 @@ impl Runtime {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::sent;
+    use super::super::seat::{SeatReport, TurnOutcome};
+    use super::super::tests::{event, opened, sent};
     use super::super::thread_call::tests::{call, started};
+    use crate::desk::AdapterId;
+    use crate::model::DeskItem;
     use serde_json::json;
+
+    /// Mission-163: a divider asked for while the room answered and a
+    /// restart before that answer ended still stands before the next
+    /// message; after it, a restart and a change of agent carry nothing
+    /// from before it, while a thread opened from a message before it still
+    /// knows the conversation up to that message.
+    #[test]
+    fn a_new_topic_holds_across_a_restart_and_a_change_of_agent_and_an_earlier_message_still_branches() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"text":"pay by card, never send the invoice","source":"conversation","intent":"pay"}}),
+        )
+        .unwrap();
+        let first = sent(&received);
+        let room = first.thread;
+        opened(&mut runtime, AdapterId::CLAUDE);
+        assert_eq!(
+            call(&mut runtime, json!({"topic":{}})).unwrap(),
+            json!({"thread": room})
+        );
+        assert!(runtime.desk.threads.line(room).unwrap().topic_due);
+        runtime.desk.threads.test_saved();
+        drop(runtime);
+        // Hide starts again before that answer ended.
+        let (mut runtime, received) = started(root.path());
+        assert!(runtime.desk.threads.line(room).unwrap().topic_due);
+        let paid = runtime
+            .desk
+            .threads
+            .body(room)
+            .unwrap()
+            .conversation
+            .items
+            .iter()
+            .find(|item| matches!(item, DeskItem::User { text, .. } if text.starts_with("pay by card")))
+            .map(DeskItem::id)
+            .unwrap();
+        // Another agent for the room, then the next message.
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": room, "agent": "pi"})
+        ));
+        call(
+            &mut runtime,
+            json!({"send":{"text":"plan a trip","source":"conversation","intent":"trip"}}),
+        )
+        .unwrap();
+        let trip = sent(&received);
+        assert_eq!((trip.adapter, trip.text.as_str()), (AdapterId::PI, "plan a trip"));
+        assert!(
+            trip.fresh_words(&runtime)
+                .is_none_or(|words| !words.contains("pay by card")),
+            "nothing before the divider is carried"
+        );
+        let items = &runtime.desk.threads.body(room).unwrap().conversation.items;
+        let divider = items
+            .iter()
+            .position(|item| matches!(item, DeskItem::Topic { .. }))
+            .expect("the divider stands");
+        let asked = items
+            .iter()
+            .position(|item| matches!(item, DeskItem::User { text, .. } if text == "plan a trip"))
+            .unwrap();
+        assert!(divider < asked);
+        opened(&mut runtime, AdapterId::PI);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: trip.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert_eq!(runtime.desk.threads.line(room).unwrap().agent, Some(AdapterId::PI));
+        // A thread from the message before the divider knows it, and only
+        // up to it.
+        call(
+            &mut runtime,
+            json!({"send":{"text":"which card?","start":{"conversation":room,"item":paid},"intent":"branch"}}),
+        )
+        .unwrap();
+        let branch = sent(&received);
+        let carried = branch.carried.expect("the branch's start");
+        assert!(carried.contains("pay by card") && !carried.contains("plan a trip"));
+    }
 
     #[test]
     fn a_damaged_conversation_refuses_new_work_but_keeps_its_threads_writable() {
