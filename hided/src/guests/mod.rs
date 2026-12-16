@@ -721,8 +721,11 @@ impl Guests {
     /// [`launch::BUILDS_KEPT`] beside `id` and one once the node runs the
     /// build its `current` leads to. A build that never brings a node up so
     /// takes the place of the one before it, and the folder cannot grow by
-    /// builds that are only ever sent. Called under [`Guests::builds`],
-    /// which `_held` proves. Blocking.
+    /// builds that are only ever sent. A build a process on this machine
+    /// runs stays as well (`guest_build::prune`): in the device helper's
+    /// root a guest took over, that is the build a core moved there before
+    /// 1.2.0 runs from (with-hide/hide#4015). Called under
+    /// [`Guests::builds`], which `_held` proves. Blocking.
     fn make_room(&self, _held: &MutexGuard<'_, ()>, guest: &PeerKey, root: &Path, id: &str) {
         let [running, starting, asked, recorded, current] = self.in_use(guest, root);
         let arriving = lock(&self.arriving).get(guest).cloned();
@@ -1052,10 +1055,21 @@ impl Guests {
     /// guest's node wrote them from the guest's own build; this build knows
     /// them by the name alone, which is the install root's
     /// (`hide_kit::remove_guest`), and leaves the account's `hide` command,
-    /// its skills and every other installation's entries. Blocking.
+    /// its skills and every other installation's entries. While a process
+    /// here still runs a build under that root, the installation is still
+    /// in use and its entries stay (`hide_host::kit::remove_installation_hooks`):
+    /// a core moved before 1.2.0 runs from the helper root a guest took
+    /// over, under the same name (with-hide/hide#4015). Blocking.
     fn unhook(&self, guest: &PeerKey) {
         let root = self.place(guest).install;
-        let report = hide_kit::remove_guest(&root, &self.home);
+        let Some(report) = hide_host::kit::remove_installation_hooks(&root, &self.home) else {
+            record(
+                "guests.hooks_kept",
+                guest,
+                json!({"reason": "installation_runs"}),
+            );
+            return;
+        };
         let outcomes = report
             .components
             .iter()
@@ -1090,14 +1104,30 @@ impl Guests {
         let place = self.place(guest);
         // The node of a guest that took the device helper's folder ran
         // there, so that folder and the helper root go with the guest as a
-        // folder of its own would. A guest whose pairing never finished ran
-        // nothing there: only its record goes, and the helper's panes stay
-        // for the machine that still dials them.
+        // folder of its own would. A build a process here still runs stays,
+        // and the root with it: a core moved before 1.2.0 runs from that
+        // root (with-hide/hide#4015). A guest whose pairing never finished
+        // ran nothing there: only its record goes, and the helper's panes
+        // stay for the machine that still dials them.
         let mut gone = Vec::new();
         if place.helper {
             if self.remembered(guest).is_some() {
                 gone.push(place.node);
-                gone.push(place.install);
+                guest_build::prune(&place.install, &[]);
+                let left: Vec<String> = std::fs::read_dir(&place.install)
+                    .map(|entries| {
+                        entries
+                            .flatten()
+                            .filter_map(|entry| entry.file_name().into_string().ok())
+                            .filter(|name| build::is_id(name))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if left.is_empty() {
+                    gone.push(place.install);
+                } else {
+                    record("guests.helper_root_kept", guest, json!({"builds": left}));
+                }
             } else if let Err(error) = std::fs::remove_file(layout::device_node_guest(&self.home))
                 && error.kind() != io::ErrorKind::NotFound
             {
@@ -2538,6 +2568,152 @@ mod tests {
         guests.make_room(&lock(&guests.builds), &guest, &root, sent);
         assert_eq!(builds(), [recorded, current]);
         assert_eq!(hide_kit::current::build(&root).as_deref(), Some(current));
+    }
+
+    /// A guest that took the device helper's folder over, whose root also
+    /// holds the build a core moved there before 1.2.0 runs from, as on
+    /// with-hide/hide#4015: that build's `hided` is this test's own
+    /// program, by a link beside it, so this process runs the build as that
+    /// core did. The guest's node ran from [`GUEST_RAN`], which the root's
+    /// `current` leads to.
+    struct MovedCore {
+        state: tempfile::TempDir,
+        home: tempfile::TempDir,
+        _beside: tempfile::TempDir,
+        root: PathBuf,
+        guest: PeerKey,
+        guests: Arc<Guests>,
+    }
+
+    /// The build the moved core runs from, in [`MovedCore`].
+    const MOVED_CORE: &str = "00000000000000c0";
+    /// The build the guest's node last ran from, in [`MovedCore`].
+    const GUEST_RAN: &str = "0000000000000001";
+
+    impl MovedCore {
+        fn new() -> Self {
+            let state = short_root();
+            let home = tempfile::tempdir().unwrap();
+            let program = std::env::current_exe().unwrap();
+            // A hard link needs the same file system as the program.
+            let beside = tempfile::tempdir_in(program.parent().unwrap()).unwrap();
+            let root = beside.path().join("host-helper");
+            let guest = key(6);
+            took_the_helpers_folder(home.path(), &guest, &root, false);
+            let guests = Guests::new(
+                state.path().to_path_buf(),
+                home.path().to_path_buf(),
+                HelperPackages::new(None, crate::cli::RELEASE),
+                None,
+            );
+            guests.folder(&guest).unwrap();
+            assert_eq!(guests.place(&guest).install, root);
+            private::create_dir_all(&root.join(MOVED_CORE)).unwrap();
+            std::fs::hard_link(
+                &program,
+                root.join(MOVED_CORE)
+                    .join(format!("hided{}", std::env::consts::EXE_SUFFIX)),
+            )
+            .unwrap();
+            private::create_dir_all(&root.join(GUEST_RAN)).unwrap();
+            for program in ["hided", "hide", "hide-agent-hooks"] {
+                std::fs::write(
+                    root.join(GUEST_RAN)
+                        .join(format!("{program}{}", std::env::consts::EXE_SUFFIX)),
+                    GUEST_RAN,
+                )
+                .unwrap();
+            }
+            atomic::write_file(
+                &layout::guest_node_record(state.path(), &guest),
+                &serde_json::to_vec(&NodeRecord {
+                    build_id: GUEST_RAN.to_owned(),
+                    device: "macbook".to_owned(),
+                })
+                .unwrap(),
+                Access::Private,
+            )
+            .unwrap();
+            hide_kit::current::point(&root, GUEST_RAN).unwrap();
+            Self {
+                state,
+                home,
+                _beside: beside,
+                root,
+                guest,
+                guests,
+            }
+        }
+
+        fn builds(&self) -> Vec<String> {
+            let mut builds: Vec<String> = std::fs::read_dir(&self.root)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+                .filter(|name| build::is_id(name))
+                .collect();
+            builds.sort();
+            builds
+        }
+    }
+
+    /// A build a process on this machine runs is never taken with a
+    /// guest's builds: room made for the guest's next one leaves it, and so
+    /// does removing the guest. On with-hide/hide#4015 room made for that
+    /// guest's 1.4.3 took the build the moved core ran from, every agent
+    /// start after it failed with the holder's files gone, and the core's
+    /// next kit pass pointed `current` at the missing folder.
+    #[tokio::test]
+    async fn a_build_a_process_here_runs_stays_when_a_guests_builds_go() {
+        let here = MovedCore::new();
+        let (core, ran, sent) = (MOVED_CORE, GUEST_RAN, "0000000000000002");
+
+        here.guests
+            .make_room(&lock(&here.guests.builds), &here.guest, &here.root, sent);
+        assert_eq!(
+            here.builds(),
+            [ran, core],
+            "room for {sent} leaves the core's build"
+        );
+
+        here.guests.remove_folder(&here.guest);
+        assert_eq!(
+            here.builds(),
+            [core],
+            "the guest's builds go and the core's stays"
+        );
+        assert!(!layout::guest_dir(here.state.path(), &here.guest).exists());
+    }
+
+    /// The hook entries of an installation a process here still runs stay
+    /// when a guest that shares its root leaves: the moved core's agents
+    /// report through the same installation name as the guest's node, so
+    /// taking the guest's entries took the core's, and its agents ran
+    /// unseen until its next kit pass. Once nothing runs a build under the
+    /// root, the entries go as a guest's do.
+    #[tokio::test]
+    async fn an_installation_a_process_here_runs_keeps_its_hooks_when_a_guest_leaves() {
+        let here = MovedCore::new();
+        let home = here.home.path();
+        let install = layout::install_of_root(&here.root);
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        let helper = home.join("helper");
+        std::fs::write(&helper, b"").unwrap();
+        hide_agent_hooks::install::install(
+            hide_agent_hooks::AgentRuntime::ClaudeCode,
+            home,
+            hide_agent_hooks::route::HookTarget::new(&helper, here.state.path())
+                .and_then(|target| target.of_install(&install))
+                .unwrap(),
+        )
+        .unwrap();
+
+        here.guests.unhook(&here.guest);
+        assert!(hooked(home, &install), "the core's entries stay");
+
+        // The core's build no longer runs from the root.
+        std::fs::remove_dir_all(here.root.join(MOVED_CORE)).unwrap();
+        here.guests.unhook(&here.guest);
+        assert!(!hooked(home, &install));
     }
 
     /// The build the guest's node runs is never the room made for another,

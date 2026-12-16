@@ -468,9 +468,11 @@ fn take(source: &mut dyn io::Read, file: &BuildFile, into: &mut dyn io::Write) -
 
 /// Removes every build under `root` but the ones named in `keep`, which a
 /// host passes the build it is placing and those the guest may still run
-/// or is sending (`launch::BUILDS_KEPT`). Nothing but a build's folder is
-/// touched: the guest build keeps its own files beside them. Answers the
-/// builds removed.
+/// or is sending (`launch::BUILDS_KEPT`), and those a process on this
+/// machine runs (`hide_host::kit::remove_build`): the root may be the
+/// device helper's, from which a core moved before 1.2.0 runs. Nothing but
+/// a build's folder is touched: the guest build keeps its own files beside
+/// them. Answers the builds removed.
 pub fn prune(root: &Path, keep: &[&str]) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();
@@ -484,7 +486,7 @@ pub fn prune(root: &Path, keep: &[&str]) -> Vec<String> {
         {
             continue;
         }
-        if std::fs::remove_dir_all(entry.path()).is_ok() {
+        if hide_host::kit::remove_build(&entry.path()) {
             removed.push(name);
         }
     }

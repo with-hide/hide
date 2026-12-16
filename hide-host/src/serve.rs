@@ -1132,7 +1132,8 @@ pub enum KitPlace {
     /// A device's helper Hide installed under a helper root: the root and
     /// build the running executable sits in ([`KitPlace::installed`]). Each
     /// connection's pass points `current` at its build and removes the
-    /// others, since the connection placed them.
+    /// others no process runs, since the connection placed them
+    /// (`kit::remove_build`).
     Installed { root: PathBuf, version: String },
     /// A build Hide placed in one of the account's install roots that runs
     /// as a core or a node, as a login item's core runs it
