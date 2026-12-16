@@ -1053,3 +1053,18 @@ it("says nothing of a wait while its conversation's agent takes its messages", a
   await act(async () => push(ready("p1")));
   expect(document.querySelector("[data-ask-held-open]")).toBeNull();
 });
+
+// Loaded ahead at the app's start, the page can hear of its conversation (on Claude Code) before Hide lists that agent:
+// it still draws, with no agent named in its bar, so the first press is drawn; the bar names it once it is listed.
+it("draws a press while its conversation's agent is not listed yet, and names the agent once it is", async () => {
+  withConversation();
+  useShellStore.setState({ desk: { selection: { agent: null, model: null, effort: null }, agents: [], bots: [] } as never });
+  await render();
+  await act(async () => push(ready("p1")));
+  await act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  expect(box()).not.toBeNull();
+  expect(bridge.drawn).toHaveBeenCalledWith("p1");
+  const claude = { id: "claude", label: "Claude Code", state: "ready", signed_in: true, models: [], efforts: [] };
+  await act(async () => useShellStore.setState({ desk: { selection: { agent: null, model: null, effort: null }, agents: [claude], bots: [] } as never }));
+  expect(document.body.textContent).toContain("Claude Code");
+});

@@ -568,12 +568,16 @@ function AskAgentBar({ shown, onChoose }: { shown: AskPick; onChoose: (pick: Ask
   const desk = useShellStore((s) => s.desk);
   const usage = useShellStore((s) => s.usage);
   if (!desk) return null;
+  // The conversation's agent can be one Hide does not list yet (the page is loaded ahead at the app's start, before the
+  // agents are read) or no longer: the bar names no agent then, the pick it sends staying as it is, so the page still
+  // draws its press.
+  const listed = shown.agent === null || desk.agents.some((one) => one.id === shown.agent);
   return (
     <DeskAgentBar
       agents={desk.agents}
-      selection={{ ...shown, profile: shown.profile ?? null }}
+      selection={listed ? { ...shown, profile: shown.profile ?? null } : { agent: null, model: null, effort: null, profile: null }}
       usage={usage}
-      pickFirst={shown.agent === null}
+      pickFirst={!listed || shown.agent === null}
       // Another agent or profile starts from its own defaults; the one shown pressed again changes nothing.
       onAgent={(agent, profile) => {
         const next = wholePick({ agent, profile, model: null, effort: null });
