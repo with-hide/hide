@@ -121,24 +121,26 @@ export function aimAt(tree: AdNode, parts: readonly HitPart[], point: PhysicalPo
  * their AX value's own description (`x:… y:…`, `w:… h:…`).
  */
 const MAC_SCRIPT = `ObjC.import("ApplicationServices");
+ObjC.bindFunction("AXUIElementCreateApplication", ["id", ["int"]]);
+ObjC.bindFunction("AXUIElementCopyElementAtPosition", ["int", ["id", "float", "float", "id *"]]);
+ObjC.bindFunction("AXUIElementCopyAttributeValue", ["int", ["id", "id", "id *"]]);
 function run(argv) {
   const [pid, x, y, most] = argv.map(Number);
   const out = Ref();
   const at = $.AXUIElementCopyElementAtPosition($.AXUIElementCreateApplication(pid), x, y, out);
   if (at !== 0) return JSON.stringify({ error: at });
-  const value = (element, name) => { const ref = Ref(); return $.AXUIElementCopyAttributeValue(element, name, ref) === 0 ? ref[0] : null; };
-  const said = (ref) => (ref === null ? "" : ObjC.castRefToObject(ref).description.js);
+  const value = (element, name) => { const ref = Ref(); return $.AXUIElementCopyAttributeValue(element, $(name), ref) === 0 ? ref[0] : null; };
+  const said = (object) => (object === null || object === undefined ? "" : object.description.js);
   const numbers = (text, a, b) => { const m = new RegExp(a + ":(-?[0-9.]+) " + b + ":(-?[0-9.]+)").exec(text); return m ? [Number(m[1]), Number(m[2])] : null; };
   const place = (element) => { const p = numbers(said(value(element, "AXPosition")), "x", "y"); const s = numbers(said(value(element, "AXSize")), "w", "h"); return p && s ? [p[0], p[1], s[0], s[1]] : null; };
-  const role = (element) => { const r = value(element, "AXRole"); return r === null ? "" : ObjC.castRefToObject(r).js; };
   const parts = [];
   let element = out[0];
   let window = null;
   for (let i = 0; element && i < most; i += 1) {
-    const r = role(element);
-    if (r === "AXApplication") break;
-    parts.push([r, place(element)]);
-    if (r === "AXWindow") { window = place(element); break; }
+    const role = said(value(element, "AXRole"));
+    if (role === "AXApplication") break;
+    parts.push([role, place(element)]);
+    if (role === "AXWindow") { window = place(element); break; }
     element = value(element, "AXParent");
   }
   return JSON.stringify({ parts, window });

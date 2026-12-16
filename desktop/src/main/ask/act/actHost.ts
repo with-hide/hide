@@ -808,6 +808,16 @@ export class ActHost {
     }
   }
 
+  /** `listStackedWindows` into a folder of its own, let go again. */
+  private async stackedNow(): Promise<{ windows: AdWindow[]; ordered: boolean }> {
+    const { homeDir } = this.nextReadFolder();
+    try {
+      return await this.listStackedWindows(homeDir);
+    } finally {
+      this.deps.reader!.releaseActFolder(homeDir);
+    }
+  }
+
   /** Every window, Hide's own among them, front to back when the order is known (Windows lists that way; macOS needs its stack read). */
   private async listStackedWindows(homeDir: string): Promise<{ windows: AdWindow[]; ordered: boolean }> {
     const [listed, stack] = await Promise.all([
@@ -873,14 +883,8 @@ export class ActHost {
   }
 
   /** Resolves the target window by selector or the conversation's picked window, or refuses. */
-  private async resolveWindow(selector: ActTargetSelector | undefined): Promise<{ window: PickWindow } | { refusal: ActResult }> {
-    const { homeDir } = this.nextReadFolder();
-    let listed: { windows: AdWindow[]; ordered: boolean };
-    try {
-      listed = await this.listStackedWindows(homeDir);
-    } finally {
-      this.deps.reader!.releaseActFolder(homeDir);
-    }
+  private async resolveWindow(selector: ActTargetSelector | undefined, read?: { windows: AdWindow[]; ordered: boolean }): Promise<{ window: PickWindow } | { refusal: ActResult }> {
+    const listed = read ?? (await this.stackedNow());
     const resolved = resolveTargetWindow(pickable(listed.windows, this.deps.ownPid), listed.ordered, selector, this.picked);
     if ("window" in resolved) return resolved;
     switch (resolved.code) {
@@ -1661,20 +1665,15 @@ export class ActHost {
     // With no window named and none asked over, the picture names its own: the one it was taken of, as it is open now.
     const taken = shots.store.find(action.shot, request.conversationId);
     const selector = request.target?.app || request.target?.windowId || this.picked ? request.target : taken ? { windowId: taken.window.id } : undefined;
-    const resolved = await this.resolveWindow(selector);
+    // One look at the windows, front to back, both finds the window and tells what stands over the place (a list takes about 0.8 s on macOS).
+    const stacked = await this.stackedNow();
+    const resolved = await this.resolveWindow(selector, stacked);
     if ("refusal" in resolved) return resolved.refusal;
     const { window } = resolved;
     const shot = shots.store.usable(action.shot, request.conversationId, request.turn, window);
     if (typeof shot === "string") return staleShot(shot);
     const point = pointOnScreen(shot, action.xy, this.unit());
     if (!point) return staleShot("outside");
-    const { homeDir } = this.nextReadFolder();
-    let stacked: { windows: AdWindow[]; ordered: boolean };
-    try {
-      stacked = await this.listStackedWindows(homeDir);
-    } finally {
-      this.deps.reader!.releaseActFolder(homeDir);
-    }
     if (!stacked.ordered) return refused("read_failed", "Which window stands in front could not be read", "Retry once; if it fails again, use `hide app read` and refs");
     // Each later look at the window holds it to the picture too: one that moved or changed size since is another picture's.
     const listed = stacked.windows.find((one) => one.id === window.id && one.pid === window.pid);
