@@ -356,7 +356,7 @@ describe("the recent chord in a Hide Bot thread", () => {
     expect(useUiStore.getState().cycle).toBeNull();
     expect(sentEvents).toEqual([expect.objectContaining({ kind: "view_layout", payload: expect.objectContaining({ action: "focus", display_id: "p1" }) })]);
     expect(room().thread).toBe(7);
-    expect(room().reply).toBeNull();
+    expect(room().keyboard).toBeNull();
   });
 
   it("starts on a tab an agent brought in front, never used yet, and comes back to it after one move away", () => {

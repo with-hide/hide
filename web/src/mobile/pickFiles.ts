@@ -92,9 +92,9 @@ export async function smallerPhoto(file: File): Promise<PreparedFile> {
   }
 }
 
-/** Puts the picked files on the bar in the order picked, each one uploading once it is ready. */
-export async function attachPicked(picked: readonly File[]): Promise<void> {
-  const slots = picked.map((file) => ({ file, id: reserveFile(file.name, isPhoto(file) ? "photo" : "file") }));
+/** Puts the picked files in `box` in the order picked, each one uploading once it is ready. */
+export async function attachPicked(box: string, picked: readonly File[]): Promise<void> {
+  const slots = picked.map((file) => ({ file, id: reserveFile(box, file.name, isPhoto(file) ? "photo" : "file") }));
   for (const { file, id } of slots) {
     if (!id) continue;
     if (isPhoto(file)) {

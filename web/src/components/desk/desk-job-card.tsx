@@ -147,12 +147,6 @@ function glanceWords(t: T, job: DeskJob): Words {
   return { verb: null, words: words ?? null, tone: null, mono: false };
 }
 
-/** The second line as one string, for a hint or a list that takes text. */
-export function jobLine(t: T, job: DeskJob): string {
-  const { verb, words } = jobWords(t, job);
-  return [verb, words].filter(Boolean).join(" · ");
-}
-
 /**
  * A job's second line (B24, B28, D-75), the sidebar row's words: where it
  * runs (a worktree's branch, else the project), then its verb and words, a

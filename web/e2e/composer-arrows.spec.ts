@@ -140,7 +140,7 @@ for (const [language, long] of LONG) {
     const { engine, daemon } = await startRooms(page, `composer-arrows-bot-${language}`, false, false, files);
     try {
       await page.locator('[data-sidebar-bot="hide"]').click();
-      await page.locator("[data-desk-thread-open='1']").click();
+      await page.locator("[data-desk-line='1'] [data-desk-line-open]").click();
       const side = page.locator('[data-desk-find-scope="side"]');
       await expect(side.locator("[data-hide-bot-thread='1']")).toBeVisible();
       await arrows(page, side.locator("[data-desk-composer-input]"), long, `${long} typed`);
@@ -164,7 +164,7 @@ test("in a bot thread, a message with chips first and near its end walks the sam
   const { engine, daemon } = await startRooms(page, "composer-arrows-chips", false, false, files);
   try {
     await page.locator('[data-sidebar-bot="hide"]').click();
-    await page.locator("[data-desk-thread-open='1']").click();
+    await page.locator("[data-desk-line='1'] [data-desk-line-open]").click();
     const side = page.locator('[data-desk-find-scope="side"]');
     await expect(side.locator("[data-hide-bot-thread='1']")).toBeVisible();
     const input = side.locator("[data-desk-composer-input]");

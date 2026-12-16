@@ -358,7 +358,8 @@ fn a_thread_file_no_line_names_is_removed_at_the_start() {
     start(&threads, &file);
     let orphan = hide_kit::layout::desk_thread_file(&threads, 7);
     std::fs::copy(hide_kit::layout::desk_thread_file(&threads, 1), &orphan).unwrap();
-    start(&threads, &file);
+    let restored = crate::desk::restore(root.path());
+    assert!(restored.threads_restored.unreadable.is_none());
     assert!(!orphan.exists());
     assert!(hide_kit::layout::desk_thread_file(&threads, 1).exists());
 }
@@ -417,7 +418,7 @@ fn a_file_past_its_read_cap_is_not_written_and_the_one_before_stays() {
     let index = |text: String| {
         let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
         line.text = text;
-        ThreadFile::Index(ThreadIndex {
+        ThreadFile::index(ThreadIndex {
             next_number: 2,
             migrated: None,
             bots: true,
@@ -662,7 +663,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
         .unwrap();
         write(
             &hide_kit::layout::desk_threads_index(&threads),
-            &ThreadFile::Index(ThreadIndex {
+            &ThreadFile::index(ThreadIndex {
                 next_number: 2,
                 migrated: None,
                 bots: true,
@@ -828,7 +829,7 @@ fn this_build_s_index_keeps_each_line_s_bot_and_says_so() {
     made.bot = Some("b1".into());
     write(
         &path,
-        &ThreadFile::Index(ThreadIndex {
+        &ThreadFile::index(ThreadIndex {
             next_number: 3,
             migrated: None,
             bots: true,
@@ -878,7 +879,7 @@ fn a_line_records_each_project_once_and_keeps_them_across_the_index() {
     none.number = 2;
     write(
         &path,
-        &ThreadFile::Index(ThreadIndex {
+        &ThreadFile::index(ThreadIndex {
             next_number: 3,
             migrated: None,
             bots: true,
@@ -919,7 +920,7 @@ fn written(line: ThreadLine) -> ThreadLine {
         bots: true,
         lines: vec![line],
     };
-    write(&path, &ThreadFile::Index(index)).unwrap();
+    write(&path, &ThreadFile::index(index)).unwrap();
     let read: ThreadIndex = decode(std::fs::read_to_string(&path).unwrap().as_bytes()).unwrap();
     read.lines.into_iter().next().unwrap()
 }
@@ -1056,7 +1057,7 @@ fn an_older_index_s_session_projects_become_the_line_s_record_once() {
     assert_eq!(line.spawned.len(), 4, "every session stays");
 
     let path = root.path().join("written.json");
-    write(&path, &ThreadFile::Index(restored.index.clone())).unwrap();
+    write(&path, &ThreadFile::index(restored.index.clone())).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
         text.matches("\"project\"").count(),
@@ -1256,7 +1257,7 @@ fn an_older_index_s_mission_answers_load_and_are_read_past() {
     assert!(again.answers_to_draw.is_empty());
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("index.json");
-    write(&path, &ThreadFile::Index(read)).unwrap();
+    write(&path, &ThreadFile::index(read)).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("mission_answers"), "{text}");
 }
@@ -1384,7 +1385,12 @@ fn missing_and_unreadable_parts_have_pageable_gaps_between_the_readable_ones() {
     body.conversation.push(user(902, "still writable", 902));
     write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
     assert_eq!(std::fs::read(folder.join("3.json")).unwrap(), b"{");
-    sweep_orphans(dir, &ThreadIndex::default());
+    sweep_orphans(
+        dir,
+        &ThreadIndex::default(),
+        &crate::desk::bots::BotList::of(&Default::default()),
+    )
+    .unwrap();
     assert!(!folder.exists());
 }
 
@@ -1477,6 +1483,7 @@ fn a_letter_an_end_and_a_reply_keep_their_places_past_two_mib_and_a_restart() {
     let mut body = read_body(dir, 1).unwrap().unwrap();
     let mut expected = vec![
         DeskItem::Letter {
+            thread: None,
             id: 1,
             agent_id: "agent-1".into(),
             pane_id: "pane".into(),

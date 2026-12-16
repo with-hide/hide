@@ -80,7 +80,29 @@ async fn a_bot_connection_reads_its_own_bots_threads_and_is_refused_another_bots
     };
     for (name, tool) in [("own", &own), ("local", &local)] {
         let listed = tool.run(&["thread", "list", "--json"]);
-        assert_eq!(numbers(&listed), [json!(1)], "{name}: {}", listed.out);
+        let room = hide_kit::layout::DESK_CONVERSATION_BASE;
+        assert_eq!(
+            numbers(&listed),
+            [json!(room), json!(1)],
+            "{name}: {}",
+            listed.out
+        );
+        let read_room = tool.run(&["bot", "read", &room.to_string(), "--json"]);
+        assert!(read_room.ok, "{name}: {}", read_room.out);
+        assert_eq!(read_room.json()["value"]["row"]["source"], "conversation");
+        let write = tool.run(&[
+            "bot",
+            "reply",
+            &room.to_string(),
+            "--body",
+            "test",
+            "--intent",
+            "room",
+            "--json",
+        ]);
+        write.refused(hide_core::access::BOT_TALK_ONLY);
+        assert!(write.out.contains("conversation is read-only"));
+        assert!(write.out.contains("hide bot send"));
         let read = tool.run(&["thread", "read", "1", "--json"]);
         assert!(read.ok, "{name}: {}", read.out);
         assert!(
@@ -211,7 +233,7 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
         let refused = own.run(args);
         refused.refused(hide_core::access::BOT_TALK_ONLY);
         if args.contains(&"--from") {
-            assert!(refused.out.contains("omit --from"), "{}", refused.out);
+            assert!(refused.out.contains("Omit --from"), "{}", refused.out);
         }
     }
     // One code for a bot this machine does not have (B19, B28).

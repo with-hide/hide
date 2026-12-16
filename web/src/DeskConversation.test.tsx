@@ -1,0 +1,941 @@
+// @vitest-environment jsdom
+// A bot's lasting conversation in the room (contract B1, B4 to B8, B14, B21 to B24): its messages, the threads started
+// from them as lines, and the two boxes. What the operator types is the first promise: nothing the bot does moves it.
+import { Blob as NodeBlob } from "node:buffer";
+import { configureAttachments } from "./attachments";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createActions } from "./actions";
+import { TooltipProvider } from "./components/ui/tooltip";
+import type { DeskItem } from "./desk";
+import { botBox, EMPTY_BOX, startBox, threadBox } from "./deskBoxes";
+import { letGoTrays } from "./deskComposer";
+import { DESK_ROOM_CLOSED, openBot, openThread } from "./deskRoom";
+import { DeskScreen } from "./DeskScreen";
+import type { DeskThreadCall } from "./deskThreadCall";
+import { clientI18n } from "./i18n/translator";
+import type { DeskAgent, DeskBot, DeskLiveTurn, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import { useShellStore } from "./store";
+import { keySystem } from "./host";
+import { useUiStore } from "./ui";
+
+const calls = vi.hoisted(() => ({ made: [] as unknown[], answer: (call: unknown): unknown => call }));
+vi.mock("./deskThreadCall", async (load) => ({
+  ...(await load<typeof import("./deskThreadCall")>()),
+  callDeskThreads: (call: unknown) => {
+    calls.made.push(call);
+    return Promise.resolve(calls.answer(call));
+  },
+}));
+Element.prototype.scrollIntoView = () => {};
+
+const BOT = "b1";
+/** ⌘ on macOS, Ctrl elsewhere: the field's own modifier on the system the test runs on. */
+const FIELD: KeyboardEventInit = keySystem() === "mac" ? { metaKey: true } : { ctrlKey: true };
+const TALK = 4_503_599_627_370_498;
+const CENTRE = "[data-desk-chat-column]";
+const SIDE = "[data-hide-bot-thread='7']";
+const START = { conversation: TALK, item: 2 };
+
+const agent = (id: "claude" | "codex" | "grok", label: string, signed_in = true): DeskAgent => ({ id, label, state: "ready", detail: null, signed_in, login_command: "", models: [], efforts: [] });
+const BOT_ROW = { id: BOT, name: "마케팅", default: false, look: { animal: "fox", color: "slate" }, look_picked: true, photo: null, agent: "claude", model: null, effort: null, selection: { agent: "claude", model: null, effort: null }, project: null, words: "", memory: true, memory_problem: null, threads: 1, running: 0 } as DeskBot;
+const DESK = { selection: { agent: "claude", model: null, effort: null }, agents: [agent("claude", "Claude Code"), agent("codex", "Codex"), agent("grok", "Grok", false)], settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [BOT_ROW] } as unknown as DeskSection;
+
+const me = (id: number, text: string, at_ms = Date.now()): DeskItem => ({ kind: "user", id, text, at_ms, mentions: [] });
+const bot = (id: number, text: string, at_ms = Date.now()): DeskItem => ({ kind: "reply", id, agent: "claude", text, at_ms, state: "done", thought_ms: null, mentions: [], missions: [] });
+const row = (number: number, title: string, extra: Partial<DeskThreadRow> = {}): DeskThreadRow => ({
+  number, bot: BOT, opener: { kind: "operator" }, origin: { conversation: TALK, item: 2, opened_by: "bot", asked_in: "conversation" }, at_unix_ms: number, last_at_unix_ms: number, last_reply_at_unix_ms: number, agent: "claude",
+  title, text: title, text_cut: false, files: 0, attachments: [], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, ...extra,
+});
+
+describe("a bot's lasting conversation", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  let shell: ReturnType<typeof useShellStore.getState>;
+  let ui: ReturnType<typeof useUiStore.getState>;
+  let talk: DeskItem[];
+  let rows: DeskThreadRow[];
+  let talkRow: Partial<DeskThreadRow>;
+  let side: Partial<DeskThreadPage>;
+  const events: { kind: string; payload?: unknown }[] = [];
+  const actions = createActions((event) => { events.push(event as never); return true; });
+
+  const section = (asks: DeskThreadAsk[] = []): DeskThreadsSection => ({
+    rows, more: false, live_rows: [], live_more: 0, sweep_rev: 0, counts: { asking: asks.length, reads: 0, active: 0 }, asking: [], active: [], unread: false, asks, unreadable: false,
+    bots: [{ bot: BOT, rows_rev: 1, conversation: talk.length === 0 ? null : { ...row(TALK, "마케팅"), origin: undefined, source: "conversation", ...talkRow }, unread: false, turn: false, counts: { asking: asks.length, reads: 0, active: 0 }, more: false }],
+  });
+  const page = (number: number): DeskThreadPage => {
+    const frame = { agent: "claude" as const, model: null, effort: null, more: false, queued: [], queued_max: 8, queued_paused: false, queued_held: false, queued_cleared: null, spawned: [], cards: [], records: [], gone_threads: [] };
+    const [head, ...items] = talk as [Extract<DeskItem, { kind: "user" }>, ...DeskItem[]];
+    if (number === TALK) return { ...frame, row: section().bots![0]!.conversation!, head: { item: head.id, text: head.text, mentions: [], attachments: [], at_unix_ms: head.at_ms }, items, threads: rows };
+    return { ...frame, agent: rows.find((one) => one.number === number)!.agent, row: rows.find((one) => one.number === number)!, head: { item: 1, text: "첫 장면을 정한다", mentions: [], attachments: [], at_unix_ms: 1, author: { kind: "bot", id: BOT, name: "마케팅" } }, start: { item: 2, text: "같이 정하면 좋겠어요", mentions: [], attachments: [], at_unix_ms: 1, author: { kind: "bot", id: BOT, name: "마케팅" }, agent: "claude" }, items: [bot(2, "처음 10초를 생각해 봤어요")], ...side };
+  };
+  const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  /** Scrolls up by hand, so the conversation stops following its foot. */
+  const readUp = async (scroller: HTMLElement, to: number) => {
+    Object.defineProperty(scroller, "scrollHeight", { configurable: true, value: 5000 });
+    Object.defineProperty(scroller, "clientHeight", { configurable: true, value: 500 });
+    await act(async () => {
+      scroller.scrollTop = 4500;
+      scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -100, bubbles: true }));
+      scroller.scrollTop = to;
+      scroller.dispatchEvent(new Event("scroll"));
+    });
+  };
+  const draw = async (asks: DeskThreadAsk[] = [], live: Record<string, DeskLiveTurn> = {}) => {
+    await act(async () => useShellStore.setState({ deskThreads: section(asks), deskLive: { threads: live } }));
+    await settle();
+  };
+  const open = async () => {
+    useShellStore.setState({ connection: "live", rest: null, desk: DESK, deskJobs: { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } }, deskMentions: { sessions: [], projects: [], threads: [] } });
+    useUiStore.setState({ screen: { kind: "desk" }, deskBoxes: {}, deskRoom: openBot(DESK_ROOM_CLOSED, BOT), deskNarrow: false });
+    await draw();
+    await act(async () => root.render(<TooltipProvider><DeskScreen actions={actions} /></TooltipProvider>));
+    await settle();
+  };
+  const find = (selector: string) => document.body.querySelector<HTMLElement>(selector);
+  const press = async (selector: string) => {
+    const element = find(selector);
+    if (!element) throw new Error(`missing ${selector}`);
+    await act(async () => element.click());
+    await settle();
+  };
+  const input = (at: string) => find(`${at} [data-desk-composer-input]`)!;
+  const type = (at: string, text: string) => act(async () => { input(at).textContent = text; input(at).dispatchEvent(new Event("input", { bubbles: true })); });
+  const enter = async (at: string, modifiers: KeyboardEventInit = {}) => {
+    await act(async () => { input(at).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...modifiers })); });
+    await settle();
+  };
+  const sends = () => calls.made.flatMap((call) => ("send" in (call as DeskThreadCall) ? [(call as Extract<DeskThreadCall, { send: unknown }>).send] : []));
+  const lines = () => [...document.body.querySelectorAll<HTMLElement>("[data-desk-line]")].map((line) => line.dataset.deskLine);
+  const box = (key: string) => useUiStore.getState().deskBoxes[key];
+
+  const hold = () => {
+    const answer = calls.answer;
+    let release!: (value: unknown) => void;
+    const waiting = new Promise((resolve) => { release = resolve; });
+    calls.answer = (call) => ("send" in (call as DeskThreadCall) ? waiting : answer(call));
+    return async (value: unknown = { ok: true, value: { thread: 7 } }) => {
+      calls.answer = answer;
+      await act(async () => release(value));
+      await settle();
+    };
+  };
+
+  beforeEach(async () => {
+    shell = useShellStore.getState();
+    ui = useUiStore.getState();
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    await clientI18n.changeLanguage("ko");
+    talk = [me(1, "구성 좀 잡아 줘"), bot(2, "같이 정하면 좋겠어요")];
+    rows = [];
+    talkRow = {};
+    side = {};
+    events.length = 0;
+    calls.made.length = 0;
+    calls.answer = (call) => {
+      const one = call as DeskThreadCall;
+      if ("read" in one && "thread" in one.read) return { ok: true, value: page(one.read.thread) };
+      if ("send" in one) return { ok: true, value: { thread: one.send.thread ?? (one.send.start ? 7 : TALK) } };
+      return { ok: false, code: "thread_not_found" };
+    };
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+  });
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    useShellStore.setState(shell, true);
+    useUiStore.setState(ui, true);
+    letGoTrays(() => true);
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  describe("while the operator types", () => {
+    /** The caret inside a half-composed syllable, as an input method holds it: the very text node, its offset and the box focused. */
+    const compose = async (text: string) => {
+      await act(async () => input(CENTRE).focus());
+      await type(CENTRE, text);
+      await act(async () => input(CENTRE).dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "게" })));
+      const node = input(CENTRE).firstChild!;
+      document.getSelection()!.collapse(node, text.length);
+      return () => ({ box: input(CENTRE), node: input(CENTRE).firstChild, caret: [document.getSelection()!.anchorNode, document.getSelection()!.anchorOffset], focused: document.activeElement, words: input(CENTRE).textContent });
+    };
+
+    it("leaves the syllable, the caret, the scroll and the right side alone as the bot opens a thread, asks in it and ends it", async () => {
+      await open();
+      const held = await compose("사람들이 제일 궁금해하는 게");
+      const before = held();
+      const scroller = find("[data-desk-chat-scroll]")!;
+      await readUp(scroller, 900);
+      const right = () => find("[data-desk-room]")!.dataset.deskRoom;
+      const stood = right();
+
+      rows = [row(7, "첫 장면 정하기", { state: "thinking", mark: "going", working_line: "댓글 불러오는 중" })];
+      await draw([], { 7: { text: "", started_at_ms: Date.now(), step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+      expect(lines()).toEqual(["7"]);
+      expect(held()).toEqual(before);
+
+      rows = [row(7, "첫 장면 정하기", { state: "asking", mark: "turn", rev: 2 })];
+      await draw([{ id: "desk:7:3", thread: 7, bot: BOT, title: "첫 장면 정하기", since_unix_ms: Date.now(), ask: { kind: "bot", line: "어느 쪽으로 시작할까요?" } }]);
+      expect(find("[data-desk-line='7'] [data-desk-line-words]")?.textContent).toBe("어느 쪽으로 시작할까요?");
+      expect(held()).toEqual(before);
+
+      rows = [row(7, "첫 장면 정하기", { unread: true, mark: "done", summary: "실제 사례로 시작", rev: 3 })];
+      await draw();
+      expect(held()).toEqual(before);
+      expect(scroller.scrollTop, "the scroll stays where it was read").toBe(900);
+      expect([right(), useUiStore.getState().deskRoom.thread], "nothing opens at the right by itself").toEqual([stood, null]);
+      expect(box(botBox(BOT))?.draft.text).toBe("사람들이 제일 궁금해하는 게");
+    });
+
+    it("keeps the two boxes as they stand when the thread open beside it asks or ends", async () => {
+      rows = [row(7, "첫 장면 정하기")];
+      await open();
+      await press("[data-desk-line='7'] [data-desk-line-open]");
+      expect(document.activeElement, "the thread pressed takes the cursor").toBe(input(SIDE));
+      await press(`${CENTRE} [data-desk-composer-unfold]`);
+      const held = await compose("그리고 영상 길이는");
+      const before = held();
+      side = { items: [bot(2, "생각해 봤어요"), { kind: "ask", id: 3, question: "어느 쪽?", choices: ["가", "나"], session: null, at_ms: 1, answer: null }] };
+      rows = [row(7, "첫 장면 정하기", { state: "asking", mark: "turn", rev: 2 })];
+      await draw();
+      expect(find(`${SIDE} [data-desk-ask-card='waiting']`), "its card came").not.toBeNull();
+      expect(held()).toEqual(before);
+      expect(find(`${SIDE} [data-desk-composer-input]`), "its box stays folded").toBeNull();
+    });
+  });
+
+  it("slides in and lights only the line of a thread that came under a message already drawn, and not one the operator opened", async () => {
+    rows = [row(6, "지난 스레드")];
+    await open();
+    expect(document.body.querySelector("[data-desk-line='6']")?.className).not.toContain("animate-line-arrive");
+    rows = [...rows, row(7, "봇이 연 것"), row(8, "내가 연 것", { origin: { ...START, opened_by: "operator", asked_in: "conversation" } })];
+    await draw();
+    const arrives = (number: number) => find(`[data-desk-line='${number}']`)!.className.includes("animate-line-arrive");
+    expect([arrives(6), arrives(7), arrives(8)]).toEqual([false, true, false]);
+  });
+
+  it("stands a line under its own message, folds finished ones from four on, and marks the one open at the right", async () => {
+    talk = [...talk, me(3, "다음 편도"), bot(4, "맡아 둘게요")];
+    rows = [1, 2, 3].map((n) => row(n, `past ${n}`));
+    rows.push(row(7, "첫 장면 정하기", { state: "thinking", mark: "going" }), row(8, "다음 편", { origin: { conversation: TALK, item: 4, opened_by: "bot", asked_in: "conversation" } }));
+    await open();
+    expect(find("[data-scroll-anchor='2'] [data-desk-lines]")?.dataset.deskLines).toBe("4");
+    expect(find("[data-scroll-anchor='4'] [data-desk-line='8']")).not.toBeNull();
+    expect(lines()).toEqual(["7", "8"]);
+    expect(find("[data-desk-lines-more]")?.textContent).toBe("지난 스레드 3개 더 보기");
+    await press("[data-desk-lines-more]");
+    expect(lines()).toEqual(["1", "2", "3", "7", "8"]);
+    await press("[data-desk-line='7'] [data-desk-line-open]");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, box: "side" });
+    expect([...document.body.querySelectorAll("[data-desk-line-selected]")].map((one) => one.closest<HTMLElement>("[data-desk-line]")?.dataset.deskLine)).toEqual(["7"]);
+  });
+
+  // R-27: a day's line stands over the first message of each day.
+  it("says each day over its first message", async () => {
+    const yesterday = new Date(2026, 0, 2, 15).getTime();
+    talk = [me(1, "어제 말", yesterday), bot(2, "어제 답", yesterday + 60_000), me(3, "오늘 말")];
+    await open();
+    const days = [...document.body.querySelectorAll<HTMLElement>(`${CENTRE} [data-desk-thread-day]`)].map((one) => one.textContent);
+    expect(days).toHaveLength(2);
+    expect(days[1]).toBe("오늘");
+  });
+
+  describe("the box", () => {
+    // Contract B4, R-5: ↵ speaks here, ⌘↵ goes straight into a thread of its own.
+    it("sends ↵ to the conversation and ⌘↵ into a new thread, staying here both times", async () => {
+      await open();
+      await type(CENTRE, "사람들이 뭘 궁금해해?");
+      await enter(CENTRE);
+      await type(CENTRE, "댓글 모아 줘");
+      await enter(CENTRE, FIELD);
+      expect(sends()).toEqual([
+        { bot: BOT, source: "conversation", text: "사람들이 뭘 궁금해해?", mentions: [], intent: expect.any(String) },
+        { bot: BOT, start: "new", text: "댓글 모아 줘", mentions: [], intent: expect.any(String) },
+      ]);
+      expect(useUiStore.getState().deskRoom.thread).toBeNull();
+      expect(box(botBox(BOT))?.draft.text ?? "").toBe("");
+    });
+
+    // R-4, Q-19: a thread's box and a new thread's have one way to send.
+    it("sends ⌘↵ in a thread's box exactly as ↵", async () => {
+      rows = [row(7, "첫 장면 정하기")];
+      await open();
+      await press("[data-desk-line='7'] [data-desk-line-open]");
+      await type(SIDE, "실제 사례로 가자");
+      await enter(SIDE, FIELD);
+      expect(sends()).toEqual([{ thread: 7, text: "실제 사례로 가자", intent: expect.any(String), mentions: [] }]);
+    });
+
+    it.each([
+      ["conversation", CENTRE, {}, botBox(BOT)],
+      ["shortcut", CENTRE, FIELD, botBox(BOT)],
+      ["reply", SIDE, {}, threadBox(7)],
+      ["reply shortcut", SIDE, FIELD, threadBox(7)],
+    ] as const)("keeps a changed chip with the same words in the %s box", async (_, at, modifier, key) => {
+      rows = [row(7, "첫 장면")];
+      await open();
+      if (at === SIDE) await press("[data-desk-line='7'] [data-desk-line-open]");
+      const chip = { kind: "session" as const, id: "w1:p1", name: "fixer" };
+      const draft = { text: "@session(w1:p1 fixer)", mentions: [chip] };
+      await act(async () => useUiStore.getState().setDeskBox(key, { draft }));
+      const finish = hold();
+      await enter(at, modifier);
+      expect(sends()[0]?.mentions).toEqual([chip]);
+      const changed = { ...draft, mentions: [{ ...chip, id: "w1:p2" }] };
+      await act(async () => useUiStore.getState().setDeskBox(key, { draft: changed }));
+      await finish();
+      expect(box(key)?.draft).toEqual(changed);
+    });
+
+    it("keeps new spaces and the new quote while a shortcut opens a thread", async () => {
+      await open();
+      const quote = { item: 1, who: null, at_ms: 1, line: "처음" };
+      const key = botBox(BOT);
+      await type(CENTRE, "그대로");
+      await act(async () => useUiStore.getState().setDeskBox(key, { quote }));
+      const finish = hold();
+      await enter(CENTRE, FIELD);
+      await type(CENTRE, "그대로  ");
+      await act(async () => useUiStore.getState().setDeskBox(key, { quote: { ...quote, item: 2 } }));
+      await finish();
+      expect(box(key)).toMatchObject({ draft: { text: "그대로  " }, quote: { item: 2 } });
+      expect(useUiStore.getState().deskRoom.thread).toBeNull();
+    });
+
+    it.each([CENTRE, SIDE])("retries from %s with the same key even after leaving the room", async (at) => {
+      rows = [row(7, "첫 장면")];
+      await open();
+      if (at === SIDE) await press("[data-desk-line='7'] [data-desk-line-open]");
+      await type(at, "한 번");
+      const finish = hold();
+      await enter(at);
+      await finish({ ok: false, code: "socket_closed" });
+      await act(async () => root.render(null));
+      await act(async () => root.render(<TooltipProvider><DeskScreen actions={actions} /></TooltipProvider>));
+      await settle();
+      await enter(at);
+      expect(sends()[0]?.intent).toEqual(expect.any(String));
+      expect(sends()[1]).toEqual(sends()[0]);
+      await type(at, "한 번");
+      await enter(at);
+      expect(sends()[2]?.intent).not.toBe(sends()[0]?.intent);
+    });
+
+    // Contract B21, B22 (drawings 03, 04): one box stands unfolded, and each keeps its own words and caret.
+    it("folds to one line beside an open thread's, says what was being written, and goes on at the caret on a press", async () => {
+      rows = [row(7, "첫 장면 정하기")];
+      await open();
+      await act(async () => input(CENTRE).focus());
+      await type(CENTRE, "영상 길이는 8분");
+      document.getSelection()!.collapse(input(CENTRE).firstChild!, 2);
+      await act(async () => document.dispatchEvent(new Event("selectionchange")));
+      await press("[data-desk-line='7'] [data-desk-line-open]");
+      expect(document.body.querySelectorAll("[data-desk-composer-send]"), "one send button on screen").toHaveLength(1);
+      expect(find(`${CENTRE} [data-desk-composer-frame='folded']`)?.textContent).toBe("쓰던 말영상 길이는 8분");
+      expect(find(`${SIDE} [data-desk-composer-to]`)?.textContent).toBe("#7 첫 장면 정하기에 답하기");
+      await type(SIDE, "실제 사례로");
+      await press(`${CENTRE} [data-desk-composer-unfold]`);
+      expect(document.activeElement).toBe(input(CENTRE));
+      expect(document.getSelection()!.anchorOffset).toBe(2);
+      expect(find(`${SIDE} [data-desk-composer-folded-words]`)?.textContent).toBe("실제 사례로");
+      await press(`${SIDE} [data-desk-thread-close]`);
+      expect(document.activeElement, "closed, the cursor is in the conversation").toBe(input(CENTRE));
+      expect(box(threadBox(7))?.draft.text, "the thread's words stay for its next open").toBe("실제 사례로");
+    });
+
+    it("returns a stopped message to the conversation before newer writing and leaves the reply alone", async () => {
+      talkRow = { state: "thinking", mark: "going" };
+      await open();
+      await draw([], { [TALK]: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+      await act(async () => useUiStore.getState().setDeskBox(threadBox(7), { draft: { text: "답글", mentions: [] } }));
+      const answer = calls.answer;
+      let finish!: (back: unknown) => void;
+      calls.answer = (call) => "stop" in (call as DeskThreadCall) ? new Promise((resolve) => { finish = resolve; }) : answer(call);
+      await press(CENTRE + " [data-desk-composer-stop]");
+      expect(calls.made).toContainEqual({ stop: { thread: TALK } });
+      await type(CENTRE, "다음");
+      await act(async () => finish({ ok: true, value: { back: { text: "처음", mentions: [], kept: [{ name: "a.md", bytes: 1, path: "/p/a.md" }] } } }));
+      expect(box(botBox(BOT))?.draft.text).toBe("처음\n다음");
+      expect(find(CENTRE + " [data-desk-attachment-remove='a.md']")).not.toBeNull();
+      expect(box(threadBox(7))?.draft.text).toBe("답글");
+    });
+
+    it("stops a running thread from its folded box without unfolding it", async () => {
+      rows = [row(7, "첫 장면 정하기", { state: "thinking", mark: "going" })];
+      await open();
+      await press("[data-desk-line='7'] [data-desk-line-open]");
+      await draw([], { 7: { text: "", started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+      await press(`${CENTRE} [data-desk-composer-unfold]`);
+      calls.answer = (call) => ("stop" in (call as DeskThreadCall) ? { ok: true, value: { back: null } } : { ok: false, code: "thread_not_found" });
+      await press(`${SIDE} [data-desk-composer-stop]`);
+      expect(calls.made.at(-1)).toEqual({ stop: { thread: 7 } });
+      expect(find(`${SIDE} [data-desk-composer-frame='folded']`)).not.toBeNull();
+      expect(useUiStore.getState().deskRoom.box).toBe("centre");
+    });
+  });
+
+  // Contract B6 (drawings 06 to 08).
+  describe("a new thread from a message", () => {
+    const start = async () => {
+      await act(async () => { find(`${CENTRE} [data-desk-post-menu='2']`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); });
+      await settle();
+      await press("[data-menu-item='start']");
+    };
+
+    it("opens empty at the right with the cursor in its box, and leaves no trace until something is written", async () => {
+      await open();
+      await start();
+      expect(find("[data-hide-bot-start='2']")).not.toBeNull();
+      expect(find("[data-hide-bot-start] [data-desk-origin]")?.textContent).toContain("같이 정하면 좋겠어요");
+      expect(document.activeElement).toBe(input("[data-hide-bot-start]"));
+      expect(find("[data-desk-line-draft]")).toBeNull();
+      await type("[data-hide-bot-start]", "제목 세 개만 뽑아 줘");
+      expect(find("[data-desk-line-draft='2'] [data-desk-line-words]")?.textContent).toBe("쓰던 말 · 제목 세 개만 뽑아 줘");
+      // Closed and pressed again, the words are there; 지우기 lets it go.
+      await press("[data-hide-bot-start] [data-desk-thread-close]");
+      expect(find("[data-hide-bot-start]")).toBeNull();
+      await press("[data-desk-line-draft='2'] [data-desk-line-open]");
+      expect(input("[data-hide-bot-start]").textContent).toBe("제목 세 개만 뽑아 줘");
+      await press("[data-desk-line-draft='2'] [data-desk-line-action='clear']");
+      expect([find("[data-desk-line-draft]"), find("[data-hide-bot-start]"), box(startBox(START))]).toEqual([null, null, undefined]);
+      expect(sends()).toEqual([]);
+    });
+
+    const at = "[data-hide-bot-start]";
+    const receipt = () => ({ bot: BOT, start: START, text: "", mentions: [], intent: sends()[0]!.intent });
+    const lostStart = async () => {
+      rows = [row(7, "첫 장면")];
+      await open();
+      await start();
+      await type(at, "이전 지시");
+      const lose = hold();
+      await enter(at);
+      await lose({ ok: false, code: "socket_closed" });
+    };
+
+    it("forgets a first press that never left the window, sending only the corrected words on reconnect", async () => {
+      rows = [row(7, "제목")];
+      await open();
+      await start();
+      await type(at, "이전 지시");
+      const real = await vi.importActual<typeof import("./deskThreadCall")>("./deskThreadCall");
+      const before = real.configureDeskThreadCalls(() => false);
+      const answer = calls.answer;
+      try {
+        calls.answer = (call) => real.callDeskThreads(call as DeskThreadCall);
+        await enter(at);
+      } finally {
+        real.configureDeskThreadCalls(before);
+        calls.answer = answer;
+      }
+      expect(box(startBox(START))?.pending).toBeNull();
+      await type(at, "고친 지시");
+      await enter(at);
+      expect(sends().map((one) => one.text)).toEqual(["이전 지시", "고친 지시"]);
+      expect(sends()[1]?.intent).not.toBe(sends()[0]?.intent);
+      expect(input(SIDE).textContent).toBe("");
+    });
+
+    it("asks about a lost start without repeating it and sends the edit from the press only after a definite miss", async () => {
+      await lostStart();
+      await type(at, "두 번째 지시");
+      const lookup = hold();
+      await enter(at);
+      expect(sends()[1]).toEqual(receipt());
+      await type(at, "더 쓴 말");
+      await enter(at);
+      expect(sends()).toHaveLength(2);
+      await lookup({ ok: false, code: "message_size" });
+      expect(sends()[2]?.text).toBe("두 번째 지시");
+      expect(sends()[2]?.intent).not.toBe(sends()[0]?.intent);
+      expect(input(SIDE).textContent).toBe("더 쓴 말");
+    });
+
+    it("drops an erased start on leaving even when its first answer was lost", async () => {
+      await lostStart();
+      await type(at, "");
+      await press(at + " [data-desk-thread-close]");
+      expect(box(startBox(START))).toBeUndefined();
+      expect(find("[data-desk-line='7']")).not.toBeNull();
+      await start();
+      await type(at, "다른 지시");
+      await enter(at);
+      expect(sends()[1]?.text).toBe("다른 지시");
+      expect(sends()[1]?.intent).not.toBe(sends()[0]?.intent);
+    });
+
+    it("holds the first key through unknown receipt failures, releasing only the original edit on a later receipt", async () => {
+      await lostStart();
+      await type(at, "고친 지시");
+      for (const code of ["socket_closed", "desk_threads_unreadable", "desk_thread_unavailable", "not_connected", "invalid_request"]) {
+        const finish = hold();
+        await enter(at);
+        await finish({ ok: false, code });
+        expect(sends().at(-1)).toEqual(receipt());
+        expect(input(at).textContent).toBe("고친 지시");
+        expect(find(at + " [data-desk-composer-notice]")?.textContent).toBe("보냈는지 확인하지 못했어요");
+      }
+      const found = hold();
+      await enter(at);
+      await type(at, "확인 중에 쓴 말");
+      await found();
+      expect(input(SIDE).textContent).toBe("확인 중에 쓴 말");
+      expect(sends().slice(1)).toEqual(Array(6).fill(receipt()));
+    });
+
+    // PR 4011 review round 5, n4.
+    it("keeps the agent picked for the next message when the emptied start is left", async () => {
+      rows = [row(7, "첫 장면 정하기")];
+      await open();
+      await start();
+      await type(at, "제목 세 개만");
+      await act(async () => useUiStore.getState().setDeskBox(startBox(START), { next: "codex" }));
+      await type(at, "");
+      await act(async () => useUiStore.getState().setDeskRoom((room) => openThread(room, 7, BOT)));
+      await settle();
+      expect(box(startBox(START))).toMatchObject({ draft: { text: "", mentions: [] }, pending: null, next: "codex" });
+      expect(find("[data-desk-line-draft]"), "a pick alone draws no line").toBeNull();
+    });
+
+    it("does nothing with a late miss after the operator clears the start during its lookup", async () => {
+      await lostStart();
+      await type(at, "두 번째 지시");
+      const lookup = hold();
+      await enter(at);
+      await press("[data-desk-line-draft='2'] [data-desk-line-action='clear']");
+      await start();
+      await type(at, "두 번째 지시");
+      await lookup({ ok: false, code: "message_size" });
+      expect(sends()).toHaveLength(2);
+      expect(input(at).textContent).toBe("두 번째 지시");
+    });
+
+    it("sends once under one key however often it is tried, and becomes the thread where it stands", async () => {
+      await open();
+      await start();
+      await type("[data-hide-bot-start]", "제목 세 개만 뽑아 줘");
+      const answer = calls.answer;
+      calls.answer = (call) => ("send" in (call as DeskThreadCall) ? { ok: false, code: "socket_closed" } : answer(call));
+      await enter("[data-hide-bot-start]");
+      expect(input("[data-hide-bot-start]").textContent, "a refused send keeps the words").toBe("제목 세 개만 뽑아 줘");
+      calls.answer = answer;
+      rows = [row(7, "영상 제목 정하기", { origin: { ...START, opened_by: "operator", asked_in: "conversation" } })];
+      await enter("[data-hide-bot-start]", FIELD);
+      const [lost, again] = sends();
+      expect(lost).toEqual({ bot: BOT, start: START, text: "제목 세 개만 뽑아 줘", mentions: [], intent: expect.any(String) });
+      expect(again).toEqual(lost);
+      await draw();
+      expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, start: null });
+      expect([box(startBox(START)), find("[data-desk-line-draft]")]).toEqual([undefined, null]);
+      expect(lines()).toEqual(["7"]);
+    });
+
+    // Review round 2, S1: the core answers a key it took with the thread it made then; words edited since are kept for it.
+    it("keeps words edited after a lost answer in the thread the first send made", async () => {
+      rows = [row(7, "영상 제목 정하기", { origin: { ...START, opened_by: "operator", asked_in: "conversation" } })];
+      await open();
+      await start();
+      await type("[data-hide-bot-start]", "제목 세 개만 뽑아 줘");
+      const answer = calls.answer;
+      calls.answer = (call) => ("send" in (call as DeskThreadCall) ? { ok: false, code: "socket_closed" } : answer(call));
+      await enter("[data-hide-bot-start]");
+      calls.answer = answer;
+      await type("[data-hide-bot-start]", "답을 잃은 뒤 새로 고친 말");
+      await enter("[data-hide-bot-start]");
+      expect(sends()[1]).toEqual(receipt());
+      expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, start: null });
+      expect(box(threadBox(7))?.draft.text).toBe("답을 잃은 뒤 새로 고친 말");
+      expect(box(startBox(START))).toBeUndefined();
+    });
+
+    // Review round 2, S1 again: the first unanswered send is kept as sent, so a second lost answer still counts as edited.
+    it("asks again without sending either edit when the receipt itself is lost", async () => {
+      rows = [row(7, "영상 제목 정하기", { origin: { ...START, opened_by: "operator", asked_in: "conversation" } })];
+      await open();
+      await start();
+      const answer = calls.answer;
+      const lost = (call: unknown) => ("send" in (call as DeskThreadCall) ? { ok: false, code: "socket_closed" } : answer(call));
+      calls.answer = lost;
+      await type("[data-hide-bot-start]", "처음 말");
+      await enter("[data-hide-bot-start]");
+      await type("[data-hide-bot-start]", "고친 말");
+      await enter("[data-hide-bot-start]");
+      calls.answer = answer;
+      await enter("[data-hide-bot-start]");
+      expect(sends()).toEqual([sends()[0], receipt(), receipt()]);
+      expect(box(threadBox(7))?.draft.text).toBe("고친 말");
+    });
+
+    it("sends edited words under a new key after a definite refusal and keeps the next edit", async () => {
+      rows = [row(7, "영상 제목 정하기")];
+      await open();
+      await start();
+      const at = "[data-hide-bot-start]";
+      await type(at, "처음 말");
+      const refuse = hold();
+      await enter(at);
+      await refuse({ ok: false, code: "desk_posts_full" });
+      await type(at, "고친 말");
+      const finish = hold();
+      await enter(at);
+      expect(sends()[1]?.text).toBe("고친 말");
+      expect(sends()[1]?.intent).not.toBe(sends()[0]?.intent);
+      await type(at, "답을 기다리며 더 쓴 말");
+      await finish();
+      expect(box(threadBox(7))?.draft.text).toBe("답을 기다리며 더 쓴 말");
+    });
+
+    it("moves to the reply before the history read returns and leaves new typing there", async () => {
+      rows = [row(7, "영상 제목 정하기")];
+      await open();
+      await start();
+      const at = "[data-hide-bot-start]";
+      await type(at, "처음 말");
+      const lost = hold();
+      await enter(at);
+      await lost({ ok: false, code: "socket_closed" });
+      const answer = calls.answer;
+      let give!: () => void;
+      calls.answer = (call) => {
+        const one = call as DeskThreadCall;
+        if ("read" in one && "thread" in one.read && one.read.thread === 7) return new Promise((resolve) => { give = () => resolve(answer(call)); });
+        return answer(call);
+      };
+      await type(at, "고친 말");
+      await enter(at);
+      expect(sends()[1]).toEqual(receipt());
+      expect(input(SIDE).textContent).toBe("고친 말");
+      await type(SIDE, "기록을 읽는 동안 더 쓴 말");
+      await act(async () => give());
+      await settle();
+      expect(box(threadBox(7))?.draft.text).toBe("기록을 읽는 동안 더 쓴 말");
+    });
+
+    it("takes only the original paths on a retry with a different file of the same name", async () => {
+      rows = [row(7, "파일")];
+      await open();
+      await start();
+      const at = "[data-hide-bot-start]";
+      const first = { name: "report.txt", path: "/kept/original/report.txt", bytes: 1 };
+      const other = { ...first, path: "/kept/other/report.txt" };
+      const replacement = { ...first, path: "/kept/revised/report.txt" };
+      const kept = (files: typeof first[]) => act(async () => useUiStore.getState().setDeskBox(startBox(START), { kept: files }));
+      await type(at, "보고서를 읽어 줘");
+      await kept([first, other]);
+      const lost = hold();
+      await enter(at);
+      await lost({ ok: false, code: "socket_closed" });
+      await kept([replacement, other]);
+      await enter(at);
+      expect(sends()[1]).toEqual(receipt());
+      expect(box(threadBox(7))?.kept).toEqual([replacement]);
+      expect(box(threadBox(7))?.draft.text).toBe("");
+    });
+
+    it("keeps a file-only start's replacement across two lost answers and a cached acceptance", async () => {
+      configureAttachments({ dispatch: () => true, sendBinary: () => undefined });
+      rows = [row(7, "파일")];
+      await open();
+      await start();
+      const at = "[data-hide-bot-start]";
+      const drop = async (byte: number) => {
+        const bytes = new Uint8Array([byte]);
+        const file = new File([bytes], "report.txt");
+        file.stream = () => new NodeBlob([bytes]).stream() as ReadableStream<Uint8Array<ArrayBuffer>>;
+        const event = new Event("drop", { bubbles: true, cancelable: true });
+        Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [file] } });
+        await act(async () => { input(at).dispatchEvent(event); });
+        await vi.waitFor(() => expect(find(at + ' [data-desk-attachment="ready"]')).not.toBeNull());
+      };
+      await drop(1);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const lost = hold();
+        await enter(at);
+        await lost({ ok: false, code: "socket_closed" });
+        if (attempt === 0) {
+          await press(at + ' [data-desk-attachment-remove="report.txt"]');
+          await drop(2);
+        }
+      }
+      await enter(at);
+      expect(sends()).toEqual([sends()[0], receipt(), receipt()]);
+      expect(find(SIDE + ' [data-desk-attachment-remove="report.txt"]')).not.toBeNull();
+    });
+
+    it("ignores an old window's answer after clearing the start and opening it again", async () => {
+      rows = [row(7, "첫 장면")];
+      await open();
+      await start();
+      const at = "[data-hide-bot-start]";
+      await type(at, "다시");
+      const finish = hold();
+      await enter(at);
+      await press("[data-desk-line-draft='2'] [data-desk-line-action='clear']");
+      await start();
+      await type(at, "다시");
+      await finish();
+      expect(box(startBox(START))?.draft.text).toBe("다시");
+      await enter(at);
+      expect(sends()[1]?.intent).not.toBe(sends()[0]?.intent);
+    });
+
+    it("leaves a reply already written on the thread another window revealed", async () => {
+      rows = [row(7, "첫 장면")];
+      await open();
+      await start();
+      await type("[data-hide-bot-start]", "처음");
+      const finish = hold();
+      await enter("[data-hide-bot-start]");
+      await act(async () => useUiStore.getState().setDeskBox(threadBox(7), { draft: { text: "답글", mentions: [] } }));
+      await finish();
+      expect(input(SIDE).textContent).toBe("답글");
+    });
+
+    it("comes back as the message's unsent thread on 취소 while it waits for a seat, and one the bot opened does not", async () => {
+      rows = [row(7, "내가 연 것", { state: "waiting", mark: "waiting", wait: 1, replies: 0, origin: { ...START, opened_by: "operator", asked_in: "conversation" } }), row(8, "봇이 연 것", { state: "waiting", mark: "waiting", wait: 2, replies: 0 })];
+      await open();
+      const answer = calls.answer;
+      calls.answer = (call) => ("cancel" in (call as DeskThreadCall) ? { ok: true, value: { text: "제목 뽑아 줘", mentions: [], kept: [] } } : answer(call));
+      await press("[data-desk-line='8'] [data-desk-line-action='cancel']");
+      expect(box(startBox(START))).toBeUndefined();
+      await press("[data-desk-line='7'] [data-desk-line-action='cancel']");
+      rows = [];
+      await draw();
+      expect(box(startBox(START))?.draft.text).toBe("제목 뽑아 줘");
+      expect(find("[data-desk-line-draft='2']")).not.toBeNull();
+    });
+  });
+
+  // Contract B23 (drawing 08): a thread's head leads to the message it started from, the thread and the cursor staying.
+  it("lights the message a thread started from on 대화에서 보기, the thread staying open", async () => {
+    rows = [row(7, "첫 장면 정하기")];
+    await open();
+    await press("[data-desk-line='7'] [data-desk-line-open]");
+    await press(`${SIDE} [data-desk-thread-start='show']`);
+    expect(find(`${CENTRE} [data-scroll-anchor='2']`)?.dataset.deskQuoted).toBe("true");
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 7, box: "side" });
+  });
+
+  it("opens the thread a message quotes on a press on its quote", async () => {
+    rows = [row(7, "첫 장면 정하기")];
+    talk = [...talk, me(3, "> [마케팅 · 10:01](#thread-7-item-2)\n> 처음 10초를 생각해 봤어요\n\n이걸로 가자")];
+    await open();
+    await press(`${CENTRE} [data-desk-quote='2']`);
+    expect(useUiStore.getState().deskRoom.thread).toBe(7);
+  });
+
+  // Contract B14: a failure a retry can fix is retried on its line, with the operator's own last words.
+  it("sends a stopped thread's last message again from its line", async () => {
+    rows = [row(7, "배경 음악 후보", { state: "stopped" })];
+    side = { items: [bot(2, "찾는 중"), me(3, "잔잔한 걸로"), bot(4, "")] };
+    await open();
+    await press("[data-desk-line='7'] [data-desk-line-action='retry']");
+    expect(sends()).toEqual([{ thread: 7, text: "잔잔한 걸로", mentions: [], again: 3 }]);
+    expect(useUiStore.getState().deskRoom.thread, "the line's button opens nothing").toBeNull();
+  });
+
+  // Drawing 12, Q-5 widened (operator 2026-12-15): a blocked box is never a dead end, in the conversation and in a thread.
+  // It says why, offers the fix (signed out: the agent's sign-in, its command to copy where no project can start it), goes
+  // on with another agent that can start now, and still takes words, which wait and go once by either way.
+  it("gives a blocked thread's box the sign-in, another agent and a send that waits, and the conversation's too", async () => {
+    rows = [row(7, "구독자 변화", { agent: "codex", state: "stopped", blocked: "signed_out" })];
+    await open();
+    await press("[data-desk-line='7'] [data-desk-line-open]");
+    expect(find(`${SIDE} [data-desk-composer-notice]`)?.textContent).toBe("Codex 로그인이 풀렸어요 · 써 둔 말은 풀리면 가요");
+    expect(input(SIDE).getAttribute("aria-placeholder"), "the box says the same before a press").toBe("써 두면 풀린 뒤에 가요");
+    expect(find(`${SIDE} [data-desk-talk-sign-in-command='codex'] code`)?.textContent, "no project to start it in: its command to copy").toBe("codex login");
+    expect(find(`${SIDE} [data-desk-composer-send]`)?.dataset.deskComposerSend).toBe("waits");
+    expect(find(`${SIDE} [data-desk-composer-send]`)?.getAttribute("aria-label")).toBe("보내 두기 · 풀리면 가요");
+    expect(document.activeElement, "the other box unfolds").toBe(input(CENTRE));
+
+    // Words written there wait: a plain reply goes, and the core holds it until the way is open.
+    // It keeps its own form, never folded, so it is written in where it stands.
+    await act(async () => input(SIDE).focus());
+    await type(SIDE, "나머지 두 곳도 봐 줘");
+    await enter(SIDE);
+    expect(sends()).toEqual([{ thread: 7, text: "나머지 두 곳도 봐 줘", intent: expect.any(String), mentions: [] }]);
+
+    await act(async () => find(`${SIDE} [data-desk-talk-continue]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    expect([...document.body.querySelectorAll<HTMLElement>("[data-desk-talk-continue-with]")].map((one) => one.dataset.deskTalkContinueWith), "the agents that can start now").toEqual(["claude"]);
+    // With nothing written and nothing waiting there is nothing to send: the box keeps the pick, says so, and its next
+    // message goes with that agent (verify round 2, S2).
+    const before = sends().length;
+    await press("[data-desk-talk-continue-with='claude']");
+    expect(sends()).toHaveLength(before);
+    expect(find(`${SIDE} [data-desk-composer-notice]`)).toBeNull();
+    const hint = find(`${SIDE} [data-desk-composer-hint]`);
+    expect(hint?.textContent).toBe("다음 말부터 Claude Code로 이어 가요");
+    expect(hint?.classList.contains("text-muted-foreground")).toBe(true);
+    expect(find(`${SIDE} [data-desk-composer-send]`)?.dataset.deskComposerSend).not.toBe("waits");
+    expect(document.activeElement, "the box goes on as any other, with the cursor in it").toBe(input(SIDE));
+    await type(SIDE, "여기부터 봐 줘");
+    const finish = hold();
+    await enter(SIDE);
+    await type(SIDE, "여기부터 봐 줘 ");
+    await finish();
+    expect(sends().at(-1)).toEqual({ thread: 7, text: "여기부터 봐 줘", mentions: [], continue_with: "claude", intent: expect.any(String) });
+    expect(box(threadBox(7))?.draft.text).toBe("여기부터 봐 줘 ");
+    expect(box(threadBox(7))?.next).toBeNull();
+    await type(SIDE, "");
+
+    // What already waits goes at once, leaving the quote for the operator's next words.
+    const quote = { item: 2, at_ms: 1, who: null, line: "이어가기" };
+    await act(async () => useUiStore.getState().setDeskBox(threadBox(7), { quote }));
+    side = { queued: [{ id: 9, text: "기다리던 말", mentions: [], attachments: [], at_unix_ms: 1 }] as never };
+    rows = rows.map((one) => ({ ...one, rev: one.rev + 1 }));
+    await draw();
+    await act(async () => find(`${SIDE} [data-desk-talk-continue]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    await press("[data-desk-talk-continue-with='claude']");
+    expect(sends().at(-1)).toEqual({ thread: 7, text: "", mentions: [], continue_with: "claude", intent: expect.any(String) });
+    expect(box(threadBox(7))?.quote).toBe(quote);
+
+    rows = [];
+    talkRow = { blocked: "signed_out" };
+    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, thread: null })));
+    await draw();
+    await act(async () => find(`${CENTRE} [data-desk-talk-continue]`)!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    await press("[data-desk-talk-continue-with='codex']");
+    await type(CENTRE, "이어서 하자");
+    await enter(CENTRE);
+    expect(sends().at(-1)).toEqual({ bot: BOT, source: "conversation", text: "이어서 하자", mentions: [], continue_with: "codex", intent: expect.any(String) });
+  });
+
+  it.each(["conversation", "thread"] as const)("retries the last conversation message by its origin when asked in %s", async (asked_in) => {
+    talk.push(me(3, "표로 정리"), { kind: "notice", id: 4, notice: "turn_failed", agent: "claude", detail: null });
+    rows = [row(7, "표", { origin: { conversation: TALK, item: 3, opened_by: "operator", asked_in } })];
+    await open();
+    await press(CENTRE + " [data-desk-notice-action='retry']");
+    expect(sends()[0]?.again).toBe(asked_in === "conversation" ? 1 : 3);
+  });
+
+  it("shows a late refusal in the box that sent it after a trip to another thread", async () => {
+    rows = [row(7, "첫째"), row(8, "둘째")];
+    await open();
+    const visit = async (n: number) => {
+      await act(async () => useUiStore.getState().setDeskRoom((room) => openThread(room, n, BOT)));
+      await settle();
+    };
+    await visit(7);
+    await type(SIDE, "새 답글");
+    const finish = hold();
+    await enter(SIDE);
+    await visit(8);
+    await finish({ ok: false, code: "desk_queued_full" });
+    expect(find("[data-desk-composer-notice]")).toBeNull();
+    await visit(7);
+    expect(input(SIDE).textContent).toBe("새 답글");
+    expect(find(SIDE + " [data-desk-composer-notice]")?.textContent).toBe("대기 줄이 찼어요");
+  });
+
+  // PR 4011 review round 5, n1 and n2: a press that never left said an attachment was refused, and a refusal stayed under a
+  // box whose words the operator had cleared.
+  it("says the connection is gone when a press never left, and lets the refusal go with the words it kept", async () => {
+    await open();
+    await type(CENTRE, "썸네일 문구 세 개만");
+    calls.answer = (call) => ("send" in (call as DeskThreadCall) ? { ok: false, code: "not_connected" } : { ok: true, value: page(TALK) });
+    await enter(CENTRE);
+    const notice = () => find(CENTRE + " [data-desk-composer-notice]")?.textContent ?? null;
+    expect([input(CENTRE).textContent, notice()]).toEqual(["썸네일 문구 세 개만", "Hide 연결이 끊겼어요 · 다시 연결되면 보내 주세요"]);
+    await type(CENTRE, "썸네일 문구 네 개만");
+    expect(notice(), "the words it is about are still there").toBe("Hide 연결이 끊겼어요 · 다시 연결되면 보내 주세요");
+    await type(CENTRE, "");
+    expect([notice(), box(botBox(BOT))]).toEqual([null, undefined]);
+  });
+
+  it("remembers the agent picked while an earlier message awaits its answer", async () => {
+    talkRow = { blocked: "signed_out" };
+    await open();
+    await type(CENTRE, "먼저");
+    const finish = hold();
+    await enter(CENTRE);
+    await act(async () => find(CENTRE + " [data-desk-talk-continue]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    await press("[data-desk-talk-continue-with='codex']");
+    await finish({ ok: true, value: { thread: TALK } });
+    expect(find(CENTRE + " [data-desk-composer-hint]")?.textContent).toBe("다음 말부터 Codex로 이어 가요");
+    await type(CENTRE, "이어서");
+    await enter(CENTRE);
+    expect(sends()[1]).toMatchObject({ text: "이어서", continue_with: "codex" });
+  });
+
+  it("keeps an agent selected during a file read for the send after the read", async () => {
+    configureAttachments({ dispatch: () => true, sendBinary: () => undefined });
+    talkRow = { blocked: "signed_out" };
+    await open();
+    let finish!: () => void;
+    const file = new File(["a"], "a.txt");
+    file.stream = () => new ReadableStream<Uint8Array<ArrayBuffer>>({
+      start(controller) { finish = () => { controller.enqueue(new Uint8Array([97])); controller.close(); }; },
+    });
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { types: ["Files"], files: [file] } });
+    await act(async () => { input(CENTRE).dispatchEvent(event); });
+    await act(async () => find(CENTRE + " [data-desk-talk-continue]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    await settle();
+    await press("[data-desk-talk-continue-with='codex']");
+    expect(sends()).toHaveLength(0);
+    await act(async () => finish());
+    await vi.waitFor(() => expect(find(CENTRE + ' [data-desk-attachment="ready"]')).not.toBeNull());
+    await enter(CENTRE);
+    expect(sends()[0]).toMatchObject({ continue_with: "codex", stages: [expect.any(String)] });
+  });
+
+  it("uses the same Japanese word for login on the blocked box and its action", async () => {
+    await clientI18n.changeLanguage("ja");
+    talkRow = { blocked: "signed_out" };
+    await open();
+    expect(find(CENTRE + " [data-desk-composer-notice]")?.textContent).toContain("ログイン");
+  });
+
+  it("says a message the core could not save is to be sent again", async () => {
+    rows = [row(7, "첫 장면 정하기")];
+    await open();
+    await press("[data-desk-line='7'] [data-desk-line-open]");
+    calls.answer = (call) => ("send" in (call as DeskThreadCall) ? { ok: false, code: "desk_thread_unsaved" } : { ok: true, value: page(7) });
+    await type(SIDE, "다시");
+    await enter(SIDE);
+    expect(find(`${SIDE} [data-desk-composer-notice]`)?.textContent).toBe("메시지를 저장하지 못했어요. 다시 보내 주세요");
+  });
+
+  it("says the conversation cannot be read until it is restored, where its messages and its box would be", async () => {
+    calls.answer = (call) => ("read" in (call as DeskThreadCall) ? { ok: false, code: "desk_conversation_unreadable" } : { ok: false, code: "desk_conversation_unreadable" });
+    await open();
+    expect(find(`${CENTRE} [data-desk-talk-unread]`)?.textContent).toBe("이 봇의 대화를 읽을 수 없어요. 기록을 복구한 뒤 Hide를 다시 시작하세요.");
+    expect(find(`${CENTRE} [data-desk-composer-notice]`)?.textContent).toBe("이 봇의 대화를 읽을 수 없어요. 기록을 복구한 뒤 Hide를 다시 시작하세요.");
+  });
+
+  // R-78: a page not read yet says it is reading, and one that cannot be read says so.
+  it("says a thread's page is being read, and that it could not be", async () => {
+    rows = [row(7, "첫 장면 정하기")];
+    await open();
+    let give: (answer: unknown) => void = () => undefined;
+    const answer = calls.answer;
+    calls.answer = (call) => ("read" in (call as DeskThreadCall) ? new Promise((resolve) => { give = resolve; }) : answer(call));
+    await press("[data-desk-line='7'] [data-desk-line-open]");
+    expect(find(`${SIDE} [data-desk-thread-scroll]`)?.textContent).toBe("스레드를 읽는 중…");
+    await act(async () => give({ ok: false, code: "thread_unreadable" }));
+    await settle();
+    expect(find(`${SIDE} [data-desk-thread-scroll]`)?.textContent).toMatch(/읽지 못했/);
+  });
+
+  // Drawing 13: a room too narrow for both shows the thread over the conversation, and ✕ brings the conversation back.
+  it("covers the conversation with the thread in a narrow room, its box put away with it", async () => {
+    rows = [row(7, "첫 장면 정하기")];
+    await open();
+    await act(async () => useUiStore.setState((now) => ({ deskNarrow: true, deskBoxes: { [botBox(BOT)]: { ...EMPTY_BOX, draft: { text: "8분 안쪽으로", mentions: [] } } }, deskRoom: openThread(now.deskRoom, 7) })));
+    await settle();
+    expect(input(SIDE)).not.toBeNull();
+    expect(find(`${CENTRE} [data-desk-composer-frame]`)).toBeNull();
+    await press(`${SIDE} [data-desk-thread-close]`);
+    expect(input(CENTRE).textContent).toBe("8분 안쪽으로");
+  });
+});

@@ -3364,6 +3364,7 @@ impl Runtime {
                 cap,
                 github,
             } => {
+                self.desk_require_work_thread(&actor)?;
                 self.refuse_thread_session(&actor)?;
                 // One Conductor conducts one open mission, one waiting for
                 // its merges too: the refusal names it (PRD

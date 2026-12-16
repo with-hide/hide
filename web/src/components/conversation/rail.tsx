@@ -8,7 +8,7 @@
 // so (a bot's thread, a session beside Desk, a pane's conversation), and the phone draws a session's conversation with
 // the same parts at its own reading size (`size="phone"`, mission-131 phone-rail).
 
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon, MailIcon, PlusIcon } from "lucide-react";
+import { CheckIcon, ChevronDownIcon, ChevronRightIcon, ChevronUpIcon, MailIcon, PlusIcon } from "lucide-react";
 import { Fragment, type ComponentPropsWithRef, type ReactNode } from "react";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
@@ -246,6 +246,32 @@ export function RailLetter({ letter, open, onToggle, link, name, at = null, trai
         </p>
         <p className={cn("min-w-0 whitespace-pre-wrap break-keep text-body leading-relaxed", open ? "pointer-events-auto select-text" : "line-clamp-2")} data-letter-text={open ? "true" : undefined} data-letter-body="true">{words(open ? letter.text : letter.first)}</p>
       </div>
+    </RailItem>
+  );
+}
+
+/**
+ * A letter in a bot's conversation or thread, on one line (contract B15, drawing 17): its envelope, which way it went in one
+ * word (`전함` words the bot passed on, `보냄`, `받음`), the other side (`name`, whose press goes there), then `note`, whether it
+ * was read or its first line, and the chevron; pressed, the whole letter stands in a box under the line. It keeps the
+ * rail's own step, as the calls around it do.
+ */
+export function RailLetterLine({ letter, tag, open, onToggle, link, name, note, words = plainWords, size }: { letter: Letter; tag: "told" | "sent" | "received"; open: boolean; onToggle: () => void; link: RailLink; name: ReactNode; note: ReactNode; words?: (text: string) => ReactNode; size?: RailSize }) {
+  const { t } = useInterfaceTranslation();
+  const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
+  const peer = letterPeerName(letter.peer) ?? t("conversation.letter.someone");
+  return (
+    <RailItem mark="letter" link={link} size={size} className="group/letter" data-conversation-letter={letter.direction} data-letter-kind={letter.kind ?? "letter"} data-letter-open={open ? "true" : undefined}>
+      <div className="relative">
+        <RowOverlayButton hover={false} aria-label={t(letter.direction === "sent" ? "conversation.letter.sent" : "conversation.letter.received", { name: peer })} aria-expanded={open} onClick={onToggle} />
+        <p className="pointer-events-none relative flex min-w-0 items-baseline gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]">
+          <span className="shrink-0 font-semibold text-subtle-foreground" data-letter-tag={tag}>{t(`desk.letterTag.${tag}`)}</span>
+          <span className="pointer-events-auto min-w-0 max-w-2/3 shrink-0 truncate text-foreground" data-letter-peer="true">{name}</span>
+          <span className="min-w-0 truncate" data-letter-note="true">{note}</span>
+          <Chevron aria-hidden="true" className="size-(--size-icon-sm) shrink-0 self-center" />
+        </p>
+      </div>
+      {open ? <p className="mt-xs mb-xs min-w-0 whitespace-pre-wrap break-keep rounded-md border border-border bg-secondary px-md py-sm text-body leading-relaxed text-subtle-foreground select-text" data-letter-text="true" data-letter-body="true">{words(letter.text)}</p> : null}
     </RailItem>
   );
 }

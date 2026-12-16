@@ -1,9 +1,5 @@
-// Hide Bot's threads on screen (PRD hide-bot-threads D-11, D-15, D-16, B8,
-// B9, B13, B46, B52): the rules the room, the center list and the thread
-// panel share, each over values the core sent. The core decides a thread's
-// state, its counts and what is unread; these only say how a state reads,
-// which rows the center list draws and what the replies tab's chip line
-// gathers.
+// The room, thread panel and phone share these presentation rules.
+// The core decides each thread's state, counts and unread marks.
 
 import type { TFunction } from "i18next";
 import { mentionWords, type DeskJob, type DeskOutput } from "./desk";
@@ -22,60 +18,17 @@ export const THREAD_STATE: Record<DeskThreadState, { tone: string; word: Message
   done: { tone: "text-muted-foreground", word: "desk.threadState.done" },
 };
 
-/**
- * The wash a room's post stands on (with-hide/hide issue 3819, operator 2026-12-10): read from its thread's dot, the
- * core's one judgment (`DeskThreadRow.mark`), green while that dot says a finished reply waits to be read (`done`) and
- * yellow while it says a question is not read yet (`turn`, filled); none for any other dot, a reply to read in the
- * foreground colour (`unread`, a stopped or cut one) included, so opening the thread takes the wash away as it dims the dot.
- */
-export function threadWash(row: Pick<DeskThreadRow, "mark" | "mark_read">): "wash-done" | "wash-turn" | null {
-  if (row.mark === "done") return "wash-done";
-  if (row.mark === "turn" && !row.mark_read) return "wash-turn";
-  return null;
-}
-
 /** A state's word: a waiting thread names its place in line only when the core sent one. */
 export function threadStateWord(state: DeskThreadState, wait: number | null, t: (key: MessageKey, values?: Record<string, unknown>) => string): string {
   if (state === "waiting" && wait === null) return t("desk.threadState.waitingUnplaced");
   return t(THREAD_STATE[state].word, { place: wait });
 }
 
-/**
- * The loaded older rows that left the section's live rows since `before`
- * (structure 4.2): their page copy is stale from then on, so the window reads
- * each once more.
- */
-export function leftLive(before: readonly number[], now: readonly DeskThreadRow[], older: readonly DeskThreadRow[]): number[] {
-  const live = new Set(now.map((row) => row.number));
-  const loaded = new Set(older.map((row) => row.number));
-  return before.filter((number) => !live.has(number) && loaded.has(number));
-}
-
-/** `older` with each row `fresh` carries replaced by it. */
-export function freshRows(older: readonly DeskThreadRow[], fresh: readonly DeskThreadRow[]): DeskThreadRow[] {
-  const byNumber = new Map(fresh.map((row) => [row.number, row]));
-  return older.map((row) => byNumber.get(row.number) ?? row);
-}
-
-/**
- * The rows the center list draws, oldest first (D-16, B46): the older pages
- * this window loaded, then the section's newest. A loaded row the section
- * also carries as live is drawn as the section has it now; one it no longer
- * carries keeps the page's copy until the window reads that page again.
- */
-export function listRows(older: readonly DeskThreadRow[], section: Pick<DeskThreadsSection, "rows" | "live_rows">): DeskThreadRow[] {
-  if (older.length === 0) return section.rows;
-  const live = new Map(section.live_rows.map((row) => [row.number, row]));
-  const first = section.rows[0]?.number ?? Infinity;
-  const kept = older.filter((row) => row.number < first).map((row) => live.get(row.number) ?? row);
-  return [...kept, ...section.rows];
-}
-
-/** A thread's row wherever this window holds it: the section's newest, its live rows, its bots' source conversations, or a page it loaded. */
-export function threadRow(number: number, section: Pick<DeskThreadsSection, "rows" | "live_rows" | "sources"> | null, older: readonly DeskThreadRow[] = []): DeskThreadRow | null {
+/** A thread's row wherever this window holds it: the section's newest, its live rows, its bots' lasting and source conversations, or a page it loaded. */
+export function threadRow(number: number, section: Pick<DeskThreadsSection, "rows" | "live_rows" | "sources" | "bots"> | null, older: readonly DeskThreadRow[] = []): DeskThreadRow | null {
   if (!section) return older.find((row) => row.number === number) ?? null;
   const has = (row: DeskThreadRow) => row.number === number;
-  return section.rows.find(has) ?? section.live_rows.find(has) ?? section.sources?.find(has) ?? older.find(has) ?? null;
+  return section.rows.find(has) ?? section.live_rows.find(has) ?? section.sources?.find(has) ?? section.bots?.find((one) => one.conversation?.number === number)?.conversation ?? older.find(has) ?? null;
 }
 
 /** Bot `bot`'s source conversation from `source` (mission-156): the one thread its small window's questions join; null before the first. */

@@ -1046,6 +1046,8 @@ async fn screen_loop(
     // This screen's search across every project, and its asks of agents,
     // each one at a time, off the socket loop.
     let file_search = OneAtATime::<Option<Value>>::default();
+    // The bots' thread lists this screen reads, which end with it.
+    let mut thread_lists = crate::desk_thread_call::ThreadLists::new(&state.core);
     let screen_asks = OneAtATime::<ScreenAsks>::default();
     // One outstanding thread input per connection. A one-shot keeps every
     // completion apart from display snapshots and ends with this socket.
@@ -1547,6 +1549,7 @@ async fn screen_loop(
                                 crate::automation_screen::spawn(&state.core, event, look_screen.clone(), device_frames_tx.clone());
                             }
                             Ok(ClientAction::DeskThread(event)) => {
+                                thread_lists.note(&event);
                                 crate::desk_thread_call::spawn(&state.core, &state.attachments, &state.desk_calls, event, device_frames_tx.clone(), &state.window_calls);
                             }
                             Ok(ClientAction::Access(event)) => {
@@ -1784,6 +1787,12 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "intent_conflict" => {
             "Use a new --intent for each new spawn; spawn again with this intent only to repeat the same spawn"
         }
+        "desk_conversation_only" => {
+            "Wait for the operator's next message to request work, or use --kind report for a note"
+        }
+        "desk_open_thread" => {
+            "Open a thread for it with hide thread open --brief <text> --intent <key>"
+        }
         "desk_intent_taken" => {
             "Another Hide Bot thread already started a session with this intent; spawn again with an intent of your own"
         }
@@ -2009,6 +2018,13 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
         return (reason, next_action.to_owned());
     }
     match hide_core::coordination::split_refusal(&reason) {
+        (code @ "intent_conflict", Some(number)) if number.parse::<u64>().is_ok() => (
+            code.to_owned(),
+            format!(
+                "Thread #{number} already has this key. Read it with `hide thread read {number}`. {}",
+                crate::thread_cli::next_action(code)
+            ),
+        ),
         (
             code @ "spawn_folder_unreadable",
             Some(reason @ ("outside_root" | "project_holds_home" | "invalid_path")),
@@ -3785,9 +3801,19 @@ fn handle_client_text(
                     })?),
                     None => return Err("window_thread.thread is required".to_owned()),
                 };
-            state.window_thread_demand.set(connection, thread, |now| {
-                dispatch_window_thread(&state.core, connection, now)
-            });
+            let conversation = match event["payload"].get("conversation") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(
+                    value
+                        .as_u64()
+                        .ok_or("window_thread.conversation must be a thread number")?,
+                ),
+            };
+            state
+                .window_thread_demand
+                .set(connection, [thread, conversation], |now| {
+                    dispatch_window_thread(&state.core, connection, now)
+                });
             return Ok(ClientAction::Replies(Vec::new()));
         }
         // A Hide Bot box a window or a view starts or stops writing in: the
@@ -7818,6 +7844,13 @@ mod tests {
             );
         }
         assert!(read(json!({"pane_id": "w1:p1", "bytes_base64": "YQ1i", "paste": "yes"})).is_err());
+    }
+
+    #[test]
+    fn a_desk_intent_conflict_names_the_existing_thread_and_keeps_the_code() {
+        let (code, next) = refusal_answer("intent_conflict\u{1f}42".into(), "retry");
+        assert_eq!(code, "intent_conflict");
+        assert!(next.contains("hide thread read 42") && next.contains("new --intent"));
     }
 
     /// A spawn or a pane send that stopped partway answers its code and its

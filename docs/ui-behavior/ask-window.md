@@ -1,6 +1,6 @@
 # Ask with a hotkey: the small window's page and the hotkey conversation
 
-- Code: `web/src/ask/`, `web/src/appearance.ts`, `desktop/src/main/ask/notes/`, `desktop/src/main/ask/physical/`, `desktop/src/main/ask/mini/`, `desktop/src/preload/mini.ts`, `web/src/main.tsx`, `web/src/i18n/resources/ask.ts`, `web/src/components/desk/glance-connections.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/mobile/BotsScreen.tsx`, `web/src/ws.ts`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/desk/thread_store.rs`, `hided/src/desk_thread_call.rs`
+- Code: `web/src/ask/`, `web/src/appearance.ts`, `desktop/src/main/ask/notes/`, `desktop/src/main/ask/physical/`, `desktop/src/main/ask/mini/`, `desktop/src/preload/mini.ts`, `web/src/main.tsx`, `web/src/i18n/resources/ask.ts`, `web/src/components/desk/glance-connections.tsx`, `web/src/components/desk/desk-composer.tsx`, `web/src/mobile/BotThreadList.tsx`, `web/src/ws.ts`, `hide-core/src/runtime/desk/thread_call.rs`, `hide-core/src/runtime/desk/threads.rs`, `hide-core/src/desk/thread_store.rs`, `hided/src/desk_thread_call.rs`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 The press, the pick and how the small window opens are the desktop host's ([Ask with a hotkey: the press, the pick and the small window](ask-hotkey.md)); this piece is what the page in that window does and where its conversation lives (mission-156, decisions E1 to E4; Doop page 단축키로 묻기, frames ①, ③, ⑤ and ⑨).

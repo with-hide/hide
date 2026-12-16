@@ -4980,6 +4980,9 @@ pub fn next_action(code: &str) -> &'static str {
         "mission_already_conducting" => {
             "You conduct one open mission at a time, and the refusal names the one you conduct now: finish it first (one waiting for its merges ends once the operator merges what hide mission show lists, so tell them what to merge), or close or cancel it with hide mission close, then create the next"
         }
+        "desk_open_thread" => {
+            "Open a thread for it with hide thread open --brief <text> --intent <key>"
+        }
         "mission_thread_project_unknown" => {
             "Check that the selected project is registered and available on the machine running the bot. Ask the operator to name a project there with @ or clear the selection and any missing default project, then retry when the bot folder is available"
         }

@@ -148,7 +148,7 @@ describe("⌘K on Desk", () => {
     await highlight("needs-you");
     await press({});
     expect(useUiStore.getState().deskRoom.thread).toBe(3);
-    expect(useUiStore.getState().deskRoom.reply, "the keyboard goes to its reply box").toBe(3);
+    expect(useUiStore.getState().deskRoom.keyboard, "the keyboard goes to its reply box").toBe("side");
   });
 
   it.each([
@@ -164,7 +164,7 @@ describe("⌘K on Desk", () => {
     expect(groups()).toEqual(["threads"]);
     expect(document.querySelectorAll('[data-palette-row="thread:3"]')).toHaveLength(1);
     await press({});
-    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 3, bot: "b-deploy", reply: 3 });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 3, bot: "b-deploy", keyboard: "side" });
     expect(threadCalls()).toHaveLength(0);
   });
 
@@ -183,7 +183,7 @@ describe("⌘K on Desk", () => {
     await open("signing key");
     expect(groups()).toEqual(["threads"]);
     await press({});
-    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 3, bot: "b-deploy", reply: null });
+    expect(useUiStore.getState().deskRoom).toMatchObject({ thread: 3, bot: "b-deploy", keyboard: "side" });
     expect(threadCalls()).toHaveLength(0);
   });
 

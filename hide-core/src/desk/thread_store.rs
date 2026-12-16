@@ -21,11 +21,15 @@ pub(crate) mod archive;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use serde::{Deserialize, Serialize};
 
 use super::{AdapterId, Conversation, NamedSession, Stored};
-use crate::latest_file::{LatestFiles, Tier, keep_first_copy, read_capped};
+use crate::latest_file::{Capped, LatestFiles, Tier, keep_first_copy, read_capped, read_within};
 use crate::model::{
     DeskAttachment, DeskItem, DeskMention, DeskQueuedMessage, DeskReplyState,
     DeskThreadOpener as ThreadOpener, DeskThreadPreview as ThreadPreview,
@@ -232,6 +236,19 @@ pub(crate) struct ThreadLine {
     /// which reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::model::DeskThreadSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued: Option<(String, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::model::DeskThreadOrigin>,
+    /// Only new work requested in the conversation owes it one result.
+    /// Old posts and later requests within the thread never acquire this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reporting: bool,
+    /// Kept beside the origin, even when an older host rewrites the post.
+    #[serde(skip)]
+    pub head_is_start: bool,
+    #[serde(skip)]
+    pub moving: bool,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -596,6 +613,20 @@ pub(crate) fn first_line(text: &str) -> String {
 }
 
 impl ThreadLine {
+    pub(crate) fn is_conversation(&self) -> bool {
+        self.source == Some(crate::model::DeskThreadSource::Conversation)
+    }
+
+    pub(crate) fn lasting(&self) -> bool {
+        matches!(
+            self.source,
+            Some(
+                crate::model::DeskThreadSource::Conversation
+                    | crate::model::DeskThreadSource::Hotkey
+            )
+        )
+    }
+
     /// A thread's line as it is posted: its first post cut at
     /// [`LINE_TEXT_BYTES`] on a character, its files counted and the first
     /// [`ROW_ATTACHMENTS`] kept, and nothing else yet.
@@ -615,6 +646,11 @@ impl ThreadLine {
             intent: None,
             opener: ThreadOpener::default(),
             source: None,
+            continued: None,
+            origin: None,
+            reporting: false,
+            head_is_start: false,
+            moving: false,
             head_item: None,
             at_ms,
             last_at_ms: at_ms,
@@ -901,7 +937,8 @@ impl ThreadLine {
     /// its seat and sessions hold; at a start, before any seat, this is the
     /// whole rule.
     pub(crate) fn has_own_work(&self) -> bool {
-        self.queued > 0
+        (self.reporting && self.last_reply.is_some())
+            || self.queued > 0
             || self.stopped.is_some()
             || self.line_since_ms.is_some()
             || self.ask.is_some()
@@ -1056,9 +1093,11 @@ impl ThreadLine {
     /// Whether Hide AI read the last reply as a question still open: the
     /// thread asks until its next turn starts (D-11).
     pub(crate) fn asks(&self) -> bool {
-        self.verdict
-            .as_ref()
-            .is_some_and(|verdict| verdict.question)
+        !self.is_conversation()
+            && self
+                .verdict
+                .as_ref()
+                .is_some_and(|verdict| verdict.question)
     }
 
     /// Hide AI's one line about the reply the preview shows (D-30): only
@@ -1222,9 +1261,17 @@ struct File<T> {
 /// What the save thread writes: the threads, and the bots their files name
 /// (`super::bots`), so one line orders them all.
 pub(crate) enum ThreadFile {
-    Index(ThreadIndex),
+    Index(ThreadIndex, Arc<AtomicU64>),
     Body(Box<ThreadBody>),
     Bots(Box<super::bots::BotList>),
+}
+
+impl ThreadFile {
+    // The bootstrap migration and fixtures have no concurrent writer.
+    fn index(index: ThreadIndex) -> Self {
+        let next = index.next_number;
+        Self::Index(index, Arc::new(AtomicU64::new(next)))
+    }
 }
 
 /// A file's bytes, never past the cap its read takes (review m9): one the
@@ -1232,10 +1279,10 @@ pub(crate) enum ThreadFile {
 fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
     let (bytes, cap) = match file {
         ThreadFile::Bots(list) => return super::bots::encode(list),
-        ThreadFile::Index(index) => (
+        ThreadFile::Index(index, _) => (
             serde_json::to_vec(&File {
                 schema_version: SCHEMA_VERSION,
-                value: index,
+                value: rooms::posts(index),
             }),
             INDEX_READ_CAP,
         ),
@@ -1282,6 +1329,8 @@ pub(crate) struct ThreadStore {
     dir: PathBuf,
     bots: PathBuf,
     files: LatestFiles<ThreadFile>,
+    // Only the writer advances this after committing the post projection.
+    published: Arc<AtomicU64>,
 }
 
 impl ThreadStore {
@@ -1289,9 +1338,14 @@ impl ThreadStore {
         Self {
             dir,
             bots,
+            published: Arc::new(AtomicU64::new(1)),
             files: LatestFiles::new("hide-desk-threads-save", "desk", "desk_threads", encode)
-                .with_companions(archive::companions, archive::committed),
+                .with_companions(rooms::companions, rooms::committed),
         }
+    }
+
+    pub(crate) fn restored(&self, next: u64) {
+        self.published.store(next, Ordering::Relaxed);
     }
 
     /// Saves the bots, before every thread file waiting; `after` runs once
@@ -1322,8 +1376,12 @@ impl ThreadStore {
         after: Vec<crate::latest_file::After>,
     ) -> crate::latest_file::Written {
         let path = hide_kit::layout::desk_threads_index(&self.dir);
-        self.files
-            .save_then(path.clone(), ThreadFile::Index(index), Tier::Root, after);
+        self.files.save_then(
+            path.clone(),
+            ThreadFile::Index(index, self.published.clone()),
+            Tier::Root,
+            after,
+        );
         self.files.written(path)
     }
 
@@ -1369,11 +1427,72 @@ impl ThreadStore {
 /// Reads thread `number`'s file from `dir`, off the lock.
 /// Thread `number`'s body, none when its file is not there.
 pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, String> {
+    match read_body_within(dir, number, BODY_READ_CAP) {
+        Within::Read { value, .. } => Ok(Some(value)),
+        Within::Missing => Ok(None),
+        Within::Over => Err(past_cap(BODY_READ_CAP)),
+        Within::Failed { reason, .. } => Err(reason),
+    }
+}
+
+fn past_cap(cap: u64) -> String {
+    format!("is past the {cap} byte cap")
+}
+
+/// A read held to what its caller can still take; `bytes` is what it cost,
+/// read from disk or looked through in memory, whatever came of it.
+pub(crate) enum Within<T> {
+    /// Nothing is there.
+    Missing,
+    /// It is more than the caller can take, and no more is known of it.
+    Over,
+    Failed {
+        reason: String,
+        bytes: u64,
+    },
+    Read {
+        value: T,
+        bytes: u64,
+    },
+}
+
+/// File `path` while it takes no more than `allowed` bytes, as `decode`
+/// reads it; one past `cap`, which every read of it has, has failed
+/// whatever is allowed.
+fn read_file_within<T>(
+    path: &Path,
+    cap: u64,
+    allowed: u64,
+    decode: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Within<T> {
+    match read_within(path, allowed.min(cap)) {
+        Capped::Missing => Within::Missing,
+        Capped::Over(length) if length <= cap => Within::Over,
+        Capped::Over(_) => Within::Failed {
+            reason: past_cap(cap),
+            bytes: 0,
+        },
+        Capped::Failed { reason, bytes } => Within::Failed { reason, bytes },
+        Capped::Bytes(read) => {
+            let bytes = read.len() as u64;
+            match decode(&read) {
+                Ok(value) => Within::Read { value, bytes },
+                Err(reason) => Within::Failed { reason, bytes },
+            }
+        }
+    }
+}
+
+/// [`read_body`] while it takes no more than `allowed` bytes, the record a
+/// lost one is recovered from included.
+pub(crate) fn read_body_within(dir: &Path, number: u64, allowed: u64) -> Within<ThreadBody> {
     let path = hide_kit::layout::desk_thread_file(dir, number);
-    let Some(bytes) = read_capped(&path, BODY_READ_CAP)? else {
-        return archive::recover(dir, number);
-    };
-    decode_body(&bytes, number).map(Some)
+    match read_file_within(&path, BODY_READ_CAP, allowed, |bytes| {
+        decode_body(bytes, number)
+    }) {
+        Within::Missing => archive::recover(dir, number, allowed),
+        read => read,
+    }
 }
 
 fn decode_body(bytes: &[u8], number: u64) -> Result<ThreadBody, String> {
@@ -1473,21 +1592,14 @@ impl ThreadBody {
             "thread": line.number,
             "queued": lost,
         }));
-        let mut body = Self {
-            number: line.number,
-            bot: line.bot.clone(),
-            head: ThreadHead {
-                item: 0,
-                text: line.text.clone(),
-                mentions: Vec::new(),
-                attachments: Vec::new(),
-                at_ms: line.at_ms,
-            },
-            conversation: Conversation::default(),
-            queued: Vec::new(),
-            settled_ask: 0,
-        };
+        let mut body = Self::from_title(line);
         line.settle_ask(&mut body);
+        body
+    }
+
+    fn from_title(line: &ThreadLine) -> Self {
+        let mut body = Self::centre(line);
+        body.head.text.clone_from(&line.text);
         body
     }
 }
@@ -1552,7 +1664,6 @@ pub(crate) fn restore(
             "message": reason,
         }));
     }
-    sweep_orphans(dir, &index);
     let marked = !index.bots;
     if marked {
         recover_bots(dir, &mut index, first_thread);
@@ -1562,9 +1673,21 @@ pub(crate) fn restore(
     }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();
-    for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
+    for line in index
+        .lines
+        .iter_mut()
+        .filter(|line| line.has_own_work() || line.reporting)
+    {
         match read_body(dir, line.number) {
             Ok(Some(mut body)) => {
+                // A crash may leave the last reply on disk ahead of
+                // its index. Re-read it before deciding there is no work.
+                if line.reporting {
+                    line.summarize(&body);
+                    if !line.has_own_work() {
+                        continue;
+                    }
+                }
                 if line.settle_ask(&mut body) {
                     rebuilt.push(line.number);
                 }
@@ -1666,7 +1789,7 @@ fn migrate(
         index.migrated = Some(mark);
         write(
             &hide_kit::layout::desk_threads_index(dir),
-            &ThreadFile::Index(index.clone()),
+            &ThreadFile::index(index.clone()),
         )?;
         crate::diagnostic!(serde_json::json!({
             "component": "desk",
@@ -1791,34 +1914,49 @@ fn write(path: &Path, file: &ThreadFile) -> Result<(), String> {
 
 /// Removes thread files no line names: a body written before an index that
 /// never landed, or one a sweep's removal did not reach.
-fn sweep_orphans(dir: &Path, index: &ThreadIndex) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+/// An older host can remove a bot without knowing its conversation.
+/// Keep rooms by bot identity and return the ones a body write may
+/// have committed before the corresponding index write.
+fn sweep_orphans(
+    dir: &Path,
+    index: &ThreadIndex,
+    bots: &super::bots::BotList,
+) -> Result<std::collections::BTreeSet<u64>, String> {
+    use hide_kit::layout;
+    let mut rooms = std::collections::BTreeSet::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(rooms),
+        Err(e) => return Err(e.to_string()),
     };
-    for entry in entries.flatten() {
+    let posts: std::collections::BTreeSet<_> = index.lines.iter().map(|line| line.number).collect();
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();
-        if let Some(number) = name
-            .to_str()
-            .and_then(|name| name.strip_suffix(".parts"))
-            .and_then(|stem| stem.parse::<u64>().ok())
-        {
-            if !index.lines.iter().any(|line| line.number == number)
-                && let Err(reason) = archive::remove(dir, number)
-            {
+        let Some((stem, ext @ ("parts" | "json"))) = name.to_str().and_then(|s| s.rsplit_once('.'))
+        else {
+            continue;
+        };
+        let Some(number) = layout::desk_thread_number(stem) else {
+            continue;
+        };
+        if let Some(id) = number.checked_sub(layout::DESK_CONVERSATION_BASE) {
+            if id == 0 || bots.get(&super::bots::made_id(id)).is_some() {
+                rooms.insert(number);
+                continue;
+            }
+            if id >= bots.next_id {
+                continue;
+            }
+        } else if posts.contains(&number) {
+            continue;
+        }
+        if ext == "parts" {
+            if let Err(reason) = archive::remove(dir, number) {
                 crate::diagnostic!(
                     serde_json::json!({"component":"desk", "kind":"desk.history_removal_failed","thread":number,"message":reason})
                 );
             }
-            continue;
-        }
-        let Some(number) = name
-            .to_str()
-            .and_then(|name| name.strip_suffix(".json"))
-            .and_then(|number| number.parse::<u64>().ok())
-        else {
-            continue;
-        };
-        if index.lines.iter().any(|line| line.number == number) {
             continue;
         }
         let removed = std::fs::remove_file(entry.path());
@@ -1829,7 +1967,68 @@ fn sweep_orphans(dir: &Path, index: &ThreadIndex) {
             "removed": removed.is_ok(),
         }));
     }
+    Ok(rooms)
 }
 
+pub(super) mod rooms;
 #[cfg(test)]
 mod tests;
+
+impl ThreadLine {
+    pub(crate) fn centre(
+        bot: Option<String>,
+        name: &str,
+        own: crate::model::DeskSelection,
+        at_ms: u64,
+    ) -> Self {
+        Self {
+            bot,
+            source: Some(crate::model::DeskThreadSource::Conversation),
+            model: own.model,
+            effort: own.effort,
+            profile: own.profile,
+            ..Self::new(at_ms, own.agent, name, &[])
+        }
+    }
+}
+
+impl ThreadBody {
+    pub(crate) fn centre(line: &ThreadLine) -> Self {
+        Self {
+            number: line.number,
+            bot: line.bot.clone(),
+            head: ThreadHead {
+                item: 0,
+                text: String::new(),
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                at_ms: line.at_ms,
+            },
+            conversation: Default::default(),
+            queued: Vec::new(),
+            settled_ask: 0,
+        }
+    }
+
+    pub(crate) fn place(&mut self, head: &ThreadHead, line: &ThreadLine) -> u64 {
+        // The body may have landed just before an interrupted index write.
+        // Retrying that post completes its link at the original item.
+        if line.origin.is_none()
+            && let Some(key) = line.intent.as_deref()
+            && let Some(item) = self.sent_with(&line.opener, key)
+        {
+            return item;
+        }
+        let id = self.conversation.next_id();
+        self.conversation.push(DeskItem::User {
+            id,
+            text: head.text.clone(),
+            at_ms: head.at_ms,
+            mentions: head.mentions.clone(),
+            attachments: head.attachments.clone(),
+            author: line.opener.clone(),
+            intent: line.intent.clone(),
+        });
+        id
+    }
+}

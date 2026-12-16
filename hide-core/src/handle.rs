@@ -211,11 +211,19 @@ impl ExecAsk {
     }
 }
 
+/// Reads the records a page of a bot's threads still needs, off the owner
+/// thread (`Runtime::desk_threads_read`).
+pub(crate) type FindThreads =
+    Box<dyn FnOnce() -> Result<crate::model::DeskThreadsPage, String> + Send>;
+
 /// A Hide Bot thread call's answer, held until the files it changed are on
 /// disk: a thread delete's index without its line and its removed file
 /// (review round 1, C1). The owner thread hands it on and the caller waits.
 pub struct DeskThreadAnswer {
     value: serde_json::Value,
+    /// A bot's threads whose records are still to be read for the words a
+    /// find names, which the caller reads: the answer in place of `value`.
+    finding: Option<FindThreads>,
     saving: Vec<crate::latest_file::Written>,
     /// The sessions a delete's `세션도 끝내기` ends, run once its writes are
     /// on disk (with-hide/hide#3784).
@@ -230,8 +238,16 @@ impl DeskThreadAnswer {
     ) -> Self {
         Self {
             value,
+            finding: None,
             saving,
             ending,
+        }
+    }
+
+    pub(crate) fn finding(read: FindThreads) -> Self {
+        Self {
+            finding: Some(read),
+            ..Self::new(serde_json::Value::Null, Vec::new(), None)
         }
     }
 
@@ -242,6 +258,10 @@ impl DeskThreadAnswer {
     /// `desk_thread_sessions_not_ended` when a session did not end, which the
     /// same call asked again ends anew.
     pub fn settle(self) -> Result<serde_json::Value, String> {
+        if let Some(finding) = self.finding {
+            return serde_json::to_value(finding()?)
+                .map_err(|error| format!("desk_thread_encode: {error}"));
+        }
         for written in &self.saving {
             if let Err(reason) = written.wait(crate::latest_file::DISK_WAIT) {
                 crate::diagnostic!(serde_json::json!({
@@ -1146,6 +1166,10 @@ impl Core {
         if !check_owner_thread(self, "desk.thread_call") {
             return Err("desk_thread_unavailable".into());
         }
+        if let crate::model::DeskThreadCall::Threads(read) = &call {
+            let read = lock_recover(&self.runtime).desk_threads_read(read)?;
+            return Ok(DeskThreadAnswer::finding(read));
+        }
         let thread = lock_recover(&self.runtime).desk_thread_call_target(&call);
         let read = self.desk_thread_begin_call(thread);
         let (value, changed, saving) = {
@@ -1162,7 +1186,15 @@ impl Core {
             } else {
                 None
             };
-            let answered = runtime.desk_thread_call_prepared(call, surface, window);
+            let initial = if let Some(load) = runtime.desk_initial(&call) {
+                drop(runtime);
+                let initial = load();
+                runtime = lock_recover(&self.runtime);
+                Some(initial)
+            } else {
+                None
+            };
+            let answered = runtime.desk_thread_call_prepared(call, surface, window, initial);
             runtime.desk_thread_end_call(loaded);
             let ending = runtime.desk_take_sessions_end();
             let (value, changed, saving) = answered?;
@@ -1242,6 +1274,30 @@ impl Core {
             picked: runtime.desk_caller_picked(caller).cloned(),
             turn: runtime.desk_caller_turn(caller),
         })
+    }
+
+    /// A bot opens or stops its own work. Read archived context and wait
+    /// for the durable result outside the runtime lock.
+    pub fn desk_delegate(
+        &self,
+        device: &str,
+        caller: &str,
+        command: &crate::model::DeskThreadCommand,
+    ) -> Result<serde_json::Value, String> {
+        if !check_owner_thread(self, "desk.delegate") {
+            return Err("desk_thread_unavailable".into());
+        }
+        let prepare = lock_recover(&self.runtime).desk_prepare_work(device, caller, command)?;
+        let prepared = prepare()?;
+        let (answer, written) =
+            lock_recover(&self.runtime).desk_apply_work(device, caller, command, prepared)?;
+        notify_change(self);
+        if let Some(written) = written {
+            written
+                .wait(DESK_ASK_SAVED_WITHIN)
+                .map_err(|_| "desk_thread_unsaved".to_owned())?;
+        }
+        Ok(answer)
     }
 
     /// `hide thread ask` (PRD Hide Bot 2 B18): the caller's thread asks the

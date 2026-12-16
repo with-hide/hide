@@ -20,6 +20,14 @@ export function contextPercent(usage: DeskContextUsage): number {
 }
 
 /**
+ * How full the session's context is, as its box draws it: always for a thread; for a bot's lasting conversation, which
+ * never starts over, only from the share its agent is near to shortening it at (contract, Q-8).
+ */
+export function contextShown<U extends DeskContextUsage>(usage: U | null, lasting: boolean): U | null {
+  return usage && lasting && contextPercent(usage) < CONTEXT_WARN_PERCENT ? null : usage;
+}
+
+/**
  * How full a Hide Bot thread's session context is, left of its reply box's send or stop (operator decision 2026-12-05,
  * option A1): a ring filled by the share and the share in percent, warning colour from `CONTEXT_WARN_PERCENT`; the
  * amounts (`컨텍스트 45.2K / 1M 토큰`) are its hover and its accessible name. A caller draws none while the share is

@@ -147,6 +147,25 @@ it("lets several small upward wheel steps leave the end without snapping back", 
   box.scrollTop = 880; scroll(); expect(top).toBe(900);
 });
 
+// Chromium scrolls before it tells a passive listener: in a short conversation one quick wheel is at the top already when
+// its event comes (measured on a 400 px conversation, 2026-12-16).
+it("stays at the top one quick wheel reached before its event came", async () => {
+  height = 600;
+  await draw(); expect(top).toBe(400);
+  top = 0;
+  box.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+  scroll(); expect(top).toBe(0);
+  height += 100; resize(box.firstElementChild!); expect(top).toBe(0);
+});
+
+// Nothing stands above, so there is nothing to leave for: the first line past the fold is followed.
+it("keeps following when a wheel turns up over a conversation that fits", async () => {
+  height = 200;
+  await draw(); expect(top).toBe(0);
+  box.dispatchEvent(new WheelEvent("wheel", { deltaY: -400, bubbles: true }));
+  height = 500; resize(box.firstElementChild!); expect(top).toBe(300);
+});
+
 it("releases a remembered item when the operator drags downward", async () => {
   keepScroll("test:conversation", { anchor: "one", offset: 0 });
   await draw();

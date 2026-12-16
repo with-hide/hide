@@ -12,6 +12,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { DESK_SCENES } from "./DeskScene";
 import { DESK_THREAD_SCENES } from "./DeskThreadScene";
 import { HIDE_BOT_SCENES } from "./HideBotScene";
+import { HIDE_BOT_TALK_SCENES } from "./HideBotTalkScene";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "../components/ui/alert-dialog";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
@@ -933,6 +934,16 @@ function Desk() {
             {(["light", "dark"] as const).map((theme) => (
               <div key={theme} className="border-t border-border">
                 <iframe loading="lazy" title={`${label} ${theme}`} src={`/gallery?scene=desk&state=${state}&theme=${theme}`} className="h-(--size-gallery-scene-h) w-full border-0" />
+              </div>
+            ))}
+          </Fragment>
+        ))}
+        {HIDE_BOT_TALK_SCENES.map(({ state, label }) => (
+          <Fragment key={`hide-bot-talk-${state}`}>
+            <div className="border-t border-border px-md py-sm text-caption text-subtle-foreground">{label}</div>
+            {(["light", "dark"] as const).map((theme) => (
+              <div key={theme} className="border-t border-border">
+                <iframe loading="lazy" title={`${label} ${theme}`} src={`/gallery?scene=hide-bot-talk&state=${state}&theme=${theme}`} className="h-(--size-gallery-scene-h) w-full border-0" />
               </div>
             ))}
           </Fragment>

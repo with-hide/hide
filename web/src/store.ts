@@ -168,6 +168,8 @@ export type DaemonInfo = {
   /** The machine the daemon runs on, which owns every value it stores (S5.5 B35); null when the system gives none. */
   host_name: string | null;
   schema_version: number;
+  /** The run of the core behind it, which numbers its own revisions; absent from an older one. */
+  core_instance?: string;
   pid: number;
   started_at_unix: string;
   state_dir: string;
