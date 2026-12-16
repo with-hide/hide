@@ -3,6 +3,8 @@ use serde_json::{Value, json};
 const CAPTURED_AT: u64 = 1_789_632_300;
 /// 2026-11-06T10:12:25Z, when the endpoint answer fixture was captured.
 const CLAUDE_API_CAPTURED_AT: u64 = 1_793_959_945;
+/// 2026-12-16T02:50:44Z, when agy 1.5.31's `/usage` answer was captured.
+const AGY_1_5_31_CAPTURED_AT: u64 = 1_797_389_444;
 /// What the node sends when the endpoint read failed and `/usage` answered.
 fn claude_text(text: &str, now_s: u64) -> Result<LimitReading, Cause> {
     parse(
@@ -46,10 +48,18 @@ fn every_declared_source_has_samples_covering_its_declared_windows() {
                     CAPTURED_AT,
                 ),
             ],
-            LimitSource::AntigravityUsage => vec![(
-                include_str!("../../../tests/fixtures/usage/antigravity/usage-1.4.0.json").into(),
-                1_792_100_000,
-            )],
+            LimitSource::AntigravityUsage => vec![
+                (
+                    include_str!("../../../tests/fixtures/usage/antigravity/usage-1.4.0.json")
+                        .into(),
+                    1_792_100_000,
+                ),
+                (
+                    include_str!("../../../tests/fixtures/usage/antigravity/usage-1.5.31.json")
+                        .into(),
+                    AGY_1_5_31_CAPTURED_AT,
+                ),
+            ],
         };
         let readings: Vec<_> = samples
             .iter()
@@ -363,6 +373,56 @@ fn agys_gemini_bucket_is_the_weekly_window_and_other_groups_are_scoped() {
             0
         ),
         Err(Cause::FormatChanged)
+    );
+}
+#[test]
+fn agys_gemini_five_hour_bucket_is_the_five_hour_window_and_an_unspent_group_reads_like_claudes() {
+    let reading = parse(
+        LimitSource::AntigravityUsage,
+        include_str!("../../../tests/fixtures/usage/antigravity/usage-1.5.31.json"),
+        AGY_1_5_31_CAPTURED_AT,
+    )
+    .unwrap();
+    // 2026-12-16T07:50:44Z, five hours after the capture: nothing spent yet.
+    assert_eq!(
+        outcome(&reading, WindowKind::FiveHour),
+        &WindowOutcome::Open {
+            used_percent: 0.0,
+            resets_at_s: 1_797_407_444
+        }
+    );
+    // 2026-12-20T00:01:24Z, with 40.05% of the week left.
+    let WindowOutcome::Open {
+        used_percent,
+        resets_at_s: 1_797_724_884,
+    } = outcome(&reading, WindowKind::Weekly)
+    else {
+        panic!("{reading:?}");
+    };
+    assert!((used_percent - 59.95).abs() < 0.01, "{used_percent}");
+    let scoped: Vec<_> = reading
+        .windows
+        .iter()
+        .filter(|w| w.scope != Scope::All)
+        .map(|w| (w.kind, &w.scope, &w.outcome))
+        .collect();
+    // Nothing spent and no reset: a five-hour window has not started and a
+    // weekly one is unreadable, as Claude Code's and Codex CLI's are.
+    let group = Scope::Model {
+        label: "Claude and GPT models".into(),
+    };
+    assert_eq!(
+        scoped,
+        [
+            (WindowKind::FiveHour, &group, &WindowOutcome::NotStarted),
+            (
+                WindowKind::Weekly,
+                &group,
+                &WindowOutcome::Unreadable {
+                    cause: Cause::FormatChanged
+                }
+            ),
+        ]
     );
 }
 #[test]
