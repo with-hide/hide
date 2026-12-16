@@ -187,7 +187,7 @@ export function buildBundle(input: BundleInput): AskBundle {
       if (!CONTROL_ROLES.has(outer.node.role)) {
         outer.element.ref = node.ref_id!;
         outer.piece.ref = node.ref_id!;
-        if (focus?.ref === outer.node.ref_id) focus.ref = node.ref_id!;
+        if (focus !== null && focus.ref === outer.node.ref_id) focus.ref = node.ref_id!;
       }
     }
     // A label inside a control that only repeats the control's name is said once.
