@@ -692,6 +692,21 @@ pub fn remove_build(build: &Path) -> bool {
     !runs(build) && std::fs::remove_dir_all(build).is_ok()
 }
 
+/// Takes the hook entries of the installation under the install root
+/// `root` off the account at `home` (`hide_kit::remove_guest`), unless a
+/// process on this machine runs a build under that root ([`runs`]): that
+/// installation is then still in use, and its entries stay. The device
+/// helper's root a guest took over is also the root a core moved there
+/// before 1.2.0 runs from, under the same installation name, so taking a
+/// leaving guest's entries took that core's too (with-hide/hide#4015).
+/// `None` says nothing was taken.
+pub fn remove_installation_hooks(root: &Path, home: &Path) -> Option<hide_kit::RemoveReport> {
+    if builds(root, None).iter().any(|build| runs(build)) {
+        return None;
+    }
+    Some(hide_kit::remove_guest(root, home))
+}
+
 /// Whether a process on this machine runs the `hided` of `build`.
 fn runs(build: &Path) -> bool {
     let program = build.join(format!("hided{}", std::env::consts::EXE_SUFFIX));
