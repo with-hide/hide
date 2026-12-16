@@ -8,7 +8,7 @@
 // elements with bounds, whether each showed on the screen, and, past a cap,
 // a fixed drop order with every drop counted.
 
-import { ASK_BUNDLE_VERSION, ASK_LIMITS, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPickedElement, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
+import { ASK_BUNDLE_VERSION, ASK_CONTEXT_BYTES, ASK_LIMITS, askPieceLine, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPickedElement, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 import { ENTRY_ROLES, PAGE_ROLES, ROWS_ROLES } from "./act/find";
 import { clickable } from "./act/press";
@@ -86,6 +86,10 @@ type Drafted = AskPiece & { structural: boolean };
 
 /** An element given to the reader, with the line that shows it and the node it was read from. */
 type Offered = { element: AskElement; piece: Drafted; node: AdNode; lands: AdNode | undefined };
+
+/** Room kept in the conversation's context for the bundle's head (app, title, address, region, pick) and its notes (lists, what was left out). */
+const HEAD_BYTES = 8 * 1024;
+const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
 
 /** How much of an element a part inside it covers, across and down, to be that element to a person (a row and the part filling it). */
 const COVERS = 0.9;
@@ -281,32 +285,32 @@ export function buildBundle(input: BundleInput): AskBundle {
   const rootInWeb = picked ? ancestorInWeb(input.snapshot.tree, picked.id) : false;
   visit(root, 0, "", rootInWeb, false, null);
 
-  let kept = prune(pieces);
-  // Over the cap: what did not show goes first, from the top, then the oldest lines from the top, never the newest at
+  // Over a cap: what did not show goes first, from the top, then the oldest lines from the top, never the newest at
   // the bottom, where a composer and the latest messages sit; a window whose text is all off screen keeps its newest.
-  const length = (piece: Drafted) => piece.text.length + (piece.value?.length ?? 0);
-  let total = kept.reduce((sum, piece) => sum + length(piece), 0);
-  if (total > ASK_LIMITS.textChars) {
-    const left = [...kept];
-    for (let index = 0; index < left.length && total > ASK_LIMITS.textChars; ) {
+  const trim = (from: Drafted[], cost: (piece: Drafted) => number, max: number, reason: string): Drafted[] => {
+    let total = from.reduce((sum, piece) => sum + cost(piece), 0);
+    if (total <= max) return from;
+    const left = [...from];
+    for (let index = 0; index < left.length && total > max; ) {
       const piece = left[index]!;
       if (piece.structural || piece.visible) {
         index += 1;
         continue;
       }
       left.splice(index, 1);
-      total -= length(piece);
+      total -= cost(piece);
       drop("offscreen");
     }
-    while (total > ASK_LIMITS.textChars) {
+    while (total > max) {
       const oldest = left.findIndex((piece) => !piece.structural);
       if (oldest < 0) break;
-      total -= length(left[oldest]!);
+      total -= cost(left[oldest]!);
       left.splice(oldest, 1);
-      drop("over_budget");
+      drop(reason);
     }
-    kept = prune(left);
-  }
+    return prune(left);
+  };
+  let kept = trim(prune(pieces), (piece) => piece.text.length + (piece.value?.length ?? 0), ASK_LIMITS.textChars, "over_budget");
   // Over the element cap: what did not show goes first, from the end, then the end of the list (report-round3-context).
   const shownElements = [...elements];
   while (shownElements.length > ASK_LIMITS.elements) {
@@ -322,6 +326,8 @@ export function buildBundle(input: BundleInput): AskBundle {
   // A line keeps a ref only for an element given: no more refs are handed than the element cap allows.
   const given = new Set(shownElements.map((element) => element.ref));
   for (const piece of kept) if (piece.ref !== undefined && !given.has(piece.ref)) delete piece.ref;
+  // The lines as the conversation is handed them (`askBundleText`) stay within its cap, with room for the head and the notes.
+  kept = trim(kept, (piece) => utf8Bytes(askPieceLine(published(piece))) + 1, ASK_CONTEXT_BYTES - HEAD_BYTES, "over_bytes");
 
   // A list the app reported its total for is noted before a web list, then the longest first.
   const noted = [...lists].sort((a, b) => Number(b.total !== null) - Number(a.total !== null) || b.shown - a.shown);

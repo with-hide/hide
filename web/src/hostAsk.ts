@@ -476,6 +476,18 @@ export const ASK_CONTEXT_BYTES = 128 * 1024;
 
 const utf8Size = (text: string): number => new TextEncoder().encode(text).length;
 
+/** One piece as a line an agent reads (`askBundleText`): indented by depth, with its role, ref, words, value and states, marked when it was off screen or only partly inside the region. */
+export function askPieceLine(piece: AskPiece): string {
+  const parts = [`${"  ".repeat(Math.min(piece.depth, 8))}${piece.role}`];
+  if (piece.ref) parts.push(piece.ref);
+  if (piece.text) parts.push(JSON.stringify(piece.text));
+  if (piece.value) parts.push(`= ${JSON.stringify(piece.value)}`);
+  if (piece.states?.length) parts.push(`(${piece.states.join(",")})`);
+  if (!piece.visible) parts.push("[off screen]");
+  if (piece.coverage === "partial") parts.push(`[partly inside: ${Math.round((piece.covered ?? 0) * 100)}%]`);
+  return parts.join(" ");
+}
+
 /**
  * The bundle as lines an agent reads: the window, then each piece indented by
  * depth with its role, ref, value and states, marked when it was off screen or
@@ -497,16 +509,7 @@ export function askBundleText(bundle: AskBundle): string {
     if (!picked.fullyVisible) parts.push("[partially visible]");
     head.push(parts.join(" "));
   }
-  const lines = bundle.pieces.map((piece) => {
-    const parts = [`${"  ".repeat(Math.min(piece.depth, 8))}${piece.role}`];
-    if (piece.ref) parts.push(piece.ref);
-    if (piece.text) parts.push(JSON.stringify(piece.text));
-    if (piece.value) parts.push(`= ${JSON.stringify(piece.value)}`);
-    if (piece.states?.length) parts.push(`(${piece.states.join(",")})`);
-    if (!piece.visible) parts.push("[off screen]");
-    if (piece.coverage === "partial") parts.push(`[partly inside: ${Math.round((piece.covered ?? 0) * 100)}%]`);
-    return parts.join(" ");
-  });
+  const lines = bundle.pieces.map(askPieceLine);
   if (bundle.picked && lines.every((line) => line.trim() === "") && bundle.picked.text) {
     lines.push(bundle.picked.text);
   }
