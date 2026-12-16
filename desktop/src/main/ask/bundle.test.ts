@@ -386,8 +386,16 @@ group x
     walk(tree, false);
     const given = new Set(bundle.elements.map((element) => element.ref));
     const shown = (node: AdNode): AdNode[] => [...(node.ref_id && node.bounds!.y < 2_000 ? [node] : []), ...(node.children ?? []).flatMap(shown)];
-    expect(shown(tree).filter((node) => !given.has(node.ref_id!)).every((node) => inList.has(node.ref_id!))).toBe(true);
+    const cut = shown(tree).filter((node) => !given.has(node.ref_id!));
+    expect(cut.every((node) => inList.has(node.ref_id!))).toBe(true);
     expect(bundle.completeness.dropped).toMatchObject({ elements: 17 });
+    // From the list that holds the most, its oldest first: the sidebar's conversations and the newest messages keep theirs.
+    const lists = (node: AdNode): AdNode[] => [...(node.role === "list" ? [node] : []), ...(node.children ?? []).flatMap(lists)];
+    const [sidebar, messages] = lists(tree);
+    expect(shown(sidebar!).every((node) => given.has(node.ref_id!))).toBe(true);
+    const newest = shown(messages!).at(-1)!;
+    expect(given.has(newest.ref_id!)).toBe(true);
+    expect(cut.every((node) => shown(messages!).includes(node) && node.bounds!.y < newest.bounds!.y)).toBe(true);
   });
 
   it("calls a part with no name in a region only by the words that lie in the region", () => {
