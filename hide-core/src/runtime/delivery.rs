@@ -100,7 +100,7 @@ pub(crate) struct Observation {
     /// Why the session the pane runs cannot be read, while its turn is
     /// [`Turn::Unread`] because the last read refused for a reason reading
     /// again cannot clear (the reader's code). Letters wait on it, so their
-    /// senders are told and the row is marked (`unreadable_letters.rs`).
+    /// senders are told and the row is marked (`held_letters.rs`).
     pub unreadable: Option<String>,
 }
 
@@ -561,7 +561,7 @@ impl Runtime {
         }
         self.delivery_connected.insert(device.to_owned());
         if unreadable_moved {
-            self.unreadable_letters.touch();
+            self.held_letters.touch();
         }
         self.observe_registration_panes(device, payload, host_scope);
         self.observe_successions(device, payload, host_scope);
@@ -2936,8 +2936,8 @@ impl Runtime {
         // A new letter may wait on a sleeping recipient (PRD
         // mission-worker-sleep B2).
         self.letter_wakes.touch();
-        // Or on a session Hide cannot read.
-        self.unreadable_letters.touch();
+        // Or on a session Hide cannot read, or an input box.
+        self.held_letters.touch();
         // One walk of the new letters answers the graph, the newly delivered
         // and the waiters (`ledger_walk`), where each was its own scan and the
         // delivered one scanned the previous ledger per delivered letter.
@@ -3139,8 +3139,7 @@ impl Runtime {
                 || *actor
                     == Actor::hide(super::agent_sleep::letters::WAKE_ROLE, self.node.as_str())
                 || *actor == Actor::hide(crate::delivery::typed::INPUT_ROLE, self.node.as_str())
-                || *actor
-                    == Actor::hide(super::unreadable_letters::DELIVERY_ROLE, self.node.as_str())
+                || *actor == Actor::hide(super::held_letters::DELIVERY_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::blocked_children::BLOCKED_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::heal_letters::HEAL_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::mission_net::SAFETY_NET_ROLE, self.node.as_str())
@@ -5536,11 +5535,11 @@ pub(crate) mod tests {
         );
 
         letters.sort();
-        guard.drive_unreadable_letters();
-        assert_eq!(guard.unreadable_letters_noted(), letters);
-        guard.unreadable_letters.touch();
-        guard.drive_unreadable_letters();
-        assert_eq!(guard.unreadable_letters_noted(), letters, "told once");
+        guard.drive_held_letters(unix_milliseconds());
+        assert_eq!(guard.held_letters_noted(), letters);
+        guard.held_letters.touch();
+        guard.drive_held_letters(unix_milliseconds());
+        assert_eq!(guard.held_letters_noted(), letters, "told once");
 
         // The refusal was for the session the pane ran; another one is not
         // known to be unreadable.
@@ -5550,6 +5549,105 @@ pub(crate) mod tests {
         // A read that lands takes the refusal away.
         observe(&mut guard, "recipient-native", &LabelOverlay::default());
         assert_eq!(guard.delivery_unreadable(&recipient), None);
+        drop(guard);
+        drop(worker);
+    }
+
+    /// with-hide/hide#4054: a letter held by its recipient's input box for
+    /// the two minutes a pane's waiting mark rests is told to its sender and,
+    /// when the agent it is addressed to works a node of an open mission
+    /// another agent conducts, to that Conductor, each by the letter's cell
+    /// in its own words; the cells go once the letter is held no more.
+    #[test]
+    fn a_letter_held_by_a_mission_workers_input_box_is_told_to_its_sender_and_conductor() {
+        use crate::delivery::doorbell::{Hold, WAITING_MARK_REST_MS};
+        use crate::delivery::held::HoldsMoved;
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, sender, _, path) = fixture(root.path());
+        let (worker, client) = Worker::store(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+        )
+        .unwrap();
+        let mut guard = runtime.lock().unwrap();
+        guard.install_delivery_client(client);
+        let prepared = guard
+            .prepare_delivery(
+                crate::node::TEST_NODE,
+                "sender",
+                &authority(&sender).context,
+                None,
+                Command::Send {
+                    target: "recipient".into(),
+                    intent: "held".into(),
+                    body: "held body".into(),
+                    kind: "request".into(),
+                    now: false,
+                    force: false,
+                },
+            )
+            .unwrap();
+        drop(guard);
+        let sent = prepared.run(Duration::from_secs(5)).unwrap();
+        let id = sent["id"].as_str().unwrap().to_owned();
+        let mut guard = runtime.lock().unwrap();
+        let letter = guard
+            .delivery_state()
+            .unwrap()
+            .letters
+            .iter()
+            .find(|letter| letter.id == id)
+            .cloned()
+            .unwrap();
+        answered_mission(&mut guard, "sender");
+        let conductor = Actor {
+            pane_id: "conductor".into(),
+            name: "conductor".into(),
+            ..sender.clone()
+        };
+        {
+            let mission = &mut guard.missions.book.missions[0];
+            mission.conductor.actor = conductor.clone();
+            mission.conductor.agent_id = None;
+            mission.nodes[0].agent_id = letter.to.clone();
+        }
+        let held = |hold: Option<Hold>| HoldsMoved {
+            letters: Some(hold.map(|hold| (id.clone(), hold)).into_iter().collect()),
+            notices: None,
+        };
+        let created = letter.created_at_unix_ms;
+        guard.publish_delivery_holds(held(Some(Hold::Draft)), created);
+        guard.drive_held_letters(created);
+        assert!(
+            guard.held_letters_noted().is_empty(),
+            "not before the mark's rest"
+        );
+        guard.drive_held_letters(created + WAITING_MARK_REST_MS);
+        assert_eq!(guard.held_letters_noted(), [id.clone()]);
+        let ledger = guard.delivery_state().unwrap();
+        for (actor, opens) in [
+            (&sender, "Your request letter"),
+            (&conductor, "sender's request letter"),
+        ] {
+            let key = crate::runtime::status_recipient(Some(&*ledger), actor);
+            // The mission's own cells for its Conductor are not this test's.
+            let cells: Vec<_> = guard
+                .take_status_of(&key, Some(&*ledger), None)
+                .into_iter()
+                .filter(|cell| cell.subject == format!("letter:{id}"))
+                .collect();
+            assert_eq!(cells.len(), 1, "{opens}");
+            assert!(
+                cells[0].line.starts_with(opens) && cells[0].line.contains("input box holds text"),
+                "{}",
+                cells[0].line
+            );
+        }
+        // The letter no longer waits on the input box: both cells go.
+        guard.publish_delivery_holds(held(None), created);
+        guard.drive_held_letters(created + WAITING_MARK_REST_MS);
+        assert!(guard.held_letters_noted().is_empty());
         drop(guard);
         drop(worker);
     }
