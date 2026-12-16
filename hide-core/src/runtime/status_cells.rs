@@ -398,6 +398,16 @@ impl Runtime {
         });
     }
 
+    /// The revision of `subject` the receiver kept under `recipient` saw,
+    /// as the record keeps it once a ledger read; none while it saw none.
+    pub(in crate::runtime) fn status_seen_revision(
+        &mut self,
+        recipient: &str,
+        subject: &str,
+    ) -> Option<u64> {
+        self.status_seen()?.get(recipient)?.get(subject).copied()
+    }
+
     /// Keeps the posted cells `keep` answers true for, by receiver key,
     /// subject and cell.
     fn retain_posted(&mut self, keep: impl Fn(&str, &str, &Posted) -> bool) {
@@ -1146,16 +1156,6 @@ impl Runtime {
     /// the record says was seen is loaded yet.
     pub(crate) fn forget_status_seen(&mut self) {
         self.status_cells.seen = None;
-    }
-
-    /// The revision of `subject` the receiver kept under `recipient` saw,
-    /// as the record keeps it once a ledger read; none while it saw none.
-    pub(in crate::runtime) fn status_seen_revision(
-        &mut self,
-        recipient: &str,
-        subject: &str,
-    ) -> Option<u64> {
-        self.status_seen()?.get(recipient)?.get(subject).copied()
     }
 
     /// What `recipient` saw, as the record keeps it once a ledger read.
