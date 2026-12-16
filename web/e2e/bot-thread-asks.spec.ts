@@ -15,7 +15,8 @@ import { enterWorkspace } from "./wire";
 
 const POSTED = 1_796_000_000_000;
 const REPLIED = POSTED + 60_000;
-const ASKED = REPLIED + 1_000;
+// A different minute, still part of the same message, so hovering can show the card's own time.
+const ASKED = REPLIED + 60_000;
 const QUESTION = "CI 플레이크 이슈를 비공개 저장소로 옮길지 결정해 주세요";
 
 /** Hide Bot switched on, with its one conversation already moved into threads. */
@@ -111,7 +112,13 @@ test("a bot thread's question read leaves 내 차례 and stands behind its input
     await expect(asking).toBeVisible();
 
     // The card's own × only changes this window. Returning to the thread keeps it folded, still asking.
+    const cardRow = thread.locator("[data-desk-message-grouped]").filter({ has: page.locator("[data-desk-ask-card]") });
+    await cardRow.hover();
+    await expect(cardRow.locator("time")).toBeVisible();
     await thread.locator("[data-desk-ask-collapse]").click();
+    await cardRow.hover();
+    await expect(cardRow.locator("time")).toHaveCount(0);
+    await expect(thread.locator("[data-desk-message-head] time").last()).toBeVisible();
     await expect(tray.locator("[data-desk-thread-ask-words]")).toHaveText(QUESTION);
     await expect(asking).toBeVisible();
     await thread.locator("[data-desk-thread-close]").click();

@@ -53,6 +53,7 @@ A session the thread started that ended its turn without a report, a question or
 The operator's answer to a question of a mission the thread records is a line of its conversation where it was given, `M148 물음: <question> → 나: <answer>`, which the bot reads with `hide thread read` ([A Hide Bot thread's missions](../hide-bot-missions.md#what-the-mission-asks-over-the-threads-box)).
 The agent's question to the operator is its card on the ask surface, as an approval card is: `확인 · 봇이 물어요` and the session's chip when it asked about one, the question, the agent's choices as `secondary` buttons, and under them `세션으로 가기` and `직접 답하기` as words; `직접 답하기` opens one line whose words go as a choice's do, and a question with no choices opens it at once (B18, B46).
 On the desktop and phone, `×` on this card folds it in place to `마케팅의 질문 · 다시 보기`, which opens it again.
+The folded line keeps the message head’s time and shows no extra time on hover.
 Each app remembers the folded question per thread while it runs, independently of the tray, read state and 내 차례.
 A new question opens in full, and Hide's own screen permission has no such button.
 An answer, from the card or from the box even while folded, is the thread's reply: it waits its turn as any reply does, the card folds to one dim line (`답함 · <question>`) and the thread's 내 차례 line leaves, and the agent reads the question with the answer and passes it on to its session.

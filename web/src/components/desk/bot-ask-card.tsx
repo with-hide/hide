@@ -92,6 +92,11 @@ export function AskedWords({ note, words }: { note: string; words: string }) {
 /** Local to the box, independent of the tray's dismissal and undo. */
 export type QuestionFold = { item: number | undefined; set: (item: number | null) => void };
 
+/** A folded question keeps the time in its message head, with no second time on hover. */
+export function questionFolded(item: DeskBotAsk, fold?: QuestionFold): boolean {
+  return !item.answer && !item.replaced && item.screen === undefined && fold?.item === item.id;
+}
+
 export function DeskBotAskCard({ item, fold, who, onAnswer, onSession, defaultOwn, size = "compact" }: {
   item: DeskBotAsk;
   fold?: QuestionFold;
@@ -122,7 +127,7 @@ export function DeskBotAskCard({ item, fold, who, onAnswer, onSession, defaultOw
   const go = onSession && item.session?.pane_id ? () => onSession(item.session!.pane_id) : undefined;
   const touch = size === "touch" ? "min-h-(--size-touch-target)" : undefined;
   const title = who ? t("desk.botAsk.titleBy", { name: who }) : t("desk.botAsk.title");
-  if (offersOwn && fold?.item === item.id) {
+  if (fold && questionFolded(item, fold)) {
     return (
       <Button variant="text" size="inline" className={cn("max-w-full self-start text-body", touch)} aria-expanded={false} data-desk-item="ask" data-desk-ask-card="folded" data-desk-ask-reopen="true" onClick={() => fold.set(null)}>
         <span className="min-w-0 truncate text-warning">{title}</span> · {t("desk.botAsk.reopen")}
