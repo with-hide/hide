@@ -17,24 +17,26 @@ pub(super) fn number(bot: Option<&str>) -> Result<u64, &'static str> {
 
 impl Runtime {
     /// Whether a message to `agent`'s account in `profile` waits for its
-    /// sign-in: the agent's own last word on it (`Desk::sign_in`), else the
-    /// read of its login, the profile list's for a profile and Hide AI's for
-    /// the built-in account.
+    /// sign-in: the agent refused it (`Desk::sign_in`), or the read of its
+    /// login says signed out, the profile list's for a profile and, unless
+    /// a message turn of it was answered since, Hide AI's for the built-in
+    /// account, which reads it in hided's own environment.
     pub(super) fn desk_login_blocked(&self, agent: AdapterId, profile: Option<&str>) -> bool {
-        if let Some(signed_in) = self.desk_sign_in_word(agent, profile) {
-            return !signed_in;
-        }
-        match profile {
-            Some(_) => {
-                self.desk_profile_refusal(agent, profile)
-                    == Some(crate::model::DeskProfileRefusal::SignedOut)
+        let word = self.desk_sign_in_word(agent, profile);
+        word == Some(false)
+            || match profile {
+                Some(_) => {
+                    self.desk_profile_refusal(agent, profile)
+                        == Some(crate::model::DeskProfileRefusal::SignedOut)
+                }
+                None => {
+                    word != Some(true)
+                        && self
+                            .catalog_provider(agent.catalog().id)
+                            .and_then(super::signed_in)
+                            == Some(false)
+                }
             }
-            None => {
-                self.catalog_provider(agent.catalog().id)
-                    .and_then(super::signed_in)
-                    == Some(false)
-            }
-        }
     }
 
     /// What the agent itself last said of this account's sign-in, if it said
@@ -66,11 +68,8 @@ impl Runtime {
         {
             return Err("agent_not_ready");
         }
-        // A profile read signed out is the agent's word to outrank too: one
-        // whose message turn was answered takes the message.
         if let Some(refusal) = self.desk_profile_refusal(agent, profile)
-            && !(refusal == crate::model::DeskProfileRefusal::SignedOut
-                && (waits || self.desk_sign_in_word(agent, profile) == Some(true)))
+            && !(waits && refusal == crate::model::DeskProfileRefusal::SignedOut)
         {
             return Err(refusal.code());
         }

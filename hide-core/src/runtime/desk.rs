@@ -224,11 +224,12 @@ pub(super) struct Desk {
     /// profile (none for its built-in one, since each profile is its own
     /// account, mission-132): false once it refused Desk for its sign-in,
     /// true once a message turn in it was answered or the operator restarted
-    /// a thread in it (`desk_signed_in`). It outranks Hide AI's read both
-    /// ways: a login file can outlive its sign-in, and Hide AI reads the
-    /// agent in Hide's own environment, which need not be the one the agent
-    /// runs in (another HOME, a sign-in kept in a shell profile). Kept for
-    /// the run only; an account with no word here reads as Hide AI says.
+    /// a thread in it (`desk_signed_in`). It outranks Hide AI's read of the
+    /// built-in account both ways: a login file can outlive its sign-in, and
+    /// Hide AI reads the agent in hided's own environment, not the account's
+    /// one the agent runs in (another HOME, a key a shell profile exports).
+    /// A profile's own read, from its folder on its machine, still holds.
+    /// Kept for the run only; an account with no word reads as read.
     sign_in: BTreeMap<(AdapterId, Option<String>), bool>,
     /// Why a read ahead of the operator brought no list, by agent, until a
     /// list comes; never stored, since the next start reads it again.

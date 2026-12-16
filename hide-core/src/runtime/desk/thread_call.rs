@@ -2412,7 +2412,7 @@ pub(super) mod tests {
             outcome: TurnOutcome::Done,
         });
         runtime.ingest_background_ai(super::super::tests::read(&[(
-            "claude",
+            "claude-code",
             "needs_login",
             true,
         )]));
