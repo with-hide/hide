@@ -92,6 +92,18 @@ pub(crate) struct Observation {
     /// (`Runtime::note_hide_typing`). It is no person's draft, so it holds no
     /// bell, but the composer shows it until the agent takes it.
     pub hide_typings: u64,
+    /// The line Hide's last typing there submits, when it was one (a bell, a
+    /// notice's ring, a mission answer, the Enter of a bell line left in the
+    /// composer), so the agent's own record of that line can be recognized;
+    /// `None` after typing that is no such line (`Runtime::note_hide_typing`).
+    pub hide_typed_line: Option<String>,
+    /// How many of `hide_typings` the agent has recorded taking: a prompt
+    /// hook of the pane's own session for `hide_typed_line`, even while the
+    /// agent worked. Claude Code takes a line typed during a turn into it and
+    /// runs its prompt hook then, which is no submission of the composer, but
+    /// it is the agent's own record that Hide's typing left the composer
+    /// (with-hide/hide#4054).
+    pub hide_typings_taken: u64,
     /// What had reached the pane, as the core saw it, when the last prompt
     /// hook of its own session that counts as a submission ran: at rest, or
     /// right after the core saw the turn take input with nothing reached
@@ -347,8 +359,16 @@ impl Observation {
     /// core saw each fact in ([`Inputs`]), never by their times: false until
     /// such a hook runs in this core's life, as after a restart, when a
     /// draft from before could still stand there.
+    /// Hide's own typing the agent recorded taking, as a line typed while it
+    /// works is, has left the composer (`hide_typings_taken`); a person's
+    /// input is cleared only by a submission, since a person may have typed
+    /// more after a line the agent took.
     pub(crate) fn untouched_since_submission(&self) -> bool {
-        self.writes_in_flight == 0 && self.submitted == Some(self.inputs())
+        self.writes_in_flight == 0
+            && self.submitted.is_some_and(|at| {
+                at.input_generation == self.input_generation
+                    && at.hide_typings.max(self.hide_typings_taken) == self.hide_typings
+            })
     }
 }
 
@@ -574,6 +594,8 @@ impl Runtime {
                 },
                 hook_submit_at_unix_ms: previous.map_or(0, |old| old.hook_submit_at_unix_ms),
                 hide_typings: previous.map_or(0, |old| old.hide_typings),
+                hide_typed_line: previous.and_then(|old| old.hide_typed_line.clone()),
+                hide_typings_taken: previous.map_or(0, |old| old.hide_typings_taken),
                 submitted: previous.and_then(|old| old.submitted),
                 at_work: previous.and_then(|old| old.at_work),
                 writes_in_flight: previous.map_or(0, |old| old.writes_in_flight),
@@ -1495,8 +1517,20 @@ impl Runtime {
     /// start's first prompt, and agy's `/fork` and the composer clearing
     /// before it in the fork's new pane.
     pub(crate) fn note_hide_typing(&mut self, pane_id: &str) {
+        self.note_hide_typing_of(pane_id, None);
+    }
+
+    /// [`Runtime::note_hide_typing`] for typing that submits `line`, whose
+    /// prompt hook then says the agent took it, at rest or while it works
+    /// (`Observation::hide_typings_taken`).
+    pub(crate) fn note_hide_typed_line(&mut self, pane_id: &str, line: &str) {
+        self.note_hide_typing_of(pane_id, Some(line));
+    }
+
+    fn note_hide_typing_of(&mut self, pane_id: &str, line: Option<&str>) {
         if let Some(observation) = self.delivery_observations.get_mut(pane_id) {
             observation.hide_typings += 1;
+            observation.hide_typed_line = line.map(str::to_owned);
         }
     }
 
@@ -1609,13 +1643,23 @@ impl Runtime {
     /// at (`composer_check_due`) and counts as the submission
     /// `untouched_since_submission` reads, as a hook at rest does; a queued
     /// prompt was typed after the entry.
-    fn note_prompt_submitted(&mut self, pane_id: &str) {
+    ///
+    /// A hook whose prompt is the line Hide last typed there (`digest`) is
+    /// the agent's record that it took that line, wherever the pane stands,
+    /// so Hide's typing up to it no longer stands in the composer.
+    fn note_prompt_submitted(&mut self, pane_id: &str, digest: Option<&str>) {
         const HOOK_AFTER_WORK_MS: u64 = 10_000;
         self.reopen_resolved_session(pane_id);
         let now = unix_milliseconds();
         let Some(observation) = self.delivery_observations.get_mut(pane_id) else {
             return;
         };
+        if let (Some(digest), Some(line)) = (digest, observation.hide_typed_line.as_deref())
+            && hide_agent_hooks::delivery::matches_prompt_digest(line, digest)
+        {
+            observation.hide_typings_taken = observation.hide_typings;
+            observation.hide_typed_line = None;
+        }
         let started = observation.took_input_at();
         if !observation
             .projected
@@ -2572,7 +2616,7 @@ impl Runtime {
                         return Err("session_mismatch".into());
                     }
                 } else if own {
-                    self.note_prompt_submitted(&actor.pane_id);
+                    self.note_prompt_submitted(&actor.pane_id, prompt_digest.as_deref());
                 }
             } else if *point != hide_node_link::panes::PullPoint::Prompt {
                 return Err("session_mismatch".into());
@@ -4180,6 +4224,8 @@ pub(crate) mod tests {
         observation.last_submit_at_unix_ms = now;
         observation.hook_submit_at_unix_ms = 0;
         observation.hide_typings = 0;
+        observation.hide_typed_line = None;
+        observation.hide_typings_taken = 0;
         observation.submitted = None;
         observation.at_work = None;
     }
@@ -4204,7 +4250,23 @@ pub(crate) mod tests {
 
     /// A prompt hook of the pane's own session reaching the core now.
     pub(crate) fn submit_prompt(runtime: &mut Runtime, pane: &str) {
-        runtime.note_prompt_submitted(pane);
+        runtime.note_prompt_submitted(pane, None);
+    }
+
+    /// A prompt hook of the pane's own session reaching the core now, for a
+    /// prompt that is `line`.
+    pub(crate) fn submit_prompt_line(runtime: &mut Runtime, pane: &str, line: &str) {
+        let digest = hide_agent_hooks::delivery::prompt_digest(line);
+        runtime.note_prompt_submitted(pane, Some(&digest));
+    }
+
+    /// The pane's agent works from `at` on with no input of anyone's since,
+    /// as on a turn its own wake or a background task started.
+    pub(crate) fn work_from(runtime: &mut Runtime, pane: &str, at: u64) {
+        let observation = runtime.delivery_observations.get_mut(pane).unwrap();
+        observation.status_changed_at_unix_ms = at;
+        observation.engine("working");
+        observation.turn_moved(at);
     }
 
     /// The core's engine link, as a device's connection makes and drops it.
@@ -5571,6 +5633,71 @@ pub(crate) mod tests {
             }
             submit_prompt(&mut guard, "recipient");
             assert_eq!(guard.untouched_since_submission(&actor), !key, "key {key}");
+        }
+    }
+
+    /// with-hide/hide#4054: Claude Code runs its prompt hook for a line typed
+    /// while it works, as it takes the line into the running turn (2.1.346,
+    /// measured 2026-12-17), which is no submission of the composer. When
+    /// the line is the one Hide typed, as a bell into a mission's worker at
+    /// work is, that hook is the agent's own record that Hide's typing left
+    /// the composer, so at rest nothing of anyone's stands there; Hide's
+    /// typing no hook recorded, a hook for another line, a person's key
+    /// during the turn and Hide's typing after the recorded line each still
+    /// stand.
+    #[test]
+    fn a_line_hide_typed_into_a_working_agent_leaves_the_composer_once_the_agent_records_it() {
+        const BELL: &str = "🦉 a letter from the Conductor";
+        type Step = fn(&mut Runtime);
+        let cases: [(&str, Step, bool); 5] = [
+            (
+                "its prompt hook recorded the line",
+                |runtime| submit_prompt_line(runtime, "recipient", BELL),
+                true,
+            ),
+            ("no hook recorded it", |_| {}, false),
+            (
+                "a hook recorded another line, a person's queued prompt",
+                |runtime| submit_prompt_line(runtime, "recipient", "a person's prompt"),
+                false,
+            ),
+            (
+                "a person's key came during the turn",
+                |runtime| {
+                    runtime.note_delivery_key_at("recipient", unix_milliseconds());
+                    submit_prompt_line(runtime, "recipient", BELL);
+                },
+                false,
+            ),
+            (
+                "Hide typed again after the line was recorded",
+                |runtime| {
+                    submit_prompt_line(runtime, "recipient", BELL);
+                    runtime.note_hide_typing("recipient");
+                },
+                false,
+            ),
+        ];
+        for (name, step, untouched) in cases {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, _, _, _) = fixture(root.path());
+            let mut guard = runtime.lock().unwrap();
+            let hook = unix_milliseconds() - 120_000;
+            observe_turn_ended(&mut guard, "recipient", hook);
+            let actor = observed(&guard, "recipient").actor;
+            assert!(
+                guard.untouched_since_submission(&actor),
+                "{name}: known empty after its turn"
+            );
+            work_from(&mut guard, "recipient", hook + 30_000);
+            guard.note_hide_typed_line("recipient", BELL);
+            step(&mut guard);
+            end_turn(&mut guard, "recipient", unix_milliseconds());
+            assert_eq!(
+                guard.untouched_since_submission(&actor),
+                untouched,
+                "{name}"
+            );
         }
     }
 
@@ -7313,7 +7440,10 @@ pub(crate) mod tests {
         );
         // The prompt hook of the pane's own session ends it, and the file
         // stops naming the pane.
-        runtime.lock().unwrap().note_prompt_submitted("recipient");
+        runtime
+            .lock()
+            .unwrap()
+            .note_prompt_submitted("recipient", None);
         assert_eq!(verdict_for_recipient(&runtime), Ok(()));
         drop(runtime);
         let restarted = started_with_store(&root.path().join("three"), &marks, &idle_recipient());

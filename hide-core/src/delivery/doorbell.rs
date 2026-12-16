@@ -2165,7 +2165,7 @@ fn deliver(
             .lock()
             .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?;
         guard.record_bell(&observed.actor.pane_id, line, sender, writer);
-        guard.note_hide_typing(&observed.actor.pane_id);
+        guard.note_hide_typed_line(&observed.actor.pane_id, line);
     }
     // Arrival is not intake. Only a flushed prompt-hook confirmation clears
     // it, even where the agent's own way in took the line.
@@ -2355,10 +2355,11 @@ fn after_lost(
     if let Some(held) = reserve(owner, client, engine, letter, observed, held, stop)? {
         return Ok(Some(held));
     }
+    // The Enter submits the line already in the composer.
     owner
         .lock()
         .map_err(|_| SendFailure::NotTyped("runtime_unavailable"))?
-        .note_hide_typing(&observed.actor.pane_id);
+        .note_hide_typed_line(&observed.actor.pane_id, held);
     crate::diagnostic!(json!({"component":"delivery","kind":"doorbell.entered",
         "letter_id":letter.id,"pane_id":observed.actor.pane_id}));
     sent(super::ladder::press_enter(engine, &target)).map(Some)
@@ -2425,7 +2426,7 @@ fn ring_status(
                 answer: false,
             },
         );
-        guard.note_hide_typing(&observed.actor.pane_id);
+        guard.note_hide_typed_line(&observed.actor.pane_id, line);
         guard.input_target(observed)
     };
     sent(super::ladder::deliver(engine, &target, line))
@@ -2455,7 +2456,7 @@ fn type_answer(
         }
         // From here the answer may reach the conversation.
         guard.mission_answer_typing(&work.mission, work.key);
-        guard.note_hide_typing(&observed.actor.pane_id);
+        guard.note_hide_typed_line(&observed.actor.pane_id, &work.line);
     }
     // The operator's own words: typed, as the operator types them, down the
     // same rung every other typed input takes.
@@ -2510,6 +2511,8 @@ mod tests {
             observed_at_unix_ms: 0,
             hook_submit_at_unix_ms: 0,
             hide_typings: 0,
+            hide_typed_line: None,
+            hide_typings_taken: 0,
             submitted: None,
             at_work: None,
             writes_in_flight: 0,
@@ -3946,6 +3949,57 @@ mod tests {
         bell.pass(&mut doorbell, start);
         assert_eq!(bell.typed().len(), 1, "it is typed at the next pass");
         assert_eq!(bell.reads(), 2, "after its composer is read again");
+    }
+
+    /// with-hide/hide#4054: a bell Hide typed into a mission's worker at work
+    /// is taken into the running turn, and the agent's prompt hook for it
+    /// runs then (Claude Code 2.1.346, measured): that hook is the agent's
+    /// record that Hide's typing left the composer, so at rest the next
+    /// letter is typed over text no one can have typed, an ordinary one over
+    /// Claude Code's suggestion read as text and a forced one over omp's
+    /// prediction, as after a prompt at rest; a person's key during the turn
+    /// still holds the one and refuses the other.
+    #[test]
+    fn a_bell_taken_while_the_agent_worked_leaves_its_composer_the_agents_own_at_rest() {
+        use crate::runtime::delivery::tests::{
+            end_turn, observe_turn_ended, submit_prompt_line, work_from,
+        };
+        const BELL: &str = "🦉 a letter from the Conductor";
+        for (kind, screen) in [("claude", CLAUDE_TAKEN), ("omp", OMP_PREDICTED)] {
+            for (name, key) in [("the bell alone", false), ("a key during the turn", true)] {
+                let bell = Bell::of_kind(kind, screen);
+                let start = now();
+                {
+                    let mut guard = bell.runtime.lock().unwrap();
+                    observe_turn_ended(&mut guard, "recipient", start - 120_000);
+                    work_from(&mut guard, "recipient", start - 90_000);
+                    guard.note_hide_typed_line("recipient", BELL);
+                    if key {
+                        guard.note_delivery_key_at("recipient", start - 80_000);
+                    }
+                    submit_prompt_line(&mut guard, "recipient", BELL);
+                    end_turn(&mut guard, "recipient", start - 60_000);
+                }
+                // Claude Code is rung for the fixture's letter; omp is not
+                // rung, so a forced letter stands for its next one.
+                if kind == "omp" {
+                    let sent = send_through_core(&bell, "recipient", "forced", true);
+                    if key {
+                        assert_eq!(sent, Err("composer_not_empty".to_owned()), "{name}");
+                        assert!(bell.typed().is_empty(), "{kind}: {name}");
+                        continue;
+                    }
+                    assert_eq!(sent.unwrap()["forced"], true, "{kind}: {name}");
+                }
+                let mut doorbell = Doorbell::default();
+                bell.pass(&mut doorbell, start);
+                assert_eq!(
+                    bell.typed().len(),
+                    usize::from(!key),
+                    "{kind}: {name}: typed at the next pass only with no key"
+                );
+            }
+        }
     }
 
     /// The same text refuses `--force` wherever its author cannot be known:

@@ -446,6 +446,8 @@ mod tests {
             observed_at_unix_ms: 0,
             hook_submit_at_unix_ms: 0,
             hide_typings: 0,
+            hide_typed_line: None,
+            hide_typings_taken: 0,
             submitted: None,
             at_work: None,
             writes_in_flight: 0,
