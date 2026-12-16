@@ -203,10 +203,20 @@ it("leaves another Conductor's decision and takeover off this thread, even if th
   expect(host.querySelector("[data-thread-mission-ask]")).toBeNull();
 });
 
-it.each([["a decision", asking], ["a raise alone", mission({ asks: [{ kind: "takeover", since_unix_ms: 1 }] })]])("puts the mission away from the card's head for %s, and the card goes once the core leaves it out of what asks", async (_what, one) => {
+it.each(([
+  ["en", "Put away", "Put all away"], ["ko", "치우기", "모두 치우기"],
+  ["zh-CN", "收起", "全部收起"], ["ja", "片付ける", "すべて片付ける"],
+] as const).flatMap(([language, single, all]) => [
+  { language, what: "a decision", one: asking, word: single },
+  { language, what: "a raise alone", one: mission({ asks: [{ kind: "takeover", since_unix_ms: 1 }] }), word: single },
+  { language, what: "two asks", one: { ...asking, conductor_letters: { count: 2, reason: "draft" as const, since_unix_ms: 1 }, asks: [...asking.asks!, { kind: "letters" as const, since_unix_ms: 1 }] }, word: all },
+]))("puts $what away from the card's head in $language, and leaves when the core stops listing it", async ({ language, one, word }) => {
   const { sent, host, root, actions } = await mount(one);
+  await act(async () => { await clientI18n.changeLanguage(language); });
   const put = host.querySelector<HTMLButtonElement>("[data-thread-mission-ask] [data-mission-put-away]")!;
-  expect(put.textContent).toBe("치우기");
+  expect(host.querySelectorAll("[data-mission-put-away]")).toHaveLength(1);
+  expect(put.textContent).toBe(word);
+  expect(put.parentElement?.querySelector("[data-thread-mission-open]")).not.toBeNull();
   await act(async () => put.click());
   expect(sent).toEqual([{ schema_version: 2, kind: "mission_put_away", payload: { mission: "mission-140" } }]);
   // The mission still asks, on its map; a newer ask puts it back into what the thread's missions ask.
