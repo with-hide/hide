@@ -95,6 +95,11 @@ impl Runtime {
         let bot = match Caller::parse(caller) {
             Caller::Desk { grant } => {
                 let (own, _) = self.desk_seat_bot(grant).ok_or("desk_not_running")?;
+                if let Some(thread) = self.desk_grant_thread(grant)
+                    && self.desk.threads.recorded_bot(thread) != Some(own.as_str())
+                {
+                    return Err("desk_search_bot".into());
+                }
                 if let Some(key) = bot
                     && self.desk_bot_named(key).as_ref() != Some(&own)
                 {
@@ -120,18 +125,7 @@ impl Runtime {
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable".into());
         }
-        let mut lines: Vec<_> = self
-            .desk
-            .threads
-            .lines()
-            .filter(|line| line.source.is_none() || line.is_conversation())
-            .filter(|line| {
-                line.bot
-                    .as_deref()
-                    .unwrap_or(crate::desk::bots::DEFAULT_BOT)
-                    == bot
-            })
-            .collect();
+        let mut lines: Vec<_> = self.desk.threads.history(&bot).collect();
         lines.sort_unstable_by_key(|line| std::cmp::Reverse((line.last_at_ms, line.number)));
         let mut position = Position::default();
         if let Some(cursor) = cursor {

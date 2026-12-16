@@ -256,6 +256,10 @@ impl Default for Threads {
     }
 }
 
+fn recorded_bot(line: &ThreadLine) -> &str {
+    line.bot.as_deref().unwrap_or(crate::desk::bots::DEFAULT_BOT)
+}
+
 impl Threads {
     pub(super) fn install(&mut self, store: ThreadStore, restored: ThreadsRestored) {
         let ThreadsRestored {
@@ -313,6 +317,19 @@ impl Threads {
 
     pub(super) fn lines(&self) -> impl DoubleEndedIterator<Item = &ThreadLine> {
         self.lines.values()
+    }
+
+    pub(super) fn recorded_bot(&self, thread: u64) -> Option<&str> {
+        self.line(thread).map(recorded_bot)
+    }
+
+    /// The same records may supply words to a new session or to a search.
+    /// A legacy record with no bot belongs to the default bot. An unknown
+    /// id never falls back to it as it does for display.
+    pub(super) fn history(&self, bot: &str) -> impl DoubleEndedIterator<Item = &ThreadLine> {
+        self.lines().filter(move |line| {
+            (line.source.is_none() || line.is_conversation()) && recorded_bot(line) == bot
+        })
     }
 
     pub(super) fn body(&self, number: u64) -> Option<&ThreadBody> {
@@ -797,11 +814,7 @@ impl Threads {
             .values()
             .find(|line| {
                 line.source == Some(source)
-                    && line
-                        .bot
-                        .as_deref()
-                        .unwrap_or(crate::desk::bots::DEFAULT_BOT)
-                        == bot
+                    && recorded_bot(line) == bot
             })
             .map(|line| line.number)
     }
@@ -2345,11 +2358,8 @@ impl Runtime {
             Some(line) if line.origin.is_some() && !line.head_is_start => {
                 hide_desk::Recent::default()
             }
-            Some(line) => {
-                let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
-                self.desk_bot_recent_threads(&bot, Some(thread))
-            }
-            None => self.desk_recent_of(None, Some(thread)),
+            Some(line) => self.desk_bot_recent_threads(recorded_bot(line), Some(thread)),
+            None => hide_desk::Recent::default(),
         }
     }
 
@@ -2360,22 +2370,21 @@ impl Runtime {
         bot: &str,
         except: Option<u64>,
     ) -> hide_desk::Recent {
-        self.desk_recent_of(Some(bot), except)
-    }
-
-    fn desk_recent_of(&self, bot: Option<&str>, except: Option<u64>) -> hide_desk::Recent {
+        if self.desk.bots.unreadable.is_some() || self.desk.bots.list.get(bot).is_none() {
+            return hide_desk::Recent::default();
+        }
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
         let others: Vec<&ThreadLine> = self
             .desk
             .threads
-            .lines()
+            .history(bot)
             .filter(|line| Some(line.number) != except)
-            .filter(|line| bot.is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot))
+            .rev()
+            .take(hide_desk::RECENT_THREADS + 1)
             .collect();
         let threads = others
             .iter()
-            .rev()
             .take(hide_desk::RECENT_THREADS)
             .map(|line| {
                 let state = desk_thread_state(line, facts.get(&line.number).unwrap_or(&none));

@@ -3645,6 +3645,11 @@ pub(super) mod tests {
         assert!(
             matches!(runtime.desk_thread_search("elsewhere",&caller,&search),Err(reason) if reason=="thread_on_another_device")
         );
+        runtime.desk.threads.line_mut(send.thread).unwrap().bot = Some("gone".into());
+        assert_eq!(
+            run(&mut runtime, &caller, json!({"words":"port"})).unwrap_err(),
+            "desk_search_bot"
+        );
     }
 
     #[test]
