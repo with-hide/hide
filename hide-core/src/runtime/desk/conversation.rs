@@ -135,7 +135,10 @@ impl Runtime {
                 send.text.trim(),
                 &send.mentions,
                 send.files.len() + send.staged + send.kept.len(),
-                Some(agent),
+                Some(&crate::model::DeskSelection {
+                    agent: Some(agent),
+                    ..Default::default()
+                }),
             )?;
         }
         if send.check {

@@ -607,7 +607,8 @@ pub(super) struct ApprovalPayload {
 #[derive(Debug, Deserialize)]
 pub(super) struct SelectPayload {
     /// The thread whose model or effort changes; absent, the choice for the
-    /// next post, the only one that names an agent (D-10).
+    /// next post. Only that one and the hotkey conversation's own choice
+    /// (`desk_hotkey_choose`) name an agent (D-10).
     #[serde(default)]
     thread: Option<u64>,
     /// The bot whose box picks the next post's agent, model and effort;
@@ -731,6 +732,10 @@ pub(super) struct Answering {
     pub intent: Option<String>,
     /// What its agent alone reads after the words (`DeskThreadSend::context`).
     pub context: Option<String>,
+    /// A hotkey message's pick (`DeskHotkeyAsk::pick`): the agent and
+    /// profile it is admitted on, which its conversation moves to when its
+    /// turn starts; none for every other reply, which goes on its thread's.
+    pub pick: Option<crate::model::DeskSelection>,
 }
 
 /// Who a window's or a connection's post is from and where it was asked
@@ -744,6 +749,8 @@ pub(super) struct PostFrom<'a> {
     pub source: Option<crate::model::DeskThreadSource>,
     /// What its agent alone reads after the words (`DeskThreadSend::context`).
     pub context: Option<&'a str>,
+    /// The pick a hotkey message was sent with (`DeskThreadSend::pick`).
+    pub pick: Option<crate::model::DeskSelection>,
 }
 
 /// What reaches a source message's agent (mission-156, E2; round 2 A5): its
@@ -757,7 +764,7 @@ pub(super) fn with_context(text: &str, context: &str) -> String {
         text
     };
     format!(
-        "{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n\nTo read again or act inside this app (or another app the operator names, with `--app <name>`), run `hide app` in your shell—never call `agent-desktop` or OS automation tools directly:\n- `hide app read [--app <name>]` — read the window now and get fresh `@ref`s (refs are valid only for the latest read).\n- `hide app fill <ref> <text> [--replace]` — put text in an input field and stop there.\n- `hide app click <ref> [--final]` — press a button or element.\n- `hide app scroll (up|down|left|right|<ref>) [--amount <n>]` — scroll a list or bring an element into view; to reach a row, pass the ref of something in it.\n- `hide app type <text> [--ref <ref>]` / `hide app press <key> [--ref <ref>] [--final]` — type one line of text or press a key; text with line breaks goes with `fill`.\nRules:\n- Run `hide app read` before acting by ref, and check the re-read result (`changed`, new text, fresh refs) after every step instead of assuming an action worked.\n- When the operator asks to write or draft (e.g. \"써줘\"), use `hide app fill` and stop at the input box. When what they asked needs the last press too (e.g. \"보내줘\", submit, delete, pay), simply press its button (a key such as Return may not reach a window behind others): Hide shows the operator what will happen and where, and does it once after they say yes (`needs_confirm`; its `confirm:` line says how their answer comes). Do not ask them yourself first, and never run that step again. Everything else runs without asking.\n- Add `--final` when a press would reach other people or is hard to undo and its name does not say so (such as a link that posts the form); it only adds that question.\n- Say something was sent, submitted, deleted or paid only when its `screen step` line says `done`; for `unconfirmed` say you could not see it and ask them to check.\n- A step refused `send_by_user` is the operator's: ask them to press it themselves.\n- If an action returns `needs_physical`, Hide itself asks the operator to let it click or scroll with the real mouse for that step; its `screen:` line says how their answer reaches you. Never retry the step on your own: if they allow, Hide does it, and `hide app read` shows the result and its `screen step` line. Hide does not type or press keys with the real keyboard: for those, its `screen:` line says to ask the operator.\n- If an action is refused `unconfirmed`, it may have taken effect: run `hide app read` and check before anything else.\n- `--app` takes an app's exact name; a refusal lists the open apps' names to pick from.\n- `fill` over words Hide did not write is refused `replaces_text`: add `--replace` when what the operator asked already means replacing them, else ask them once.\n- If you are unsure which window, chat, or element is meant, ask the operator once instead of guessing, with the names they can tell apart as choices (`hide thread ask \"<question>\" --option <answer> ...`); never ask the same thing again.\n- When you already have a command or a connection for this app or tab, read and handle many items there; what is done on the screen itself goes through `hide app`. Hide cannot hold a press there, so through a command or a connection ask the operator once in this conversation before anything hard to undo (sending, submitting, deleting, paying), saying exactly what and where; a step that may have run is never made again another way.\n</asked-over>"
+        "{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n\nTo read again or act inside this app (or another app the operator names, with `--app <name>`), run `hide app` in your shell—never call `agent-desktop` or OS automation tools directly:\n- `hide app read [--app <name>]` — read the window now and get fresh `@ref`s (refs are valid only for the latest read).\n- `hide app fill <ref> <text> [--replace]` — put text in an input field and stop there.\n- `hide app click <ref> [--final]` — press a button or element.\n- `hide app screenshot [--app <name>]`, then `hide app click --xy <x> <y> --screenshot <id> [--why <what it is for>]` — when what you need is not in the read: save a fresh picture of the window, open it, and press what stands at that place of it (its pixels from its top left), without moving the operator's mouse.\n- `hide app scroll (up|down|left|right|<ref>) [--amount <n>]` — scroll a list or bring an element into view; to reach a row, pass the ref of something in it.\n- `hide app type <text> [--ref <ref>]` / `hide app press <key> [--ref <ref>] [--final]` — type one line of text or press a key; text with line breaks goes with `fill`.\nRules:\n- Use refs first; only when what you need is not in the read, take a `hide app screenshot` and `hide app click --xy` in it.\n- Run `hide app read` before acting by ref, and check the re-read result (`changed`, new text, fresh refs) after every step instead of assuming an action worked.\n- When the operator asks to write or draft (e.g. \"써줘\"), use `hide app fill` and stop at the input box. When what they asked needs the last press too (e.g. \"보내줘\", submit, delete, pay), simply press its button (a key such as Return may not reach a window behind others): Hide shows the operator what will happen and where, and does it once after they say yes (`needs_confirm`; its `confirm:` line says how their answer comes). Do not ask them yourself first, and never run that step again. Everything else runs without asking.\n- Add `--final` when a press would reach other people or is hard to undo and its name does not say so (such as a link that posts the form); it only adds that question.\n- Say something was sent, submitted, deleted or paid only when its `screen step` line says `done`; for `unconfirmed` say you could not see it and ask them to check.\n- A step refused `send_by_user` is the operator's: ask them to press it themselves.\n- If an action returns `needs_physical`, Hide itself asks the operator to let it click or scroll with the real mouse for that step; its `screen:` line says how their answer reaches you. Never retry the step on your own: if they allow, Hide does it, and `hide app read` shows the result and its `screen step` line. Hide does not type or press keys with the real keyboard: for those, its `screen:` line says to ask the operator.\n- If an action is refused `unconfirmed`, it may have taken effect: run `hide app read` and check before anything else.\n- `--app` takes an app's exact name; a refusal lists the open apps' names to pick from.\n- `fill` over words Hide did not write is refused `replaces_text`: add `--replace` when what the operator asked already means replacing them, else ask them once.\n- If you are unsure which window, chat, or element is meant, ask the operator once instead of guessing, with the names they can tell apart as choices (`hide thread ask \"<question>\" --option <answer> ...`); never ask the same thing again.\n- When you already have a command or a connection for this app or tab, read and handle many items there; what is done on the screen itself goes through `hide app`. Hide cannot hold a press there, so through a command or a connection ask the operator once in this conversation before anything hard to undo (sending, submitting, deleting, paying), saying exactly what and where; a step that may have run is never made again another way.\n</asked-over>"
     )
 }
 
@@ -1232,12 +1239,13 @@ impl Runtime {
         true
     }
 
-    /// `×` on a thread's question in its `확인할 것` (무시하기), or
-    /// `되돌리기` on one folded: the question leaves 내 차례, 쉬는 중, the
-    /// thread's tray and its agent's list, or comes back, as a session's does
-    /// (final.html 4). Only the question the thread holds now folds, never a
-    /// card that waits or a session's call, which their answer ends; past
-    /// the cap a fold makes room as [`ThreadLine::fold`] says.
+    /// `×` on a thread's question or session call in its `확인할 것`
+    /// (무시하기), or `되돌리기` on one folded: it leaves 내 차례, 쉬는 중,
+    /// the thread's tray and its agent's list, or comes back, as a session's
+    /// does (final.html 4). The question the thread holds and any session call
+    /// fold, never a card that waits or a mission's question, which their
+    /// answer ends; past the cap a fold makes room as [`ThreadLine::fold`]
+    /// says.
     fn desk_ask_fold(&mut self, payload: &AskFoldPayload) -> bool {
         let Some((thread, item)) = threads::ask_of(&payload.id) else {
             return refused("invalid_request");
@@ -1252,10 +1260,17 @@ impl Runtime {
             }
         } else {
             let facts = self.desk_thread_facts_of(thread);
-            let holds = self
-                .desk_thread_question(line, &facts)
-                .is_some_and(|question| question.id == payload.id);
-            if !holds {
+            let page = self.desk_thread_page_question(line, &facts);
+            let foldable = (page.folds
+                && page
+                    .question
+                    .as_ref()
+                    .is_some_and(|question| question.id == payload.id))
+                || page
+                    .held
+                    .as_ref()
+                    .is_some_and(|question| question.id == payload.id);
+            if !foldable {
                 return refused("ask_not_open");
             }
         }
@@ -1455,14 +1470,17 @@ impl Runtime {
             surface,
             source,
             context,
+            pick,
         } = from;
         let bot = self.desk.bots.live(bot)?.id.clone();
         // A source conversation runs on the bot's own settings and leaves
-        // the room box's pick for the box's next post (review S3).
-        let selection = if source.is_some() {
-            self.desk_post_selection(&bot, None)
-        } else {
-            self.desk_box_selection(&bot)
+        // the room box's pick for the box's next post (review S3); the
+        // hotkey's first message on what its small window showed, when it
+        // sent a pick (`DeskThreadSend::pick`).
+        let selection = match (source, pick) {
+            (Some(_), Some(pick)) => pick,
+            (Some(_), None) => self.desk_post_selection(&bot, None),
+            (None, _) => self.desk_box_selection(&bot),
         };
         let thread = self.desk_thread_from_post(Post {
             initial,
@@ -1799,6 +1817,7 @@ impl Runtime {
             author,
             intent,
             context,
+            pick,
         } = answering;
         let selected = self.desk.stored.selection.agent;
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
@@ -1819,8 +1838,13 @@ impl Runtime {
         }
         // Thread 1 moved from a `desk.json` that named no agent takes the
         // box's on its first reply once the reply is admitted, and keeps it.
-        let agent = line.agent.or(selected).ok_or("no_agent")?;
-        let profile = line.profile.clone();
+        let (agent, profile) = match pick.and_then(|pick| Some((pick.agent?, pick.profile))) {
+            Some((agent, profile)) => (agent, profiles::kept(profile)),
+            None => (
+                line.agent.or(selected).ok_or("no_agent")?,
+                line.profile.clone(),
+            ),
+        };
         let stopped = self.desk_message_agent(agent, profile.as_deref(), true, false)?;
         let kind = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text);
         // A reply pressed on the question card is its answer whatever its
@@ -1849,7 +1873,10 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
-        line.agent = Some(agent);
+        // Thread 1 moved with no agent takes the one it was admitted on; a
+        // hotkey message's pick moves its thread only at its own turn
+        // (`desk_hotkey_switch`).
+        line.agent.get_or_insert(agent);
         // A reply can release a process stop, but words alone cannot
         // prove that the account signed in again.
         if stopped.is_some() || line.held() && line.stopped != Some(ThreadStopped::SignIn) {
@@ -2851,12 +2878,19 @@ impl Runtime {
         let Some(thread) = payload.thread else {
             return self.desk_select_next(payload);
         };
-        if payload.agent.is_some() {
-            return refused("desk_thread_agent");
-        }
         let Some(line) = self.desk.threads.line(thread) else {
             return refused("thread_not_found");
         };
+        // Only the small window's bar names an agent, and with it the whole
+        // choice its next messages carry; any other box changes what the
+        // conversation runs on now, as every thread's does.
+        if let Some(agent) = payload.agent {
+            return if line.source == Some(crate::model::DeskThreadSource::Hotkey) {
+                self.desk_hotkey_choose(thread, agent, payload)
+            } else {
+                refused("desk_thread_agent")
+            };
+        }
         let Some(agent) = line.agent else {
             return refused("no_agent");
         };
@@ -2871,11 +2905,36 @@ impl Runtime {
         let Some(line) = self.desk.threads.line(thread) else {
             return refused("thread_not_found");
         };
+        let model = payload.model.or(line.model.clone());
+        let effort = payload.effort.or(line.effort.clone());
+        let changed = self.desk_thread_run_on(thread, agent, model, effort) || switched;
+        // Changed in the conversation's own box after the small window's bar
+        // chose: the last choice stands, so the bar shows this one.
+        if changed
+            && let Some(line) = self.desk.threads.line_mut(thread)
+            && line.next.take().is_some()
+        {
+            self.desk.threads.changed(thread);
+        }
+        changed
+    }
+
+    /// Thread `thread`, of `agent`, runs on `model` and `effort` from now:
+    /// told to its process while it holds a seat, kept for its next open,
+    /// and written as the conversation's model line. Whether either changed.
+    fn desk_thread_run_on(
+        &mut self,
+        thread: u64,
+        agent: AdapterId,
+        model: Option<String>,
+        effort: Option<String>,
+    ) -> bool {
+        let Some(line) = self.desk.threads.line(thread) else {
+            return false;
+        };
         let (before_model, before_effort) = (line.model.clone(), line.effort.clone());
-        let model = payload.model.or(before_model.clone());
-        let effort = payload.effort.or(before_effort.clone());
         if model == before_model && effort == before_effort {
-            return switched;
+            return false;
         }
         // A process still opening takes it after its open, in order
         // (mission-132: one opened ahead of a message took the old pick).
@@ -2912,7 +2971,7 @@ impl Runtime {
             }
         }
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
-            return refused("thread_not_found");
+            return false;
         };
         let id = body.conversation.next_id();
         body.conversation.push(DeskItem::Model {
@@ -2965,6 +3024,104 @@ impl Runtime {
         self.desk.threads.unbind_choice(thread);
         self.desk.threads.changed(thread);
         Ok(true)
+    }
+
+    /// The hotkey conversation's own choice, made in its small window's bar
+    /// and whole as the bar shows it: `agent` with the profile, model and
+    /// effort beside it, kept as what its next messages carry
+    /// (`ThreadLine::next`). Nothing runs on it until such a message's own
+    /// turn (`desk_hotkey_switch`), and nothing of its bot's settings or its
+    /// room's box moves. Only an agent the bot can offer is chosen. Whether
+    /// it changed.
+    fn desk_hotkey_choose(
+        &mut self,
+        thread: u64,
+        agent: AdapterId,
+        payload: SelectPayload,
+    ) -> bool {
+        if self.desk_agent_state(agent) == DeskAgentState::Off {
+            return refused("agent_not_offered");
+        }
+        if [&payload.model, &payload.effort, &payload.profile]
+            .into_iter()
+            .flatten()
+            .any(|value| value.len() > crate::model::DESK_BOT_VALUE_BYTES)
+        {
+            return refused("desk_bot_value_long");
+        }
+        let next = crate::model::DeskSelection {
+            agent: Some(agent),
+            model: payload.model,
+            effort: payload.effort,
+            profile: profiles::kept(payload.profile),
+        };
+        let Some(line) = self.desk.threads.line_mut(thread) else {
+            return refused("thread_not_found");
+        };
+        if line.next.as_ref() == Some(&next) {
+            return false;
+        }
+        line.next = Some(next);
+        self.desk.threads.changed(thread);
+        true
+    }
+
+    /// A hotkey message's turn starts on the pick it was sent with
+    /// (`DeskHotkeyAsk::pick`): its conversation moves to it now, at that
+    /// message's own turn and never earlier, so the messages before it run
+    /// where they were sent and a refused one moves nothing; what the bar
+    /// chose since for later messages (`ThreadLine::next`) stays. Another
+    /// model or effort is told as any thread's is (`desk_thread_run_on`).
+    /// Another agent or profile drops the session as a profile switch does
+    /// (`desk_thread_profile`): the next process opens a new session that
+    /// carries the conversation, and a line in it says so. So does going
+    /// back to the agent's own default model or effort, which no setting of
+    /// a session names. Every other thread keeps the agent it was posted
+    /// with (D-10).
+    pub(super) fn desk_hotkey_switch(&mut self, thread: u64, pick: &crate::model::DeskSelection) {
+        let Some(agent) = pick.agent else {
+            return;
+        };
+        let profile = profiles::kept(pick.profile.clone());
+        let Some(line) = self.desk.threads.line(thread) else {
+            return;
+        };
+        let other_agent = line.agent != Some(agent);
+        let moved = other_agent || line.profile != profile;
+        let to_default = (line.model.is_some() && pick.model.is_none())
+            || (line.effort.is_some() && pick.effort.is_none());
+        if !moved && !to_default {
+            self.desk_thread_run_on(thread, agent, pick.model.clone(), pick.effort.clone());
+            return;
+        }
+        let name = profile
+            .as_deref()
+            .map(|id| self.desk_profile_name(agent, id));
+        let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
+            return;
+        };
+        line.agent = Some(agent);
+        line.profile = profile;
+        line.profile_name.clone_from(&name);
+        line.model.clone_from(&pick.model);
+        line.effort.clone_from(&pick.effort);
+        line.session = None;
+        let id = body.conversation.next_id();
+        body.conversation.push(if moved {
+            DeskItem::Profile {
+                id,
+                name,
+                agent: other_agent.then_some(agent),
+            }
+        } else {
+            DeskItem::Model {
+                id,
+                model: pick.model.clone(),
+                effort: pick.effort.clone(),
+            }
+        });
+        self.desk.threads.unbind_choice(thread);
+        self.desk.threads.changed(thread);
     }
 
     /// The agent, model and effort bot `payload.bot`'s next post takes;

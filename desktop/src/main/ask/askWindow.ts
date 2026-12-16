@@ -5,6 +5,7 @@
 import type { Rectangle } from "electron";
 import { ASK_PARAM, ASK_WINDOW, CARD_SHADOW } from "../../../../web/src/hostAsk";
 import { isInterfaceLanguage } from "../../../../web/src/i18n/locale";
+import { onScreen, workAreaOf, type Place } from "./places";
 
 /**
  * The small window's address: the daemon URL the main window loads (its
@@ -73,6 +74,18 @@ export function askWindowBounds({ pointer, beside }: AskPlace, workArea: Rectang
     pointer.x + FROM_POINTER.x + width <= right ? pointer.x + FROM_POINTER.x : pointer.x - FROM_POINTER.x - width,
     pointer.y + FROM_POINTER.y + room <= bottom ? pointer.y + FROM_POINTER.y : pointer.y - FROM_POINTER.y - tall,
   );
+}
+
+/**
+ * Where the small window opens once the operator dragged it (`places.ts`): its card's top left where they put it, its
+ * height the page's, moved the least it takes to stand whole on a screen as it grows.
+ */
+export function askWindowAt(card: Place, workAreas: readonly Rectangle[], height: number = ASK_WINDOW.initialHeight): Rectangle {
+  const wanted = Math.round(Math.min(Math.max(height, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight));
+  // No taller than the work area it stands on: a display with less room than the card would leave its foot off it.
+  const area = workAreaOf({ x: card.x, y: card.y, width: ASK_WINDOW.width, height: wanted }, workAreas);
+  const tall = area ? Math.min(wanted, area.height) : wanted;
+  return windowOf(onScreen({ x: card.x, y: card.y, width: ASK_WINDOW.width, height: tall }, workAreas));
 }
 
 /** Whether the small window at `window` stands above the region or element it opened beside, whose name then goes below. */

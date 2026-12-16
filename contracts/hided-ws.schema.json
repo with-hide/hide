@@ -1754,6 +1754,13 @@
                     "window_id": { "type": "string" }, "title": { "type": "string" }
                   }
                 },
+                "pick": {
+                  "type": "object", "additionalProperties": false,
+                  "properties": {
+                    "agent": { "type": ["string", "null"] }, "model": { "type": ["string", "null"] },
+                    "effort": { "type": ["string", "null"] }, "profile": { "type": ["string", "null"] }
+                  }
+                },
                 "intent": { "type": "string", "maxLength": 128 }
               }
             },

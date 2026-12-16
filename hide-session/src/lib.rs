@@ -1597,11 +1597,15 @@ fn parse_claude_line(item: &Value, reply: &dyn Fn() -> CommandReply) -> LineResu
         Err(reason) => return LineResult::Skip(reason),
     };
     if role == "assistant" {
+        let text = strip_codex_citations(&text);
+        if text.trim().is_empty() {
+            return LineResult::Ignore;
+        }
         return LineResult::Event(ConversationEvent::new(
             role,
             EventKind::Assistant,
             timestamp,
-            text,
+            text.into_owned(),
         ));
     }
     let origin_is_human = item.pointer("/origin/kind").and_then(Value::as_str) == Some("human");
@@ -1823,11 +1827,15 @@ fn parse_codex_line(item: &Value) -> LineResult {
         Err(reason) => return LineResult::Skip(reason),
     };
     if role == "assistant" {
+        let text = strip_codex_citations(&text);
+        if text.trim().is_empty() {
+            return LineResult::Ignore;
+        }
         return LineResult::Event(ConversationEvent::new(
             role,
             EventKind::Assistant,
             timestamp,
-            text,
+            text.into_owned(),
         ));
     }
     if role == "system" {
@@ -1981,6 +1989,51 @@ const MEMORY_TAGS: &[&str] = &[
 
 fn has_injected_prefix(text: &str) -> bool {
     injected_len(text.trim_start()).is_some()
+}
+
+/// Removes Codex's `<oai-mem-citation>...</oai-mem-citation>` memory citation
+/// blocks from assistant text. Codex appends these XML blocks to its rollout
+/// transcript when memory is active and hides them in its own UI; an unclosed
+/// trailing block (while streaming) is dropped too. Inline mentions wrapped in
+/// backticks are left intact.
+pub(crate) fn strip_codex_citations(text: &str) -> std::borrow::Cow<'_, str> {
+    const OPEN: &str = "<oai-mem-citation>";
+    const CLOSE: &str = "</oai-mem-citation>";
+    if !text.contains(OPEN) {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    let mut stripped = false;
+    while let Some(at) = rest.find(OPEN) {
+        let before = &rest[..at];
+        if before.ends_with('`') {
+            out.push_str(&rest[..at + OPEN.len()]);
+            rest = &rest[at + OPEN.len()..];
+            continue;
+        }
+        stripped = true;
+        out.push_str(before.trim_end_matches([' ', '\t']));
+        let after_open = &rest[at + OPEN.len()..];
+        if let Some(end) = after_open.find(CLOSE) {
+            rest = &after_open[end + CLOSE.len()..];
+            if out.ends_with('\n') && rest.starts_with('\n') {
+                rest = &rest[1..];
+            } else if out.is_empty() {
+                rest = rest.trim_start_matches(['\r', '\n']);
+            }
+        } else {
+            rest = "";
+            break;
+        }
+    }
+    if !stripped {
+        return std::borrow::Cow::Borrowed(text);
+    }
+    out.push_str(rest);
+    let trimmed_len = out.trim_end().len();
+    out.truncate(trimmed_len);
+    std::borrow::Cow::Owned(out)
 }
 
 /// `text` without the injected blocks it begins with, and the whitespace

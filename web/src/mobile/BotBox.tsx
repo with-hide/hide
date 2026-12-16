@@ -5,7 +5,7 @@
 // computer that takes them it attaches files as the reply bar does, with the
 // reply bar's own parts and uploads (`Attachments.tsx`, `uploads.ts`).
 
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { agentProductName } from "../agentAdapters";
 import { PhoneContextMeter } from "../components/desk/context-meter";
 import { agentContinues, ContinueWith } from "../components/desk/continue-with";
@@ -126,6 +126,7 @@ const NO_AGENTS: readonly DeskAgent[] = [];
  */
 export function BotBoxComposer({ box, placeholder, label, agent = null, bar = null, pickFirst = false, sends = true, context = null, tray = null, blocked = null, agents = NO_AGENTS, waiting = false }: { box: BotBox; placeholder: string; label: string; agent?: string | null; /** The tray over a thread's box (`ThreadAsks`), directly over the field and tucked behind its top edge, as over the desktop's. */ tray?: ReactNode; /** The box's agent bar (`useBotBar`), under its words as on the desktop. */ bar?: ReactNode; /** No agent chosen: the line under the box asks for one and nothing is sent until one is. */ pickFirst?: boolean; /** Whether send goes now (`useBotBar`): it waits while the chosen agent takes no message. */ sends?: boolean; context?: DeskContextUsage | null; /** What holds the conversation's agent up, that only a person can undo. */ blocked?: DeskThreadBlocked | null; /** The agents another can be picked from; none from a computer that takes no pick from the phone. */ agents?: readonly DeskAgent[]; /** Messages wait on the computer for the block to lift. */ waiting?: boolean }) {
   const { t, i18n } = useInterfaceTranslation();
+  const [composing, setComposing] = useState(false);
   const key = boxKey(box);
   const draft = usePhone((s) => s.botDrafts[key]);
   const text = draft?.text ?? "";
@@ -162,7 +163,7 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
-        {tray}
+        {composing ? null : tray}
         <div className="relative min-w-0">
         <Composer
           value={text}
@@ -173,7 +174,13 @@ export function BotBoxComposer({ box, placeholder, label, agent = null, bar = nu
           disabled={!connected}
           lead={takesFiles ? <AttachButton disabled={!connected} onPick={() => { void pickFiles().then((picked) => attachPicked(key, picked)); }} /> : undefined}
           sendDisabled={!connected || busy || !(sends || blocked !== null) || !says || !filesReady || tooLong}
-          input={{ "aria-label": label, "aria-invalid": tooLong || undefined, "data-phone-bot-input": key }}
+          input={{
+            "aria-label": label,
+            "aria-invalid": tooLong || undefined,
+            "data-phone-bot-input": key,
+            onFocus: () => setComposing(true),
+            onBlur: () => setComposing(false),
+          }}
           send={{ "data-phone-bot-send": sending ? "sending" : "true", ...(stuck ? { "aria-label": t("desk.talk.sendWaits") } : {}) }}
         />
         </div>

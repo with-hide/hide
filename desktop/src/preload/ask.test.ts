@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
 import type { HideAskBridge } from "../../../web/src/hostAsk";
 
 type Listener = (event: unknown, value: unknown) => void;
@@ -19,7 +19,7 @@ describe("the small window's preload", () => {
     await import("./ask");
     const api = world.api as HideAskBridge;
     expect(world.name).toBe("hideAsk");
-    expect(Object.keys(api).sort()).toEqual(["card", "close", "drawn", "endPicking", "onUpdate", "openHide", "openSettings", "setHeight", "typed"]);
+    expect(Object.keys(api).sort()).toEqual(["activity", "card", "close", "drawn", "endPicking", "move", "onUpdate", "openHide", "openSettings", "setHeight", "typed"]);
     const box = { x: 20, y: 12, width: 382, height: 128, held: false };
     api.drawn("p1");
     api.typed();
@@ -30,7 +30,10 @@ describe("the small window's preload", () => {
     api.card(box);
     api.setHeight(300);
     api.setHeight(Number.NaN);
-    expect(world.sent).toEqual([[ASK_DRAWN_CHANNEL, "p1"], [ASK_TYPED_CHANNEL], [ASK_END_PICKING_CHANNEL], [ASK_CLOSE_CHANNEL], [ASK_OPEN_HIDE_CHANNEL], [ASK_OPEN_SETTINGS_CHANNEL], [ASK_CARD_CHANNEL, box], [ASK_HEIGHT_CHANNEL, 300]]);
+    api.move("start");
+    api.move("end");
+    api.activity({ working: true, asking: "desk:4:9" });
+    expect(world.sent).toEqual([[ASK_DRAWN_CHANNEL, "p1"], [ASK_TYPED_CHANNEL], [ASK_END_PICKING_CHANNEL], [ASK_CLOSE_CHANNEL], [ASK_OPEN_HIDE_CHANNEL], [ASK_OPEN_SETTINGS_CHANNEL], [ASK_CARD_CHANNEL, box], [ASK_HEIGHT_CHANNEL, 300], [ASK_MOVE_CHANNEL, "start"], [ASK_MOVE_CHANNEL, "end"], [ASK_ACTIVITY_CHANNEL, { working: true, asking: "desk:4:9" }]]);
   });
 
   it("asks for the current state once it listens, and hands on only updates the contract reads", async () => {

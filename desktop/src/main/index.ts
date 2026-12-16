@@ -13,9 +13,10 @@ import { HostLanguage, languageFile } from "./language";
 import { recordUncaught } from "./uncaught";
 import { APP_ID } from "./notificationPermission";
 import { registerRemoteScheme } from "./remoteScreens";
-import { type AdWindow, AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
+import { type AdRect, type AdWindow, AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
+import { AskPlaces, placesFile } from "./ask/places";
 import { AppNotes, appNotesFile } from "./ask/notes/appNotes";
 import { MiniWindow } from "./ask/mini/miniWindow";
 import { confirmWords, FinalJournal, HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
@@ -25,7 +26,10 @@ import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
 import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
-import { macAppIcon } from "./ask/capture";
+import { macAppIcon, readerPicture, windowPicture } from "./ask/capture";
+import { MacHitTester, WinHitTester } from "./ask/act/hit";
+import { Shots } from "./ask/act/shots";
+import { ProcessInstances } from "./ask/physical/instance";
 import type { AskArrowItem, AskHotkeyItem } from "./menu";
 import { arrowFile, makeArrowWindow, PressArrow } from "./ask/act/arrowWindow";
 
@@ -76,6 +80,8 @@ if (!app.requestSingleInstanceLock()) {
   let ask: AskHost | null = null;
   let act: ActHost | null = null;
   let mini: MiniWindow | null = null;
+  /** Reads which run of an app a process is, for the real mouse's leave (`ask/physical/instance.ts`). */
+  let instances: ProcessInstances | null = null;
   let headed: HeadedAgentDesktop | null = null;
   let screenControl: Takeover | null = null;
   let hotkey: AskHotkey | null = null;
@@ -115,6 +121,7 @@ if (!app.requestSingleInstanceLock()) {
     const stopping = headed;
     if (stopping) host.holdQuitFor(restored.then(() => stopping.stop()));
     if (ask) host.holdQuitFor(ask.stop());
+    if (instances) host.holdQuitFor(instances.stop());
     tray?.destroy();
     globalShortcut.unregisterAll();
     host.quit();
@@ -179,8 +186,18 @@ if (!app.requestSingleInstanceLock()) {
         const notes = new AppNotes({ file: appNotesFile(app.getPath("userData")), on: askOn, log, changed: () => learned.tell() });
         const learned = host.serveAppNotes(notes);
         const passThrough = (window: AdWindow) => ask?.passesMouse(window) ?? false;
+        // The pictures `hide app screenshot` keeps, for this run alone: the folder is emptied as it starts.
+        const shots = new Shots(path.join(app.getPath("userData"), "ask-screenshots"));
+        // A window's own pixels per unit: 1 on Windows, whose unit is the pixel; its display's scale on macOS, whose unit is the point.
+        const pixelsOf = (frame: AdRect) => (process.platform === "win32" ? 1 : screen.getDisplayMatching(frame).scaleFactor);
+        const hitFailed = (fields: { code: number | null; timed_out: boolean }) => log.event("ask.act_hit_failed", fields);
+        // The reader's id of one of Hide's own windows: its window number on macOS, its handle on Windows.
+        const readerId = (window: BrowserWindow): string => `w-${process.platform === "win32" ? window.getNativeWindowHandle().readBigUInt64LE() : window.getMediaSourceId().split(":")[1]}`;
+        // Hide's small windows a background press goes through: the idle pick overlay, the small window, its pill and the mini; its main window covers as any window does.
+        const seeThrough = (window: AdWindow) => passThrough(window) || BrowserWindow.getAllWindows().some((own) => !own.isDestroyed() && (ask?.isSmall(own) || mini?.owns(own)) && readerId(own) === window.id);
         act = new ActHost({
           passThrough,
+          seeThrough,
           on: askOn,
           platform: process.platform,
           ownPid: process.pid,
@@ -191,6 +208,12 @@ if (!app.requestSingleInstanceLock()) {
           log,
           marker: arrow,
           notes,
+          shots: {
+            store: shots,
+            take: (window) => windowPicture(window, pixelsOf(window.bounds)),
+            fromFile: (file, window) => readerPicture(file, window.bounds, pixelsOf(window.bounds)),
+          },
+          hits: process.platform === "darwin" ? new MacHitTester(hitFailed) : process.platform === "win32" ? new WinHitTester(path.join(app.getPath("userData"), "ask-helpers"), () => readerEnvironment(env.inherited), hitFailed) : null,
         });
         // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
         const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`, process.platform === "darwin" ? new MacStack() : null, displays, passThrough);
@@ -210,8 +233,12 @@ if (!app.requestSingleInstanceLock()) {
           toDip: (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point),
         });
         const shownMini = mini;
+        instances = new ProcessInstances(process.platform, () => readerEnvironment(env.inherited));
+        const started = instances;
         takeover = new Takeover({
           ownPid: process.pid,
+          instanceOf: (pid) => started.of(pid),
+          conversationGone: (conversationId) => actHost.ended(conversationId),
           act: actHost,
           miniShowing: (id, ms) => shownMini.showing(id, "using", ms),
           run: (action, stop) =>
@@ -242,6 +269,7 @@ if (!app.requestSingleInstanceLock()) {
           frames: process.platform === "win32" ? new WindowFrames(() => readerEnvironment(env.inherited)) : null,
           stack: standing,
           notes,
+          places: new AskPlaces(placesFile(app.getPath("userData")), log),
           appIcon: standing && (async (pid) => {
             const file = await standing.appPath(pid);
             return file === null ? null : macAppIcon(file);
@@ -266,6 +294,7 @@ if (!app.requestSingleInstanceLock()) {
           },
           off: () => {
             ask?.turnOff();
+            act?.off();
             // What waited for the operator's word goes with it, its question taken off its thread, and so does the press's arrow.
             host.endScreenAsks(screenControl?.off() ?? []);
             arrow?.stop();
