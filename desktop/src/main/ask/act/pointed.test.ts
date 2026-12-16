@@ -29,9 +29,14 @@ function tree(world: World): AdNode {
     available_actions: ["Click", "Select"],
     states: world.opened === ref ? ["selected"] : [],
     bounds: { x: 10, y, width: 180, height: 28 },
-    children: [{ role: "statictext", value: name, bounds: { x: 40, y: y + 6, width: 80, height: 16 } }],
+    children: [
+      { role: "statictext", value: name, bounds: { x: 40, y: y + 6, width: 80, height: 16 } },
+      // The same button on every row, where a chat list has one.
+      ...(world.buttons ? [{ ref_id: `${ref}:star`, role: "button", name: "Star", available_actions: ["Click"], bounds: { x: 160, y: y + 4, width: 20, height: 20 } }] : []),
+    ],
   });
   const [first, second] = world.rows ?? ["general", "random"];
+  const shift = world.shift ?? 0;
   return {
     ref_id: "@s:root",
     role: "window",
@@ -45,7 +50,7 @@ function tree(world: World): AdNode {
         name: "Channels",
         available_actions: ["Click"],
         bounds: { x: 0, y: 40, width: 200, height: 400 },
-        children: [row(first, 80, "@s:r1"), row(second, 120, "@s:r2")],
+        children: [row(first, 80 + shift, "@s:r1"), row(second, 120 + shift, "@s:r2")],
       },
       // A canvas that takes clicks, its OK button drawn off its middle (pressing the canvas would miss it), in a box of its very place, as apps nest them.
       { role: "group", name: "", bounds: { x: 200, y: 0, width: 600, height: 600 }, children: [{ role: "image", name: "", bounds: { x: 400, y: 400, width: 200, height: 100 }, children: [{ ref_id: "@s:canvas", role: "image", name: "", available_actions: ["Click"], bounds: { x: 400, y: 400, width: 200, height: 100 } }] }] },
@@ -64,8 +69,10 @@ type World = {
   ink?: { x: number; y: number; width: number; height: number; shade: number }[];
   /** The app's capture gives no picture. */
   noCapture?: boolean;
-  /** The next read stops short, as one its time cut does. */
-  cut?: boolean;
+  /** The list scrolled by this many points. */
+  shift?: number;
+  /** Each row holds the same small button. */
+  buttons?: boolean;
   presses: string[];
   posted: PhysicalPoint[];
   hits: PhysicalPoint[];
@@ -107,11 +114,7 @@ function harness(platform: NodeJS.Platform = "darwin", world: Partial<World> = {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "ask-shots-"));
   const store = new Shots(dir);
   made.push(dir);
-  const snapshot = (): AdSnapshot => {
-    const complete = !w.cut;
-    w.cut = false;
-    return { app: "Slack", snapshot_id: "s", complete, tree: tree(w) };
-  };
+  const snapshot = (): AdSnapshot => ({ app: "Slack", snapshot_id: "s", complete: true, tree: tree(w) });
   // The picture as drawn, twice the window's size, as a Retina display draws it.
   const picture = (): Picture => drawn(w);
   const reader = {
@@ -202,7 +205,8 @@ function drawn(w: World): Picture {
   };
   const paint = (node: AdNode) => {
     const words = `${node.name ?? ""}${node.value ?? ""}`;
-    if (node.bounds && words) fill(node.bounds, shadeOf(words));
+    // A part and the words in it are drawn in shades of their own, as text stands out from its row.
+    if (node.bounds && words) fill(node.bounds, shadeOf(`${node.role} ${words}`));
     (node.children ?? []).forEach(paint);
   };
   paint(tree(w));
@@ -221,8 +225,8 @@ function standing(root: AdNode, point: PhysicalPoint): Hit {
   return { parts: line, window: root.bounds! };
 }
 
-/** How a store test's pictures were taken, with no read kept. */
-const KEPT = { way: "app", read: null } as const;
+/** How a store test's pictures were taken. */
+const KEPT = "app";
 
 const status = (result: ActResult) => (result.status === "refused" ? `refused ${result.code}` : result.status);
 
@@ -413,17 +417,16 @@ describe("what stands at the place, and whether it is the picture's window still
 });
 
 describe("what stood at the place in the picture, held to right before the press", () => {
-  it("presses the row the picture showed there though the clock and another row changed, with no new picture", async () => {
+  it("presses the row the picture showed there though the clock and another row changed, by one new picture", async () => {
     const h = harness();
     const shot = await h.shoot();
-    const takes = h.world.takes;
+    const takes = h.world.takes!;
     h.world.clock = "9:42";
     h.world.rows = ["general", "random 3"];
     const result = await h.act({ kind: "click", xy: { x: 200, y: 184 }, shot: shot.id });
     expect(result).toMatchObject({ status: "ok", found: { role: "treeitem", name: "general" } });
     expect(h.world.presses).toEqual(["@s:r1"]);
-    // A row that says words is held to by the read kept with the picture: no second capture.
-    expect(h.world.takes).toBe(takes);
+    expect(h.world.takes).toBe(takes + 1);
   });
 
   it("presses nothing when another row came to stand where the picture showed the one pointed at", async () => {
@@ -434,20 +437,35 @@ describe("what stood at the place in the picture, held to right before the press
     const result = await h.act({ kind: "click", xy: { x: 200, y: 184 }, shot: shot.id });
     expect(result).toMatchObject({ status: "refused", code: "changed_since_picture", found: { name: "random" } });
     expect(result.status === "refused" && result.nextAction).toContain("hide app screenshot");
+    expect(result.status === "refused" && result.nextAction).toContain("changes again right after a new picture");
     expect(h.world.presses).toEqual([]);
   });
 
-  it("holds a row by its pixels where the read with the picture stopped short", async () => {
-    const h = harness("darwin", { cut: true });
+  it("holds a row's button to its row: the same button of another row there is another press", async () => {
+    const h = harness("darwin", { buttons: true });
     const shot = await h.shoot();
-    h.world.clock = "9:42";
-    expect(status(await h.act({ kind: "click", xy: { x: 200, y: 184 }, shot: shot.id }))).toBe("ok");
-    expect(h.world.presses).toEqual(["@s:r1"]);
-    const replaced = harness("darwin", { cut: true });
-    const again = await replaced.shoot();
-    replaced.world.rows = ["random", "general"];
-    expect(await replaced.act({ kind: "click", xy: { x: 200, y: 184 }, shot: again.id })).toMatchObject({ status: "refused", code: "changed_since_picture" });
-    expect(replaced.world.presses).toEqual([]);
+    h.world.rows = ["random", "general"];
+    // The first row's button, at (170, 94): the second row's button stands there now, alike in every pixel of its own.
+    expect(await h.act({ kind: "click", xy: { x: 340, y: 188 }, shot: shot.id })).toMatchObject({ status: "refused", code: "changed_since_picture", found: { role: "button" } });
+    expect(h.world.presses).toEqual([]);
+    const same = harness("darwin", { buttons: true });
+    const again = await same.shoot();
+    await same.act({ kind: "click", xy: { x: 340, y: 188 }, shot: again.id });
+    expect(same.world.presses).toEqual(["@s:r1:star"]);
+  });
+
+  it("presses nothing once the list scrolled by a point, or showed another row only while the picture was taken", async () => {
+    const scrolled = harness();
+    const shot = await scrolled.shoot();
+    scrolled.world.shift = 1;
+    expect(await scrolled.act({ kind: "click", xy: { x: 200, y: 184 }, shot: shot.id })).toMatchObject({ status: "refused", code: "changed_since_picture" });
+    // The list shows the other row first while the picture is taken, and is back as it was before and after.
+    const flicked = harness();
+    flicked.world.rows = ["random", "general"];
+    const picture = await flicked.shoot();
+    flicked.world.rows = ["general", "random"];
+    expect(await flicked.act({ kind: "click", xy: { x: 200, y: 184 }, shot: picture.id })).toMatchObject({ status: "refused", code: "changed_since_picture" });
+    expect([...scrolled.world.presses, ...flicked.world.presses]).toEqual([]);
   });
 
   it("holds a drawn button by the pixels around the place: a change there stops the press, one elsewhere on the canvas does not", async () => {
@@ -458,6 +476,8 @@ describe("what stood at the place in the picture, held to right before the press
       h.world.ink = [{ x: 410, y: 405, width: 20, height: 10, shade: 9 }];
       const elsewhere = await h.act({ kind: "click", xy: { x: 1000, y: 900 }, shot: shot.id });
       expect(platform === "darwin" ? elsewhere.status : h.world.posted).toEqual(platform === "darwin" ? "needs_physical" : [{ x: 500, y: 450, unit: "pixel" }]);
+      // The screen step the real mouse makes is held to the same part of the same picture.
+      if (elsewhere.status === "needs_physical") expect(elsewhere.physical).toMatchObject({ pointed: true, held: { shot: shot.id, area: { x: 478, y: 428, width: 44, height: 44 } } });
       const changed = harness(platform);
       const before = await changed.shoot();
       // The button at the place redrawn as another.
@@ -468,20 +488,22 @@ describe("what stood at the place in the picture, held to right before the press
     }
   });
 
-  it("presses nothing when no new picture came to compare a drawn place with", async () => {
+  it("tells the screen step whether its place still shows what the picture did", async () => {
+    const h = harness();
+    const shot = await h.shoot();
+    const held = { shot: shot.id, area: { x: 478, y: 428, width: 44, height: 44 } };
+    expect(await h.host.pictured(held)).toBe(true);
+    h.world.ink = [{ x: 495, y: 445, width: 10, height: 10, shade: 9 }];
+    expect(await h.host.pictured(held)).toBe(false);
+    expect(await h.host.pictured({ ...held, shot: "shot-gone" })).toBe(false);
+  });
+
+  it("presses nothing when no new picture came to compare the place with", async () => {
     const h = harness();
     const shot = await h.shoot();
     h.world.noCapture = true;
-    expect(await h.act({ kind: "click", xy: { x: 1000, y: 900 }, shot: shot.id })).toMatchObject({ status: "refused", code: "read_failed" });
+    expect(await h.act({ kind: "click", xy: { x: 200, y: 184 }, shot: shot.id })).toMatchObject({ status: "refused", code: "read_failed" });
     expect(h.world.presses).toEqual([]);
-  });
-
-  it("leaves the conversation's read as it was: its refs still press after a picture", async () => {
-    const h = harness();
-    expect((await h.act({ kind: "read" })).status).toBe("ok");
-    await h.shoot();
-    expect(status(await h.act({ kind: "click", ref: "@s:r2" }))).toBe("ok");
-    expect(h.world.presses).toEqual(["@s:r2"]);
   });
 });
 

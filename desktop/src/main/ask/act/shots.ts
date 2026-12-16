@@ -9,14 +9,14 @@
 // first, a file whose removal failed counted until it goes (principle 15);
 // the folder is emptied when the host starts, when Ask with a hotkey is
 // turned off and when the app quits. With each picture go what a press at a
-// place is held to (`held.ts`): its pixels' fingerprint, the way it was taken,
-// and the controls of the read made right before it.
+// place is held to (`held.ts`): its pixels' fingerprint and the way it was
+// taken.
 
 import fs from "node:fs";
 import path from "node:path";
 import type { AdRect } from "../agentDesktop";
 import type { PhysicalPoint } from "./contract";
-import type { Fingerprint, KeptRead } from "./held";
+import type { Fingerprint } from "./held";
 
 /** Pictures kept at once, across conversations. */
 export const MAX_SHOTS = 16;
@@ -43,8 +43,6 @@ export type Shot = Picture & {
   turn: number | undefined;
   window: { id: string; pid: number; bounds: AdRect };
   way: ShotWay;
-  /** The controls of the window's read made right before the picture, or null when none was made in time. */
-  read: KeptRead | null;
 };
 
 /** Why a picture is not one a point may go by. */
@@ -87,7 +85,7 @@ export class Shots {
    * earlier turns go too, and past `MAX_SHOTS` the oldest. Throws, keeping
    * nothing, when files it could not remove fill the cap.
    */
-  keep(picture: Picture, conversationId: string, turn: number | undefined, window: Shot["window"], held: Pick<Shot, "way" | "read">): Shot {
+  keep(picture: Picture, conversationId: string, turn: number | undefined, window: Shot["window"], way: ShotWay): Shot {
     this.sweep();
     this.expire();
     this.drop(this.kept.filter((one) => one.conversationId === conversationId && (one.turn !== turn || (one.window.id === window.id && one.window.pid === window.pid))));
@@ -103,10 +101,16 @@ export class Shots {
       this.drop([], [file]);
       throw error;
     }
-    const shot: Shot = { ...picture, id, at: this.now(), path: file, conversationId, turn, window: { id: window.id, pid: window.pid, bounds: { ...window.bounds } }, way: held.way, read: held.read };
+    const shot: Shot = { ...picture, id, at: this.now(), path: file, conversationId, turn, window: { id: window.id, pid: window.pid, bounds: { ...window.bounds } }, way };
     this.kept.push(shot);
     this.arm();
     return shot;
+  }
+
+  /** The picture `id`, whoever's it is: a screen step allowed later is held to the picture its click was pointed in. */
+  get(id: string): Shot | undefined {
+    this.expire();
+    return this.kept.find((one) => one.id === id);
   }
 
   /** The conversation's picture `id`, whatever window or turn it is of. */

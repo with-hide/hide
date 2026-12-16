@@ -245,6 +245,7 @@ if (!app.requestSingleInstanceLock()) {
             runScreenStep(action, tool, {
               stop,
               hardToUndo: (window, snapshot, target, point, ask) => actHost.hardToUndo(window, snapshot, target, point, ask),
+              pictured: (held) => actHost.pictured(held),
               avoid: (point) => shownMini.avoid(point),
               cursor: () => {
                 const at = screen.getCursorScreenPoint();

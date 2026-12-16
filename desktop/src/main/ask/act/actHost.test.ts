@@ -2899,7 +2899,7 @@ describe("ActHost's request, run by the screen step the operator allowed", () =>
       click: async (point) => void mouse.push([point.x, point.y]),
       wheel: async (point) => void mouse.push([point.x, point.y]),
     };
-    const outcome = await harness.host.exclusive(() => runScreenStep(step, tool, { hardToUndo: (at, snapshot, target, point, ask) => harness.host.hardToUndo(at, snapshot, target, point, ask), cursor: () => ({ x: 2, y: 3, unit: "point" }), stop: { stopped: false, restoring: false } }));
+    const outcome = await harness.host.exclusive(() => runScreenStep(step, tool, { hardToUndo: (at, snapshot, target, point, ask) => harness.host.hardToUndo(at, snapshot, target, point, ask), pictured: (held) => harness.host.pictured(held), cursor: () => ({ x: 2, y: 3, unit: "point" }), stop: { stopped: false, restoring: false } }));
     return { step, mouse, outcome };
   }
 

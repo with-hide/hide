@@ -22,7 +22,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { AdNode, AdSnapshot, AdWindow } from "../agentDesktop";
 import { pageAddress } from "../act/box";
-import type { PhysicalAction, PhysicalPoint } from "../act/contract";
+import type { PhysicalAction, PhysicalPoint, PlaceHeld } from "../act/contract";
 import type { AskBox } from "../act/reach";
 import { changedPart, lineTo, SCENE_PARTS, sceneOf } from "../act/scene";
 import { holds } from "../rect";
@@ -59,7 +59,7 @@ export type StepOutcome = {
 };
 
 /** The checks a step makes before it acts; a halt names the one that did not hold, so a system where one never holds shows which. */
-export const STEP_CHECKS = ["title", "address", "process", "frame", "shown", "covered", "point", ...SCENE_PARTS] as const;
+export const STEP_CHECKS = ["title", "address", "process", "frame", "shown", "covered", "point", "picture", ...SCENE_PARTS] as const;
 export type StepCheck = (typeof STEP_CHECKS)[number];
 
 /** The step's own failure codes; anything else in `code` is agent-desktop's error code (`AgentDesktopError.code`) or `unknown`. */
@@ -79,6 +79,8 @@ export type StepOptions = {
   stop: StopSignal;
   /** Whether a click on `target` of `window` at `point` is hard to undo, by the act host's own judge (`ActHost.hardToUndo`): the real mouse never makes such a step. */
   hardToUndo: (window: AdWindow, snapshot: AdSnapshot, target: AdNode, point: PhysicalPoint, ask: AskBox) => Promise<boolean>;
+  /** Whether the part of the screen a click named in a picture is held to still shows what the picture did (`ActHost.pictured`): the real mouse never clicks a place that changed since. */
+  pictured: (held: PlaceHeld) => Promise<boolean>;
   /** Moves the mini off `point` before anything else. */
   avoid?: (point: PhysicalPoint) => Promise<void>;
 };
@@ -156,6 +158,8 @@ export async function runScreenStep(action: ScreenAction, tool: HeadedTool, opti
     // The point last looked at is the point pressed: what stands over another says nothing of it.
     const changed = changedPart(asked, now.target) ?? (isDeepStrictEqual(now.point, point) ? null : "point");
     if (changed) throw new Halt("target_moved", changed);
+    // A click named in a picture goes only while its place shows what the picture did: a read alike says nothing of what is drawn there.
+    if (action.kind === "click" && action.held && !(await options.pictured(action.held))) throw new Halt("target_changed", "picture");
   };
   /**
    * Ends once the target window, in front, read as it was asked about and

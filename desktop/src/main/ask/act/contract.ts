@@ -173,6 +173,9 @@ export type PhysicalTarget = {
   complete: boolean;
 };
 
+/** What a click at a place is held to: the picture `shot` it was named in, and the part of the screen, in the act's unit, that must still show what the picture did. */
+export type PlaceHeld = { shot: string; area: { x: number; y: number; width: number; height: number } };
+
 /** Exact physical action `takeover` asks permission for and runs via `--headed`. */
 export type PhysicalAction =
   | {
@@ -190,6 +193,8 @@ export type PhysicalAction =
       mayHaveRun?: true;
       /** The point is the one the agent named in a picture (`click --xy`), not a place Hide chose in the element: the step goes there and nowhere else. */
       pointed?: true;
+      /** The picture the point was named in and the part of the screen the click is held to (`held.ts`): right before the mouse, that part must still show what the picture did. */
+      held?: PlaceHeld;
     }
   | {
       kind: "fill";
