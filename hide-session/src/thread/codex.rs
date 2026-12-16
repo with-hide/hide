@@ -120,7 +120,10 @@ fn message(payload: &Value, thread: &mut Thread) {
         Some("assistant") => {
             for part in content {
                 if let Some(text) = part["text"].as_str() {
-                    thread.agent(id, Part::Text(text));
+                    let text = crate::strip_codex_citations(text);
+                    if !text.is_empty() {
+                        thread.agent(id, Part::Text(&text));
+                    }
                 }
             }
         }
@@ -170,10 +173,12 @@ fn item(payload: &Value, paginated: bool, cwd: &str, thread: &mut Thread) {
     };
     match item["type"].as_str() {
         // A proposed plan, written in both modes, reads as the agent's text.
-        Some("Plan") => thread.agent(
-            Some(id),
-            Part::Text(item["text"].as_str().unwrap_or_default()),
-        ),
+        Some("Plan") => {
+            let text = crate::strip_codex_citations(item["text"].as_str().unwrap_or_default());
+            if !text.is_empty() {
+                thread.agent(Some(id), Part::Text(&text));
+            }
+        }
         // A legacy rollout writes only these few items, and its tools as
         // calls; the rest of its items repeat what a call already says.
         _ if !paginated => {}
@@ -849,5 +854,58 @@ mod tests {
         assert_eq!(updates.len(), 2);
         assert_eq!(updates[0]["title"], "ls");
         assert_eq!(updates[1]["content"][0]["content"]["text"], "app.js\n");
+    }
+
+    #[test]
+    fn codex_assistant_messages_strip_memory_citation_tags() {
+        let updates = read(&[
+            item(
+                "message",
+                json!({
+                    "role": "assistant",
+                    "content": [{
+                        "type": "output_text",
+                        "text": "이 구성 그대로 시작할까?\n<oai-mem-citation>\n<citation_entries>\nMEMORY.md:6-14|note=[baseline]\n</citation_entries>\n<rollout_ids>\n01a279e7-4102-76b2-be0d-413e6251219e\n</rollout_ids>\n</oai-mem-citation>"
+                    }]
+                }),
+            ),
+            item(
+                "message",
+                json!({
+                    "role": "assistant",
+                    "content": [{
+                        "type": "output_text",
+                        "text": "스트리밍 중\n<oai-mem-citation>\n<citation_entries>"
+                    }]
+                }),
+            ),
+            item(
+                "message",
+                json!({
+                    "role": "assistant",
+                    "content": [{
+                        "type": "output_text",
+                        "text": "태그 이름 `<oai-mem-citation>`은 그대로 남는다."
+                    }]
+                }),
+            ),
+            item(
+                "message",
+                json!({
+                    "role": "assistant",
+                    "content": [{
+                        "type": "output_text",
+                        "text": "<oai-mem-citation>\n<rollout_ids>only-citation</rollout_ids>\n</oai-mem-citation>"
+                    }]
+                }),
+            ),
+        ]);
+        assert_eq!(updates.len(), 3);
+        assert_eq!(updates[0]["content"]["text"], "이 구성 그대로 시작할까?");
+        assert_eq!(updates[1]["content"]["text"], "스트리밍 중");
+        assert_eq!(
+            updates[2]["content"]["text"],
+            "태그 이름 `<oai-mem-citation>`은 그대로 남는다."
+        );
     }
 }
