@@ -2440,7 +2440,7 @@ impl Runtime {
         let saved = self.desk.threads.changed_written(thread);
         self.order(Order::Seat(
             seat,
-            SeatOrder::Send(seat::Send {
+            SeatOrder::Send(Box::new(seat::Send {
                 receipt: if reporting { saved } else { None },
                 tag,
                 thread,
@@ -2465,7 +2465,7 @@ impl Runtime {
                 node,
                 ends: 0,
                 bot: opening.bot,
-            }),
+            })),
         ));
         // Hide AI reads the turn's start as a session's (PRD
         // bot-thread-analysis D-01, D-03).
@@ -4547,9 +4547,7 @@ impl Runtime {
         };
         let agents = catalog
             .into_iter()
-            .filter(|agent| {
-                selected.contains(&agent.id) || (agent.enabled && in_place(agent.id))
-            })
+            .filter(|agent| selected.contains(&agent.id) || (agent.enabled && in_place(agent.id)))
             .map(|agent| {
                 let id = agent.id;
                 let (state, detail) = if agent.enabled {
@@ -4735,9 +4733,16 @@ impl Runtime {
     pub(in crate::runtime) fn acp_test(&self, agent: AdapterId) -> AcpTest {
         use crate::model::DeskCommandsUnread as Why;
         if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
-            return AcpTest::Untested("Hide Bot is off, and Hide starts an agent only while it is on");
+            return AcpTest::Untested(
+                "Hide Bot is off, and Hide starts an agent only while it is on",
+            );
         }
-        let detail = || self.desk.agents.get(&agent).and_then(|(_, detail)| detail.clone());
+        let detail = || {
+            self.desk
+                .agents
+                .get(&agent)
+                .and_then(|(_, detail)| detail.clone())
+        };
         match self.desk_agent_state(agent) {
             DeskAgentState::Ready => {}
             DeskAgentState::CliMissing => {
@@ -5726,7 +5731,7 @@ mod tests {
     pub(super) fn sent(received: &Receiver<Order>) -> seat::Send {
         loop {
             match received.try_recv().expect("no Send order") {
-                Order::Seat(_, SeatOrder::Send(send)) => return send,
+                Order::Seat(_, SeatOrder::Send(send)) => return *send,
                 _ => continue,
             }
         }
@@ -6089,7 +6094,11 @@ mod tests {
         let (mut runtime, received) = runtime(root.path());
         let hermes = AdapterId::named("hermes").expect("the built-in file names [acp]");
         assert!(hermes.listed() && hermes.key().is_none());
-        assert!(event(&mut runtime, "desk_select", json!({"agent": "hermes"})));
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"agent": "hermes"})
+        ));
         say(&mut runtime, json!({"text": "what runs now?"}));
         sent(&received);
         opened(&mut runtime, hermes);
@@ -6102,7 +6111,10 @@ mod tests {
                 ..
             }
         ));
-        assert!(request(&mut runtime, "rm -rf /tmp/x").is_some(), "every time");
+        assert!(
+            request(&mut runtime, "rm -rf /tmp/x").is_some(),
+            "every time"
+        );
         assert_eq!(answers(&received), Vec::<Value>::new());
         assert_eq!(request(&mut runtime, "hide agent list"), None);
         assert_eq!(answers(&received), [selected("allow-once")]);
@@ -6144,7 +6156,13 @@ mod tests {
                 .expect("desk")
                 .agents
                 .iter()
-                .map(|agent| (agent.id.as_str().to_owned(), agent.label.clone(), agent.state))
+                .map(|agent| {
+                    (
+                        agent.id.as_str().to_owned(),
+                        agent.label.clone(),
+                        agent.state,
+                    )
+                })
                 .collect()
         };
         let test = |runtime: &mut Runtime, id: &str| -> (Value, bool) {
@@ -6166,7 +6184,10 @@ mod tests {
             let names = |runtime: &Runtime| -> Vec<String> {
                 bar(runtime).into_iter().map(|agent| agent.0).collect()
             };
-            assert_eq!(names(runtime), ["claude", "codex", "grok", "pi", "omp", "agy"]);
+            assert_eq!(
+                names(runtime),
+                ["claude", "codex", "grok", "pi", "omp", "agy"]
+            );
             // The look the read ordered found its program.
             runtime.desk_report(Report::Availability(vec![(
                 echo,
@@ -6180,7 +6201,11 @@ mod tests {
             );
             assert_eq!(
                 listed.last().unwrap(),
-                &("echo".to_owned(), "Echo Agent".to_owned(), DeskAgentState::Ready)
+                &(
+                    "echo".to_owned(),
+                    "Echo Agent".to_owned(),
+                    DeskAgentState::Ready
+                )
             );
             assert!(event(runtime, "desk_select", json!({"agent": "echo"})));
             assert_eq!(runtime.desk.stored.selection.agent, Some(echo));
@@ -6209,7 +6234,11 @@ mod tests {
             // names no `[acp]`, and neither does a definition without one.
             assert_eq!(test(runtime, "claude-code").0, Value::Null);
             assert_eq!(test(runtime, "gemini").0, Value::Null);
-            assert!(received.try_iter().all(|order| !matches!(order, Order::Lists { .. })));
+            assert!(
+                received
+                    .try_iter()
+                    .all(|order| !matches!(order, Order::Lists { .. }))
+            );
             // The caller's wait is over: the answer says so and waits no more.
             let node = runtime.node.as_str().to_owned();
             let late = runtime.agent_catalog(&node, None, true).unwrap();
@@ -6269,7 +6298,11 @@ mod tests {
             // The box that chose it keeps it on the bar, saying so.
             assert_eq!(
                 bar(runtime).last().unwrap(),
-                &("echo".to_owned(), "Echo Agent".to_owned(), DeskAgentState::CliMissing)
+                &(
+                    "echo".to_owned(),
+                    "Echo Agent".to_owned(),
+                    DeskAgentState::CliMissing
+                )
             );
             // The built-in file's agent is tested the same way.
             assert_eq!(
@@ -6298,7 +6331,10 @@ mod tests {
                 .iter()
                 .all(|item| item["id"] != "echo")
         );
-        assert!(!send(runtime, None, json!({"text": "hello"})), "no agent takes it");
+        assert!(
+            !send(runtime, None, json!({"text": "hello"})),
+            "no agent takes it"
+        );
     }
 
     /// D-92: `매번 물어보기` makes each request a card of the agent's own
@@ -9205,7 +9241,10 @@ mod tests {
         };
         kit_on(
             &mut runtime,
-            &[AdapterId::PI.definition_id(), AdapterId::CODEX.definition_id()],
+            &[
+                AdapterId::PI.definition_id(),
+                AdapterId::CODEX.definition_id(),
+            ],
         );
         let first = AdapterId::all()
             .find(|agent| [AdapterId::PI, AdapterId::CODEX].contains(agent))
@@ -9234,7 +9273,10 @@ mod tests {
 
         kit_on(
             &mut runtime,
-            &[AdapterId::PI.definition_id(), AdapterId::CODEX.definition_id()],
+            &[
+                AdapterId::PI.definition_id(),
+                AdapterId::CODEX.definition_id(),
+            ],
         );
         let other = [AdapterId::PI, AdapterId::CODEX]
             .into_iter()

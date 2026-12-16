@@ -428,7 +428,10 @@ fn a_file_names_how_its_agent_speaks_acp_and_an_unusable_run_is_left_out_alone()
         )
     };
     let catalog = Catalog::read(vec![
-        file("echo", "[acp]\nrun = [\"echo-agent\", \"--acp\", \"stdio\"]\n"),
+        file(
+            "echo",
+            "[acp]\nrun = [\"echo-agent\", \"--acp\", \"stdio\"]\n",
+        ),
         file("plain", ""),
     ]);
     assert!(catalog.rejected.is_empty(), "{:?}", catalog.rejected);
@@ -443,7 +446,11 @@ fn a_file_names_how_its_agent_speaks_acp_and_an_unusable_run_is_left_out_alone()
     };
     assert_eq!(
         run("echo").unwrap(),
-        ["echo-agent".to_owned(), "--acp".to_owned(), "stdio".to_owned()]
+        [
+            "echo-agent".to_owned(),
+            "--acp".to_owned(),
+            "stdio".to_owned()
+        ]
     );
     assert_eq!(run("plain"), None);
     // Hermes Agent's built-in file names its own.
@@ -454,11 +461,17 @@ fn a_file_names_how_its_agent_speaks_acp_and_an_unusable_run_is_left_out_alone()
 
     let cases = [
         ("[acp]\nrun = []\n", "acp.run is empty"),
-        ("[acp]\nrun = [\"/usr/bin/echo\"]\n", "not a plain command name"),
+        (
+            "[acp]\nrun = [\"/usr/bin/echo\"]\n",
+            "not a plain command name",
+        ),
         ("[acp]\nrun = [\"-x\"]\n", "not a plain command name"),
         ("[acp]\nrun = [\"echo\", \"it's\"]\n", "apostrophe"),
         ("[acp]\nrun = [\"echo\", \"{session}\"]\n", "cannot name"),
-        ("[acp]\nrun = [\"echo\"]\nenv = [\"X\"]\n", "not a definition file"),
+        (
+            "[acp]\nrun = [\"echo\"]\nenv = [\"X\"]\n",
+            "not a definition file",
+        ),
         ("[acp]\n", "not a definition file"),
     ];
     for (rest, why) in cases {

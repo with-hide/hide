@@ -2178,7 +2178,10 @@ mod tests {
         let written: serde_json::Value = serde_json::from_slice(&encode(&read).unwrap()).unwrap();
         assert_eq!(written["selection"]["agent"], "opencode");
         assert_eq!(written["settings"]["default_agent"], "opencode");
-        assert_eq!(written["sessions"][1], serde_json::json!(["opencode", "ses_1"]));
+        assert_eq!(
+            written["sessions"][1],
+            serde_json::json!(["opencode", "ses_1"])
+        );
         assert_eq!(written["choices"][0][0], "opencode");
         assert_eq!(written["conversation"]["items"][2]["agent"], "opencode");
     }
@@ -2195,7 +2198,10 @@ mod tests {
         let read = decode(&encode(&stored).unwrap()).expect("the store reads");
         assert_eq!(read.sessions.len(), MAX_AGENTS_KEPT);
         assert_eq!(read.sessions[0].1, "s3");
-        assert_eq!(read.sessions.last().unwrap().1, format!("s{}", MAX_AGENTS_KEPT + 2));
+        assert_eq!(
+            read.sessions.last().unwrap().1,
+            format!("s{}", MAX_AGENTS_KEPT + 2)
+        );
     }
 
     /// PRD desk-own-desk B28, D-10: a saved tree past the 32 Views closes the

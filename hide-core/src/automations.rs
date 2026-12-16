@@ -2582,8 +2582,7 @@ mod tests {
             automations: vec![kept.clone(), theirs],
             ..Stored::default()
         };
-        let mut value: serde_json::Value =
-            serde_json::from_slice(&encode(&book).unwrap()).unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(&encode(&book).unwrap()).unwrap();
         value["automations"][1]["bot"]["agent"]["agent"] = "opencode".into();
 
         let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the book reads");
@@ -2593,9 +2592,11 @@ mod tests {
         let Runner::Bot(run) = &read.automations[1].runner else {
             panic!("the bot automation stays one");
         };
-        assert_eq!(run.agent.as_ref().and_then(|pick| pick.agent), Some(opencode));
-        let written: serde_json::Value =
-            serde_json::from_slice(&encode(&read).unwrap()).unwrap();
+        assert_eq!(
+            run.agent.as_ref().and_then(|pick| pick.agent),
+            Some(opencode)
+        );
+        let written: serde_json::Value = serde_json::from_slice(&encode(&read).unwrap()).unwrap();
         assert_eq!(
             written["automations"][1]["bot"]["agent"],
             serde_json::json!({"agent": "opencode", "model": "m", "effort": null})

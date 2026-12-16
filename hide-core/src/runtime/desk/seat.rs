@@ -48,7 +48,7 @@ const MAX_ANNOUNCED: usize = 256;
 
 /// An order for one seat's process.
 pub(super) enum SeatOrder {
-    Send(Send),
+    Send(Box<Send>),
     /// Opens the process and its session ahead of a message, while its box
     /// is written in (mission-132), sending nothing: the message that
     /// follows for the same thread, agent, profile and bot finds it open,
@@ -800,7 +800,7 @@ impl SeatWorker {
     /// Carries out `order`; false once the runner is to end.
     fn handle(&mut self, order: SeatOrder) -> bool {
         match order {
-            SeatOrder::Send(send) => self.send(send),
+            SeatOrder::Send(send) => self.send(*send),
             SeatOrder::Open(open) => {
                 if !self.given_up(open.ends) {
                     self.ready(&open);
@@ -2365,7 +2365,7 @@ pub(super) mod tests {
         let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
         let two = the_next_message(&runtime, &received, one);
         worker.ends.fetch_add(1, Ordering::SeqCst);
-        assert!(worker.handle(SeatOrder::Send(two)));
+        assert!(worker.handle(SeatOrder::Send(Box::new(two))));
         let running = worker.running.as_ref().expect("its end is the End's");
         assert_eq!(running.turn.running(), Some(one), "the given-up turn ran");
 
@@ -2409,7 +2409,7 @@ pub(super) mod tests {
             idle_runner(&runtime, root.path(), 0, one, Arc::clone(&platform));
         let (after_end, _, _) = idle_runner(&runtime, root.path(), 0, one, platform);
         let two = the_next_message(&runtime, &received, one);
-        assert!(before.send(SeatOrder::Send(two)).is_ok());
+        assert!(before.send(SeatOrder::Send(Box::new(two))).is_ok());
         assert!(before.send(SeatOrder::End).is_ok());
         drop(before);
         assert!(gone(before_process));
@@ -2422,7 +2422,7 @@ pub(super) mod tests {
         };
         let three = the_next_message(&runtime, &received, two);
         assert!(after_end.send(SeatOrder::End).is_ok());
-        assert!(after_end.send(SeatOrder::Send(three)).is_ok());
+        assert!(after_end.send(SeatOrder::Send(Box::new(three))).is_ok());
         issues
             .recv_timeout(std::time::Duration::from_secs(60))
             .expect("the message handed over after the end opened");
@@ -2528,7 +2528,7 @@ pub(super) mod tests {
         }
         let next = the_next_message(&runtime, &received, one);
         assert_eq!(next.profile.target.profile.0, "p-work");
-        worker.handle(SeatOrder::Send(next));
+        worker.handle(SeatOrder::Send(Box::new(next)));
         assert!(gone(process), "the old profile's process still runs");
         assert!(worker.running.is_none());
         assert!(issues.try_recv().is_err(), "a process was started");

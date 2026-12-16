@@ -370,8 +370,7 @@ fn a_line_naming_a_kind_no_agent_is_listed_for_reads_and_writes_back_as_written(
         serde_json::from_slice(&encode(&ThreadFile::index(index)).unwrap()).unwrap();
     value["lines"][1]["agent"] = "opencode".into();
 
-    let read: ThreadIndex =
-        decode(&serde_json::to_vec(&value).unwrap()).expect("the index reads");
+    let read: ThreadIndex = decode(&serde_json::to_vec(&value).unwrap()).expect("the index reads");
     let agents: Vec<_> = read.lines.iter().map(|line| line.agent).collect();
     assert_eq!(agents, [Some(AdapterId::CLAUDE), Some(opencode)]);
 

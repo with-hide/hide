@@ -3158,9 +3158,13 @@ mod tests {
         use serde_json::json;
         let older = json!({"machine": "mac", "installed_known": true, "items": []});
         assert!(!catalog_pending(&older));
-        assert!(!catalog_pending(&json!({"models_read_pending": false, "acp_tests_pending": false})));
+        assert!(!catalog_pending(
+            &json!({"models_read_pending": false, "acp_tests_pending": false})
+        ));
         assert!(catalog_pending(&json!({"models_read_pending": true})));
-        assert!(catalog_pending(&json!({"models_read_pending": false, "acp_tests_pending": true})));
+        assert!(catalog_pending(
+            &json!({"models_read_pending": false, "acp_tests_pending": true})
+        ));
     }
 
     /// A core stopped in its process, as a Herdr move stops it before the

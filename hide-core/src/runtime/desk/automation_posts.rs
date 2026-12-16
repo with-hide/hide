@@ -668,7 +668,8 @@ fn a_bot_automation_takes_no_agent_or_folder_of_its_own() {
 fn a_bot_automation_takes_an_agent_a_definition_file_adds_and_no_kind_hide_bot_does_not_talk_to() {
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, _received) = core(root.path());
-    let pick = |kind: &str| json!({"id": "hide", "agent": {"agent": kind, "model": null, "effort": null}});
+    let pick =
+        |kind: &str| json!({"id": "hide", "agent": {"agent": kind, "model": null, "effort": null}});
     // The built-in `hermes.toml` names `[acp]`.
     let (id, _) = add_bot(&mut runtime, pick("hermes"));
     assert_eq!(show(&mut runtime, &id)["bot"]["agent"]["agent"], "hermes");

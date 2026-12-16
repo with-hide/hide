@@ -2489,15 +2489,13 @@ mod tests {
             .find(|definition| definition.id == "echo-agent")
             .expect("the operator's file is read");
         assert!(added.acp_run.is_some());
-        let CoreMessage::WorkNames { work, .. } =
-            names_out(&[hide_core::work_names::WorkName {
-                pane: "w1:p1".to_owned(),
-                name: None,
-                branch: None,
-                mark: hide_core::agent_state::RowMark::Going,
-                agent: Some(added.id.clone()),
-            }])
-        else {
+        let CoreMessage::WorkNames { work, .. } = names_out(&[hide_core::work_names::WorkName {
+            pane: "w1:p1".to_owned(),
+            name: None,
+            branch: None,
+            mark: hide_core::agent_state::RowMark::Going,
+            agent: Some(added.id.clone()),
+        }]) else {
             panic!("work names");
         };
         assert!(hide_peer::protocol::core::valid_work(&work), "{work:?}");

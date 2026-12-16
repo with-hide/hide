@@ -1349,8 +1349,7 @@ mod tests {
             ..DeskThreadsSection::default()
         };
 
-        let wire =
-            serde_json::to_value(PhoneBots::project(Some(&desk), Some(&threads))).unwrap();
+        let wire = serde_json::to_value(PhoneBots::project(Some(&desk), Some(&threads))).unwrap();
 
         let shipped: ShippedFrame = serde_json::from_value(wire.clone()).unwrap();
         let read: Vec<Shipped> = shipped.agents.into_iter().map(|agent| agent.id).collect();

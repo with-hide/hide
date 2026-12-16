@@ -208,10 +208,8 @@ impl Runtime {
                 (id, AdapterTest { run, test })
             })
             .collect();
-        let tests_pending = !timed_out
-            && tests
-                .iter()
-                .any(|(_, test)| test.test == AcpTest::Pending);
+        let tests_pending =
+            !timed_out && tests.iter().any(|(_, test)| test.test == AcpTest::Pending);
         let kit = self.kit_states.get(machine);
         let definitions = self.agent_definitions.as_ref().filter(|_| on_core);
         let Some(definitions) = definitions else {
