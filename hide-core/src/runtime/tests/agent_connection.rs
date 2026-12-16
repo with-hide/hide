@@ -1666,6 +1666,62 @@ fn a_session_hide_cannot_read_marks_its_pane_until_a_read_lands() {
     assert_eq!(connection_of(&runtime, "w1:p2"), None);
 }
 
+/// A pane whose agent moved its conversation to its own background session
+/// (with-hide/hide#4066) says no letter reaches it, whatever its hooks say
+/// and whether or not the pane's process reports a session (`claude attach`
+/// reports none); it offers no Reopen, and taking the session up in the pane
+/// again takes the mark away. Another pane is untouched.
+#[test]
+fn a_pane_whose_conversation_moved_to_the_background_says_so_until_it_is_taken_up_again() {
+    use super::agent_background::{moved, read_overlay};
+    let mut runtime = runtime();
+    kit_rows(&mut runtime, None);
+    runtime.ingest_hook_diagnosis(diagnosis(installed(), installed()));
+    let panes = [("w1:p1", "claude", true), ("w1:p2", "claude", true)];
+    let observe = |runtime: &mut Runtime, resumed: bool, client: bool| {
+        let mut listed = session(&panes);
+        if client {
+            listed["agents"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("agent_session");
+        }
+        let payload: crate::sidebar::SessionSnapshotPayload =
+            serde_json::from_value(listed.clone()).unwrap();
+        let labels = read_overlay("w1:p1", "session-w1:p1", &moved(resumed));
+        runtime.observe_delivery_laid(crate::node::TEST_NODE, &payload, None, Some(&labels));
+        for (pane, agent, _) in panes {
+            hook_reported(runtime, pane, agent, &format!("session-{pane}"), None);
+        }
+        runtime.ingest_session(Ok(
+            crate::sidebar::owned_label_fixture(listed).expect("session payload")
+        ));
+    };
+    for client in [false, true] {
+        observe(&mut runtime, false, client);
+        assert_eq!(
+            connection_of(&runtime, "w1:p1"),
+            Some(PaneConnectionSnapshot {
+                connected: false,
+                can_reopen: false,
+                reason: Some(PaneConnectionReason::InBackground),
+                reopen: None,
+                update: None,
+            }),
+            "client {client}"
+        );
+        assert_eq!(
+            connection_of(&runtime, "w1:p2").map(|connection| connection.connected),
+            Some(true)
+        );
+    }
+    observe(&mut runtime, true, false);
+    assert_eq!(
+        connection_of(&runtime, "w1:p1").map(|connection| connection.connected),
+        Some(true)
+    );
+}
+
 /// A turn an agent's hook reports asks the label reader to read the pane's
 /// session again, since the engine may not have moved: omp, which has no
 /// screen rules, reads at rest on the core's own engine through its turns,

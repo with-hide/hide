@@ -83,6 +83,10 @@ pub enum PaneEnd {
     Gone,
     /// Another conversation runs in the pane now, so it was left open.
     OtherAgent,
+    /// Left open: the agent moved its conversation to its own background
+    /// session, outside the pane, and the pane shows that session, another
+    /// one or the agent's list of them, which closing it would not end.
+    Background,
     /// Left open: the registration is from before Hide recorded its pane's
     /// terminal, and no agent shows in the pane, so nothing proves the pane
     /// is still the registration's.
@@ -235,13 +239,15 @@ pub struct SpawnRef {
 // Where the registration's agent is in its life, which every answer reads
 // from one decision (`coordination::life`): running, put to sleep by Hide
 // (waking, or not reopened, included), closed while Reopen closed can bring
-// it back, or ended.
+// it back, in its agent's background session outside its pane (no letter
+// reaches it there), or ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum Runtime {
     Running,
     Asleep,
     Closed,
+    Background,
     Ended,
 }
 
@@ -332,8 +338,10 @@ pub struct PsAgent {
 
 /// The row's mark as every surface draws it (docs/status-model.md, The
 /// mark), `disconnected` for a row on a device that does not answer,
-/// `closed` for a registration whose pane was closed for Reopen closed, and
-/// `ended` for an ended registration.
+/// `closed` for a registration whose pane was closed for Reopen closed,
+/// `background` for a registration whose agent moved its conversation to its
+/// own background session outside its pane, and `ended` for an ended
+/// registration.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PsState {
@@ -347,6 +355,7 @@ pub enum PsState {
     Unknown,
     Asleep,
     Closed,
+    Background,
     Disconnected,
     Ended,
 }

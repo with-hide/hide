@@ -364,6 +364,7 @@ impl Runtime {
     /// lock, by whoever drains `take_retired_remote_syncs`.
     pub(super) fn disconnect_remote_device(&mut self, device_id: &str, why: Retiring) {
         self.device_machine_ids.remove(device_id);
+        self.agents_in_background.remove(device_id);
         self.device_ports.remove(device_id);
         self.device_disk.remove(device_id);
         self.forget_disk_sweep(device_id);

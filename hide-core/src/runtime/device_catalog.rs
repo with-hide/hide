@@ -208,10 +208,21 @@ impl Runtime {
                 .get(&key)
                 .is_some_and(|observation| observation.unreadable.is_some())
         };
+        let background = |pane: &str| {
+            let key = if crate::address::is_device_scoped(pane) {
+                pane.to_owned()
+            } else {
+                crate::address::scoped_pane_id(target, pane)
+            };
+            self.agents_in_background
+                .get(target)
+                .is_some_and(|moved| moved.iter().any(|(moved, _)| *moved == key))
+        };
         let updates = crate::sidebar::PaneUpdates {
             update_of: &update_of,
             badged: self.update_badges.get(target).unwrap_or(&none),
             unreadable: &unreadable,
+            background: &background,
         };
         let agents = &session.agents;
         let tokens = &session.pane_hook_tokens;

@@ -850,6 +850,42 @@ impl Ledger {
         )
     }
 
+    /// Ends each letter waiting for registration `id`, whose agent moved its
+    /// conversation to its own background session outside its pane
+    /// (`Runtime::in_background`), as [`Ledger::end_letters_to`] ends one to
+    /// an agent that ended, and keeps why where a failed bell's reason is kept
+    /// (`super::IN_BACKGROUND` in `bell_failure`, as [`Ledger::refuse_core`]
+    /// does), so its sender reads it under `returned` in `hide inbox` and in
+    /// `hide letter show`. A letter whose bell was typed says it may be in
+    /// what the pane showed (`maybe_typed`). Returns whether any letter ended.
+    pub(crate) fn end_letters_in_background(&mut self, id: &str, actor: &Actor, now: u64) -> bool {
+        let addressed = |letter: &Letter| match &letter.to {
+            Some(to) => to == id,
+            None => letter.recipient.same_identity(actor),
+        };
+        let ending: HashSet<String> = self
+            .letters
+            .iter()
+            .filter(|letter| addressed(letter) && letter.awaiting_intake())
+            .map(|letter| letter.id.clone())
+            .collect();
+        if !self.end_letters_where(addressed, now) {
+            return false;
+        }
+        for letter in self
+            .letters
+            .iter_mut()
+            .filter(|letter| letter.state == State::NoRecipient && ending.contains(&letter.id))
+        {
+            letter.bell_failure = Some(BellFailure {
+                code: super::IN_BACKGROUND.to_owned(),
+                maybe_typed: letter.bell_typed_at_unix_ms.is_some(),
+                at_unix_ms: now,
+            });
+        }
+        true
+    }
+
     /// Ends the letter `id` as [`Ledger::end_letters_to`] ends a letter to an
     /// agent that ended: one sent to an agent that is closed
     /// (`Runtime::closed_target`). Returns whether it ended.
@@ -1547,6 +1583,45 @@ mod tests {
         );
         assert!(!ledger.settle_core("letter-1", &mini, "hide:core:Mac mini:worker", 8));
         ledger.validate().unwrap();
+    }
+
+    /// with-hide/hide#4066: a letter that waited for an agent whose
+    /// conversation moved to its own background session ends with no
+    /// recipient, saying why, and says it may be in what the pane showed when
+    /// its bell was typed there; once ended, nothing is left to end.
+    #[test]
+    fn a_letter_to_an_agent_in_its_background_ends_saying_why() {
+        for typed in [false, true] {
+            let mut ledger = letter();
+            if typed {
+                ledger.letters[0].bell_typed_at_unix_ms = Some(2);
+            }
+            let recipient = ledger.letters[0].recipient.clone();
+            assert!(!ledger.end_letters_in_background("agent-other", &actor("other"), 3));
+            assert!(ledger.end_letters_in_background("agent-recipient", &recipient, 3));
+            let letter = &ledger.letters[0];
+            assert_eq!(letter.state, State::NoRecipient);
+            assert_eq!(
+                letter.bell_failure,
+                Some(BellFailure {
+                    code: super::super::IN_BACKGROUND.to_owned(),
+                    maybe_typed: typed,
+                    at_unix_ms: 3,
+                })
+            );
+            assert!(!ledger.end_letters_in_background("agent-recipient", &recipient, 4));
+            ledger.validate().unwrap();
+        }
+    }
+
+    fn actor(pane: &str) -> Actor {
+        Actor {
+            pane_id: pane.into(),
+            name: pane.into(),
+            kind: "codex".into(),
+            device_id: "local".into(),
+            session: Some(format!("{pane}-native")),
+        }
     }
 
     fn letter() -> Ledger {

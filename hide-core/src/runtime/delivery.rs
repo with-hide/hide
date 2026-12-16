@@ -1,7 +1,7 @@
 //! Memory-only admission and observations. Disk, process and helper work is
 //! owned by delivery workers, never by the owner-thread caller.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 use crate::delivery::correspondence::Correspondence;
@@ -317,6 +317,81 @@ pub(crate) struct AdoptFacts {
 }
 
 impl Runtime {
+    /// Lays which agents of `device` moved their conversation to their own
+    /// background session, outside their pane, from its pass's `labels`
+    /// (`Runtime::agents_in_background`): none without labels, since then
+    /// nothing read says so. Each move and each return is logged once.
+    fn lay_agents_in_background(&mut self, device: &str, labels: Option<&LabelOverlay>) {
+        let node = self.node.as_str();
+        let moved: BTreeSet<(String, String)> = labels
+            .into_iter()
+            .flat_map(LabelOverlay::continued_elsewhere)
+            .filter_map(|(pane, session)| {
+                let pane =
+                    crate::address::pane_for_caller(crate::address::Reader::On(node), device, pane);
+                Some((pane, crate::engine::tokens::session_digest(session)?))
+            })
+            .collect();
+        let before = self
+            .agents_in_background
+            .get(device)
+            .cloned()
+            .unwrap_or_default();
+        for (pane, _) in moved.difference(&before) {
+            crate::diagnostic!(serde_json::json!({"component": "delivery",
+                "kind": "agent.in_background", "device": device, "pane_id": pane}));
+        }
+        for (pane, _) in before.difference(&moved) {
+            crate::diagnostic!(serde_json::json!({"component": "delivery",
+                "kind": "agent.back_from_background", "device": device, "pane_id": pane}));
+        }
+        if moved.is_empty() {
+            self.agents_in_background.remove(device);
+        } else {
+            self.agents_in_background.insert(device.to_owned(), moved);
+        }
+    }
+
+    /// The live registrations whose agent moved its conversation to its own
+    /// background session (`in_background`): the store's next pass ends the
+    /// letters still waiting for them (`Ledger::end_letters_in_background`).
+    /// Empty, with no ledger walk, while no agent is in its background.
+    pub(crate) fn delivery_in_background(&self) -> Vec<crate::agent_sleep::DormantRegistration> {
+        if self.agents_in_background.is_empty() {
+            return Vec::new();
+        }
+        let Ok(ledger) = self.delivery_ledger.as_ref() else {
+            return Vec::new();
+        };
+        ledger
+            .agents
+            .iter()
+            .filter(|record| !record.ended && self.in_background(&record.actor))
+            .map(|record| crate::agent_sleep::DormantRegistration {
+                id: record.id.clone(),
+                actor: record.actor.clone(),
+            })
+            .collect()
+    }
+
+    /// Whether `actor`'s agent moved its conversation to its own background
+    /// session, outside its pane, and its session has not been taken up in
+    /// the pane again: no letter can reach it there, since the pane shows
+    /// that session, another one or the agent's list of them, and Claude
+    /// Code does not say which (operator decision 2026-12-16, with-hide/hide#4066).
+    pub(crate) fn in_background(&self, actor: &Actor) -> bool {
+        let Some(session) = actor.session.as_deref() else {
+            return false;
+        };
+        self.agents_in_background
+            .get(&actor.device_id)
+            .is_some_and(|moved| {
+                moved
+                    .iter()
+                    .any(|(pane, moved)| *pane == actor.pane_id && moved == session)
+            })
+    }
+
     /// `labels` is the device's label overlay, whose session reads say what
     /// an agent waits for; without one, an agent whose read reports turns is
     /// not known to wait for nothing.
@@ -333,6 +408,7 @@ impl Runtime {
         labels: Option<&LabelOverlay>,
     ) -> ObservedPass {
         self.continue_moved_registrations(device, payload, host_scope);
+        self.lay_agents_in_background(device, labels);
         self.delivery_observe_generation += 1;
         let generation = self.delivery_observe_generation;
         let now = unix_milliseconds();
@@ -2150,6 +2226,16 @@ impl Runtime {
         }
     }
 
+    /// Whether `target` names a live agent that moved its conversation to
+    /// its own background session (`Runtime::in_background`).
+    fn named_in_background(&self, target: &Target) -> bool {
+        match target {
+            Target::Agent(record) => !record.ended && self.in_background(&record.actor),
+            Target::Observed(observation) => self.in_background(&observation.actor),
+            Target::Spawn | Target::Core(_) => false,
+        }
+    }
+
     /// The agent `target` reaches now: the one its registration's identity
     /// runs as, and for a letter (`asleep`) one Hide put to sleep, which
     /// takes letters that wait for its wake (PRD mission-worker-sleep B1),
@@ -2629,6 +2715,16 @@ impl Runtime {
                     hide_node_link::panes::PullPoint::Tool | hide_node_link::panes::PullPoint::TurnEnd,
                 ..
             } => self.delivery_observations.get(actor_pane).cloned(),
+            // No letter reaches an agent that moved its conversation to its
+            // own background session: it is refused at once with why, never
+            // stored to be typed into whatever its pane shows (#4066).
+            Command::Send { .. }
+                if named
+                    .as_ref()
+                    .is_some_and(|named| self.named_in_background(named)) =>
+            {
+                return Err(crate::delivery::IN_BACKGROUND.into());
+            }
             Command::Send { .. } | Command::WatchStart { .. } | Command::WatchAssign { .. } => {
                 let first = named
                     .as_ref()
@@ -3372,6 +3468,9 @@ impl Runtime {
         if !current.actor.same_identity(recipient) {
             return Err(Hold::Session);
         }
+        if self.in_background(recipient) {
+            return Err(Hold::Background);
+        }
         // The operator's own words that wait for this rest go before it; a
         // bell the doorbell lets into a turn (five minutes, `--now`) rings
         // as it did (PRD desk-queue D-13).
@@ -3414,6 +3513,9 @@ impl Runtime {
             .ok_or(Hold::Absent)?;
         if !current.actor.same_identity(&observed.actor) {
             return Err(Hold::Session);
+        }
+        if self.in_background(&current.actor) {
+            return Err(Hold::Background);
         }
         if current.status != observed.status
             || current.state_change_seq != observed.state_change_seq

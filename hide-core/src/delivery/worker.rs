@@ -1376,22 +1376,33 @@ fn run(
                     guard.delivery_registration_rebinds(),
                     guard.delivery_successions(),
                     guard.delivery_closed(),
+                    guard.delivery_in_background(),
                     guard.delivery_tool_connections(),
                     guard.delivery_core_machines(),
                     guard.delivery_child_ends(),
                     guard.delivery_turn_checkpoints(),
                 ))
             });
-        let (state, gone, rebinds, successions, closed, tools, cores, ends, checkpoints) =
-            match state {
-                Ok(state) => state,
-                Err(code) => {
-                    for request in batch {
-                        let _ = request.reply.send(Err(code.clone()));
-                    }
-                    continue;
+        let (
+            state,
+            gone,
+            rebinds,
+            successions,
+            closed,
+            background,
+            tools,
+            cores,
+            ends,
+            checkpoints,
+        ) = match state {
+            Ok(state) => state,
+            Err(code) => {
+                for request in batch {
+                    let _ = request.reply.send(Err(code.clone()));
                 }
-            };
+                continue;
+            }
+        };
         let now = now();
         if batch.is_empty() {
             if now.saturating_sub(maintenance_at) < 1_000 {
@@ -1404,6 +1415,7 @@ fn run(
                 && rebinds.is_empty()
                 && successions.is_empty()
                 && !closed_letters_wait(&state, &closed)
+                && !closed_letters_wait(&state, &background)
                 && !tools
                     .as_deref()
                     .is_some_and(|tools| crate::coordination::tools_left_behind(&state, tools))
@@ -1425,6 +1437,7 @@ fn run(
             rebinds,
             successions,
             closed,
+            background,
             tools,
             cores,
         };
@@ -1867,6 +1880,10 @@ struct Upkeep {
     /// The agents closed through Hide that Reopen closed can bring back: the
     /// letters waiting for them end (`Runtime::delivery_closed`).
     closed: Vec<crate::agent_sleep::DormantRegistration>,
+    /// The agents that moved their conversation to their own background
+    /// session: the letters waiting for them end, saying why
+    /// (`Runtime::delivery_in_background`).
+    background: Vec<crate::agent_sleep::DormantRegistration>,
     /// The external tools' connections the core holds, by id, once its list
     /// is restored: what a tool not among them keeps ends
     /// (`coordination::end_gone_tools`).
@@ -1892,7 +1909,8 @@ struct Upkept {
     moved: Moved,
     succeeded: Succeeded,
     ended: Ended,
-    /// Whether it ended letters waiting for a closed agent.
+    /// Whether it ended letters waiting for a closed agent or one in its
+    /// background.
     closed: bool,
     /// Whether it ended what a gone tool kept, which the screens show.
     tools: bool,
@@ -1946,6 +1964,9 @@ impl Upkeep {
         let mut closed = false;
         for agent in &self.closed {
             closed |= ledger.end_letters_to(&agent.id, &agent.actor, now);
+        }
+        for agent in &self.background {
+            closed |= ledger.end_letters_in_background(&agent.id, &agent.actor, now);
         }
         let tools = self
             .tools
@@ -3263,6 +3284,7 @@ mod tests {
             rebinds: Default::default(),
             successions: Default::default(),
             closed: Default::default(),
+            background: Default::default(),
             tools: None,
             cores: None,
         }
