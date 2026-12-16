@@ -141,8 +141,9 @@ async function ofControl(tree: AdNode, control: AdNode, reaching: Reaching): Pro
  * control's press (`press` says so), asked about and made as one: a key
  * reaches no app's window in the background on macOS or Windows, while the
  * control's own press does, and the card says what will be pressed. With
- * none, several, one disabled, or a modifier (Shift+Return adds a line in
- * most boxes), the key stays itself.
+ * none, several, one disabled, one that would send any box but this one
+ * alone, or a modifier (Shift+Return adds a line in most boxes), the key
+ * stays itself.
  */
 async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reaching): Promise<(Omit<Final, "press"> & { press?: FinalPress }) | null> {
   const line = pathTo(tree, control) ?? [control];
@@ -158,7 +159,9 @@ async function ofKey(tree: AdNode, key: string, control: AdNode, reaching: Reach
       const beside = sendsBeside(tree, box);
       const one = beside.length === 1 && !combo.includes("+") && !(beside[0]!.node.states ?? []).includes("disabled") ? beside[0]!.node : null;
       const pressed = one && (await ofControl(tree, one, reaching));
-      if (pressed) return { ...pressed, press: { kind: "click" } };
+      // Only a button that sends this very box and nothing else stands for its Return: one that would send another
+      // box (the composer below a message being edited, with a draft of its own) is another step, so the key stays.
+      if (pressed && !pressed.more && pressed.boxes.length === 1 && pressed.boxes[0]!.line.at(-1) === box.at(-1)) return { ...pressed, press: { kind: "click" } };
       return { kind: byReturn(box, beside), control, label: "", boxes, more };
     }
     const pressed = await ofControl(tree, control, reaching);

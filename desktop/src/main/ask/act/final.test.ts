@@ -81,6 +81,14 @@ describe("which steps are hard to undo", () => {
       [[box("쿠폰", ""), button("적용")], ["submit", "press", "본문"]],
     ] as const)
       expect(await back(...children), JSON.stringify(children.map((one) => one.name))).toEqual(asked);
+    // A button that would send another box too, or instead, never stands for the key: a message being edited in a
+    // list with the composer below holding a draft of its own, and a box beside another composer's send.
+    const edit = page(node("list", "대화", [node("listitem", "", [{ role: "group", bounds: at(), children: [box("Edit message", "x", { role: "textarea" }), button("Cancel"), button("Save")] }])]), { role: "group", bounds: at(), children: [box("Message", "y", { role: "textarea" }), button("Send now")] });
+    const two = page({ role: "group", bounds: at(), children: [box("A", "x", { role: "textarea" })] }, { role: "group", bounds: at(), children: [box("B", "y", { role: "textarea" }), button("Send B")] });
+    for (const [tree, name] of [[edit, "Edit message"], [two, "A"]] as const) {
+      const kept = await judge(tree, name, RETURN);
+      expect([kept?.press, kept?.control.name], name).toEqual([RETURN, name]);
+    }
     // Slack's composer: a rich editor between its formatting and its actions, whose one send is pressed, not the key.
     const tools = ["Bold", "Attach", "Emoji", "Schedule for later"].map((name) => button(name));
     const slack = page({ role: "group", bounds: WINDOW.bounds, name: "composer", children: [...tools.slice(0, 1), box("Message", "\n", { children: [text("글")] }), ...tools.slice(1), button("Send now")] });
