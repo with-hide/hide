@@ -4024,7 +4024,10 @@ pub const VERBS: &[(&str, &str)] = &[
     ("resume", "start again what pause stopped"),
     ("retry", "try a failed connection again now"),
     ("run", "run an automation now"),
-    ("screenshot", "save a picture of a page, an element or an app window"),
+    (
+        "screenshot",
+        "save a picture of a page, an element or an app window",
+    ),
     (
         "scroll",
         "scroll a page or an app window, or bring an element into view",

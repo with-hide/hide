@@ -1404,8 +1404,15 @@ mod tests {
         assert!(shot.command.valid() && !shot.command.acts());
         let both: AppActCommand = serde_json::from_value(json!({"action": {"kind": "click", "ref": "@e1", "xy": {"x": 1.0, "y": 2.0}, "shot": "s"}})).unwrap();
         assert!(!both.valid());
-        let text = format_result(&json!({"status": "screenshot", "changed": false, "id": "shot-1", "path": "/tmp/shot-1.jpg", "width": 800, "height": 600, "app": "Slack", "windowId": "w-1", "windowTitle": "t"}));
-        assert!(text.contains("/tmp/shot-1.jpg") && text.contains("800x600") && text.contains("--screenshot shot-1"), "{text}");
+        let text = format_result(
+            &json!({"status": "screenshot", "changed": false, "id": "shot-1", "path": "/tmp/shot-1.jpg", "width": 800, "height": 600, "app": "Slack", "windowId": "w-1", "windowTitle": "t"}),
+        );
+        assert!(
+            text.contains("/tmp/shot-1.jpg")
+                && text.contains("800x600")
+                && text.contains("--screenshot shot-1"),
+            "{text}"
+        );
     }
 
     #[test]
