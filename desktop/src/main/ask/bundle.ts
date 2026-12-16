@@ -315,7 +315,7 @@ export function buildBundle(input: BundleInput): AskBundle {
     }
     return prune(left);
   };
-  let kept = trim(prune(pieces), (piece) => piece.text.length + (piece.value?.length ?? 0), ASK_LIMITS.textChars, "over_budget");
+  const kept = trim(prune(pieces), (piece) => piece.text.length + (piece.value?.length ?? 0), ASK_LIMITS.textChars, "over_budget");
   // Over the element cap: what did not show goes first, from the end, then the end of the list (report-round3-context).
   const shownElements = [...elements];
   while (shownElements.length > ASK_LIMITS.elements) {
