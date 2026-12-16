@@ -630,6 +630,69 @@ mod tests {
         assert_eq!(next.recent, rt.desk_recent_threads(n));
     }
     #[test]
+    fn a_misquoted_source_too_large_to_restore_keeps_the_read_cursor_and_retry_limit() {
+        for prior in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, orders) = started(root.path());
+            let ai = Harness::new();
+            let shared = connect(runtime, &ai);
+            let mut rt = shared.lock().unwrap();
+            call(&mut rt, json!({"send":{"text":"continue"}})).unwrap();
+            let send = sent(&orders);
+            let n = send.thread;
+            let record = &mut rt.desk.threads.body_mut(n).unwrap().conversation;
+            let current = record.items.pop().unwrap();
+            let cover = record.next_id();
+            record.push(user(cover, "earlier"));
+            if prior {
+                record.summary = Some(Summary {
+                    topic: None,
+                    cover,
+                    seen: Some(cover),
+                    text: format!("#{n}:{cover} first “earlier”"),
+                });
+            }
+            let old = record.summary.clone();
+            let hold = record.next_id();
+            record.push(user(hold, &format!("Do not send. {}", "x".repeat(12000))));
+            let title = record.next_id();
+            record.push(user(title, "Workshop"));
+            let recent = record.next_id();
+            record.push(user(recent, &"y".repeat(60000)));
+            let last = record.next_id();
+            record.push(user(last, "latest correction"));
+            record.push(current);
+            drop(rt);
+            ai.respond(json!({"lines":[
+                {"item":hold.to_string(),"text":"invented","quote":"Do not deliver."},
+                {"item":title.to_string(),"text":"title","quote":"Workshop"}
+            ]}));
+            let fresh = || handover(&Arc::downgrade(&shared), n, send.tag).unwrap();
+            let text = fresh();
+            assert!(text.contains("latest correction") && !text.contains("invented"));
+            assert!(text.contains("before any external action"));
+            let read = if prior {
+                assert!(text.contains(&format!("--after {cover}")));
+                assert!(text.contains(&format!("stop at #{n}:{title}")));
+                json!({"thread":n,"after":cover})
+            } else {
+                assert!(text.contains(&format!("--before {title}")));
+                json!({"thread":n,"before":title})
+            };
+            assert_eq!(fresh(), text);
+            assert_eq!(ai.requests().len(), 1);
+            let mut rt = shared.lock().unwrap();
+            let record = &rt.desk.threads.body(n).unwrap().conversation;
+            assert_eq!(record.summary, old);
+            assert!(record.summary_retry.is_some());
+            let page = call(&mut rt, json!({"read":read})).unwrap();
+            assert!(page["items"].as_array().unwrap().iter().any(|item| {
+                item["id"] == hold && item["text"].as_str().unwrap().starts_with("Do not send.")
+            }));
+        }
+    }
+
+    #[test]
     fn a_full_worker_and_an_oversize_answer_leave_the_room_readable() {
         let root = tempfile::tempdir().unwrap();
         let (runtime, orders) = started(root.path());

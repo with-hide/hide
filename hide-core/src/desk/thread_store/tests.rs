@@ -1870,6 +1870,99 @@ fn a_checkpoint_and_topic_in_older_parts_survive_a_disk_round_trip() {
 }
 
 #[test]
+fn a_misquoted_hold_survives_other_valid_lines_a_restart_and_the_next_update() {
+    use serde_json::json;
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    written_body(dir, 1, None);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let record = &mut body.conversation;
+    record.items.clear();
+    record.push(user(2, "Never send to me@example.com.", 2));
+    record.push(user(4, "Hold the draft.\nWait for permission.", 3));
+    record.push(user(3, "Workshop", 4));
+    record.push(user(5, &"x".repeat(33000), 5));
+    record.push(user(6, "blue cover", 6));
+    record.next_id = 6;
+    let mut carry = record.carry();
+    carry.read_delta(&record.items);
+    record.summary = Some(
+        carry
+            .summarize(1, None, |_, _, _| {
+                Ok(json!({"lines":[
+                    {"item":"2","text":"invented","quote":"Never deliver"},
+                    {"item":"4","text":"draft","quote":"Hold the draft."},
+                    {"item":"4","text":"invented","quote":"Wait for approval."},
+                    {"item":"3","text":"title","quote":"Workshop"}
+                ]}))
+            })
+            .unwrap(),
+    );
+    let check = |text: &str| {
+        assert!(text.contains("#1:2 ") && text.contains("Never send to [redacted-personal]."));
+        assert!(text.contains("#1:4 ") && text.contains("Hold the draft.\nWait for permission."));
+        assert!(!text.contains("me@example.com") && !text.contains("invented"));
+        assert_eq!(text.matches("Wait for permission.").count(), 1);
+    };
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let first = body.initial(None, false)(Some(dir))
+        .unwrap()
+        .carried
+        .unwrap();
+    check(&first);
+    assert!(first.contains("#1:3 title") && first.contains("blue cover"));
+    let record = &mut body.conversation;
+    record.push(user(7, &"z".repeat(33000), 7));
+    record.push(user(8, "newest correction", 8));
+    let mut carry = record.carry();
+    carry.read_delta(&record.items);
+    for quote in [
+        "Hold the draft.\nWait for permission.",
+        "Hold the draft. Wait for permission.",
+    ] {
+        let next = carry
+            .summarize(1, None, |input, _, _| {
+                assert!(!input.contains("me@example.com"));
+                Ok(json!({"lines":[
+                    {"item":"4","text":"hold","quote":quote},
+                    {"item":"6","text":"color","quote":"blue cover"}
+                ]}))
+            })
+            .unwrap();
+        record.summary = Some(next);
+        let text = record.carried().unwrap();
+        check(&text);
+        assert!(text.contains("#1:6 color") && text.contains("newest correction"));
+    }
+}
+
+#[test]
+fn one_good_citation_cannot_cover_an_unidentifiable_source() {
+    use serde_json::json;
+
+    let mut carry = crate::desk::Carry::default();
+    carry.read_delta(&[
+        user(2, "on hold", 2),
+        user(3, "Workshop", 3),
+        user(4, &"x".repeat(33000), 4),
+        user(5, "recent", 5),
+    ]);
+    for invalid in [
+        json!({"item":"99","text":"unrelated","quote":"on hold"}),
+        json!({"item":"?","text":"unknown","quote":"on hold"}),
+        json!({"quote":"on hold"}),
+    ] {
+        let result = carry.summarize(1, None, |_, _, _| {
+            Ok(json!({"lines":[invalid, {"item":"3","text":"title","quote":"Workshop"}]}))
+        });
+        assert!(result.is_err());
+    }
+}
+
+#[test]
 fn a_single_long_reply_cannot_block_the_next_update_or_join_unrelated_quotes() {
     let large = format!(
         "keep this{}middle{}draft only",
@@ -1889,11 +1982,16 @@ fn a_single_long_reply_cannot_block_the_next_update_or_join_unrelated_quotes() {
             assert!(start.starts_with("keep this") && end.ends_with("draft only"));
             assert!(start.len() + end.len() <= 65536);
             assert!(!input.contains("middle") && !input.contains("latest correction"));
-            Ok(serde_json::json!({"lines":[
-                {"item":"7","text":"reject the splice","quote":"한글"},
-                {"item":"7","text":"wait","quote":"draft only"}
-            ]}))
+            Ok(serde_json::json!({"lines":[{"item":"7","text":"wait","quote":"draft only"}]}))
         })
         .unwrap();
     assert_eq!(summary.text, "#1:7 wait “draft only”");
+    // An excerpt cannot stand in for a misquoted whole message.
+    let spliced = carry.summarize(1, None, |_, _, _| {
+        Ok(serde_json::json!({"lines":[
+            {"item":"7","text":"reject the splice","quote":"한글"},
+            {"item":"7","text":"wait","quote":"draft only"}
+        ]}))
+    });
+    assert!(spliced.is_err());
 }
