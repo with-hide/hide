@@ -1866,7 +1866,10 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
-        line.agent = Some(agent);
+        // Thread 1 moved with no agent takes the one it was admitted on; a
+        // hotkey message's pick moves its thread only at its own turn
+        // (`desk_hotkey_switch`).
+        line.agent.get_or_insert(agent);
         // A reply can release a process stop, but words alone cannot
         // prove that the account signed in again.
         if stopped.is_some() || line.held() && line.stopped != Some(ThreadStopped::SignIn) {
