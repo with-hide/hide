@@ -1831,10 +1831,14 @@ fn a_checkpoint_and_topic_in_older_parts_survive_a_disk_round_trip() {
     record.summary = Some(crate::desk::Summary {
         topic: Some(2),
         cover: 6,
-        seen: None,
+        seen: Some(4),
         text: "#1:3 draft only".into(),
     });
     record.push(user(4, "later correction", 5));
+    record.summary_retry = Some(crate::desk::carry::Retry {
+        through: 4,
+        at_ms: 765,
+    });
     for id in 7..=760 {
         record.push(user(id, "newer", id));
     }
@@ -1843,6 +1847,9 @@ fn a_checkpoint_and_topic_in_older_parts_survive_a_disk_round_trip() {
     write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
     let body = read_body(dir, 1).unwrap().unwrap();
     assert_eq!(body.conversation.archive.topic, Some(2));
+    assert_eq!(body.conversation.summary.as_ref().unwrap().seen, Some(4));
+    let retry = body.conversation.summary_retry.as_ref().unwrap();
+    assert_eq!((retry.through, retry.at_ms), (4, 765));
     let through = |end| {
         body.initial(end, false)(Some(dir))
             .unwrap()

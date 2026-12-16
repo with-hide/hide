@@ -457,8 +457,15 @@ mod tests {
         rt.desk_summarize_room(n);
         assert!(rt.desk.summarizing.is_empty());
         let record = &mut rt.desk.threads.body_mut(n).unwrap().conversation;
+        // At exactly 32 KiB since the last observed placement the room
+        // stays quiet. Counting from cover would count "more" again.
+        let pad = record.next_id();
+        record.push(user(pad, &"p".repeat(32768 - "still draft only".len())));
+        rt.desk_summarize_room(n);
+        assert!(rt.desk.summarizing.is_empty());
+        let record = &mut rt.desk.threads.body_mut(n).unwrap().conversation;
         let next = record.next_id();
-        record.push(user(next, &"b".repeat(32769)));
+        record.push(user(next, "b"));
         // A waiting message keeps the room busy even without a live turn.
         let waiting = serde_json::from_value(
             json!({"id":99,"text":"queued","at_ms":1,"mentions":[],"attachments":[]}),
