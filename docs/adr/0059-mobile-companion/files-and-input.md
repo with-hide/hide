@@ -1,6 +1,6 @@
 # Files, questions and input from the phone
 
-- Code: `hided/src/mobile/looks.rs`, `hided/src/mobile/html_look.rs`, `hided/src/mobile/ask.rs`, `hided/src/mobile/pane.rs`, `web/src/mobile/`
+- Code: `hided/src/mobile/looks.rs`, `hided/src/mobile/pace.rs`, `hided/src/mobile/html_look.rs`, `hided/src/mobile/ask.rs`, `hided/src/mobile/pane.rs`, `web/src/mobile/`
 - Index: [0059-mobile-companion.md](../0059-mobile-companion.md)
 
 ## Files on the phone
@@ -14,7 +14,9 @@ The wire of this is phone protocol 5.
 
 Text is capped at 1 MiB (the first 1 MiB, with `truncated`) and an image or a folded HTML document at 10 MiB (refused from the size the first frame reports, so it is never read whole).
 The relay drops a phone whose eight-frame queue fills (`hide_relay_protocol::frame::MAX_QUEUED_FRAMES`), so a transfer is paced by the phone and never by a timer.
-The budget belongs to the connection, not to a request: one ledger per phone connection (`looks::Pace`, kept for the connection's life beside its transfer) numbers every View frame it sends, and a `look_ack` of chunk n of the current request, and only of a chunk that request sent, marks every frame up to it as gone, an earlier transfer's included, since the relay keeps a socket's frames in order.
+The budget belongs to the connection, not to a request: one ledger per phone connection (`pace::Pace`, kept for the connection's life beside its transfer) counts what is out to the phone.
+A phone that confirms every message (`ack`) paces a View's frames with every other message the connection sends, under one window ([Who paces what](../../relay-protocol/routing.md#who-paces-what)); a frame of a transfer a later one replaced is not sent.
+For an older phone the ledger numbers every View frame it sends, and a `look_ack` of chunk n of the current request, and only of a chunk that request sent, marks every frame up to it as gone, an earlier transfer's included, since the relay keeps a socket's frames in order.
 A frame leaves only while fewer than `LOOK_FRAMES` (three: the socket's eight less the five relay frames of the largest frame a phone is sent, `FRAME_LIMIT`) are out, so a phone that opens one View at a time has room for a list or a conversation page of any size beside it.
 The one exception is a new transfer's head and chunk 0, or its end when it has no chunk: the phone drops a transfer it gave up without confirming it, so only the new transfer's first confirmation can prove the old frames gone, and holding them back could wait forever.
 A View opened before the last one's chunk 0 was confirmed therefore adds two frames: after one such reopen five are out and about 196 KiB is left for the rest, and only a phone that opens three Views in a row without receiving anything can fill the queue (`a_phone_that_reads_nothing_never_fills_its_relay_queue` seals each frame in a real session and holds the bound, `LOOK_FRAMES` plus two for each reopen).

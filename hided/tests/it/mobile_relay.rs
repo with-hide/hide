@@ -1281,9 +1281,10 @@ async fn a_phone_slower_than_hided_is_paced_and_never_refused_by_the_relay() {
             .await
             .unwrap()
     };
-    let (mut phone, _) = tokio_tungstenite::client_async(format!("ws://127.0.0.1:{port}/ws"), stream)
-        .await
-        .unwrap();
+    let (mut phone, _) =
+        tokio_tungstenite::client_async(format!("ws://127.0.0.1:{port}/ws"), stream)
+            .await
+            .unwrap();
     phone
         .send(Message::Text(
             ClientMessage::Phone {
@@ -1367,11 +1368,13 @@ async fn a_phone_slower_than_hided_is_paced_and_never_refused_by_the_relay() {
     }
     // Then it reads nothing while a list it is sent changes over and over,
     // ending on `always`.
-    let change = |mode: &str| {
-        json!({"schema_version": 2, "kind": "mobile_push_mode", "payload": {"mode": mode}})
-    };
+    let change = |mode: &str| json!({"schema_version": 2, "kind": "mobile_push_mode", "payload": {"mode": mode}});
     for turn in 0..CHANGES {
-        let mode = if turn % 2 == 0 { "always" } else { "app_closed" };
+        let mode = if turn % 2 == 0 {
+            "always"
+        } else {
+            "app_closed"
+        };
         running.mobile.handle_event(0, &change(mode)).unwrap();
         tokio::task::yield_now().await;
         if !refusals().is_empty() {

@@ -30,6 +30,7 @@ pub mod conversation;
 pub mod direct;
 pub mod html_look;
 pub mod looks;
+pub mod pace;
 pub mod page_shot;
 pub mod pane;
 pub mod phone;
