@@ -23,6 +23,7 @@ import { ASK_LIMITS } from "../../../../../web/src/hostAsk";
 import type { LogFields } from "../../log";
 import { AgentDesktopError, parseSnapshot, parseWindows, type AdNode, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "../agentDesktop";
 import { createHash } from "node:crypto";
+import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { holds } from "../rect";
 import { pickable, type PickWindow } from "../pick";
@@ -107,7 +108,13 @@ export type ActHostDeps = {
   /** What is learned of each app: the acts that did not go through, and the lines agents leave (`../notes/`); none in tests. */
   notes?: Pick<AppNotes, "ended" | "keep"> | null;
   /** Pictures of a window for `screenshot`, and where they are kept for `click --xy` (`shots.ts`); none: neither runs. */
-  shots?: { take(window: PickWindow): Promise<Picture | null>; store: Pick<Shots, "keep" | "usable" | "clear" | "find" | "turnBegan"> } | null;
+  shots?: {
+    /** The reader's picture of the window, saved to `file`, as kept (`readerPicture`); null when it is not one. */
+    fromFile?(file: string, window: PickWindow): Picture | null;
+    /** A capture of the window by the app, when the reader gave none. */
+    take(window: PickWindow): Promise<Picture | null>;
+    store: Pick<Shots, "keep" | "usable" | "clear" | "find" | "turnBegan">;
+  } | null;
   /** What stands at a place of a window, by its app's accessibility (`hit.ts`); none: `click --xy` does not run. */
   hits?: HitTester | null;
   sleep?: (ms: number) => Promise<void>;
@@ -1619,7 +1626,7 @@ export class ActHost {
     const resolved = await this.resolveWindow(request.target);
     if ("refusal" in resolved) return resolved.refusal;
     const { window } = resolved;
-    const picture = await shots.take(window);
+    const picture = (await this.readerPicture(window)) ?? (await shots.take(window));
     if (!this.deps.on()) return featureOff();
     if (!picture) {
       return refused(
@@ -1630,6 +1637,22 @@ export class ActHost {
     }
     const shot = shots.store.keep(picture, request.conversationId, request.turn, window);
     return { status: "screenshot", changed: false, id: shot.id, path: shot.path, width: shot.width, height: shot.height, app: window.app_name, windowId: window.id, windowTitle: window.title };
+  }
+
+  /** The reader's own picture of `window` alone, or null when it gave none in time: then the app's capture of every window is the way. */
+  private async readerPicture(window: PickWindow): Promise<Picture | null> {
+    const fromFile = this.deps.shots?.fromFile;
+    if (!fromFile || !this.timeFor()) return null;
+    const { homeDir } = this.nextReadFolder();
+    try {
+      const file = path.join(homeDir, "window.png");
+      await this.deps.reader!.actUnit(homeDir, this.stepMs(), (run) => run(["screenshot", "--window-id", window.id, file]));
+      return fromFile(file, window);
+    } catch {
+      return null;
+    } finally {
+      this.deps.reader!.releaseActFolder(homeDir);
+    }
   }
 
   /**
@@ -1713,6 +1736,8 @@ export class ActHost {
             session.window,
             request.conversationId,
             (after) => detectUiChange(before, { tree: after.snapshot.tree, view: after.view }, node),
+            // A press the reader refused did nothing: one read, not the wait for an effect (about 1 s of reads on Windows, where a tree row takes no Invoke).
+            waitsIfRan,
           );
     const attempts = [attemptOf("ax_press", pressed, "reported success but nothing around the element changed")];
     if (pressed.observed) return this.ok("ax_press", true, pressed.observed, attempts, pressed.after);

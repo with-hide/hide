@@ -13,7 +13,7 @@ import { HostLanguage, languageFile } from "./language";
 import { recordUncaught } from "./uncaught";
 import { APP_ID } from "./notificationPermission";
 import { registerRemoteScheme } from "./remoteScreens";
-import { type AdWindow, AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
+import { type AdRect, type AdWindow, AgentDesktop, locateAgentDesktop, readerEnvironment, readerHome } from "./ask/agentDesktop";
 import { ACT_PATH, ActHost, actHostCall, WinMsaaFallback } from "./ask/act";
 import { AskHost } from "./ask/askHost";
 import { AppNotes, appNotesFile } from "./ask/notes/appNotes";
@@ -25,7 +25,7 @@ import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
 import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
-import { macAppIcon, windowPicture } from "./ask/capture";
+import { macAppIcon, readerPicture, windowPicture } from "./ask/capture";
 import { MacHitTester, WinHitTester } from "./ask/act/hit";
 import { Shots } from "./ask/act/shots";
 import { ProcessInstances } from "./ask/physical/instance";
@@ -187,6 +187,8 @@ if (!app.requestSingleInstanceLock()) {
         const passThrough = (window: AdWindow) => ask?.passesMouse(window) ?? false;
         // The pictures `hide app screenshot` keeps, for this run alone: the folder is emptied as it starts.
         const shots = new Shots(path.join(app.getPath("userData"), "ask-screenshots"));
+        // A window's own pixels per unit: 1 on Windows, whose unit is the pixel; its display's scale on macOS, whose unit is the point.
+        const pixelsOf = (frame: AdRect) => (process.platform === "win32" ? 1 : screen.getDisplayMatching(frame).scaleFactor);
         const hitFailed = (fields: { code: number | null; timed_out: boolean }) => log.event("ask.act_hit_failed", fields);
         // The reader's id of one of Hide's own windows: its window number on macOS, its handle on Windows.
         const readerId = (window: BrowserWindow): string => `w-${process.platform === "win32" ? window.getNativeWindowHandle().readBigUInt64LE() : window.getMediaSourceId().split(":")[1]}`;
@@ -207,8 +209,8 @@ if (!app.requestSingleInstanceLock()) {
           notes,
           shots: {
             store: shots,
-            // A window's own pixels per unit: 1 on Windows, whose unit is the pixel; its display's scale on macOS, whose unit is the point.
-            take: (window) => windowPicture(window, process.platform === "win32" ? 1 : screen.getDisplayMatching(window.bounds).scaleFactor),
+            take: (window) => windowPicture(window, pixelsOf(window.bounds)),
+            fromFile: (file, window) => readerPicture(file, window.bounds, pixelsOf(window.bounds)),
           },
           hits: process.platform === "darwin" ? new MacHitTester(hitFailed) : process.platform === "win32" ? new WinHitTester(path.join(app.getPath("userData"), "ask-helpers"), () => readerEnvironment(env.inherited), hitFailed) : null,
         });

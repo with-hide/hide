@@ -194,3 +194,24 @@ export async function windowPicture(window: { id: string; bounds: AdRect }, pixe
   const [x, y, width, height] = image.area;
   return { jpeg: Buffer.from(image.data, "base64"), width: image.width, height: image.height, area: { x: x!, y: y!, width: width!, height: height! } };
 }
+
+/**
+ * The picture the screen reader saved of one window (`agent-desktop
+ * screenshot --window-id`), as `hide app screenshot` keeps it: the window's
+ * frame at its display's pixels, at most the bundle's long edge and the
+ * window's own pixels. It takes about 0.8 s where a capture of every window
+ * takes 3.4 s (Windows 11, measured 2026-12-16). Null when the file is no
+ * picture, or one of another shape than the frame (a shadow or a border
+ * drawn round it), which the frame would not map.
+ */
+export function readerPicture(file: string, frame: AdRect, pixelsPerUnit: number): { jpeg: Buffer; width: number; height: number; area: AdRect } | null {
+  const image = nativeImage.createFromPath(file);
+  if (image.isEmpty() || frame.width <= 0 || frame.height <= 0) return null;
+  const size = image.getSize();
+  if (Math.abs(size.width / size.height - frame.width / frame.height) > 0.01) return null;
+  const longest = Math.min(ASK_LIMITS.imageLongEdge, Math.max(frame.width, frame.height) * pixelsPerUnit);
+  const longEdge = Math.max(size.width, size.height);
+  const scaled = longEdge > longest ? image.resize({ width: Math.round((size.width * longest) / longEdge), height: Math.round((size.height * longest) / longEdge), quality: "best" }) : image;
+  const out = scaled.getSize();
+  return { jpeg: scaled.toJPEG(JPEG_QUALITY), width: out.width, height: out.height, area: { ...frame } };
+}

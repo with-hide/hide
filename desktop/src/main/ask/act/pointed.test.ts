@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { type AdNode, type AdSnapshot, type AdWindow } from "../agentDesktop";
+import { AgentDesktopError, type AdNode, type AdSnapshot, type AdWindow } from "../agentDesktop";
 import { ActHost, otherNamed, type ActReader } from "./actHost";
 import { ACT_MAX_WHY_CHARS, isActResult, parseActRequest, type ActResult, type PhysicalPoint } from "./contract";
 import { aimAt, parseHit, type Hit, type HitPart } from "./hit";
@@ -58,6 +58,12 @@ type World = {
   hits: PhysicalPoint[];
   /** The window takes a posted click (Chromium's page), and shows nothing of it to accessibility. */
   postTakes?: boolean;
+  /** The reader refuses its press (a tree row that offers no Invoke on Windows). */
+  clickRefused?: boolean;
+  /** Reads of the window, counted. */
+  reads?: number;
+  /** The reader saves a picture of the window: the arguments it was given. */
+  readerShots?: string[][];
   windows: AdWindow[];
   /** What the app says stands at a place, by the point. */
   at: (point: PhysicalPoint) => Hit;
@@ -88,16 +94,23 @@ function harness(platform: NodeJS.Platform = "darwin", world: Partial<World> = {
     releaseActFolder: () => undefined,
     actFoldersHeld: () => 0,
     actListWindows: async () => w.windows,
-    actSnapshot: async () => snapshot(),
+    actSnapshot: async () => {
+      w.reads = (w.reads ?? 0) + 1;
+      return snapshot();
+    },
     actClick: async (ref: string) => {
+      if (w.clickRefused) throw new AgentDesktopError("read", "ACTION_NOT_SUPPORTED");
       w.presses.push(ref);
       w.opened = ref;
       return {};
     },
     actValue: async () => null,
-    actUnit: async () => {
-      throw new Error("no write here");
-    },
+    actUnit: async (_home: string, _ms: number, job: (run: (args: readonly string[]) => Promise<unknown>) => Promise<unknown>) =>
+      job(async (args) => {
+        if (args[0] !== "screenshot" || !w.readerShots) throw new Error("no write here");
+        w.readerShots.push([...args]);
+        return {};
+      }),
   } as unknown as ActReader;
   const winFallback: WinBackgroundFallback | null =
     platform === "win32"
@@ -124,7 +137,7 @@ function harness(platform: NodeJS.Platform = "darwin", world: Partial<World> = {
     seeThrough: (window) => window.id === OWN.id,
     sleep: async () => undefined,
     // The picture is twice the window's size, as a Retina display draws it.
-    shots: { store, take: async () => ({ jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 1600, height: 1200, area: { x: 0, y: 0, width: 800, height: 600 } }) },
+    shots: { store, fromFile: () => (w.readerShots ? { jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 1600, height: 1200, area: { x: 0, y: 0, width: 800, height: 600 } } : null), take: async () => ({ jpeg: Buffer.from([0xff, 0xd8, 0xff, 0xd9]), width: 1600, height: 1200, area: { x: 0, y: 0, width: 800, height: 600 } }) },
     hits: {
       at: async (_window, point) => {
         w.hits.push(point);
@@ -223,6 +236,17 @@ describe("a picture of the window and a click at a place in it", () => {
     if (result.status !== "needs_physical") return;
     expect(result.physical).toMatchObject({ kind: "click", label: "the drawn OK", point: { x: 500, y: 450, unit: "point" }, pointed: true });
     expect(h.world.presses).toEqual([]);
+  });
+
+  it("takes the reader's picture of the one window, and goes on at once from a press the reader refused", async () => {
+    const h = harness("win32", { readerShots: [], clickRefused: true });
+    const shot = await h.shoot();
+    expect(h.world.readerShots).toEqual([["screenshot", "--window-id", "w-100", expect.stringMatching(/window\.png$/)]]);
+    h.world.reads = 0;
+    await h.act({ kind: "click", xy: { x: 200, y: 184 }, shot: shot.id });
+    // The read before, one after the refused press, then the posted click's: no wait for an effect of a press not made.
+    expect(h.world.posted).toHaveLength(1);
+    expect(h.world.reads).toBeLessThanOrEqual(3);
   });
 
   it("posts the click to the window's own queue first on Windows, at the place, and leaves its effect to a new picture", async () => {
