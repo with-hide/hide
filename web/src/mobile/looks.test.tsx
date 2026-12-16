@@ -555,6 +555,24 @@ describe("the tray over the conversation's reply bar", () => {
     }
   });
 
+  it("hides the tray while the reply field has focus so the keyboard leaves room for the conversation", async () => {
+    const { container, serve, unmount } = await openLooks([]);
+    document.body.appendChild(container);
+    try {
+      await serve({ type: "agents", groups: [{ group: "needs_you", count: 1, rows: [{ kind: "agent", ...asking }] }], devices: [], interface_language: "en", color_theme: null });
+      await serve(conversation);
+      expect(container.querySelector("footer [data-desk-thread-asks]")).not.toBeNull();
+      const input = container.querySelector<HTMLInputElement>("[data-phone-reply]")!;
+      await act(async () => { input.focus(); });
+      expect(container.querySelector("footer [data-desk-thread-asks]")).toBeNull();
+      await act(async () => { input.blur(); });
+      expect(container.querySelector("footer [data-desk-thread-asks]")).not.toBeNull();
+    } finally {
+      await unmount();
+      container.remove();
+    }
+  });
+
   it("draws no tray for a computer that sends no question, no View and nothing running", async () => {
     const { container, serve, unmount } = await openLooks([]);
     try {
