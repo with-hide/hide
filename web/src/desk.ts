@@ -398,6 +398,8 @@ export type AcpMeta = {
     turn_end?: { reason: TurnEndReason };
     /** Hide's ring for a delegated session's end (`hide_session::bell_line::end_notice`): the session, and why it stopped. */
     notice?: { name: string; stopped: boolean; reason: string | null };
+    /** The folder a command ran in, as its record says it, under the machine's home as `~` (`Call::cwd`). */
+    cwd?: string;
   };
 } | null;
 
@@ -528,8 +530,9 @@ export type ThreadLine =
    * (claude-agent-acp titles such a command `Terminal`), until the input comes.
    * `background` is the work the call moved to the background, when the record says it started (`BackgroundStart`), and
    * whether the record has said it ended in the pages read; the input box's `도는 중` tray lists what is still running.
+   * `cwd` is the folder a command ran in, when its record says it (`_meta.hide.cwd`), which a failed command shows.
    */
-  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean; cut?: boolean; background?: ToolBackground }
+  | { kind: "tool"; id: string; at: string; title: string; toolKind: AcpToolKind; status: AcpToolCallStatus; input: string | null; subject: string | null; output: string | null; cwd: string | null; diffs: Extract<AcpToolCallContent, { type: "diff" }>[]; images: AcpContentBlock[]; startedAtMs: number | null; awaitingInput: boolean; cut?: boolean; background?: ToolBackground }
   | { kind: "plan"; id: string; entries: AcpPlanEntry[] }
   /**
    * The agent's own question call (Claude Code's `AskUserQuestion`, Codex's `request_user_input`,
@@ -611,6 +614,23 @@ export function callName(line: Extract<ThreadLine, { kind: "tool" }>): string {
   return line.subject && !line.title.includes(line.subject) ? `${line.title} ${line.subject}`.trim() : line.title;
 }
 
+/** The most characters of a failed call's reason its line keeps; past it the reason ends in `…`. */
+export const CALL_REASON_CHARS = 200;
+
+/**
+ * Why a call failed, as the first line of what it printed says (#3915): its first line with words in it, ending in `…`
+ * where `CALL_REASON_CHARS` cut it or more lines follow; null when it printed nothing, so its line says `실패` alone.
+ */
+export function failedCallReason(output: string | null): string | null {
+  const lines = (output ?? "").split(/\r?\n/);
+  const at = lines.findIndex((line) => line.trim() !== "");
+  if (at < 0) return null;
+  const first = (lines[at] ?? "").trim();
+  const more = lines.slice(at + 1).some((line) => line.trim() !== "");
+  const kept = Array.from(first).slice(0, CALL_REASON_CHARS).join("");
+  return kept.length < first.length || more ? `${kept}…` : kept;
+}
+
 function textOf(block: AcpContentBlock): string {
   return block.type === "text" ? block.text : "";
 }
@@ -658,6 +678,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
   const fold = (line: Extract<ThreadLine, { kind: "tool" }>, fields: AcpToolCallFields) => {
     if (fields.title !== undefined) line.title = fields.title;
     if (fields.kind !== undefined) line.toolKind = fields.kind;
+    if (fields._meta?.hide?.cwd !== undefined) line.cwd = fields._meta.hide.cwd;
     if (fields.status !== undefined) line.status = fields.status;
     if (fields.rawInput !== undefined) {
       line.input = commandOf(fields.rawInput);
@@ -747,7 +768,7 @@ export function threadLines(updates: readonly AcpSessionUpdate[], parts: Readonl
           lines.push(line);
           return;
         }
-        const line: Extract<ThreadLine, { kind: "tool" }> = { kind: "tool", id: update.toolCallId, at: id, title: update.title, toolKind: "other", status: "pending", input: null, subject: null, output: null, diffs: [], images: [], startedAtMs: update._meta?.hide?.at_ms ?? null, awaitingInput: false };
+        const line: Extract<ThreadLine, { kind: "tool" }> = { kind: "tool", id: update.toolCallId, at: id, title: update.title, toolKind: "other", status: "pending", input: null, subject: null, output: null, cwd: null, diffs: [], images: [], startedAtMs: update._meta?.hide?.at_ms ?? null, awaitingInput: false };
         fold(line, update);
         calls.set(update.toolCallId, line);
         lines.push(line);
