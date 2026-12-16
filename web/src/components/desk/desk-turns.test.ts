@@ -186,6 +186,13 @@ describe("windowRows", () => {
     expect(drawn(items, null)).toEqual(["item:user", "text:먼저 볼게요.", "item:approval", "text:시작했어요."]);
   });
 
+  it("keeps the line that says a hotkey conversation moved to another agent, and leaves a profile's or a model's alone out", () => {
+    const moved: DeskItem = { kind: "profile", id: 2, name: null, agent: "codex" };
+    const profile: DeskItem = { kind: "profile", id: 3, name: "work" };
+    const model: DeskItem = { kind: "model", id: 4, model: "opus", effort: null };
+    expect(drawn([user(1), moved, profile, model, user(5)], null)).toEqual(["item:user", "item:profile", "item:user"]);
+  });
+
   it("shows the foot only while the answer has no words of its own yet", () => {
     const live: DeskTurnSource = { key: "live", text: "볼게요.", lines: [], cut: 0, compactions: [], thoughtMs: null, mentions: [], missions: [], live: true, stopped: false };
     expect(drawn([user(1)], live, true)).toEqual(["item:user", "text:볼게요."]);

@@ -3644,7 +3644,8 @@ export type DeskItem =
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
   /** The thread's profile changed: its next turn opens a new session in that profile's account, carrying the conversation; `name` is null for the built-in one (mission-132). */
-  | { kind: "profile"; id: number; name: string | null }
+  /** The thread's profile changed, and with it its agent (`agent`) for a hotkey conversation that follows its bot's pick (mission-161). */
+  | { kind: "profile"; id: number; name: string | null; agent?: DeskAgentId }
   /**
    * A request the agent made that waits for the operator (D-92): `options`
    * are the agent's own answers in its order, `chosen` the kind of the one

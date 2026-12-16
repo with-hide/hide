@@ -3,10 +3,10 @@
 // the chip says, and what one send carries to the bot's hotkey
 // conversation. The page (`AskApp.tsx`) draws them.
 
-import { askBundleText, askElementLabel, shownAppName, type AskBundle, type AskPicked } from "../hostAsk";
+import { askBundleText, askElementLabel, shownAppName, type AskActivity, type AskBundle, type AskPicked } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
 import type { DeskThreadCall } from "../deskThreadCall";
-import type { DeskItem } from "../snapshot";
+import type { DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 import type { TFunction } from "i18next";
 import { composingKey } from "../keys";
 
@@ -142,19 +142,16 @@ export function askCall({ bot, text, bundle, stages, intent, open }: { bot: stri
   };
 }
 
-/** Presses whose small window still shows the keys under the box (mission-156 round 2: shown only the first few times). */
-export const KEY_HINT_PRESSES = 5;
-const KEY_HINT_STORE = "hide.ask.keyHints";
-
-/** Whether this press's window shows the keys, counting the press; a store that cannot be read shows them. */
-export function keyHintsFor(storage: Pick<Storage, "getItem" | "setItem"> | null): boolean {
-  try {
-    const seen = Number(storage?.getItem(KEY_HINT_STORE) ?? "0");
-    const count = Number.isFinite(seen) ? seen : 0;
-    if (count >= KEY_HINT_PRESSES) return false;
-    storage?.setItem(KEY_HINT_STORE, String(count + 1));
-    return true;
-  } catch {
-    return true;
-  }
+/**
+ * What the hotkey conversation does now, for the host while the operator hid the small window (`AskActivity`): it works
+ * while a turn runs or waits for its seat, and it asks with a card of its own (a step hard to undo, the screen, its
+ * agent's question), the newest of them; a reply only read as a question, a session's or a mission's ask brings nothing
+ * back, since the conversation itself waits on none of them.
+ */
+export function hotkeyActivity(row: Pick<DeskThreadRow, "number" | "state" | "blocked"> | null, live: boolean, asks: readonly Pick<DeskThreadAsk, "id" | "thread" | "ask" | "since_unix_ms">[]): AskActivity {
+  if (row === null) return { working: false, asking: null };
+  const working = live || row.state === "thinking" || row.state === "working" || (row.state === "waiting" && row.blocked === null);
+  const own = asks.filter((one) => one.thread === row.number && (one.ask.kind === "approval" || one.ask.kind === "bot"));
+  const newest = own.reduce<(typeof own)[number] | null>((last, one) => (last === null || one.since_unix_ms > last.since_unix_ms ? one : last), null);
+  return { working, asking: newest?.id ?? null };
 }

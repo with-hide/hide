@@ -62,7 +62,7 @@ const bundle: AskBundle = {
 const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
 let push: (update: AskUpdate) => void = () => undefined;
-let bridge: HideAskBridge & { typed: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn> };
+let bridge: HideAskBridge & { move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; typed: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn> };
 let root: ReturnType<typeof createRoot> | null = null;
 const saved = useShellStore.getState();
 
@@ -89,6 +89,8 @@ beforeEach(() => {
     openSettings: vi.fn(),
     card: vi.fn(),
     setHeight: () => undefined,
+    move: vi.fn(),
+    activity: vi.fn(),
   };
   useShellStore.setState({ connection: "live" });
 });
@@ -200,7 +202,7 @@ it("sends the words with the picture and the read to the hotkey conversation on 
   expect(calls.sends).toHaveLength(1);
   expect(calls.sends[0]).toMatchObject({ bot: "hide", text: "이거 뭐야?", source: "hotkey", stages: ["r-0"] });
   expect((calls.sends[0] as { context: string }).context).toContain('"배포 몇 시?"');
-  expect((calls.staged[0] as { name: string }[])[0]!.name).toBe("Slack · window.jpg");
+  expect((calls.staged[0] as { name: string }[])[0]!.name).toBe("Slack · whole window.jpg");
   expect(bridge.endPicking).toHaveBeenCalledOnce();
   expect(bridge.close).not.toHaveBeenCalled();
   expect(box().value).toBe("");
@@ -318,7 +320,7 @@ it("brings a pick back with the words kept when the operator picks again after �
   expect(box().value).toBe("이거 뭐야?");
   await press("Enter");
   expect(calls.sends).toHaveLength(1);
-  expect((calls.staged[0] as { name: string }[])[0]!.name).toBe("KakaoTalk · window.jpg");
+  expect((calls.staged[0] as { name: string }[])[0]!.name).toBe("KakaoTalk · whole window.jpg");
 });
 
 it("sends a message pressed while the pick is read once the read ends", async () => {
@@ -623,7 +625,7 @@ it("starts each press with its pick and no talk, and goes on from the bot's last
 it("draws the sent message as a bubble under its pick, its answer under the bot's one line, and leaves the steps to Hide", async () => {
   const call = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "t", title: "Bash", kind: "execute", status: "completed", rawInput: { command: "hide app read" } } };
   conversationOf([
-    { kind: "user", id: 7, text: "이거 뭐야?", at_ms: 7, mentions: [], attachments: [{ name: "Slack · window.jpg", bytes: 3, path: "/state/attachments/6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b-0-Slack · window.jpg" }] },
+    { kind: "user", id: 7, text: "이거 뭐야?", at_ms: 7, mentions: [], attachments: [{ name: "Slack · whole window.jpg", bytes: 3, path: "/state/attachments/6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b-0-Slack · whole window.jpg" }] },
     { kind: "reply", id: 8, agent: "claude", text: "배포 시간이에요.", at_ms: new Date(2026, 11, 22, 14, 14).getTime(), state: "done", thought_ms: 1200, lines: [call], mentions: [], missions: [] },
   ]);
   calls.answers.push({ ok: true, value: { thread: 4, item: 7 } });
@@ -762,7 +764,7 @@ it("names a pick that had no picture, in the box and over the message it went wi
   await render();
   await act(async () => push({ ...ready("p1"), bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, image: "failed" } } }));
   expect(document.querySelector("[data-ask-picture]")).toBeNull();
-  expect(document.querySelector("[data-ask-target]")!.textContent).toBe("Slack · window1 line");
+  expect(document.querySelector("[data-ask-target]")!.textContent).toBe("Slack · whole window1 line");
   await type("요약해 줘");
   await press("Enter");
   await settle();
@@ -781,4 +783,59 @@ it("keeps the next press's talk empty when an earlier press's send is answered l
   await act(async () => release());
   await settle();
   expect(document.querySelector("[data-ask-conversation]")).toBeNull();
+});
+
+// Mockup r4: the card's top moves the window by its handle, ↗ opens as ⌘Enter does and – hides as Esc does; the box is
+// the bot room's own with its agent bar, and no keys stand under it.
+it("moves the window by its handle alone, opens with ↗ as ⌘Enter does, and hides with –", async () => {
+  withConversation();
+  calls.answers.push({ ok: true, value: { thread: 4, item: 1 } });
+  await render();
+  await act(async () => push(ready("p1")));
+  const head = document.querySelector<HTMLElement>("[data-ask-handle]")!;
+  const open = document.querySelector<HTMLButtonElement>("[data-ask-open]")!;
+  await act(async () => {
+    head.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    head.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+    open.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+  });
+  expect(bridge.move.mock.calls).toEqual([["start"], ["end"]]);
+  // Nothing to send and nothing drawn: ↗ opens nothing.
+  expect(open.disabled).toBe(true);
+  await type("질문");
+  expect(open.disabled).toBe(false);
+  await act(async () => open.click());
+  await settle();
+  expect(calls.sends).toEqual([expect.objectContaining({ text: "질문", open: true })]);
+  expect(bridge.openHide).toHaveBeenCalled();
+  bridge.close.mockClear();
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-hide]")!.click());
+  expect(bridge.close).toHaveBeenCalledTimes(1);
+});
+
+it("is the bot room's box with its agent bar over the default bot's pick, with no files, no mentions and no keys under it", async () => {
+  const claude = { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "", models: [], efforts: [] };
+  const codex = { ...claude, id: "codex", label: "Codex" };
+  useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", selection: { agent: "codex", model: null, effort: null } }] } as never });
+  await render();
+  await act(async () => push(ready("p1")));
+  expect(document.querySelector("[data-desk-agent-bar] [data-desk-bar='agent']")?.textContent).toContain("Codex");
+  expect(document.querySelector("[data-desk-composer-attach]")).toBeNull();
+  expect(document.querySelector("[data-ask-keys]")).toBeNull();
+  expect(document.querySelector("[data-desk-composer-send]")).not.toBeNull();
+});
+
+it("tells the host whether the hotkey conversation works or asks, on each change", async () => {
+  withConversation();
+  await render();
+  await act(async () => push(ready("p1")));
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, asking: null });
+  await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [] } } } as never }));
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, asking: null });
+  const section = useShellStore.getState().deskThreads!;
+  await act(async () => useShellStore.setState({ deskThreads: { ...section, asks: [{ id: "desk:4:9", thread: 4, title: "t", since_unix_ms: 1, ask: { kind: "bot", line: "" } }] } as never }));
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, asking: "desk:4:9" });
+  const told = bridge.activity.mock.calls.length;
+  await act(async () => useShellStore.setState({ connection: "live" }));
+  expect(bridge.activity.mock.calls.length).toBe(told);
 });
