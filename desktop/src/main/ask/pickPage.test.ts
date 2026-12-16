@@ -50,8 +50,8 @@ const state = (session: string, target = [100, 100, 400, 300], extra: Record<str
   platform: "darwin",
   pointer: null as { x: number; y: number } | null,
   choosing: false,
-  windows: [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements: [] as { id: string; rect: object; tag: string }[] }],
-  target: { kind: "window", windowId: "w-1", rect: { x: target[0], y: target[1], width: target[2], height: target[3] }, tag: "Chat · 앱 전체" } as { kind: string; windowId: string; rect: object; tag: string } | null,
+  windows: [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements: [] as { id: string; rect: object }[] }],
+  target: { kind: "window", windowId: "w-1", rect: { x: target[0], y: target[1], width: target[2], height: target[3] }, tag: "Chat · 앱 전체 · 고름" } as { kind: string; windowId: string; rect: object; tag: string } | null,
   words: { window: "누르면 앱 전체", face: "무엇을 볼까요?" },
   ...extra,
 });
@@ -89,7 +89,7 @@ describe("the pick overlay page", () => {
     expect(page.sent.filter(([kind]) => kind !== "outline")).toEqual([["click", 202, 201, "w-1", null]]);
   });
 
-  it("highlights the smallest hovered element with its quiet tag and syncs OS theme and platform", () => {
+  it("outlines the smallest hovered element of the pick and syncs OS theme and platform", () => {
     const page = loadPage();
     page.state(
       state("p1", [100, 100, 400, 300], {
@@ -101,8 +101,8 @@ describe("the pick overlay page", () => {
             rect: { x: 100, y: 100, width: 400, height: 300 },
             app: "Chat",
             elements: [
-              { id: "0.0", rect: { x: 140, y: 180, width: 80, height: 28 }, tag: "버튼 · 보내기" },
-              { id: "0", rect: { x: 120, y: 150, width: 320, height: 100 }, tag: "목록 · 누르면 이것만" },
+              { id: "0.0", rect: { x: 140, y: 180, width: 80, height: 28 } },
+              { id: "0", rect: { x: 120, y: 150, width: 320, height: 100 } },
             ],
           },
         ],
@@ -113,7 +113,7 @@ describe("the pick overlay page", () => {
     page.mouse("mousemove", 160, 190);
     expect(page.elements.get("hover")!.hidden).toBe(false);
     expect(page.elements.get("hover")!.dataset.kind).toBe("element");
-    expect(page.elements.get("hover-label")!.textContent).toBe("버튼 · 보내기");
+    expect(page.elements.get("hover")!.style).toMatchObject({ left: "140px", top: "180px", width: "80px" });
     // What is picked keeps its name while the pointer is over something else in it.
     expect(page.elements.get("target-tag")!.hidden).toBe(false);
   });
@@ -121,10 +121,10 @@ describe("the pick overlay page", () => {
   // Review S3: the host tested a click again in native pixels, and at an edge (150 %) it landed beside what was outlined.
   it("names in a click the window and element it outlines at that point, so the pick is what the hover showed", () => {
     const page = loadPage();
-    const elements = [{ id: "0.3", rect: { x: 201, y: 180, width: 21, height: 20 }, tag: "버튼 · 보내기" }];
+    const elements = [{ id: "0.3", rect: { x: 201, y: 180, width: 21, height: 20 } }];
     page.state(state("p1", [100, 100, 400, 300], { windows: [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements }] }));
     page.mouse("mousemove", 221.5, 190);
-    expect(page.elements.get("hover-label")!.textContent).toBe("버튼 · 보내기");
+    expect(page.elements.get("hover")!.dataset.kind).toBe("element");
     page.mouse("mousedown", 221.5, 190);
     page.mouse("mouseup", 221.5, 190);
     // Past the outline's last DIP the click names the window alone.
@@ -137,9 +137,9 @@ describe("the pick overlay page", () => {
   });
 
   // The whole app first, narrowing only when wanted (operator, 2026-12-17).
-  const chat = (elements: { id: string; rect: object; tag: string }[]) => ({ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements });
-  const aside = { id: "w-2", rect: { x: 600, y: 100, width: 500, height: 400 }, app: "Aside", elements: [{ id: "0.1", rect: { x: 680, y: 190, width: 120, height: 30 }, tag: "링크 · 소개" }] };
-  const send = { id: "0.3", rect: { x: 200, y: 180, width: 40, height: 20 }, tag: "버튼 · 보내기" };
+  const chat = (elements: { id: string; rect: object }[]) => ({ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements });
+  const aside = { id: "w-2", rect: { x: 600, y: 100, width: 500, height: 400 }, app: "Aside", elements: [{ id: "0.1", rect: { x: 680, y: 190, width: 120, height: 30 } }] };
+  const send = { id: "0.3", rect: { x: 200, y: 180, width: 40, height: 20 } };
   const clicks = (page: ReturnType<typeof loadPage>) => page.sent.filter(([kind]) => kind === "click");
   const click = (page: ReturnType<typeof loadPage>, x: number, y: number, keys: { metaKey?: boolean; ctrlKey?: boolean } = {}) => {
     page.mouse("mousedown", x, y, keys);
@@ -166,7 +166,6 @@ describe("the pick overlay page", () => {
     // The host draws the window it picked: the element under the still pointer lights up at once.
     page.state(state("p1", undefined, { windows: [chat([send])] }));
     expect(page.elements.get("hover")!.dataset.kind).toBe("element");
-    expect(page.elements.get("hover-label")!.textContent).toBe("버튼 · 보내기");
     click(page, 210, 190);
     // Narrowed to the element, the window's blank space outlines the whole window again, which a click takes back.
     page.state(state("p1", undefined, { windows: [chat([send])], target: { kind: "element", windowId: "w-1", elementId: "0.3", rect: send.rect, tag: "Chat · 버튼 · 보내기", tagBelow: false } }));
@@ -225,7 +224,7 @@ describe("the pick overlay page", () => {
   // Review S5: the pointer moved to another display or over the small window, and the outline stayed, or came back with a late tree.
   it("drops its outline when the pointer leaves this display's overlay, and a later redraw does not bring it back", () => {
     const page = loadPage();
-    const elements = [{ id: "0.0", rect: { x: 140, y: 180, width: 80, height: 28 }, tag: "버튼 · 보내기" }];
+    const elements = [{ id: "0.0", rect: { x: 140, y: 180, width: 80, height: 28 } }];
     const drawn = state("p1", [100, 100, 400, 300], { windows: [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements }] });
     page.state(drawn);
     page.mouse("mousemove", 160, 190);
@@ -259,32 +258,128 @@ describe("the pick overlay page", () => {
       target: inW2,
       windows: [
         base.windows[0],
-        { id: "w-2", rect: { x: 600, y: 100, width: 500, height: 400 }, app: "Aside", elements: [{ id: "0.1", rect: { x: 680, y: 190, width: 120, height: 30 }, tag: "링크 · 소개" }] },
+        { id: "w-2", rect: { x: 600, y: 100, width: 500, height: 400 }, app: "Aside", elements: [{ id: "0.1", rect: { x: 680, y: 190, width: 120, height: 30 } }] },
       ],
     });
     expect(page.elements.get("hover")!.dataset.kind).toBe("element");
-    expect(page.elements.get("hover-label")!.textContent).toBe("링크 · 소개");
     expect(page.sent.at(-1)).toEqual(["outline", 710, 205, "w-2", "0.1"]);
     page.mouse("mouseout", 710, 205);
     expect(page.sent.at(-1)!.slice(3)).toEqual([null, null]);
   });
 
   // The face first (operator, 2026-12-15).
-  it("stands Hide's face beside a still pointer and leaves the screen as it is, and outlines what is under it once listed", () => {
+  it("stands Hide's face beside a still pointer and outlines what is under it once listed", () => {
     const page = loadPage();
     page.state(pressed());
     const face = page.elements.get("face")!;
     expect([face.hidden, face.style.translate, page.elements.get("face-words")!.textContent]).toEqual([false, "316px 218px", "무엇을 볼까요?"]);
-    const dims = () => ["top", "bottom", "left", "right"].map((side) => page.elements.get(`dim-${side}`)!.style).filter((style) => style.width !== "0px" && style.height !== "0px");
-    expect(dims()).toEqual([]);
     expect(page.sent).toEqual([["outline", 300, 200, null, null]]);
     page.state(pressed({ windows: state("p1").windows }));
     expect(page.elements.get("hover")!.hidden).toBe(false);
     expect(page.sent.at(-1)).toEqual(["outline", 300, 200, "w-1", null]);
-    // Picked, the face is gone and everything else dims.
+    // Picked, the face is gone.
     page.state(state("p1", undefined, { pointer: { x: 300, y: 200 } }));
     expect(face.hidden).toBe(true);
-    expect(dims()).toHaveLength(4);
+  });
+
+  // The pick seen at once, and the pick told apart from what a click would narrow to (operator, 2026-12-17).
+  describe("what the screen shows in each state", () => {
+    /** The four dim panels as [left, top, width, height], with the empty ones left out. */
+    const dims = (page: ReturnType<typeof loadPage>) =>
+      ["top", "bottom", "left", "right"]
+        .map((side) => page.elements.get(`dim-${side}`)!.style)
+        .map((style) => [style.left, style.top, style.width, style.height].map((v) => Number.parseFloat(v ?? "0")))
+        .filter(([, , width, height]) => width! > 0 && height! > 0);
+    const around = [[0, 0, 1280, 100], [0, 400, 1280, 400], [0, 100, 100, 300], [500, 100, 780, 300]];
+    const box = (page: ReturnType<typeof loadPage>, id: string) => {
+      const { left, top, width, height } = page.elements.get(id)!.style;
+      return [left, top, width, height].map((v) => Number.parseFloat(v!));
+    };
+
+    it("before a pick: dims the whole screen from the face's first frame, then all but the window under the pointer, outlined with its tag", () => {
+      const page = loadPage();
+      page.state(pressed());
+      expect(dims(page)).toEqual([[0, 0, 1280, 800]]);
+      page.state(pressed({ windows: state("p1").windows }));
+      expect(dims(page)).toEqual(around);
+      const hover = page.elements.get("hover")!;
+      expect([hover.hidden, hover.dataset.kind, box(page, "hover")]).toEqual([false, "window", [100, 100, 400, 300]]);
+      expect(page.elements.get("hover-label")!.textContent).toBe("Chat · 누르면 앱 전체");
+      // Over the bare desktop, and with the pointer on another display, all of this display stays dimmed.
+      page.mouse("mousemove", 900, 600);
+      expect([hover.hidden, dims(page)]).toEqual([true, [[0, 0, 1280, 800]]]);
+      page.mouse("mousemove", 300, 200);
+      page.mouse("mouseout", 300, 200);
+      expect([hover.hidden, dims(page)]).toEqual([true, [[0, 0, 1280, 800]]]);
+    });
+
+    it("before the face may show (macOS, while the screen's picture begins) draws no dim, since it would be in the picture", () => {
+      const page = loadPage();
+      page.state(pressed({ choosing: false }));
+      expect([dims(page), page.elements.get("face")!.hidden]).toEqual([[], true]);
+      page.state(pressed());
+      expect(dims(page)).toEqual([[0, 0, 1280, 800]]);
+      // An early click unfolds the small window before the list is in: the press stays dimmed until its pick is drawn.
+      page.state(pressed({ choosing: false }));
+      expect(dims(page)).toEqual([[0, 0, 1280, 800]]);
+    });
+
+    it("a full-screen window: nothing outside it to dim, so it is outlined at the screen's edge and tagged inside", () => {
+      for (const rect of [[0, 0, 1280, 800], [-8, -8, 1296, 816]] as const) {
+        const page = loadPage();
+        page.state(pressed({ windows: [{ id: "w-1", rect: { x: rect[0], y: rect[1], width: rect[2], height: rect[3] }, app: "Chat", elements: [] }] }));
+        expect(dims(page)).toEqual([]);
+        expect([page.elements.get("hover")!.dataset.kind, box(page, "hover")]).toEqual(["window", [0, 0, 1280, 800]]);
+        const tag = page.elements.get("hover-label")!;
+        expect([tag.hidden, tag.textContent, Number.parseInt(tag.style.left!), Number.parseInt(tag.style.top!)]).toEqual([false, "Chat · 누르면 앱 전체", 6, 6]);
+      }
+    });
+
+    it("picked app: its strong edge and its tag, all else dimmed, and no outline of its own over its blank space", () => {
+      const page = loadPage();
+      page.state(state("p1", undefined, { pointer: { x: 300, y: 200 } }));
+      const target = page.elements.get("target")!;
+      expect([target.hidden, target.dataset.kind, page.elements.get("target-tag")!.textContent]).toEqual([false, "window", "Chat · 앱 전체 · 고름"]);
+      expect(page.elements.get("hover")!.hidden).toBe(true);
+      expect(dims(page)).toEqual(around);
+    });
+
+    it("element under the pointer after the pick: outlined alone, with no tag, while the app stays the one picked", () => {
+      const page = loadPage();
+      page.state(state("p1", undefined, { pointer: { x: 210, y: 190 }, windows: [chat([send])] }));
+      const hover = page.elements.get("hover")!;
+      expect([hover.hidden, hover.dataset.kind, box(page, "hover")]).toEqual([false, "element", [200, 180, 40, 20]]);
+      expect(page.elements.get("hover-label")!.hidden).toBe(true);
+      expect([page.elements.get("target")!.dataset.kind, page.elements.get("target-tag")!.textContent]).toEqual(["window", "Chat · 앱 전체 · 고름"]);
+      expect(dims(page)).toEqual(around);
+    });
+
+    it("narrowed: the element takes the strong edge, and only it stays clear of the dim", () => {
+      const page = loadPage();
+      page.state(state("p1", undefined, { pointer: { x: 210, y: 190 }, windows: [chat([send])], target: { kind: "element", windowId: "w-1", elementId: "0.3", rect: send.rect, tag: "Chat · 버튼 · 보내기", tagBelow: false } }));
+      expect([page.elements.get("target")!.dataset.kind, page.elements.get("hover")!.hidden]).toEqual(["element", true]);
+      expect(dims(page)).toEqual([[0, 0, 1280, 180], [0, 200, 1280, 600], [0, 180, 200, 20], [240, 180, 1040, 20]]);
+    });
+
+    it("region: the drag is the clear cutout with its size, and the picked region keeps the dashed look", () => {
+      const page = loadPage();
+      page.state(state("p1", undefined, { pointer: { x: 150, y: 150 }, windows: [chat([send])] }));
+      page.mouse("mousedown", 150, 150);
+      page.mouse("mousemove", 250, 230);
+      expect([page.elements.get("drag")!.hidden, box(page, "drag"), page.elements.get("drag-label")!.textContent]).toEqual([false, [150, 150, 100, 80], "100 × 80"]);
+      expect(dims(page)).toEqual([[0, 0, 1280, 150], [0, 230, 1280, 570], [0, 150, 150, 80], [250, 150, 1030, 80]]);
+      page.mouse("mouseup", 250, 230);
+      page.state(state("p1", undefined, { windows: [chat([send])], target: { kind: "region", windowId: "w-1", rect: { x: 150, y: 150, width: 100, height: 80 }, tag: "Chat · 고른 영역", tagBelow: false } }));
+      expect([page.elements.get("drag")!.hidden, page.elements.get("target")!.dataset.kind, box(page, "target")]).toEqual([true, "region", [150, 150, 100, 80]]);
+    });
+
+    it("draws an element under the pointer dashed and unfilled, and the window it would pick lightly tinted", () => {
+      const css = fs.readFileSync(path.join(__dirname, "../../../static/pick.css"), "utf8");
+      const rule = (selector: string) => css.match(new RegExp(`\\n${selector.replace(/[[\]"]/g, "\\$&")} \\{([^}]*)\\}`))![1]!;
+      expect(rule('#hover[data-kind="element"]')).toMatch(/border: [^;]* dashed /);
+      expect(rule('#hover[data-kind="element"]')).not.toMatch(/background/);
+      expect(rule('#hover[data-kind="window"]')).toMatch(/background: color-mix\(in oklab, var\(--primary\) calc\(var\(--opacity-subtle-fill\)/);
+    });
   });
 
   it("keeps the face on the pointer's other side at the screen's edges, and only on the display the pointer is on", () => {
@@ -347,7 +442,7 @@ describe("the pick overlay page", () => {
     expect(page.elements.get("target")!.style).toMatchObject({ left: "98px", top: "98px", width: "404px", height: "304px" });
   });
 
-  it("builds scale-corrected overlay state with localized element tags (Windows 150% DPI)", () => {
+  it("builds scale-corrected overlay state, a picked window's tag saying it is picked (Windows 150% DPI)", () => {
     const scale150 = coordsFor("win32", {
       screenToDipRect: (_w, r) => ({ x: Math.round(r.x / 1.5), y: Math.round(r.y / 1.5), width: Math.round(r.width / 1.5), height: Math.round(r.height / 1.5) }),
       dipToScreenRect: (_w, r) => ({ x: Math.round(r.x * 1.5), y: Math.round(r.y * 1.5), width: Math.round(r.width * 1.5), height: Math.round(r.height * 1.5) }),
@@ -371,11 +466,10 @@ describe("the pick overlay page", () => {
         "ask.role.button": "버튼",
         "ask.role.text": "글",
         "native.pick.window": "누르면 앱 전체",
-        "native.pick.element": "누르면 이것만",
         "native.pick.face": "무엇을 볼까요?",
       };
       if (key === "ask.target.elementNamed") return `${values!.role} · ${values!.name}`;
-      if (key === "ask.target.window") return `${values!.app} · 앱 전체`;
+      if (key === "native.pick.windowPicked") return `${values!.app} · 앱 전체 · 고름`;
       return map[key] ?? key;
     }) as never;
 
@@ -393,13 +487,13 @@ describe("the pick overlay page", () => {
       cardAbove: false,
       t,
     });
-    expect(overlay.target!.tag).toBe("Aside · 앱 전체");
+    expect(overlay.target!.tag).toBe("Aside · 앱 전체 · 고름");
     expect(overlay.words).toEqual({ window: "누르면 앱 전체", face: "무엇을 볼까요?" });
     // The pointer stood on another display.
     expect(overlay.pointer).toBeNull();
     expect(overlay.windows[0]!.elements).toEqual([
-      { id: "0", rect: { x: 200, y: 200, width: 80, height: 30 }, tag: "버튼 · 보내기" },
-      { id: "1", rect: { x: 200, y: 300, width: 200, height: 20 }, tag: "글 · 누르면 이것만" },
+      { id: "0", rect: { x: 200, y: 200, width: 80, height: 30 } },
+      { id: "1", rect: { x: 200, y: 300, width: 200, height: 20 } },
     ]);
   });
 });

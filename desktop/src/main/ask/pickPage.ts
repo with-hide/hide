@@ -3,7 +3,7 @@
 // Hide's face still stands beside it, windows front-to-back with their
 // hit-testable elements converted to DIPs and pre-sorted smallest-first (none
 // before the press's list is in), and the picked target with its tag label,
-// once one is picked. Pure, so tests pin the exact wire shape without Electron.
+// once one is picked. An element is outlined without a tag, so it carries no words. Pure, so tests pin the exact wire shape without Electron.
 
 import type { Rectangle } from "electron";
 import type { TFunction } from "i18next";
@@ -16,7 +16,6 @@ import { holds } from "./rect";
 export type OverlayElement = {
   id: string;
   rect: Rectangle;
-  tag: string;
 };
 
 export type OverlayWindow = {
@@ -55,15 +54,6 @@ export type OverlayState = {
   words: { window: string; face: string };
 };
 
-/**
- * Hover pill text for an element (Doop ① `TstLuqYm_B.png` & I3): the label
- * when it names the element (`버튼 · 보내기`), else `<종류> · 누르면 이것만`.
- */
-export function formatHoverTag(element: Pick<PickElement, "role" | "name" | "named">, t: TFunction<"translation">): string {
-  const label = askElementLabel({ role: element.role, name: element.named ? element.name : "" }, t);
-  return element.named && element.name ? label : `${label} · ${t("native.pick.element")}`;
-}
-
 function overlayTarget(target: PickTargetState, tagBelow: boolean, coords: Coords, t: TFunction<"translation">): OverlayTarget {
   const app = target.window.app_name;
   const tag =
@@ -71,7 +61,7 @@ function overlayTarget(target: PickTargetState, tagBelow: boolean, coords: Coord
       ? app === "" ? t("ask.target.area") : t("ask.target.region", { app })
       : target.kind === "element"
         ? t("ask.target.element", { app, element: askElementLabel({ role: target.element.role, name: target.element.named ? target.element.name : "" }, t) })
-        : t("ask.target.window", { app });
+        : t("native.pick.windowPicked", { app });
   return { kind: target.kind, windowId: target.window.id, ...(target.kind === "element" ? { elementId: target.element.id } : {}), rect: coords.toDip(targetRect(target)), tag, tagBelow };
 }
 
@@ -103,11 +93,7 @@ export function buildOverlayState(input: {
       id: window.id,
       rect: coords.toDip(window.bounds),
       app: window.app_name,
-      elements: (elementsByWindow.get(window.id) ?? []).map((element) => ({
-        id: element.id,
-        rect: coords.toDip(element.hitBounds),
-        tag: formatHoverTag(element, t),
-      })),
+      elements: (elementsByWindow.get(window.id) ?? []).map((element) => ({ id: element.id, rect: coords.toDip(element.hitBounds) })),
     })),
     target: target && overlayTarget(target, cardAbove, coords, t),
     words: { window: t("native.pick.window"), face: t("native.pick.face") },

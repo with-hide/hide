@@ -6,14 +6,18 @@
 // DIPs. The windows and the target come after the press: until then the page
 // draws the face alone and takes a press or a drag all the same. A null state
 // ends the pick: the page draws nothing and says so (`cleared`), and the same
-// page draws the next one. The page
-// draws the face, the hover and the live drag cutout locally at 60fps with zero OS calls, and tells the host
+// page draws the next one. From the first state that shows the face or a pick,
+// every display dims but what is outlined at the pointer, so the person sees at
+// once that the pick is on; the state before that (macOS, until the screen's
+// picture has begun) draws nothing, since anything drawn then is in the picture. The page
+// draws the face, the hover, the dim and the live drag cutout locally at 60fps with zero OS calls, and tells the host
 // each change of what it outlines (which reads an unread window, and is what typing without a pick asks about),
 // the start of a drag, a click, with the ids of what it outlined there, or a finished drag, in screen DIPs. The keyboard
 // never comes here: the window cannot be focused, and Escape is the host's.
 // The whole window comes first: before anything is picked the pointer outlines, and a click picks, the window under it
-// alone. Once a pick stands, the elements of its window are outlined and a click there narrows the pick to one; any
-// other window is still outlined, and picked, whole. A drag picks a region at any time. The overlay takes every click
+// alone, lightly tinted with the rest of the screen dimmed. Once a pick stands, the elements of its window are outlined,
+// dashed and unfilled so that only the pick looks picked, and a click there narrows the pick to one; any other window is
+// still outlined, and picked, whole. A drag picks a region at any time. The overlay takes every click
 // while it is up, so the app under it never sees one.
 "use strict";
 
@@ -29,6 +33,10 @@ let press = null;
 let lastPoint = null;
 /** The window and element last told to the host as outlined. */
 let told = "";
+/** This press has shown the face or a pick, so the screen dims from here until the pick ends. */
+let pickShown = false;
+/** The window outlined whole at the pointer, which stays clear of the dim while nothing is picked. */
+let hovered = null;
 
 const target = document.getElementById("target");
 const targetTag = document.getElementById("target-tag");
@@ -77,6 +85,10 @@ function dimAround(clear) {
 }
 
 function setDims(clear) {
+  if (clear === undefined) {
+    for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
+    return;
+  }
   dimAround(clear).forEach(([x, y, width, height], index) => {
     Object.assign(dims[index].style, {
       left: `${x}px`,
@@ -120,45 +132,43 @@ function placeTargetTag(picked) {
   const ry = picked.rect.y - state.display.y;
   const height = tagHeight(targetTag);
   const above = !picked.tagBelow && ry - height - TAG_GAP >= EDGE_PAD;
-  if (picked.kind === "window" && !above) clampPos(targetTag, rx + TAG_GAP, ry + TAG_GAP);
+  // Inside a window's top left as much of it as this display shows.
+  if (picked.kind === "window" && !above) clampPos(targetTag, Math.max(0, rx) + TAG_GAP, Math.max(0, ry) + TAG_GAP);
   else clampPos(targetTag, rx, above ? ry - height - TAG_GAP : ry + picked.rect.height + TAG_GAP);
 }
 
-/** Places a quiet PickTag beside a hovered element (right side centered, flipping left/above/below near edges). */
-function placeHoverTag(rect, kind) {
+/** Places a window's quiet PickTag above it, or inside its top left where the screen ends above it. */
+function placeHoverTag(rect) {
   if (!hoverLabel) return;
-  const rx = rect.x - state.display.x;
-  const ry = rect.y - state.display.y;
-  const w = tagWidth(hoverLabel);
+  const rx = Math.max(0, rect.x - state.display.x);
+  const ry = Math.max(0, rect.y - state.display.y);
   const height = tagHeight(hoverLabel);
-  if (kind === "window") {
-    const y = ry - height - TAG_GAP >= EDGE_PAD ? ry - height - TAG_GAP : ry + TAG_GAP;
-    clampPos(hoverLabel, rx + TAG_GAP, y);
-    return;
-  }
-  const rightX = rx + rect.width + TAG_GAP;
-  const leftX = rx - w - TAG_GAP;
-  const midY = ry + (rect.height - height) / 2;
-  if (rightX + w + EDGE_PAD <= state.display.width) {
-    clampPos(hoverLabel, rightX, midY);
-  } else if (leftX >= EDGE_PAD) {
-    clampPos(hoverLabel, leftX, midY);
-  } else {
-    const y = ry - height - TAG_GAP >= EDGE_PAD ? ry - height - TAG_GAP : ry + rect.height + TAG_GAP;
-    clampPos(hoverLabel, rx, y);
-  }
+  const y = ry - height - TAG_GAP >= EDGE_PAD ? ry - height - TAG_GAP : ry + TAG_GAP;
+  clampPos(hoverLabel, rx + TAG_GAP, y);
+}
+
+/**
+ * Dims everything but the pick, or before one the window outlined at the pointer (all of this display when there is
+ * none here), once the press is shown; a window that fills its display leaves nothing to dim. A finished drag stays as
+ * it was drawn until the host's next state.
+ */
+function drawDims() {
+  if (!pickShown) return setDims(undefined);
+  if (!drag.hidden) return;
+  const picked = state.target;
+  if (picked) return setDims(overlaps(picked.rect) ? picked.rect : null);
+  setDims(hovered ? hovered.rect : null);
 }
 
 function draw() {
   const picked = state.target;
-  const shown = picked && overlaps(picked.rect);
-  target.hidden = !shown;
+  const here = picked && overlaps(picked.rect);
+  target.hidden = !here;
   target.dataset.kind = picked ? picked.kind : "";
   // A region's dashed edge is drawn in it, as the drag drew it; a window's and an element's stand around them.
-  if (shown) place(target, picked.rect, picked.kind === "region" ? 0 : target.clientLeft || 0);
-  if (picked) setDims(shown ? picked.rect : null);
-  else for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
-  placeTargetTag(shown ? picked : null);
+  if (here) place(target, picked.rect, picked.kind === "region" ? 0 : target.clientLeft || 0);
+  drawDims();
+  placeTargetTag(here ? picked : null);
 }
 
 function windowAt(x, y) {
@@ -212,6 +222,7 @@ function drawFace() {
 function hideHover() {
   hover.hidden = true;
   if (hoverLabel) hoverLabel.hidden = true;
+  hovered = null;
 }
 
 /** Tells the host what this page outlines at the pointer, once per change; nothing when it is over no window, or left. */
@@ -227,41 +238,31 @@ function updateHover(point) {
   if (!state || !point) return;
   const { under, el } = outlineAt(point.x, point.y);
   tellOutline(under, el);
-  if (!under) {
-    hideHover();
-    return;
-  }
+  outline(under, el);
+  drawDims();
+}
+
+/** Draws what is outlined at the pointer: an element of the picked window as a light dashed line alone, or a window whole. */
+function outline(under, el) {
+  if (!under) return hideHover();
   if (el) {
-    const alreadyPicked =
-      state.target &&
-      state.target.kind === "element" &&
-      state.target.windowId === under.id &&
-      state.target.elementId === el.id;
-    if (alreadyPicked) {
-      hideHover();
-      return;
-    }
+    const alreadyPicked = state.target && state.target.kind === "element" && state.target.windowId === under.id && state.target.elementId === el.id;
+    hideHover();
+    if (alreadyPicked) return;
     hover.hidden = false;
     hover.dataset.kind = "element";
     place(hover, el.rect);
-    if (hoverLabel) {
-      hoverLabel.textContent = el.tag;
-      hoverLabel.hidden = false;
-      placeHoverTag(el.rect, "element");
-    }
     return;
   }
-  if (state.target && state.target.kind === "window" && state.target.windowId === under.id) {
-    hideHover();
-    return;
-  }
+  if (state.target && state.target.kind === "window" && state.target.windowId === under.id) return hideHover();
+  hovered = under;
   hover.hidden = false;
   hover.dataset.kind = "window";
   place(hover, under.rect);
   if (hoverLabel) {
     hoverLabel.textContent = `${under.app} · ${state.words.window}`;
     hoverLabel.hidden = false;
-    placeHoverTag(under.rect, "window");
+    placeHoverTag(under.rect);
   }
 }
 
@@ -271,8 +272,10 @@ function clear() {
   press = null;
   lastPoint = null;
   told = "";
+  pickShown = false;
+  hovered = null;
   for (const element of [target, targetTag, hover, hoverLabel, drag, dragLabel, face]) element.hidden = true;
-  for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
+  setDims(undefined);
   window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.hidePick.pointer("cleared", 0, 0)));
 }
 
@@ -285,9 +288,11 @@ window.hidePick.onState((next) => {
     press = null;
     lastPoint = next.pointer;
     told = "";
+    pickShown = false;
     hideHover();
   }
   state = next;
+  if (next.choosing || next.target) pickShown = true;
   faceWords.textContent = next.words.face;
   if (document.documentElement) {
     if (document.documentElement.classList) document.documentElement.classList.toggle("dark", Boolean(next.dark));
@@ -336,6 +341,7 @@ document.addEventListener("mouseout", (event) => {
   lastPoint = null;
   tellOutline(null, null);
   hideHover();
+  drawDims();
   drawFace();
 });
 
