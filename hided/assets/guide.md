@@ -303,7 +303,8 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
   Quote phrases with spaces. For automatic lookup, read only threads with earlier matching messages, including a matching first post.
   Skip the current question, titles and numbers listed only as unreadable. If a thread has both a hit and a gap, read the hit and mention the gap.
   Read either side of a hit with `hide thread read <n> --before <item>` and `--after <item>`. Follow message order, since item numbers can go backwards.
-  Cite the operator's last confirmed choice as #thread:item and label later proposals as such. If threads disagree, ask one question distinguishing the choices.
+  When threads disagree, cite both messages and ask which choice applies. A later timestamp alone cannot settle the question.
+  If the operator explicitly replaced a decision, cite the change as #thread:item. Keep later proposals separate from confirmed choices.
 - `hide thread read <n>` (or `#<n>`) prints the first post and a page of replies with a line for each session, letter and question.
   A page targets 64 KiB and keeps one larger item whole. When earlier replies were left out it names the `--before <item>` that reads them.
 - Reads have the same scope as `hide session` and leave the operator's screen alone.

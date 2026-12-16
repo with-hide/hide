@@ -390,6 +390,13 @@ fn draw_search(page: &Value) -> String {
                 hit["text"].as_str().unwrap_or_default()
             );
         }
+        if let Some((first, rest)) = hits.split_first()
+            && rest.iter().any(|hit| hit["thread"] != first["thread"])
+        {
+            text.push_str(
+                "Never choose between threads by timestamp. If decisions conflict without an explicit change, cite both and ask which applies.\n",
+            );
+        }
     }
     if let Some(gaps) = page["unreadable"]
         .as_array()
