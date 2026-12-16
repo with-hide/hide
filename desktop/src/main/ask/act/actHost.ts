@@ -113,9 +113,11 @@ export type ActHostDeps = {
   shots?: {
     /** The reader's picture of the window, saved to `file`, as kept (`readerPicture`); null when it is not one. */
     fromFile?(file: string, window: ShotWindow): Picture | null;
-    /** A capture of the window by the app, when the reader gave none. */
+    /** A capture of the window by the host (macOS: the system's capture of the window alone; else the app's capture of every window), when the reader gave none. */
     take(window: ShotWindow): Promise<Picture | null>;
     store: Pick<Shots, "keep" | "usable" | "clear" | "find" | "get" | "turnBegan" | "forget">;
+    /** Ends the capture's helper, when it has one. */
+    stop?(): Promise<void>;
   } | null;
   /** What stands at a place of a window, by its app's accessibility (`hit.ts`); none: `click --xy` does not run. */
   hits?: HitTester | null;
@@ -513,7 +515,7 @@ export class ActHost {
     this.latestRead = null;
     if (held && this.deps.reader) this.deps.reader.releaseActFolder(held.homeDir);
     this.deps.shots?.store.clear();
-    await Promise.all([this.deps.winFallback?.stop(), this.deps.hits?.stop()]);
+    await Promise.all([this.deps.winFallback?.stop(), this.deps.hits?.stop(), this.deps.shots?.stop?.()]);
   }
 
   /**
@@ -1654,7 +1656,7 @@ export class ActHost {
     return { status: "screenshot", changed: false, id: shot.id, path: shot.path, width: shot.width, height: shot.height, app: window.app_name, windowId: window.id, windowTitle: window.title };
   }
 
-  /** A picture of `window` and how it was taken: the reader's own, else the app's capture of every window, which starts only while the act is still live; `way` takes it only that way, as a picture compared with one is. Null when none came. */
+  /** A picture of `window` and how it was taken: the reader's own, else the host's own capture (`take`), which starts only while the act is still live; `way` takes it only that way, as a picture compared with one is. Null when none came. */
   private async pictureOf(window: ShotWindow, way?: ShotWay): Promise<{ picture: Picture; way: ShotWay } | null> {
     const fromReader = way === "app" ? null : await this.readerPicture(window);
     if (fromReader) return { picture: fromReader, way: "reader" };
@@ -1689,7 +1691,7 @@ export class ActHost {
     return shot !== undefined && (await this.heldSince(shot, held.area)) === "same";
   }
 
-  /** The reader's own picture of `window` alone, or null when it gave none in time: then the app's capture of every window is the way. */
+  /** The reader's own picture of `window` alone, or null when it gave none in time or takes none here (macOS): then the host's own capture is the way. */
   private async readerPicture(window: ShotWindow): Promise<Picture | null> {
     const fromFile = this.deps.shots?.fromFile;
     if (!fromFile || !this.timeFor()) return null;

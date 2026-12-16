@@ -9,12 +9,15 @@
 // since a region is what the screen showed there. Either is scaled to the
 // bundle's long edge.
 
+import fs from "node:fs";
+import path from "node:path";
 import { desktopCapturer, nativeImage, type Display, type NativeImage, type Rectangle } from "electron";
 import { ASK_LIMITS, type AskImage } from "../../../../web/src/hostAsk";
 import type { AdRect } from "./agentDesktop";
 import type { Coords } from "./coords";
 import type { Picture } from "./act/shots";
 import { area, intersect, type Rect } from "./rect";
+import { SerialChild } from "./serial";
 
 /** A display's picture; `scaleFactor` is the display's own, since one capture fits every display to the largest one's size. */
 export type ScreenShot = { dip: Rectangle; image: NativeImage; scaleFactor: number };
@@ -242,4 +245,39 @@ export function readerArea(size: { width: number; height: number }, frame: AdRec
   const below = frame.height - size.height;
   if (!(side >= 0 && Number.isInteger(side) && side === below)) return null;
   return { x: frame.x + side, y: frame.y, width: size.width, height: size.height };
+}
+
+/**
+ * macOS: the system's capture of one window alone (`screencapture -l<n> -o`,
+ * no shadow), as `hide app screenshot` keeps it and as a click at a place is
+ * held to (`act/held.ts`): at the window's own pixels, mapped by its size as
+ * the reader's picture is (`readerPicture`). It took about 0.07 s where the
+ * app's capture of every window took 0.5 to 1.2 s, the same pixels each time
+ * for a window that did not change (16 windows open, measured 2026-12-17),
+ * and asks for nothing beyond Screen Recording, which any picture needs. One
+ * capture at a time, its file removed as it is read; null when it gave none.
+ */
+export class MacWindowCapture {
+  private readonly child = new SerialChild();
+  private seq = 0;
+
+  constructor(private readonly dir: string) {}
+
+  async take(window: { id: string; bounds: AdRect }, pixelsPerUnit: number): Promise<Picture | null> {
+    const number = windowNumber(window.id);
+    if (!Number.isFinite(number)) return null;
+    fs.mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    this.seq += 1;
+    const file = path.join(this.dir, `window-${this.seq}.png`);
+    try {
+      const result = await this.child.run("/usr/sbin/screencapture", ["-x", "-o", `-l${number}`, "-t", "png", file], CAPTURE_DEADLINE_MS, () => ({ PATH: "/usr/bin:/bin" })).catch(() => null);
+      return result?.code === 0 && !result.timedOut ? readerPicture(file, window.bounds, pixelsPerUnit, "darwin") : null;
+    } finally {
+      fs.rmSync(file, { force: true });
+    }
+  }
+
+  stop(): Promise<void> {
+    return this.child.stop();
+  }
 }

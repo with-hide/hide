@@ -36,7 +36,7 @@ export const SHOT_LIFE_MS = 30 * 60_000;
 /** One picture as the capture gave it: JPEG bytes, its size, the part of the screen it shows in the act's unit (`AskImage.area`), and its pixels as taken, before the JPEG, four bytes each (`held.ts`). */
 export type Picture = { jpeg: Buffer; width: number; height: number; area: AdRect; bitmap: Buffer };
 
-/** How a picture was taken, so the one a press compares it with is taken the same way: the reader's picture of the window, or the app's capture. */
+/** How a picture was taken, so the one a press compares it with is taken the same way: the reader's picture of the window, or the host's own capture (`take`: the system's capture of the window on macOS, the app's capture of every window elsewhere). */
 export type ShotWay = "reader" | "app";
 
 /** A kept picture: whose and of what it is, where it is, and where on the screen it shows. */
