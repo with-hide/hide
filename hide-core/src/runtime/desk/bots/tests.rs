@@ -2322,6 +2322,21 @@ fn a_seat_s_hooks_are_answered_for_its_bot_s_default_project() {
         ("ws-app", "/work/app")
     );
 
+    runtime
+        .snapshot
+        .navigator
+        .workspaces
+        .push(crate::runtime::tests::workspace(
+            "other",
+            "other",
+            "/work/other",
+            vec![checkout("other", "/work/other")],
+        ));
+    runtime.snapshot.navigator.workspaces[0].device_id = "another-device".into();
+    assert_eq!(runtime.desk_seat_context(grant), None);
+    runtime.snapshot.navigator.workspaces.remove(0);
+    assert_eq!(runtime.desk_seat_context(grant), None);
+
     post(&mut runtime, None, "hi").unwrap();
     sent(&received);
     let grant = opened_in(&mut runtime, 1, AdapterId::CLAUDE);
@@ -2397,7 +2412,7 @@ fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_ch
             },
         )
     };
-    let (project, _) = seed(
+    let (project, project_memory) = seed(
         &runtime,
         "app",
         "Run tests with nextest before a merge",
@@ -2539,6 +2554,19 @@ fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_ch
         search(&runtime, plain, "merge"),
         Err("desk_bot_memory_off".to_owned())
     );
+    // Both switches are local to their source, even for the same number.
+    runtime.desk.bots.list.get_mut("b1").unwrap().memory = false;
+    assert_eq!(search(&runtime, ops, "merge"), Ok(vec!["m1".to_owned()]));
+    runtime.desk.bots.list.get_mut("b1").unwrap().memory = true;
+    MemoryStore::open(&runtime.memory_database_path())
+        .unwrap()
+        .set_enabled(&project_memory.id, false, true)
+        .unwrap();
+    assert_eq!(search(&runtime, ops, "merge"), Ok(vec!["b1:m1".to_owned()]));
+    MemoryStore::open(&runtime.memory_database_path())
+        .unwrap()
+        .set_enabled(&project_memory.id, true, true)
+        .unwrap();
     // A seat changes no card, its own bot's or its project's.
     assert_eq!(
         run(

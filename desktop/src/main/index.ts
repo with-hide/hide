@@ -26,7 +26,7 @@ import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
 import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
-import { macAppIcon, readerPicture, windowPicture } from "./ask/capture";
+import { MacWindowCapture, macAppIcon, readerPicture, windowPicture } from "./ask/capture";
 import { MacHitTester, WinHitTester } from "./ask/act/hit";
 import { Shots } from "./ask/act/shots";
 import { ProcessInstances } from "./ask/physical/instance";
@@ -188,6 +188,7 @@ if (!app.requestSingleInstanceLock()) {
         const passThrough = (window: AdWindow) => ask?.passesMouse(window) ?? false;
         // The pictures `hide app screenshot` keeps, for this run alone: the folder is emptied as it starts.
         const shots = new Shots(path.join(app.getPath("userData"), "ask-screenshots"));
+        const macCapture = process.platform === "darwin" ? new MacWindowCapture(path.join(app.getPath("userData"), "ask-capture")) : null;
         // A window's own pixels per unit: 1 on Windows, whose unit is the pixel; its display's scale on macOS, whose unit is the point.
         const pixelsOf = (frame: AdRect) => (process.platform === "win32" ? 1 : screen.getDisplayMatching(frame).scaleFactor);
         const hitFailed = (fields: { code: number | null; timed_out: boolean }) => log.event("ask.act_hit_failed", fields);
@@ -208,11 +209,14 @@ if (!app.requestSingleInstanceLock()) {
           log,
           marker: arrow,
           notes,
-          shots: {
-            store: shots,
-            take: (window) => windowPicture(window, pixelsOf(window.bounds)),
-            fromFile: (file, window) => readerPicture(file, window.bounds, pixelsOf(window.bounds)),
-          },
+          // macOS takes the window alone with the system's capture; Windows the reader's picture first, else the app's capture of every window (the reader's picture on macOS carries the window's shadow, which is not mapped).
+          shots: macCapture
+            ? { store: shots, take: (window) => macCapture.take(window, pixelsOf(window.bounds)), stop: () => macCapture.stop() }
+            : {
+                store: shots,
+                take: (window) => windowPicture(window, pixelsOf(window.bounds)),
+                fromFile: (file, window) => readerPicture(file, window.bounds, pixelsOf(window.bounds)),
+              },
           hits: process.platform === "darwin" ? new MacHitTester(hitFailed) : process.platform === "win32" ? new WinHitTester(path.join(app.getPath("userData"), "ask-helpers"), () => readerEnvironment(env.inherited), hitFailed) : null,
         });
         // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
@@ -245,6 +249,7 @@ if (!app.requestSingleInstanceLock()) {
             runScreenStep(action, tool, {
               stop,
               hardToUndo: (window, snapshot, target, point, ask) => actHost.hardToUndo(window, snapshot, target, point, ask),
+              pictured: (held) => actHost.pictured(held),
               avoid: (point) => shownMini.avoid(point),
               cursor: () => {
                 const at = screen.getCursorScreenPoint();

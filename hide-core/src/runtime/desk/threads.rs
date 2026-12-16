@@ -2326,13 +2326,12 @@ impl Runtime {
         };
         let (carried, resume, retell, known) = match line {
             Some((line, body)) => (
-                if line.is_conversation() {
-                    let mut carry = crate::desk::Carry::default();
-                    let cut =
-                        !carry.take(&body.conversation.items) || !body.conversation.archive.empty();
-                    carry.finish(cut.then_some(line.number))
+                // A branch alone brings a prefix from another thread. The
+                // seat reads its own words only after a fresh session opens.
+                if body.conversation.items.is_empty() && body.conversation.archive.empty() {
+                    body.conversation.initial.clone()
                 } else {
-                    body.conversation.carried()
+                    None
                 },
                 line.session.clone(),
                 line.session.is_some() && line.guide.as_deref() != Some(guide.as_str()),
@@ -2357,7 +2356,14 @@ impl Runtime {
         match self.desk.threads.line(thread) {
             // The latest titles and previews could repeat words placed after
             // a draft's starting message, outside the prefix it was given.
-            Some(line) if line.origin.is_some() && !line.head_is_start => {
+            Some(line)
+                if (line.origin.is_some() && !line.head_is_start)
+                    || self
+                        .desk
+                        .threads
+                        .body(thread)
+                        .is_some_and(|b| b.conversation.topic().is_some()) =>
+            {
                 hide_desk::Recent::default()
             }
             Some(line) => {

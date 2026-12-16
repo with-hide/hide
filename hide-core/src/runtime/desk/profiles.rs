@@ -526,11 +526,11 @@ pub(in crate::runtime::desk) mod tests {
         assert_eq!(second.resume, None);
         assert!(
             second
-                .carried
+                .fresh_words(&runtime)
                 .as_deref()
                 .is_some_and(|carried| carried.contains("first")),
             "{:?}",
-            second.carried
+            second.fresh_words(&runtime)
         );
         assert_eq!(runtime.desk.test_seat().profile.as_deref(), Some("p-work"));
         let page = super::super::tests::page(&runtime);

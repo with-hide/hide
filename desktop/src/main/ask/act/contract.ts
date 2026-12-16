@@ -169,9 +169,14 @@ export type PhysicalTarget = {
   line: string;
   /** What else in the window stands at the point. */
   beside: string;
+  /** A click at a place named in a picture: that picture and the part of the screen it is held to (`held.ts`), which must still show what the picture did right before the mouse, in place of all that shows of the page. */
+  held?: PlaceHeld;
   /** Whether the read was whole. */
   complete: boolean;
 };
+
+/** What a click at a place is held to: the picture `shot` it was named in, and the parts of the screen, in the act's unit, that must still show what the picture did. */
+export type PlaceHeld = { shot: string; areas: { x: number; y: number; width: number; height: number }[] };
 
 /** Exact physical action `takeover` asks permission for and runs via `--headed`. */
 export type PhysicalAction =
@@ -332,7 +337,8 @@ export type ActRefusalCode =
   | "invalid_request"
   | "ambiguous_target"
   | "unconfirmed"
-  | "not_focused";
+  | "not_focused"
+  | "changed_since_picture";
 
 /** What a click at a place found there (`click --xy`): its role and name, and the entry of a list it sits in, for the agent to hold to what it meant. */
 export type ActFound = { role: string; name: string; entry?: string };
@@ -409,6 +415,7 @@ export const ACT_REFUSAL_CODES: ReadonlySet<ActRefusalCode> = new Set([
   "ambiguous_target",
   "unconfirmed",
   "not_focused",
+  "changed_since_picture",
 ]);
 
 export const ACT_PHYSICAL_REASONS: ReadonlySet<ActPhysicalReason> = new Set([

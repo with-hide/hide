@@ -40,6 +40,7 @@ mod record;
 mod results;
 mod seat;
 mod seats;
+mod summary;
 mod thread_call;
 pub(crate) mod thread_end;
 pub(in crate::runtime) use thread_call::{DeskFindRecord, RoomPost, desk_body_hits};
@@ -139,6 +140,7 @@ pub(super) struct Desk {
     worker: Option<worker::Handle>,
     /// How a thread of Desk's other than the worker answers.
     handle: Option<jobs::DeskHandle>,
+    summarizing: std::collections::BTreeSet<u64>,
     agents: BTreeMap<AdapterId, (DeskAgentState, Option<String>)>,
     /// This machine's bots (`desk/bots.rs`).
     bots: bots::Bots,
@@ -1978,7 +1980,16 @@ impl Runtime {
                         .filter(|turn| turn.kind == hide_desk::commands::Kind::Message && !turn.own)
                         .map(|turn| (turn.agent, seat.profile.clone()))
                 });
+                let thread = self
+                    .desk
+                    .seats
+                    .get(seat)
+                    .and_then(|s| s.turn.as_ref())
+                    .map(|turn| turn.thread);
                 self.finish_turn(seat, DeskReplyState::Done, None);
+                if let Some(thread) = thread {
+                    self.desk_summarize_room(thread);
+                }
                 if let Some((agent, profile)) = answered {
                     self.desk_signed_in(agent, profile.as_deref());
                 }
@@ -2312,14 +2323,7 @@ impl Runtime {
         }
         // A process opened before a draft knew neither its starting
         // message nor the limit that puts on its recent previews.
-        let first_post = self.desk.threads.body(thread).is_some_and(|body| {
-            body.conversation.items.is_empty() && body.conversation.initial.is_some()
-        });
-        let (carried, recent) = if open && !first_post {
-            (None, hide_desk::Recent::default())
-        } else {
-            (opening.carried, opening.recent)
-        };
+        let carried = opening.carried;
         let sent = if opening.bot.brief.conversation && kind == hide_desk::commands::Kind::Message {
             self.desk_with_changes(thread, sent, open || opening.resume.is_some())
         } else {
@@ -2424,7 +2428,9 @@ impl Runtime {
                 adapter: agent,
                 text: sent,
                 carried,
-                recent,
+                // A pre-opened session may still owe its first handover.
+                // Keep the previews selected for this exact starting point.
+                recent: opening.recent,
                 resume,
                 retell,
                 model,
@@ -2983,7 +2989,7 @@ impl Runtime {
     /// box (mission-132), refused while a bot cannot take it: its next turn
     /// opens a new session in that profile's account, carrying the
     /// conversation as a session that could not be loaded again does
-    /// (`seat::Send::carried`), and a line in the conversation says so. The
+    /// (`summary::handover`), and a line in the conversation says so. The
     /// turn under way, if any, ends in the process it started in; the seat's
     /// runner ends that process before the next turn
     /// (`seat::SeatWorker::send`). Whether it moved.
@@ -9467,11 +9473,11 @@ mod tests {
         let next = sent(&received);
         assert_eq!(next.resume, None);
         assert!(
-            next.carried
+            next.fresh_words(&runtime)
                 .as_deref()
                 .is_some_and(|carried| carried.contains("Operator: /context")),
             "{:?}",
-            next.carried
+            next.fresh_words(&runtime)
         );
         // The new session hears the guide with that message, so it is the
         // one loaded after the next end.

@@ -46,6 +46,7 @@ When it asks, the act host keeps that screen's fingerprint (`sceneOf`, `desktop/
 
 The step records the window in front and the pointer, moves the mini off the point first (that can give the front to another window), brings the target window to the front, reads it as deep as the act host did, and takes the fingerprint again the same way.
 Any difference ends it with nothing done (`target_moved`; `target_changed` for the title or the address), and nothing is ever looked for elsewhere; only the keyboard focus is left out, since bringing the window forward moves it.
+A click at a place named in a picture is held to that picture too: the part it goes to must still show what the picture did, in a new picture of the window (`StepOptions.pictured`, [ask-point.md](../ask-point.md#a-click-at-a-place)), else `target_changed` (`picture`).
 Right before the mouse acts it reads the windows once more, front to back (the screen's own order on macOS, `MacStack`): the target must still be in front with no other window over the point, else it is brought back and read again from the start (operator decision B: the operator's own mouse does not stop it), failing (`not_front`) after four tries.
 On Windows the real mouse and the arrow both ignore the idle overlay by its process and window handle while it lets the mouse through.
 The active overlay, the small window and the mini still count.

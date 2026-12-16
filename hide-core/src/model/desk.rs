@@ -1213,6 +1213,8 @@ pub const DESK_QUEUED_MAX: usize = 8;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskItem {
+    /// The next placement starts a separate conversation on the same record.
+    Topic { id: u64, at_ms: u64 },
     User {
         id: u64,
         text: String,
@@ -1547,6 +1549,7 @@ impl DeskItem {
             Self::User { id, .. }
             | Self::Reply { id, .. }
             | Self::Model { id, .. }
+            | Self::Topic { id, .. }
             | Self::Profile { id, .. }
             | Self::Handed { id, .. }
             | Self::Letter { id, .. }
@@ -1637,6 +1640,7 @@ impl DeskItem {
             Self::Model { model, effort, .. } => {
                 model.as_ref().map_or(0, String::len) + effort.as_ref().map_or(0, String::len)
             }
+            Self::Topic { .. } => 0,
             Self::Profile { name, .. } => name.as_ref().map_or(0, String::len),
             Self::Handed {
                 name,
