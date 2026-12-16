@@ -767,6 +767,10 @@ mod tests {
         let excerpt = first["hits"][1]["text"].as_str().unwrap();
         assert!(excerpt.contains("결제") && excerpt.chars().count() <= 200);
         assert!(first["next"].is_null());
+        let recent = runtime.desk_recent_threads(newer);
+        assert_eq!(recent.threads.len(), 1);
+        assert_eq!(recent.threads[0].number, old);
+        assert!(!recent.more);
         let other = thread(&mut runtime, "결제", 3, |line| {
             line.bot = Some("b1".into())
         });
@@ -787,6 +791,9 @@ mod tests {
             let outside = thread(&mut runtime, "회의", at, from_connection("outside"));
             say(&mut runtime, outside, &["결제"]);
         }
+        assert_eq!(runtime.desk_recent_threads(newer), recent);
+        assert_eq!(runtime.desk_recent_threads(orphan), Default::default());
+        assert_eq!(runtime.desk_recent_threads(u64::MAX), Default::default());
         assert_eq!(search(&mut runtime, Value::Null).unwrap(), first);
         assert_eq!(
             search(&mut runtime, json!(format!("{other}:3:-:0"))).unwrap_err(),
