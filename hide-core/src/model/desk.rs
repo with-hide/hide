@@ -3830,13 +3830,21 @@ pub const DESK_KEPT_MS: u64 = 10 * 60 * 1000;
 /// ends.
 pub const DESK_KEPT_MAX: usize = 8;
 
+/// One screen question as written by the desktop, for the mini and the thread.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+pub struct ScreenAsk {
+    #[serde(default)]
+    pub line: String,
+    /// Absent on hosts that leave the choice to the core.
+    pub language: Option<super::InterfaceLanguage>,
+    pub confirm: Option<ScreenConfirm>,
+}
+
 /// What a confirmation card says beside its line, as the desktop host wrote
 /// it in the operator's language (`confirmWords`,
 /// `desktop/src/main/ask/physical/index.ts`).
 #[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize)]
 pub struct ScreenConfirm {
-    /// Language of the question and its action. Older hosts sent only the words.
-    pub language: Option<super::InterfaceLanguage>,
     /// The words that go with the step, exactly as they stand in the app.
     pub text: String,
     /// What of them could not be shown; empty when all are.

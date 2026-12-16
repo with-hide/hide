@@ -12,6 +12,7 @@
 import path from "node:path";
 import { BrowserWindow, ipcMain, screen, type IpcMainEvent, type Rectangle } from "electron";
 import { MINI_CARD_CHANNEL, MINI_EXPAND_CHANNEL, MINI_GET_CHANNEL, MINI_SETTLE_CHANNEL, MINI_SHOWN_CHANNEL, MINI_STOP_CHANNEL, MINI_VIEW_CHANNEL } from "../../../channel";
+import type { HostMiniView } from "../physical/takeover";
 import type { MiniView } from "../../../../../web/src/ask/hostMini";
 import { readCardBox } from "../../../../../web/src/hostAsk";
 import { CardPointer } from "../cardPointer";
@@ -114,7 +115,7 @@ export class MiniWindow {
   }
 
   /** Shows `view`, or hides the mini for `idle`. */
-  show(view: MiniView): void {
+  show(view: HostMiniView): void {
     this.view = view;
     if (view.kind === "idle") {
       // The page draws nothing too, so the next request never shows the last one's line for a moment.
@@ -126,8 +127,8 @@ export class MiniWindow {
       return;
     }
     const daemon = this.deps.daemonUrl();
-    // A queued confirmation keeps the language it was written in, even when answered here alone.
-    const language = view.kind === "asking" && view.confirm && "language" in view.confirm ? view.confirm.language : this.deps.language();
+    // A queued question keeps the language it was written in, even when answered here alone.
+    const language = view.kind === "asking" ? view.language : this.deps.language();
     const url = daemon ? miniUrl(daemon, language, process.platform) : null;
     if (!url) {
       this.deps.log.event("ask.mini_unavailable", { daemon: daemon !== null });
