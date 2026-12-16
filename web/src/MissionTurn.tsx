@@ -161,13 +161,13 @@ function SafetyNetCard({ mission, net, actions, onSelect, putAway }: { mission: 
   return (
     <div className="tone-hold flex min-w-0 flex-col gap-xs rounded-md border border-mission-hold/30 bg-mission-hold/8 px-sm py-xs [&>:not(:first-child)]:ml-[calc(var(--size-agent-mark)+var(--spacing-sm))]" data-mission-turn-item="safety_net" data-mission-safety-net={net.conductor_present ? "present" : "absent"}>
       <div className={cn("flex min-w-0 gap-sm", putAway ? "items-start" : "items-center")}>
-        <StatusMark mark="turn" />
+        {putAway ? <span className="flex h-lh shrink-0 items-center text-body"><StatusMark mark="turn" /></span> : <StatusMark mark="turn" />}
         <span className="flex min-w-0 flex-1 flex-col">
           <span className={cn("text-body font-semibold", putAway ? "break-keep" : "truncate")} title={head} data-mission-safety-net-head="true">{head}</span>
           {net.conductor_present && age ? <span className={cn("break-keep text-caption", net.parent_told && !net.notice_held ? "text-foreground" : "text-muted-foreground")} data-mission-safety-net-untold={net.notice_held ?? undefined} data-mission-safety-net-parent={net.parent_told ? (net.parent_told.thread ?? net.parent_told.name) : undefined}>{safetyNetUnsettledText(net, t)}</span> : null}
           {putAway ? <span className="self-start">{resolve}</span> : null}
         </span>
-        {putAway || resolve}
+        {putAway ? <span className="ml-auto flex h-lh shrink-0 items-center text-body">{putAway}</span> : resolve}
       </div>
       <ul className="flex min-w-0 flex-col gap-xxs" data-mission-safety-net-nodes={count}>
         {net.nodes.map((held) => <HeldRow key={held.key} mission={mission} held={held} disabled={off} onChoose={(choice) => settle(held.key, choice, held.since_unix_ms)} onSelect={onSelect} />)}
