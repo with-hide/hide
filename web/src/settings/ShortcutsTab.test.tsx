@@ -58,3 +58,41 @@ it("keeps a refused save visible, and not as saving, after the core clears last_
   await act(async () => root.unmount());
   useShellStore.setState(saved, true);
 });
+
+// Operator, 2026-12-16 (mockup peek-key): Hide & Peek's chord is listed here once and changed on its Labs row.
+it("lists Hide & Peek's chord on one line that goes to its row in Labs, and nothing where the app has none", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  vi.resetModules();
+  const { ShortcutsTab: Tab } = await import("./ShortcutsTab");
+  const { useUiStore } = await import("../ui");
+  const { useShellStore: store } = await import("../store");
+  const { TooltipProvider: Tips } = await import("../components/ui/tooltip");
+  const actions = createActions(() => true);
+  const draw = async () => {
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await act(async () => {
+      store.setState({ connection: "live", rest: { status: {}, ui_state: {} } } as never);
+      root.render(<Tips><Tab actions={actions} /></Tips>);
+    });
+    return { container, root };
+  };
+
+  const plain = await draw();
+  expect(plain.container.querySelector("[data-shortcut-peek]")).toBeNull();
+  await act(async () => plain.root.unmount());
+
+  const status = { on: false, chord: "Ctrl+Shift+Space", keys: { code: "Space", ctrl: true, shift: true }, custom: false, taken: null };
+  (window as { hideHost?: unknown }).hideHost = { kind: "electron", platform: "win32", askHotkey: { onStatus: (listener: (value: typeof status) => void) => { listener(status); return () => undefined; }, set: () => undefined, choose: () => undefined } };
+  try {
+    const app = await draw();
+    const row = app.container.querySelector<HTMLElement>("[data-shortcut-peek]")!;
+    expect(row.textContent).toBe("Hide & PeekIn any appCtrl+Shift+Space");
+    await act(async () => row.click());
+    expect([useUiStore.getState().overlay, useUiStore.getState().settingsTab]).toEqual(["settings", "labs"]);
+    await act(async () => app.root.unmount());
+  } finally {
+    delete (window as { hideHost?: unknown }).hideHost;
+  }
+});

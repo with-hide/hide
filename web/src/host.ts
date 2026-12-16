@@ -9,7 +9,7 @@
 
 import type { RecordUpdate, ReleaseFeed, WhatsNewRecord } from "./releases";
 import { revealLabel, type RevealHost } from "./revealExternal";
-import { holdsFieldModifier, keySystemOf, type KeySystem } from "./shortcuts";
+import { holdsFieldModifier, keySystemOf, type Chord, type KeySystem } from "./shortcuts";
 import type { DisplayPreferences } from "./displayPreferences";
 import { remoteBridge, type RemoteWork, type RemoteWorkResult, type ShownGuestPane } from "./remoteView";
 
@@ -189,16 +189,19 @@ export type ExternalWakeFailure = "missing" | "changed" | "unreadable" | "full" 
 export type ExternalWake = { awake: true } | { failure: ExternalWakeFailure };
 
 /**
- * Ask with a hotkey's one switch, which the desktop app keeps (`ask-hotkey.json` in its profile, `desktop/src/main/ask/hotkey.ts`):
- * whether the chord is this app's now, the chord as this system writes it, and whether the last turn on failed because
- * another app holds it.
+ * Ask with a hotkey's one switch and its chord, which the desktop app keeps (`ask-hotkey.json` in its profile,
+ * `desktop/src/main/ask/hotkey.ts`): whether the chord is this app's now, the chord as this system writes it and its
+ * keys, whether it is the operator's own rather than the default, and the chord another app holds when the last turn
+ * on or change of chord could not take it (null otherwise).
  */
-export type AskHotkeyStatus = { on: boolean; chord: string; taken: boolean };
+export type AskHotkeyStatus = { on: boolean; chord: string; keys: Chord; custom: boolean; taken: string | null };
 
 export type AskHotkeyBridge = {
   /** Delivers the status at once and on every change; never, where this app has no Ask with a hotkey (Linux). Returns the unsubscribe. */
   onStatus(listener: (status: AskHotkeyStatus) => void): () => void;
   set(on: boolean): void;
+  /** The operator's chord, or null for the default; the app checks it again and answers with a status. */
+  choose(chord: Chord | null): void;
 };
 
 /** One app's notes (`desktop/src/main/ask/notes/`): its name, how many tries did not go through in the background, and the lines agents left, the newest first. */

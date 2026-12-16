@@ -21,7 +21,7 @@ import { AppNotes, appNotesFile } from "./ask/notes/appNotes";
 import { MiniWindow } from "./ask/mini/miniWindow";
 import { confirmWords, FinalJournal, HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
-import { AskHotkey, AskSwitch, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
+import { AskHotkey, AskSwitch, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
 import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
@@ -96,7 +96,6 @@ if (!app.requestSingleInstanceLock()) {
     ? locateAgentDesktop({ override: env.agentDesktopPath, packaged: app.isPackaged, resourcesPath: process.resourcesPath, desktopDir: path.resolve(__dirname, ".."), platform: process.platform, arch: process.arch, exists: (file) => fs.existsSync(file) })
     : null;
   if (askSupported(process.platform) && !readerFile) log.event("ask.reader_missing", { packaged: app.isPackaged });
-  const chord = askChord(process.platform);
   let tray: HostTray | null = null;
   // The tray is there while the app stays with no window (`staysWithoutWindow`): on Windows and Linux while the hotkey is on.
   const syncTray = () => {
@@ -109,7 +108,7 @@ if (!app.requestSingleInstanceLock()) {
   };
   // In the menus only while it is on, to turn it off there too: off, only Settings › Labs names it (operator, 2026-12-15).
   const arrowItem = (): AskArrowItem | undefined => (arrow && askOn() ? { on: arrow.on, toggle: (on) => (arrow?.set(on), showMenu(current, true)) } : undefined);
-  const askItem = (): AskHotkeyItem | undefined => (askOn() ? { on: true, chord, toggle: (on) => askSwitch?.set(on) } : undefined);
+  const askItem = (): AskHotkeyItem | undefined => (askSwitch && askOn() ? { on: true, chord: askSwitch.chord, toggle: (on) => askSwitch?.set(on) } : undefined);
   app.on("before-quit", () => {
     hotkey?.stop();
     arrow?.stop();
@@ -163,7 +162,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   // Settings asks on every system; one without the feature has no switch, so it answers none and the page is not there.
-  const shell = host.serveAskHotkey(() => askSwitch?.status() ?? null, (on) => askSwitch?.set(on));
+  const shell = host.serveAskHotkey(() => askSwitch?.status() ?? null, (on) => askSwitch?.set(on), (chord) => askSwitch?.choose(chord));
 
   app.whenReady().then(
     () => {
@@ -285,13 +284,16 @@ if (!app.requestSingleInstanceLock()) {
           notify: (id, title, body) => host.notifyHost(id, title, body),
           windowsChanged: lastWindowCheck,
           distDir: __dirname,
-          chord,
+          chord: () => {
+            if (!askSwitch) throw new Error("the ask host speaks of the chord before the switch is made");
+            return askSwitch.chord;
+          },
           showInactive,
         });
-        hotkey = new AskHotkey(globalShortcut, askAccelerator(process.platform), askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
+        hotkey = new AskHotkey(globalShortcut, system, askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
         // The small window's page is loaded from the core before a press needs it.
         host.listenAttached(() => ask?.attached());
-        askSwitch = new AskSwitch(hotkey, chord, {
+        askSwitch = new AskSwitch(hotkey, system, {
           // The overlay and the small window are kept ready only while the chord can open them.
           on: () => {
             ask?.warm();
@@ -313,7 +315,10 @@ if (!app.requestSingleInstanceLock()) {
           },
         });
         // Only someone who had turned it on is told at launch that another app holds the chord; Settings says it on the switch's own row.
-        if (askSwitch.start() === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+        if (askSwitch.start() === "taken") {
+          const chord = askSwitch.chord;
+          host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+        }
       }
       showMenu(current, true);
       host.start();

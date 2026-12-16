@@ -136,6 +136,7 @@ export const APP_NOTES_FORGET_CHANNEL = "hide:app-notes-forget";
 export const ASK_HOTKEY_GET_CHANNEL = "hide:ask-hotkey-get";
 export const ASK_HOTKEY_CHANNEL = "hide:ask-hotkey";
 export const ASK_HOTKEY_SET_CHANNEL = "hide:ask-hotkey-set";
+export const ASK_HOTKEY_CHOOSE_CHANNEL = "hide:ask-hotkey-choose";
 
 /**
  * What each released version brought (docs/UI_BEHAVIOR.md, What's new and

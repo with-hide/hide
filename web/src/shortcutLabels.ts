@@ -91,6 +91,14 @@ export function bindingProblemText(problem: BindingProblem, t: TFunction<"transl
   }
 }
 
+/** Why a pressed chord was not taken: a rule's refusal, or AltGr, which types a character on Windows and Linux layouts. */
+export type ChordRefusal = BindingProblem | "altgr";
+
+/** A recorder's refusal in the operator's language. */
+export function chordRefusalText(refusal: ChordRefusal, t: TFunction<"translation">): string {
+  return refusal === "altgr" ? t("settings.shortcuts.altGr") : bindingProblemText(refusal, t);
+}
+
 function modifierText(modifier: Extract<BindingProblem, { code: "modifier" }>["modifier"], t: TFunction<"translation">): string {
   switch (modifier) {
     case "desktop_mac": return "⌘";

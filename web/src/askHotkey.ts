@@ -6,6 +6,7 @@
 
 import { useSyncExternalStore } from "react";
 import { hostBridge, type AskHotkeyStatus } from "./host";
+import type { Chord } from "./shortcuts";
 
 let current: AskHotkeyStatus | null = null;
 let subscribed = false;
@@ -33,4 +34,9 @@ export function useAskHotkey(): AskHotkeyStatus | null {
 
 export function setAskHotkey(on: boolean): void {
   hostBridge()?.askHotkey?.set(on);
+}
+
+/** The operator's chord, already checked on this page, or null for the default; the app answers with the status. */
+export function chooseAskHotkey(chord: Chord | null): void {
+  hostBridge()?.askHotkey?.choose(chord);
 }
