@@ -553,8 +553,10 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
   onEffort: (effort: string) => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const agent = selection.agent === null ? null : agents.find((one) => one.id === selection.agent);
-  if (agent === undefined) throw new Error(`Desk selection names an unknown agent ${selection.agent}`);
+  // An agent Hide does not list, not yet (a page loaded before the agents are read) or no more, is named nowhere: the bar
+  // asks for a pick as with none, and the choice it shows stays its owner's.
+  const agent = selection.agent === null ? null : (agents.find((one) => one.id === selection.agent) ?? null);
+  const pick = pickFirst || (selection.agent !== null && agent === null);
   const picked = (value: string | null): ThreadChoiceValue | undefined => (value === null ? undefined : { value, from: "picked" });
   const slot = (choices: readonly DeskChoice[], value: ThreadChoiceValue | undefined) => shownValue(value, choices, (id) => choices.find((one) => one.id === id)?.label ?? id, t);
   const model = agent ? slot(agent.models, choice ? choice.model : picked(selection.model)) : null;
@@ -591,7 +593,7 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
         </Hint>
       ) : chosenWord && chosenWord !== "signed_in" && (chosenProfile === null || agent?.state !== "ready") ? <span className="mr-auto min-w-0 truncate"><AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /></span> : null}
       {fixedOnly ? <BarValue touch={touch} name={t("desk.bar.agent")} hint={(fixedHint ?? t("desk.panel.agentFixed"))} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : (
-      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${(fixedHint ?? t("desk.panel.agentFixed"))}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent" || pickFirst} picker touch={touch} data-desk-bar="agent" {...(pickFirst ? { "data-desk-bar-pick": "true" } : {})} data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
+      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${(fixedHint ?? t("desk.panel.agentFixed"))}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent" || pick} picker touch={touch} data-desk-bar="agent" {...(pick ? { "data-desk-bar-pick": "true" } : {})} data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
         <DropdownMenuRadioGroup
           value={agent ? deskLineKey(agent.id, chosenProfile) : undefined}
           onValueChange={(value) => {
