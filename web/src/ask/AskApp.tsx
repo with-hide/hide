@@ -380,7 +380,6 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
       <AskBox
         update={target}
         draft={draft}
-        platform={platform}
         textRef={textRef}
         talking={drawn !== null}
         waiting={sending || pending !== null}
@@ -421,10 +420,9 @@ export function AskCard({ platform, known = true, folded = false, cardRef, maxHe
  * the room's agent bar (`bar`); it takes no files and no mentions. The page decides what a send and a key do; the keys are
  * told by the send button's and the head's tooltips. Drawn alone by the gallery.
  */
-export function AskBox({ update, draft, platform, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, bar = null, onChange, onKeyDown, onSend, onRemove, onSettings }: {
+export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, bar = null, onChange, onKeyDown, onSend, onRemove, onSettings }: {
   update: AskPicked | null;
   draft: string;
-  platform: string;
   textRef?: RefObject<HTMLTextAreaElement | null>;
   /** A conversation stands over the box, which the words go on (`이어서 말하기`). */
   talking?: boolean;

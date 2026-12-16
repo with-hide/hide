@@ -676,7 +676,7 @@ export class AskHost {
     const target: Target = hit ? { kind: "element", window, element: hit } : { kind: "window", window };
     this.nextPick(session);
     // Before Windows' visible frames are in, the list's bounds reach past what shows: a window clicked then is taken at
-    // once and decided again by its point once they come (`settle`), a ⌘/Ctrl-click's included.
+    // once and decided again by its point once they come (`settle`).
     if (!hit && !session.seen) session.unseen = at;
     this.retarget(session, target, at);
   }
