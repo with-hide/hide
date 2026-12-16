@@ -332,7 +332,10 @@ mod tests {
         assert!(restarts(&restart, &offered, "  /clear keep the notes"));
         assert!(!restarts(&restart, &offered, "what does /clear do?"));
         assert!(!restarts(&restart, &offered, "/compact"));
-        assert!(!restarts(&restart, &offered, "/new"), "not listed by the agent");
+        assert!(
+            !restarts(&restart, &offered, "/new"),
+            "not listed by the agent"
+        );
         assert!(!restarts(&restart, &listed(&["/compact"]), "/clear"));
         assert!(!restarts(&[], &offered, "/clear"), "no definition names it");
         assert!(!restarts(&restart, &listed(&["clear"]), "clear"));

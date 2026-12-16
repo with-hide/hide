@@ -5,9 +5,9 @@ use crate::desk::{
     thread_store::{ThreadBody, ThreadLine},
 };
 use crate::model::{
-    DeskAgentState, DeskItem, DeskStartingMessage, DeskThreadAskedIn,
-    DeskThreadCall, DeskThreadOpenedBy, DeskThreadOpener, DeskThreadOrigin, DeskThreadRow,
-    DeskThreadSend, DeskThreadSent, DeskThreadSource, DeskThreadStart,
+    DeskAgentState, DeskItem, DeskStartingMessage, DeskThreadAskedIn, DeskThreadCall,
+    DeskThreadOpenedBy, DeskThreadOpener, DeskThreadOrigin, DeskThreadRow, DeskThreadSend,
+    DeskThreadSent, DeskThreadSource, DeskThreadStart,
 };
 use crate::runtime::Runtime;
 
@@ -594,8 +594,8 @@ mod tests {
     /// each go as they did.
     #[test]
     fn a_restart_command_in_the_room_points_to_a_new_topic_and_goes_anywhere_else() {
-        use super::super::seat::SeatOrder;
         use super::super::Order;
+        use super::super::seat::SeatOrder;
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         runtime.test_restarts(&["clear", "new"]);
@@ -616,13 +616,24 @@ mod tests {
                 .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_)))),
             "the restart starts no turn"
         );
-        let items = &runtime.desk.threads.body(number).unwrap().conversation.items;
-        assert!(items
-            .iter()
-            .any(|item| matches!(item, DeskItem::User { text, .. } if text == "/clear")));
+        let items = &runtime
+            .desk
+            .threads
+            .body(number)
+            .unwrap()
+            .conversation
+            .items;
+        assert!(
+            items
+                .iter()
+                .any(|item| matches!(item, DeskItem::User { text, .. } if text == "/clear"))
+        );
         assert!(items.iter().any(|item| matches!(
             item,
-            DeskItem::Notice { notice: crate::model::DeskNotice::RestartInRoom, .. }
+            DeskItem::Notice {
+                notice: crate::model::DeskNotice::RestartInRoom,
+                ..
+            }
         )));
         assert!(runtime.desk.threads.body(number).unwrap().queued.is_empty());
         for words in ["what does /clear do?", "/new"] {
@@ -639,12 +650,19 @@ mod tests {
         let work = call(&mut runtime, json!({"send":{"text":"work"}})).unwrap()["thread"]
             .as_u64()
             .unwrap();
-        call(&mut runtime, json!({"send":{"thread":work,"text":"/clear","intent":"c"}})).unwrap();
+        call(
+            &mut runtime,
+            json!({"send":{"thread":work,"text":"/clear","intent":"c"}}),
+        )
+        .unwrap();
         let body = runtime.desk.threads.body(work).unwrap();
         assert!(body.queued.iter().any(|message| message.text == "/clear"));
         assert!(!body.conversation.items.iter().any(|item| matches!(
             item,
-            DeskItem::Notice { notice: crate::model::DeskNotice::RestartInRoom, .. }
+            DeskItem::Notice {
+                notice: crate::model::DeskNotice::RestartInRoom,
+                ..
+            }
         )));
     }
 
@@ -654,7 +672,8 @@ mod tests {
     /// from before it, while a thread opened from a message before it still
     /// knows the conversation up to that message.
     #[test]
-    fn a_new_topic_holds_across_a_restart_and_a_change_of_agent_and_an_earlier_message_still_branches() {
+    fn a_new_topic_holds_across_a_restart_and_a_change_of_agent_and_an_earlier_message_still_branches()
+     {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
         call(
@@ -698,7 +717,10 @@ mod tests {
         )
         .unwrap();
         let trip = sent(&received);
-        assert_eq!((trip.adapter, trip.text.as_str()), (AdapterId::PI, "plan a trip"));
+        assert_eq!(
+            (trip.adapter, trip.text.as_str()),
+            (AdapterId::PI, "plan a trip")
+        );
         assert!(
             trip.fresh_words(&runtime)
                 .is_none_or(|words| !words.contains("pay by card")),
@@ -719,7 +741,10 @@ mod tests {
             tag: trip.tag,
             outcome: TurnOutcome::Done,
         });
-        assert_eq!(runtime.desk.threads.line(room).unwrap().agent, Some(AdapterId::PI));
+        assert_eq!(
+            runtime.desk.threads.line(room).unwrap().agent,
+            Some(AdapterId::PI)
+        );
         // A thread from the message before the divider knows it, and only
         // up to it.
         call(

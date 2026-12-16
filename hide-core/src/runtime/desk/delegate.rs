@@ -101,7 +101,12 @@ impl Runtime {
             .threads
             .body(turn.thread)
             .ok_or("desk_conversation_unreadable")?;
-        match body.conversation.items.iter().find(|item| item.id() == message) {
+        match body
+            .conversation
+            .items
+            .iter()
+            .find(|item| item.id() == message)
+        {
             Some(DeskItem::User { author, .. }) if author.is_operator() => Ok(()),
             _ => Err("desk_topic_operator_only"),
         }
@@ -528,7 +533,11 @@ mod tests {
         };
         assert!(run(&mut runtime, "pane").is_err());
         assert_eq!(run(&mut runtime, &caller), Ok(room));
-        assert_eq!(run(&mut runtime, &caller), Ok(room), "asked twice, one divider");
+        assert_eq!(
+            run(&mut runtime, &caller),
+            Ok(room),
+            "asked twice, one divider"
+        );
         let topics = |runtime: &Runtime| {
             runtime
                 .desk
@@ -552,7 +561,10 @@ mod tests {
             outcome: TurnOutcome::Done,
         });
         let next = sent(&rx);
-        assert_eq!((next.adapter, next.text.as_str()), (first.adapter, "plan a trip"));
+        assert_eq!(
+            (next.adapter, next.text.as_str()),
+            (first.adapter, "plan a trip")
+        );
         assert!(next.resume.is_none(), "a new session");
         assert!(
             next.fresh_words(&runtime)
@@ -562,7 +574,9 @@ mod tests {
         assert!(next.recent.threads.is_empty());
         let items = &runtime.desk.threads.body(room).unwrap().conversation.items;
         let at = |find: &dyn Fn(&DeskItem) -> bool| items.iter().position(find);
-        let paid = at(&|item| matches!(item, DeskItem::User { text, .. } if text.starts_with("pay by card")));
+        let paid = at(
+            &|item| matches!(item, DeskItem::User { text, .. } if text.starts_with("pay by card")),
+        );
         let divider = at(&|item| matches!(item, DeskItem::Topic { .. }));
         let trip = at(&|item| matches!(item, DeskItem::User { text, .. } if text == "plan a trip"));
         let reply = at(&|item| matches!(item, DeskItem::Reply { .. }));

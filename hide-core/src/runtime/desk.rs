@@ -1873,11 +1873,9 @@ impl Runtime {
         // as any command does.
         let restart = !answers
             && kind == hide_desk::commands::Kind::Command
-            && self
-                .desk
-                .threads
-                .line(thread)
-                .is_some_and(|line| line.source == Some(crate::model::DeskThreadSource::Conversation))
+            && self.desk.threads.line(thread).is_some_and(|line| {
+                line.source == Some(crate::model::DeskThreadSource::Conversation)
+            })
             && hide_desk::commands::restarts(
                 self.desk_restarts(agent),
                 self.agent_commands_of(agent),
@@ -4076,7 +4074,8 @@ impl Runtime {
                 self.desk_close_turn(seat, TurnOutcome::Cancelled);
                 // An agent the operator chose that could not open leaves the
                 // thread on its agent and session, held (mission-163 switch).
-                let switched = thread.is_some_and(|thread| self.desk_switch_failed(thread, adapter));
+                let switched =
+                    thread.is_some_and(|thread| self.desk_switch_failed(thread, adapter));
                 let mut opened_by = None;
                 if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread)) {
                     if !switched {
@@ -8773,7 +8772,8 @@ mod tests {
     fn a_hotkey_pick_of_a_ready_agent_goes_past_the_old_agent_s_sign_in_hold() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = super::thread_call::tests::started(root.path());
-        let pick = |agent: &str| json!({"agent": agent, "model": null, "effort": null, "profile": null});
+        let pick =
+            |agent: &str| json!({"agent": agent, "model": null, "effort": null, "profile": null});
         let first = super::thread_call::tests::call(
             &mut runtime,
             json!({"send": {"text": "초안만 써 줘", "source": "hotkey", "pick": pick("claude")}}),
@@ -8800,7 +8800,10 @@ mod tests {
         // The choice takes the line: the waiting message goes first, once,
         // to the new agent, which opens with the conversation handed over.
         let next = sent(&received);
-        assert_eq!((next.adapter, next.text.as_str()), (AdapterId::PI, "초안만 써 줘"));
+        assert_eq!(
+            (next.adapter, next.text.as_str()),
+            (AdapterId::PI, "초안만 써 줘")
+        );
         assert!(next.resume.is_none());
         assert_eq!(
             runtime.desk.threads.line(thread).unwrap().agent,
@@ -8819,7 +8822,10 @@ mod tests {
             outcome: TurnOutcome::Done,
         });
         let last = sent(&received);
-        assert_eq!((last.adapter, last.text.as_str()), (AdapterId::PI, "Pi로 이어서"));
+        assert_eq!(
+            (last.adapter, last.text.as_str()),
+            (AdapterId::PI, "Pi로 이어서")
+        );
         assert!(runtime.desk.threads.body(thread).unwrap().queued.is_empty());
     }
 

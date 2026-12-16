@@ -1677,10 +1677,14 @@ mod tests {
         .desk
         .unwrap();
         assert_eq!(desk.left_out, ["logout", "session delete"]);
-        let restart = read("x.toml", &file("restart = [\"clear\", \"new\"]\n"), Origin::Builtin)
-            .unwrap()
-            .desk
-            .unwrap();
+        let restart = read(
+            "x.toml",
+            &file("restart = [\"clear\", \"new\"]\n"),
+            Origin::Builtin,
+        )
+        .unwrap()
+        .desk
+        .unwrap();
         assert_eq!(restart.restart, ["clear", "new"]);
         for refused in [
             "restart = [\"/clear\"]\n",

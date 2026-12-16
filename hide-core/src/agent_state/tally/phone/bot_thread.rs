@@ -1394,7 +1394,10 @@ pub(super) mod tests {
             .map(|item| item["kind"].as_str().unwrap())
             .collect();
         assert_eq!(kinds, ["user", "topic", "switched", "user"]);
-        assert_eq!(page["items"][1], json!({"kind": "topic", "id": 7, "at_ms": 7}));
+        assert_eq!(
+            page["items"][1],
+            json!({"kind": "topic", "id": 7, "at_ms": 7})
+        );
         assert_eq!(page["switch"]["agent"], "codex");
     }
 

@@ -2788,7 +2788,11 @@ pub(super) mod tests {
     fn another_agent_picked_while_a_turn_runs_opens_after_it_with_the_waiting_message_once() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
-        call(&mut runtime, json!({"send":{"text":"draft only, never send it"}})).unwrap();
+        call(
+            &mut runtime,
+            json!({"send":{"text":"draft only, never send it"}}),
+        )
+        .unwrap();
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
         assert!(event(
@@ -2798,7 +2802,11 @@ pub(super) mod tests {
         ));
         let next = json!({"send":{"thread":1,"text":"next","intent":"next"}});
         let answer = call(&mut runtime, next.clone()).unwrap();
-        assert_eq!(call(&mut runtime, next).unwrap(), answer, "one message by its intent");
+        assert_eq!(
+            call(&mut runtime, next).unwrap(),
+            answer,
+            "one message by its intent"
+        );
         assert!(
             received
                 .try_iter()
@@ -2815,7 +2823,10 @@ pub(super) mod tests {
             outcome: TurnOutcome::Done,
         });
         let second = sent(&received);
-        assert_eq!((second.adapter, second.text.as_str()), (AdapterId::PI, "next"));
+        assert_eq!(
+            (second.adapter, second.text.as_str()),
+            (AdapterId::PI, "next")
+        );
         assert!(second.resume.is_none());
         assert!(
             second
@@ -2843,7 +2854,10 @@ pub(super) mod tests {
                 .count(),
             1
         );
-        assert_eq!(items.iter().filter(|item| item["text"] == "next").count(), 1);
+        assert_eq!(
+            items.iter().filter(|item| item["text"] == "next").count(),
+            1
+        );
         assert!(page["queued"].as_array().unwrap().is_empty());
         assert_eq!(runtime.desk.stored.selection.agent, Some(AdapterId::CLAUDE));
     }
@@ -2869,7 +2883,11 @@ pub(super) mod tests {
             "desk_select",
             json!({"thread": 1, "agent": "pi"})
         ));
-        call(&mut runtime, json!({"send":{"thread":1,"text":"next","intent":"next"}})).unwrap();
+        call(
+            &mut runtime,
+            json!({"send":{"thread":1,"text":"next","intent":"next"}}),
+        )
+        .unwrap();
         let second = sent(&received);
         assert_eq!(second.adapter, AdapterId::PI);
         runtime.test_seat_report(SeatReport::OpenFailed {
@@ -4123,10 +4141,17 @@ pub(super) mod tests {
         sent(&received);
         let other = json!({"thread": 1, "agent": "pi"});
         assert!(event(&mut runtime, "desk_select", other.clone()));
-        assert!(!event(&mut runtime, "desk_select", other), "the same pick again changes nothing");
+        assert!(
+            !event(&mut runtime, "desk_select", other),
+            "the same pick again changes nothing"
+        );
         assert_eq!(page(&mut runtime, 1)["agent"], "claude");
         assert_eq!(page(&mut runtime, 1)["switch"]["agent"], "pi");
-        assert!(event(&mut runtime, "desk_select", json!({"thread": 1, "agent": "claude"})));
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": 1, "agent": "claude"})
+        ));
         assert!(page(&mut runtime, 1).get("switch").is_none());
         let model = json!({"thread": 1, "model": "opus"});
         assert!(event(&mut runtime, "desk_select", model));
