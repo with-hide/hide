@@ -51,7 +51,7 @@ const state = (session: string, target = [100, 100, 400, 300], extra: Record<str
   pointer: null as { x: number; y: number } | null,
   choosing: false,
   windows: [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat", elements: [] as { id: string; rect: object; tag: string }[] }],
-  target: { kind: "window", windowId: "w-1", rect: { x: target[0], y: target[1], width: target[2], height: target[3] }, tag: "Chat · 창" } as { kind: string; windowId: string; rect: object; tag: string } | null,
+  target: { kind: "window", windowId: "w-1", rect: { x: target[0], y: target[1], width: target[2], height: target[3] }, tag: "Chat · 창 전체" } as { kind: string; windowId: string; rect: object; tag: string } | null,
   words: { window: "누르면 창 전체", face: "무엇을 볼까요?", whole: "⌘클릭 창 전체" },
   ...extra,
 });

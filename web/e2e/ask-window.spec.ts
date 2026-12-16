@@ -91,7 +91,7 @@ test("a question from the small window joins the hotkey conversation, answers th
     await host.push(pick("p1"));
     const box = ask.locator("[data-desk-composer-input]");
     await expect(box).toBeFocused();
-    await expect(ask.locator("[data-ask-target-name]")).toHaveText("Slack · window");
+    await expect(ask.locator("[data-ask-target-name]")).toHaveText("Slack · whole window");
 
     // An empty Enter sends nothing.
     await box.press("Enter");
