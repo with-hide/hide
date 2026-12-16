@@ -2299,10 +2299,10 @@ impl Runtime {
         let first_post = self.desk.threads.body(thread).is_some_and(|body| {
             body.conversation.items.is_empty() && body.conversation.initial.is_some()
         });
-        let (carried, recent) = if open && !first_post {
-            (None, hide_desk::Recent::default())
+        let carried = if open && !first_post {
+            None
         } else {
-            (opening.carried, opening.recent)
+            opening.carried
         };
         let sent = if opening.bot.brief.conversation && kind == hide_desk::commands::Kind::Message {
             self.desk_with_changes(thread, sent, open || opening.resume.is_some())
@@ -2408,7 +2408,9 @@ impl Runtime {
                 adapter: agent,
                 text: sent,
                 carried,
-                recent,
+                // A pre-opened session may still owe its first handover.
+                // Keep the previews selected for this exact starting point.
+                recent: opening.recent,
                 resume,
                 retell,
                 model,

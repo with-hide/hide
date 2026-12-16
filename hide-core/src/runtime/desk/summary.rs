@@ -483,5 +483,19 @@ mod tests {
         assert!(!text.contains("current prompt") && text.len() <= 65536);
         assert_eq!(fresh(), text);
         assert_eq!(ai.requests().len(), 2);
+
+        // The core can know the process is open before the adapter has
+        // accepted its first ordinary prompt. Only Guide knows what it owes.
+        let mut rt = shared.lock().unwrap();
+        opened(&mut rt, send.adapter);
+        rt.test_seat_report(SeatReport::TurnEnded {
+            tag: send.tag,
+            outcome: TurnOutcome::Done,
+        });
+        call(&mut rt, json!({"send":{"thread":n,"text":"next"}})).unwrap();
+        let next = sent(&orders);
+        assert!(next.carried.is_none());
+        assert!(!next.recent.threads.is_empty());
+        assert_eq!(next.recent, rt.desk_recent_threads(n));
     }
 }
