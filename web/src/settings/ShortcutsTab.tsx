@@ -207,6 +207,8 @@ function ShortcutRow({
   const { t } = useInterfaceTranslation();
   const command = registry.find((row) => row.id === id);
   const [problem, setProblem] = useState<ChordRefusal | null>(null);
+  // Hide & Peek's chord, which the desktop app takes before this window hears it; null where this app has none.
+  const peek = useAskHotkey()?.keys ?? null;
   if (!command) return null;
   const title = commandTitle(id, t);
   const effective = hostChord(command, host);
@@ -227,7 +229,7 @@ function ShortcutRow({
         shows={<span data-shortcut-effective={id}>{chordText ?? "-"}</span>}
         ariaLabel={chordText ? t("settings.shortcuts.changeAria", { command: title, chord: chordText }) : t("settings.shortcuts.setAria", { command: title })}
         recordAria={t("settings.shortcuts.recordAria", { command: title })}
-        check={(chord) => bindingProblem(id, chord, registry, host, system)}
+        check={(chord) => bindingProblem(id, chord, registry, host, system, peek)}
         onChord={onApply}
         onRefused={setProblem}
         data-shortcut-record={id}

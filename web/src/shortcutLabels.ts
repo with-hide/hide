@@ -88,6 +88,7 @@ export function bindingProblemText(problem: BindingProblem, t: TFunction<"transl
     case "terminal_copy": return t("commands.binding.terminalCopy", { chord: problem.chord });
     case "terminal_paste": return t("commands.binding.terminalPaste", { chord: problem.chord });
     case "conflict": return t("commands.binding.conflict", { chord: problem.chord, command: commandTitle(problem.commandId, t) });
+    case "peek": return t("commands.binding.peek", { chord: problem.chord });
   }
 }
 

@@ -104,6 +104,7 @@ it.each([
   ["a chord the window runs", "darwin", { key: "k", code: "KeyK", metaKey: true }, "⌘K is already Search."],
   ["the Windows key", "win32", { key: " ", code: "Space", metaKey: true }, "Leave out the Windows or Super key; the system keeps it."],
   ["the window menu's chord", "win32", { key: " ", code: "Space", altKey: true }, "Alt+Space is kept by the system."],
+  ["the input method's switch", "win32", { key: " ", code: "Space", ctrlKey: true }, "Ctrl+Space is kept by the system."],
   ["AltGr", "win32", ALTGR, "AltGr types a character, so it cannot start a chord."],
 ])("refuses %s in Settings › Shortcuts' words and keeps the old chord", async (_name, platform, keys, words) => {
   const container = await page(true, told(platform === "win32" ? { chord: "Ctrl+Shift+Space", keys: PC } : {}), platform);

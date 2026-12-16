@@ -96,3 +96,43 @@ it("lists Hide & Peek's chord on one line that goes to its row in Labs, and noth
     delete (window as { hideHost?: unknown }).hideHost;
   }
 });
+
+// Review of #4083: a window chord on Hide & Peek's would never run, since the app takes that key first.
+it("refuses a window chord that Hide & Peek's key holds, and takes it once Hide & Peek has another", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
+  vi.resetModules();
+  const { ShortcutsTab: Tab } = await import("./ShortcutsTab");
+  const { useShellStore: store } = await import("../store");
+  const { TooltipProvider: Tips } = await import("../components/ui/tooltip");
+  const { createActions: fresh } = await import("../actions");
+  const sent: Parameters<DispatchFn>[0][] = [];
+  const actions = fresh((event) => { sent.push(event); return true; });
+  let tell: (status: unknown) => void = () => undefined;
+  const status = (keys: object, chord: string) => ({ on: true, chord, keys, custom: true, taken: null });
+  (window as { hideHost?: unknown }).hideHost = { kind: "electron", platform: "darwin", askHotkey: { onStatus: (listener: typeof tell) => { tell = listener; listener(status({ code: "KeyK", meta: true, alt: true }, "⌥⌘K")); return () => undefined; }, set: () => undefined, choose: () => undefined } };
+  try {
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await act(async () => {
+      store.setState({ connection: "live", rest: { status: {}, ui_state: {} } } as never);
+      root.render(<Tips><Tab actions={actions} /></Tips>);
+    });
+    const chip = container.querySelector<HTMLElement>('[data-shortcut-record="overview"]')!;
+    const press = async () => {
+      await act(async () => chip.click());
+      await act(async () => chip.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "k", code: "KeyK", metaKey: true, altKey: true })));
+    };
+    await press();
+    expect(container.querySelector('[data-shortcut-problem="overview"]')!.textContent).toBe("⌥⌘K is Hide & Peek's key. ⇧⌘O stays.");
+    expect(sent.filter((event) => event.kind === "ui_state_update")).toHaveLength(0);
+
+    await act(async () => tell(status({ code: "Space", ctrl: true, alt: true }, "⌃⌥Space")));
+    await press();
+    expect(container.querySelector('[data-shortcut-problem="overview"]')).toBeNull();
+    expect(sent.filter((event) => event.kind === "ui_state_update")).toHaveLength(1);
+    await act(async () => root.unmount());
+  } finally {
+    delete (window as { hideHost?: unknown }).hideHost;
+  }
+});

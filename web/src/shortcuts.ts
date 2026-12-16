@@ -691,8 +691,8 @@ const MACOS_RESERVED: readonly Chord[] = [
   { code: "Space", ctrl: true },
 ];
 
-/** Chords Windows and Linux keep from the desktop app: the window switcher, and the window menu (for a global chord). */
-const PC_RESERVED: readonly Chord[] = [{ code: "Tab", alt: true }, { code: "Tab", alt: true, shift: true }, { code: "Space", alt: true }];
+/** Chords Windows and Linux keep from the desktop app: the window switcher, and for a global chord the window menu and the input method's switch. */
+const PC_RESERVED: readonly Chord[] = [{ code: "Tab", alt: true }, { code: "Tab", alt: true, shift: true }, { code: "Space", alt: true }, { code: "Space", ctrl: true }];
 
 /** The key a command's chord is stored under in `host`'s set. */
 export function storedKey(id: CommandId, host: HostKind): string {
@@ -760,7 +760,8 @@ export type BindingProblem =
   | { code: "modifier"; modifier: "desktop_mac" | "desktop_pc" | "browser_mac" | "browser_pc" }
   | { code: "mac_reserved" | "system_reserved" | "terminal_copy" | "terminal_paste"; chord: string }
   | { code: "browser_reserved"; chord: string; macos: boolean }
-  | { code: "conflict"; chord: string; commandId: CommandId };
+  | { code: "conflict"; chord: string; commandId: CommandId }
+  | { code: "peek"; chord: string };
 
 /**
  * Why `chord` cannot become `id`'s binding on `host` in `registry`, or null
@@ -770,7 +771,7 @@ export type BindingProblem =
  * desktop host's rules are the macOS set's own, with ⌘ read as Ctrl+Shift
  * off macOS.
  */
-export function bindingProblem(id: CommandId, chord: Chord, registry: readonly Command[], host: HostKind, system: KeySystem): BindingProblem | null {
+export function bindingProblem(id: CommandId, chord: Chord, registry: readonly Command[], host: HostKind, system: KeySystem, peek: Chord | null = null): BindingProblem | null {
   const shown = displayChord(chord, system);
   if (system === "pc" && chord.meta) return { code: "system_key" };
   if (host === "electron") {
@@ -786,6 +787,8 @@ export function bindingProblem(id: CommandId, chord: Chord, registry: readonly C
     if (!chord.meta && !chord.ctrl && !chord.alt) return { code: "modifier", modifier: system === "mac" ? "browser_mac" : "browser_pc" };
     if (isChromeReserved(chord, system)) return { code: "browser_reserved", chord: shown, macos: system === "mac" };
   }
+  // Hide & Peek's chord, which every app hands to Hide first (`globalChordProblem`): a window chord on it would never run.
+  if (peek && chordEquals(chord, peek)) return { code: "peek", chord: shown };
   return heldProblem(chord, shown, registry, host, system, id);
 }
 
