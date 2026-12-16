@@ -139,6 +139,136 @@ describe("the ask bundle", () => {
     expect(hidden.completeness.dropped).toEqual({ offscreen: 4 });
   });
 
+  it("gives every row and part a person presses a ref, called by its words, and one part once", () => {
+    const text = (value: string, y: number): AdNode => ({ role: "statictext", value, bounds: box(120, y + 5, 100, 18) });
+    // A sidebar as Slack's reads on macOS: a tree whose entry has a part with no name inside it, where a click lands.
+    const entry = (name: string, ref: number, y: number): AdNode => ({
+      role: "treeitem",
+      ref_id: `@s1:t${ref}`,
+      name,
+      available_actions: ["Click", "Expand", "Collapse"],
+      states: ref === 1 ? ["selected"] : [],
+      bounds: box(110, y, 300, 28),
+      children: [{ role: "group", ref_id: `@s1:g${ref}`, available_actions: ["Click"], bounds: box(118, y, 284, 28), children: [text(name, y)] }],
+    });
+    // A page's rows drawn as plain groups with no name, that take a click.
+    const row = (words: string, ref: number, y: number): AdNode => ({ role: "group", ref_id: `@s1:r${ref}`, available_actions: ["Click"], bounds: box(110, y, 300, 28), children: [text(words, y)] });
+    const tree: AdNode = {
+      role: "window",
+      bounds: box(100, 50, 800, 600),
+      children: [
+        // A pane that takes a click (Chromium's click ancestor) and holds a list: pressed through what it holds.
+        {
+          role: "group",
+          ref_id: "@s1:pane",
+          available_actions: ["Click"],
+          bounds: box(100, 60, 320, 200),
+          children: [{ role: "outline", ref_id: "@s1:tree", available_actions: ["Select"], bounds: box(100, 60, 320, 200), children: [entry("alpha", 1, 70), entry("beta", 2, 100)] }],
+        },
+        row("first row", 1, 300),
+        row("second row", 2, 330),
+        // A wrapper with no name whose only part is a link: the link once.
+        { role: "group", ref_id: "@s1:wrap", available_actions: ["Click"], bounds: box(110, 400, 300, 28), children: [{ role: "group", children: [{ role: "link", ref_id: "@s1:link", name: "docs", available_actions: ["Click"], bounds: box(110, 400, 300, 28) }] }] },
+        // A button keeps its own press; a picture inside it that says it takes a click is no element of its own.
+        { role: "button", ref_id: "@s1:b", name: "Bold", available_actions: ["Click"], bounds: box(110, 440, 30, 20), children: [{ role: "image", ref_id: "@s1:img", available_actions: ["Click"], bounds: box(110, 440, 30, 20) }] },
+      ],
+    };
+    const bundle = buildBundle({ ...INPUT, inFront: [], snapshot: { ...SNAPSHOT, tree } });
+    expect(bundle.elements.map(({ ref, role, name, actions, states }) => ({ ref, role, name, actions, ...(states ? { states } : {}) }))).toEqual([
+      { ref: "@s1:g1", role: "item", name: "alpha", actions: ["click", "expand", "collapse"], states: ["selected"] },
+      { ref: "@s1:g2", role: "item", name: "beta", actions: ["click", "expand", "collapse"] },
+      { ref: "@s1:r1", role: "group", name: "first row", actions: ["click"] },
+      { ref: "@s1:r2", role: "group", name: "second row", actions: ["click"] },
+      { ref: "@s1:link", role: "link", name: "docs", actions: ["click"] },
+      { ref: "@s1:b", role: "button", name: "Bold", actions: ["click"] },
+    ]);
+    // Each row's words are said once, in its own line: the line under one with no name, which says them already, is left out.
+    expect(bundle.pieces.map(({ role, text, ref }) => [role, text, ref ?? null])).toEqual([
+      ["list", "", null],
+      ["item", "alpha", "@s1:g1"],
+      ["item", "beta", "@s1:g2"],
+      ["group", "first row", "@s1:r1"],
+      ["group", "second row", "@s1:r2"],
+      ["link", "docs", "@s1:link"],
+      ["button", "Bold", "@s1:b"],
+    ]);
+  });
+
+  it("calls a part with no name in a region only by the words that lie in the region", () => {
+    const tree: AdNode = { role: "window", bounds: box(100, 50, 800, 600), children: [{ role: "group", ref_id: "@s1:row", available_actions: ["Click"], bounds: box(100, 50, 60, 28), children: [{ role: "statictext", value: "A", bounds: box(100, 50, 50, 28) }, { role: "statictext", value: "B", bounds: box(320, 50, 30, 28) }] }] };
+    const bundle = buildBundle({ ...INPUT, kind: "region", inFront: [], region: box(100, 50, 60, 28), snapshot: { ...SNAPSHOT, tree } });
+    expect(bundle.elements.map((element) => element.name)).toEqual(["A"]);
+    expect(bundle.pieces.map((piece) => piece.text).join("")).not.toContain("B");
+  });
+
+  it("hands no more refs than the element cap and keeps a window of 3,000 rows within the text cap", () => {
+    // The reviewer's input: a page's list of 3,000 rows with no name that take a click, each holding one letter, most below the window.
+    const rows = Array.from({ length: 3_000 }, (_, n): AdNode => ({ role: "group", ref_id: `@s1:e${n}`, available_actions: ["Click"], bounds: box(0, n * 25, 300, 24), children: [{ role: "statictext", value: "x", bounds: box(0, n * 25, 30, 20) }] }));
+    const page = box(0, 0, 800, 600);
+    const tree: AdNode = { role: "window", bounds: page, children: [{ role: "webarea", bounds: page, children: [{ role: "list", bounds: page, children: rows }] }] };
+    const bundle = buildBundle({ ...INPUT, window: { ...WINDOW, title: "T", bounds: page }, displays: [page], inFront: [], snapshot: { app: "A", snapshot_id: "s1", complete: true, tree } });
+    expect(bundle.elements).toHaveLength(80);
+    const refs = bundle.pieces.filter((piece) => piece.ref !== undefined).map((piece) => piece.ref);
+    expect(refs.length).toBeLessThanOrEqual(80);
+    expect(refs.every((ref) => bundle.elements.some((element) => element.ref === ref))).toBe(true);
+    expect(bundle.pieces.reduce((sum, piece) => sum + piece.text.length + (piece.value?.length ?? 0), 0)).toBeLessThanOrEqual(16_000);
+    expect(bundle.completeness.dropped).toMatchObject({ offscreen_elements: 2_920 });
+    // What the conversation is handed fits its 120 KiB budget, well under the core's 128 KiB cap (`DESK_CONTEXT_BYTES`), 4,900 rows too and more, with the cut counted.
+    expect(new TextEncoder().encode(askBundleText(bundle)).length).toBeLessThanOrEqual(120 * 1024);
+    for (const length of [4_900, 20_000]) {
+      const many: AdNode = { ...tree, children: [{ ...tree.children![0]!, children: [{ ...tree.children![0]!.children![0]!, children: Array.from({ length }, (_, n): AdNode => ({ ...rows[0]!, ref_id: `@s1:e${n}`, bounds: box(0, n * 25, 300, 24), children: [{ role: "statictext", value: "x", bounds: box(0, n * 25, 30, 20) }] })) }] }] };
+      const big = buildBundle({ ...INPUT, window: { ...WINDOW, title: "T", bounds: page }, displays: [page], inFront: [], snapshot: { app: "A", snapshot_id: "s1", complete: true, tree: many } });
+      expect(new TextEncoder().encode(askBundleText(big)).length, `${length} rows`).toBeLessThanOrEqual(120 * 1024);
+      expect(askBundleText(big), `${length} rows`).toMatch(/left out: .*\d+ (offscreen|over_bytes)/);
+      expect((big.completeness.dropped.offscreen ?? 0) + (big.completeness.dropped.over_bytes ?? 0), `${length} rows`).toBeGreaterThan(0);
+    }
+  });
+
+  it("presses a row at the largest part filling it, and never at a small part inside it", () => {
+    const part = (ref: string, b: ReturnType<typeof box>, children: AdNode[] = []): AdNode => ({ role: "group", ref_id: ref, available_actions: ["Click"], bounds: b, children });
+    const tree: AdNode = {
+      role: "window",
+      bounds: box(100, 50, 800, 600),
+      children: [
+        {
+          role: "list",
+          bounds: box(110, 60, 300, 100),
+          children: [
+            // Two parts fill the row, one inside the other: the larger one is where the row is pressed, and the other is no element of its own.
+            { role: "listitem", ref_id: "@s1:row1", name: "alpha", bounds: box(110, 60, 300, 30), children: [part("@s1:big", box(112, 60, 296, 30), [part("@s1:mid", box(115, 61, 280, 28), [{ role: "statictext", value: "alpha", bounds: box(120, 65, 60, 18) }])])] },
+            // A small part inside a row (its own button drawn as a plain group) is not the row: the row keeps its ref, the part is listed by its words.
+            { role: "listitem", ref_id: "@s1:row2", name: "beta", bounds: box(110, 100, 300, 30), children: [{ role: "statictext", value: "beta", bounds: box(120, 105, 60, 18) }, part("@s1:mute", box(370, 102, 30, 26), [{ role: "statictext", value: "mute", bounds: box(372, 105, 26, 18) }])] },
+          ],
+        },
+      ],
+    };
+    // A part as wide as the row but beside it, not over it, is not the row.
+    tree.children!.push({ role: "treeitem", ref_id: "@s1:row3", name: "gamma", bounds: box(110, 200, 300, 28), children: [part("@s1:body", box(110, 200, 280, 28), [{ role: "statictext", value: "gamma", bounds: box(120, 204, 60, 18) }]), part("@s1:aside", box(470, 200, 300, 28), [{ role: "statictext", value: "more", bounds: box(480, 204, 40, 18) }])] });
+    // Nor is a part larger than the row around it, though it covers the row.
+    tree.children!.push({ role: "treeitem", ref_id: "@s1:row4", name: "delta", bounds: box(110, 300, 300, 28), children: [part("@s1:wide", box(100, 290, 600, 60), [{ role: "statictext", value: "delta", bounds: box(120, 304, 60, 18) }])] });
+    const bundle = buildBundle({ ...INPUT, inFront: [], snapshot: { ...SNAPSHOT, tree } });
+    expect(bundle.elements.map(({ ref, name }) => [ref, name])).toEqual([
+      ["@s1:big", "alpha"],
+      ["@s1:row2", "beta"],
+      ["@s1:mute", "mute"],
+      ["@s1:body", "gamma"],
+      ["@s1:aside", "more"],
+      ["@s1:row4", "delta"],
+      ["@s1:wide", "delta"],
+    ]);
+  });
+
+  it("keeps every line that showed and the last words when a long list is cut to fit", () => {
+    const page = box(0, 0, 800, 600);
+    const items = Array.from({ length: 6_000 }, (_, n): AdNode => ({ role: "listitem", bounds: box(0, n * 25, 300, 24), children: [{ role: "statictext", value: "x", bounds: box(0, n * 25, 30, 20) }] }));
+    const tree: AdNode = { role: "window", bounds: page, children: [{ role: "webarea", bounds: page, children: [{ role: "list", bounds: page, children: items }, { role: "statictext", value: "end", bounds: box(400, 550, 60, 20) }] }] };
+    const bundle = buildBundle({ ...INPUT, window: { ...WINDOW, title: "T", bounds: page }, displays: [page], inFront: [], snapshot: { app: "A", snapshot_id: "s1", complete: true, tree } });
+    const shown = bundle.pieces.filter((piece) => piece.visible && piece.text !== "");
+    expect(shown.length).toBe(25);
+    expect(shown.at(-1)!.text).toBe("end");
+    expect(new TextEncoder().encode(askBundleText(bundle)).length).toBeLessThanOrEqual(120 * 1024);
+  });
+
   it("cuts a text past its cap within the cap, and counts the cut", () => {
     const long = buildBundle({ ...INPUT, snapshot: { ...SNAPSHOT, tree: { role: "window", bounds: box(100, 50, 800, 600), children: [{ role: "statictext", value: "y".repeat(2_500), bounds: box(110, 60, 600, 20) }] } } });
     expect(long.pieces[0]!.text).toHaveLength(2_000);
