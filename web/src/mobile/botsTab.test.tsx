@@ -1916,7 +1916,7 @@ it("lists the bot's threads from the pill: now, where outside talk came from, th
     const rows = [
       row(5, { title: "Old notes", text: "Find the old notes", ...at(50) }), row(6, { title: "Yesterday's check", ...at(24) }),
       row(7, { title: "Calendar", source: "hotkey", ...at(4) }), row(8, { title: "Views this week", outside: "connection", connection: "Hermes", ...at(2) }), row(9, { title: "Next date", outside: "connection", connection: "Hermes", ...at(3) }),
-      started(12, 3), started(13, 3, { title: "Read the comments", state: "thinking", mark: "going" }),
+      started(12, 3), started(13, 3, { title: "Read the comments", state: "thinking", mark: "going", moved_at_unix_ms: NOW - 180_000 }),
     ];
     await openTalk(phone, talking({ rows, asks: [ASK], bot: { counts: { asking: 1, reads: 0, active: 1 }, more: true } }));
     const place = (thread: number) => ({ kind: "bot" as const, device: "local", bot: "deploy", thread });
@@ -1925,6 +1925,8 @@ it("lists the bot's threads from the pill: now, where outside talk came from, th
     await click("[data-desk-head-now]");
     const groups = () => all("[data-phone-bot-group]").map((group) => [group.dataset.phoneBotGroup, [...group.querySelectorAll<HTMLElement>("[data-phone-bot-item], [data-phone-bot-place]")].map((item) => item.dataset.phoneBotItem ?? item.dataset.phoneBotPlace)]);
     expect(groups()).toEqual([["needs_you", ["12"]], ["working", ["13"]], ["outside", ["hotkey", "name:Hermes"]], ["day", ["6"]], ["day", ["5"]]]);
+    expect(all("[data-desk-thread-row-number]").map((item) => item.textContent)).toEqual(["#12", "#13", "#6", "#5"]);
+    expect(all("[data-desk-thread-row-end]").map((item) => item.textContent).slice(0, 3)).toEqual(["Just now", "3m", "Yesterday"]);
     // A place with several talks opens them in place.
     await click('[data-phone-bot-place="name:Hermes"] button');
     expect([...q('[data-phone-bot-place="name:Hermes"]')!.querySelectorAll<HTMLElement>("[data-phone-bot-item]")].map((item) => item.dataset.phoneBotItem)).toEqual(["8", "9"]);

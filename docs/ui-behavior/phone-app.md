@@ -313,7 +313,8 @@ A finger held on a message raises it over the page's dim and opens its tools fro
 `여기서 스레드 열기` opens a new thread's page with that message and a box of its own: nothing of it stands anywhere until words or a file are in the box, then a dashed line `새 스레드` stands under the message with the words so far and `지우기`, and the first send turns the page into the thread's.
 The room's head is the bot's face and name with the pill of its threads at the right, the desktop's counts (`NowButton`), which always stands, with none of them a list mark, since it is the phone's one way to them.
 The pill opens the bot's threads (`BotThreadList`): 내 차례, 읽을 것 and 작업 중 as the core's notice list stands them, then 외부 대화, one row for each place outside talk came from (the hotkey, the terminal, a program or a connection by its name), then the rest under the day each last moved, the newest first; a place with one talk opens it and one with several opens in place into them.
-Every thread in it is the desktop lists' own row (`ThreadRowView`), and it reads on by itself near its end, through the computer's `threads` (`listed` on the bot's frame).
+Every thread uses the [desktop row](hide-bot/room.md#now), with its number after the title and the time at the right.
+The list reads on near its end through `threads` (`listed` on the bot's frame).
 Its field finds a thread by its title, the words exchanged in it or `#n`, and a thread whose words were found opens at that message; the search and the place in the list stand when a thread opened from it is left.
 A computer that sends no `listed` is asked for older threads by number instead, with `이전 스레드 더 보기`, and there the field finds a thread by its title, its first words, its last reply's line or `#n`, reading back through the older threads while a search stands.
 개요's automations, projects, files and usage stay on the computer.

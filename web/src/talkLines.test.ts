@@ -56,11 +56,12 @@ describe("what a line says", async () => {
     expect(words).toMatchObject({ ...expected, turn: null });
   });
 
-  it("is the turn its agent runs, or its place in the line, with no time of its own beside it", () => {
+  it("is the turn its agent runs, or its place in the line, timed from the turn start or the latest movement", () => {
     const running = say(row(1, { state: "thinking", mark: "going", working_line: "댓글을 나누는 중" }), { live });
     expect(running.turn).toMatchObject({ line: "댓글을 나누는 중", since: 1 });
-    expect(lineAt(row(1), running, null)).toBeNull();
+    expect(lineAt(row(1), running, null)).toBe(1);
     const waits = say(row(1, { state: "waiting", mark: "waiting", wait: 2 }));
+    expect(lineAt(row(1, { moved_at_unix_ms: 7000 }), waits, null)).toBe(7000);
     expect(waits.turn).toMatchObject({ phase: "waiting", place: 2 });
     expect(lineAt(row(1), say(row(1)), ask), "an ask's time is when it began").toBe(42_000);
     expect(lineAt(row(1, { moved_at_unix_ms: 9_000 }), say(row(1)), null)).toBe(9_000);

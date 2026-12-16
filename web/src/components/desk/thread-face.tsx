@@ -8,9 +8,10 @@ import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { DeskLiveTurn, DeskThreadAsk, DeskThreadRow } from "../../snapshot";
 import { useShellStore } from "../../store";
-import { lineRetries, type LineTone, type LineWords } from "../../talkLines";
+import { lineAt, lineRetries, type LineAsk, type LineTone, type LineWords } from "../../talkLines";
 import { Button } from "../ui/button";
 import { FoundWords } from "./desk-chat";
+import { ThreadTime } from "./thread-clock";
 import { WorkingLine } from "./working-line";
 
 /** Under a message in the conversation (on the phone too, where a word beside the line reaches a finger's height), in a list at the right, or in the phone's list at a finger's size. */
@@ -35,19 +36,21 @@ const WEIGHT = { bold: "font-semibold text-foreground", plain: "font-medium text
 /** What a press at a line's end does in place of opening the thread. */
 export type FaceAction = { name: "cancel" | "retry" | "clear"; label: string; onPress: () => void };
 
-export function ThreadFace({ name, place, mark, title, weight = "plain", beside, says = null, clock = true, found = null, failure = null, lead = null, action = null, end = null }: {
+export function ThreadFace({ name, place, mark, title, weight = "plain", number, beside, says = null, row, ask = null, found = null, failure = null, lead = null, action = null, end = null }: {
   /** What its parts are named by: `data-<name>-title`, `-words`, `-failed` and `-action`. */
   name: "desk-line" | "desk-thread-row";
   place: FacePlace;
   mark: ReactNode;
   title: string;
   weight?: keyof typeof WEIGHT;
-  /** Stands right after the title. */
+  /** The lasting conversation, hotkey and unsent drafts have no visible number. */
+  number?: number;
   beside?: ReactNode;
   /** What it does or says; none where the lines under it say it all. */
   says?: FaceWords | null;
-  /** Whether its agent's turn counts its time here, rather than at the end. */
-  clock?: boolean;
+  /** A thread beyond the listed rows can have just its question. A draft has neither. */
+  row?: DeskThreadRow;
+  ask?: LineAsk | null;
   /** The line of it a find's words stand in, and the words, lit in it, in place of what it says. */
   found?: { text: string; term: string } | null;
   failure?: string | null;
@@ -57,22 +60,26 @@ export function ThreadFace({ name, place, mark, title, weight = "plain", beside,
   end?: ReactNode;
 }) {
   const look = PLACE[place];
+  const at = row ? lineAt(row, says, ask) : ask?.since_unix_ms;
+  const running = !!says?.turn || (row?.state === "working" && !ask);
   const part = (of: string, value: string) => ({ [`data-${name}-${of}`]: value });
   return (
     <>
       <div className={cn("flex min-w-0", look.title, look.head)}>
         {mark}
-        <span className={cn("min-w-0 truncate", WEIGHT[weight], beside === undefined && "flex-1")} {...part("title", "true")}>{title}</span>
-        {beside === undefined ? null : <>{beside}<span className="flex-1" /></>}
-        <span className={cn("flex shrink-0 items-center text-muted-foreground", look.end)}>
+        <span className={cn("min-w-0 truncate", WEIGHT[weight])} {...part("title", "true")}>{title}</span>
+        {number !== undefined && row?.source !== "hotkey" && row?.source !== "conversation" ? <span className={cn("shrink-0 tabular-nums text-muted-foreground", look.small)} {...part("number", "true")}>#{number}</span> : null}
+        {beside}
+        <span className={cn("ml-auto flex shrink-0 items-center text-muted-foreground", look.end)}>
           {failure ? <span className={cn("truncate text-warning", look.small)} role="status" {...part("failed", "true")}>{failure}</span> : null}
           {lead}
           {action ? <Button variant="text-link" size="inline" className={cn("pointer-events-auto relative shrink-0 text-subtle-foreground", look.small, look.press)} onClick={action.onPress} {...part("action", action.name)}>{action.label}</Button> : null}
+          {at !== undefined ? <span className={cn("shrink-0 whitespace-nowrap tabular-nums", look.small)} {...part("end", running ? "worked" : "ago")}><ThreadTime at={at} running={running} /></span> : null}
           {end}
         </span>
       </div>
       {found ? <span className={cn("truncate text-muted-foreground", look.small, look.under)} {...part("words", "found")}><FoundWords text={found.text} term={found.term} /></span>
-        : says?.turn ? <span className={cn("flex min-w-0", look.under)} {...part("words", "turn")}><WorkingLine dense owl={false} className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={!clock || says.turn.phase === "waiting" ? null : says.turn.since} place={says.turn.place} line={says.turn.line} /></span>
+        : says?.turn ? <span className={cn("flex min-w-0", look.under)} {...part("words", "turn")}><WorkingLine dense owl={false} className={place === "phone" ? look.small : undefined} phase={says.turn.phase} since={null} place={says.turn.place} line={says.turn.line} /></span>
           : says?.text ? <span className={cn("min-w-0 truncate", look.small, look.under, says.tone === "read" ? look.read : TONE[says.tone])} {...part("words", says.tone)}>{says.text}</span> : null}
     </>
   );
