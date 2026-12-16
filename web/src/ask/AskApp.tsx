@@ -10,7 +10,7 @@
 // its card, corners, edge and shadow are drawn here (Doop 리디자인 ②). Its top is
 // a handle the window moves by, with ↗ (⌘Enter's open) and – (Esc's hide); the
 // box is the bot room's own, without files or mentions, with the room's agent
-// bar under it (mockup r4).
+// bar under it.
 
 import { ArrowUpRightIcon, MinusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
@@ -421,7 +421,7 @@ export function AskBox({ update, draft, platform, textRef, talking = false, wait
 }
 
 /**
- * The card's top (mockup r4 ①, ③): a handle the window moves by while it is held, the host following the pointer and
+ * The card's top: a handle the window moves by while it is held, the host following the pointer and
  * keeping where it was let go; ↗ opens the conversation in Hide, as ⌘Enter does, and – hides the window, as Esc does.
  * Drawn alone by the gallery.
  */

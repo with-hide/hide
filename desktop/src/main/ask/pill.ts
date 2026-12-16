@@ -1,5 +1,5 @@
 // The pill a hidden small window leaves while its conversation works (Ask with
-// a hotkey, mockup r4 ③): Hide's face, a dot while the work goes on, and its
+// a hotkey): Hide's face, a dot while the work goes on, and its
 // words; the bottom right of the screen the small window was on until the
 // operator drags it elsewhere, where it then stands (`places.ts`). A press that
 // does not move it brings the small window back. Once the work ends it says so

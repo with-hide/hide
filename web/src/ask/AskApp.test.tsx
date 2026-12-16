@@ -785,7 +785,7 @@ it("keeps the next press's talk empty when an earlier press's send is answered l
   expect(document.querySelector("[data-ask-conversation]")).toBeNull();
 });
 
-// Mockup r4: the card's top moves the window by its handle, ↗ opens as ⌘Enter does and – hides as Esc does; the box is
+// The card's top moves the window by its handle, ↗ opens as ⌘Enter does and – hides as Esc does; the box is
 // the bot room's own with its agent bar, and no keys stand under it.
 it("moves the window by its handle alone, opens with ↗ as ⌘Enter does, and hides with –", async () => {
   withConversation();

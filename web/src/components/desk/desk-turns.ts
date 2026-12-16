@@ -314,7 +314,7 @@ const WINDOW_LEAVES: ReadonlySet<DeskItem["kind"]> = new Set(["job", "handed", "
  */
 export function windowRows(rows: readonly DeskRow[]): DeskRow[] {
   return rows.flatMap((row): DeskRow[] => {
-    // A hotkey conversation that moved to another agent says so here too, where its agent was picked (mission-161).
+    // A hotkey conversation that moved to another agent says so here too, where its agent was picked.
     const moved = row.kind === "item" && row.item.kind === "profile" && row.item.agent !== undefined;
     if (row.kind === "compaction" || row.kind === "cut" || (row.kind === "item" && WINDOW_LEAVES.has(row.item.kind) && !moved)) return [];
     if (row.kind !== "segment") return [row];
