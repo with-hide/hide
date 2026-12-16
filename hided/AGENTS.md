@@ -14,6 +14,7 @@ Do not copy those contracts here.
 | Thing | Word | Not, for a new command or option |
 | --- | --- | --- |
 | A machine that runs panes | topic `device`, option `--device <device id>`, printed as `device_id` | `--machine`, retired on every command that took it; `device accept-ssh --device` is the asking machine's id, a key another Hide sends |
+| The position returned for the next search page | `--cursor <cursor>` on `thread search` | `--after`, which names an item on a thread read |
 | Direct talk with Hide Bot or a connection made in a bot overview | topic `bot` (`hide bot list\|send\|reply\|read` and the connection's own `join\|status\|leave`), variable `HIDE_BOT` | `access` and `HIDE_ACCESS` still work. The old `bot request` prints guidance. `connection` is no topic. |
 | A program name shown beside the operator on a local post or reply | `--from <name>` on `bot send` and `bot reply`, with the same naming rules as a new bot connection | `--name`. On `session read`, `--from` is a position and keeps its existing type. |
 | An agent family | `--kind <kind>` | `--agent`, retired on `skill` and `mcp` `on`/`off` |

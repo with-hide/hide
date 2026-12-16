@@ -566,7 +566,7 @@
     "example": "hide thread list --limit 50"
   },
   "thread search": {
-    "line": "Finds messages in one bot's conversation and work threads on this device. In a bot thread omit --bot. Read around a match by its item id and follow --cursor for more.",
+    "line": "Finds messages in one bot's conversation and work threads on the host, even from a connected pane. In a bot thread omit --bot. Read around a match by its item id and follow --cursor for more.",
     "example": "hide thread search payment --bot hide"
   },
   "thread read": {

@@ -302,6 +302,9 @@ pub fn next_action(code: &str) -> &'static str {
         "item_not_found" => {
             "The thread no longer holds that item; read its newest page with hide thread read <n> and go on from an item it shows"
         }
+        "desk_bots_unreadable" => {
+            "Hide cannot read the bot list. Check storage and the installed Hide version before retrying"
+        }
         "desk_threads_unreadable" => "A newer Hide wrote Hide Bot's threads; update Hide",
         "thread_on_another_device" => {
             "The thread is kept on another machine than this one; tell the operator, who can open it in Hide Bot there"

@@ -311,7 +311,7 @@ impl ThreadsRead {
                             budget: &mut budget,
                             whole: &mut whole,
                         },
-                        Position { part, skip: 0 },
+                        Start::Window(part),
                         |found, _| {
                             hit = Some(DeskThreadHit {
                                 thread: number,
@@ -424,12 +424,17 @@ fn numbered(number: u64, needle: &str) -> bool {
     !digits.is_empty() && number.to_string().starts_with(digits)
 }
 
-/// The next part to visit (zero is the head), and messages already
-/// examined from its end, in placement order.
+/// The next part to visit (zero is the head) and, inside it, the next
+/// matching message. An item identifies a place even if the tail grows.
 #[derive(Clone, Copy, Default)]
 struct Position {
     part: Option<u64>,
-    skip: usize,
+    item: Option<u64>,
+}
+
+enum Start {
+    Window(Option<u64>),
+    Search(Position),
 }
 
 #[derive(serde::Serialize)]
@@ -457,7 +462,7 @@ impl Record {
     fn walk(
         self,
         scan: Scan<'_>,
-        from: Position,
+        from: Start,
         visit: impl FnMut(Match, Position) -> bool,
     ) -> Result<Walked, String> {
         let Scan {
@@ -522,17 +527,15 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// The newest message that holds the words, the operator's or the
-    /// bot's, as [`super::desk_body_hits`] finds them, from part `from`
-    /// back.
+    /// Visit matching posts and replies in reverse placement order.
+    /// A window stops at one. A search can resume at a specific post.
     fn back(
         self,
-        start: Position,
+        start: Start,
         budget: &mut Budget,
         mut visit: impl FnMut(Match, Position) -> bool,
     ) -> Result<Walked, String> {
         let Self { body, needle, .. } = self;
-        let from = start.part;
         let hit = |item, at_unix_ms, text| Match {
             thread: body.number,
             item,
@@ -540,7 +543,14 @@ impl Walk<'_> {
             text,
         };
         let newest = body.conversation.archive.parts + 1;
-        let first = from.unwrap_or(newest).min(newest);
+        let (from, resume) = match start {
+            Start::Window(part) => (part.map(|n| n.min(newest)), None),
+            Start::Search(position) => (position.part, position.item),
+        };
+        let first = from.unwrap_or(newest);
+        if first > newest {
+            return Err(search::BAD_CURSOR.into());
+        }
         for number in (1..=first).rev() {
             if self.stopped.load(Ordering::SeqCst) {
                 return Err(STOPPED.into());
@@ -575,11 +585,16 @@ impl Walk<'_> {
                     continue;
                 }
             };
-            let skip = if number == first { start.skip } else { 0 };
-            if skip > part.len() {
-                return Err("desk_search_cursor".into());
-            }
-            for (at, item) in part.iter().rev().enumerate().skip(skip) {
+            let end = if number == first && let Some(id) = resume {
+                let at = part
+                    .iter()
+                    .rposition(|item| item.id() == id)
+                    .ok_or(search::BAD_CURSOR)?;
+                at + 1
+            } else {
+                part.len()
+            };
+            for item in part[..end].iter().rev() {
                 let (text, time) = match item {
                     DeskItem::User { text, at_ms, .. } | DeskItem::Reply { text, at_ms, .. } => {
                         (text, *at_ms)
@@ -599,7 +614,7 @@ impl Walk<'_> {
                         hit(item.id(), time, text),
                         Position {
                             part: Some(number),
-                            skip: at,
+                            item: Some(item.id()),
                         },
                     )
                 {
@@ -612,7 +627,7 @@ impl Walk<'_> {
                 hit(body.head.item, body.head.at_ms, text),
                 Position {
                     part: Some(0),
-                    skip: 0,
+                    item: None,
                 },
             )
         {

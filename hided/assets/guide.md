@@ -298,7 +298,8 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 - `fold-ask` folds a question your own session asked, as your prompt's open questions list it, out of the operator's Needs You.
 - `hide thread list` prints the lasting conversation first when present, then the newest threads (20 unless you ask, 100 at most), one line each with its number, state, who opened it, its agent, replies, sessions and title.
 - To find an earlier decision without a title, use `hide thread search <words>`. In a pane name one bot from `hide bot list` with `--bot`. In a bot thread omit it to search your own bot.
-  This searches the conversation and work threads on this device only. Repeat with the returned `--cursor` even if this page has no hits. Report unreadable threads and say what you searched if you cannot establish a decision.
+  A pane on a connected device searches the conversation and work threads on the host that owns them. The returned device identifies that host. Use `--device` to check it.
+  Repeat with the returned `--cursor` even if this page has no hits. If the position is no longer valid, restart without it. Report unreadable threads and say what you searched if you cannot establish a decision.
   Quote phrases with spaces. Unless the operator names a thread, read only threads with hits. Never guess from titles or numbers.
   Read either side of a hit with `hide thread read <n> --before <item>` and `--after <item>`. Follow message order, since item numbers can go backwards.
   Cite the operator's last confirmed choice as #thread:item and label later proposals as such. If threads disagree, ask one question distinguishing the choices.

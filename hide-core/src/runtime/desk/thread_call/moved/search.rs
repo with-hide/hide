@@ -4,12 +4,12 @@
 
 use std::sync::atomic::AtomicBool;
 
-use super::{Budget, DESK_THREAD_ROWS, FIND_FILES, Match, Position, Record, Scan, Walked};
+use super::{Budget, DESK_THREAD_ROWS, FIND_FILES, Match, Position, Record, Scan, Start, Walked};
 use crate::model::{DESK_FOUND_CHARS, DeskThreadCommand};
 use crate::workspace_control::Caller;
 use crate::{DeskThreadAnswer, runtime::Runtime};
 
-const BAD_CURSOR: &str = "desk_search_cursor";
+pub(super) const BAD_CURSOR: &str = "desk_search_cursor";
 
 #[derive(serde::Serialize)]
 struct Page {
@@ -44,17 +44,20 @@ impl Cursor {
             Some(s) => Some(s.parse().map_err(|_| BAD_CURSOR)?),
             None => return Err(BAD_CURSOR),
         };
-        let skip = fields
+        let item = fields
             .next()
             .and_then(|s| s.parse().ok())
             .ok_or(BAD_CURSOR)?;
-        if fields.next().is_some() || (skip != 0 && matches!(part, None | Some(0))) {
+        if fields.next().is_some() || (item != 0 && matches!(part, None | Some(0))) {
             return Err(BAD_CURSOR);
         }
         Ok(Self {
             thread,
             moved,
-            position: Position { part, skip },
+            position: Position {
+                part,
+                item: (item != 0).then_some(item),
+            },
         })
     }
 
@@ -65,7 +68,9 @@ impl Cursor {
             .map_or_else(|| "-".to_owned(), |n| n.to_string());
         format!(
             "{}:{}:{part}:{}",
-            self.thread, self.moved, self.position.skip
+            self.thread,
+            self.moved,
+            self.position.item.unwrap_or(0)
         )
     }
 }
@@ -89,11 +94,17 @@ impl Runtime {
         if !command.valid() {
             return Err("invalid_request".into());
         }
-        if device_id != self.node.as_str() || device.as_deref().is_some_and(|id| id != device_id) {
+        // A pane can run on a connected device. Its thread records still
+        // belong to this core, just as they do for an explicit read.
+        let host = self.node.as_str();
+        if device.as_deref().is_some_and(|id| id != host) {
             return Err("thread_on_another_device".into());
         }
         let bot = match Caller::parse(caller) {
             Caller::Desk { grant } => {
+                if device_id != host {
+                    return Err("thread_on_another_device".into());
+                }
                 let (own, _) = self.desk_seat_bot(grant).ok_or("desk_not_running")?;
                 if let Some(thread) = self.desk_grant_thread(grant)
                     && self.desk.threads.recorded_bot(thread) != Some(own.as_str())
@@ -158,7 +169,7 @@ impl Runtime {
         let needle = words.trim().to_lowercase();
         let mut page = Page {
             bot,
-            device_id: device_id.to_owned(),
+            device_id: host.to_owned(),
             hits: Vec::new(),
             unreadable: Vec::new(),
             next,
@@ -174,7 +185,8 @@ impl Runtime {
                     budget: &mut budget,
                     whole: &mut whole,
                 };
-                let walked = record.walk(scan, std::mem::take(&mut position), |mut hit, at| {
+                let start = Start::Search(std::mem::take(&mut position));
+                let walked = record.walk(scan, start, |mut hit, at| {
                     // A migrated conversation can have a title in place of a first post.
                     if hit.item == 0 {
                         return true;
