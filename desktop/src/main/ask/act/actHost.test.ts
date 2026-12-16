@@ -1839,6 +1839,17 @@ describe("ActHost after a write and around drafts", () => {
       };
       expect(await sendOf({ change: wrap }, { kind: "press", key: "return" })).toEqual(["needs_confirm", 1]);
     });
+    it("asks a Return in a one-line box beside a hidden list of suggestions, and beside a list of its own buttons", async () => {
+      const arrange = (shape: (field: AdNode, emoji: AdNode, send: AdNode) => AdNode[]) => (snapshot: AdSnapshot) => {
+        const part = page(snapshot).children!.find((node) => node.name === "Composer")!;
+        const [field, emoji, send] = part.children!;
+        part.children = shape(field!, emoji!, send!);
+      };
+      const hiddenList = arrange((field, _emoji, send) => [{ role: "group", bounds: field.bounds, children: [field, { role: "listbox", states: ["hidden"], bounds: field.bounds }] }, send]);
+      expect(await sendOf({ change: hiddenList }, { kind: "press", key: "return" })).toEqual(["needs_confirm", 1]);
+      const listed = arrange((field, emoji, send) => [field, { role: "list", bounds: send.bounds, children: [{ role: "listitem", children: [emoji] }, { role: "listitem", children: [send] }] }]);
+      expect(await sendOf({ change: listed }, { kind: "press", key: "return" })).toEqual(["needs_confirm", 1]);
+    });
     it("takes a Return in a one-line box alone before a list as no send: a known limit", async () => {
       const alone = (snapshot: AdSnapshot) => {
         reorder(snapshot);

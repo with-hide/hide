@@ -151,6 +151,11 @@ describe("which steps are hard to undo", () => {
     // Not asked: a page's one-line box with nothing that sends beside it, whatever it is called: Slack's channel filter as macOS reads it, a jump box in a dialog.
     expect(await kindOf(page(group(group(button("메뉴")), node("link", "홈", [], { available_actions: ["Click"] }), group(box("이동할 곳", "al"), button("지우기")), entries("outline"))), "이동할 곳", RETURN)).toBeNull();
     expect(await kindOf(page({ role: "dialog", bounds: at(), children: [box("Jump to", "al"), entries("listbox")] }), "Jump to", RETURN)).toBeNull();
+    // Slack's sidebar with a sign with no name in each entry (a mute or a close): none of them is the filter box's send.
+    const signed = node("outline", "", ["alpha", "beta"].map((name) => node("treeitem", name, [button("", { description: "" }), button("×")])));
+    expect(await kindOf(page(group(group(button("메뉴")), group(box("이동할 곳", "al"), button("지우기")), signed)), "이동할 곳", RETURN)).toBeNull();
+    // A sign with no name beside the box itself may be its send.
+    expect(await kindOf(page(group(group(box("메시지", "안녕"), button("")), signed)), "메시지", RETURN)).toBe("send");
     expect(await kindOf(page(group(entries("list"), box("메시지", "안녕"), entries("list"))), "메시지", RETURN)).toBeNull();
     // Asked: a one-line box beside a send, a reply or a sign, a combobox included; one in a form.
     expect(await kindOf(page(group(history, box("메시지", "안녕"), button("전송"))), "메시지", RETURN)).toBe("send");

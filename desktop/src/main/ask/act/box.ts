@@ -4,7 +4,7 @@
 import type { AdNode, AdRect } from "../agentDesktop";
 import { addressOf } from "../bundle";
 import { hiddenByState, isTextRole, nodeRole, ownText } from "../roles";
-import { ENTRY_ROLES, inPage, insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole, REGION_ROLES, ROWS_ROLES, SENT_ALONE } from "./find";
+import { ENTRY_ROLES, inPage, insideFrame, isCut, isFocused, isNodeVisible, nodesWhere, PAGE_ROLES, pathTo, readWhole, SENT_ALONE } from "./find";
 import { namedIn, plain } from "./finalWords";
 import { actOf, besideOf, PRESSED_ROLES, takesPress, tellsItself } from "./press";
 import { LIST_ROLES } from "./scroll";
@@ -131,36 +131,43 @@ function holdsLines(line: readonly AdNode[]): boolean {
   return /[\r\n]/.test(box.value ?? "") || words(box).length > 0;
 }
 
-/** Whether a press on `node` sends, submits or pays, by what it is called, or says nothing of what it does (a sign, no name), and so may. */
-const maySend = (node: AdNode): boolean => {
-  if (!takesPress(node) || isEditable(node) || hiddenByState(node.states)) return false;
+/** Whether a press on `node` sends, submits or pays, by what it is called. */
+const namedSend = (node: AdNode): boolean => {
   const kind = actOf(node) ?? besideOf(node);
-  return kind === "send" || kind === "submit" || kind === "pay" || (kind === null && !tellsItself(node));
+  return kind === "send" || kind === "submit" || kind === "pay";
 };
+
+/** Whether `node` is a control that says nothing of what it does (a sign, no name), which may send. */
+const signOnly = (node: AdNode): boolean => actOf(node) === null && besideOf(node) === null && !tellsItself(node);
 
 /**
  * Whether a Return in the box at the end of `line` may send what is written
  * in it: a box in a form, a box that holds lines (`holdsLines`), or a
- * one-line box with a control that sends, submits or pays, or says nothing
- * of what it does, in its place: the parts around it, from the nearest up to
- * the outermost that holds no other box and no list, however its own tools
- * are grouped. The part where another box or a list comes in is looked at
- * too, but not what that list holds, as a chat's send beside its history.
+ * one-line box with a send in its place: the outermost part around it that
+ * holds no other box, searched whole, lists included, but nothing hidden.
+ * A send there is a control called by sending, submitting or paying, or one
+ * that says nothing of what it does standing beside the box (its parent's or
+ * the part above's own child), since signs with no name stand in any list.
  * Any other one-line box (a search, a jump to a channel or a file) only
  * looks something up or opens it.
  */
 export function returnSends(line: readonly AdNode[]): boolean {
   if (line.some((part) => part.role === "form") || holdsLines(line)) return true;
   const box = line.at(-1)!;
-  // What a list holds (its entries, their buttons) is none of the box's own controls.
-  const beside = (node: AdNode): boolean => node !== box && !ROWS_ROLES.has(node.role) && (maySend(node) || (node.children ?? []).some(beside));
-  const endsPlace = (part: AdNode): boolean => nodesWhere(part, (node) => ROWS_ROLES.has(node.role) || (node !== box && isEditable(node))).length > 0;
-  for (const part of line.slice(0, -1).reverse()) {
-    if ((part.children ?? []).some(beside)) return true;
-    if (REGION_ROLES.has(part.role) || PAGE_ROLES.has(part.role) || endsPlace(part)) return false;
+  const shown = (part: AdNode, keep: (node: AdNode) => boolean): AdNode[] => nodesWhere(part, (node) => keep(node) && !(pathTo(part, node) ?? []).some((on) => hiddenByState(on.states)));
+  const ancestors = line.slice(0, -1);
+  let place: AdNode | undefined;
+  for (const part of [...ancestors].reverse()) {
+    if (shown(part, (node) => node !== box && isEditable(node)).length > 0) break;
+    place = part;
   }
-  return false;
+  const near = new Set(ancestors.slice(-2));
+  const sends = (node: AdNode): boolean => node !== box && takesPress(node) && !isEditable(node) && (namedSend(node) || (signOnly(node) && near.has(parentIn(line[0]!, node)!)));
+  return place !== undefined && shown(place, sends).length > 0;
 }
+
+/** The node `node` is a child of in `tree`. */
+const parentIn = (tree: AdNode, node: AdNode): AdNode | undefined => (pathTo(tree, node) ?? []).at(-2);
 
 /** What a box holds as a read gave it. */
 export type BoxRead = {
