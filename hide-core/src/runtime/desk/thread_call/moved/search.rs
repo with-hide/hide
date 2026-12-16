@@ -5,7 +5,7 @@
 use std::sync::atomic::AtomicBool;
 
 use super::{Budget, DESK_THREAD_ROWS, FIND_FILES, Match, Position, Record, Scan, Walked};
-use crate::model::DeskThreadCommand;
+use crate::model::{DESK_FOUND_CHARS, DeskThreadCommand};
 use crate::workspace_control::Caller;
 use crate::{DeskThreadAnswer, runtime::Runtime};
 
@@ -105,10 +105,18 @@ impl Runtime {
             Caller::Access { connection, .. } if !crate::access::is_local(connection) => {
                 return Err(crate::access::BOT_TALK_ONLY.into());
             }
-            _ => self
-                .desk_talk_bot(self.desk_talker(caller)?.as_ref(), bot.as_deref())?
-                .ok_or("desk_search_bot")?,
+            _ => {
+                let talker = self.desk_talker(caller)?;
+                if talker.is_some() && self.desk_posts() == crate::runtime::desk::DeskPosts::Off {
+                    return Err(crate::access::BOT_OFF.into());
+                }
+                self.desk_talk_bot(talker.as_ref(), bot.as_deref())?
+                    .ok_or("desk_search_bot")?
+            }
         };
+        if self.desk.bots.unreadable.is_some() {
+            return Err("desk_bots_unreadable".into());
+        }
         if self.desk.threads.unreadable() {
             return Err("desk_threads_unreadable".into());
         }
@@ -117,7 +125,12 @@ impl Runtime {
             .threads
             .lines()
             .filter(|line| line.source.is_none() || line.is_conversation())
-            .filter(|line| self.desk.bots.owner(line.bot.as_deref()) == bot)
+            .filter(|line| {
+                line.bot
+                    .as_deref()
+                    .unwrap_or(crate::desk::bots::DEFAULT_BOT)
+                    == bot
+            })
             .collect();
         lines.sort_unstable_by_key(|line| std::cmp::Reverse((line.last_at_ms, line.number)));
         let mut position = Position::default();
@@ -167,10 +180,23 @@ impl Runtime {
                     budget: &mut budget,
                     whole: &mut whole,
                 };
-                let walked = record.walk(scan, std::mem::take(&mut position), |hit, at| {
+                let walked = record.walk(scan, std::mem::take(&mut position), |mut hit, at| {
+                    // A migrated conversation can have a title in place of a first post.
+                    if hit.item == 0 {
+                        return true;
+                    }
                     if page.hits.len() == DESK_THREAD_ROWS {
                         cursor.position = at;
                         return false;
+                    }
+                    // A row's ellipses also count towards the command's excerpt limit.
+                    if hit.text.chars().count() > DESK_FOUND_CHARS {
+                        hit.text = hit
+                            .text
+                            .chars()
+                            .take(DESK_FOUND_CHARS - 1)
+                            .chain(['…'])
+                            .collect();
                     }
                     page.hits.push(hit);
                     true

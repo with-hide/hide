@@ -3617,7 +3617,34 @@ pub(super) mod tests {
             )
             .is_err()
         );
-        assert!(run(&mut runtime, &caller, json!({"words":"port","bot":"other"})).is_err());
+        call(
+            &mut runtime,
+            json!({"bot_create":{"name":"other","agent":"claude"}}),
+        )
+        .unwrap();
+        let foreign = call(
+            &mut runtime,
+            json!({"send":{"text":"port other","bot":"b1"}}),
+        )
+        .unwrap();
+        let other = foreign["thread"].as_u64().unwrap();
+        assert_eq!(
+            run(&mut runtime, &caller, json!({"words":"port"})).unwrap(),
+            page
+        );
+        assert_eq!(
+            run(&mut runtime, &caller, json!({"words":"port","bot":"other"})).unwrap_err(),
+            "desk_search_bot"
+        );
+        let read = serde_json::from_value(json!({"read":{"thread":other}})).unwrap();
+        assert_eq!(
+            runtime.desk_thread_command(&caller, &read).unwrap()["head"]["text"],
+            "port other"
+        );
+        let search = serde_json::from_value(json!({"search":{"words":"port"}})).unwrap();
+        assert!(
+            matches!(runtime.desk_thread_search("elsewhere",&caller,&search),Err(reason) if reason=="thread_on_another_device")
+        );
     }
 
     #[test]

@@ -643,10 +643,8 @@ fn found_line(text: &str, needle: &str) -> Option<String> {
         if start > 0 {
             found.push('…');
         }
-        let room = DESK_FOUND_CHARS - usize::from(start > 0);
-        let cut = start + room < length;
-        found.extend(line.chars().skip(start).take(room - usize::from(cut)));
-        if cut {
+        found.extend(line.chars().skip(start).take(DESK_FOUND_CHARS));
+        if start + DESK_FOUND_CHARS < length {
             found.push('…');
         }
         Some(found)
@@ -753,7 +751,8 @@ mod tests {
         let old = thread(&mut runtime, "회의", 1, |_| {});
         let message = format!("{}결제{}", "가".repeat(250), "나".repeat(250));
         say(&mut runtime, old, &[&message]);
-        let newer = thread(&mut runtime, "결제", 2, |_| {});
+        let newer = thread(&mut runtime, "회의", 2, |_| {});
+        say(&mut runtime, newer, &["결제"]);
         let search = |runtime: &mut Runtime, cursor: Value| {
             runtime.desk_thread_command(
                 "pane",
@@ -771,15 +770,22 @@ mod tests {
         let other = thread(&mut runtime, "결제", 3, |line| {
             line.bot = Some("b1".into())
         });
+        say(&mut runtime, other, &["결제"]);
+        let orphan = thread(&mut runtime, "회의", 3, |line| {
+            line.bot = Some("gone".into())
+        });
+        say(&mut runtime, orphan, &["결제"]);
         for source in [
             DeskThreadSource::Hotkey,
             DeskThreadSource::Terminal,
             DeskThreadSource::Program,
         ] {
-            thread(&mut runtime, "결제", 4, |line| line.source = Some(source));
+            let excluded = thread(&mut runtime, "회의", 4, |line| line.source = Some(source));
+            say(&mut runtime, excluded, &["결제"]);
         }
         for at in 5..60 {
-            thread(&mut runtime, "결제", at, from_connection("outside"));
+            let outside = thread(&mut runtime, "회의", at, from_connection("outside"));
+            say(&mut runtime, outside, &["결제"]);
         }
         assert_eq!(search(&mut runtime, Value::Null).unwrap(), first);
         assert_eq!(
