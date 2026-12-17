@@ -286,6 +286,8 @@ export type AskUpdate = {
    * over it, `x` its middle from the card's left; null while no desk Hide stands beside it.
    */
   tail: AskTail | null;
+  /** The card's height the operator chose by its edges, which it stands at, its conversation scrolling inside; null while it follows what it holds. */
+  height: number | null;
   bundle: AskBundle | null;
   /** Why the read failed: `permission` (macOS Accessibility missing), `read` (the reader answered with an error or nothing). */
   failure: "permission" | "read" | null;
@@ -347,6 +349,11 @@ export type HideAskBridge = {
   setHeight(height: number): void;
   /** A press on the card's handle began or ended: the host moves the window with the pointer meanwhile, and keeps where it was let go. */
   move(phase: "start" | "end"): void;
+  /**
+   * A press on one of the card's outer edges or its corner began or ended: the host sizes the window with the pointer
+   * meanwhile, within `ASK_WINDOW`'s widths and the work area's height, and keeps the size it was let go at.
+   */
+  resize(phase: "start" | "end", edge: AskEdge): void;
   /** Whether the conversation works, asks or holds an answer not read yet, told on each change. */
   activity(activity: AskActivity): void;
 };
@@ -359,7 +366,27 @@ export type HideAskBridge = {
 export const CARD_SHADOW = { top: 12, side: 20, bottom: 28 } as const;
 
 /** The small window's card: its width, its edge included, and the heights it takes, in CSS pixels (Doop 리디자인 ②). */
-export const ASK_WINDOW = { width: 382, minHeight: 60, initialHeight: 128, maxHeight: 640 } as const;
+export const ASK_WINDOW = {
+  width: 382,
+  minHeight: 60,
+  initialHeight: 128,
+  maxHeight: 640,
+  /** The widths the operator may size the card to by its edges (operator, 2026-12-18). */
+  minWidth: 360,
+  maxWidth: 720,
+  /** The least a card the operator sized stands, its box and keys whole under its head; at most the work area's height. */
+  minChosenHeight: 200,
+} as const;
+
+/** The card's edge or corner a resize holds: its left edge, its top or bottom edge, or the corner between them. */
+export type AskEdge = "left" | "top" | "bottom" | "top-left" | "bottom-left";
+
+const EDGES: readonly string[] = ["left", "top", "bottom", "top-left", "bottom-left"];
+
+/** An edge the host may trust, or null. */
+export function readAskEdge(value: unknown): AskEdge | null {
+  return typeof value === "string" && EDGES.includes(value) ? (value as AskEdge) : null;
+}
 
 declare global {
   interface Window {
@@ -388,6 +415,7 @@ export function readAskUpdate(value: unknown): AskUpdate | null {
   const { session, pick, picking, folded, state, target, icon, preview, maxHeight, chord, tail, bundle, failure } = value;
   if (typeof session !== "string" || typeof picking !== "boolean" || typeof folded !== "boolean" || !isCount(pick) || typeof chord !== "string") return null;
   if (!(tail === null || (isRecord(tail) && (tail.side === "down" || tail.side === "up") && typeof tail.x === "number" && Number.isFinite(tail.x)))) return null;
+  if (!(value.height === null || (typeof value.height === "number" && value.height > 0))) return null;
   if (!(icon === null || (typeof icon === "string" && icon.startsWith("data:image/png;base64,"))) || !isImage(preview) || (preview !== null && state !== "reading")) return null;
   if (typeof maxHeight !== "number" || !(maxHeight > 0)) return null;
   if (state === "choosing") return target === null && bundle === null && failure === null ? (value as AskUpdate) : null;

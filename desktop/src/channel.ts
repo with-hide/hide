@@ -249,6 +249,7 @@ export const ASK_OPEN_SETTINGS_CHANNEL = "hide-ask:open-settings";
 export const ASK_CARD_CHANNEL = "hide-ask:card";
 export const ASK_DRAWN_CHANNEL = "hide-ask:drawn";
 export const ASK_MOVE_CHANNEL = "hide-ask:move";
+export const ASK_RESIZE_CHANNEL = "hide-ask:resize";
 export const ASK_ACTIVITY_CHANNEL = "hide-ask:activity";
 
 /**

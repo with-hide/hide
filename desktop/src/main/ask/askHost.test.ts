@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DESK_HIDE_MENU_CHANNEL, ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_RESIZE_CHANNEL, DESK_HIDE_MENU_CHANNEL, ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -1184,6 +1184,38 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     }
     world.shortcuts.get("Escape")!();
     expect([ask().visible, world.shortcuts.has("Escape")]).toEqual([false, false]);
+    host.cool();
+  });
+
+  // Operator, 2026-12-18: the small window sized by its edges, the size kept; its height then stands whatever it holds.
+  it("sizes the small window by its outer edges within its bounds beside Hide, keeps the size, and holds its height", async () => {
+    const places = placesFile();
+    const { host, ask, updates } = setup({ places, focus: true });
+    host.warm();
+    pressDesk();
+    await flush();
+    const resize = (phase: string, edge: string) => world.ipc.get(ASK_RESIZE_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, phase, edge);
+    const from = cardOf(ask().bounds);
+    world.cursor = { x: from.x, y: from.y };
+    resize("start", "top-left");
+    world.cursor = { x: from.x - 200, y: from.y - 150 };
+    resize("end", "top-left");
+    let card = cardOf(ask().bounds);
+    expect([card.width, card.height]).toEqual([from.width + 200, from.height + 150]);
+    // It stays beside Hide: its right edge on Hide's, its foot over Hide.
+    expect([card.x + card.width, card.y + card.height]).toEqual([body().x + 56, body().y - 14]);
+    expect(updates().at(-1)).toMatchObject({ height: from.height + 150 });
+    // What it holds asks for another height: the chosen one stands.
+    world.ipc.get(ASK_HEIGHT_CHANNEL)!({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } }, 160);
+    expect(cardOf(ask().bounds).height).toBe(from.height + 150);
+    // Past its widest, its width stops at 720.
+    world.cursor = { x: card.x, y: card.y };
+    resize("start", "left");
+    world.cursor = { x: card.x - 2000, y: card.y };
+    resize("end", "left");
+    card = cardOf(ask().bounds);
+    expect(card.width).toBe(720);
+    expect(new AskPlaces(places, { event: () => undefined }).sizeOf([{ bounds: { x: 0, y: 0, width: 1728, height: 1117 }, scaleFactor: 2 }])).toEqual({ width: 720, height: from.height + 150 });
     host.cool();
   });
 

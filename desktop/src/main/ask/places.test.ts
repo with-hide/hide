@@ -55,6 +55,16 @@ describe("where the desk Hide was put", () => {
     expect([new AskPlaces(at, quiet).of([LEFT]), new AskPlaces(at, quiet).deskShown()]).toEqual([{ x: 1, y: 2, dock: "left" }, false]);
   });
 
+  it("keeps the small window's size with Hide's place on the same displays, and forgets both when they change", () => {
+    const at = file();
+    const places = new AskPlaces(at, quiet);
+    places.keepSize({ width: 500.4, height: 420 }, [LEFT]);
+    places.keep({ x: 10, y: 20 }, [LEFT]);
+    expect([places.sizeOf([LEFT]), new AskPlaces(at, quiet).sizeOf([LEFT]), places.sizeOf([LEFT, RIGHT])]).toEqual([{ width: 500, height: 420 }, { width: 500, height: 420 }, null]);
+    places.forget();
+    expect(places.sizeOf([LEFT])).toBeNull();
+  });
+
   it("keeps a box whole on the work area it covers most, or the nearest one when it covers none", () => {
     const areas = [{ x: 0, y: 25, width: 1728, height: 1092 }, { x: 1728, y: 0, width: 1920, height: 1040 }];
     expect(onScreen({ x: 1500, y: 500, width: 382, height: 200 }, areas)).toEqual({ x: 1346, y: 500, width: 382, height: 200 });

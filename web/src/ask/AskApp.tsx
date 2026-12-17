@@ -37,7 +37,7 @@ import { callDeskThreads, configureDeskThreadCalls } from "../deskThreadCall";
 import { configureFileBytes } from "../fileBytes";
 import { resendKey, STAGE_LOST } from "../resendKey";
 import { sourceRow } from "../deskThreads";
-import { ASK_DOING_MAX, ASK_WINDOW, type AskPicked, type AskTail, type AskUpdate, type CardBox, type HideAskBridge } from "../hostAsk";
+import { ASK_DOING_MAX, ASK_WINDOW, type AskEdge, type AskPicked, type AskTail, type AskUpdate, type CardBox, type HideAskBridge } from "../hostAsk";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { deskSendRefusal } from "../deskBox";
@@ -342,7 +342,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   }, [bridge, working, doing, asking, unread]);
 
   return (
-    <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} tail={update?.tail ?? null} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
+    <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} tail={update?.tail ?? null} height={update?.height ?? null} onResize={(phase, edge) => bridge?.resize(phase, edge)} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
       <AskHead platform={platform} canOpen={!sending && (draft.trim() !== "" || drawn !== null)} onMove={(phase) => bridge?.move(phase)} onOpen={() => send(true)} onFold={() => away("fold")} onClose={() => away("close")} />
       {row ? <AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} /> : null}
       <AskBox
@@ -379,9 +379,11 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
  * stood each time it stops being folded; its box keeps the keyboard all along. While picking is on its edge is lime,
  * as `앱 붙이기` is (Doop `Hide & Peek 최종 UI`, 02 ①②). Drawn alone by the gallery.
  */
-export function AskCard({ platform, known = true, folded = false, picking = false, tail = null, cardRef, maxHeight = ASK_WINDOW.maxHeight, onCard, children }: { platform: string; known?: boolean; folded?: boolean; picking?: boolean; /** Toward the desk Hide it unfolds from, which it unfolds out of. */ tail?: AskTail | null; cardRef?: RefObject<HTMLDivElement | null>; /** The host's, for the display the card stands on. */ maxHeight?: number; onCard?: (box: CardBox) => void; children: ReactNode }) {
+export function AskCard({ platform, known = true, folded = false, picking = false, tail = null, height = null, onResize, cardRef, maxHeight = ASK_WINDOW.maxHeight, onCard, children }: { platform: string; known?: boolean; folded?: boolean; picking?: boolean; /** Toward the desk Hide it unfolds from, which it unfolds out of. */ tail?: AskTail | null; /** The height the operator chose by its edges; null to follow what it holds. */ height?: number | null; /** A press on one of its outer edges (`HideAskBridge.resize`). */ onResize?: (phase: "start" | "end", edge: AskEdge) => void; cardRef?: RefObject<HTMLDivElement | null>; /** The host's, for the display the card stands on. */ maxHeight?: number; onCard?: (box: CardBox) => void; children: ReactNode }) {
   const from = tail ? (tail.side === "down" ? "origin-bottom-right" : "origin-top-right") : "origin-top-left";
-  return <WindowCard platform={platform} className={!known || folded ? "opacity-0" : cn(from, "motion-safe:animate-ask-unfold")} cardRef={cardRef} cardClass="flex-col gap-xs px-sm pt-xs pb-sm" edge={picking ? "border-primary" : undefined} tail={tail} maxHeight={maxHeight} onCard={onCard}>{children}</WindowCard>;
+  // It is sized by its edges away from the desk Hide, which it stays beside: the left edge, the one over or under it, and their corner.
+  const edges: readonly AskEdge[] = tail?.side === "down" ? ["left", "top", "top-left"] : ["left", "bottom", "bottom-left"];
+  return <WindowCard platform={platform} className={!known || folded ? "opacity-0" : cn(from, "motion-safe:animate-ask-unfold")} cardRef={cardRef} cardClass="flex-col gap-xs px-sm pt-xs pb-sm" edge={picking ? "border-primary" : undefined} tail={tail} height={height} grabs={onResize ? { edges, onResize } : null} maxHeight={maxHeight} onCard={onCard}>{children}</WindowCard>;
 }
 
 /**

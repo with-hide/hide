@@ -16,7 +16,20 @@ export type Dock = "left" | "right";
 /** Where the desk Hide sits: its body's top left, and the edge it hides half behind, if any. */
 export type HidePlace = Place & { dock?: Dock };
 
-type Stored = { displays: string; hide: HidePlace | null; /** Whether the desk Hide sits on the screen at all (the tray's `책상 위 Hide 보이기`), whatever the displays. */ desk?: boolean };
+/** The small window's card size the operator chose by its edges. */
+export type ChosenSize = { width: number; height: number };
+
+type Stored = {
+  displays: string;
+  hide: HidePlace | null;
+  /** The small window's card size, kept with Hide's place on the same displays. */
+  size?: ChosenSize | null;
+  /** Whether the desk Hide sits on the screen at all (the tray's `책상 위 Hide 보이기`), whatever the displays. */
+  desk?: boolean;
+};
+
+const isSize = (value: unknown): value is ChosenSize =>
+  typeof value === "object" && value !== null && [(value as ChosenSize).width, (value as ChosenSize).height].every((n) => typeof n === "number" && Number.isFinite(n) && n > 0);
 
 /** A display as a place depends on it: where it stands and its scale. */
 export type PlaceDisplay = { bounds: Rectangle; scaleFactor: number };
@@ -39,10 +52,10 @@ const isPlace = (value: unknown): value is Place =>
 /** What a file holds, or nothing kept for one that is missing, unreadable or of another shape. */
 export function readPlaces(value: unknown): Stored | null {
   if (typeof value !== "object" || value === null) return null;
-  const { displays, hide, desk } = value as Record<string, unknown>;
+  const { displays, hide, desk, size } = value as Record<string, unknown>;
   if (typeof displays !== "string") return null;
   const dock = isPlace(hide) && ((hide as HidePlace).dock === "left" || (hide as HidePlace).dock === "right") ? (hide as HidePlace).dock : undefined;
-  return { displays, hide: isPlace(hide) ? { x: hide.x, y: hide.y, ...(dock ? { dock } : {}) } : null, ...(typeof desk === "boolean" ? { desk } : {}) };
+  return { displays, hide: isPlace(hide) ? { x: hide.x, y: hide.y, ...(dock ? { dock } : {}) } : null, ...(isSize(size) ? { size: { width: size.width, height: size.height } } : {}), ...(typeof desk === "boolean" ? { desk } : {}) };
 }
 
 const overlap = (a: Rectangle, b: Rectangle) =>
@@ -89,12 +102,26 @@ export class AskPlaces {
 
   /** Hide was put at `place`, against `dock` or no edge: it sits there from now on, on these displays. */
   keep(place: Place, displays: readonly PlaceDisplay[], dock: Dock | null = null): void {
-    this.write({ ...this.shown(), displays: displaysKey(displays), hide: { x: Math.round(place.x), y: Math.round(place.y), ...(dock ? { dock } : {}) } });
+    const key = displaysKey(displays);
+    const size = this.stored?.displays === key && this.stored.size ? { size: this.stored.size } : {};
+    this.write({ ...this.shown(), ...size, displays: key, hide: { x: Math.round(place.x), y: Math.round(place.y), ...(dock ? { dock } : {}) } });
   }
 
-  /** The displays changed: Hide goes back to the bottom right. */
+  /** The small window's card size the operator chose, while the displays are the same; null while its height follows what it holds. */
+  sizeOf(displays: readonly PlaceDisplay[]): ChosenSize | null {
+    return this.stored?.displays === displaysKey(displays) ? (this.stored.size ?? null) : null;
+  }
+
+  /** The operator sized the small window's card: it stands at that size from now on, on these displays. */
+  keepSize(size: ChosenSize, displays: readonly PlaceDisplay[]): void {
+    const key = displaysKey(displays);
+    const hide = this.stored?.displays === key ? this.stored.hide : null;
+    this.write({ ...this.shown(), displays: key, hide, size: { width: Math.round(size.width), height: Math.round(size.height) } });
+  }
+
+  /** The displays changed: Hide goes back to the bottom right, and the small window follows what it holds again. */
   forget(): void {
-    if (this.stored?.hide) this.write({ ...this.shown(), displays: this.stored.displays, hide: null });
+    if (this.stored?.hide || this.stored?.size) this.write({ ...this.shown(), displays: this.stored.displays, hide: null });
   }
 
   /** Whether the desk Hide sits on the screen: yes until the operator turns it off in the tray's menu. */

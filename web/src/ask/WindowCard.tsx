@@ -4,7 +4,7 @@
 // shadow in both themes, in the room the host keeps around it.
 
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import { CARD_SHADOW, type AskTail, type CardBox } from "../hostAsk";
+import { CARD_SHADOW, type AskEdge, type AskTail, type CardBox } from "../hostAsk";
 import { cn } from "../lib/utils";
 import { layoutBox } from "./layoutBox";
 
@@ -50,7 +50,43 @@ function useCardBox(card: RefObject<HTMLDivElement | null>, onCard?: (box: CardB
 /** The tail's side, and how far in from the card's corners it may stand, so it stays on the straight of the edge. */
 const TAIL = "absolute size-[calc(var(--spacing-sm)+var(--spacing-xxs))] rotate-45 bg-popover";
 
-export function WindowCard({ platform, className, cardRef, cardClass, edge: lit, tail = null, maxHeight, onCard, children }: {
+/** Where each edge the card is sized by is grabbed, inside the card so its window takes the press, and the pointer it shows. */
+const GRAB: Record<AskEdge, string> = {
+  left: "inset-y-(--spacing-md) left-0 w-(--spacing-xs) cursor-ew-resize",
+  top: "inset-x-(--spacing-md) top-0 h-(--spacing-xs) cursor-ns-resize",
+  bottom: "inset-x-(--spacing-md) bottom-0 h-(--spacing-xs) cursor-ns-resize",
+  "top-left": "top-0 left-0 size-(--spacing-md) cursor-nwse-resize",
+  "bottom-left": "bottom-0 left-0 size-(--spacing-md) cursor-nesw-resize",
+};
+
+/** One edge the card is sized by: a press on it tells the host, which sizes the window with the pointer until it is let go. */
+function Grab({ edge, onResize }: { edge: AskEdge; onResize: (phase: "start" | "end", edge: AskEdge) => void }) {
+  const held = useRef(false);
+  const end = () => {
+    if (!held.current) return;
+    held.current = false;
+    onResize("end", edge);
+  };
+  return (
+    <span
+      aria-hidden="true"
+      className={cn("absolute z-10", GRAB[edge])}
+      data-window-grab={edge}
+      // The caret stays in the box while the card is sized.
+      onMouseDown={(event) => event.preventDefault()}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.currentTarget.setPointerCapture?.(event.pointerId);
+        held.current = true;
+        onResize("start", edge);
+      }}
+      onPointerUp={end}
+      onLostPointerCapture={end}
+    />
+  );
+}
+
+export function WindowCard({ platform, className, cardRef, cardClass, edge: lit, tail = null, height = null, grabs = null, maxHeight, onCard, children }: {
   platform: string;
   /** The card with its shadow's room. */
   className?: string;
@@ -61,6 +97,10 @@ export function WindowCard({ platform, className, cardRef, cardClass, edge: lit,
   edge?: string;
   /** A tail on the card's bottom or top edge, pointing at the desk Hide the card unfolded from. */
   tail?: AskTail | null;
+  /** The height the operator chose, which the card stands at whatever it holds; null to follow what it holds. */
+  height?: number | null;
+  /** The edges the card is sized by, and what a press on one does. */
+  grabs?: { edges: readonly AskEdge[]; onResize: (phase: "start" | "end", edge: AskEdge) => void } | null;
   maxHeight?: number;
   /** Where the card stands (`HideAskBridge.card`, `HideMiniBridge.card`). */
   onCard?: (box: CardBox) => void;
@@ -72,7 +112,7 @@ export function WindowCard({ platform, className, cardRef, cardClass, edge: lit,
   useCardBox(edge, onCard);
   return (
     <div className={className} style={{ paddingTop: top, paddingInline: side, paddingBottom: bottom }}>
-      <div ref={cardRef} className="relative isolate flex flex-col" style={{ maxHeight }} data-window-card="true">
+      <div ref={cardRef} className="relative isolate flex flex-col" style={height === null ? { maxHeight } : { height }} data-window-card="true">
         {/* Light's values in both themes (`window-card-shadow`); its own hairline stays under the card's edge. */}
         <span aria-hidden="true" className={cn("light absolute inset-(--size-hairline) -z-10 window-card-shadow", corners)} />
         {tail ? (
@@ -83,7 +123,8 @@ export function WindowCard({ platform, className, cardRef, cardClass, edge: lit,
             data-window-tail={tail.side}
           />
         ) : null}
-        <div ref={edge} className={cn("flex min-h-0 border bg-popover text-popover-foreground", corners, lit ?? (platform === "win32" ? "border-input" : "border-border"), cardClass)}>{children}</div>
+        <div ref={edge} className={cn("flex min-h-0 border bg-popover text-popover-foreground", height !== null && "flex-1", corners, lit ?? (platform === "win32" ? "border-input" : "border-border"), cardClass)}>{children}</div>
+        {grabs?.edges.map((one) => <Grab key={one} edge={one} onResize={grabs.onResize} />)}
       </div>
     </div>
   );
