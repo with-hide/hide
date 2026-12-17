@@ -11,7 +11,7 @@ import { enterWorkspace, screenshot } from "./wire";
 // isolated engine and hided with Hide Bot's stand-in seat: only a real daemon reads the folder, tests each agent over
 // ACP, moves a file aside and back, and starts the thread 에이전트 추가 asks for. Captures are at 2x, in Korean, beside
 // the approved frames.
-test.use({ deviceScaleFactor: 2, locale: "ko-KR", viewport: { width: 1240, height: 900 } });
+test.use({ deviceScaleFactor: 2, locale: "ko-KR", colorScheme: "light", viewport: { width: 1240, height: 900 } });
 
 type Started = { page: Page; daemon: Daemon; stop: () => void };
 

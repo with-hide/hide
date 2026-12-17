@@ -206,24 +206,27 @@ function AddedInfo() {
       <PopoverContent align="start" data-agents-added-info-popover="true">
         <p className="font-semibold text-foreground">{t("agents.added.info.title")}</p>
         <p className="mt-xxs break-keep text-muted-foreground">{t("agents.added.info.lead")}</p>
-        {INFO.map((section, index) => (
-          <section key={section.id} aria-labelledby={`${headingId}-${section.id}`} className="mt-sm grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-lg gap-y-xs" data-agents-info-section={section.id}>
-            <h3 id={`${headingId}-${section.id}`} className="text-caption font-semibold text-foreground">{t(`agents.added.info.${section.id}`)}</h3>
-            {index === 0 ? (
-              <>
-                <span className="text-center text-caption text-muted-foreground">{t("agents.added.info.builtin")}</span>
-                <span className="text-center text-caption text-muted-foreground">{t("agents.added.info.added")}</span>
-              </>
-            ) : <><span /><span /></>}
-            {section.lines.map((line) => (
-              <div key={line.id} className="contents" data-agents-info-line={`${line.id}:${line.added ? "yes" : "no"}`}>
-                <span className="min-w-0 break-keep text-foreground">{t(`agents.added.info.${line.id}`)}</span>
-                <Mark yes />
-                <Mark yes={line.added} />
-              </div>
-            ))}
-          </section>
-        ))}
+        {/* One grid for every section, so the two columns of marks line up from the first section to the last. */}
+        <div className="mt-sm grid grid-cols-[minmax(0,1fr)_auto_auto] items-baseline gap-x-lg gap-y-xs">
+          {INFO.map((section, index) => (
+            <section key={section.id} aria-labelledby={`${headingId}-${section.id}`} className="contents" data-agents-info-section={section.id}>
+              <h3 id={`${headingId}-${section.id}`} className={`text-caption font-semibold text-foreground ${index > 0 ? "pt-sm" : ""}`}>{t(`agents.added.info.${section.id}`)}</h3>
+              {index === 0 ? (
+                <>
+                  <span className="text-center text-caption text-muted-foreground">{t("agents.added.info.builtin")}</span>
+                  <span className="text-center text-caption text-muted-foreground">{t("agents.added.info.added")}</span>
+                </>
+              ) : <><span /><span /></>}
+              {section.lines.map((line) => (
+                <div key={line.id} className="contents" data-agents-info-line={`${line.id}:${line.added ? "yes" : "no"}`}>
+                  <span className="min-w-0 break-keep text-foreground">{t(`agents.added.info.${line.id}`)}</span>
+                  <Mark yes />
+                  <Mark yes={line.added} />
+                </div>
+              ))}
+            </section>
+          ))}
+        </div>
         <p className="mt-sm break-keep text-caption text-muted-foreground">{t("agents.added.info.foot")}</p>
       </PopoverContent>
     </Popover>
