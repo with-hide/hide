@@ -218,9 +218,10 @@ function useRoomWidth() {
  * the right side's widths (`view_width`, `session_width`). In a room too
  * narrow for the left's floor beside the side's, a side with a `strip` (a
  * thread's) shrinks to it and the left takes the rest (operator decision
- * 2026-12-09, thread #66, frame 2 좁은 창).
+ * 2026-12-09, thread #66, frame 2 좁은 창). The conversation's desk stands as the side, in 개요's place and by its rules,
+ * never over the conversation; `⤢` makes it cover the room (`cover`, operator decision 2026-12-17).
  */
-export function DeskRoom({ chat, side = null, glance = false, folded = false, panel = null, strip = null, expanded = false, widths, onDim, onWidth, onNarrow }: {
+export function DeskRoom({ chat, side = null, glance = false, folded = false, panel = null, strip = null, expanded = false, cover = false, widths, onDim, onWidth, onNarrow }: {
   chat: ReactNode;
   /** What stands at the right: a thread, the bot settings or an automation, or 한눈에 (`glance`), at `session_width`. */
   side?: ReactNode;
@@ -232,6 +233,8 @@ export function DeskRoom({ chat, side = null, glance = false, folded = false, pa
   strip?: ReactNode;
   /** The desk covers Desk's chat whole (`⤢`, PRD desk-own-desk B40). */
   expanded?: boolean;
+  /** The side covers the room whole: the conversation's desk standing there, widened with `⤢`. */
+  cover?: boolean;
   /** The widths the core keeps; null until the operator drags one. */
   widths: { view_width: number | null; session_width: number | null };
   onDim: () => void;
@@ -267,9 +270,9 @@ export function DeskRoom({ chat, side = null, glance = false, folded = false, pa
       {side !== null ? (
         <aside
           aria-label={glance ? t("desk.glance.title") : t("desk.room.side")}
-          className={cn("z-20 flex min-h-0 flex-col border-l border-border bg-background outline-none", placed.sessionFloats ? "absolute inset-y-0 right-0 shadow-overlay" : "relative shrink-0")}
-          style={{ width: placed.session }}
-          data-desk-session-panel={placed.sessionFloats ? "over" : "docked"}
+          className={cn("z-20 flex min-h-0 flex-col border-l border-border bg-background outline-none", cover ? "absolute inset-0" : placed.sessionFloats ? "absolute inset-y-0 right-0 shadow-overlay" : "relative shrink-0")}
+          style={cover ? undefined : { width: placed.session }}
+          data-desk-session-panel={cover ? "cover" : placed.sessionFloats ? "over" : "docked"}
           // One place for Escape (`ESCAPE_PLACE`): with the keyboard anywhere in it, Escape stops only the ■ standing
           // in it, and a press on its words keeps the keyboard here rather than letting it fall to the page.
           tabIndex={-1}
@@ -301,7 +304,7 @@ export function DeskRoom({ chat, side = null, glance = false, folded = false, pa
           {placed.panelCovers || expanded ? null : <DeskEdge kind="view" label={t("desk.room.viewWidth")} right={placed.session} width={placed.view} min={DESK_WIDTHS.viewMin} max={Math.max(DESK_WIDTHS.viewMin, placed.viewMax)} onGuide={setGuide} onLand={(width) => onWidth("view_width", width)} />}
         </>
       ) : null}
-      {side !== null && !placed.stripped ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => { if (measure !== null && width > placed.session) setGrown(true); onWidth("session_width", width); }} /> : null}
+      {side !== null && !placed.stripped && !cover ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => { if (measure !== null && width > placed.session) setGrown(true); onWidth("session_width", width); }} /> : null}
       {guide !== null ? (
         <div className="pointer-events-none absolute inset-y-0 z-40 flex w-sm justify-center" style={{ right: guide - EDGE_HALF }} data-desk-guide="true">
           <DividerGrip />
