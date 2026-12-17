@@ -1,18 +1,18 @@
-// A conversation's tools (mockup v3 sections 1, 2, 4): one gray line per run with its counts by kind, the run's lines
-// opened under it, the call still running under the owl, and the line where background work ended. Every mark is a gray icon of its kind; color is only a
+// A conversation's tools (mockup v3 sections 1, 2, 4; frame fXcC-a1HGH, operator 2026-12-18): one quiet line per run
+// with its counts by kind, which `RunTrail` opens into its list (`run-list.tsx`), the call still running inset under
+// the working line, and the line where background work ended. Every mark is a gray icon of its kind; color is only a
 // failure's red and the changed lines' green and red. Plain values in, no screen state: the phone draws them too.
 
-import { BotIcon, ChevronDownIcon, ChevronRightIcon, CircleHelpIcon, ClockIcon, FilePenIcon, FileSearchIcon, FolderIcon, GlobeIcon, SquareTerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon, ChevronRightIcon, CircleHelpIcon, ClockIcon, FilePenIcon, FileSearchIcon, GlobeIcon, SquareTerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { callName, failedCallReason } from "../../desk";
+import { callName } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
-import { formatElapsed, formatLength, useRunningClock } from "../elapsed";
+import { formatElapsed, formatLength } from "../elapsed";
 import { Button } from "../ui/button";
 import { LeadMark } from "./lead-mark";
-import { diffCounts } from "./diff";
-import { toolMark, type BackgroundLine, type RunCounts, type ToolLine, type ToolMark, type ToolRun } from "./rows";
+import { type BackgroundLine, type RunCounts, type ToolLine, type ToolMark, type ToolRun } from "./rows";
 
 const MARK_ICON: Record<ToolMark, LucideIcon> = {
   command: SquareTerminalIcon,
@@ -118,31 +118,6 @@ export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0, le
   );
 }
 
-/**
- * A call's head (B25): its kind's mark, its one-line name (`callName`: a command as the command itself, a search with
- * its term), `+n −m` after an edit, `실행 중` with how long it has run while a command runs (never once its turn was cut
- * short, `cut`), and `실패` after it failed.
- * `live`, the call under the owl, is its name's first line with no `실행 중`, since the owl's line says it runs and for
- * how long (operator decision 2026-12-05).
- */
-export function ToolHead({ line, live = false }: { line: ToolLine; live?: boolean }) {
-  const { t } = useInterfaceTranslation();
-  const { added, removed } = diffCounts(line.diffs);
-  const title = callName(line);
-  const shown = live ? (title.trim().split("\n", 1)[0] ?? "") : title;
-  const running = !live && !line.cut && (line.status === "in_progress" || line.status === "pending");
-  const clock = useRunningClock(running && line.toolKind === "execute" ? line.startedAtMs : null);
-  return (
-    <p className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground">
-      <ToolMarkIcon mark={toolMark(line.toolKind)} />
-      <span className="min-w-0 truncate font-mono text-subtle-foreground" title={title}>{shown}</span>
-      {line.diffs.length ? <ChangeCounts added={added} removed={removed} both /> : null}
-      {running ? <span className="shrink-0 text-micro" data-desk-tool-clock={clock ?? undefined}>{clock ? `${t("desk.thread.tool.running")} ${clock}` : t("desk.thread.tool.running")}</span> : null}
-      {line.status === "failed" ? <span className="shrink-0 text-micro text-destructive">{t("desk.thread.tool.failed")}</span> : null}
-    </p>
-  );
-}
-
 /** An image the session saw or made, drawn from its address (`threadImageSource`); with `onOpen` a press opens it large. */
 export function ThreadImage({ src, onOpen }: { src: string; onOpen?: () => void }) {
   const { t } = useInterfaceTranslation();
@@ -157,53 +132,18 @@ function LineDetail({ children, ...marks }: { children: ReactNode } & Record<`da
 }
 
 /**
- * A call of an opened run (B25, mockup v3 section 4): its head line, as a terminal lists what ran; what came out and the
- * file's change stay in the session's terminal and its View. A failed call says under it why and where (issue 3915): the
- * first line of what it printed in the muted grey, red staying on `실패` alone (operator 2026-12-16), cut where long and
- * ending in `…` where more was left out (`failedCallReason`), and
- * the folder it ran in, home as `~`, each only when its agent's record says it, so a call whose record says neither
- * reads `실패` alone.
- */
-export function ToolLineView({ line }: { line: ToolLine }) {
-  const { t } = useInterfaceTranslation();
-  const failed = line.status === "failed";
-  const reason = failed ? failedCallReason(line.output) : null;
-  const folder = failed ? line.cwd : null;
-  return (
-    <div className="min-w-0" data-desk-thread-line="tool" data-tool-status={line.status}>
-      <ToolHead line={line} />
-      {reason || folder ? (
-        <LineDetail data-tool-failure="true">
-          {reason ? <p className="min-w-0 truncate font-mono text-caption text-muted-foreground" title={reason} data-tool-failure-reason="true">{reason}</p> : null}
-          {folder ? (
-            <p className="flex min-w-0 items-center gap-xs text-caption text-muted-foreground" data-tool-failure-folder={folder}>
-              <FolderIcon aria-label={t("desk.thread.tool.folder")} role="img" className="size-(--size-icon-sm) shrink-0" />
-              <span className="min-w-0 truncate font-mono text-subtle-foreground" title={folder}>{folder}</span>
-            </p>
-          ) : null}
-        </LineDetail>
-      ) : null}
-    </div>
-  );
-}
-
-/** A thought of an opened run: the word 생각 and its first two lines, the whole on hover. */
-export function ThoughtLineView({ text }: { text: string }) {
-  const { t } = useInterfaceTranslation();
-  return <p className="line-clamp-2 min-w-0 whitespace-pre-wrap text-caption text-muted-foreground" title={text} data-desk-thread-line="thought">{t("desk.thread.thought")} · {text}</p>;
-}
-
-/**
- * The call the session runs now, one live line right under the owl (mockup v3 section 1): its head's first line,
- * never what came out, set in from the owl so it reads as what the owl does. A call whose input has not come yet draws
- * nothing, so a stand-in title (`Terminal`) never shows before the command does.
+ * The call the session runs now, in one quiet inset line under the working line (frame fXcC-a1HGH ①): a command as it
+ * was typed, or the file it reads, in mono on the code block's fill, its first line cut with `…`, never what came out.
+ * Any other call, and a thought, has none, since the working line's word already says it; a call whose input has not
+ * come yet draws nothing, so a stand-in title (`Terminal`) never shows before the command does.
  */
 export function LiveToolLine({ line }: { line: ToolLine }) {
-  if (line.awaitingInput) return null;
+  if (line.awaitingInput || (line.toolKind !== "execute" && line.toolKind !== "read")) return null;
+  const title = callName(line);
   return (
-    <div className="min-w-0 pl-(--size-working-owl) ml-xs" data-conversation-live={line.id}>
-      <ToolHead line={line} live />
-    </div>
+    <p className="min-w-0 truncate rounded-sm bg-code-block px-sm py-xxs font-mono text-caption text-subtle-foreground" title={title} data-conversation-live={line.id}>
+      {title.trim().split("\n", 1)[0]}
+    </p>
   );
 }
 

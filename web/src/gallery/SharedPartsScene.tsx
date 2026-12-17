@@ -28,6 +28,11 @@ import type { Mission, PrState, SnapshotRest } from "../snapshot";
 import { useShellStore } from "../store";
 import { missionFixture } from "./MissionScene";
 import { planFixture } from "./PlanScene";
+import { threadLines, type AcpSessionUpdate } from "../desk";
+import { runCounts } from "../components/conversation/rows";
+import { RunList, RunTrail } from "../components/conversation/run-list";
+import { LiveToolLine } from "../components/conversation/tool-lines";
+import { WorkingLine } from "../components/desk/working-line";
 
 const AT = new Date(2026, 9, 22, 15, 30).getTime();
 const MISSION_STATES = ["running", "decision", "stall", "delay", "done", "cancelled"] as const;
@@ -66,6 +71,22 @@ function State({ name, children }: { name: string; children: ReactNode }) {
     </div>
   );
 }
+
+const noop = () => undefined;
+const workCall = (id: string, command: string, status: "completed" | "failed" | "in_progress" = "completed", printed?: string): AcpSessionUpdate[] => [
+  { sessionUpdate: "tool_call", toolCallId: id, title: command, kind: "execute", status: "pending", rawInput: { command } },
+  { sessionUpdate: "tool_call_update", toolCallId: id, status, ...(printed ? { content: [{ type: "content", content: { type: "text", text: printed } }] } : {}) },
+];
+const WORK_LINES = threadLines([
+  { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "계정마다 탭 수를 세 보면 된다" } },
+  { sessionUpdate: "tool_call", toolCallId: "r", title: "Read desk-attachments/aside-앱-전체.png", kind: "read", status: "completed", locations: [{ path: "desk-attachments/aside-앱-전체.png" }] },
+  ...workCall("c1", "which aside; aside repl --help"),
+  ...workCall("c2", 'for a in u0 u1 u2; do\n  echo "== $a"\n  aside tabs --account $a | wc -l\ndone', "completed", "== u0\n73\n== u1\n0\n== u2\n0"),
+  { sessionUpdate: "tool_call", toolCallId: "e", title: "Write notes.md", kind: "edit", status: "completed", locations: [{ path: "notes.md" }], content: [{ type: "diff", path: "notes.md", oldText: "탭 수\n모름", newText: "탭 수\n73개" }] },
+]);
+const WORK_RUN = { key: "work", lines: WORK_LINES, counts: runCounts(WORK_LINES), mark: "command" as const };
+const WORK_FAILED = threadLines(workCall("f", "git branch --show-current", "failed", "fatal: not a git repository (or any of the parent directories): .git"));
+const WORK_RUNNING = threadLines(workCall("live", 'for a in u0 u1 u2; do echo "== $a"; aside tabs --account $a | wc -l; done', "in_progress")).find((line) => line.kind === "tool") ?? null;
 
 export function SharedPartsScene({ params }: { params: URLSearchParams }) {
   useFollowInterfaceLanguage(requireInterfaceLanguage(params.get("lang") ?? "ko"));
@@ -168,6 +189,17 @@ export function SharedPartsScene({ params }: { params: URLSearchParams }) {
           <State name="Project with ⌂ (D-85)"><MentionChip kind="project" name="creator" lead={<HouseIcon aria-hidden="true" className="size-(--size-icon-sm)" />} /></State>
           <State name="In a sentence"><p className="min-w-0"><MentionChip kind="session" name="record-now" onPress={open} label="record-now 스레드 열기" /> 갤러리 숫자 줄인 거 다크에서도 확인해줘</p></State>
           <State name="Long, narrow"><div className="w-(--size-tab-title-min) min-w-0"><MentionChip kind="project" name="herdr-ide-desk-shared-parts" /></div></State>
+        </Part>
+        <Part name="Work trail · WorkingLine, LiveToolLine, RunTrail, RunList (Doop frame fXcC-a1HGH, candidate A)">
+          <State name="Working: the ring, the word and the time at the right, the command inset under it">
+            <div className="flex min-w-0 flex-col gap-xs"><WorkingLine phase="other" since={Date.now() - 42_000} />{WORK_RUNNING ? <LiveToolLine line={WORK_RUNNING} /> : null}</div>
+          </State>
+          <State name="Finished: one quiet line over the answer"><RunTrail run={WORK_RUN} open={false} onToggle={noop} thoughtMs={18_000} /></State>
+          <State name="Opened: one bordered list"><RunTrail run={WORK_RUN} open onToggle={noop} thoughtMs={18_000} /></State>
+          <State name="A pressed command, open under itself"><RunList lines={WORK_RUN.lines} thoughtMs={18_000} onCopy={noop} initial={3} /></State>
+          <State name="A pressed change"><RunList lines={WORK_RUN.lines} onCopy={noop} initial={4} /></State>
+          <State name="A failed call opened"><RunList lines={WORK_FAILED} onCopy={noop} initial={0} /></State>
+          <State name="Phone size: rows a finger's height"><RunList lines={WORK_RUN.lines} thoughtMs={18_000} size="phone" initial={3} /></State>
         </Part>
       </div>
     </TooltipProvider>

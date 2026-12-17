@@ -44,12 +44,13 @@ import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
 import { JOINED_ROOM, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
-import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailProgress, RailRun, standsApart, type RailLink, type RailSize } from "../conversation/rail";
+import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailProgress, standsApart, type RailLink, type RailSize } from "../conversation/rail";
 import { useSentPictures, type PictureReads } from "../../sentPictures";
 import { useLongPress } from "../../lib/useLongPress";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
-import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView } from "../conversation/tool-lines";
+import { BackgroundEndLine, LiveToolLine } from "../conversation/tool-lines";
+import { RunList, RunTrail } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { drawnKey, useHandedTurns } from "./handed-turns";
 import { DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
@@ -1003,7 +1004,7 @@ function itemOnRail(item: DeskItem): boolean {
 const NO_COUNTS: RunCounts = { commands: 0, failed: 0, read: 0, searched: 0, fetched: 0, edited: 0, added: 0, removed: 0, other: 0, thoughts: 0 };
 
 /** The room above a row of a turn, as a session's conversation keeps it. */
-const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", member: "pt-xs", foot: "pt-md" };
+const GAP: Record<RowGap, string> = { none: "", turn: "pt-lg", part: "pt-sm", foot: "pt-md" };
 
 /**
  * The answer being written (`desk_live`): its words, what it did so far besides them, and the sessions and missions
@@ -1054,14 +1055,8 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     }
     case "run": {
       const first = row.key === segment.firstRun;
-      return <RailRun run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} link={link} size={size} thoughtMs={first ? source.thoughtMs : null} cut={first ? source.cut : 0} />;
+      return <RunTrail run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} size={size} thoughtMs={first ? source.thoughtMs : null} cut={first ? source.cut : 0} onCopy={(text) => void actions.onCopy(text, "command")} />;
     }
-    case "work":
-      return (
-        <RailItem mark="none" link={link} size={size} data-desk-thread-work="true">
-          {row.line.kind === "tool" ? <ToolLineView line={row.line} /> : row.line.kind === "thought" ? <ThoughtLineView text={row.line.text} /> : null}
-        </RailItem>
-      );
     case "part": {
       const item = context.items.get(row.line);
       return item?.kind === "job" ? <DeskStartLine job={jobOf(context.jobs, item.job_id)} actions={actions} link={link} /> : null;
@@ -1081,7 +1076,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
         // On the phone the line takes `--spacing-xs` above it, so it stands as far under the name as the desktop's under the
         // words before it (8 px, operator 2026-12-11).
         <div className={cn("flex min-w-0 flex-col", size === "phone" && "pt-xs")} data-desk-item="working">
-          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} owl={false} />
+          <WorkingLine phase={context.working.phase} since={context.working.since} place={context.working.place} line={context.working.line} />
           {row.live ? <LiveToolLine line={row.live} /> : null}
         </div>
       ) : null;
@@ -1483,11 +1478,11 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           : row.kind === "turn_end" && row.source.end ? (
             <div className="px-lg py-sm">
               <TurnEndLine reason={row.source.end.reason} workedMs={row.source.end.worked_ms} open={row.steps.length > 0 && open.has(row.key)} onToggle={row.steps.length ? () => onToggle(row.key) : undefined}>
-                {row.steps.map((line) => (line.kind === "tool" ? <ToolLineView key={line.at} line={line} /> : line.kind === "thought" ? <ThoughtLineView key={line.id} text={line.text} /> : null))}
+                <RunList lines={row.steps} size={railSize} onCopy={(text) => void context.actions.onCopy(text, "command")} />
               </TurnEndLine>
             </div>
           )
-          : row.kind === "cut" ? <RailRun run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} link={linked[0]!} size={railSize} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
+          : row.kind === "cut" ? <RunTrail run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} size={railSize} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
           : <DeskReply text={row.source.text} />;
         const line = (
           // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows

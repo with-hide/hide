@@ -337,10 +337,10 @@ export function conversationPhase(turn: ConversationTurn | undefined): WorkingPh
 }
 
 /**
- * The room a row keeps above it: `turn` between turns, `part` between the things of one turn, `member` between the
- * lines of an opened run, `foot` above the working line and the question card, `none` first.
+ * The room a row keeps above it: `turn` between turns, `part` between the things of one turn, `foot` above the
+ * working line and the question card, `none` first.
  */
-export type RowGap = "none" | "turn" | "part" | "member" | "foot";
+export type RowGap = "none" | "turn" | "part" | "foot";
 
 /** A row's own part: what it draws, by its kind (`ConversationRows` in `thread-view.tsx`, and the phone's list). */
 type RowOf =
@@ -358,8 +358,6 @@ type RowOf =
   | { kind: "text"; line: AgentLine; live: boolean }
   | { kind: "progress"; line: AgentLine }
   | { kind: "run"; run: ToolRun; open: boolean }
-  /** A line of an opened run, along its rail under the gray line. */
-  | { kind: "work"; line: ThreadLine }
   | { kind: "part"; line: HideLine }
   | { kind: "views"; lines: ViewLine[] }
   | { kind: "question"; line: QuestionLine }
@@ -416,8 +414,8 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
   let live: ToolLine | null = null;
   turns.forEach((turn, index) => {
     let first = true;
-    const push = (row: { key: string; aliases?: readonly string[] } & RowOf, member = false) => {
-      const gap: RowGap = first ? (rows.length === 0 ? "none" : "turn") : member ? "member" : "part";
+    const push = (row: { key: string; aliases?: readonly string[] } & RowOf) => {
+      const gap: RowGap = first ? (rows.length === 0 ? "none" : "turn") : "part";
       first = false;
       rows.push({ ...row, turn: turn.key, gap });
     };
@@ -462,8 +460,8 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
           }
           const aliases = runKeys(item.run);
           const unfolded = aliases.some((key) => open.has(key));
+          // An opened run draws its calls in its own list under its line (`RunTrail`), no rows of their own.
           push({ key: run.key, kind: "run", run, open: unfolded, aliases });
-          if (unfolded) run.lines.forEach((line) => push({ key: placeOf(line), kind: "work", line }, true));
           return;
         }
         case "letter":
@@ -508,7 +506,7 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
 /** How tall a row is taken to be before it is drawn and measured, in pixels: close enough that a jump lands near. */
 export function rowEstimate(row: ConversationRow | undefined): number {
   if (!row) return 0;
-  const gap = { none: 0, turn: 16, part: 8, member: 4, foot: 12 }[row.gap];
+  const gap = { none: 0, turn: 16, part: 8, foot: 12 }[row.gap];
   switch (row.kind) {
     case "user":
       return gap + 22 * Math.max(1, Math.ceil(row.line.text.length / 60)) + 16;

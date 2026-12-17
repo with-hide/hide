@@ -2,10 +2,9 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { threadLines, type AcpSessionUpdate } from "../../desk";
 import { NewSessionLine } from "./new-session-line";
-import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RailRun, RAIL_ALONE, type RailLink } from "./rail";
-import { conversationTurns, type Letter, type ToolRun } from "./rows";
+import { onRail, RailEnd, RailItem, RailLetter, railLinks, RailProgress, RAIL_ALONE, type RailLink } from "./rail";
+import type { Letter } from "./rows";
 
 let mounted: ReturnType<typeof createRoot>[] = [];
 
@@ -57,46 +56,6 @@ describe("onRail", () => {
   it("puts a new session and a mission on the rail and keeps a plan and an opened output off it, as they are drawn", () => {
     const part = (kind: string) => onRail({ kind: "part", line: { kind: "hide", id: kind, part: { kind } } } as unknown as Parameters<typeof onRail>[0]);
     expect(["spawn", "mission", "plan", "view"].map(part)).toEqual([true, true, false, false]);
-  });
-});
-
-/** The one run a turn of these calls folds into. */
-function runOf(updates: AcpSessionUpdate[]): ToolRun {
-  const item = conversationTurns(threadLines(updates))[0]!.items.find((one) => one.kind === "run");
-  if (item?.kind !== "run") throw new Error("no run");
-  return item.run;
-}
-
-const command = (id: string): AcpSessionUpdate => ({ sessionUpdate: "tool_call", toolCallId: id, title: "ls", kind: "execute", status: "completed", rawInput: { command: "ls" } });
-const thought: AcpSessionUpdate = { sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "plan" } };
-
-const steps = (host: HTMLElement) => Array.from(host.querySelectorAll<HTMLElement>("[data-rail-mark]")).map((step) => [step.dataset.railMark, step.dataset.railLink, step.textContent]);
-
-describe("RailRun", () => {
-  it("draws a thought as a dot of its own above the run's counts, the counts alone opening the calls", async () => {
-    const toggle = vi.fn();
-    const host = await render(<RailRun run={runOf([thought, command("c1"), command("c2")])} open={false} onToggle={toggle} link={{ above: true, below: false }} thoughtMs={7_000} />);
-    expect(steps(host)).toEqual([
-      ["step", "up down", expect.stringMatching(/^Thought 7\s?s/)],
-      ["step", "up", "Ran 2 commands"],
-    ]);
-    // Only the counts are a button, and it says whether its calls stand open.
-    const buttons = host.querySelectorAll<HTMLButtonElement>("button");
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0]!.getAttribute("aria-expanded")).toBe("false");
-    await act(async () => buttons[0]!.click());
-    expect(toggle).toHaveBeenCalledTimes(1);
-    // The rail's dot is the run's mark: no kind icon leads the counts.
-    expect(host.querySelector("[data-tool-mark]")).toBeNull();
-  });
-
-  it("draws a run of thoughts alone, or of calls alone, as one step", async () => {
-    const thoughts = await render(<RailRun run={runOf([thought])} open={false} onToggle={vi.fn()} link={RAIL_ALONE} />);
-    expect(steps(thoughts)).toEqual([["step", "alone", "Thought"]]);
-    expect(thoughts.querySelector("button")?.getAttribute("data-conversation-run")).toBe("folded");
-    const calls = await render(<RailRun run={runOf([command("c1")])} open onToggle={vi.fn()} link={RAIL_ALONE} />);
-    expect(steps(calls)).toEqual([["step", "alone", "Ran 1 command"]]);
-    expect(calls.querySelector("button")?.getAttribute("aria-expanded")).toBe("true");
   });
 });
 

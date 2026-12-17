@@ -64,9 +64,9 @@ const heads = (host: HTMLElement) => Array.from(host.querySelectorAll<HTMLElemen
 
 it("draws one conversation on the phone with the desktop's messages, faces and activity rail", async () => {
   const [desk, mobile] = [await desktop(), await phone()];
-  // My words, then the agent's one message: a thought, its run, words between calls, a new session, a letter out, the
-  // answer in, that session's end and the next run on one rail; its closing words stand off the rail.
-  const expected = ["step down", "step up down", "step up down", "new up down", "letter up down", "letter up down", "done up down", "step up"];
+  // My words, then the agent's one message: words between calls, a new session, a letter out, the answer in and that
+  // session's end on one rail; its runs, each one quiet line (frame fXcC-a1HGH ②), and its closing words stand off it.
+  const expected = ["step down", "new up down", "letter up down", "letter up down", "done up"];
   expect(rail(desk)).toEqual(expected);
   expect(rail(mobile)).toEqual(expected);
   expect(heads(mobile)).toEqual(heads(desk));

@@ -2343,7 +2343,7 @@ describe("Hide Bot's room", () => {
     expect(foot()?.textContent).toContain("Running a command");
     await show(desk(), thread([answered], { state: "thinking", row: { mark: "going", working_line: "시안 두 개 만드는 중" } }));
     expect(foot()?.getAttribute("data-working-line-ai")).toBe("true");
-    expect(foot()?.textContent).toMatch(/^시안 두 개 만드는 중·\ds$/);
+    expect(foot()?.textContent).toMatch(/^시안 두 개 만드는 중\ds$/);
     await act(async () => useUiStore.getState().setDeskRoom(() => DESK_ROOM_CLOSED));
     const bar = () => document.body.querySelector("[data-desk-line='1']")!;
     expect(bar().querySelector("[data-working-line]")?.textContent).toBe("시안 두 개 만드는 중");

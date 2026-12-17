@@ -19,8 +19,6 @@ function shape(rows: readonly ConversationRow[]): string[] {
         return `${row.kind}:${row.line.text}`;
       case "run":
         return `run:${row.run.lines.map((line) => line.id).join(",")}${row.open ? ":open" : ""}`;
-      case "work":
-        return `  ${row.line.id}`;
       case "letter":
         return `letter:${row.letter.direction}:${row.letter.kind ?? "-"}:${row.letter.first}${row.open ? ":open" : ""}`;
       case "notices":
@@ -136,11 +134,11 @@ describe("a conversation's rows (mockup v3 section 2)", () => {
     expect(shape(rows)).toEqual(["user:계획 세워 줘", "run:c1", "progress:구성안 초안을 쓰고 열었어요. 먼저 정할 게 하나 있어요.", "question:어느 폴더에 둘까요?=새 폴더"]);
   });
 
-  it("opens a run's lines in place under its gray line, never above it", () => {
+  it("opens a run in place as one row, which draws its own list", () => {
     const updates = [say("agent_message_chunk", "볼게요"), run("c1", "ls"), run("c2", "pwd"), say("agent_message_chunk", "끝")];
     const folded = rowsOf(updates);
     const key = folded.find((row) => row.kind === "run")!.key;
-    expect(shape(rowsOf(updates, {}, { open: new Set([key]) }))).toEqual(["progress:볼게요", "run:c1,c2:open", "  c1", "  c2", "text:끝"]);
+    expect(shape(rowsOf(updates, {}, { open: new Set([key]) }))).toEqual(["progress:볼게요", "run:c1,c2:open", "text:끝"]);
   });
 });
 
@@ -227,7 +225,7 @@ describe("rows that keep their place", () => {
     const keys = first.filter((row) => row.kind === "run" || row.kind === "letter").map((row) => row.key);
     expect(keys).toHaveLength(2);
     const joined = rows([...older, ...tail], [...older.map((_, at) => `r1@0:${at}`), ...tailIds], new Set(keys));
-    expect(shape(joined)).toEqual(["user:노트 정리해 줘", "progress:읽을게요.", "run:c1:open", "  c1", "letter:sent:request:노트 봐 줘:open"]);
+    expect(shape(joined)).toEqual(["user:노트 정리해 줘", "progress:읽을게요.", "run:c1:open", "letter:sent:request:노트 봐 줘:open"]);
     expect(joined.filter((row) => row.kind === "run" || row.kind === "letter").map((row) => row.key)).toEqual(keys);
   });
 
@@ -241,7 +239,7 @@ describe("rows that keep their place", () => {
     const tailIds = tail.map((_, at) => `r1@100:${at}`);
     const before = rows(tail, tailIds, new Set()).find((row) => row.kind === "run")!;
     const joined = rows([...older, ...tail], [...older.map((_, at) => `r1@0:${at}`), ...tailIds], new Set([before.key]));
-    expect(shape(joined)).toEqual(["user:고쳐 줘", "run:a,b:open", "  a", "  b", "text:고쳤어요."]);
+    expect(shape(joined)).toEqual(["user:고쳐 줘", "run:a,b:open", "text:고쳤어요."]);
     const run_ = joined.find((row) => row.kind === "run")!;
     expect(run_.key).not.toBe(before.key);
     expect(run_.aliases).toContain(before.key);

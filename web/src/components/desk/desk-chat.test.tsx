@@ -40,7 +40,8 @@ it("draws the bot's interim words on the rail and only the closing text in the r
   const progress = container.querySelector("[data-rail-progress]");
   expect(progress?.textContent).toContain("send to it by name.");
   expect(progress?.querySelector("[data-desk-mission-mention]")?.textContent).toBe(mission.title);
-  expect(progress?.getAttribute("data-rail-link")).toBe("up down");
+  // The runs on both sides stand off the rail, each one quiet line (frame fXcC-a1HGH ②), so the words stand alone.
+  expect(progress?.getAttribute("data-rail-link")).toBe("alone");
 });
 
 it("draws in the small ask window the rows the room draws, steps included", async () => {

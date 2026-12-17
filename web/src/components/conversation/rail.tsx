@@ -1,9 +1,9 @@
 // A message's activity as a timeline (Doop page `Activity lines 12-04`, option B; operator 2026-12-04, "B가 훨
 // 나은듯?"): inside an agent's or a bot's message, each step it took is one short gray line on a thin rail at the
-// words' left edge, its mark telling its kind: a small dot for a step (a thought, a run of calls, a mission, where
-// background work ended), ＋ for a new session (option D, operator 2026-12-04), an envelope for a letter, a green
+// words' left edge, its mark telling its kind: a small dot for a step (a mission, where background work ended), ＋ for a new session (option D, operator 2026-12-04), an envelope for a letter, a green
 // check for a session that finished, a red square for one whose program ended, and a turn cut short a plain dot. The steps that follow one another in one message share one
-// rail, including words before a later call. Closing words, questions, Views and cards stand off it and break it.
+// rail, including words before a later call. Closing words, a run of calls (one quiet line and its list, frame
+// fXcC-a1HGH, operator 2026-12-18), questions, Views and cards stand off it and break it.
 // The desktop draws its conversations
 // so (a bot's thread, a session beside Desk, a pane's conversation), and the phone draws a session's conversation with
 // the same parts at its own reading size (`size="phone"`, mission-131 phone-rail).
@@ -14,10 +14,9 @@ import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import { ClockWords } from "../desk/thread-clock";
 import { RowOverlayButton } from "../ui/row-button";
-import type { ConversationRow, Letter, ToolRun } from "./rows";
+import type { ConversationRow, Letter } from "./rows";
 import { endState, useEndWords, type EndState } from "./session-end-line";
 import type { SessionEnd } from "../../desk";
-import { ThoughtWords, ToolRunLine } from "./tool-lines";
 import { letterPeerName } from "../letter-mark";
 
 /**
@@ -75,22 +74,22 @@ export function standsApart(row: ConversationRow): boolean {
 }
 
 /**
- * Whether a conversation row stands on the rail: a run's line and an opened run's calls, a new session or a mission, a
- * letter, a session's end, progress, and where background work ended. The operator's words, the agent's reply, a question, a
- * plan, the outputs and Views it opened, where the agent compacted and the foot stand off it.
+ * Whether a conversation row stands on the rail: a new session or a mission, a letter, a session's end, progress, and
+ * where background work ended. The operator's words, the agent's reply, a run of calls, a question, a plan, the outputs
+ * and Views it opened, where the agent compacted and the foot stand off it.
  */
 export function onRail(row: ConversationRow): boolean {
   switch (row.kind) {
     case "part":
       // A new session and a mission are steps; a plan's steps and an opened output stand off the rail, as words do.
       return row.line.part.kind === "spawn" || row.line.part.kind === "mission";
-    case "run":
-    case "work":
     case "letter":
     case "end":
     case "background":
     case "progress":
       return true;
+    // A run is one quiet line over the answer and its list, with no dot and no rule (frame fXcC-a1HGH ②).
+    case "run":
     case "user":
     case "notices":
     case "text":
@@ -175,34 +174,6 @@ export function RailItem({ mark, link, apart = false, size = "desktop", children
       </span>
       <div className={cn("min-w-0", room.words, apart && (link.below ? "pb-md" : "pb-sm"))}>{children}</div>
     </div>
-  );
-}
-
-/**
- * A run of calls as its steps on the rail (option B): a thought, `생각 7초` (or `생각` when the screen does not know how
- * long), as a step of its own, then the run's counts with its chevron, which opens the calls under it; a run of thoughts
- * alone is its one pressable step. `thoughtMs` and `cut` are as `ToolRunLine` takes them.
- */
-export function RailRun({ run, open, onToggle, link, thoughtMs = null, cut = 0, size }: { run: ToolRun; open: boolean; onToggle?: () => void; link: RailLink; thoughtMs?: number | null; cut?: number; size?: RailSize }) {
-  const thought = thoughtMs !== null || run.counts.thoughts > 0;
-  const rest = { ...run.counts, thoughts: 0 };
-  const more = cut > 0 || Object.values(rest).some((count) => count > 0);
-  if (!thought || !more) {
-    return (
-      <RailItem mark="step" link={link} size={size}>
-        <ToolRunLine run={run} open={open} onToggle={onToggle} thoughtMs={thoughtMs} cut={cut} lead={false} />
-      </RailItem>
-    );
-  }
-  return (
-    <>
-      <RailItem mark="step" link={{ above: link.above, below: true }} size={size} data-rail-thought="true">
-        <p className="min-w-0"><ThoughtWords thoughtMs={thoughtMs} /></p>
-      </RailItem>
-      <RailItem mark="step" link={{ above: true, below: link.below }} size={size}>
-        <ToolRunLine run={{ ...run, counts: rest }} open={open} onToggle={onToggle} cut={cut} lead={false} />
-      </RailItem>
-    </>
   );
 }
 

@@ -117,12 +117,15 @@ describe("deskRows", () => {
     expect(shape(deskRows([reply(1, "", [], { compactions: [{ at: 0, before: 0, at_ms: 1 }] })], null, closed).rows)).toEqual(["compaction", "end"]);
   });
 
-  it("opens a run the operator unfolded under its gray line", () => {
+  it("opens a run the operator unfolded in place, its calls drawn by its own list", () => {
     const items = [reply(1, "끝.", [call(0, "a"), call(0, "b")])];
     const first = deskRows(items, null, closed).rows[0];
     if (first?.kind !== "segment") throw new Error("no segment");
     const key = first.segment.rows[0]!.key;
-    expect(shape(deskRows(items, null, { open: new Set([key]), working: false }).rows)).toEqual(["run:2", "work", "work", "text:끝."]);
+    const opened = deskRows(items, null, { open: new Set([key]), working: false }).rows;
+    expect(shape(opened)).toEqual(["run:2", "text:끝."]);
+    const run = opened[0]?.kind === "segment" ? opened[0].segment.rows[0] : null;
+    expect(run?.kind === "run" && run.open).toBe(true);
   });
 
   it("puts the call running now under the owl while the turn works, out of its gray line", () => {
