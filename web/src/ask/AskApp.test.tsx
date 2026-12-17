@@ -59,11 +59,11 @@ const bundle: AskBundle = {
   image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1, source: "window", takenAt: 0, complete: true },
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
-const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
+const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, height: null, picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
 let push: (update: AskUpdate) => void = () => undefined;
 let continued: (thread: number) => void = () => undefined;
-let bridge: HideAskBridge & { move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn>; pick: ReturnType<typeof vi.fn> };
+let bridge: HideAskBridge & { resize: ReturnType<typeof vi.fn>; move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn>; pick: ReturnType<typeof vi.fn> };
 let root: ReturnType<typeof createRoot> | null = null;
 const saved = useShellStore.getState();
 
@@ -96,6 +96,7 @@ beforeEach(() => {
     card: vi.fn(),
     setHeight: () => undefined,
     move: vi.fn(),
+    resize: vi.fn(),
     activity: vi.fn(),
   };
   useShellStore.setState({ connection: "live" });
@@ -148,7 +149,7 @@ it("sends a text-only pick (no image) without staging an empty file list (d2)", 
   };
   await act(async () =>
     push({
-      session: "p-no-img", pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null,
+      session: "p-no-img", pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, height: null,
       picking: true,
       folded: false,
       state: "ready",
@@ -224,7 +225,7 @@ it("sends with no attachment once the chip's × was pressed, until the next pres
 });
 
 /** A card folded while a drag is under way, nothing picked. */
-const folded = (session: string): AskUpdate => ({ session, pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, picking: true, folded: true, state: "choosing", target: null, bundle: null, failure: null });
+const folded = (session: string): AskUpdate => ({ session, pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, height: null, picking: true, folded: true, state: "choosing", target: null, bundle: null, failure: null });
 const cardShown = () => document.querySelector("[data-window-card]")!.parentElement!.classList.contains("opacity-0") === false;
 
 // A drag under way folds the card until what it picks shows; the box keeps the keyboard and its words all along.
@@ -1059,4 +1060,21 @@ it("opens a new conversation at a press when the last one moved more than 30 min
   await act(async () => back.click());
   expect(document.querySelector("[data-ask-talk-title]")!.textContent).toBe("t");
   expect(document.querySelector("[data-ask-previous]")).toBeNull();
+});
+
+// Operator, 2026-12-18: sized by its edges away from the desk Hide, and standing at the height chosen.
+it("is sized by its outer edges away from Hide, and stands at the height the operator chose", async () => {
+  await render();
+  await act(async () => push({ ...ready("p1"), tail: { side: "down", x: 340 } }));
+  const grabs = () => [...document.querySelectorAll("[data-window-grab]")].map((one) => one.getAttribute("data-window-grab"));
+  expect(grabs()).toEqual(["left", "top", "top-left"]);
+  const corner = document.querySelector<HTMLElement>('[data-window-grab="top-left"]')!;
+  await act(async () => {
+    corner.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    corner.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+  });
+  expect(bridge.resize.mock.calls).toEqual([["start", "top-left"], ["end", "top-left"]]);
+  await act(async () => push({ ...ready("p1"), tail: { side: "up", x: 340 }, height: 480 }));
+  expect(grabs()).toEqual(["left", "bottom", "bottom-left"]);
+  expect(document.querySelector<HTMLElement>("[data-window-card]")!.style.height).toBe("480px");
 });

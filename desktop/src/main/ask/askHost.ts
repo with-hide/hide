@@ -29,17 +29,17 @@
 import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type NativeImage, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
-import { ASK_WINDOW, readAskActivity, readCardBox, type AskActivity, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_WINDOW, readAskActivity, readAskEdge, readCardBox, type AskActivity, type AskEdge, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "./agentDesktop";
-import { askWindowBeside, askWindowBounds, askWindowResized, askWindowUrl, cardAbove, cardOf, tailToward, windowOf, type AskPlace } from "./askWindow";
+import { askCardSize, askWindowBeside, askWindowBounds, askWindowResized, askWindowUrl, cardAbove, cardOf, tailToward, windowOf, type AskPlace } from "./askWindow";
 import { buildBundle } from "./bundle";
 import { captureScreens, captureWindowPictures, cropShot, iconUrl, windowImage, windowNumber, windowThumb, type ScreenShot, type WindowPictures } from "./capture";
 import { CardPointer } from "./cardPointer";
 import { coordsFor, type Coords } from "./coords";
-import { follow, type Held } from "./follow";
+import { follow, FOLLOW_MS, type Held } from "./follow";
 import { dragRegion, inFrontOf, NO_WINDOW, pickable, regionWindow, targetRect, windowAt, type PickTargetState, type PickWindow, type Point } from "./pick";
 import { buildOverlayState, type OverlayLook } from "./pickPage";
 import type { AppNotes } from "./notes/appNotes";
@@ -230,6 +230,10 @@ export class AskHost {
   private pointer: CardPointer | null = null;
   /** The height the small window's page last asked for its card: kept here, never read back from the window, whose size a scaled display rounds. */
   private askHeight: number = ASK_WINDOW.initialHeight;
+  /** The card's size the operator chose by its edges, kept per displays (`places.ts`); null while it follows what it holds. */
+  private chosen: { width: number; height: number } | null = null;
+  /** A press on one of the card's edges sizes the window while it is held. */
+  private sizing: { timer: NodeJS.Timeout; tick: () => void } | null = null;
   private askUrl: string | null = null;
   /**
    * The pick overlay, one window per display, made while the hotkey is on and
@@ -268,6 +272,12 @@ export class AskHost {
       if (!this.fromAsk(event)) return;
       if (phase === "start") this.hold();
       else if (phase === "end") this.letGo();
+    });
+    ipcMain.on(ASK_RESIZE_CHANNEL, (event, phase: unknown, value: unknown) => {
+      const edge = readAskEdge(value);
+      if (!this.fromAsk(event) || !edge) return;
+      if (phase === "start") this.startSizing(edge);
+      else if (phase === "end") this.endSizing();
     });
     ipcMain.on(ASK_ACTIVITY_CHANNEL, (event, value: unknown) => {
       const activity = readAskActivity(value);
@@ -321,6 +331,8 @@ export class AskHost {
       const resized = askWindowResized(this.ask.getBounds(), height, area);
       if (!resized) return;
       this.askHeight = height as number;
+      // A size the operator chose stands, whatever the card holds; it scrolls inside.
+      if (this.chosen) return;
       // A window the operator holds is where the pointer puts it, and takes this height once let go (`letGo`).
       if (!this.held) this.fitAsk();
     });
@@ -638,6 +650,8 @@ export class AskHost {
    * cannot then either: neither the app's start nor the switch waits on it.
    */
   warm(): void {
+    // The size the operator gave the small window on these displays, if any.
+    this.chosen = this.deps.places.sizeOf(screen.getAllDisplays().map(({ bounds, scaleFactor }) => ({ bounds, scaleFactor })));
     // The desk Hide sits on the screen while the switch is on, whatever else could be made.
     this.desk.show();
     try {
@@ -1042,11 +1056,11 @@ export class AskHost {
 
   private sendState(session: Session, state: Pick<AskUpdate, "state" | "target"> & Partial<AskUpdate>): void {
     const room = this.ask && !this.ask.isDestroyed() ? screen.getDisplayMatching(this.ask.getBounds()).workArea.height : ASK_WINDOW.maxHeight;
-    this.send({ session: session.id, pick: session.pick, picking: this.session === session, folded: session.place === null || session.dragging, maxHeight: Math.min(ASK_WINDOW.maxHeight, room), chord: this.deps.chord(), tail: null, icon: null, preview: null, bundle: null, failure: null, ...state });
+    this.send({ session: session.id, pick: session.pick, picking: this.session === session, folded: session.place === null || session.dragging, maxHeight: Math.min(ASK_WINDOW.maxHeight, room), chord: this.deps.chord(), tail: null, height: null, icon: null, preview: null, bundle: null, failure: null, ...state });
   }
 
   private send(given: AskUpdate): void {
-    const update = { ...given, tail: this.tail() };
+    const update = { ...given, tail: this.tail(), height: this.chosen?.height ?? null };
     this.last = update;
     if (this.ask && !this.ask.isDestroyed()) this.ask.webContents.send(ASK_UPDATE_CHANNEL, update);
   }
@@ -1243,7 +1257,7 @@ export class AskHost {
   /** The small window beside the desk Hide (or the tray) at the height its page asked for; null with neither on the screen. */
   private besideHide(): Rectangle | null {
     const spot = this.spot();
-    return spot ? askWindowBeside(spot, screen.getDisplayMatching(spot).workArea, this.askHeight) : null;
+    return spot ? askWindowBeside(spot, screen.getDisplayMatching(spot).workArea, this.askHeight, this.chosen) : null;
   }
 
   /** Where the desk Hide stands from the small window's card, which the card's tail points at; none under the tray. */
@@ -1261,7 +1275,7 @@ export class AskHost {
     const ask = this.ask;
     if (!ask || ask.isDestroyed() || this.held) return;
     const area = screen.getDisplayMatching(ask.getBounds()).workArea;
-    const bounds = this.besideHide() ?? askWindowResized(ask.getBounds(), this.askHeight, area);
+    const bounds = this.besideHide() ?? askWindowResized(ask.getBounds(), this.askHeight, area, this.chosen);
     if (bounds) ask.setBounds(bounds);
   }
 
@@ -1269,6 +1283,45 @@ export class AskHost {
   private dropHeld(): void {
     this.held?.cancel();
     this.held = null;
+    if (this.sizing) clearInterval(this.sizing.timer);
+    this.sizing = null;
+  }
+
+  /**
+   * A press on one of the card's outer edges or its corner: the card grows or shrinks with the pointer from the size it
+   * had (the left edge its width, the top or bottom edge its height), within `ASK_WINDOW`'s widths and the work area's
+   * height, and stands beside the desk Hide as it does (operator, 2026-12-18).
+   */
+  private startSizing(edge: AskEdge): void {
+    const ask = this.ask;
+    if (!ask || ask.isDestroyed() || this.held || this.sizing) return;
+    const from = cardOf(ask.getBounds());
+    const start = screen.getCursorScreenPoint();
+    const area = screen.getDisplayMatching(ask.getBounds()).workArea;
+    const tick = () => {
+      const at = screen.getCursorScreenPoint();
+      const [dx, dy] = [at.x - start.x, at.y - start.y];
+      const width = edge.endsWith("left") ? from.width - dx : from.width;
+      const height = edge.startsWith("top") ? from.height - dy : edge.startsWith("bottom") ? from.height + dy : from.height;
+      const next = askCardSize({ width, height }, area);
+      if (next.width === this.chosen?.width && next.height === this.chosen.height) return;
+      this.chosen = next;
+      this.fitAsk();
+      if (this.last) this.send(this.last);
+    };
+    this.sizing = { timer: setInterval(tick, FOLLOW_MS), tick };
+  }
+
+  /** The edge was let go: the size it stands at is kept, and the small window opens at it from now on. */
+  private endSizing(): void {
+    const sizing = this.sizing;
+    if (!sizing) return;
+    clearInterval(sizing.timer);
+    sizing.tick();
+    this.sizing = null;
+    if (!this.chosen) return;
+    this.deps.places.keepSize(this.chosen, screen.getAllDisplays().map(({ bounds, scaleFactor }) => ({ bounds, scaleFactor })));
+    this.deps.log.event("ask.window_sized", { width: this.chosen.width, height: this.chosen.height });
   }
 
   /** The handle was pressed: the small window follows the pointer, its card kept whole on a screen, and the desk Hide with it, as one. */
