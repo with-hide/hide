@@ -156,6 +156,12 @@ type Session = {
   /** What this press still waits for before the operator can pick and type. */
   awaiting: Set<"overlay" | "page">;
   reads: Map<string, Promise<WindowRead>>;
+  /** When the screen stood as the list and the pictures show it: the press, or the last time picking found it changed (`restack`). */
+  seenAt: number;
+  /** Reads the window list again while picking is on (`restack`). */
+  restacking: NodeJS.Timeout | undefined;
+  /** A read of the list again is under way. */
+  relisting: boolean;
 };
 
 /** The macOS permissions a read needs, by the words a notice names them with. */
@@ -192,6 +198,13 @@ const LOOK_PICTURE_PIXELS = 56;
  * pictures, one 20 ms later in 2 of 12, and one 40 ms later in none of 12.
  */
 const FACE_AFTER_CAPTURE_MS = 40;
+/**
+ * How often picking reads the window list again, so the label, the ring and a pick follow what the screen shows now
+ * (operator, 2026-12-17: switched to another app with ⌘Tab, the label still named the one in front at the press).
+ * Electron says nothing when the front app changes, so this light read is the sign: macOS's list takes about 0.03 s,
+ * Windows' (agent-desktop's) about 0.5 s, read less often. Pictures are taken again only when it changed.
+ */
+const RESTACK_MS = process.platform === "darwin" ? 600 : 1_500;
 /** A page that has not said it drew nothing by then is put away all the same; it is drawn again before it shows. */
 const PARK_DEADLINE_MS = 400;
 /**
@@ -391,7 +404,7 @@ export class AskHost {
     const session: Session = {
       id: `ask-${capturedAt}-${(sessions += 1)}`, generation: this.generation, capturedAt, coords, pointer: screen.getCursorScreenPoint(),
       windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, displays: displays.map((display) => coords.toNative(display.bounds)),
-      target: null, under: null, looks: new Map(), face: false, dragging: false, place: null, stays: false, above: false, pick: 0, turn: 0, seen: false, early: null, unseen: null, awaiting: new Set(["overlay", "page"]), reads: new Map(),
+      target: null, under: null, looks: new Map(), face: false, dragging: false, place: null, stays: false, above: false, pick: 0, turn: 0, seen: false, early: null, unseen: null, awaiting: new Set(["overlay", "page"]), reads: new Map(), seenAt: capturedAt, restacking: undefined, relisting: false,
     };
     session.stays = this.askOut();
     this.session = session;
@@ -492,6 +505,77 @@ export class AskHost {
       });
     } else this.settle(session);
     this.drawOverlays(session);
+    // From here on picking follows the screen: the list is read again, and what changed is taken again (`restack`).
+    clearInterval(session.restacking);
+    session.restacking = setInterval(() => void this.restack(session), RESTACK_MS);
+  }
+
+  /**
+   * While picking is on, the window list read again: when another app came in front, or a window opened, closed or
+   * moved, the overlay is drawn from the new list and the screen's and the windows' pictures are taken again, so the
+   * label, the ring and a pick show what is on the screen now. Nothing is taken while the list stays as it was, while a
+   * drag runs, or while a pick is still read (the reader reads it). On macOS the overlay draws nothing for the moment the
+   * screen's picture begins, as at the press (`FACE_AFTER_CAPTURE_MS`), since the newest macOS pictures a window that
+   * asked to be left out; elsewhere it is left out.
+   */
+  private async restack(session: Session): Promise<void> {
+    const current = () => this.session === session && session.generation === this.generation;
+    if (!current() || session.relisting || session.dragging || !session.windows || !session.seen) return;
+    if (this.last?.session === session.id && this.last.state === "reading") return;
+    session.relisting = true;
+    let listed: AdWindow[];
+    try {
+      listed = await (this.deps.stack ? this.deps.stack.windows() : this.deps.reader.listWindows());
+    } catch {
+      // A read again that fails leaves the press's list standing; the next one tries again.
+      session.relisting = false;
+      return;
+    }
+    if (!current() || session.dragging) {
+      session.relisting = false;
+      return;
+    }
+    const windows = pickable(listed, process.pid, this.shownAsHide()).slice(0, MAX_WINDOWS);
+    const said = (all: readonly PickWindow[]) => JSON.stringify(all.map(({ id, bounds }) => [id, bounds]));
+    if (said(windows) === said(session.windows)) {
+      session.relisting = false;
+      return;
+    }
+    const at = Date.now();
+    this.deps.log.event("ask.restacked", { windows: windows.length, after_ms: at - session.capturedAt });
+    session.windows = windows;
+    session.listed = new Map(windows.map((window) => [window.id, window.bounds]));
+    session.seenAt = at;
+    // What was read of a window is of the screen before; what the label showed of each is taken again as it comes.
+    session.reads.clear();
+    session.looks.clear();
+    const { target } = session;
+    const still = target && windows.find((window) => window.id === target.window.id);
+    if (target && still) session.target = { ...target, window: still };
+    if (this.deps.frames) {
+      session.frames = this.deps.frames.read(windows.map((window) => window.id));
+      void session.frames.then((map) => this.applyFrames(session, map));
+    }
+    const displays = screen.getAllDisplays();
+    if (process.platform === "darwin") {
+      session.face = false;
+      this.drawOverlays(session);
+      await wait(FACE_AFTER_CAPTURE_MS);
+      if (!current()) return;
+    }
+    session.shots = coming(captureScreens(displays).catch(() => null));
+    if (process.platform === "darwin") {
+      await wait(FACE_AFTER_CAPTURE_MS);
+      if (!current()) return;
+      session.face = true;
+    }
+    session.pictures = coming(captureWindowPictures().catch(() => null).then((taken) => this.keepPictures(session, taken)));
+    void session.shots.promise.then(() => current() && this.pictured(session, "region"));
+    void session.pictures.promise.then(() => current() && this.pictured(session, "window"));
+    if (session.under !== null) this.over(session, session.windows.some((window) => window.id === session.under) ? session.under : null);
+    this.drawOverlays(session);
+    await Promise.all([session.shots.promise, session.pictures.promise]);
+    session.relisting = false;
   }
 
   /**
@@ -901,7 +985,7 @@ export class AskHost {
     const bundle = buildBundle({
       kind: target.kind,
       unit: session.coords.unit,
-      capturedAt: session.capturedAt,
+      capturedAt: session.seenAt,
       readAt: read.readAt,
       window,
       frame: process.platform === "win32" && !bare && !frame ? "approximate" : "visible",
@@ -927,8 +1011,8 @@ export class AskHost {
 
   /** The press's picture of a pick, null before it is in: a region's is cut from its display's, a window's or an element's from the window's own. */
   private pictureOf(session: Session, target: Target, window: PickWindow): AskImage | null {
-    if (target.kind === "region") return session.shots.value ? cropShot(session.shots.value, session.coords.toDip(target.region), session.coords, session.capturedAt) : null;
-    return windowImage(session.pictures.value ?? null, { id: window.id, bounds: session.listed.get(window.id) }, window.bounds, this.pixelsPerUnit(session, window.bounds), session.capturedAt);
+    if (target.kind === "region") return session.shots.value ? cropShot(session.shots.value, session.coords.toDip(target.region), session.coords, session.seenAt) : null;
+    return windowImage(session.pictures.value ?? null, { id: window.id, bounds: session.listed.get(window.id) }, window.bounds, this.pixelsPerUnit(session, window.bounds), session.seenAt);
   }
 
   /** A window's own pixels per bundle unit: 1 on Windows, whose unit is the pixel; its display's scale on macOS, whose unit is the point. */
@@ -988,6 +1072,7 @@ export class AskHost {
     this.releaseEscape();
     this.desk.picks(false);
     if (!session) return;
+    clearInterval(session.restacking);
     for (const overlay of this.overlays) this.park(overlay);
     this.deps.log.event("ask.pick_ended", { why, after_ms: Date.now() - session.capturedAt });
     if (this.last?.session === session.id) {

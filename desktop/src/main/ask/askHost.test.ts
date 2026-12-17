@@ -119,7 +119,7 @@ const tree = (text: string): AdSnapshot => ({ app: "App", snapshot_id: "s", comp
 const CHAT = win("w-1", "Chat", { x: 100, y: 100, width: 600, height: 400 });
 const BROWSER = win("w-2", "Browser", { x: 800, y: 100, width: 600, height: 600 }, true);
 
-function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true; appIcon?: (pid: number) => Promise<never>; known?: (app: string) => string[] } = {}) {
+function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: () => Promise<void>; frames?: () => Promise<void>; list?: Promise<AdWindow[]>; focus?: boolean; noFrames?: true; appIcon?: (pid: number) => Promise<never>; known?: (app: string) => string[] } = {}) {
   world.windows.length = 0;
   world.ipc.clear();
   const logged: [string, unknown][] = [];
@@ -142,7 +142,7 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
     reader,
     // Windows alone reads its windows' visible frames.
     frames: stops.noFrames ? null : { read: () => frames.promise, cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
-    stack: { windows: () => stops.list ?? Promise.resolve([CHAT, BROWSER]), cancel: vi.fn(), stop: () => Promise.resolve() },
+    stack: { windows: () => (stops.stackNow ? Promise.resolve(stops.stackNow()) : (stops.list ?? Promise.resolve([CHAT, BROWSER]))), cancel: vi.fn(), stop: () => Promise.resolve() },
     appIcon: stops.appIcon ?? null,
     notes: stops.known ? { known: stops.known } : null,
     places: new AskPlaces(stops.places ?? placesFile(), { event: () => undefined }),
@@ -908,6 +908,35 @@ describe("a press", () => {
     await flush();
     expect(updates().filter((update) => update.state !== "choosing").map((update) => [update.state, update.target!.app])).toEqual([["reading", "Chat"], ["reading", "Browser"], ["ready", "Browser"]]);
     host.cool();
+  });
+});
+
+// Operator, 2026-12-17: switched from KakaoTalk to Aside with ⌘Tab while picking, the label and the ring still named
+// KakaoTalk; a region dragged then would have had the screen of the press.
+describe("picking that follows the screen", () => {
+  it("reads the window list again while picking, and draws and takes again only what changed", async () => {
+    let stack: AdWindow[] = [CHAT, BROWSER];
+    const { host, drawn, logged } = setup({ stackNow: () => stack, noFrames: true });
+    await host.press();
+    await flush();
+    const ids = () => drawn().filter(Boolean).at(-1)!.windows.map((one) => (one as { id: string }).id);
+    const taken = () => world.steps.filter((step) => step === "capture:screen" || step === "capture:window").length;
+    expect(ids()).toEqual(["w-1", "w-2"]);
+    const before = taken();
+    // ⌘Tab: the browser comes in front, and a window moved.
+    stack = [{ ...BROWSER, bounds: { ...BROWSER.bounds, x: 700 } }, CHAT];
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(ids()).toEqual(["w-2", "w-1"]);
+    expect(taken()).toBe(before + 2);
+    expect(logged.filter(([event]) => event === "ask.restacked")).toHaveLength(1);
+    // The screen as it stays: nothing is taken again.
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(taken()).toBe(before + 2);
+    // Picking ended: nothing reads the list again.
+    host.cool();
+    stack = [CHAT];
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(logged.filter(([event]) => event === "ask.restacked")).toHaveLength(1);
   });
 });
 
