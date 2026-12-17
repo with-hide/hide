@@ -23,6 +23,7 @@ Rule: one place decides it for every click and key, from what the press would do
 | Any other shortcut, even beside a draft | No |
 | A control whose name says something else (굵게, 파일 첨부, 이모지, 취소, 임시저장), a menu button, a control that has a menu or whose part is open, a name that ends in an ellipsis, a box, a setting, a tab | No |
 | A search: its button, Return in its box or in a browser's address bar | No |
+| Opening an entry of a list (a chat, a file, a mail, a channel): a press on the row, its cells, or what it holds that takes no press of its own (its words, a box that only shows them), whatever those words say | No; a row's name made of the words it holds is never read as an act; a control in the row (a delete button, a sign with no name beside a draft) is told by its own label and role |
 | Anything the agent marks with `--final` | Yes; the mark only adds the question |
 
 What a press reaches is told by the parts of the window, as `reachOf` in `desktop/src/main/ask/act/reach.ts` has it: the part sent alone with it first (a form, a dialog), then what the read shows apart.
