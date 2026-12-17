@@ -28,6 +28,7 @@ import {
   sameKey,
   sleepTarget,
   type AgentKey,
+  LISTS_PINNED,
   type AutomationAction,
   type DetailTab,
   type DetailView,
@@ -287,7 +288,7 @@ function connect(): void {
   if (socket && socket.readyState <= WebSocket.OPEN) return;
   // Nothing to present: the unpaired screen stays, no socket is opened.
   if (!demo && !pairCode && !credential) return;
-  const first = pairCode ? { client_kind: "phone", pair: pairCode, ...ASKS_ACKS } : { client_kind: "phone", token: credential, ...ASKS_ACKS };
+  const first = pairCode ? { client_kind: "phone", pair: pairCode, ...ASKS_ACKS, ...LISTS_PINNED } : { client_kind: "phone", token: credential, ...ASKS_ACKS, ...LISTS_PINNED };
   let refused = false;
   const host = relayHost;
   if (!demo && !host) return;

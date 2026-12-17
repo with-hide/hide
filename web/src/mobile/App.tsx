@@ -31,7 +31,6 @@ import {
   machinesName,
   noticeText,
   ownCount,
-  pinnedFirst,
   type OwnListed,
 } from "./protocol";
 import { closeStaleNotifications } from "./push";
@@ -225,8 +224,7 @@ export function ListScreen({ hosted = hostedPhone(), picker, gathered }: { hoste
   const otherPhones = usePhone((s) => s.otherPhones);
   const connected = usePhone((s) => s.connected);
   const unreachable = usePhone((s) => s.unreachable);
-  const listedGroups = usePhone((s) => s.groups);
-  const groups = useMemo(() => (listedGroups ? pinnedFirst(listedGroups) : null), [listedGroups]);
+  const groups = usePhone((s) => s.groups);
   const omitted = usePhone((s) => s.agentsOmitted);
   const devices = usePhone((s) => s.devices);
   const installHint = usePhone((s) => s.installHint);

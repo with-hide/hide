@@ -29,8 +29,8 @@ import { directWords } from "./directDevice";
 import { asksOperator, badgeWords, sumMarks } from "./agentRow";
 import { Badge } from "./components/ui/badge";
 import { cn } from "./lib/utils";
-import { agentNumber, sidebarAgentNumbers } from "./numbering";
-import { checkoutAgentRows, pinnedSessions, type BoardRow } from "./projectBoard";
+import { agentNumber, pinnedPlace, sidebarAgentNumbers } from "./numbering";
+import { sidebarRows, type BoardRow } from "./projectBoard";
 import { FoldLane, SidebarAgentRow, type AgentRowMenu, type SidebarTreeSlot } from "./components/sidebar-agent-row";
 import { SidebarMissionRow } from "./components/sidebar-mission-row";
 import { SidebarAutomationLookRow, SidebarAutomationRow } from "./components/sidebar-automation-row";
@@ -47,7 +47,6 @@ import { SleepingSessionRow } from "./components/sleeping-session-row";
 import { StatusBadge } from "./components/status-badge";
 import { Usage } from "./components/usage";
 import { agentGroupTitle, agentPlaces, allAgents, elsewhereNeedsYou, type ListedAgent } from "./navigation";
-import { deviceLabel } from "./linkPanel";
 import { allAgents as everyPaneAgent } from "./paneAgents";
 import {
   activeCheckouts,
@@ -734,13 +733,16 @@ function openRowPullRequest(actions: Actions, pane: string, pull: SessionPull, e
 }
 
 /**
- * A pinned session under its project's row (issue 3587), drawn as the raised sections draw theirs: a device's row
- * finds its place under the device's name, as `agentPlaces` keys it.
+ * The sessions the operator pinned in a project (issue 3587), right under its row and ahead of its checkouts, open or folded: each
+ * drawn as its checkout's tree would, its opened children under it, with the branch it works on, since no checkout's row is above it.
  */
-function PinnedSessionRow({ agent, workspace, context }: { agent: AgentRow; workspace: Workspace; context: ListContext }) {
-  const devices = useShellStore((s) => s.rest?.navigator?.devices);
-  const device = workspace.remote_target_id ? deviceLabel(devices, workspace.remote_target_id) : null;
-  return <RaisedAgentRow listed={{ agent: { ...agent, lineage_collapsed: true }, device }} context={context} />;
+function PinnedSessionRows({ workspace, rows, inset, context }: { workspace: Workspace; rows: BoardRow[]; inset: string; context: ListContext }) {
+  if (rows.length === 0) return null;
+  return (
+    <div data-pinned-sessions={workspace.id} className="isolate mb-xxs">
+      <AgentTreeRows checkoutId={pinnedPlace(workspace)} deviceId={workspace.device_id} agentRows={rows} inset={inset} fold={guideCenter(PROJECT_COLUMN, "var(--size-checkout-icon)")} branches context={context} />
+    </div>
+  );
 }
 
 function RaisedAgentRow({ listed: { agent, device, chip }, context }: { listed: ListedAgent; context: ListContext }) {
@@ -952,8 +954,7 @@ function WorkspaceRows({ workspace, quiet = false, first = false, context }: { w
   const { treeAgents, actions, disclosure } = context;
   const active = activeCheckouts(workspace);
   const inactive = inactiveCheckouts(workspace);
-  const rowsByCheckout = useMemo(() => checkoutAgentRows(workspace, treeAgents, "sidebar"), [workspace, treeAgents]);
-  const pinned = useMemo(() => pinnedSessions(workspace, treeAgents), [workspace, treeAgents]);
+  const { pinned, checkouts: rowsByCheckout } = useMemo(() => sidebarRows(workspace, treeAgents), [workspace, treeAgents]);
   const hideAiListed = useShellStore((s) => s.rest?.navigator?.hide_ai_checkouts);
   const issueSource = useShellStore((s) => projectIssueSource(s.rest, workspace));
   const expanded = !disclosure || projectExpanded(workspace);
@@ -974,6 +975,7 @@ function WorkspaceRows({ workspace, quiet = false, first = false, context }: { w
             workspace={workspace}
             checkout={folder}
             agentRows={rowsByCheckout.get(folder.id) ?? NO_BOARD_ROWS}
+            pinned={pinned}
             focused={context.workspaceScreen && folder.id === context.focusedCheckoutId}
             first={first}
             guests={guestRows}
@@ -1071,12 +1073,7 @@ function WorkspaceRows({ workspace, quiet = false, first = false, context }: { w
           </RowEnd>
         </div>
       </EntryContextMenu>
-      {/* The sessions the operator pinned stand right under the project, in pin order, open or folded (issue 3587); each also keeps its place in its checkout's tree. */}
-      {pinned.length > 0 ? (
-        <ul data-pinned-sessions={workspace.id} className="pl-sm">
-          {pinned.map((agent) => <PinnedSessionRow key={agent.pane_id} agent={agent} workspace={workspace} context={context} />)}
-        </ul>
-      ) : null}
+      <PinnedSessionRows workspace={workspace} rows={pinned} inset={CHECKOUT_NAME_COLUMN} context={context} />
       {expanded ? (
         <ul className="pl-sm">
           {main.map(checkoutRow)}
@@ -1135,7 +1132,7 @@ function CleanupRows({ workspaces, context, deviceId }: { workspaces: Workspace[
   return <li data-session-cleanup={deviceId}>
     <FoldRow label={t("agentSessions.cleanup")} count={rows.length} expanded={expanded} current={current} onToggle={() => context.actions.toggleSessionFold(`cleanup/${deviceId}`)} />
     {expanded ? <ul>{rows.map(({ workspace, checkout }) => <CheckoutRowView key={checkout.id} workspace={workspace} checkout={checkout} hideAi={hideAiCheckoutOf(hideAiListed, workspace, checkout)}
-      agentRows={checkoutAgentRows(workspace, context.treeAgents, "sidebar").get(checkout.id) ?? NO_BOARD_ROWS}
+      agentRows={sidebarRows(workspace, context.treeAgents).checkouts.get(checkout.id) ?? NO_BOARD_ROWS}
       focused={context.workspaceScreen && context.focusedCheckoutId === checkout.id} context={context} />)}</ul> : null}
   </li>;
 }
@@ -1287,6 +1284,7 @@ const FolderRowView = memo(function FolderRowView({
   workspace,
   checkout,
   agentRows,
+  pinned,
   focused,
   first,
   guests = false,
@@ -1295,6 +1293,8 @@ const FolderRowView = memo(function FolderRowView({
   workspace: Workspace;
   checkout: Checkout;
   agentRows: BoardRow[];
+  /** The folder's pinned sessions, drawn right under its row whether it is open or folded (issue 3587). */
+  pinned: BoardRow[];
   focused: boolean;
   /** The first row of its list: no project-block hairline above it. */
   first: boolean;
@@ -1369,6 +1369,7 @@ const FolderRowView = memo(function FolderRowView({
           {secondLine ? <PurposeLine purpose={purpose} origin={checkout.purpose?.origin} age={null} raisedFrom={raisedFrom} /> : null}
         </div>
       </EntryContextMenu>
+      <PinnedSessionRows workspace={workspace} rows={pinned} inset={PROJECT_NAME_COLUMN} context={context} />
       {visibleRows.length > 0 || (open && (sleeping.length + emptyTabs > 0 || !!checkout.agent_groups)) ? <OpenAgentRows checkout={checkout} groupTabs={open} deviceId={workspace.device_id} agentRows={visibleRows} sleeping={open ? sleeping : NO_SLEEPERS} inset={PROJECT_NAME_COLUMN} glyphColumn={PROJECT_COLUMN} context={context} /> : null}
       {guests ? <GuestCheckoutRows projectId={workspace.id} checkoutId={checkout.id} folder={checkout.path} columns={GUESTS_IN_FOLDER} actions={actions} /> : null}
     </li>
@@ -1559,7 +1560,7 @@ function PurposeLine({ purpose, origin, age, raisedFrom }: { purpose: string | n
  */
 function OpenAgentRows({ checkout, groupTabs, deviceId, agentRows, sleeping, inset, glyphColumn, context }: { checkout: Checkout; groupTabs: boolean; deviceId: string; agentRows: BoardRow[]; sleeping: SleepingSession[]; inset: string; glyphColumn: string; context: TreeContext }) {
   const groups = useMemo(() => sidebarTabGroups(checkout, deviceId, agentRows, context.agents), [checkout, deviceId, agentRows, context.agents]);
-  const named = useMemo(() => sidebarNamedGroups(checkout, groups), [checkout, groups]);
+  const named = useMemo(() => sidebarNamedGroups(checkout, groups, context.agents), [checkout, groups, context.agents]);
   // The core publishes the ungrouped collection first, and a header names a
   // collection against the others, so a checkout holding no named group draws
   // its ungrouped rows alone under the checkout, with no header at all
@@ -1775,8 +1776,8 @@ function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSi
   );
 }
 
-/** `fold` is the center of the column a root's chevron stands on: its tab's guide. */
-function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, context }: { checkoutId: string; deviceId: string; agentRows: BoardRow[]; inset: string; fold: string; context: TreeContext }) {
+/** `fold` is the center of the column a root's chevron stands on: its tab's guide. `branches`: a root names its branch, where no checkout's row above does. */
+function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, branches = false, context }: { checkoutId: string; deviceId: string; agentRows: BoardRow[]; inset: string; fold: string; branches?: boolean; context: TreeContext }) {
   const { t } = useInterfaceTranslation();
   const [shownAll, setShownAll] = useState<ReadonlySet<string>>(NO_PANES);
   const siblings = useShellStore((s) => siblingsShown(s.rest));
@@ -1837,7 +1838,7 @@ function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, context }
             onOpenPullRequest={(pull, external) => openRowPullRequest(context.actions, agent.pane_id, pull, external)}
             inset={inset}
             // A tree row is one line with no branch (B14); the popover names a differing branch.
-            branchShown={false}
+            branchShown={branches && depth === 0}
             number={depth === 0 ? context.numberOf?.(agent.pane_id, checkoutId) ?? null : null}
             menu={context.agentRowMenu}
             pulls={context.familyOf(agent)}

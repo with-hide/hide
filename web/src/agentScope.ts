@@ -161,15 +161,20 @@ export type TaskState = "needs_you" | "blocked" | "working" | "waiting" | "done"
 
 /**
  * The group of the 태스크 list a task stands in (`tasks::TaskGroup`): the core's one rule, which the phone's list is cut by too.
- * 내 차례 holds a block, 작업 중 a wait; 쉬는 중 and 정리할 것 are folds.
+ * 고정 holds what the operator pinned and asks nothing (issue 3587), 내 차례 a block, 작업 중 a wait; 쉬는 중 and 정리할 것 are folds.
  */
-export type TaskGroup = "needs_you" | "done" | "revisit" | "working" | "resting" | "cleanup";
+export type TaskGroup = "pinned" | "needs_you" | "done" | "revisit" | "working" | "resting" | "cleanup";
+
+/** A group a state stands a task in, every one but 고정, which the operator's pin does. */
+export type StateGroup = Exclude<TaskGroup, "pinned">;
 
 /** One task: a lineage root and every descendant on any device (`tasks::Card`, B8-B10). */
 export type TaskCardScope = {
   root: string;
   state: TaskState;
   group: TaskGroup;
+  /** When the operator pinned it, only on a card in 고정, which the core orders by it. */
+  pinned_at_unix_ms?: number;
   /** The time the task stands by in its group, which the core orders the cards by (`tasks::Standing`); absent where its recency orders. */
   since_unix_ms?: number;
   /** `작업 → PR → 검토 → 머지` filled up to here; absent for a conversation with no worktree and no PR. */

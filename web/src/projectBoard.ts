@@ -67,23 +67,30 @@ export function checkoutAgentRows(workspace: Workspace, agents: AgentRow[], cont
 }
 
 /**
- * The sessions of `workspace` the operator pinned (issue 3587): the
- * root rows of every checkout whose row carries a pin, once each, in the
- * order they were pinned, which no activity moves.
+ * What the Projects sidebar draws of `workspace`, each session once: `pinned`, the sessions the operator pinned (issue 3587) under
+ * the project's own row in the order they were pinned, which no activity moves, and `checkouts`, every other session under its
+ * checkout. A root takes its opened children with it. A project whose every checkout waits under 정리할 것 draws no row to hold
+ * pins, so its pinned sessions stay in their checkouts.
  */
-export function pinnedSessions(workspace: Workspace, agents: AgentRow[]): AgentRow[] {
-  const seen = new Set<string>();
-  const pinned: AgentRow[] = [];
-  for (const checkout of workspace.checkouts) {
-    for (const ref of checkout.agent_scope.tree.rows) {
-      if (ref.depth !== 0 || seen.has(ref.pane_id)) continue;
-      const agent = agents.find((row) => row.pane_id === ref.pane_id);
-      if (agent?.pinned_at_unix_ms == null) continue;
-      seen.add(ref.pane_id);
-      pinned.push(agent);
+export function sidebarRows(workspace: Workspace, agents: AgentRow[]): { pinned: BoardRow[]; checkouts: Map<string, BoardRow[]> } {
+  const checkouts = checkoutAgentRows(workspace, agents, "sidebar");
+  if (workspace.checkouts.every((checkout) => workspace.session_folds?.cleanup.includes(checkout.id))) return { pinned: [], checkouts };
+  const trees = new Map<string, { at: number; rows: BoardRow[] }>();
+  for (const [id, rows] of checkouts) {
+    const kept: BoardRow[] = [];
+    let into = kept;
+    for (const row of rows) {
+      if (row.depth === 0) {
+        const at = row.agent.pinned_at_unix_ms;
+        into = at == null ? kept : [];
+        // A pane two checkouts list is drawn where the first lists it.
+        if (at != null && !trees.has(row.agent.pane_id)) trees.set(row.agent.pane_id, { at, rows: into });
+      }
+      into.push(row);
     }
+    checkouts.set(id, kept);
   }
-  return pinned.sort((left, right) => left.pinned_at_unix_ms! - right.pinned_at_unix_ms!);
+  return { pinned: [...trees.values()].sort((left, right) => left.at - right.at).flatMap(({ rows }) => rows), checkouts };
 }
 
 /** One arrow of a dependency graph: from the blocker to the node it blocks. */

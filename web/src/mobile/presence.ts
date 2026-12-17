@@ -1,6 +1,6 @@
 import type { PairedHost } from "./hosts";
 import { botTilesOf, gatheredOf, type BotTileOf, type OwnFrames } from "./gather";
-import { missionsOnWire, refusalOf, type AgentGroup, type NoticeStanding, type PhoneNotices, type ServerFrame } from "./protocol";
+import { LISTS_PINNED, missionsOnWire, refusalOf, workingCount, type AgentGroup, type NoticeStanding, type PhoneNotices, type ServerFrame } from "./protocol";
 import { RelaySocket } from "./relaySocket";
 import { Acks, ASKS_ACKS } from "./acks";
 
@@ -67,7 +67,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
       if (ws.readyState !== WebSocket.OPEN) return;
       try { ws.send(ack); } catch { ws.close(); }
     };
-    ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential, ...ASKS_ACKS }));
+    ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential, ...ASKS_ACKS, ...LISTS_PINNED }));
     const read = (event: MessageEvent) => {
       heard = Date.now();
       try {
@@ -75,7 +75,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
         if (frame.type === "hello") { acks.hello(frame); attempt = 0; lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}) }); }
         if (frame.type === "agents") {
           listed = {
-            working: frame.groups.find((g) => g.group === "working")?.count ?? 0,
+            working: workingCount(frame.groups),
             gathered: gatheredOf(frame.groups),
             omitted: frame.omitted ?? 0,
           };

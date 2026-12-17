@@ -381,8 +381,9 @@ pub fn is_phone(first: &Value) -> bool {
 
 /// The list frame and how many agents it left out to fit one relay message
 /// (`Projection::wire`), which the phone shows as a line under the list.
-fn agents_frame(projection: &Projection) -> (Value, usize) {
-    let wire = projection.wire();
+/// `pinned`: the phone lists 고정 (`Says::pinned`).
+fn agents_frame(projection: &Projection, pinned: bool) -> (Value, usize) {
+    let wire = projection.wire(pinned);
     let frame = json!({
         "type": "agents",
         "groups": wire.groups,
@@ -1346,20 +1347,34 @@ pub(super) async fn serve_socket(
         refuse(&mut socket, reason).await;
         return;
     }
-    // A bundle that confirms every message it reads says so in its first
-    // frame (an addition: an older computer ignores the field and never asks
-    // for one), and this connection then paces every message by it.
-    let pace = Arc::new(Pace::new(first.get("acks") == Some(&Value::Bool(true))));
+    let says = |field: &str| first.get(field) == Some(&Value::Bool(true));
+    let says = Says {
+        acks: says("acks"),
+        pinned: says("pinned"),
+    };
     run(
         &mut socket,
         &mobile,
         connection,
         &phone.id,
         close,
-        pace,
+        says,
         paired,
     )
     .await;
+}
+
+/// What a phone's first frame says its bundle takes, each an addition an older
+/// computer ignores.
+#[derive(Clone, Copy)]
+struct Says {
+    /// It confirms every message it reads, and this connection then paces
+    /// every message by it.
+    acks: bool,
+    /// It lists 고정, the core's group of pinned sessions
+    /// (with-hide/hide#3587); one that does not gets those rows in the groups
+    /// they stand in unpinned.
+    pinned: bool,
 }
 
 async fn run(
@@ -1368,9 +1383,10 @@ async fn run(
     connection: u64,
     phone_id: &str,
     close: Arc<tokio::sync::Notify>,
-    pace: Arc<Pace>,
+    says: Says,
     paired: Option<Value>,
 ) {
+    let pace = Arc::new(Pace::new(says.acks));
     let mut projection = mobile.subscribe_projection();
     let mut missions = mobile.subscribe_missions();
     let mut prs = mobile.subscribe_prs();
@@ -1477,7 +1493,7 @@ async fn run(
         hello["acks"] = json!(true);
     }
     let mut agents_omitted = 0;
-    let (agents, omitted) = agents_frame(&projection.borrow_and_update());
+    let (agents, omitted) = agents_frame(&projection.borrow_and_update(), says.pinned);
     note_agents_omitted(phone_id, &mut agents_omitted, omitted);
     // A phone that reads `notice_state` gets this computer's set before any
     // list (mission-126): a list that comes with no set before it is then a
@@ -1532,7 +1548,8 @@ async fn run(
             }
             changed = projection.changed(), if idle => {
                 if changed.is_err() { return; }
-                let (frame, omitted) = agents_frame(&projection.borrow_and_update());
+                let (frame, omitted) =
+                    agents_frame(&projection.borrow_and_update(), says.pinned);
                 note_agents_omitted(phone_id, &mut agents_omitted, omitted);
                 outbox.queue(&frame, phone_id);
             }
@@ -4962,25 +4979,25 @@ mod tests {
     fn the_agents_frame_carries_the_interface_language_and_color_theme() {
         let mut projection = Projection::default();
         assert_eq!(
-            agents_frame(&projection),
+            agents_frame(&projection, true),
             (
                 json!({"type": "agents", "groups": [], "omitted": 0, "devices": [], "interface_language": null, "color_theme": null, "agent_copies": []}),
                 0
             )
         );
         projection.interface_language = Some("ko".to_owned());
-        let (frame, _) = agents_frame(&projection);
+        let (frame, _) = agents_frame(&projection, true);
         assert_eq!(frame["interface_language"], "ko");
         assert_eq!(frame["type"], "agents");
         projection.color_theme = Some("neutral".to_owned());
-        assert_eq!(agents_frame(&projection).0["color_theme"], "neutral");
+        assert_eq!(agents_frame(&projection, true).0["color_theme"], "neutral");
         projection.agent_copies = vec![hide_core::CopiedDefinitionSnapshot {
             id: "gjc".to_owned(),
             name: "GJC".to_owned(),
             based_on: "codex".to_owned(),
         }];
         assert_eq!(
-            agents_frame(&projection).0["agent_copies"],
+            agents_frame(&projection, true).0["agent_copies"],
             json!([{"id": "gjc", "name": "GJC", "based_on": "codex"}])
         );
     }
@@ -5009,7 +5026,7 @@ mod tests {
             ]}}}]}}),
             "test-node",
         );
-        let (frame, _) = agents_frame(&projection);
+        let (frame, _) = agents_frame(&projection, true);
         let row = &frame["groups"][0]["rows"][0];
         assert_eq!(
             (row["kind"].as_str(), row["pane_id"].as_str()),

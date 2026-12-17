@@ -1354,13 +1354,13 @@ test("a session pinned on the phone stands first in 고정, in pin order, and le
     const pin = async (pane: string) => {
       await (await phoneRow(phone, pane)).tap();
       await phone.locator('[data-phone-pin="unpinned"]').tap();
-      await expect(phone.locator('[data-phone-pin="pinned"]')).toBeVisible({ timeout: 20_000 });
+      await expect(phone.locator('[data-phone-pin="pinned"]')).toBeVisible();
       await phone.locator('[data-phone-back="true"]').tap();
     };
     await pin(two);
     await pin(one);
     const pinned = phone.locator('[data-phone-group="pinned"] [data-phone-agent]');
-    await expect(pinned).toHaveCount(2, { timeout: 20_000 });
+    await expect(pinned).toHaveCount(2);
     // In the order they were pinned, whatever moved last; the group stands first.
     expect(await pinned.evaluateAll((rows) => rows.map((row) => row.getAttribute("data-phone-agent")!.split("|")[1]))).toEqual([two, one]);
     await expect(phone.locator("[data-phone-group]").first()).toHaveAttribute("data-phone-group", "pinned");
@@ -1368,9 +1368,9 @@ test("a session pinned on the phone stands first in 고정, in pin order, and le
 
     await phone.locator(`[data-phone-group="pinned"] [data-phone-agent$="|${two}"]`).tap();
     await phone.locator('[data-phone-pin="pinned"]').tap();
-    await expect(phone.locator('[data-phone-pin="unpinned"]')).toBeVisible({ timeout: 20_000 });
+    await expect(phone.locator('[data-phone-pin="unpinned"]')).toBeVisible();
     await phone.locator('[data-phone-back="true"]').tap();
-    await expect(pinned).toHaveCount(1, { timeout: 20_000 });
+    await expect(pinned).toHaveCount(1);
   } finally {
     await context?.close();
     daemon?.stop();

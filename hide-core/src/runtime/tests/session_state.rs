@@ -1132,34 +1132,3 @@ fn a_pinned_session_keeps_its_pin_on_its_row_until_unpinned_or_its_pane_closes()
     runtime.prune_resolved_sessions(|pane| pane == "lead");
     assert!(runtime.snapshot.ui_state.pinned_sessions.is_empty());
 }
-
-/// with-hide/hide#3587: a pinned row reaches the phone with its pin and
-/// keeps its own group, which its counts and notices read; the bundle draws
-/// 고정 from the pin. A pinned row that resolved itself stays listed.
-#[test]
-fn the_phone_gets_a_pinned_row_in_its_own_group_with_its_pin() {
-    let mut runtime = two_sessions();
-    let _dirs = hold_dirs(&mut runtime);
-    runtime.set_session_pinned("worker", true);
-    let rows = runtime.snapshot.navigator.agents.clone();
-    let phone =
-        crate::agent_state::phone::project(&json!({"navigator": {"agents": rows}}), "local");
-    let worker = phone
-        .agents()
-        .find(|agent| agent.pane_id == "worker")
-        .unwrap();
-    assert_eq!(worker.group, "working");
-    assert_eq!(worker.pinned_at_unix_ms, pinned_at(&runtime, "worker"));
-    let lead = phone
-        .agents()
-        .find(|agent| agent.pane_id == "lead")
-        .unwrap();
-    assert!(lead.pinned_at_unix_ms.is_none());
-
-    let worker_row = rows.iter().find(|row| row.pane_id == "worker").unwrap();
-    let mut resolved = serde_json::to_value(worker_row).unwrap();
-    resolved["resolved"] = json!({"at_unix_ms": 1});
-    let phone =
-        crate::agent_state::phone::project(&json!({"navigator": {"agents": [resolved]}}), "local");
-    assert_eq!(phone.agents().count(), 1);
-}

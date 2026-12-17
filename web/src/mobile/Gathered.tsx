@@ -26,7 +26,7 @@ import { ADD_DEVICE_LINK, automationLink, botLink, dropHostPush, hostLink, hostS
 import { FoldButton, GatheredRowItem } from "./ListRows";
 import { OtherRowMissions } from "./rowMissions";
 import { watchHost, type Presence } from "./presence";
-import { botAskTag, GROUP_TITLE, keyTag, ownCount, pinnedFirst, type GroupId, type PhoneNotices } from "./protocol";
+import { botAskTag, GROUP_TITLE, keyTag, ownCount, type GroupId, type PhoneNotices } from "./protocol";
 import { SectionHead } from "./layout";
 import { patch, setListScope, useOwnRows, usePhone } from "./store";
 
@@ -208,8 +208,8 @@ export function GatheredList({ hosts, activeRoom, dim, presence }: { hosts: read
   const others = hosts.filter((host) => host.room !== activeRoom && !presence[host.room]?.revoked);
   const listed = others.filter((host) => presence[host.room]?.gathered);
   const gathered = gatherGroups([
-    ...(here && groups ? [{ host: here, here: true, groups: pinnedFirst(groups) }] : []),
-    ...listed.map((host) => ({ host, here: false, groups: pinnedFirst(presence[host.room]!.gathered!) })),
+    ...(here && groups ? [{ host: here, here: true, groups }] : []),
+    ...listed.map((host) => ({ host, here: false, groups: presence[host.room]!.gathered! })),
   ]);
   const rowMissions = Object.fromEntries(listed.map((host) => [host.room, { missions: presence[host.room]?.frames?.missions ?? [], notices: presence[host.room]?.notices ?? null }]));
   // Every computer's own lines, each in the group its own core's notice list stands it in (operator decision 2026-12-03,

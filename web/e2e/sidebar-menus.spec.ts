@@ -346,12 +346,10 @@ test("the agent row's Pin keeps its session under the project row, in pin order,
     let menu = await openMenu(page, agentRow, "사이드바 메뉴 구현 actions");
     await menu.locator('[data-menu-item="pin"]').click();
     await expect(menu).toHaveCount(0);
-    // It stands right under the project row, ahead of the checkouts, and keeps its own place in the tree.
+    // It stands right under the project row, ahead of the checkouts, and nowhere else.
     await expect(pinned).toBeVisible();
     await expect(pinned).toContainText("사이드바 메뉴 구현");
-    // The pinned row comes first in the list, the tree's own row after it.
-    await expect(agentRow).toHaveCount(2);
-    await expect(agentRow.last()).toBeVisible();
+    await expect(agentRow).toHaveCount(1);
     await screenshot(page, "sidebar-pinned-session-dark");
     // The project folded still shows its pinned session.
     await project.locator("[data-project-toggle]").click();
@@ -362,6 +360,8 @@ test("the agent row's Pin keeps its session under the project row, in pin order,
     await expect(menu.locator('[data-menu-item="pin"]')).toHaveText(/Unpin/);
     await menu.locator('[data-menu-item="pin"]').click();
     await expect(pinned).toHaveCount(0);
+    // Unpinned, it is back in its checkout.
+    await expect(agentRow).toHaveCount(1);
   } finally { stop(); }
 });
 

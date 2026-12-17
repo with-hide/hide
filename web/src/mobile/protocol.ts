@@ -56,7 +56,7 @@ export type PhoneAgent = {
   wait_subagents?: number;
   /** The operator's ★ to revisit it, drawn where the desktop row draws it; absent without one, and from a Mac that predates it. */
   starred?: true;
-  /** When the operator pinned the session (issue 3587): it stands in 고정 and offers Unpin; absent while not pinned. */
+  /** When the operator pinned the session (issue 3587), which offers Unpin; absent while not pinned. Its `group` stays its state's. */
   pinned_at_unix_ms?: number;
   /** The external tool whose work the row is, by name, leading its second line as on the desktop's sidebar row (PRD hide-external-control B46); absent on the operator's own rows, and from a Mac that predates it. */
   tool?: string;
@@ -125,10 +125,18 @@ export type Descendants = { asking: number; working: number; done: number };
  * The groups of the list, the desktop 태스크 list's (`tasks::TaskGroup`): 내 차례, 읽을 것, 다시 볼 것, 작업 중 and 쉬는 중, whose id is
  * phone protocol 5's `seen`, kept so a bundle from before it reads a newer computer's list and a computer from before it, whose
  * quiet rows stood under that id, still draws its own. 정리할 것 and 보관됨 are the desktop's alone; a cleanup task rests in 쉬는 중.
- * `pinned`: the sessions the operator pinned, first, in pin order (issue 3587), drawn by this bundle from each row's pin
- * (`pinnedFirst`); a computer never sends it.
+ * `pinned` is 고정, the sessions the operator pinned that ask nothing (issue 3587); a computer sends it only to a phone whose first
+ * frame says it lists it (`LISTS_PINNED`), and to any other those rows in the groups they stand in unpinned.
  */
 export type GroupId = "pinned" | "needs_you" | "done" | "revisit" | "working" | "seen";
+
+/** The field the first frame of every phone socket carries to say this bundle lists 고정; an older computer ignores it. */
+export const LISTS_PINNED = { pinned: true } as const;
+
+/** How many top rows work, by each row's own group, so one in 고정 counts as in the computer's own count of itself. */
+export function workingCount(groups: readonly AgentGroup[]): number {
+  return groups.reduce((sum, group) => sum + (group.group === "working" ? group.count : group.group === "pinned" ? group.rows.filter((row) => row.group === "working").length : 0), 0);
+}
 
 /** A conversation intent has no pane address, lineage or filesystem path. */
 export type PhoneSleepingSession = {
@@ -984,33 +992,6 @@ export function listedThreads(items: readonly ListNotice[]): number[] {
 /** One kind of own lines: the group its core puts it in and how many of them its frames have the words of. */
 export type OwnLines = { kind: OwnLineKind; group: GroupId; count: number };
 
-/** When a top row's session was pinned, or null for a row that is not (a sleeping conversation never is). */
-export function pinnedAt(row: GroupRow): number | null {
-  return row.kind === "agent" ? (row.pinned_at_unix_ms ?? null) : null;
-}
-
-/**
- * The computer's groups with the sessions the operator pinned taken out of theirs into 고정, first, in the order they were pinned
- * (issue 3587). A row that asks for the operator stays in 내 차례; the computer sends every row in its own group, which its
- * counts and notices read, so a bundle that predates pins lists them as before.
- */
-export function pinnedFirst(groups: readonly AgentGroup[]): AgentGroup[] {
-  const pinned: GroupRow[] = [];
-  const take = (rows: readonly GroupRow[]) => rows.filter((row) => (pinnedAt(row) === null ? true : (pinned.push(row), false)));
-  const rest = groups.flatMap((group) => {
-    if (group.group === "needs_you" || group.group === "pinned") return [group];
-    const rows = take(group.rows);
-    const more = take(group.more ?? []);
-    const moved = group.rows.length - rows.length + (group.more?.length ?? 0) - more.length;
-    if (moved === 0) return [group];
-    const count = group.count - moved;
-    return count > 0 ? [{ ...group, count, rows, ...(group.more ? { more } : {}) }] : [];
-  });
-  if (pinned.length === 0) return [...groups];
-  pinned.sort((left, right) => pinnedAt(left)! - pinnedAt(right)!);
-  return [{ group: "pinned", count: pinned.length, rows: pinned }, ...rest];
-}
-
 /** How many own lines stand in `group`. */
 export function ownCount(lines: readonly OwnLines[], group: GroupId): number {
   return lines.reduce((sum, line) => sum + (line.group === group ? line.count : 0), 0);
@@ -1037,7 +1018,7 @@ export function ownMark(group: GroupId): "turn" | "done" {
   return group === "needs_you" ? "turn" : "done";
 }
 
-/** The groups in the order every list draws them, the core's (`tasks::TaskGroup`), after 고정, which this bundle draws from the rows' pins (`pinnedFirst`). */
+/** The groups in the order every list draws them, the core's (`tasks::TaskGroup`). */
 export const GROUP_ORDER: readonly GroupId[] = ["pinned", "needs_you", "done", "revisit", "working", "seen"];
 
 /** The groups to draw: the core's, in its order, with a group only own lines fill put in its place among them (`lines`). */

@@ -6,7 +6,7 @@ import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { emptyScope } from "../test/legacyAgentScope";
 import { legacyAgentRow } from "../test/legacyAgentRow";
 import { createActions } from "./actions";
-import type { AgentScope, TaskCardScope, TaskGroup, TaskState } from "./agentScope";
+import type { AgentScope, TaskCardScope, StateGroup, TaskState } from "./agentScope";
 import { formatElapsed } from "./components/elapsed";
 import { TooltipProvider } from "./components/ui/tooltip";
 import { withMissionAsk } from "./gallery/MissionScene";
@@ -36,7 +36,7 @@ function row(id: string, over: Partial<AgentRow> = {}, session: Partial<AgentRow
 }
 
 /** A card in `group`, whose state is the group's own unless a block or a wait says otherwise. */
-function card(root: string, group: TaskGroup, checkout: string, members: string[] = [root], state: TaskState = group): TaskCardScope {
+function card(root: string, group: StateGroup, checkout: string, members: string[] = [root], state: TaskState = group): TaskCardScope {
   return { root, state, group, members, checkouts: [checkout], recency: "" };
 }
 
