@@ -1,17 +1,18 @@
-// What's new scene for calling Hide from a program on this computer: outside Hide's panes, a program runs `hide`
+// What's new scene for calling Hide from the other AI tools on this computer: outside Hide's panes, a tool runs `hide`
 // directly as the operator, with no connection and no approval, and `hide bot send <bot> --from <name>` hands one of
-// its bots work under the program's name (`hide guide bots`). Two programs stand over Hide's window, a Codex terminal
-// and the Claude app, each running the command. Codex's post opens a thread that joins `개요 › 외부 대화` under
-// `Codex`, never the bot's own conversation; the pointer opens it, and the thread heads with the post under `나`, its
-// program's name muted beside it (`AuthorName`), and the bot answers there and works on it. Then Claude's post comes
-// in the same way, its place moving to the top of the list as the newest. Drawn from the room's own parts and words
-// (`DeskChatHead`, `ThreadHead`, `SceneTalk`, `GlancePageFrame`, `GlanceGroup`, `ThreadRowView`); the programs'
-// windows are the scene's own, a frame with the program's mark and name around the command it runs. The bot, the posts
-// and the work are examples, never the operator's.
+// its bots work under the tool's name (`hide guide bots`). Four tools stand over Hide's window as app tiles, Claude, the
+// Codex app, Orca and Herdr. Claude hands the 투자 bot work: its tile lights and the words it sends show under the
+// tiles; the thread joins `개요 › 외부 대화` under `Claude`, never the bot's own conversation; the pointer opens it, and
+// the thread heads with the post under `나`, the tool's name muted beside it (`AuthorName`), and the bot answers there
+// and works on it. Then Orca hands it work the same way, its place moving to the top of the list as the newest.
+// Drawn from the room's own parts and words (`DeskChatHead`, `ThreadHead`, `SceneTalk`, `GlancePageFrame`,
+// `GlanceGroup`, `ThreadRowView`); the tiles are the scene's own, each tool's own mark: Claude's and Codex's as Hide
+// bundles them (`agentLogo`), Orca's app icon and Herdr's logo as their repositories publish them, copied small beside
+// this file. The bot, the posts and the work are examples, never the operator's.
 
 import { useMemo, useRef } from "react";
-import { AgentMark } from "../../AgentMark";
 import { agentProductName } from "../../agentAdapters";
+import { agentLogo } from "../../agentLogos";
 import { nowParts } from "../../deskNow";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
@@ -23,15 +24,17 @@ import { GlanceGroup, GlancePageFrame } from "../desk/glance-panel";
 import { ThreadMark } from "../desk/thread-mark";
 import { ThreadRowView } from "../desk/thread-row";
 import { sceneAnswer, SceneTalk, sceneThread, sceneSaid } from "./bot-talk";
+import herdrMark from "./herdr.svg";
+import orcaMark from "./orca.png";
 import { ScenePointer, usePointerAt } from "./pointer";
 import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
 /** One loop, in ms: the beats below fall inside it. */
 export const LOCAL_HIDE_LOOP_MS = 11_000;
-/** Codex's terminal types the command and runs it; its thread joins 외부 대화 under Codex. */
-const CODEX_TYPE = 300;
-const CODEX_TYPED = 1_700;
-const CODEX_SENT = 1_900;
+/** Claude's tile lights and its words come in a letter at a time, then are sent; its thread joins 외부 대화 under Claude. */
+const FIRST_TYPE = 300;
+const FIRST_TYPED = 1_500;
+const FIRST_SENT = 1_900;
 /** The pointer goes to the new row and opens the thread. */
 const POINT = 2_300;
 const PRESS = 2_900;
@@ -39,38 +42,44 @@ const OPENED = 3_000;
 /** The bot answers in the thread and works on it, then is done. */
 const ANSWERED = 3_800;
 const DONE = 5_000;
-/** The Claude app runs the same command under its own name; its thread comes in at the top. */
-const CLAUDE_TYPE = 5_400;
-const CLAUDE_TYPED = 6_800;
-const CLAUDE_SENT = 7_000;
-/** The moment a still picture shows: both commands run, Codex's thread answered and open, Claude's at work. */
+/** Orca hands the bot work the same way; its thread comes in at the top. */
+const SECOND_TYPE = 5_400;
+const SECOND_TYPED = 6_600;
+const SECOND_SENT = 7_000;
+/** The moment a still picture shows: both sent, Claude's thread answered and open, Orca's at work. */
 export const LOCAL_HIDE_STILL_MS = 9_000;
 
 const MINUTE = 60_000;
 const INVEST_ID = "invest";
-const CODEX_THREAD = 21;
-const CLAUDE_THREAD = 22;
+const FIRST_THREAD = 21;
+const SECOND_THREAD = 22;
 const SELECTION = { agent: "claude" as const, model: "opus", effort: "high" };
 
 type Translate = ReturnType<typeof useInterfaceTranslation>["t"];
-type Program = {
-  name: "Codex" | "Claude"; kind: "codex" | "claude"; intent: string; body: string; title: string; thread: number; type: number; typed: number; sent: number;
+/** An AI tool on this computer, as its tile draws it: its name and its own mark. */
+type Tool = { name: string; mark: string | null };
+type Sender = Tool & {
+  body: string; title: string; thread: number; type: number; typed: number; sent: number;
   /** When it posted, on the reader's own clock. */ at_ms: number;
   /** What its thread's line says while the bot works on it. */ working: string;
 };
 
-/** The scene's bot, programs and posts, in the reader's language: examples, never the operator's. */
+/** The scene's tools, bot and posts, in the reader's language: examples, never the operator's. */
 function story(t: Translate) {
-  // Codex posts two minutes before the reader's now and Claude at it, so the times read the same in any still picture.
+  // Claude posts two minutes before the reader's now and Orca at it, so the times read the same in any still picture.
   const now = Date.now();
   const invest: DeskBot = {
     id: INVEST_ID, name: t("whatsNewScene.hideBots.invest"), default: false, look: { animal: "fox", color: "mustard" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high",
     selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0,
   };
-  const codex: Program = { name: "Codex", kind: "codex", intent: "news", body: t("whatsNewScene.hideBots.post"), title: t("whatsNewScene.hideBots.session"), thread: CODEX_THREAD, type: CODEX_TYPE, typed: CODEX_TYPED, sent: CODEX_SENT, at_ms: now - 2 * MINUTE, working: t("whatsNewScene.hideBots.reading") };
-  const claude: Program = { name: "Claude", kind: "claude", intent: "brief", body: t("whatsNewScene.localHide.claudePost"), title: t("whatsNewScene.localHide.claudeTitle"), thread: CLAUDE_THREAD, type: CLAUDE_TYPE, typed: CLAUDE_TYPED, sent: CLAUDE_SENT, at_ms: now, working: t("whatsNewScene.localHide.claudeWorking") };
+  const claude: Tool = { name: "Claude", mark: agentLogo("claude") };
+  const codex: Tool = { name: "Codex", mark: agentLogo("codex") };
+  const orca: Tool = { name: "Orca", mark: orcaMark };
+  const herdr: Tool = { name: "Herdr", mark: herdrMark };
+  const first: Sender = { ...claude, body: t("whatsNewScene.hideBots.post"), title: t("whatsNewScene.hideBots.session"), thread: FIRST_THREAD, type: FIRST_TYPE, typed: FIRST_TYPED, sent: FIRST_SENT, at_ms: now - 2 * MINUTE, working: t("whatsNewScene.hideBots.reading") };
+  const second: Sender = { ...orca, body: t("whatsNewScene.localHide.briefPost"), title: t("whatsNewScene.localHide.briefTitle"), thread: SECOND_THREAD, type: SECOND_TYPE, typed: SECOND_TYPED, sent: SECOND_SENT, at_ms: now, working: t("whatsNewScene.localHide.briefWorking") };
   return {
-    now, invest, codex, claude,
+    now, invest, tools: [claude, codex, orca, herdr], first, second,
     oldPost: t("whatsNewScene.hideBots.oldPost"), oldReply: t("whatsNewScene.hideBots.oldReply"),
     started: t("whatsNewScene.localHide.started"), done: t("whatsNewScene.localHide.done"),
   };
@@ -79,44 +88,28 @@ type Story = ReturnType<typeof story>;
 
 /** Which beat `at` falls in, as the test and the gallery read it. */
 function beatOf(at: number): string {
-  if (at >= CLAUDE_SENT) return "claude-sent";
-  if (at >= CLAUDE_TYPE) return "claude-typing";
+  if (at >= SECOND_SENT) return "second-sent";
+  if (at >= SECOND_TYPE) return "second-sending";
   if (at >= DONE) return "done";
   if (at >= ANSWERED) return "answered";
   if (at >= OPENED) return "opened";
-  if (at >= CODEX_SENT) return "codex-sent";
-  if (at >= CODEX_TYPE) return "codex-typing";
+  if (at >= FIRST_SENT) return "first-sent";
+  if (at >= FIRST_TYPE) return "first-sending";
   return "still";
 }
 
-type Part = { text: string; strong?: boolean; /** Kept on one line, so a line never breaks after an option's dashes. */ whole?: boolean };
-
-/** The command a program runs, in parts, `--from` and its name standing out as the part that names the program. */
-function commandParts(program: Program, bot: string): Part[] {
-  return [
-    { text: `hide bot send ${bot} ` },
-    { text: `--from ${program.name}`, strong: true, whole: true },
-    { text: " " },
-    { text: `--intent ${program.intent}`, whole: true },
-    { text: " " },
-    { text: "--body", whole: true },
-    { text: ` "${program.body}"` },
-  ];
+/** The tool handing work over at `at`, from its first letter until the next one starts: none before the first. */
+function sending(told: Story, at: number): Sender | null {
+  return [told.second, told.first].find((one) => at >= one.type) ?? null;
 }
 
-/** How many letters of the command stand typed by `at`: none before typing, all once typed. */
-function typedLetters(total: number, program: Program, at: number): number {
-  if (at < program.type) return 0;
-  return Math.round(total * Math.min(1, (at - program.type) / (program.typed - program.type)));
-}
-
-/** The thread a program's post opened, as its row and line read it at `at`: at work, then answered. */
-function threadOf(program: Program, at: number, told: Story): DeskThreadRow {
-  const part: Partial<DeskThreadRow> = { opener: { kind: "operator", from: program.name }, origin: undefined, source: "program", sessions: 1 };
-  const done = program.name === "Codex" && at >= DONE;
-  return sceneThread(program.thread, INVEST_ID, program.title, program.at_ms, 1, done
+/** The thread a tool's post opened, as its row and line read it at `at`: at work, then answered. */
+function threadOf(sender: Sender, at: number, told: Story): DeskThreadRow {
+  const part: Partial<DeskThreadRow> = { opener: { kind: "operator", from: sender.name }, origin: undefined, source: "program", sessions: 1 };
+  const done = sender === told.first && at >= DONE;
+  return sceneThread(sender.thread, INVEST_ID, sender.title, sender.at_ms, 1, done
     ? { ...part, mark: "done", unread: true, replies: 2, preview: { kind: "text", text: told.done } }
-    : { ...part, state: "thinking", mark: "going", working_line: program.working });
+    : { ...part, state: "thinking", mark: "going", working_line: sender.working });
 }
 
 export function LocalHideScene({ at }: SceneProps) {
@@ -124,26 +117,30 @@ export function LocalHideScene({ at }: SceneProps) {
   const told = useMemo(() => story(t), [t]);
   const scene = useRef<HTMLDivElement>(null);
   const opened = at >= OPENED;
-  const point = usePointerAt(scene, at >= POINT ? `[data-desk-thread-row="${CODEX_THREAD}"]` : null, { left: 70, top: 70 }, at);
+  const point = usePointerAt(scene, at >= POINT ? `[data-desk-thread-row="${FIRST_THREAD}"]` : null, { left: 70, top: 70 }, at);
+  const now = sending(told, at);
   // The places the bot's talk from outside came from, the one that moved last first.
-  const places = [told.claude, told.codex].filter((program) => at >= program.sent);
+  const places = [told.second, told.first].filter((one) => at >= one.sent);
   return (
     <div ref={scene} className={cn("relative flex flex-col overflow-hidden bg-background text-foreground", STAGE_SHAPE)} data-whats-new-scene="local-hide" data-scene-beat={beatOf(at)} aria-hidden inert>
       <style>{SCENE_CSS}</style>
-      {/* The programs on this computer, outside Hide: each runs `hide` itself. */}
-      <div className="flex shrink-0 gap-md p-md" data-scene-programs="true">
-        {[told.codex, told.claude].map((program) => <ProgramWindow key={program.name} program={program} bot={told.invest.name} at={at} />)}
+      {/* The AI tools on this computer, outside Hide: each runs `hide` itself. */}
+      <div className="flex shrink-0 flex-col items-center gap-md px-lg pt-lg pb-md" data-scene-tools="true">
+        <div className="flex items-start justify-center gap-xxl">
+          {told.tools.map((tool) => <ToolTile key={tool.name} tool={tool} lit={now?.name === tool.name} />)}
+        </div>
+        <Handing sender={now} bot={told.invest.name} at={at} />
       </div>
       {/* Hide's window: the bot's room, its talk at the left and 개요 › 외부 대화 at the right. */}
       <div className="flex min-h-0 flex-1 border-t border-border" data-scene-room={INVEST_ID}>
-        <div className="flex min-w-0 flex-1 flex-col" data-scene-open={opened ? CODEX_THREAD : "conversation"}>
-          {opened ? <CodexThread at={at} told={told} /> : <Conversation told={told} />}
+        <div className="flex min-w-0 flex-1 flex-col" data-scene-open={opened ? FIRST_THREAD : "conversation"}>
+          {opened ? <FirstThread at={at} told={told} /> : <Conversation told={told} />}
         </div>
-        <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-outside={places.map((program) => program.name).join(",")}>
+        <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-outside={places.map((one) => one.name).join(",")}>
           <GlancePageFrame title={t("ask.overview.titleNone")} onBack={noop} onFold={noop}>
             <>
               {places.length === 0 ? <p className="text-body text-muted-foreground">{t("externalTools.overview.empty")}</p> : null}
-              {places.map((program) => <Place key={program.name} program={program} at={at} told={told} />)}
+              {places.map((one) => <Place key={one.name} sender={one} at={at} told={told} />)}
             </>
           </GlancePageFrame>
         </div>
@@ -153,38 +150,37 @@ export function LocalHideScene({ at }: SceneProps) {
   );
 }
 
-/** A program's window: its mark and name over the command it types and runs, and what `hide` printed (`thread_cli.rs`, `draw`). */
-function ProgramWindow({ program, bot, at }: { program: Program; bot: string; at: number }) {
-  const parts = commandParts(program, bot);
-  const letters = typedLetters(parts.reduce((sum, part) => sum + Array.from(part.text).length, 0), program, at);
-  const ran = at >= program.sent;
-  let left = letters;
+/** A tool as an app tile: its own mark on the logo plate, its name under it; lit while it hands the bot work. */
+function ToolTile({ tool, lit }: { tool: Tool; lit: boolean }) {
   return (
-    <div className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card shadow-raised" data-scene-program={program.name} data-scene-program-ran={ran ? "true" : "false"}>
-      <div className="flex h-(--size-control) shrink-0 items-center gap-xs border-b border-border px-sm text-caption font-semibold text-foreground">
-        <AgentMark kind={program.kind} className="size-(--size-icon-sm)" />
-        <span className="truncate">{program.name}</span>
-      </div>
-      {/* Tall enough for the command and what it printed, so the window keeps its height as the words come in. */}
-      <div className="flex min-h-[7lh] flex-col gap-xs p-sm font-mono text-caption">
-        <p className="whitespace-pre-wrap break-words text-subtle-foreground" data-scene-command={program.name}>
-          <span className="text-muted-foreground">$ </span>
-          {parts.map((part, index) => {
-            const shown = Array.from(part.text).slice(0, Math.max(0, left)).join("");
-            left -= Array.from(part.text).length;
-            return shown ? <span key={index} className={cn(part.strong && "font-semibold text-foreground", part.whole && "whitespace-nowrap")}>{shown}</span> : null;
-          })}
-          {at >= program.type && !ran ? <span className="text-foreground">▍</span> : null}
-        </p>
-        {ran ? <p className="wns-fade whitespace-pre-wrap text-muted-foreground" data-scene-printed={program.name}>{`sent in thread #${program.thread}, item 1; wait for its answer with hide bot read ${program.thread} --after 1 --wait`}</p> : null}
-      </div>
+    <div className="flex flex-col items-center gap-xs" data-scene-tool={tool.name} data-scene-tool-lit={lit ? "true" : "false"}>
+      <span key={lit ? "lit" : "still"} className={cn("flex size-(--size-touch-target) items-center justify-center overflow-hidden rounded-lg bg-(--logo-plate) shadow-raised", lit && "wns-pop ring-2 ring-primary")}>
+        {tool.mark ? <img src={tool.mark} alt="" className="size-full object-contain" /> : null}
+      </span>
+      <span className={cn("text-caption", lit ? "font-semibold text-foreground" : "text-muted-foreground")}>{tool.name}</span>
     </div>
   );
 }
 
-/** The bot's own conversation before a thread is opened: what the operator said there, untouched by the programs' posts. */
+/** What the lit tool hands the bot: the command it runs, cut short, and its words a letter at a time; kept until the next tool starts. */
+function Handing({ sender, bot, at }: { sender: Sender | null; bot: string; at: number }) {
+  const letters = Array.from(sender?.body ?? "");
+  const shown = sender ? letters.slice(0, Math.round(letters.length * Math.min(1, (at - sender.type) / (sender.typed - sender.type)))).join("") : "";
+  return (
+    <div className="flex min-h-[2lh] w-full max-w-(--size-editor-measure) flex-col items-center gap-xxs text-center" data-scene-handing={sender?.name ?? "none"}>
+      {sender ? (
+        <>
+          <span key={sender.name} className="wns-fade font-mono text-caption text-muted-foreground" data-scene-command={sender.name}>{`hide bot send ${bot} --from ${sender.name} …`}</span>
+          <span className="text-body text-foreground" data-scene-words={sender.name}>{`“${shown}”`}</span>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
+/** The bot's own conversation before a thread is opened: what the operator said there, untouched by the tools' posts. */
 function Conversation({ told }: { told: Story }) {
-  // Earlier the same day, so its times read before the programs'.
+  // Earlier the same day, so its times read before the tools'.
   const earlier = told.now - 40 * MINUTE;
   return (
     <>
@@ -198,31 +194,31 @@ function Conversation({ told }: { told: Story }) {
   );
 }
 
-/** Codex's thread, opened: its post under `나 · Codex에서`, then the bot's answers, at work until it is done. */
-function CodexThread({ at, told }: { at: number; told: Story }) {
-  const posted = told.codex.at_ms;
+/** Claude's thread, opened: its post under `나 · Claude에서`, then the bot's answers, at work until it is done. */
+function FirstThread({ at, told }: { at: number; told: Story }) {
+  const posted = told.first.at_ms;
   const replies = [
     ...(at >= ANSWERED ? [sceneAnswer(2, "claude", told.started, posted + MINUTE)] : []),
-    ...(at >= DONE ? [sceneAnswer(3, "claude", told.done, posted + 4 * MINUTE)] : []),
+    ...(at >= DONE ? [sceneAnswer(3, "claude", told.done, posted + 2 * MINUTE)] : []),
   ];
-  const first = { item: 1, text: told.codex.body, mentions: [], attachments: [], at_ms: posted, replies: replies.length, author: { kind: "operator" as const, from: told.codex.name } };
+  const first = { item: 1, text: told.first.body, mentions: [], attachments: [], at_ms: posted, replies: replies.length, author: { kind: "operator" as const, from: told.first.name } };
   return (
     <>
-      <ThreadHead thread={CODEX_THREAD} title={told.codex.title} workspace={null} files={null} onClose={noop} panel={null} chips={null} />
-      <div className="flex min-h-0 flex-1 flex-col justify-start overflow-hidden pt-sm" data-scene-thread={CODEX_THREAD}>
+      <ThreadHead thread={FIRST_THREAD} title={told.first.title} workspace={null} files={null} onClose={noop} panel={null} chips={null} />
+      <div className="flex min-h-0 flex-1 flex-col justify-start overflow-hidden pt-sm" data-scene-thread={FIRST_THREAD}>
         <SceneTalk bot={told.invest} first={first} items={replies} threads={[]} working={at < DONE ? { phase: "thinking", since: null } : null} />
       </div>
     </>
   );
 }
 
-/** One program's place in 외부 대화: its name and how many threads came, over their rows. */
-function Place({ program, at, told }: { program: Program; at: number; told: Story }) {
+/** One tool's place in 외부 대화: its name and how many threads came, over their rows. */
+function Place({ sender, at, told }: { sender: Sender; at: number; told: Story }) {
   const { t } = useInterfaceTranslation();
-  const row = threadOf(program, at, told);
+  const row = threadOf(sender, at, told);
   const words = rowWords(row, { live: null, ask: null, resting: null, mission: null, agent: agentProductName(row.agent) ?? "", jobs: {} }, t);
   return (
-    <GlanceGroup name={program.name} end={<span className="shrink-0 tabular-nums">1</span>} label={program.name} data-scene-place={program.name}>
+    <GlanceGroup name={sender.name} end={<span className="shrink-0 tabular-nums">1</span>} label={sender.name} data-scene-place={sender.name}>
       <div className="wns-rise">
         <ThreadRowView number={row.number} title={row.title} mark={<ThreadMark row={row} />} words={words} row={row} onOpen={noop} />
       </div>
