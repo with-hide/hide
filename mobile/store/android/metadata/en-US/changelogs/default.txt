@@ -1,6 +1,6 @@
-- A bot thread runs its own missions, and you answer their questions in the thread.
-- A mission across several repositories names the repository by each pull request.
-- A bot thread shows its title, what it is doing, its model, and the work it opened.
-- See the threads that need you, are unread or are working in one place.
-- After you send a reply, the scroll stays put and a line shows the bot is working.
-- Bold text next to Korean, Chinese or Japanese words shows correctly.
+- Talk with a bot in one conversation; it opens a thread for long work by itself.
+- Ask "what did we decide last time?" and the bot finds it in past talks.
+- The terminal keys add Tab, Shift+Tab and all four arrows.
+- The app no longer drops right after connecting.
+- The conversation no longer jumps while scrolling or hides behind the keyboard.
+- Codex answers lose their stray citation marks.
