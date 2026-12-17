@@ -1810,12 +1810,54 @@ pub(crate) fn keep_newest_agents<T>(entries: &mut Vec<T>) {
     entries.drain(..excess);
 }
 
+/// Leaves out of a stored Desk, read as JSON, what names as an agent a text
+/// that is no kind at all (one a later build's rule allows, or a hand edit),
+/// so the rest of the store reads as it was: the selection and the default
+/// agent fall back to none, and that text's last session and choices go. A
+/// conversation item that names one is dropped on its own
+/// ([`decode_items`]). Answers how many values it left out.
+fn leave_out_what_is_no_kind(file: &mut serde_json::Value) -> usize {
+    use serde_json::Value;
+    let no_kind = |value: Option<&Value>| {
+        value
+            .and_then(Value::as_str)
+            .is_some_and(|id| AdapterId::named(id).is_none())
+    };
+    let mut left_out = 0;
+    for (section, key) in [("selection", "agent"), ("settings", "default_agent")] {
+        if let Some(section) = file.get_mut(section).and_then(Value::as_object_mut)
+            && no_kind(section.get(key))
+        {
+            section.insert(key.to_owned(), Value::Null);
+            left_out += 1;
+        }
+    }
+    for list in ["sessions", "choices"] {
+        if let Some(entries) = file.get_mut(list).and_then(Value::as_array_mut) {
+            let before = entries.len();
+            entries.retain(|entry| !no_kind(entry.get(0)));
+            left_out += before - entries.len();
+        }
+    }
+    left_out
+}
+
 fn decode(bytes: &[u8]) -> Result<Stored, String> {
     // An agent kind is kept as written, whether or not this build speaks
     // with it: which kinds are agents is known only once the definition
     // files are read, after this store, and is asked where one is used.
-    let file: File =
+    let mut file: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| format!("could not be decoded: {error}"))?;
+    let left_out = leave_out_what_is_no_kind(&mut file);
+    if left_out > 0 {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk_store.unknown_agent_left_out",
+            "values": left_out,
+        }));
+    }
+    let file: File =
+        serde_json::from_value(file).map_err(|error| format!("could not be decoded: {error}"))?;
     if file.schema_version != SCHEMA_VERSION {
         return Err(format!(
             "has schema version {}, expected {SCHEMA_VERSION}",
@@ -2184,6 +2226,51 @@ mod tests {
         );
         assert_eq!(written["choices"][0][0], "opencode");
         assert_eq!(written["conversation"]["items"][2]["agent"], "opencode");
+    }
+
+    /// Review round 1 of mission-164: a text that is no kind at all (a later
+    /// build's rule for an id, a hand edit) costs the store only what names
+    /// it. Read as a kind it failed the whole file, and the next save wrote
+    /// the operator's selection, settings and conversation over.
+    #[test]
+    fn a_store_naming_a_text_that_is_no_kind_leaves_only_that_out() {
+        assert!(AdapterId::named("Open Code!").is_none());
+        let mut stored = Stored::default();
+        stored.conversation.push(user(1, "kept"));
+        stored.conversation.push(reply(2, Vec::new()));
+        stored
+            .sessions
+            .push((AdapterId::CLAUDE, "claude-session".into()));
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        value["selection"]["agent"] = "Open Code!".into();
+        value["settings"]["default_agent"] = "Open Code!".into();
+        value["sessions"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(["Open Code!", "ses_1"]));
+        value["choices"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(["Open Code!", {
+                "model_config": null, "models": [], "effort_config": null, "efforts": []
+            }]));
+        let items = value["conversation"]["items"].as_array_mut().unwrap();
+        let mut theirs = items[1].clone();
+        theirs["id"] = 3.into();
+        theirs["agent"] = "Open Code!".into();
+        items.push(theirs);
+
+        let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the store reads");
+
+        assert_eq!(read.selection.agent, None);
+        assert_eq!(read.settings.default_agent, None);
+        assert_eq!(
+            read.sessions,
+            [(AdapterId::CLAUDE, "claude-session".to_owned())]
+        );
+        assert!(read.choices.is_empty());
+        assert_eq!(read.conversation.items.len(), 2);
     }
 
     /// The sessions and choices kept per agent are bounded (the kinds are

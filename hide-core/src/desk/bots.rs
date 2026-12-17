@@ -591,8 +591,9 @@ pub(crate) fn encode(list: &BotList) -> Result<Vec<u8>, String> {
 /// Reads the list, each bot on its own: a bot keeps the agent it names
 /// whether or not this build speaks with it (one Hide stopped supporting, a
 /// newer build's, or one whose definition file is gone), since which kinds
-/// are agents is known only at use; a bot that does not read at all is
-/// dropped alone and said in the log, never the whole list.
+/// are agents is known only at use; one that names a text that is no kind
+/// at all keeps everything but that agent; a bot that does not read at all
+/// is dropped alone and said in the log, never the whole list.
 fn decode(bytes: &[u8]) -> Result<BotList, String> {
     let mut file: Value =
         serde_json::from_slice(bytes).map_err(|error| format!("could not be decoded: {error}"))?;
@@ -617,6 +618,22 @@ fn decode(bytes: &[u8]) -> Result<BotList, String> {
     let total = entries.len();
     let bots: Vec<Bot> = entries
         .into_iter()
+        .map(|mut entry| {
+            let no_kind = |value: Option<&Value>| {
+                value
+                    .and_then(Value::as_str)
+                    .is_some_and(|id| AdapterId::named(id).is_none())
+            };
+            if no_kind(entry.get("agent")) {
+                entry["agent"] = Value::Null;
+            }
+            if let Some(selection) = entry.get_mut("selection").and_then(Value::as_object_mut)
+                && no_kind(selection.get("agent"))
+            {
+                selection.insert("agent".to_owned(), Value::Null);
+            }
+            entry
+        })
         .filter_map(|entry| serde_json::from_value(entry).ok())
         .collect();
     if bots.len() < total {

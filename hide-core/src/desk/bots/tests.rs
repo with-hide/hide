@@ -102,6 +102,34 @@ fn a_read_keeps_each_bot_on_its_own_within_the_caps() {
     assert_eq!(kept["selection"]["agent"], "opencode");
 }
 
+/// Review round 1 of mission-164: a text that is no kind at all (a later
+/// build's rule for an id, a hand edit) costs a bot only its agent, where
+/// read as a kind it dropped the whole bot.
+#[test]
+fn a_bot_naming_a_text_that_is_no_kind_keeps_everything_but_its_agent() {
+    assert!(hide_desk::AdapterId::named("Open Code!").is_none());
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("bots.json");
+    let file = serde_json::json!({"schema_version": 1, "next_id": 3, "bots": [
+        {"id": "b1", "name": "Old", "agent": "Open Code!",
+            "selection": {"agent": "Open Code!"}, "memory": true},
+    ]});
+    std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+
+    let list = restore(&path, &Stored::default()).list;
+
+    let old = list.get("b1").expect("the bot is kept");
+    assert_eq!(
+        (
+            old.name.as_str(),
+            old.agent,
+            old.selection.agent,
+            old.memory
+        ),
+        ("Old", None, None, true)
+    );
+}
+
 /// A file this build cannot read stays for the build that can: the bots
 /// are the default one in memory and nothing is written over it.
 #[test]
