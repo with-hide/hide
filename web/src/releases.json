@@ -37,19 +37,19 @@
           "text": {
             "en": {
               "title": "Call Hide from the Claude app, Codex or any terminal",
-              "line": "Agents on this computer run the hide command directly, with no connection to set up. Say \"ask the investing bot to sum up the news\" and the work lands in that bot's conversation, with who sent it."
+              "line": "Agents on this computer run the hide command directly, no connection needed. Say \"ask the investing bot to sum up the news\" and a thread opens in the bot's Outside talks, naming the program."
             },
             "ko": {
               "title": "Claude 앱, Codex 어디서든 Hide를 불러 보세요",
-              "line": "이 컴퓨터의 에이전트는 연결 없이 hide 명령을 바로 써요. \"투자 봇한테 뉴스 정리 맡겨 줘\"라고 하면 그 봇의 대화로 일이 가고, 누가 보냈는지도 보여요."
+              "line": "이 컴퓨터의 에이전트는 연결 없이 hide 명령을 바로 써요. \"투자 봇한테 뉴스 정리 맡겨 줘\"라고 하면 봇 개요의 외부 대화에 스레드가 열리고, 어느 프로그램에서 보냈는지도 보여요."
             },
             "zh-CN": {
               "title": "在 Claude 应用、Codex 或任何终端里呼叫 Hide 吧",
-              "line": "这台电脑上的智能体无需设置连接，直接使用 hide 命令。说一句“让投资机器人整理新闻”，工作就会进入那个机器人的对话，还会显示是谁发来的。"
+              "line": "这台电脑上的智能体无需设置连接，直接使用 hide 命令。说一句“让投资机器人整理新闻”，机器人概览的外部对话里就会开一个线程，并显示是哪个程序发来的。"
             },
             "ja": {
               "title": "Claude アプリや Codex、どこからでも Hide を呼びましょう",
-              "line": "このコンピューターのエージェントは接続の設定なしで hide コマンドを直接使います。「投資ボットにニュースをまとめてもらって」と言えば、そのボットの会話に仕事が届き、誰が送ったかも表示されます。"
+              "line": "このコンピューターのエージェントは接続の設定なしで hide コマンドを直接使います。「投資ボットにニュースをまとめてもらって」と言えば、ボットの概要の外部の会話にスレッドが開き、どのプログラムから送ったかも表示されます。"
             }
           }
         },
