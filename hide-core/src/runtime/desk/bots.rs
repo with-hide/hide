@@ -621,6 +621,30 @@ impl Runtime {
         project_context(workspace)
     }
 
+    /// The bot's own Memory the hooks of the seat holding `grant` give
+    /// beside its project's (ADR 0068), at every session start, compaction
+    /// and prompt as a project's is; none while the bot's Memory is off, or
+    /// for a grant no seat holds.
+    pub(crate) fn desk_seat_memory(&self, grant: u64) -> Option<crate::memory_hook::Scope> {
+        let (bot, memory) = self.desk_seat_bot(grant)?;
+        let project = memory?
+            .identity(&self.node)
+            .inspect_err(|error| {
+                crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.bot_memory_unread",
+                    "bot": bot, "error": error,
+                }));
+            })
+            .ok()?;
+        Some(crate::memory_hook::Scope {
+            store: self.memory_database_path(),
+            project,
+            task_context: None,
+            briefs: Vec::new(),
+            owner: Some(bot),
+        })
+    }
+
     /// What the Conductor record of a mission Hide Bot thread `thread` makes
     /// keeps of the session it runs (PRD bot-thread-conductor D-20), which a
     /// take of the mission resumes: the session and profile of the process

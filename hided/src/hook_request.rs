@@ -361,14 +361,14 @@ pub(crate) fn memory(
 ) -> Result<Value, Failure> {
     let deadline = Instant::now() + hide_core::memory_hook::WITHIN;
     let mine = |session: &str| (cap.pane_id.clone(), session.to_owned());
-    let (scope, give, brief) = core.hook_scope(
+    let (memory, give, brief) = core.hook_scope(
         &cap.context,
         &cap.pane_id,
         ask.prompt_session().map(mine),
         ask.start_session().map(mine),
         deadline,
     );
-    let scope = scope.map_err(|reason| {
+    let scope = memory.project.map_err(|reason| {
         hide_core::diagnostic!(json!({"component":"memory","kind":"hook.unavailable","pane":cap.pane_id,"device":cap.context.device_id,"reason":reason}));
     });
     // The session's open questions are read beside Memory and left out when
@@ -389,7 +389,13 @@ pub(crate) fn memory(
         deadline,
         brief.map(|brief| move || hide_core::links::session_brief::for_session_start(&brief)),
     );
-    memory_answer(core.state_dir(), scope, ask, deadline, asks, sessions)
+    let answer = hide_core::memory_hook::answer_joined(
+        scope.ok().as_ref(),
+        memory.bot.as_ref(),
+        ask,
+        deadline,
+    );
+    memory_answer(core.state_dir(), answer, ask, asks, sessions)
 }
 
 /// `read` on a thread of its own that ends with it, while Memory is read on
@@ -430,7 +436,8 @@ fn beside(
     }
 }
 
-/// A hook's answer: Memory's context when its scope was found, on a session
+/// A hook's answer: Memory's answer when one was read (`memory`, a Hide Bot
+/// seat's bot's own Memory after its project's, ADR 0068), on a session
 /// start the Hide global instruction whatever Memory answers (off,
 /// unresolved or unreachable; PRD memory-self-improve D-31) and the
 /// Project's other sessions `sessions` reads, and at a prompt the session's
@@ -438,9 +445,8 @@ fn beside(
 /// read is one small bounded file, outside Memory's deadline.
 fn memory_answer(
     state_dir: &std::path::Path,
-    scope: Result<hide_core::memory_hook::Scope, ()>,
+    memory: Option<hide_core::memory_hook::HookContext>,
     ask: &hide_core::memory_hook::Ask,
-    deadline: Instant,
     asks: impl FnOnce() -> Option<String>,
     sessions: impl FnOnce() -> Option<String>,
 ) -> Result<Value, Failure> {
@@ -448,9 +454,6 @@ fn memory_answer(
         .starts_session()
         .then(|| hide_core::global_instruction::for_session(state_dir))
         .flatten();
-    let memory = scope
-        .ok()
-        .map(|scope| hide_core::memory_hook::answer(&scope, ask, deadline));
     let answer = match (memory, global, asks(), sessions()) {
         (Some(memory), global, asks, sessions) => hide_core::memory_hook::HookContext {
             global,
@@ -605,18 +608,10 @@ mod tests {
     #[test]
     fn a_session_start_gets_the_global_instruction_without_memory() {
         let state = tempfile::tempdir().unwrap();
-        let deadline = Instant::now() + hide_core::memory_hook::WITHIN;
         assert_eq!(
-            memory_answer(
-                state.path(),
-                Err(()),
-                &ask("SessionStart"),
-                deadline,
-                || None,
-                || None
-            )
-            .unwrap_err()
-            .0,
+            memory_answer(state.path(), None, &ask("SessionStart"), || None, || None)
+                .unwrap_err()
+                .0,
             "memory_unavailable"
         );
         std::fs::write(
@@ -624,15 +619,8 @@ mod tests {
             "Answer in Korean.\n",
         )
         .unwrap();
-        let answer = memory_answer(
-            state.path(),
-            Err(()),
-            &ask("SessionStart"),
-            deadline,
-            || None,
-            || None,
-        )
-        .unwrap();
+        let answer =
+            memory_answer(state.path(), None, &ask("SessionStart"), || None, || None).unwrap();
         assert_eq!(answer["context"], Value::Null);
         assert_eq!(answer["outcome"], "unavailable");
         assert!(
@@ -650,9 +638,8 @@ mod tests {
         assert_eq!(
             memory_answer(
                 state.path(),
-                Err(()),
+                None,
                 &ask("UserPromptSubmit"),
-                deadline,
                 || None,
                 || None
             )
@@ -667,12 +654,10 @@ mod tests {
     #[test]
     fn a_prompt_gets_its_open_questions_without_memory() {
         let state = tempfile::tempdir().unwrap();
-        let deadline = Instant::now() + hide_core::memory_hook::WITHIN;
         let answer = memory_answer(
             state.path(),
-            Err(()),
+            None,
             &ask("UserPromptSubmit"),
-            deadline,
             || Some("<hide-open-questions>".to_owned()),
             || None,
         )
@@ -686,12 +671,10 @@ mod tests {
     #[test]
     fn a_session_start_gets_the_projects_other_sessions_without_memory() {
         let state = tempfile::tempdir().unwrap();
-        let deadline = Instant::now() + hide_core::memory_hook::WITHIN;
         let answer = memory_answer(
             state.path(),
-            Err(()),
+            None,
             &ask("SessionStart"),
-            deadline,
             || None,
             || Some("<hide-project-sessions>".to_owned()),
         )
@@ -699,5 +682,47 @@ mod tests {
         assert_eq!(answer["context"], Value::Null);
         assert_eq!(answer["global"], Value::Null);
         assert_eq!(answer["sessions"], "<hide-project-sessions>");
+    }
+
+    /// ADR 0068: a seat whose bot has no default project is answered its
+    /// bot's own Memory, beside the global instruction, as Memory read and
+    /// not as unavailable; its start then owes nothing.
+    #[test]
+    fn a_seat_with_no_project_gets_its_bot_s_memory_with_the_global_instruction() {
+        let state = tempfile::tempdir().unwrap();
+        std::fs::write(
+            hide_kit::layout::global_instruction(state.path()),
+            "Answer in Korean.\n",
+        )
+        .unwrap();
+        let bot = hide_core::memory_hook::HookContext {
+            context: Some("<hide-memory-index>\nBot Memory index\nb1:m1 Deploys go from release\n</hide-memory-index>\n".to_owned()),
+            outcome: hide_memory::hook::HookOutcome::Provided { count: 1 },
+            global: None,
+            asks: None,
+            sessions: None,
+        };
+        let answer = memory_answer(
+            state.path(),
+            Some(bot),
+            &ask("SessionStart"),
+            || None,
+            || None,
+        )
+        .unwrap();
+        assert!(
+            answer["context"]
+                .as_str()
+                .unwrap()
+                .contains("\nb1:m1 Deploys go from release\n")
+        );
+        assert_eq!(answer["outcome"], "provided");
+        assert_eq!(answer["count"], 1);
+        assert!(
+            answer["global"]
+                .as_str()
+                .unwrap()
+                .contains("Answer in Korean.")
+        );
     }
 }

@@ -314,6 +314,14 @@ impl AdapterId {
         }
     }
 
+    /// Whether its own hooks give its session Memory at each start,
+    /// compaction and prompt: one of the catalog's agents that declares
+    /// Memory. A seat of any other is given its bot's Memory in its first
+    /// message instead (ADR 0068).
+    pub fn memory_by_hooks(self) -> bool {
+        self.catalog().is_some_and(|row| row.memory.is_some())
+    }
+
     /// Whether Desk speaks ACP with it now: one of the catalog's agents, or
     /// one a definition file adds as last read. A kind that is neither is an
     /// unknown agent, kept by its name alone.
@@ -861,6 +869,30 @@ pub(crate) mod tests {
         });
         *INSTALLED;
         AdapterId::named("echo").unwrap()
+    }
+
+    /// ADR 0068: the agents whose own hooks give a session Memory, so a
+    /// seat's bot's Memory comes there and not in its first message: every
+    /// catalog agent that declares Memory; Grok declares none, and an agent a
+    /// definition file adds runs no Hide hook.
+    #[test]
+    fn the_agents_whose_hooks_give_memory_are_the_catalog_s_that_declare_it() {
+        for (adapter, by_hooks) in [
+            (AdapterId::CLAUDE, true),
+            (AdapterId::CODEX, true),
+            (AdapterId::PI, true),
+            (AdapterId::OMP, true),
+            (AdapterId::ANTIGRAVITY, true),
+            (AdapterId::GROK, false),
+            (with_an_added_agent(), false),
+        ] {
+            assert_eq!(adapter.memory_by_hooks(), by_hooks, "{}", adapter.as_str());
+        }
+        assert_eq!(
+            AdapterId::builtins().count(),
+            6,
+            "a new agent takes its row above"
+        );
     }
 
     /// A thread that keeps a table of its own hands a read to no other

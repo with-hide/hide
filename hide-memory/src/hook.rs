@@ -184,6 +184,23 @@ pub fn context_until<E>(
 where
     E: Fn() -> bool + Clone + Send + 'static,
 {
+    context_within(store_path, project, request, expired, RENDERED_TOKEN_LIMIT)
+}
+
+/// [`context_until`] rendered within `limit` estimated tokens rather than
+/// the whole [`RENDERED_TOKEN_LIMIT`]: a reader shown two Memories in one
+/// answer shares that one quota between them (a Hide Bot seat, hide-core's
+/// `memory_hook::answer_seat`). The least salient cards give way first.
+pub fn context_within<E>(
+    store_path: &Path,
+    project: &hide_project::ProjectIdentity,
+    request: HookRequest<'_>,
+    expired: E,
+    limit: usize,
+) -> HookContext
+where
+    E: Fn() -> bool + Clone + Send + 'static,
+{
     let base = || HookContext::without(HookOutcome::Unavailable);
     let deadline = || HookContext::without(HookOutcome::Deadline);
     // Only the operator's own words find a prompt's cards: what the agent
@@ -275,7 +292,7 @@ where
         if preview
             .context
             .as_deref()
-            .is_some_and(|text| estimated_tokens(text) <= RENDERED_TOKEN_LIMIT)
+            .is_some_and(|text| estimated_tokens(text) <= limit)
         {
             break;
         }
