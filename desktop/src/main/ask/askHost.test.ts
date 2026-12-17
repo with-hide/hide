@@ -1181,6 +1181,17 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     host.cool();
   });
 
+  // Operator, 2026-12-18: checked again, the desk Hide stood as an empty window, its page told nothing after the null.
+  it("draws Hide again when it is put back on the screen", () => {
+    const { host } = setup();
+    host.warm();
+    host.setDeskShown(false);
+    host.setDeskShown(true);
+    const states = desk()!.sent.filter(([channel]) => channel === DESK_HIDE_STATE_CHANNEL).map(([, state]) => state as { pose: string } | null);
+    expect(states.at(-1)?.pose).toBe("rest");
+    host.cool();
+  });
+
   // Operator, 2026-12-17: picked -> Esc -> nothing picked, still picking -> Esc -> hidden.
   it("drops the pick alone on Escape, picking on, and hides the window on the next", async () => {
     const { host, click, ask, updates, drag } = setup();

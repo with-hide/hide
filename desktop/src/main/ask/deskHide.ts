@@ -279,6 +279,9 @@ export class DeskHide {
     clearInterval(this.waking);
     const window = this.window;
     if (!window || window.isDestroyed()) return;
+    // The page drew nothing from here: what it is told next is told again, or turned back on it would stand empty
+    // (2026-12-18, `화면 위에 Hide 보이기` turned off and on again).
+    this.told = "";
     window.webContents.send(DESK_HIDE_STATE_CHANNEL, null);
     window.hide();
     this.pointer?.rest();
