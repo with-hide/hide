@@ -1043,24 +1043,31 @@ export class AskHost {
    * room, and nothing of it comes back until the next press.
    */
   private close(why: "escape" | "page" | "load_failed" | "page_gone" | "displays"): void {
-    this.endPicking(why);
-    this.letGo();
     this.closePill();
-    if (this.askOut()) this.putAway(this.ask!);
+    // The pick ends inside: Hide's main window must not take the keyboard while its overlay and the window go.
+    this.keyboard.away(() => {
+      this.endPicking(why);
+      this.letGo();
+      if (this.askOut()) this.hideAsk(this.ask!);
+    }, () => this.overlaysParked());
   }
 
   /** The operator folded the small window (`–`): the pill stands for it, saying what its conversation does, until its `×`. */
   private fold(): void {
-    this.endPicking("fold");
-    this.letGo();
-    if (!this.askOut()) return;
+    if (!this.askOut()) {
+      this.endPicking("fold");
+      return this.letGo();
+    }
     const ask = this.ask!;
     const where = screen.getDisplayMatching(ask.getBounds()).workArea;
+    this.folded = true;
+    // The pick ends inside: Hide's main window must not take the keyboard while its overlay and the window go.
     this.keyboard.away(() => {
+      this.endPicking("fold");
+      this.letGo();
       this.hideAsk(ask);
       this.pill.show(pillState(this.activity), where);
-    });
-    this.folded = true;
+    }, () => this.overlaysParked());
     this.deps.log.event("ask.window_folded", {});
   }
 
@@ -1181,11 +1188,13 @@ export class AskHost {
    * foreground back to that app (hiding leaves it with the unseen window, and letting go of it hands it to whatever
    * stands topmost, measured 2026-12-15).
    */
-  private putAway(ask: BrowserWindow): void {
-    this.keyboard.away(() => this.hideAsk(ask));
+
+  /** Once every overlay a pick that ended is putting away is away: Hide hiding before then brought its main window forward (measured 2026-12-17). */
+  private overlaysParked(): Promise<unknown> {
+    return Promise.all(this.overlays.map((overlay) => overlay.parked));
   }
 
-  /** The small window out of sight, the keyboard where `putAway` or `fold` sends it. */
+  /** The small window out of sight, the keyboard where `close` or `fold` sends it. */
   private hideAsk(ask: BrowserWindow): void {
     ask.setOpacity(0);
     if (process.platform === "win32") ask.minimize();
@@ -1358,7 +1367,7 @@ export class AskHost {
       // macOS would push a window whose shadow reaches under the menu bar down, and the card with it.
       enableLargerThanScreen: true,
       resizable: false,
-      // Windows puts it away by minimizing it (`putAway`).
+      // Windows puts it away by minimizing it (`hideAsk`).
       minimizable: process.platform === "win32",
       maximizable: false,
       fullscreenable: false,

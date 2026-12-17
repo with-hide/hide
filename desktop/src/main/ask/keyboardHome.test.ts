@@ -48,12 +48,18 @@ function world(platform: NodeJS.Platform = "darwin") {
 }
 
 describe("KeyboardHome", () => {
-  it("gives the keyboard back to the app the operator was in after a press on a small window, its main window unable to take it meanwhile", () => {
+  it("gives the keyboard back to the app the operator was in after a press on a small window, once what goes away on its own went, its main window unable to take it meanwhile", async () => {
     const { home, steps, focus, settle, main, small } = world();
     focus(small);
     home.pressed();
     expect(home.handsToHide).toBe(true);
-    home.away(() => steps.push("take"));
+    let parked: () => void = () => undefined;
+    const pending = new Promise<void>((resolve) => (parked = resolve));
+    home.away(() => steps.push("take"), () => pending);
+    await Promise.resolve();
+    expect(steps).toEqual(["main:unfocusable", "take"]);
+    parked();
+    await new Promise((resolve) => setImmediate(resolve));
     expect(steps).toEqual(["main:unfocusable", "take", "hide"]);
     settle();
     expect(steps.slice(3)).toEqual(["main:focusable", "unhide"]);
@@ -97,13 +103,14 @@ describe("KeyboardHome", () => {
     expect(windows.steps).toEqual(["take"]);
   });
 
-  it("comes back when what it takes away throws, and leaves a window that went meanwhile alone", () => {
+  it("comes back when what it takes away throws, and leaves a window that went meanwhile alone", async () => {
     const { home, steps, focus, settle, main, pill } = world();
     focus(pill);
     home.pressed();
     expect(() => home.away(() => { throw new Error("gone"); })).toThrow("gone");
+    await new Promise((resolve) => setImmediate(resolve));
     main.destroyed = true;
     settle();
-    expect(steps).toEqual(["main:unfocusable", "unhide"]);
+    expect(steps).toEqual(["main:unfocusable", "hide", "unhide"]);
   });
 });

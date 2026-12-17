@@ -1210,15 +1210,18 @@ describe("folding the small window into its pill, and closing it", () => {
     // The click on the overlay brought Hide in front: folding gives the keyboard back.
     world.steps = [];
     fold();
-    // The pill shows (`window`) before Hide hides, and comes back with it.
-    expect(world.steps).toEqual(["focusable:false", "window", "app-hide"]);
+    // The pill shows (`window`) at once; Hide hides once the pick's overlay is put away, and comes back without being in front.
+    expect(world.steps).toEqual(["focusable:false", "window"]);
+    for (const overlay of world.windows.filter((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pick-preload.js"))) world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay.webContents }, "cleared", 0, 0);
     await new Promise((resolve) => setImmediate(resolve));
-    expect(world.steps.slice(3)).toEqual(["focusable:true", "unhideWithoutActivation"]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(world.steps.slice(2)).toEqual(["app-hide", "focusable:true", "unhideWithoutActivation"]);
     // A press on the pill brought Hide in front; its × then.
     world.ipc.get(PILL_PRESS_CHANNEL)!(pillEvent(), "start");
     world.steps = [];
     world.ipc.get(PILL_CLOSE_CHANNEL)!(pillEvent());
-    expect(world.steps).toEqual(["focusable:false", "app-hide"]);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(world.steps.slice(0, 2)).toEqual(["focusable:false", "app-hide"]);
     await new Promise((resolve) => setImmediate(resolve));
     expect(world.steps.slice(2)).toEqual(["focusable:true", "unhideWithoutActivation"]);
     expect([main.focusable, pill()!.visible]).toEqual([true, false]);

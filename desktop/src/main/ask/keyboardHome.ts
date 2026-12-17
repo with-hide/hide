@@ -68,21 +68,28 @@ export class KeyboardHome {
     return this.pressedOurs && !this.inHide;
   }
 
-  /** Runs `take`, which takes a small window away, with the keyboard going back to the app the operator was in. */
-  away(take: () => void): void {
+  /**
+   * Runs `take`, which takes a small window away (and may show the pill), with the keyboard going back to the app the
+   * operator was in once `settled` (asked after `take`), which holds what is still going away on its own (a pick's overlay being put away):
+   * Hide's other windows cannot take the keyboard from now until then.
+   */
+  away(take: () => void, settled: () => Promise<unknown> = () => Promise.resolve()): void {
     if (!this.handsToHide) return take();
     this.pressedOurs = false;
     this.deps.log.event("ask.keyboard_back", {});
     const others = this.deps.windows().filter((window) => !window.isDestroyed() && !this.deps.ours(window) && window.isFocusable());
     for (const window of others) window.setFocusable(false);
-    try {
-      take();
+    const back = () => {
       this.deps.app.hide();
-    } finally {
       this.deps.later(() => {
         for (const window of others) if (!window.isDestroyed()) window.setFocusable(true);
         this.deps.unhide();
       });
+    };
+    try {
+      take();
+    } finally {
+      void settled().then(back, back);
     }
   }
 }
