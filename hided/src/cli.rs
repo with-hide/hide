@@ -1621,26 +1621,37 @@ fn memory(
     if json {
         crate::cli_answer::print(&serde_json::json!({"ok": true, "value": answer["result"]}));
     } else {
-        print!("{}", memory_text(command, &answer["result"]));
+        print!(
+            "{}",
+            memory_text(command, &answer["result"], &jiff::tz::TimeZone::system())
+        );
     }
     Ok(())
 }
 
+/// What a memory command answered, as text; a card's times in `zone`, the
+/// caller's, as `hide thread search` writes its matches' times.
 fn memory_text(
     command: &hide_core::memory_command::MemoryCommand,
     result: &serde_json::Value,
+    zone: &jiff::tz::TimeZone,
 ) -> String {
     use hide_core::memory_command::MemoryCommand;
     let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
     match command {
         MemoryCommand::Show { .. } => {
             // When the card was learned, and last changed when that differs.
-            let dated = match (text(&result["learned_at"]), text(&result["updated_at"])) {
-                (learned, _) if learned.is_empty() => String::new(),
-                (learned, updated) if updated.is_empty() || updated == learned => {
-                    format!(" · learned {learned}")
+            let at = |field: &str| {
+                result[field]
+                    .as_u64()
+                    .map(|ms| hide_core::automations::local_minute(ms, zone))
+            };
+            let dated = match (at("learned_at_unix_ms"), at("updated_at_unix_ms")) {
+                (Some(learned), Some(updated)) if updated != learned => {
+                    format!(" · learned {learned}, updated {updated}")
                 }
-                (learned, updated) => format!(" · learned {learned}, updated {updated}"),
+                (Some(learned), _) => format!(" · learned {learned}"),
+                (None, _) => String::new(),
             };
             let mut lines = vec![
                 format!(
@@ -5282,13 +5293,15 @@ mod tests {
                 "sources": 2, "operator_sources": 1,
                 "cited_paths": ["docs/TESTING.md"],
             }),
+            &jiff::tz::TimeZone::UTC,
         );
         assert_eq!(
             shown,
             "m3 · rule · active · 2 sources, 1 from the operator\nTests run with nextest\n\nRun tests with nextest.\nFiles: docs/TESTING.md\n"
         );
         // Mission-163 fix ③: a card says when it was learned and changed.
-        let dated = |learned: &str, updated: &str| {
+        // 2026-12-10 09:00 and 2026-12-16 18:30, UTC.
+        let dated = |learned: u64, updated: u64| {
             memory_text(
                 &MemoryCommand::Show {
                     number: 1,
@@ -5297,16 +5310,17 @@ mod tests {
                 &serde_json::json!({
                     "card": "b1:m1", "title": "Room", "kind": "rule", "state": "active",
                     "body": "502", "sources": 1, "operator_sources": 1,
-                    "learned_at": learned, "updated_at": updated,
+                    "learned_at_unix_ms": learned, "updated_at_unix_ms": updated,
                 }),
+                &jiff::tz::TimeZone::UTC,
             )
         };
         assert!(
-            dated("2026-12-10 09:00", "2026-12-16 18:30").starts_with(
+            dated(1_796_893_200_000, 1_797_445_800_000).starts_with(
                 "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00, updated 2026-12-16 18:30\n"
             )
         );
-        assert!(dated("2026-12-10 09:00", "2026-12-10 09:00").starts_with(
+        assert!(dated(1_796_893_200_000, 1_796_893_200_000).starts_with(
             "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00\n"
         ));
         let compared = memory_text(
@@ -5325,6 +5339,7 @@ mod tests {
                     "operator_at_unix_ms": 2, "source_session": "s-1",
                 },
             }),
+            &jiff::tz::TimeZone::UTC,
         );
         assert_eq!(
             compared,
@@ -5337,7 +5352,8 @@ mod tests {
                     number: 6,
                     reason: "Guide unavailable".into()
                 },
-                &serde_json::json!({"card":"m6","outcome":"skipped"})
+                &serde_json::json!({"card":"m6","outcome":"skipped"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "m6 goes back to Memory's questions with its reason. Other cards stay in the shared pull request; retry continues the same branch.\n"
         );
@@ -5348,12 +5364,17 @@ mod tests {
                     branch: "feat/overview".into(),
                     path: "docs/UI_BEHAVIOR.md".into()
                 },
-                &serde_json::json!({"card":"m6","outcome":"building","branch":"feat/overview","path":"docs/UI_BEHAVIOR.md"})
+                &serde_json::json!({"card":"m6","outcome":"building","branch":"feat/overview","path":"docs/UI_BEHAVIOR.md"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "m6 goes into docs/UI_BEHAVIOR.md with the pull request of feat/overview; this attempt ends without one.\n"
         );
         assert_eq!(
-            memory_text(&search, &serde_json::json!({"cards": []})),
+            memory_text(
+                &search,
+                &serde_json::json!({"cards": []}),
+                &jiff::tz::TimeZone::UTC
+            ),
             "No card matches.\n"
         );
         let add = MemoryCommand::Add { text: "x".into() };
@@ -5363,21 +5384,24 @@ mod tests {
                 &serde_json::json!({"outcomes": [
                     {"outcome": "outranked", "card": "m1"},
                     {"outcome": "already_added", "card": "m2"},
-                ]})
+                ]}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Not used: m1 is based on the operator's own words and stays in use; this text is kept in its history.\nAlready added as m2.\n"
         );
         assert_eq!(
             memory_text(
                 &MemoryCommand::Forget { number: 5 },
-                &serde_json::json!({"card": "m5", "outcome": "forgotten"})
+                &serde_json::json!({"card": "m5", "outcome": "forgotten"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Forgot m5. Undo: hide memory undo m5\n"
         );
         assert_eq!(
             memory_text(
                 &MemoryCommand::Undo { number: 5 },
-                &serde_json::json!({"card": "m5", "outcome": "removed"})
+                &serde_json::json!({"card": "m5", "outcome": "removed"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Removed m5.\n"
         );
@@ -5387,7 +5411,8 @@ mod tests {
                     number: 5,
                     reason: "x".into()
                 },
-                &serde_json::json!({"card": "m5", "outcome": "held", "expires_at": "2026-10-24 09:00 UTC"})
+                &serde_json::json!({"card": "m5", "outcome": "held", "expires_at": "2026-10-24 09:00 UTC"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Held m5: Hide stops giving it until this conversation is analyzed, at the latest 2026-10-24 09:00 UTC. Release: hide memory release m5\n"
         );
@@ -5395,6 +5420,7 @@ mod tests {
             memory_text(
                 &MemoryCommand::Release { number: 5 },
                 &serde_json::json!({"card": "m5", "outcome": "released", "caller": caller, "report": report}),
+                &jiff::tz::TimeZone::UTC,
             )
         };
         assert_eq!(
@@ -5420,6 +5446,7 @@ mod tests {
                 "operator_sources": 1, "title": "Commits", "body": "Write commits in Korean",
                 "hold": {"reason": "English now", "reported_at": "2026-10-17 09:00 UTC", "expires_at": "2026-10-24 09:00 UTC"},
             }),
+            &jiff::tz::TimeZone::UTC,
         );
         assert!(
             shown.contains("Held: an agent reported it stale at 2026-10-17 09:00 UTC"),

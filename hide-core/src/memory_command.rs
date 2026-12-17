@@ -970,13 +970,11 @@ fn live_cards(store: &MemoryStore, project_id: &str, batch_id: &str) -> Result<V
     Ok(live)
 }
 
-/// A card as `hide memory show` and its lists answer it, with the wall
-/// times, in this machine's zone, it was learned and last changed, written
-/// as an automation's times are, so an agent can say how old a decision is
+/// A card as `hide memory show` and its lists answer it, with when it was
+/// learned and last changed, which the command line writes in the caller's
+/// zone as a search's times are, so an agent can say how old a decision is
 /// (mission-163 fix ③).
 fn card(item: &MemoryItem, owner: Option<&str>) -> Value {
-    let zone = jiff::tz::TimeZone::system();
-    let local = |unix_ms| crate::automations::local_minute(unix_ms, &zone);
     json!({
         "card": hide_memory::owned_card_name(owner, item.number),
         "title": item.title,
@@ -987,8 +985,8 @@ fn card(item: &MemoryItem, owner: Option<&str>) -> Value {
         "operator_sources": item.human_source_count,
         "cited_paths": item.cited_paths,
         "verifying": item.verifying,
-        "learned_at": local(item.learned_at_unix_ms),
-        "updated_at": local(item.updated_at_unix_ms),
+        "learned_at_unix_ms": item.learned_at_unix_ms,
+        "updated_at_unix_ms": item.updated_at_unix_ms,
     })
 }
 
@@ -1909,6 +1907,15 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((item.pull_count, item.provided_session_count), (1, 1));
+        // When it was learned and last changed, for the command line to date.
+        assert_eq!(
+            (&card["learned_at_unix_ms"], &card["updated_at_unix_ms"]),
+            (
+                &json!(item.learned_at_unix_ms),
+                &json!(item.updated_at_unix_ms)
+            )
+        );
+        assert!(item.learned_at_unix_ms > 0);
 
         assert_eq!(
             fixture.run(
