@@ -61,19 +61,19 @@
           "text": {
             "en": {
               "title": "Let an AI assistant running elsewhere work with your bot",
-              "line": "Paste the sentence from a bot's Overview into an AI on another computer or server: it installs only the hide command and works with that one bot. Approvals stay yours."
+              "line": "Paste the sentence from a bot's Overview into an AI assistant such as Pickle, Muse or Claude Duet: it installs only the hide command and works with that one bot. Approvals stay yours."
             },
             "ko": {
               "title": "다른 곳에서 도는 AI 비서도 봇과 일하게 해 보세요",
-              "line": "봇 개요의 연결 문장을 다른 컴퓨터나 서버의 AI에 붙여 넣으면, hide 명령만 설치하고 그 봇하고만 일해요. 승인은 계속 내가 해요."
+              "line": "피클, Muse, Claude Duet 같은 AI 비서에 봇 개요의 연결 문장을 붙여 넣으면, hide 명령만 설치하고 그 봇하고만 일해요. 승인은 계속 내가 해요."
             },
             "zh-CN": {
               "title": "让在别处运行的 AI 助手也和机器人一起工作吧",
-              "line": "把机器人概览里的连接语句粘贴给另一台电脑或服务器上的 AI，它只需安装 hide 命令，就能只和这个机器人一起工作。批准仍由你来做。"
+              "line": "把机器人概览里的连接语句粘贴给 Pickle、Muse、Claude Duet 等 AI 助手，它只需安装 hide 命令，就能只和这个机器人一起工作。批准仍由你来做。"
             },
             "ja": {
               "title": "ほかの場所で動く AI アシスタントもボットと働かせましょう",
-              "line": "ボットの概要にある接続の文を別のコンピューターやサーバーの AI に貼り付けると、hide コマンドだけを入れてそのボットとだけ働きます。承認はこれまでどおりあなたが行います。"
+              "line": "ボットの概要にある接続の文を Pickle、Muse、Claude Duet などの AI アシスタントに貼り付けると、hide コマンドだけを入れてそのボットとだけ働きます。承認はこれまでどおりあなたが行います。"
             }
           }
         }
