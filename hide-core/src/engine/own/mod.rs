@@ -5305,7 +5305,7 @@ mod tests {
         let holders = Arc::new(Holders::default());
         holders.idle_shell(41, "zsh");
         let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
-        engine.set_agent_definitions(crate::test_copies::install());
+        engine.set_agent_definitions(crate::test_tables::install());
         let (_, _, shown) = engine
             .create_workspace(WAIT, "/w", "w", true, Env::new())
             .unwrap();
@@ -5346,7 +5346,7 @@ mod tests {
         let holders = Arc::new(Holders::default());
         holders.idle_shell(41, "zsh");
         let engine = OwnEngine::new(Arc::clone(&holders) as Arc<dyn PaneHolders>);
-        engine.set_agent_definitions(crate::test_copies::install());
+        engine.set_agent_definitions(crate::test_tables::install());
         let (_, _, pane) = engine
             .create_workspace(WAIT, "/w", "w", true, Env::new())
             .unwrap();

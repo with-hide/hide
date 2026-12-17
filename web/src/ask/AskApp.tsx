@@ -16,6 +16,7 @@
 import { ArrowUpRightIcon, CrosshairIcon, MinusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { agentProductName } from "../agentAdapters";
+import { useAnswerTurn } from "../answerTurn";
 import { useAppearance } from "../appearance";
 import { createActions } from "../actions";
 import { useDeskTyping } from "../deskTyping";
@@ -671,7 +672,9 @@ function AskConversation({ row, named, dispatch, press, onOpenHide }: { row: Des
   useShownHere(dispatch, drawn ? row.number : null, press);
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
   const working = useMemo(() => threadTurnLine(liveTurn, row, asks, read.page?.queued[0]?.at_ms ?? null), [liveTurn, row, asks, read.page]);
-  const liveAnswer = useMemo<DeskLiveAnswer | null>(() => (liveTurn ? { text: liveTurn.text, lines: liveTurn.lines, cut: liveTurn.lines_cut, compactions: liveTurn.compactions, mentions: liveTurn.mentions, missions: liveTurn.missions, automations: liveTurn.automations } : working ? NOT_BEGUN : null), [liveTurn, working]);
+  // The answer stays on its line from its last written word to the stored reply the page reads after the turn's end.
+  const answer = useAnswerTurn(row.number, liveTurn, row.rev, read.page?.row.rev ?? null);
+  const liveAnswer = useMemo<DeskLiveAnswer | null>(() => (answer ? { text: answer.text, lines: answer.lines, cut: answer.lines_cut, compactions: answer.compactions, mentions: answer.mentions, missions: answer.missions, automations: answer.automations } : working ? NOT_BEGUN : null), [answer, working]);
   const face = rowBotFace(row, desk);
   const writer = useMemo(() => ({ face, name: face.name || t("desk.name"), agent: read.page?.agent ?? row.agent }), [face, read.page?.agent, row.agent, t]);
   const scroller = useRef<HTMLDivElement>(null);

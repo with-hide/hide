@@ -418,6 +418,13 @@ pub fn agent_definitions(home: &Path) -> PathBuf {
     hide_home(home).join("agents")
 }
 
+/// Where Settings › Agents' 빼기 puts an operator's definition file, inside
+/// [`agent_definitions`] and never read as one (`crate::agent_definitions::remove`):
+/// the file is kept, and put back by its 되돌리기 or by moving it back.
+pub fn agent_definitions_removed(home: &Path) -> PathBuf {
+    agent_definitions(home).join("removed")
+}
+
 /// The Hide global instruction every session started in a Hide pane receives
 /// at its start, in every Project (PRD memory-self-improve D-23, D-29): Hide's
 /// own file, which the operator may edit and the core writes for a fix the

@@ -419,9 +419,7 @@ impl Runtime {
             .threads
             .line(thread)
             .and_then(|line| line.bot.as_deref());
-        let mut seat = self.desk_bot_seat_of(self.desk.bots.owner(named));
-        seat.brief.conversation = self.desk.threads.exempt(thread);
-        seat
+        self.desk_bot_seat_of(self.desk.bots.owner(named))
     }
 
     /// What a session of bot `bot` takes from it, a new post's opened ahead
@@ -439,7 +437,6 @@ impl Runtime {
                 })
         });
         let brief = hide_desk::BotBrief {
-            conversation: false,
             name: (!bot.is_default()).then(|| bot.name.clone()),
             words: bot.words.clone(),
             project,
@@ -622,6 +619,30 @@ impl Runtime {
             None => self.desk_bot_registered_project(self.desk_grant_post(grant)?)?,
         };
         project_context(workspace)
+    }
+
+    /// The bot's own Memory the hooks of the seat holding `grant` give
+    /// beside its project's (ADR 0068), at every session start, compaction
+    /// and prompt as a project's is; none while the bot's Memory is off, or
+    /// for a grant no seat holds.
+    pub(crate) fn desk_seat_memory(&self, grant: u64) -> Option<crate::memory_hook::Scope> {
+        let (bot, memory) = self.desk_seat_bot(grant)?;
+        let project = memory?
+            .identity(&self.node)
+            .inspect_err(|error| {
+                crate::diagnostic!(json!({
+                    "component": "desk", "kind": "desk.bot_memory_unread",
+                    "bot": bot, "error": error,
+                }));
+            })
+            .ok()?;
+        Some(crate::memory_hook::Scope {
+            store: self.memory_database_path(),
+            project,
+            task_context: None,
+            briefs: Vec::new(),
+            owner: Some(bot),
+        })
     }
 
     /// What the Conductor record of a mission Hide Bot thread `thread` makes

@@ -417,7 +417,8 @@ function DeskRoomView({ actions, room, chat, unfolded }: { actions: Actions; roo
   const treeHead = tree && scope ? <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name={treeName} label={`${treeLabel} · ${scope.checkout.path}`} files={treeBack} data-desk-list-head="tree" /> : null;
   const views = here && place.left?.views ? <ThreadViews outputs={here.list.views?.all ?? NO_OUTPUTS} more={here.list.views?.more ?? false} origin={origin} onOpen={here.openOutput} /> : null;
   const narrow = useUiStore((s) => s.deskNarrow);
-  const side = rightSide(place, glanceFolded(place, lane.bot_sides?.[place.bot]?.glance_folded ?? false, narrow));
+  const glanceKept = lane.bot_sides?.[place.bot]?.glance_folded ?? false;
+  const side = rightSide(place, glanceFolded(place, glanceKept, narrow));
   const sideLook: BoxLook = narrow ? "only" : unfolded === "side" ? "open" : "folded";
   // A session at the left keeps Escape for itself (its ■, its terminal), so it is no Escape layer and Escape never folds
   // it (keyboard.ts); its `✕`, the dim and ⌘E do. The desk's tabs dim the rest and Escape hides them first; they are
@@ -441,6 +442,7 @@ function DeskRoomView({ actions, room, chat, unfolded }: { actions: Actions; roo
       widths={lane}
       expanded={place.left?.expanded ?? false}
       glance={side === "glance"}
+      folded={glanceKept}
       side={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "automation" && place.automation !== null ? <DeskAutomationSide key={place.automation} id={place.automation} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} look={sideLook} actions={actions} room={room} onThread={onThread} /> : side === "start" && place.start !== null ? <DeskStartView key={startBox(place.start)} start={place.start} botId={place.bot} look={sideLook} actions={actions} room={room} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} bot={place.bot} /> : null}
       panel={shown ? (
         <DeskDeskView view={view} actions={deskActions} scope={tree ? scope : null} treeHead={treeHead} column={column} rail={rail} lane={lane} onColumn={(change) => actions.deskListColumn(change)} expanded={place.left?.expanded ?? false} session={session}>

@@ -26,8 +26,10 @@
 //! box answers ([`crate::permission`]).
 
 use std::borrow::Cow;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeSet;
 use std::ffi::OsString;
+use std::marker::PhantomData;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
@@ -134,23 +136,33 @@ fn added_of(definitions: &[Definition]) -> Arc<[Added]> {
 /// `None` until a read of the definitions has been handed in.
 static ADDED: RwLock<Option<Arc<[Added]>>> = RwLock::new(None);
 
+thread_local! {
+    /// Whether this thread keeps a table of its own ([`own_added`]).
+    static OWNS: Cell<bool> = const { Cell::new(false) };
+    /// That table: `None` until a read is handed in, as the process's is.
+    static OWN: RefCell<Option<Arc<[Added]>>> = const { RefCell::new(None) };
+}
+
 /// The agents definition files add to Desk's as this process knows them:
 /// the ones of the last read handed in ([`replace_added`]), and the
-/// built-in files' before any.
+/// built-in files' before any. A thread that keeps a table of its own
+/// ([`own_added`]) reads that one.
 fn added() -> Arc<[Added]> {
     static BUILTIN: LazyLock<Arc<[Added]>> = LazyLock::new(|| added_of(definition::builtins()));
-    ADDED
-        .read()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
-        .unwrap_or_else(|| Arc::clone(&BUILTIN))
+    let held = if OWNS.get() {
+        OWN.with_borrow(Clone::clone)
+    } else {
+        ADDED.read().unwrap_or_else(PoisonError::into_inner).clone()
+    };
+    held.unwrap_or_else(|| Arc::clone(&BUILTIN))
 }
 
 /// Replaces the agents definition files add to Desk's with the ones
 /// `definitions` hold. The core hands in each read of the definition folder
 /// whole, beside `hide_agent_adapter::replace_copies`, so an edited or
 /// removed file takes effect on the next read and nothing of an earlier one
-/// stays; the folder's own caps bound the table. Answers what moved.
+/// stays; the folder's own caps bound the table. Answers what moved. A
+/// thread that keeps a table of its own ([`own_added`]) replaces that one.
 pub fn replace_added(definitions: &[Definition]) -> AddedMoved {
     let next = added_of(definitions);
     let before = added();
@@ -164,8 +176,48 @@ pub fn replace_added(definitions: &[Definition]) -> AddedMoved {
         started: started.into_iter().collect(),
         words: before != next,
     };
-    *ADDED.write().unwrap_or_else(PoisonError::into_inner) = Some(next);
+    if OWNS.get() {
+        OWN.set(Some(next));
+    } else {
+        *ADDED.write().unwrap_or_else(PoisonError::into_inner) = Some(next);
+    }
     moved
+}
+
+/// Gives this thread a table of its own until the answer is dropped: from
+/// here the thread replaces and reads that one, which holds the built-in
+/// files' agents until a read is handed in, as a process's does, and which
+/// no other thread reads.
+///
+/// For a test that hands in a read of the definitions: `cargo test` runs a
+/// binary's tests as threads of one process, so the process's table is
+/// every other test's too, and one test's agent was on another's bar.
+///
+/// # Panics
+///
+/// When the thread already keeps a table of its own: the first to be
+/// dropped would hand the thread back to the process's table under the
+/// other.
+#[doc(hidden)]
+pub fn own_added() -> OwnAdded {
+    assert!(
+        !OWNS.replace(true),
+        "this thread already keeps added agents of its own"
+    );
+    OwnAdded(PhantomData)
+}
+
+/// A thread's own table of the agents definition files add ([`own_added`]),
+/// which ends when this is dropped, on the thread that took it.
+#[doc(hidden)]
+#[must_use = "the thread reads the process's added agents again once this is dropped"]
+pub struct OwnAdded(PhantomData<*const ()>);
+
+impl Drop for OwnAdded {
+    fn drop(&mut self) {
+        OWN.set(None);
+        OWNS.set(false);
+    }
 }
 
 /// What a read of the definitions moved among the agents they add
@@ -260,6 +312,14 @@ impl AdapterId {
             Kind::Builtin(_) => None,
             Kind::Named(_) => added().iter().find(|added| added.id == self).cloned(),
         }
+    }
+
+    /// Whether its own hooks give its session Memory at each start,
+    /// compaction and prompt: one of the catalog's agents that declares
+    /// Memory. A seat of any other is given its bot's Memory in its first
+    /// message instead (ADR 0068).
+    pub fn memory_by_hooks(self) -> bool {
+        self.catalog().is_some_and(|row| row.memory.is_some())
     }
 
     /// Whether Desk speaks ACP with it now: one of the catalog's agents, or
@@ -809,6 +869,62 @@ pub(crate) mod tests {
         });
         *INSTALLED;
         AdapterId::named("echo").unwrap()
+    }
+
+    /// ADR 0068: the agents whose own hooks give a session Memory, so a
+    /// seat's bot's Memory comes there and not in its first message: every
+    /// catalog agent that declares Memory; Grok declares none, and an agent a
+    /// definition file adds runs no Hide hook.
+    #[test]
+    fn the_agents_whose_hooks_give_memory_are_the_catalog_s_that_declare_it() {
+        for (adapter, by_hooks) in [
+            (AdapterId::CLAUDE, true),
+            (AdapterId::CODEX, true),
+            (AdapterId::PI, true),
+            (AdapterId::OMP, true),
+            (AdapterId::ANTIGRAVITY, true),
+            (AdapterId::GROK, false),
+            (with_an_added_agent(), false),
+        ] {
+            assert_eq!(adapter.memory_by_hooks(), by_hooks, "{}", adapter.as_str());
+        }
+        assert_eq!(
+            AdapterId::builtins().count(),
+            6,
+            "a new agent takes its row above"
+        );
+    }
+
+    /// A thread that keeps a table of its own hands a read to no other
+    /// thread, and reads the process's again once it lets go: with one
+    /// table, a test of the core that handed in a read under `cargo test`
+    /// left its agent on the bar of every test after it in the process.
+    #[test]
+    fn a_threads_own_added_agents_are_no_other_threads_and_end_when_dropped() {
+        // A name no other test of this crate hands in.
+        let probe = AdapterId::named("own-table-probe").unwrap();
+        let read = definition::Catalog::read(vec![definition::UserFile::Text {
+            name: "own-table-probe.toml".to_owned(),
+            text: "schema = 1\nid = \"own-table-probe\"\nname = \"Probe\"\nexecutables = [\"probe\"]\nhooks = \"none\"\n[acp]\nrun = [\"probe\", \"acp\"]\n".to_owned(),
+        }]);
+        assert_eq!(read.rejected, []);
+        let elsewhere = || std::thread::spawn(move || probe.listed()).join().unwrap();
+
+        let own = own_added();
+        // The built-in files' until a read, whatever the process holds.
+        let before: Vec<AdapterId> = AdapterId::all().collect();
+        assert_eq!(before.last().map(|agent| agent.as_str()), Some("hermes"));
+        let moved = replace_added(&read.definitions);
+        assert_eq!((moved.started, moved.words), (vec![probe], true));
+        assert_eq!(probe.label(), "Probe");
+        assert_eq!(AdapterId::all().last(), Some(probe));
+        assert!(!elsewhere());
+
+        drop(own);
+        assert!(!probe.listed());
+        // And the next one on this thread starts from the built-in files'.
+        let _own = own_added();
+        assert_eq!(AdapterId::all().collect::<Vec<_>>(), before);
     }
 
     #[test]

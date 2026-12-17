@@ -11,7 +11,6 @@
 // operator will open, and plays example work, never theirs.
 
 import { ArrowLeftIcon, ArrowRightIcon, CheckIcon, GlobeIcon, MoonIcon, RepeatIcon, RotateCwIcon, SunIcon, WaypointsIcon } from "lucide-react";
-import { agentProductName } from "../../agentAdapters";
 import { scheduleText } from "../../automationWords";
 import type { AutomationSchedule } from "../../snapshot";
 import { useInterfaceTranslation } from "../../i18n/translator";
@@ -105,7 +104,7 @@ export function AutomationScene({ at }: SceneProps) {
         {made ? (
           <div className={cn("wns-rise flex flex-col rounded-md border transition-colors", running ? "border-agent-working" : "border-border")}>
             <div className="flex items-center gap-sm px-md py-sm">
-              <AgentLogo agent={AGENT} label={agentProductName(AGENT)} />
+              <AgentLogo agent={AGENT} />
               <div className="flex min-w-0 flex-1 flex-col gap-xxs">
                 <span className="flex min-w-0 items-center gap-xs">
                   <span className="min-w-0 truncate text-body font-semibold">{name}</span>

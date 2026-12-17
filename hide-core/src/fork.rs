@@ -302,7 +302,7 @@ mod tests {
     /// (#3616).
     #[test]
     fn a_copy_reads_as_its_base_under_its_own_name_and_offers_no_fork_or_sleep() {
-        crate::test_copies::install();
+        crate::test_tables::install();
         let row = listed("myclaude", Some("s-1"));
         assert_eq!(row.agent_kind, "myclaude");
         assert_eq!(row.identity_label, "My Claude");

@@ -512,7 +512,7 @@ function Evidence({ evidence, project, actions }: { evidence: SuggestionEvidence
         data-suggestion-evidence={evidence.kind}
         data-suggestion-evidence-gone={evidence.gone ? "true" : undefined}
       >
-        {evidence.agent ? <AgentLogo agent={evidence.agent} label={evidence.agent} /> : <span aria-hidden="true" className="size-(--size-icon-lg)" />}
+        {evidence.agent ? <AgentLogo agent={evidence.agent} /> : <span aria-hidden="true" className="size-(--size-icon-lg)" />}
         {evidence.given ? (
         <span className="flex min-w-0 items-center gap-xs">
           <Badge data-suggestion-evidence-given={evidence.given}>{t(evidence.given === "index" ? "suggestions.evidence.givenIndex" : "suggestions.evidence.givenBody")}</Badge>

@@ -119,6 +119,38 @@ hide agent profile reinstall <kind> <name> [--device <device id>]
 - A profile with both `--program` and `--account`: Hide sets the account's variable on the starts it makes, but the operator may also run the program by hand, and that start runs in whatever account the program picks. When you register or write such a wrapper, have it default the variable to the profile's folder (`: "${CLAUDE_CONFIG_DIR:=$HOME/.claude-gw}"` and `export CLAUDE_CONFIG_DIR` before it execs the agent), so a start by hand runs in that account and its row shows the profile; otherwise it reads as the default account.
 - A refusal names its code and what to do: `profile_refused` (a field and why, such as the agent's own folder or a reserved variable), `profile_in_use` (the agents running or starting with the profile, sleeping ones too, which have to end first), `profile_gone`, `profile_builtin`, `profile_busy` (another change is running) and `profiles_unsupported` (a device whose Hide has no profiles).
 
+## Adding an agent
+
+```
+hide agent catalog
+```
+
+- An agent Hide does not ship is added by a definition file of the operator's: `~/.hide/agents/<id>.toml`, one file per agent. Hide reads the folder when it starts, when Settings › Agents opens and on each `hide agent catalog`.
+- An agent added so talks in a Hide Bot thread once its test passed; Hide starts it in no pane and no mission.
+- The fields it needs:
+  - `schema = 1`.
+  - `id`: 1 to 32 lowercase letters, digits and dashes, not already an agent's; Hide names the agent by it.
+  - `name`: its name on the screen, 1 to 64 characters.
+  - `executables`: the names of the program that runs it, which Hide recognizes in a pane.
+  - `hooks = "none"`.
+  - `[acp] run`: how Hide Bot starts it to talk over ACP (Agent Client Protocol) on its standard input and output: the program by its plain name, found on the `PATH`, then its words. The program's `--help` says whether it has such a mode and its words (`hermes acp`, `--acp`). Leave the table out for an agent with none: Hide lists it, and Hide Bot cannot talk to it.
+  - `logo` (optional): a PNG or JPEG picture of at most 64 KiB, its path relative to the folder (`logo = "claw.png"`). One Hide cannot use is drawn as a neutral mark and logged; the agent stays.
+
+```toml
+schema = 1
+id = "claw"
+name = "Claw"
+executables = ["claw"]
+hooks = "none"
+logo = "claw.png"
+
+[acp]
+run = ["claw", "--acp"]
+```
+
+- Then run `hide agent catalog`: the agent's row has `source.kind` `user` and `acp.test`, `passed`, `failed` with its `reason`, `pending` while its test runs, or `untested` with why nothing was tried (its program is not on this machine, Hide Bot is off, it is switched off in Settings › Agents). The command waits for a test under way for a while and says `acp_tests_pending` when it is still running; run it again. A file Hide left out is in `definitions_rejected` with why, and changes nothing else.
+- The rest of the format (screen rules, a copy of a built-in agent with `based_on`) is ADR 0018, `docs/adr/0018-agent-definition-files.md`.
+
 ## Panes
 
 ```
@@ -287,7 +319,6 @@ hide thread search <words> [--bot <id|name>] [--device <device id>] [--cursor <c
 hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]
 hide thread open --brief <text> --intent <key> [--json]
 hide thread stop <n> [--json]
-hide thread topic [--json]
 hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 ```
 
@@ -299,7 +330,7 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 - `rename <id> <name>` gives a session the name every screen then calls it by, as the operator's `Rename…` does; `--clear` takes it back to its automatic name. Rename a session only when the operator asks you to; a rename made later inside the agent (Claude Code's `/rename`) wins over it.
 - `fold-ask` folds a question your own session asked, as your prompt's open questions list it, out of the operator's Needs You.
 - `hide thread list` prints the lasting conversation first when present, then the newest threads (20 unless you ask, 100 at most), one line each with its number, state, who opened it, its agent, replies, sessions and title.
-- To find an earlier decision without a title, use `hide thread search <words>`. In a pane name one bot from `hide bot list` with `--bot`. In a bot thread omit it to search your own bot.
+- To find an earlier decision, search first with `hide thread search <words>` before reading any thread, rather than grepping a read page. In a pane name one bot from `hide bot list` with `--bot`. In a bot thread omit it to search your own bot.
   A pane on a connected device searches the conversation and work threads on the host that owns them. The returned device identifies that host. Use `--device` to check it.
   Repeat with the returned `--cursor` even if this page has no hits. If the position is no longer valid, restart without it. Report unreadable threads and say what you searched if you cannot establish a decision.
   Quote phrases with spaces. For automatic lookup, read only threads with earlier matching messages, including a matching first post.
@@ -307,7 +338,7 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
   If the operator requests a list or names a thread, use that list or thread. A handoff can also give you a source to read directly.
   Skip the current question, titles and numbers listed only as unreadable. If a thread has both a hit and a gap, read the hit and mention the gap.
   Read either side of a hit with `hide thread read <n> --before <item>` and `--after <item>`. Follow message order, since item numbers can go backwards.
-  When threads disagree, cite both messages and ask which choice applies. A later timestamp alone cannot settle the question.
+  Each match shows when it was said. When threads disagree, the newest confirmed decision is the answer: give it with its date and source, then the earlier one briefly with its date.
   If the operator explicitly replaced a decision, cite the change as #thread:item. Keep later proposals separate from confirmed choices.
 - `hide thread read <n>` (or `#<n>`) prints the first post and a page of replies with a line for each session, letter and question.
   A page targets 64 KiB and keeps one larger item whole. When earlier replies were left out it names the `--before <item>` that reads them.
@@ -317,7 +348,6 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
   Send new instructions with `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>`.
   Request work only when answering an operator message. A request returns its result. Use `--kind report` to leave a note without calling the conversation back.
   Stopping a thread stops a waiting start or the current turn. Its sessions run on.
-  When the operator plainly asks the conversation to start on a new topic, its bot runs `hide thread topic` in that turn: a divider stands after the answer and the next answer carries nothing of the earlier work.
   Start sessions and missions in the work thread, and do its work there. Use `hide thread ask` there to ask the operator.
 
 ## Where to go next

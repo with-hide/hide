@@ -6,8 +6,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { createActions } from "./actions";
 import { AgentMark } from "./AgentMark";
 import { AGENT_ADAPTERS, agentAdapter, agentProductName, setAgentCopies } from "./agentAdapters";
-import { agentMarkOf, monogram } from "./agentLogos";
-import manifest from "./assets/agents/manifest.json";
+import { agentMarkOf } from "./agentLogos";
 import { PROVIDER_KINDS } from "./agentPicker";
 import { candidateAgent } from "./conductorSettings";
 import { TooltipProvider } from "./components/ui/tooltip";
@@ -39,13 +38,11 @@ it.each([
   expect(resumeProvider(kind)).toBe(canonical);
 });
 
-// An agent whose mark is withdrawn moves to the manifest's `monogram` list and draws its initials there (docs/BRAND.md); today every adapter has a bundled mark.
-const MONOGRAMS: ReadonlySet<string> = new Set((manifest.monogram as { id: string }[]).map((row) => row.id));
-it.each(AGENT_ADAPTERS.map((row) => [row.id, row.agent_cli, row.label]))("draws the logo or monogram of %s, never the neutral mark", (id, engineKind, label) => {
+// Every built-in agent has a logo (scripts/check-agent-logos.mjs), so none of them wears the neutral mark.
+it.each(AGENT_ADAPTERS.map((row) => [row.id, row.agent_cli]))("draws the logo of %s, never the neutral mark", (id, engineKind) => {
   const markup = renderToStaticMarkup(<AgentMark kind={engineKind} />);
   expect(markup).toContain(`data-agent-mark="${engineKind}"`);
-  if (MONOGRAMS.has(id)) expect(markup).toContain(`>${monogram(label)}<`);
-  else expect(markup).toContain("<img");
+  expect(markup).toContain("<img");
   expect(renderToStaticMarkup(<AgentMark kind={` ${id.toUpperCase()} `} />)).toContain(`data-agent-mark="${engineKind}"`);
 });
 

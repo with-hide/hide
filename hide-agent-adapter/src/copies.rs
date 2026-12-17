@@ -7,7 +7,12 @@
 //! replaces it whole each time it has read the definition folder, so an edited
 //! or removed copy takes effect and nothing of an earlier read stays. A
 //! process that reads no definitions has an empty table.
+//!
+//! A test's process is every other test's too, so a test that hands in a
+//! read keeps a table of its own thread's while it runs ([`own_copies`]).
 
+use std::cell::{Cell, RefCell};
+use std::marker::PhantomData;
 use std::sync::{Arc, PoisonError, RwLock};
 
 use crate::definition::{Definition, builtin};
@@ -70,17 +75,68 @@ impl Copies {
 /// `None` until a read of the definitions has been handed in.
 static COPIES: RwLock<Option<Arc<Copies>>> = RwLock::new(None);
 
+thread_local! {
+    /// Whether this thread keeps a table of its own ([`own_copies`]). It is
+    /// all a lookup reads of the thread, so a lookup still allocates nothing.
+    static OWNS: Cell<bool> = const { Cell::new(false) };
+    /// That table: `None` until a read is handed in, as the process's is.
+    static OWN: RefCell<Option<Arc<Copies>>> = const { RefCell::new(None) };
+}
+
 fn held() -> Option<Arc<Copies>> {
+    if OWNS.get() {
+        return OWN.with_borrow(Clone::clone);
+    }
     COPIES
         .read()
         .unwrap_or_else(PoisonError::into_inner)
         .clone()
 }
 
-/// Replaces this process's copies with the ones `definitions` holds.
+/// Replaces this process's copies with the ones `definitions` holds, or
+/// this thread's own while it keeps some ([`own_copies`]).
 pub fn replace_copies(definitions: &[Definition]) {
-    let copies = Arc::new(Copies::of(definitions));
-    *COPIES.write().unwrap_or_else(PoisonError::into_inner) = Some(copies);
+    let copies = Some(Arc::new(Copies::of(definitions)));
+    if OWNS.get() {
+        OWN.set(copies);
+    } else {
+        *COPIES.write().unwrap_or_else(PoisonError::into_inner) = copies;
+    }
+}
+
+/// Gives this thread copies of its own until the answer is dropped: from
+/// here the thread replaces and resolves by that table, which is empty
+/// until a read is handed in, as a process's is, and which no other thread
+/// reads.
+///
+/// For a test that hands in a read of the definitions: `cargo test` runs a
+/// binary's tests as threads of one process, so the process's table is
+/// every other test's too, and one test's read was another's copies.
+///
+/// # Panics
+///
+/// When the thread already keeps copies of its own: the first to be dropped
+/// would hand the thread back to the process's table under the other.
+#[doc(hidden)]
+pub fn own_copies() -> OwnCopies {
+    assert!(
+        !OWNS.replace(true),
+        "this thread already keeps copies of its own"
+    );
+    OwnCopies(PhantomData)
+}
+
+/// A thread's own copies ([`own_copies`]), which end when this is dropped,
+/// on the thread that took them.
+#[doc(hidden)]
+#[must_use = "the thread reads the process's copies again once this is dropped"]
+pub struct OwnCopies(PhantomData<*const ()>);
+
+impl Drop for OwnCopies {
+    fn drop(&mut self) {
+        OWN.set(None);
+        OWNS.set(false);
+    }
 }
 
 /// [`Copies::runtime`] of this process's copies.
@@ -91,4 +147,59 @@ pub fn runtime_kind(kind: &str) -> &str {
 /// [`Copies::name`] of this process's copies.
 pub fn copy_name(kind: &str) -> Option<String> {
     held()?.name(kind).map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::definition::{Catalog, UserFile};
+
+    fn copy(id: &str) -> Catalog {
+        let catalog = Catalog::read(vec![UserFile::Text {
+            name: format!("{id}.toml"),
+            text: format!(
+                "schema = 1\nid = \"{id}\"\nname = \"Mine\"\nbased_on = \"claude-code\"\nexecutables = [\"{id}\"]\n"
+            ),
+        }]);
+        assert_eq!(catalog.rejected, []);
+        catalog
+    }
+
+    /// A thread that keeps copies of its own hands a read to no other
+    /// thread and takes none from another's, and reads the process's again
+    /// once it lets go: with one table, a test that handed in a read under
+    /// `cargo test` left it for every test after it in the process.
+    #[test]
+    fn a_threads_own_copies_are_no_other_threads_and_end_when_dropped() {
+        // Names no other test of this binary hands in.
+        let (mine, theirs) = ("own-copies-mine", "own-copies-theirs");
+        let elsewhere = |kind: &'static str| {
+            std::thread::spawn(move || runtime_kind(kind).to_owned())
+                .join()
+                .unwrap()
+        };
+        let own = own_copies();
+        assert_eq!(runtime_kind(mine), mine, "empty until a read");
+        replace_copies(&copy(mine).definitions);
+        assert_eq!(runtime_kind(mine), "claude-code");
+        assert_eq!(copy_name(mine).as_deref(), Some("Mine"));
+        assert_eq!(elsewhere(mine), mine);
+
+        // A read another thread hands in is not this thread's.
+        std::thread::spawn(move || {
+            let _own = own_copies();
+            replace_copies(&copy(theirs).definitions);
+            assert_eq!(runtime_kind(theirs), "claude-code");
+        })
+        .join()
+        .unwrap();
+        assert_eq!(runtime_kind(theirs), theirs);
+        assert_eq!(runtime_kind(mine), "claude-code");
+
+        drop(own);
+        assert_eq!(runtime_kind(mine), mine);
+        // And the next one on this thread starts empty.
+        let _own = own_copies();
+        assert_eq!(runtime_kind(mine), mine);
+    }
 }

@@ -240,6 +240,12 @@ pub struct KitReport {
     /// record, so it stays true across launches until answered.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held_for_onboarding: bool,
+    /// The agents definition files add (ids no adapter has) that the
+    /// machine's record keeps switched off in Settings › Agents
+    /// (mission-164), which Hide Bot neither lists nor starts; empty in a
+    /// report from a build that predates them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub added_off: Vec<String>,
     /// What an apply took off the machine from older layouts: the folders
     /// `~/.hide` replaced; empty when there was nothing (PRD hide-home-layout
     /// D-13, D-14).
@@ -804,6 +810,7 @@ pub fn status(target: &KitTarget) -> KitReport {
         codex_capability_unread: daemon.unread,
         codex_daemon_off: None,
         held_for_onboarding: held,
+        added_off: record.added_off(),
         legacy_retirement: Retirement::default(),
         profiles,
         store,
@@ -840,6 +847,7 @@ fn kept_elsewhere(target: &KitTarget) -> KitReport {
         codex_capability_unread: daemon.unread,
         codex_daemon_off: None,
         held_for_onboarding: false,
+        added_off: record.added_off(),
         legacy_retirement: Retirement::default(),
         profiles: targets::status(
             target,
@@ -1205,6 +1213,7 @@ fn apply_scope(target: &KitTarget, scope: &Scope, fetched: store::Fetched) -> Ki
         codex_capability_unread: daemon.unread,
         codex_daemon_off: None,
         held_for_onboarding,
+        added_off: record.added_off(),
         legacy_retirement,
         profiles,
         store,

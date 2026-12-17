@@ -12,7 +12,7 @@ import { conversationRows, conversationTurns, cutShort, type AgentLine, type Con
 
 /** A turn of Desk's as its rows are built from it: a reply the record keeps, or the one being written. */
 export type DeskTurnSource = {
-  /** Names its lines and rows: `r<id>` for a kept reply, `live` for the one being written. */
+  /** Names its lines and rows: `r<id>` for a kept reply, `live<n>` for the one being written (`useHandedTurns`). */
   key: string;
   text: string;
   lines: readonly DeskTurnLine[];
@@ -300,7 +300,11 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
     }
     else rows.push({ key: String(item.id), kind: "item", item, index });
   });
-  if (live) turn(live, working);
+  if (live) {
+    // The turn's first row keeps the turn's key, as a reply's keeps its id, so the reply it ends as can take its line.
+    const start = turn(live, working);
+    if (rows[start]) rows[start] = { ...rows[start], key: live.key };
+  }
   return { rows, items: partItems };
 }
 

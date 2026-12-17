@@ -3779,10 +3779,6 @@ pub enum DeskThreadCommand {
     Stop {
         thread: u64,
     },
-    /// The room's agent starts a new topic the operator asked for plainly
-    /// (`hide thread topic`, mission-163): only in a turn that carries the
-    /// operator's message, its divider standing once that turn ended.
-    Topic {},
     /// The caller's thread asks the operator (`DeskItem::Ask`): only a
     /// Hide Bot thread's agent, in its own thread, offering `options` as
     /// the card's choices, about one of its own sessions when it names its
@@ -3834,7 +3830,7 @@ impl DeskThreadCommand {
                     && crate::delivery::valid_key(intent)
             }
             Self::Stop { thread } => *thread > 0,
-            Self::Bots {} | Self::Topic {} => true,
+            Self::Bots {} => true,
             Self::Send {
                 text,
                 files,

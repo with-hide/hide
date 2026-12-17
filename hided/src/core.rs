@@ -44,14 +44,22 @@ use crate::terminal_hub::TerminalHub;
 
 pub type SnapshotReply = hide_core::SnapshotDeltaPayload;
 
-/// What a hook's answer is read from: Memory's scope or why there is none,
-/// the open questions' when the hook asks at a prompt, and the Project's
-/// other sessions' when it starts a session.
+/// What a hook's answer is read from: Memory's scopes, the open questions'
+/// when the hook asks at a prompt, and the Project's other sessions' when it
+/// starts a session.
 pub type HookScope = (
-    Result<hide_core::memory_hook::Scope, &'static str>,
+    MemoryScopes,
     Option<hide_core::links::agent_asks::GiveScope>,
     Option<hide_core::links::session_brief::BriefScope>,
 );
+
+/// The Memories a hook's answer is read from: its project's, or why there is
+/// none, and for a Hide Bot seat whose bot's Memory is on, the bot's own,
+/// given beside it (ADR 0068).
+pub struct MemoryScopes {
+    pub project: Result<hide_core::memory_hook::Scope, &'static str>,
+    pub bot: Option<hide_core::memory_hook::Scope>,
+}
 
 /// A page's parts as the core addressed them, and where the sessions they
 /// and the page's letters name run (`Core::thread_sessions`).
@@ -2063,7 +2071,16 @@ impl CoreHandle {
         deadline: std::time::Instant,
     ) -> HookScope {
         let (reply, rx) = mpsc::channel();
-        let failed = |reason| (Err(reason), None, None);
+        let failed = |reason| {
+            (
+                MemoryScopes {
+                    project: Err(reason),
+                    bot: None,
+                },
+                None,
+                None,
+            )
+        };
         if self
             .commands
             .send(Command::MemoryScope {
@@ -2610,8 +2627,7 @@ fn owner_loop(
             } => {
                 let _ = reply.send(match command {
                     hide_core::DeskThreadCommand::Open { .. }
-                    | hide_core::DeskThreadCommand::Stop { .. }
-                    | hide_core::DeskThreadCommand::Topic {} => core
+                    | hide_core::DeskThreadCommand::Stop { .. } => core
                         .desk_delegate(&device, &caller, &command)
                         .map(hide_core::DeskThreadAnswer::ready),
                     hide_core::DeskThreadCommand::Ask { .. } => core
@@ -2943,25 +2959,26 @@ fn owner_loop(
                 reply,
             } => {
                 // A Hide Bot seat's hooks are answered for its bot's working
-                // project, as a pane's are for its checkout (ADR 0068); a
-                // seat with none gets no Memory and no project sessions.
+                // project, as a pane's are for its checkout, and with its
+                // bot's own Memory beside it (ADR 0068); a seat with no
+                // project gets no project Memory and no project sessions.
                 let give = asks.and_then(|(pane, session)| {
                     core.asks_give_scope(&context.device_id, &pane, &session)
                 });
-                let context = match hide_core::workspace_control::Caller::parse(&pane) {
+                let (context, bot) = match hide_core::workspace_control::Caller::parse(&pane) {
                     hide_core::workspace_control::Caller::Desk { grant } => {
-                        core.desk_seat_context(grant)
+                        (core.desk_seat_context(grant), core.desk_seat_memory(grant))
                     }
-                    _ => Some(context),
+                    _ => (Some(context), None),
                 };
                 let brief = context.as_ref().and_then(|context| {
                     brief.and_then(|(pane, session)| core.brief_scope(context, &pane, &session))
                 });
-                let scope = match &context {
+                let project = match &context {
                     Some(context) => core.memory_scope(context, &pane),
                     None => Err("project_unresolved"),
                 };
-                let _ = reply.send((scope, give, brief));
+                let _ = reply.send((MemoryScopes { project, bot }, give, brief));
             }
             Command::FoldAsk {
                 device_id,

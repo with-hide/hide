@@ -4916,6 +4916,9 @@ mod tests {
         (*server).set_agent_definitions(Arc::new(hide_agent_adapter::definition::Catalog {
             definitions,
             rejected: Vec::new(),
+            logos: Default::default(),
+            set_aside: Vec::new(),
+            set_aside_total: 0,
         }));
         let outcome = launch_with_prompt(
             &*server,

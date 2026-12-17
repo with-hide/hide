@@ -39,6 +39,8 @@ impl Runtime {
 
     /// The shared command section, sent again only when lists or reasons move.
     pub(super) fn compose_agent_commands(&mut self) {
+        // What each added agent's test answers reads the same reads.
+        self.compose_added_agents();
         let unread = self.desk_commands_unread();
         if self
             .snapshot

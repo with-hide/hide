@@ -2026,6 +2026,15 @@ impl Core {
         lock_recover(&self.runtime).desk_seat_context(grant)
     }
 
+    /// The bot's own Memory the hooks of the Hide Bot seat holding `grant`
+    /// give beside its project's (ADR 0068), none while it is off.
+    pub fn desk_seat_memory(&self, grant: u64) -> Option<crate::memory_hook::Scope> {
+        if !check_owner_thread(self, "desk_seat_memory") {
+            return None;
+        }
+        lock_recover(&self.runtime).desk_seat_memory(grant)
+    }
+
     /// The paths of the files Desk's waiting messages and its turn under way
     /// still name, which Desk's folder keeps whatever its cap says.
     pub fn desk_files_in_use(&self) -> Vec<String> {
@@ -2361,7 +2370,7 @@ impl Core {
 
     /// What a hook's Memory read for `pane`, a pane in `context` as the hook
     /// names it, is answered from, which the daemon then answers off this
-    /// thread (`crate::memory_hook::answer`), or why there is none.
+    /// thread (`crate::memory_hook::answer_joined`), or why there is none.
     pub fn memory_scope(
         &self,
         context: &crate::workspace_control::Context,

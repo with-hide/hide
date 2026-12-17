@@ -107,7 +107,7 @@ import { threadRow } from "./deskThreads";
 import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThreadNow } from "./deskFront";
-import { clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -2035,6 +2035,26 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     readAgentDefinitions() {
       dispatch({ schema_version: 2, kind: "agent_definitions_read", payload: {} });
     },
+    /** 빼기 on a definition file in Settings › Agents: the core moves it aside into `~/.hide/agents/removed/` and reads the folder again (mission-164). */
+    removeAgentDefinition(file: string) {
+      dispatch({ schema_version: 2, kind: "agent_definition_remove", payload: { file } });
+    },
+    /** 되돌리기 on the file 빼기 kept aside under the name `file`: it goes back into `~/.hide/agents`. */
+    restoreAgentDefinition(file: string) {
+      dispatch({ schema_version: 2, kind: "agent_definition_restore", payload: { file } });
+    },
+    /** 다시 시험 on an agent a definition file adds: its last failure is forgotten and it is read once more. */
+    testAddedAgent(agent: string) {
+      dispatch({ schema_version: 2, kind: "agent_added_test", payload: { agent } });
+    },
+    /**
+     * 파일 열기 on a definition file: Settings closes and the file opens read-only where a file outside every project
+     * does (`openOutsideFile`), in the Workspace or bot room in front, else in the system's own app.
+     */
+    openAgentFile(path: string) {
+      ui().closeOverlay("settings");
+      this.openOutsideFile({ real: path, kind: "file" }, null, null, "auto", linkHere("outside", false));
+    },
 
     /** Adds an SSH device; the core gives it its id, its machine's own once it first connects. */
     registerDevice(label: string, alias: string, options: { hostConsent: boolean }) {
@@ -3075,6 +3095,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       } else ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));
       // The Overview may stand over the room itself (a press inside it): it closes, as it does over another screen.
       if (ui().screen?.kind !== "desk" || ui().overviewOpen) this.openDesk();
+    },
+
+    /**
+     * Settings › Agents' 에이전트 추가 › Hide 봇에게 맡기기 (mission-164): `text` goes to the operator's Hide bot as a new
+     * thread's first message, the path ⌘↵ in its box takes (`start: "new"`), and once the core took it Settings closes and
+     * that thread opens. `intent` is the press's retry key. The refusal's code, or null once taken.
+     */
+    async askHideBotInThread(text: string, intent: string): Promise<string | null> {
+      const answer = await callDeskThreads({ send: { bot: DEFAULT_BOT, start: "new", intent, text, mentions: [] } });
+      if (!answer.ok) return answer.code;
+      ui().closeOverlay("settings");
+      this.openDeskThread(answer.value.thread, DEFAULT_BOT);
+      return null;
     },
 
     /** `스레드 열기` on a message of a bot's conversation, or its dashed line (contract B6): the new thread's empty side, the cursor in its box. */
