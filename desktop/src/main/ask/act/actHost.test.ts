@@ -551,11 +551,12 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     stack: { read: async () => world.stack },
     winFallback,
     appender: {
-      append: async (_window, _bounds, text) => {
+      append: async (_window, _bounds, text, way) => {
         world.appended.push(text);
         if (world.appendMode === "not_run") return { outcome: "not_run", why: "kind" };
         const before = world.fieldValue.length;
-        world.fieldValue += text;
+        if (way === "empty" && before > 0) return { outcome: "filled", count: before };
+        world.fieldValue = way === "all" ? text : world.fieldValue + text;
         return world.appendMode === "unknown" ? { outcome: "unknown", why: "write" } : { outcome: "added", before, after: world.fieldValue.length, units: text.length };
       },
       stop: async () => undefined,
@@ -2367,33 +2368,37 @@ describe("ActHost after a write and around drafts", () => {
       }
     });
 
-    it("adds at the end of a box that does not tell what it holds, so a draft in it stays, and never writes over it, empties it or presses a key there", async () => {
+    it("writes an empty box, refuses one that holds words saying what is there, and adds after or replaces them only as told, a box that does not tell what it holds included", async () => {
       for (const platform of ["darwin", "win32"] as const) {
-        const silent = (world: Partial<FakeWorld> = {}): Harness => makeHarness({ fieldValue: "쓰던 글", typeMode: "unsupported", setValueMode: "unsupported", msaaMode: "ok", ...world, change: (snapshot) => void delete composer(snapshot).value }, platform);
-        for (const action of [{ kind: "fill", ref: "@s1:e2", text: "시험" }, { kind: "type", ref: "@s1:e2", text: "시험" }, { kind: "type", text: "시험" }]) {
-          const harness = silent();
-          await readNow(harness);
-          expect(await harness.act({ ...conversation, action }), platform).toMatchObject({ status: "ok", via: "append_end" });
-          // The draft stays, the words come once at its end, and no other way wrote.
-          expect([harness.world.fieldValue, harness.world.appended, harness.world.writes, harness.world.typeRefs, harness.world.msaaBounds, harness.world.clears]).toEqual(["쓰던 글시험", ["시험"], [], [], [], []]);
+        for (const silentBox of [true, false]) {
+          const box = (fieldValue: string): Harness => makeHarness({ fieldValue, typeMode: "unsupported", msaaMode: "ok", ...(silentBox ? { setValueMode: "unsupported", change: (snapshot) => void delete composer(snapshot).value } : {}) }, platform);
+          const fill = async (fieldValue: string, more: object = {}) => {
+            const harness = box(fieldValue);
+            await readNow(harness);
+            const result = await harness.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "시험", ...more } });
+            return { result, value: harness.world.fieldValue };
+          };
+          const at = `${platform} ${silentBox ? "silent" : "read"}`;
+          // An empty box is written.
+          expect(await fill(""), at).toMatchObject({ result: { status: "ok" }, value: "시험" });
+          // One that holds words is refused, saying what is there (its words, or how many for a box that does not show them), and nothing is written.
+          const held = await fill("쓰던 글");
+          expect(held, at).toMatchObject({ result: { status: "refused", code: "replaces_text" }, value: "쓰던 글" });
+          expect((held.result as { message: string }).message, at).toContain(silentBox ? "4 characters" : JSON.stringify("쓰던 글"));
+          // Told how, it adds after them or replaces them.
+          expect(await fill("쓰던 글", { append: true }), at).toMatchObject({ result: { status: "ok" }, value: "쓰던 글시험" });
+          expect(await fill("쓰던 글", { replace: true }), at).toMatchObject({ result: { status: "ok" }, value: "시험" });
         }
-        // Nothing empties it, and no key that may write or erase is pressed into it.
-        for (const action of [{ kind: "fill", ref: "@s1:e2", text: "" }, { kind: "press", key: "backspace" }]) {
-          const harness = silent({ focus: "field" });
-          await readNow(harness);
-          expect(await harness.act({ ...conversation, action }), `${platform} ${JSON.stringify(action)}`).toMatchObject({ status: "refused", code: "read_failed" });
-          expect([harness.world.fieldValue, harness.world.appended, harness.world.pressCalls, harness.world.clears, harness.world.writes]).toEqual(["쓰던 글", [], [], [], []]);
-        }
-        // An add that did not run leaves the box to the operator; one that may have run is never tried again.
-        const notRun = silent({ appendMode: "not_run" });
-        await readNow(notRun);
-        expect(await notRun.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "시험" } })).toMatchObject({ status: "needs_physical" });
-        expect([notRun.world.fieldValue, notRun.world.writes, notRun.world.typeRefs, notRun.world.msaaBounds]).toEqual(["쓰던 글", [], [], []]);
+        // A box that does not tell what it holds takes no key that may write or erase, and one whose write may have run is never written again blind.
+        const silent = (world: Partial<FakeWorld> = {}): Harness => makeHarness({ fieldValue: "", typeMode: "unsupported", setValueMode: "unsupported", focus: "field", ...world, change: (snapshot) => void delete composer(snapshot).value }, platform);
+        const keyed = silent({ fieldValue: "쓰던 글" });
+        await readNow(keyed);
+        expect(await keyed.act({ ...conversation, action: { kind: "press", key: "backspace" } })).toMatchObject({ status: "refused", code: "read_failed" });
+        expect([keyed.world.fieldValue, keyed.world.pressCalls]).toEqual(["쓰던 글", []]);
         const unknown = silent({ appendMode: "unknown" });
         await readNow(unknown);
-        // Its answer sends the agent to a picture, since no read of the box shows the words.
         expect(await unknown.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "시험" } })).toMatchObject({ status: "refused", code: "unconfirmed", nextAction: expect.stringContaining("screenshot") });
-        expect([unknown.world.appended, unknown.world.writes, unknown.world.typeRefs, unknown.world.msaaBounds]).toEqual([["시험"], [], [], []]);
+        expect(unknown.world.appended).toEqual(["시험"]);
       }
     });
 

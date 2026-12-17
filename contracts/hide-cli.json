@@ -14004,7 +14004,19 @@
             "command": "app fill",
             "options": [
                 {
+                    "conflicts": [
+                        "--append"
+                    ],
                     "name": "--replace",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--replace"
+                    ],
+                    "name": "--append",
                     "required": false,
                     "requires": [],
                     "value": null
