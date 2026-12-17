@@ -23,7 +23,8 @@ import { MiniWindow } from "./ask/mini/miniWindow";
 import { confirmWords, FinalJournal, HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
 import { AskHotkey, AskSwitch, askHotkeyFile, askSupported } from "./ask/hotkey";
-import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
+import type { DeskPose } from "./ask/deskHide";
+import { HostTray, hasTray, peekItems, trayIconFile, trayTemplate, type PeekMenu, type TrayDot } from "./tray";
 import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
@@ -99,15 +100,35 @@ if (!app.requestSingleInstanceLock()) {
     : null;
   if (askSupported(process.platform) && !readerFile) log.event("ask.reader_missing", { packaged: app.isPackaged });
   let tray: HostTray | null = null;
-  // The tray is there while the app stays with no window (`staysWithoutWindow`): on Windows and Linux while the hotkey is on.
+  // The tray is there while Hide & Peek is on, on every system: macOS's menu bar face, and on Windows and Linux the way
+  // back to a window while the app stays with no window (`staysWithoutWindow`).
   const syncTray = () => {
-    const wanted = hasTray(process.platform) && staysWithoutWindow(process.platform, askOn());
-    if (wanted && !tray) tray = new HostTray(trayIconFile(__dirname), () => host.reopen("tray"));
-    else if (!wanted && tray) {
+    const wanted = hasTray(askOn());
+    if (wanted && !tray) {
+      tray = new HostTray(trayIconFile(__dirname), () => host.reopen("tray"));
+      tray.says(trayDot(peek.pose));
+      showTray();
+    } else if (!wanted && tray) {
       tray.destroy();
       tray = null;
     }
   };
+  // What Hide & Peek does now, as the desk Hide's pose says it, which the tray's dot and status follow.
+  let peek: { pose: DeskPose; doing: string | null } = { pose: "rest", doing: null };
+  const trayDot = (pose: DeskPose): TrayDot => (pose === "working" || pose === "using" ? "working" : pose === "asking" ? "asking" : pose === "done" ? "done" : null);
+  const peekStatus = (): string => {
+    const t = language.t;
+    if (peek.pose === "working") return peek.doing ?? t("native.deskHide.working");
+    if (peek.pose === "asking") return t("native.deskHide.asking");
+    if (peek.pose === "done") return t("native.deskHide.done");
+    if (peek.pose === "using") return t("native.peek.using");
+    if (peek.pose === "picking") return t("native.peek.picking");
+    return t("native.peek.rest");
+  };
+  const peekMenu = (): PeekMenu | undefined =>
+    ask && askSwitch && askOn()
+      ? { status: peekStatus(), chord: askSwitch.chord, openSmall: () => ask?.openSmall(), openHide: () => host.openHideBot(), desk: ask.deskShown, setDesk: (on) => (ask?.setDeskShown(on), showTray()) }
+      : undefined;
   // In the menus only while it is on, to turn it off there too: off, only Settings › Labs names it (operator, 2026-12-15).
   const arrowItem = (): AskArrowItem | undefined => (arrow && askOn() ? { on: arrow.on, toggle: (on) => (arrow?.set(on), showMenu(current, true)) } : undefined);
   const askItem = (): AskHotkeyItem | undefined => (askSwitch && askOn() ? { on: true, chord: askSwitch.chord, toggle: (on) => askSwitch?.set(on) } : undefined);
@@ -142,7 +163,16 @@ if (!app.requestSingleInstanceLock()) {
     Menu.setApplicationMenu(
       Menu.buildFromTemplate(menuTemplate({ appName: app.getName(), send: (id) => host.sendCommand(id), developer: !app.isPackaged, system, registry, desk, t: language.t, askHotkey: askItem(), askArrow: arrowItem() })),
     );
-    tray?.show(trayTemplate({ t: language.t, open: () => host.reopen("tray"), quit: () => app.quit(), askHotkey: askItem(), askArrow: arrowItem() }));
+    showTray(true);
+  };
+  // The tray's menu is built again only when what it shows changes: its status, the desk Hide's switch, the app menu's.
+  let trayShown: string | null = null;
+  const showTray = (force = false) => {
+    const menu = peekMenu();
+    const key = JSON.stringify([language.language, menu?.status, menu?.desk, askOn(), arrow?.on, askSwitch?.chord]);
+    if (!tray || (key === trayShown && !force)) return;
+    trayShown = key;
+    tray.show(trayTemplate({ t: language.t, platform: process.platform, open: () => host.reopen("tray"), quit: () => app.quit(), peek: menu, askHotkey: askItem(), askArrow: arrowItem() }));
   };
   host.listenDesk((on) => {
     desk = on;
@@ -303,6 +333,17 @@ if (!app.requestSingleInstanceLock()) {
           },
           showInactive,
           keepBehind: behind,
+          // A right press on the desk Hide shows the tray's menu of Hide & Peek, at the pointer.
+          menu: () => {
+            const menu = peekMenu();
+            if (menu) Menu.buildFromTemplate(peekItems(menu, language.t)).popup();
+          },
+          trayAnchor: () => tray?.bounds() ?? null,
+          said: (pose, doing) => {
+            peek = { pose, doing };
+            tray?.says(trayDot(pose));
+            showTray();
+          },
         });
         hotkey = new AskHotkey(globalShortcut, system, askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
         // The small window's page is loaded from the core before a press needs it.

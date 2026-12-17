@@ -43,7 +43,7 @@ import { follow, type Held } from "./follow";
 import { dragRegion, inFrontOf, NO_WINDOW, pickable, regionWindow, targetRect, windowAt, type PickTargetState, type PickWindow, type Point } from "./pick";
 import { buildOverlayState, type OverlayLook } from "./pickPage";
 import type { AppNotes } from "./notes/appNotes";
-import { DeskHide, type DeskScreen } from "./deskHide";
+import { DeskHide, type DeskPose, type DeskScreen } from "./deskHide";
 import { onScreen, type AskPlaces } from "./places";
 import type { MacStack } from "./stack";
 import type { WindowFrames } from "./winFrames";
@@ -81,6 +81,12 @@ export type AskHostDeps = {
   showInactive: boolean;
   /** On macOS a press on the small window, the desk Hide or the overlay never brings Hide in front (`keepBehind.ts`). */
   keepBehind: KeepBehind;
+  /** A right press on the desk Hide: the tray's menu of Hide & Peek, at the pointer. */
+  menu: () => void;
+  /** Where the tray's item stands, which the small window and the cards open under while the desk Hide is off; null where the system does not say. */
+  trayAnchor: () => Rectangle | null;
+  /** What goes on, as the desk Hide's pose says it, for the tray's dot and status; told on each change, the desk Hide shown or not. */
+  said: (pose: DeskPose, doing: string | null) => void;
 };
 
 /** One display's overlay: loaded once (`ready`), and between picks drawn empty and put away (`parked`), then used again. */
@@ -244,7 +250,7 @@ export class AskHost {
   private finishing: Session | null = null;
 
   constructor(private readonly deps: AskHostDeps) {
-    this.desk = new DeskHide({ distDir: deps.distDir, places: deps.places, log: deps.log, t: () => deps.language().t, toggle: () => this.toggle(), moved: () => this.fitAsk(), keepBehind: deps.keepBehind });
+    this.desk = new DeskHide({ distDir: deps.distDir, places: deps.places, log: deps.log, t: () => deps.language().t, toggle: () => this.toggle(), moved: () => this.fitAsk(), keepBehind: deps.keepBehind, menu: deps.menu, said: deps.said });
     ipcMain.on(ASK_MOVE_CHANNEL, (event, phase: unknown) => {
       if (!this.fromAsk(event)) return;
       if (phase === "start") this.hold();
@@ -1062,9 +1068,40 @@ export class AskHost {
    * neither on the screen.
    */
   miniAnchor(): Rectangle | null {
-    const body = this.desk.body();
-    if (!body) return null;
-    return this.askOut() ? cardOf(this.ask!.getBounds()) : body;
+    const spot = this.spot();
+    if (!spot) return null;
+    return this.askOut() ? cardOf(this.ask!.getBounds()) : spot;
+  }
+
+  /**
+   * What the small window and the cards stand beside: the desk Hide (where a docked one peeks out), or the tray's item
+   * while the operator took Hide off the screen (Doop ⑧), else the work area's corner the tray stands in; null while
+   * Hide & Peek is off, and while the desk Hide could not be made.
+   */
+  private spot(): Rectangle | null {
+    if (!this.warmed) return null;
+    if (this.desk.enabled) return this.desk.spot();
+    const tray = this.deps.trayAnchor();
+    if (tray) return tray;
+    const area = screen.getPrimaryDisplay().workArea;
+    const y = process.platform === "darwin" ? area.y - 1 : area.y + area.height;
+    return { x: area.x + area.width - 1, y, width: 1, height: 1 };
+  }
+
+  /** Whether the desk Hide sits on the screen (the tray's `책상 위 Hide 보이기`). */
+  get deskShown(): boolean {
+    return this.desk.enabled;
+  }
+
+  /** The tray's `책상 위 Hide 보이기`: Hide sits on the screen again, or goes, what stood beside it moving with it. */
+  setDeskShown(on: boolean): void {
+    this.desk.setEnabled(on);
+    this.fitAsk();
+  }
+
+  /** The tray's `작은 창 열기`: the small window unfolds beside Hide, or opens as the chord does when no conversation stood in it yet. */
+  openSmall(): void {
+    if (!this.askOut()) this.toggle();
   }
 
   /** What the screen mini shows now, which the desk Hide's pose follows; its card stands over Hide meanwhile. */
@@ -1082,6 +1119,7 @@ export class AskHost {
     const ask = this.ask;
     if (!ask || ask.isDestroyed() || this.session) return;
     this.deps.log.event("ask.window_back", { focus });
+    this.desk.opened(true);
     const beside = this.besideHide();
     if (beside) ask.setBounds(beside);
     // It comes back with its conversation and no pick: a pick cancelled with it, read or not, is not brought back, while
@@ -1105,15 +1143,15 @@ export class AskHost {
     this.deps.windowsChanged();
   }
 
-  /** The small window beside the desk Hide at the height its page asked for; null with no desk Hide on the screen. */
+  /** The small window beside the desk Hide (or the tray) at the height its page asked for; null with neither on the screen. */
   private besideHide(): Rectangle | null {
-    const body = this.desk.body();
-    return body ? askWindowBeside(body, screen.getDisplayMatching(body).workArea, this.askHeight) : null;
+    const spot = this.spot();
+    return spot ? askWindowBeside(spot, screen.getDisplayMatching(spot).workArea, this.askHeight) : null;
   }
 
-  /** Where the desk Hide stands from the small window's card, which the card's tail points at. */
+  /** Where the desk Hide stands from the small window's card, which the card's tail points at; none under the tray. */
   private tail(): AskUpdate["tail"] {
-    const body = this.desk.body();
+    const body = this.desk.enabled ? this.desk.spot() : null;
     const ask = this.ask;
     return body && ask && !ask.isDestroyed() ? tailToward(cardOf(ask.getBounds()), body) : null;
   }
@@ -1193,6 +1231,7 @@ export class AskHost {
    * 2026-12-15).
    */
   private hideAsk(ask: BrowserWindow): void {
+    this.desk.opened(false);
     ask.setOpacity(0);
     if (process.platform === "win32") ask.minimize();
     else {
@@ -1432,6 +1471,7 @@ export class AskHost {
    */
   private holdKeyboard(session: Session, url: string): void {
     const ask = this.readyAsk(url);
+    this.desk.opened(true);
     // Unseen until its page drew the press, unless it stands open already with what it shows (`stays`).
     if (!session.stays) ask.setOpacity(0);
     // Back from minimized first: a window put on top while Windows holds it minimized comes back under the overlay,

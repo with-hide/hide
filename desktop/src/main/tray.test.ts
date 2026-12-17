@@ -2,17 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { initializeInterfaceI18n } from "../../../web/src/i18n/instance";
 
 vi.mock("electron", () => ({ Menu: {}, Tray: class {}, nativeImage: {} }));
-const { hasTray, trayTemplate } = await import("./tray");
+const { hasTray, paintDot, trayTemplate } = await import("./tray");
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 
 describe("the tray", () => {
-  it("is on Windows and Linux only, where no Dock brings the app back", () => {
-    expect(["win32", "linux", "darwin"].map((platform) => hasTray(platform as NodeJS.Platform))).toEqual([true, true, false]);
+  it("is there while Hide & Peek is on, on every system", () => {
+    expect([hasTray(true), hasTray(false)]).toEqual([true, false]);
   });
 
   it("opens a window, switches Hide & Peek, and quits, each doing its own", () => {
     const done: string[] = [];
-    const template = trayTemplate({ t: korean, open: () => done.push("open"), quit: () => done.push("quit"), askHotkey: { on: true, chord: "Ctrl+Shift+Space", toggle: (on) => done.push(`hotkey:${on}`) } });
+    const template = trayTemplate({ t: korean, platform: "win32", open: () => done.push("open"), quit: () => done.push("quit"), askHotkey: { on: true, chord: "Ctrl+Shift+Space", toggle: (on) => done.push(`hotkey:${on}`) } });
     // Doop ⑦: the switch sits right under open, one line parts them from quit, which shows the app menu's chord.
     expect(template.map((item) => item.id ?? item.type)).toEqual(["tray_open", "ask_hotkey", "separator", "tray_quit"]);
     expect(template.at(-1)).toMatchObject({ accelerator: "Control+Shift+Q", registerAccelerator: false });
@@ -29,6 +29,31 @@ describe("the tray", () => {
   });
 
   it("leaves the switch out while Ask with a hotkey is off", () => {
-    expect(trayTemplate({ t: korean, open: () => undefined, quit: () => undefined }).map((item) => item.id ?? item.type)).toEqual(["tray_open", "separator", "tray_quit"]);
+    expect(trayTemplate({ t: korean, platform: "win32", open: () => undefined, quit: () => undefined }).map((item) => item.id ?? item.type)).toEqual(["tray_open", "separator", "tray_quit"]);
+  });
+
+  // Doop page `Hide & Peek 책상 위 Hide · 시나리오 (12-17)` ⑧: the menu bar face's menu, which a right press on Hide shows too.
+  it("holds Hide & Peek's status, the small window, Hide's room and the desk Hide's switch, alone on macOS and first elsewhere", () => {
+    const done: string[] = [];
+    const peek = { status: "쉬는 중", chord: "⇧⌘Space", openSmall: () => done.push("small"), openHide: () => done.push("hide"), desk: true, setDesk: (on: boolean) => done.push(`desk:${on}`) };
+    const mac = trayTemplate({ t: korean, platform: "darwin", open: () => undefined, quit: () => undefined, peek });
+    expect(mac.map((item) => item.id ?? item.type)).toEqual(["peek_status", "separator", "peek_small", "peek_hide", "separator", "peek_desk"]);
+    expect(mac.map((item) => item.label).filter(Boolean)).toEqual(["Hide && Peek · 쉬는 중", "작은 창 열기  ⇧⌘Space", "Hide에서 열기", "책상 위 Hide 보이기"]);
+    expect([mac[0]!.enabled, mac.at(-1)!.type, mac.at(-1)!.checked]).toEqual([false, "checkbox", true]);
+    for (const item of mac.filter((one) => one.click)) (item.click as (menuItem: { checked: boolean }) => void)({ checked: false });
+    expect(done).toEqual(["small", "hide", "desk:false"]);
+    const pc = trayTemplate({ t: korean, platform: "linux", open: () => undefined, quit: () => undefined, peek });
+    expect(pc.map((item) => item.id ?? item.type)).toEqual(["peek_status", "separator", "peek_small", "peek_hide", "separator", "peek_desk", "separator", "tray_open", "separator", "tray_quit"]);
+  });
+
+  it("paints the state's dot at the face's bottom right with a clear ring, leaving the rest of the face", () => {
+    const size = 20;
+    const face = Buffer.alloc(size * size * 4, 0x80);
+    const dotted = paintDot(face, size, "done");
+    const at = (x: number, y: number) => [...dotted.subarray((y * size + x) * 4, (y * size + x) * 4 + 4)];
+    // BGRA: the dark theme's lime.
+    expect(at(15, 15)).toEqual([0x66, 0xff, 0xb9, 255]);
+    expect(at(2, 2)).toEqual([0x80, 0x80, 0x80, 0x80]);
+    expect(at(11, 15)[3]).toBe(0);
   });
 });

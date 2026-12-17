@@ -253,12 +253,14 @@ export const ASK_ACTIVITY_CHANNEL = "hide-ask:activity";
 
 /**
  * The desk Hide (`desktop/static/desk-hide.html`): its pose, its bubble and where its eyes look, main -> renderer; where
- * its body and bubble stand in its window, a press on it beginning and ending, and its bubble's action, renderer -> main.
+ * its body and bubble stand in its window, a press on it beginning and ending, its bubble's action and a right press for
+ * its menu, renderer -> main.
  */
 export const DESK_HIDE_STATE_CHANNEL = "hide-desk-hide:state";
 export const DESK_HIDE_CARD_CHANNEL = "hide-desk-hide:card";
 export const DESK_HIDE_PRESS_CHANNEL = "hide-desk-hide:press";
 export const DESK_HIDE_BUBBLE_CHANNEL = "hide-desk-hide:bubble";
+export const DESK_HIDE_MENU_CHANNEL = "hide-desk-hide:menu";
 
 /**
  * The screen mini (`web/src/ask/hostMini.ts`, mission-156 takeover): what it

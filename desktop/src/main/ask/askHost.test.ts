@@ -1,12 +1,12 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { DESK_HIDE_MENU_CHANNEL, ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], openedHide: 0, keptBehind: [] as string[], shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], openedHide: 0, keptBehind: [] as string[], shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, said: [] as [string, string | null][], displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
 /** The pick overlay's windows, by their preload: the desk Hide cannot be focused either. */
 const isOverlay = (options: Record<string, unknown>): boolean => String((options.webPreferences as { preload?: string } | undefined)?.preload).endsWith("pick-preload.js");
 type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; level: string | undefined; focused: boolean; webContents: unknown };
@@ -89,7 +89,7 @@ vi.mock("electron", () => {
   };
 });
 const { AskHost } = await import("./askHost");
-const { deskPose, DESK_HIDE, DONE_BUBBLE_MS } = await import("./deskHide");
+const { deskPose, dockedBody, dockOf, DESK_HIDE, DONE_BUBBLE_MS, DOZE_MS } = await import("./deskHide");
 const { AskPlaces } = await import("./places");
 /** Each test's own folder for the kept places, removed once the file's tests end. */
 const folders: string[] = [];
@@ -155,6 +155,9 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
     chord: () => "⇧⌘Space",
     showInactive: !stops.focus,
     keepBehind: (window) => void world.keptBehind.push(String(((window as unknown as FakeWindow).options.webPreferences as { preload?: string }).preload).replace("/app/dist/", "")),
+    menu: () => void world.steps.push("menu"),
+    trayAnchor: () => null,
+    said: (pose: string, doing: string | null) => void world.said.push([pose, doing]),
   });
   const ask = () => world.windows.find((window) => String(window.options.webPreferences && (window.options.webPreferences as { preload: string }).preload).endsWith("ask-preload.js"))!;
   const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { session: string; state: string; pick: number; folded: boolean; picking: boolean; target: { app: string; kind: string } | null; bundle: { pieces: { text: string }[] } | null });
@@ -1070,6 +1073,71 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     expect(ask().visible).toBe(true);
     host.turnOff();
     expect(host.miniAnchor()).toBeNull();
+  });
+
+  // Doop ⑦: put against a screen edge, Hide half hides there and peeks out when it has something to say.
+  it("docks half hidden at the edge it is let go against, and peeks out while it has something to say or the small window is out", async () => {
+    const places = placesFile();
+    const { host, activity } = setup({ places });
+    host.warm();
+    world.cursor = { x: 1650, y: 1000 };
+    world.ipc.get(DESK_HIDE_PRESS_CHANNEL)!(deskEvent(), "start");
+    world.cursor = { x: 1720, y: 1000 };
+    vi.useFakeTimers();
+    vi.advanceTimersByTime(20);
+    vi.useRealTimers();
+    world.ipc.get(DESK_HIDE_PRESS_CHANNEL)!(deskEvent(), "end");
+    // Half of its body past the work area's right edge.
+    expect(body().x).toBe(1728 - 28);
+    activity(true, null, false, "쓰는 중");
+    expect(body().x).toBe(1728 - 56 - 4);
+    activity(false);
+    expect(body().x).toBe(1728 - 28);
+    expect(JSON.parse(fs.readFileSync(places, "utf8")).hide).toMatchObject({ dock: "right" });
+    host.cool();
+    expect(dockOf({ x: 10, y: 500, width: 56, height: 56 }, { x: 0, y: 25, width: 1728, height: 1092 })).toBe("left");
+    expect(dockOf({ x: 600, y: 500, width: 56, height: 56 }, { x: 0, y: 25, width: 1728, height: 1092 })).toBeNull();
+    expect(dockedBody({ x: 10, y: 500, width: 56, height: 56 }, { x: 0, y: 25, width: 1728, height: 1092 }, "left", false).x).toBe(-28);
+  });
+
+  it("dozes after a long rest, wakes when something goes on or the pointer comes near, and tells the tray each pose", async () => {
+    vi.useFakeTimers();
+    world.said.length = 0;
+    const { host, activity } = setup();
+    host.warm();
+    world.cursor = { x: 100, y: 100 };
+    vi.advanceTimersByTime(DOZE_MS);
+    expect(said()!.pose).toBe("dozing");
+    world.cursor = { x: body().x + 20, y: body().y - 40 };
+    vi.advanceTimersByTime(600);
+    expect(said()!.pose).toBe("rest");
+    vi.advanceTimersByTime(DOZE_MS);
+    activity(true, null, false, "읽는 중");
+    expect(said()).toMatchObject({ pose: "working" });
+    expect(world.said.map(([pose]) => pose)).toEqual(["rest", "dozing", "rest", "dozing", "working"]);
+    expect(world.said.at(-1)).toEqual(["working", "읽는 중"]);
+    host.cool();
+    vi.useRealTimers();
+  });
+
+  it("shows the tray's menu on a right press, and opens the small window under the tray while Hide is off the desk", async () => {
+    const places = placesFile();
+    const { host, ask } = setup({ places, focus: true });
+    host.warm();
+    world.steps = [];
+    world.ipc.get(DESK_HIDE_MENU_CHANNEL)!(deskEvent());
+    expect(world.steps).toContain("menu");
+    host.setDeskShown(false);
+    expect([desk()!.visible, host.deskShown]).toEqual([false, false]);
+    // No tray bounds where the system says none: the work area's top right corner on macOS.
+    host.openSmall();
+    await flush();
+    const card = cardOf(ask().bounds);
+    expect([card.x + card.width, card.y]).toEqual([1728, 25 + 14]);
+    expect(host.miniAnchor()).toEqual(card);
+    host.setDeskShown(true);
+    expect([desk()!.visible, new AskPlaces(places, { event: () => undefined }).deskShown()]).toEqual([true, true]);
+    host.cool();
   });
 
   it("opens Hide's question from its bubble", async () => {

@@ -42,6 +42,19 @@ describe("where the desk Hide was put", () => {
     expect(logged).toEqual(["ask.places_unreadable"]);
   });
 
+  it("keeps the edge Hide stands against, and whether it sits on the screen whatever the displays", () => {
+    const at = file();
+    const places = new AskPlaces(at, quiet);
+    expect(places.deskShown()).toBe(true);
+    places.keep({ x: 1700, y: 900 }, [LEFT], "right");
+    places.setDeskShown(false);
+    places.forget();
+    const again = new AskPlaces(at, quiet);
+    expect([again.of([LEFT]), again.deskShown()]).toEqual([null, false]);
+    again.keep({ x: 1, y: 2 }, [LEFT], "left");
+    expect([new AskPlaces(at, quiet).of([LEFT]), new AskPlaces(at, quiet).deskShown()]).toEqual([{ x: 1, y: 2, dock: "left" }, false]);
+  });
+
   it("keeps a box whole on the work area it covers most, or the nearest one when it covers none", () => {
     const areas = [{ x: 0, y: 25, width: 1728, height: 1092 }, { x: 1728, y: 0, width: 1920, height: 1040 }];
     expect(onScreen({ x: 1500, y: 500, width: 382, height: 200 }, areas)).toEqual({ x: 1346, y: 500, width: 382, height: 200 });

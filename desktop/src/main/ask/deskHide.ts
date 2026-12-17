@@ -2,20 +2,22 @@
 // screen while Hide & Peek is on, the one thing of it that floats. Its pose says what the hotkey conversation does
 // (`deskPose`), a bubble over it says it in one line, the small window unfolds beside it and folds back into it, and
 // the screen mini's cards pop out over it. A press that does not move it unfolds or folds the small window; a drag puts
-// it elsewhere, which is kept (`places.ts`). It shows without the keyboard (a panel shown inactive on macOS, a window
+// it elsewhere, which is kept (`places.ts`), and one against the screen's left or right edge leaves it half hidden there,
+// peeking out while it has something to say. After a long rest it dozes, and wakes when the pointer comes near. A right
+// press shows the tray's menu of Hide & Peek. The tray's `책상 위 Hide 보이기` takes it off the screen. It shows without the keyboard (a panel shown inactive on macOS, a window
 // that cannot be focused on Windows), never brings Hide in front (`keepBehind.ts`), takes the mouse only over its body
 // and its bubble (`CardPointer`), and its page is a static one of the host's own (`desktop/static/desk-hide.*`).
 
 import path from "node:path";
 import { BrowserWindow, ipcMain, nativeTheme, screen, type IpcMainEvent, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_CARD_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL } from "../../channel";
+import { DESK_HIDE_BUBBLE_CHANNEL, DESK_HIDE_CARD_CHANNEL, DESK_HIDE_MENU_CHANNEL, DESK_HIDE_PRESS_CHANNEL, DESK_HIDE_STATE_CHANNEL } from "../../channel";
 import { readCardBox, type AskActivity } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
 import { CardPointer } from "./cardPointer";
 import { follow, type Held } from "./follow";
-import { onScreen, type AskPlaces, type Place } from "./places";
+import { onScreen, workAreaOf, type AskPlaces, type Dock, type HidePlace } from "./places";
 import type { KeepBehind } from "../keepBehind";
 
 /**
@@ -24,8 +26,8 @@ import type { KeepBehind } from "../keepBehind";
  */
 export const DESK_HIDE = { body: 56, width: 320, height: 132, pad: 12, margin: 24 } as const;
 
-/** What the desk Hide shows by its pose (Doop `책상 위 Hide · 모습 7개`); `dozing` belongs to a later round. */
-export type DeskPose = "rest" | "picking" | "working" | "asking" | "using" | "done";
+/** What the desk Hide shows by its pose (Doop `책상 위 Hide · 모습 7개`). */
+export type DeskPose = "rest" | "picking" | "working" | "asking" | "using" | "done" | "dozing";
 
 /** What the screen mini shows now, which the desk Hide's pose follows. */
 export type DeskScreen = "idle" | "asking" | "using" | "done";
@@ -43,18 +45,46 @@ export function deskPose(activity: AskActivity, picking: boolean, shown: DeskScr
 }
 
 /** The owl's body where it was put, kept whole on the screen, else 24 DIPs in from the bottom right of `workArea`. */
-export function deskBody(kept: Place | null, workArea: Rectangle, workAreas: readonly Rectangle[]): Rectangle {
+export function deskBody(kept: HidePlace | null, workArea: Rectangle, workAreas: readonly Rectangle[]): Rectangle {
   const size = { width: DESK_HIDE.body, height: DESK_HIDE.body };
-  if (kept) return onScreen({ ...kept, ...size }, workAreas);
+  if (kept) return onScreen({ x: kept.x, y: kept.y, ...size }, workAreas);
   return { x: workArea.x + workArea.width - DESK_HIDE.body - DESK_HIDE.margin, y: workArea.y + workArea.height - DESK_HIDE.body - DESK_HIDE.margin, ...size };
 }
 
-/** The window around a body, and the body inside a window. */
-export function deskWindowOf(body: Rectangle): Rectangle {
-  return { x: body.x + body.width + DESK_HIDE.pad - DESK_HIDE.width, y: body.y + body.height + DESK_HIDE.pad - DESK_HIDE.height, width: DESK_HIDE.width, height: DESK_HIDE.height };
+/** How near the screen's left or right edge a dragged Hide has to be let go to dock there, in DIPs. */
+export const DOCK_REACH = 20;
+/** How far a docked Hide stands in from its edge while it peeks out. */
+const PEEK_IN = 4;
+
+/** The edge a body let go at stands against, or none. */
+export function dockOf(body: Rectangle, workArea: Rectangle): Dock | null {
+  if (body.x - workArea.x <= DOCK_REACH) return "left";
+  if (workArea.x + workArea.width - (body.x + body.width) <= DOCK_REACH) return "right";
+  return null;
 }
-export function deskBodyOf(window: Rectangle): Rectangle {
-  return { x: window.x + window.width - DESK_HIDE.pad - DESK_HIDE.body, y: window.y + window.height - DESK_HIDE.pad - DESK_HIDE.body, width: DESK_HIDE.body, height: DESK_HIDE.body };
+
+/** A docked body half behind its edge, or peeking out just inside it. */
+export function dockedBody(body: Rectangle, workArea: Rectangle, dock: Dock, peeking: boolean): Rectangle {
+  const left = dock === "left";
+  const x = peeking ? (left ? workArea.x + PEEK_IN : workArea.x + workArea.width - body.width - PEEK_IN) : left ? workArea.x - body.width / 2 : workArea.x + workArea.width - body.width / 2;
+  return { ...body, x: Math.round(x) };
+}
+
+/** How long Hide rests before it dozes, and how near the pointer wakes it. */
+export const DOZE_MS = 5 * 60_000;
+export const WAKE_REACH = 120;
+
+/**
+ * The window around a body, and the body inside a window: the body at the window's bottom right, the room for its line
+ * to its left, or, docked at the screen's left edge (`mirrored`), at its bottom left with the room to its right.
+ */
+export function deskWindowOf(body: Rectangle, mirrored = false): Rectangle {
+  const x = mirrored ? body.x - DESK_HIDE.pad : body.x + body.width + DESK_HIDE.pad - DESK_HIDE.width;
+  return { x, y: body.y + body.height + DESK_HIDE.pad - DESK_HIDE.height, width: DESK_HIDE.width, height: DESK_HIDE.height };
+}
+export function deskBodyOf(window: Rectangle, mirrored = false): Rectangle {
+  const x = mirrored ? window.x + DESK_HIDE.pad : window.x + window.width - DESK_HIDE.pad - DESK_HIDE.body;
+  return { x, y: window.y + window.height - DESK_HIDE.pad - DESK_HIDE.body, width: DESK_HIDE.body, height: DESK_HIDE.body };
 }
 
 /** How long a finished answer's bubble stays before only the check on Hide says it (Doop ⑥: 잠시 뒤 접히고 점만 남아요). */
@@ -73,6 +103,10 @@ export type DeskHideDeps = {
   toggle: () => void;
   /** Hide moved, by a drag or with the small window: what stands beside it follows. */
   moved: () => void;
+  /** A right press on Hide: the tray's menu of Hide & Peek. */
+  menu: () => void;
+  /** What Hide's pose says now, and what the conversation does in a few words, told on each change: the tray's dot and status follow it. */
+  said: (pose: DeskPose, doing: string | null) => void;
   /** On macOS a press on Hide never brings Hide's app in front (`keepBehind.ts`). */
   keepBehind: KeepBehind;
 };
@@ -95,6 +129,14 @@ export class DeskHide {
   private doneTimer: NodeJS.Timeout | undefined;
   private looking: NodeJS.Timeout | undefined;
   private told = "";
+  private toldPose = "";
+  /** The edge Hide stands half behind, if it was put against one. */
+  private dock: Dock | null = null;
+  /** The small window stands out beside Hide: a docked Hide peeks out for it. */
+  private open = false;
+  private dozing = false;
+  private dozeTimer: NodeJS.Timeout | undefined;
+  private waking: NodeJS.Timeout | undefined;
 
   constructor(private readonly deps: DeskHideDeps) {
     ipcMain.on(DESK_HIDE_CARD_CHANNEL, (event, value: unknown) => {
@@ -109,12 +151,33 @@ export class DeskHide {
     ipcMain.on(DESK_HIDE_BUBBLE_CHANNEL, (event) => {
       if (this.fromPage(event)) this.deps.toggle();
     });
+    ipcMain.on(DESK_HIDE_MENU_CHANNEL, (event) => {
+      if (this.fromPage(event)) this.deps.menu();
+    });
+  }
+
+  /** Docked at the screen's left edge, the window holds the body at its left, the room for its line to its right. */
+  private get mirrored(): boolean {
+    return this.dock === "left";
+  }
+
+  /** Whether Hide sits on the screen (the tray's `책상 위 Hide 보이기`). */
+  get enabled(): boolean {
+    return this.deps.places.deskShown();
   }
 
   /** Where the owl's body stands while it shows; null while it does not. */
   body(): Rectangle | null {
     const window = this.window;
-    return this.shown && window && !window.isDestroyed() ? deskBodyOf(window.getBounds()) : null;
+    return this.shown && window && !window.isDestroyed() ? deskBodyOf(window.getBounds(), this.mirrored) : null;
+  }
+
+  /** Where the small window and the cards stand beside Hide: its body, or, docked, where it peeks out from. */
+  spot(): Rectangle | null {
+    const body = this.body();
+    if (!body || !this.dock) return body;
+    const area = workAreaOf(body, workAreas());
+    return area ? dockedBody(body, area, this.dock, true) : body;
   }
 
   /** Whether `window` is the desk Hide's: it never keeps the app open (`index.ts`), and a pick never takes it. */
@@ -122,13 +185,18 @@ export class DeskHide {
     return window === this.window;
   }
 
-  /** Hide & Peek is on: Hide sits where it was put, or the primary work area's bottom right. */
+  /** Hide & Peek is on: Hide sits where it was put, or the primary work area's bottom right, unless the operator took it off the screen. */
   show(): void {
+    this.restartDoze();
+    if (!this.enabled) return this.draw();
     const window = this.ready();
     if (!window) return;
     if (!this.shown) {
       const primary = screen.getPrimaryDisplay().workArea;
-      window.setBounds(deskWindowOf(deskBody(this.deps.places.of(displays()), primary, workAreas())));
+      const kept = this.deps.places.of(displays());
+      const body = deskBody(kept, primary, workAreas());
+      this.dock = kept?.dock ?? null;
+      window.setBounds(deskWindowOf(this.dock ? dockedBody(body, workAreaOf(body, workAreas()) ?? primary, this.dock, false) : body, this.mirrored));
     }
     this.shown = true;
     this.draw();
@@ -139,23 +207,40 @@ export class DeskHide {
     window.showInactive();
   }
 
-  /** Puts Hide's body at `body` (the small window held and moved with it), keeping it whole on the screen. */
+  /** Puts Hide's body at `body` (the small window held and moved with it), keeping it whole on the screen, off any edge. */
   moveTo(body: Rectangle): void {
     const window = this.window;
     if (!this.shown || !window || window.isDestroyed()) return;
-    window.setBounds(deskWindowOf(onScreen(body, workAreas())));
+    this.dock = null;
+    window.setBounds(deskWindowOf(onScreen(body, workAreas()), this.mirrored));
   }
 
-  /** Where Hide stands now is kept for the next start. */
+  /** Where Hide stands now is kept for the next start, with the edge it stands against. */
   keep(): void {
     const body = this.body();
-    if (body) this.deps.places.keep({ x: body.x, y: body.y }, displays());
+    if (body) this.deps.places.keep({ x: body.x, y: body.y }, displays(), this.dock);
+  }
+
+  /** The tray's `책상 위 Hide 보이기`: Hide sits on the screen again, or goes, the small window and the cards opening under the tray meanwhile. */
+  setEnabled(on: boolean): void {
+    this.deps.places.setDeskShown(on);
+    if (on) this.show();
+    else this.away();
+  }
+
+  /** The small window stands out beside Hide, or went: a docked Hide peeks out meanwhile. */
+  opened(open: boolean): void {
+    if (this.open === open) return;
+    this.open = open;
+    this.restartDoze();
+    this.draw();
   }
 
   /** What the conversation does changed. */
   follow(activity: AskActivity): void {
     if (activity.unread && !this.activity.unread) this.restartDone();
     this.activity = activity;
+    this.restartDoze();
     this.draw();
   }
 
@@ -165,6 +250,7 @@ export class DeskHide {
     this.picking = picking;
     clearInterval(this.looking);
     this.looking = picking ? setInterval(() => this.look(), LOOK_MS) : undefined;
+    this.restartDoze();
     this.draw();
   }
 
@@ -172,15 +258,25 @@ export class DeskHide {
   screen(shown: DeskScreen, carded: boolean): void {
     this.screenShown = shown;
     this.carded = carded;
+    this.restartDoze();
     this.draw();
   }
 
+  /** Hide & Peek went off: Hide goes, and nothing of it runs on. */
   hide(): void {
+    this.picks(false);
+    clearTimeout(this.doneTimer);
+    clearTimeout(this.dozeTimer);
+    clearInterval(this.waking);
+    this.away();
+  }
+
+  /** Hide leaves the screen; what it says goes on to the tray. */
+  private away(): void {
     this.held?.cancel();
     this.held = null;
     this.shown = false;
-    this.picks(false);
-    clearTimeout(this.doneTimer);
+    clearInterval(this.waking);
     const window = this.window;
     if (!window || window.isDestroyed()) return;
     window.webContents.send(DESK_HIDE_STATE_CHANNEL, null);
@@ -205,9 +301,53 @@ export class DeskHide {
     }, DONE_BUBBLE_MS);
   }
 
+  /** Rest starts over: a rest this long dozes (`DOZE_MS`), and anything going on wakes Hide. */
+  private restartDoze(): void {
+    clearTimeout(this.dozeTimer);
+    if (this.dozing) {
+      this.dozing = false;
+      clearInterval(this.waking);
+      this.waking = undefined;
+    }
+    this.dozeTimer = setTimeout(() => this.doze(), DOZE_MS);
+  }
+
+  /** Rest went on long enough: Hide dozes, until something goes on or the pointer comes near (`WAKE_REACH`). */
+  private doze(): void {
+    if (deskPose(this.activity, this.picking, this.screenShown) !== "rest" || this.open) return this.restartDoze();
+    this.dozing = true;
+    this.draw();
+    clearInterval(this.waking);
+    this.waking = setInterval(() => {
+      const body = this.body();
+      if (!body) return;
+      const at = screen.getCursorScreenPoint();
+      if (Math.hypot(at.x - (body.x + body.width / 2), at.y - (body.y + body.height / 2)) > WAKE_REACH) return;
+      this.restartDoze();
+      this.draw();
+    }, 500);
+  }
+
   private draw(): void {
+    const awake = deskPose(this.activity, this.picking, this.screenShown);
+    const pose: DeskPose = awake === "rest" && this.dozing ? "dozing" : awake;
+    const doing = pose === "working" ? this.activity.doing : null;
+    const toldPose = JSON.stringify([pose, doing]);
+    if (toldPose !== this.toldPose) {
+      this.toldPose = toldPose;
+      this.deps.said(pose, doing);
+    }
     if (!this.shown || !this.window || this.window.isDestroyed()) return;
-    const pose = deskPose(this.activity, this.picking, this.screenShown);
+    // A docked Hide peeks out while it has something to say or the small window stands beside it.
+    const peeking = this.open || this.held !== null || (pose !== "rest" && pose !== "dozing");
+    if (this.dock && !this.held) {
+      const body = deskBodyOf(this.window.getBounds(), this.mirrored);
+      const area = workAreaOf(body, workAreas());
+      if (area) {
+        const placed = deskWindowOf(dockedBody(body, area, this.dock, peeking), this.mirrored);
+        if (placed.x !== this.window.getBounds().x) this.window.setBounds(placed);
+      }
+    }
     const t = this.deps.t();
     // One line over Hide while it works, a question of the conversation's own or a finished answer, until a card of the
     // mini stands there instead; a screen question and the screen in use are the mini's cards.
@@ -217,7 +357,7 @@ export class DeskHide {
       : pose === "asking" && this.screenShown !== "asking" ? { text: t("native.deskHide.asking"), action: t("native.deskHide.see") }
       : pose === "done" && !this.doneQuiet ? { text: t("native.deskHide.done"), action: t("native.deskHide.see") }
       : null;
-    const state = { dark: nativeTheme.shouldUseDarkColors, platform: process.platform, pose, bubble, label: t("native.deskHide.label") };
+    const state = { dark: nativeTheme.shouldUseDarkColors, platform: process.platform, pose, bubble, label: t("native.deskHide.label"), dock: this.dock };
     const said = JSON.stringify(state);
     if (said === this.told) return;
     this.told = said;
@@ -243,12 +383,13 @@ export class DeskHide {
     this.held = follow({
       from: window.getBounds(),
       cursor: () => screen.getCursorScreenPoint(),
-      keep: (bounds) => deskWindowOf(onScreen(deskBodyOf(bounds), workAreas())),
+      keep: (bounds) => deskWindowOf(onScreen(deskBodyOf(bounds, this.mirrored), workAreas()), this.mirrored),
       place: (bounds) => {
         window.setBounds(bounds);
         this.deps.moved();
       },
     });
+    this.restartDoze();
     this.draw();
   }
 
@@ -257,10 +398,19 @@ export class DeskHide {
     this.held = null;
     if (!held) return;
     const { moved } = held.end();
-    this.draw();
-    if (!moved) return this.deps.toggle();
+    if (!moved) {
+      this.draw();
+      return this.deps.toggle();
+    }
+    // Let go against the screen's left or right edge, Hide docks there, half hidden until it has something to say.
+    const body = this.body();
+    const area = body && workAreaOf(body, workAreas());
+    this.dock = body && area ? dockOf(body, area) : null;
+    if (body && this.window && !this.window.isDestroyed()) this.window.setBounds(deskWindowOf(body, this.mirrored));
     this.keep();
-    this.deps.log.event("ask.desk_hide_moved", {});
+    this.draw();
+    this.deps.moved();
+    this.deps.log.event("ask.desk_hide_moved", { docked: this.dock !== null });
   }
 
   /** The window, made at the first show and kept; null when it cannot be made, which the log says. */

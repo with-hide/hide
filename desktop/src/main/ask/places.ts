@@ -10,7 +10,13 @@ import { readJsonFile, writeJsonFile } from "../jsonFile";
 
 export type Place = { x: number; y: number };
 
-type Stored = { displays: string; hide: Place | null };
+/** The screen edge the desk Hide was put against, where it half hides (`deskHide.ts`). */
+export type Dock = "left" | "right";
+
+/** Where the desk Hide sits: its body's top left, and the edge it hides half behind, if any. */
+export type HidePlace = Place & { dock?: Dock };
+
+type Stored = { displays: string; hide: HidePlace | null; /** Whether the desk Hide sits on the screen at all (the tray's `책상 위 Hide 보이기`), whatever the displays. */ desk?: boolean };
 
 /** A display as a place depends on it: where it stands and its scale. */
 export type PlaceDisplay = { bounds: Rectangle; scaleFactor: number };
@@ -33,9 +39,10 @@ const isPlace = (value: unknown): value is Place =>
 /** What a file holds, or nothing kept for one that is missing, unreadable or of another shape. */
 export function readPlaces(value: unknown): Stored | null {
   if (typeof value !== "object" || value === null) return null;
-  const { displays, hide } = value as Record<string, unknown>;
+  const { displays, hide, desk } = value as Record<string, unknown>;
   if (typeof displays !== "string") return null;
-  return { displays, hide: isPlace(hide) ? hide : null };
+  const dock = isPlace(hide) && ((hide as HidePlace).dock === "left" || (hide as HidePlace).dock === "right") ? (hide as HidePlace).dock : undefined;
+  return { displays, hide: isPlace(hide) ? { x: hide.x, y: hide.y, ...(dock ? { dock } : {}) } : null, ...(typeof desk === "boolean" ? { desk } : {}) };
 }
 
 const overlap = (a: Rectangle, b: Rectangle) =>
@@ -76,18 +83,31 @@ export class AskPlaces {
   }
 
   /** Where Hide's body was put, while the displays are the same; null for the bottom right. */
-  of(displays: readonly PlaceDisplay[]): Place | null {
+  of(displays: readonly PlaceDisplay[]): HidePlace | null {
     return this.stored?.displays === displaysKey(displays) ? this.stored.hide : null;
   }
 
-  /** Hide was put at `place`: it sits there from now on, on these displays. */
-  keep(place: Place, displays: readonly PlaceDisplay[]): void {
-    this.write({ displays: displaysKey(displays), hide: { x: Math.round(place.x), y: Math.round(place.y) } });
+  /** Hide was put at `place`, against `dock` or no edge: it sits there from now on, on these displays. */
+  keep(place: Place, displays: readonly PlaceDisplay[], dock: Dock | null = null): void {
+    this.write({ ...this.shown(), displays: displaysKey(displays), hide: { x: Math.round(place.x), y: Math.round(place.y), ...(dock ? { dock } : {}) } });
   }
 
   /** The displays changed: Hide goes back to the bottom right. */
   forget(): void {
-    if (this.stored?.hide) this.write({ displays: this.stored.displays, hide: null });
+    if (this.stored?.hide) this.write({ ...this.shown(), displays: this.stored.displays, hide: null });
+  }
+
+  /** Whether the desk Hide sits on the screen: yes until the operator turns it off in the tray's menu. */
+  deskShown(): boolean {
+    return this.stored?.desk ?? true;
+  }
+
+  setDeskShown(on: boolean): void {
+    this.write({ displays: this.stored?.displays ?? "", hide: this.stored?.hide ?? null, desk: on });
+  }
+
+  private shown(): { desk?: boolean } {
+    return this.stored?.desk === undefined ? {} : { desk: this.stored.desk };
   }
 
   /** Held in memory at once; a file that cannot be written keeps the place until the app closes, with a log line. */

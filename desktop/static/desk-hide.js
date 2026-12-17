@@ -1,9 +1,9 @@
 // The desk Hide (Ask with a hotkey). The host sends what it shows: the theme, the OS, its pose (`rest`, `picking`,
-// `working`, `asking`, `using` or `done`), one line over it with its action's name or none, and while the operator
-// picks where its eyes look; null draws nothing. The page tells the host where its body and its line stand in its
+// `working`, `asking`, `using`, `done` or `dozing`), one line over it with its action's name or none, the screen edge
+// it is docked at, and while the operator picks where its eyes look; null draws nothing. The page tells the host where its body and its line stand in its
 // window, so the rest of the window lets the mouse through (`CardPointer`), when a press on the body began and ended
 // (the host moves the window while it is held and takes a press that did not move as a click, which unfolds or folds
-// the small window), and a press on the line's action. It never takes the keyboard.
+// the small window), a press on the line's action, and a right press for the tray's menu. It never takes the keyboard.
 "use strict";
 
 const hide = document.getElementById("hide");
@@ -46,6 +46,8 @@ window.hideDesk.onState((state) => {
   hide.dataset.fresh = state.pose === "done" && pose !== "done" ? "true" : "false";
   pose = state.pose;
   hide.dataset.pose = pose;
+  // Docked at the screen's left edge, the line stands to Hide's right, on the screen.
+  document.body.dataset.dock = state.dock || "";
   hide.setAttribute("aria-label", state.label || "");
   if (pose !== "picking") look(null);
   badge.hidden = pose === "rest";
@@ -78,4 +80,9 @@ function release() {
 hide.addEventListener("pointerup", release);
 hide.addEventListener("lostpointercapture", release);
 bubbleAction.addEventListener("click", () => window.hideDesk.bubble());
+// A right press shows the tray's menu of Hide & Peek, the host's own.
+hide.addEventListener("contextmenu", (event) => {
+  event.preventDefault();
+  window.hideDesk.menu();
+});
 window.addEventListener("resize", tellBox);

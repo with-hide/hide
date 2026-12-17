@@ -124,6 +124,22 @@ body {
   }
 }
 
+/* Dozing after a long rest: the eyes half shut, a slow breath, a quiet "z"; the pointer coming near wakes it. */
+#hide[data-pose="dozing"] #owl #i7 > g > g > g,
+#hide[data-pose="dozing"] #owl #i8 > g > g > g {
+  transform: scaleY(0.25);
+}
+
+#hide[data-pose="dozing"] #body {
+  animation: breathe 4s ease-in-out infinite;
+}
+
+@keyframes breathe {
+  50% {
+    scale: 0.97;
+  }
+}
+
 #badge {
   position: absolute;
   top: calc(var(--desk-badge) / -3);
@@ -187,6 +203,15 @@ body {
   display: block;
 }
 
+#badge[data-pose="dozing"] {
+  background: var(--muted);
+  color: var(--muted-foreground);
+}
+
+#badge[data-pose="dozing"] svg[data-badge="dozing"] {
+  display: block;
+}
+
 #badge[data-pose="done"] {
   background: var(--primary);
   color: var(--primary-foreground);
@@ -211,6 +236,22 @@ body {
   font-weight: 500;
   white-space: nowrap;
   animation: rise calc(var(--motion-ask-unfold) * 1s) ease-out;
+}
+
+/* Docked at the left edge, Hide stands at the window's left and its line to its right. */
+body[data-dock="left"] #hide {
+  right: auto;
+  left: var(--desk-pad);
+}
+
+body[data-dock="left"] #bubble {
+  right: auto;
+  left: var(--desk-pad);
+}
+
+body[data-dock="left"] #badge {
+  right: auto;
+  left: calc(100% - var(--desk-badge) * 2 / 3);
 }
 
 #bubble:not(:has(#bubble-action:not([hidden]))) {
