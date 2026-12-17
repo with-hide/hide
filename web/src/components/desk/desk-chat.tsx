@@ -555,6 +555,8 @@ export type DeskNoticeAction = "retry" | "restart" | "reinstall";
 const NOTICE_ACTION: Partial<Record<DeskNoticeKind, DeskNoticeAction>> = {
   install_failed: "reinstall",
   host_stopped: "restart",
+  // The pick could not open: `다시 시작` goes on with the agent the thread is on (mission-163).
+  switch_failed: "restart",
   login_needed: "restart",
   profile_login_needed: "restart",
   turn_failed: "retry",

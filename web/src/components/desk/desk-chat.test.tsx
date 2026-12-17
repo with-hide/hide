@@ -331,3 +331,29 @@ it("draws the new topic's divider in its place and the room's restart notice", a
   expect(text.indexOf("Start a new topic")).toBeLessThan(text.indexOf("/clear"));
   expect(container.querySelector("[data-desk-notice='restart_in_room']")?.textContent).toContain("Start a new topic");
 });
+
+// Mission-163 review round 2: a pick that could not open says so with the restart that goes on where the thread is.
+it("offers the restart on a notice that a picked agent could not open", async () => {
+  const items = [{ kind: "notice", id: 1, notice: "switch_failed", agent: "codex", detail: null }] as unknown as DeskItem[];
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  onTestFinished(async () => {
+    await act(async () => root.unmount());
+    container.remove();
+    vi.unstubAllGlobals();
+  });
+  const noop = () => undefined;
+  const onNoticeAction = vi.fn();
+  await act(async () => root.render(
+    <TooltipProvider>
+      <DeskChat items={items} held={false} jobs={{}} agents={[]} onOpen={noop} onAnswer={noop} onCancel={noop} onRequeue={noop} onRetry={noop} onMission={noop} onApproval={noop} onAsk={async () => true} onNoticeAction={onNoticeAction} onCopy={async () => true} onMention={noop} onHanded={noop} />
+    </TooltipProvider>,
+  ));
+  expect(container.querySelector("[data-desk-notice='switch_failed']")?.textContent).toContain("Could not open");
+  const restart = container.querySelector<HTMLElement>("[data-desk-notice='switch_failed'] [data-desk-notice-action='restart']");
+  expect(restart).not.toBeNull();
+  await act(async () => restart!.click());
+  expect(onNoticeAction).toHaveBeenCalled();
+});

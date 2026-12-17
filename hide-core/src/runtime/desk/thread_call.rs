@@ -3083,7 +3083,25 @@ pub(super) mod tests {
                 .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_)))),
             "held until the operator acts"
         );
+        // It is a line to read, and `다시 시작` answers it.
+        let notice_item = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["notice"] == "switch_failed")
+            .unwrap()["id"]
+            .as_u64();
+        assert_eq!(runtime.desk.threads.line(1).unwrap().last_reply_to_read, notice_item);
         assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
+        let after = call(&mut runtime, json!({"read":{"thread":1}})).unwrap();
+        assert!(
+            after["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|item| item["notice"] != "switch_failed"),
+            "the answered notice leaves"
+        );
         let stay = sent(&received);
         assert_eq!(
             (stay.adapter, stay.resume.as_deref(), stay.text.as_str()),

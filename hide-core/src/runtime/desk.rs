@@ -2892,7 +2892,7 @@ impl Runtime {
                 matches!(
                     item,
                     DeskItem::Notice {
-                        notice: DeskNotice::HostStopped,
+                        notice: DeskNotice::HostStopped | DeskNotice::SwitchFailed,
                         ..
                     }
                 )
@@ -3574,8 +3574,10 @@ impl Runtime {
             detail,
         });
         // The notice is the read mark even if no reply was written.
-        if matches!(notice, DeskNotice::TurnFailed | DeskNotice::HostStopped)
-            && let Some(line) = self.desk.threads.line_mut(thread)
+        if matches!(
+            notice,
+            DeskNotice::TurnFailed | DeskNotice::HostStopped | DeskNotice::SwitchFailed
+        ) && let Some(line) = self.desk.threads.line_mut(thread)
         {
             line.mark_for_reading(id);
         }
