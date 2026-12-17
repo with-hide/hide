@@ -62,14 +62,17 @@ test("에이전트 추가 shows the request with the name, copies it, and Hide �
 
     await dialog.locator("[data-agents-add-copy]").click();
     await expect(dialog.locator("[data-agents-add-copy]")).toHaveText("복사했어요");
-    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(asked);
+    // The copy keeps the request as written, its commands marked as code, which the box draws as code.
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied.replaceAll("`", "")).toBe(asked);
 
     await dialog.locator("[data-agents-add-send]").click();
     // Settings closes on the thread the request started, its first message the request as shown.
     await expect(dialog).toHaveCount(0);
     const thread = page.locator("[data-hide-bot-thread]");
     await expect(thread.locator('[data-desk-item="user"]').first()).toContainText("Hide에 에이전트를 하나 추가해 줘: Hermes.", { timeout: 30_000 });
-    expect((await thread.locator('[data-desk-item="user"]').first().textContent())!.replace(/\s+/g, " ")).toContain(asked.replace(/\s+/g, " "));
+    const first = thread.locator('[data-desk-item="user"]').first();
+    for (const part of ["~/.hide/agents/<id>.toml", "hide guide adding-an-agent", "hide agent catalog", "시험 결과를 알려 줘."]) await expect(first).toContainText(part);
     await screenshot(page, "settings-add-thread");
   } finally {
     stop();
