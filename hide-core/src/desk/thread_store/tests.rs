@@ -351,6 +351,61 @@ fn an_index_this_build_cannot_read_moves_nothing_and_writes_nothing() {
     assert!(!backup_of(&file).exists());
 }
 
+/// mission-164: a thread's agent is a definition file's id, read after this
+/// index and maybe gone by the next start. A line naming a kind this build
+/// lists no agent for reads beside the others and is written back naming
+/// it, where one kind this build did not know used to fail the whole index.
+#[test]
+fn a_line_naming_a_kind_no_agent_is_listed_for_reads_and_writes_back_as_written() {
+    let opencode = AdapterId::named("opencode").expect("a well-formed kind");
+    assert!(!opencode.listed());
+    let mut index = ThreadIndex::default();
+    for (number, text) in [(1, "kept"), (2, "theirs")] {
+        let mut line = ThreadLine::new(number, Some(AdapterId::CLAUDE), text, &[]);
+        line.number = number;
+        index.lines.push(line);
+    }
+    index.next_number = 3;
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&encode(&ThreadFile::index(index)).unwrap()).unwrap();
+    value["lines"][1]["agent"] = "opencode".into();
+
+    let read: ThreadIndex = decode(&serde_json::to_vec(&value).unwrap()).expect("the index reads");
+    let agents: Vec<_> = read.lines.iter().map(|line| line.agent).collect();
+    assert_eq!(agents, [Some(AdapterId::CLAUDE), Some(opencode)]);
+
+    let written: serde_json::Value =
+        serde_json::from_slice(&encode(&ThreadFile::index(read)).unwrap()).unwrap();
+    assert_eq!(written["lines"][0]["agent"], "claude");
+    assert_eq!(written["lines"][1]["agent"], "opencode");
+}
+
+/// Review round 1 of mission-164: a text that is no kind at all (a later
+/// build's rule for an id, a hand edit) costs a line only its agent, where
+/// read as a kind it failed the whole index and every thread with it.
+#[test]
+fn a_line_naming_a_text_that_is_no_kind_keeps_everything_but_its_agent() {
+    assert!(AdapterId::named("Open Code!").is_none());
+    let mut index = ThreadIndex::default();
+    for (number, text) in [(1, "kept"), (2, "theirs")] {
+        let mut line = ThreadLine::new(number, Some(AdapterId::CLAUDE), text, &[]);
+        line.number = number;
+        index.lines.push(line);
+    }
+    index.next_number = 3;
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&encode(&ThreadFile::index(index)).unwrap()).unwrap();
+    value["lines"][1]["agent"] = "Open Code!".into();
+
+    let read: ThreadIndex = decode(&serde_json::to_vec(&value).unwrap()).expect("the index reads");
+    let lines: Vec<_> = read
+        .lines
+        .iter()
+        .map(|line| (line.number, line.agent))
+        .collect();
+    assert_eq!(lines, [(1, Some(AdapterId::CLAUDE)), (2, None)]);
+}
+
 #[test]
 fn a_thread_file_no_line_names_is_removed_at_the_start() {
     let root = tempfile::tempdir().unwrap();

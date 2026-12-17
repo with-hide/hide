@@ -258,7 +258,9 @@ pub(crate) struct ThreadLine {
     pub at_ms: u64,
     pub last_at_ms: u64,
     /// The agent the thread runs to its end (D-10); none only for thread 1
-    /// moved from a `desk.json` that named none, until its first reply.
+    /// moved from a `desk.json` that named none, until its first reply, and
+    /// for a line that named a text that is no kind at all ([`kind_or_none`]).
+    #[serde(deserialize_with = "kind_or_none")]
     pub agent: Option<AdapterId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -1343,6 +1345,25 @@ fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(bytes)
+}
+
+/// A line's agent as written, and none for a text that is no kind at all (a
+/// later build's rule for an id, a hand edit), said in the log: read as a
+/// kind it failed the whole index, and every thread with it.
+fn kind_or_none<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<AdapterId>, D::Error> {
+    let Some(kind) = Option::<String>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    let agent = AdapterId::named(&kind);
+    if agent.is_none() {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.thread_agent_left_out",
+        }));
+    }
+    Ok(agent)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {

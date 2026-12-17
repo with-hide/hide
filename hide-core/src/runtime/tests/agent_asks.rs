@@ -108,7 +108,7 @@ fn an_agent_folds_only_its_own_sessions_question_and_its_prompt_reads_only_its_o
     // receipts stay for Memory.
     let receipt = |text: &str| SightedMemoryReceipt {
         context_reset: false,
-        provider: "codex",
+        provider: "codex".into(),
         session_id: "sender-session".into(),
         cwd: "/checkouts/fixture".into(),
         offset: 3,

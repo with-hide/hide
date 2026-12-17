@@ -2,7 +2,7 @@
 // installed agent on one line, a broken one with its one problem line, Codex
 // on 직접 입력, Grok with the 일부 기능 chip and Pi with no permission
 // question; `state=definitions` adds the agent files under ~/.hide/agents
-// that Hide left out, as the development switch shows them. The page takes the window's width up to the sheet's, so a narrow
+// that Hide left out. The page takes the window's width up to the sheet's, so a narrow
 // window draws it as a phone or a narrow sheet would. Which pieces
 // are broken and what each start runs is the core's and is tested there.
 import { useLayoutEffect, useMemo } from "react";

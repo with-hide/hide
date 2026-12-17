@@ -117,6 +117,10 @@ impl Schedule {
                     self.failed.clear();
                 }
                 self.ready = ready.into_iter().collect();
+                // A failure is of a program that was in place: one whose
+                // program went (its definition file names another now) is
+                // read afresh when a program is found for it again.
+                self.failed.retain(|agent, _| self.ready.contains(agent));
                 self.catalog(marks, on, signed_out);
             }
             Wanted::Catalog {
@@ -144,6 +148,9 @@ impl Schedule {
         self.marks = marks;
         self.on = on.into_iter().collect();
         self.signed_out = signed_out.into_iter().collect();
+        // A failure is of an agent as it was read: one switched off, or
+        // one whose definition file left, is read afresh once it is back.
+        self.failed.retain(|agent, _| self.on.contains(agent));
         let reads: Vec<AdapterId> = self
             .ready
             .iter()
@@ -345,7 +352,7 @@ impl Thread {
 /// a new terminal has them; the shared folder for `"shared"`.
 fn skills_folder(agent: AdapterId) -> Option<PathBuf> {
     let home = hide_platform::host::home_dir().ok()?;
-    let catalog = agent.catalog();
+    let catalog = agent.catalog()?;
     let account = hide_platform::programs::account_environment();
     let variable = |name: &str| {
         account.as_deref().and_then(|account| {
@@ -407,6 +414,51 @@ mod tests {
 
         schedule.take(look(&[PI, OMP], &[], ReadMarks::new()));
         assert_eq!(drain(&mut schedule), [PI, OMP]);
+    }
+
+    /// A read that failed is not tried again at the same digest, until its
+    /// agent leaves the agents read (switched off, or its definition file
+    /// gone) and comes back: it is then read afresh, where a kept failure
+    /// would leave it unread with nothing said (mission-164).
+    #[test]
+    fn a_failure_is_forgotten_once_its_agent_is_no_longer_read() {
+        let mark = ReadMark::of("pi 1", 1);
+        let mut schedule = Schedule::default();
+        schedule.take(look(&[PI, OMP], &[], ReadMarks::new()));
+        schedule.read(PI, &mark, false);
+        assert!(!schedule.due(PI, &mark));
+        schedule.take(look(&[PI, OMP], &[], ReadMarks::new()));
+        assert!(!schedule.due(PI, &mark), "the same look keeps it");
+
+        schedule.take(look(&[OMP], &[], ReadMarks::new()));
+        schedule.take(look(&[PI, OMP], &[], ReadMarks::new()));
+        assert!(schedule.due(PI, &mark));
+    }
+
+    /// A failure is of a program that was in place: an agent whose program
+    /// went (its definition file names another one now, which is not on the
+    /// machine) is read afresh when one is found for it again, where a kept
+    /// failure of the first program's digest left a file edited back to it
+    /// unread, and its test waiting, with nothing said (mission-164).
+    #[test]
+    fn a_failure_is_forgotten_once_its_agent_s_program_is_gone() {
+        let mark = ReadMark::of("pi 1", 1);
+        let in_place = |ready: &[AdapterId]| Wanted::Look {
+            marks: ReadMarks::new(),
+            on: vec![PI, OMP],
+            ready: ready.to_vec(),
+            signed_out: Vec::new(),
+            retry: false,
+        };
+        let mut schedule = Schedule::default();
+        schedule.take(in_place(&[PI, OMP]));
+        schedule.read(PI, &mark, false);
+        schedule.take(in_place(&[PI, OMP]));
+        assert!(!schedule.due(PI, &mark), "the same look keeps it");
+
+        schedule.take(in_place(&[OMP]));
+        schedule.take(in_place(&[PI, OMP]));
+        assert!(schedule.due(PI, &mark));
     }
 
     /// An adapter installed after the last look stays in place through a

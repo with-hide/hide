@@ -11,6 +11,10 @@
 //! - its own CLI's ACP mode (`omp --mode acp`, `agy acp`, `grok agent
 //!   stdio`), which needs nothing installed.
 //!
+//! After them come the agents a definition file adds ([`Added`]): any
+//! agent whose file names `[acp] run`, a built-in file's or the operator's,
+//! spoken to through that program's own ACP mode.
+//!
 //! Either way it is the operator's own CLI that runs, the one Hide finds on
 //! the account's `PATH`: a vendor's adapter is told where it is
 //! ([`Pin::cli_variable`]).
@@ -21,9 +25,13 @@
 //! Hide as a permission request, which the operator's choice under Desk's
 //! box answers ([`crate::permission`]).
 
+use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock, PoisonError, RwLock};
 
+use hide_agent_adapter::definition::{self, Definition, MAX_ID_BYTES};
 use hide_agent_adapter::{ADAPTERS, AgentAdapter, AgentId};
 use hide_platform::programs::{self, Start};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -31,11 +39,147 @@ use serde_json::Value;
 
 use crate::session::OpenError;
 
-/// One of the catalog's agents Desk speaks ACP with, named on the wire and in
-/// Desk's store by its agent name (`claude`, `codex`, `pi`, `omp`, `agy`,
-/// `grok`).
+/// An agent kind as Desk names it on the wire and in its stores: one of the
+/// catalog's agents by its agent name (`claude`, `codex`, `pi`, `omp`,
+/// `agy`, `grok`), or any other kind as it was written, a definition file's
+/// id. It is a name and nothing more: every kind a store or a frame holds
+/// reads and writes back unchanged, whether or not this Hide can talk to it,
+/// and what it can do is asked when it is used ([`Self::listed`],
+/// [`Self::route`]). A kind no route is known for is an unknown agent: its
+/// own row says so, and nothing is started for it.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub struct AdapterId(AgentId);
+pub struct AdapterId(Kind);
+
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+enum Kind {
+    /// One of the catalog's agents, whose route is declared in [`route`].
+    Builtin(AgentId),
+    /// Any other kind, by its name.
+    Named(Name),
+}
+
+/// A kind's name held in place, so an [`AdapterId`] stays a value that is
+/// copied: at most [`MAX_ID_BYTES`] bytes, the rule every agent kind Hide
+/// records passes (`definition::id_is_valid`).
+#[derive(Clone, Copy, Eq, Hash, Ord, PartialEq, PartialOrd)]
+struct Name {
+    bytes: [u8; MAX_ID_BYTES],
+    len: u8,
+}
+
+impl Name {
+    fn new(name: &str) -> Option<Self> {
+        if !definition::id_is_valid(name) {
+            return None;
+        }
+        let mut bytes = [0; MAX_ID_BYTES];
+        bytes[..name.len()].copy_from_slice(name.as_bytes());
+        Some(Self {
+            bytes,
+            len: name.len() as u8,
+        })
+    }
+
+    fn as_str(&self) -> &str {
+        // Only `new` makes one, from a `str` cut nowhere.
+        std::str::from_utf8(&self.bytes[..usize::from(self.len)]).unwrap_or_default()
+    }
+}
+
+impl std::fmt::Debug for Name {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.as_str().fmt(formatter)
+    }
+}
+
+/// An agent a definition file adds to Desk's: the file names the program
+/// that speaks ACP (`[acp] run`), and Desk talks to it through that.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Added {
+    pub id: AdapterId,
+    /// The definition's `name`.
+    pub label: String,
+    /// The program `[acp] run` starts, by its name.
+    pub program: String,
+    /// The words after it.
+    pub args: Vec<String>,
+    /// The line that signs the agent in (`[sign_in] run`), which a built-in
+    /// file may name.
+    pub sign_in: Option<String>,
+    /// The commands that start its session over (`[desk] restart`).
+    pub restart: Vec<String>,
+}
+
+/// The agents `definitions` add to Desk's, in their order: each definition
+/// that names `[acp] run` and is not one of the catalog's agents, whose
+/// route is declared here and never read from a file.
+fn added_of(definitions: &[Definition]) -> Arc<[Added]> {
+    definitions
+        .iter()
+        .filter(|definition| hide_agent_adapter::builtin_adapter(&definition.id).is_none())
+        .filter_map(|definition| {
+            let (program, args) = definition.acp_run.as_deref()?.split_first()?;
+            Some(Added {
+                id: AdapterId(Kind::Named(Name::new(&definition.id)?)),
+                label: definition.name.clone(),
+                program: program.clone(),
+                args: args.to_vec(),
+                sign_in: definition.sign_in.clone(),
+                restart: definition.desk.restart.clone(),
+            })
+        })
+        .collect()
+}
+
+/// `None` until a read of the definitions has been handed in.
+static ADDED: RwLock<Option<Arc<[Added]>>> = RwLock::new(None);
+
+/// The agents definition files add to Desk's as this process knows them:
+/// the ones of the last read handed in ([`replace_added`]), and the
+/// built-in files' before any.
+fn added() -> Arc<[Added]> {
+    static BUILTIN: LazyLock<Arc<[Added]>> = LazyLock::new(|| added_of(definition::builtins()));
+    ADDED
+        .read()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+        .unwrap_or_else(|| Arc::clone(&BUILTIN))
+}
+
+/// Replaces the agents definition files add to Desk's with the ones
+/// `definitions` hold. The core hands in each read of the definition folder
+/// whole, beside `hide_agent_adapter::replace_copies`, so an edited or
+/// removed file takes effect on the next read and nothing of an earlier one
+/// stays; the folder's own caps bound the table. Answers what moved.
+pub fn replace_added(definitions: &[Definition]) -> AddedMoved {
+    let next = added_of(definitions);
+    let before = added();
+    let start = |one: &Added| (one.id, one.program.clone(), one.args.clone());
+    let (was, is): (BTreeSet<_>, BTreeSet<_>) = (
+        before.iter().map(start).collect(),
+        next.iter().map(start).collect(),
+    );
+    let started: BTreeSet<AdapterId> = was.symmetric_difference(&is).map(|one| one.0).collect();
+    let moved = AddedMoved {
+        started: started.into_iter().collect(),
+        words: before != next,
+    };
+    *ADDED.write().unwrap_or_else(PoisonError::into_inner) = Some(next);
+    moved
+}
+
+/// What a read of the definitions moved among the agents they add
+/// ([`replace_added`]).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AddedMoved {
+    /// The kinds whose start is not what it was: one a file adds, one whose
+    /// file went, and one whose `[acp] run` was edited in place. What was
+    /// read of the program it named before is not the new one's.
+    pub started: Vec<AdapterId>,
+    /// Whether anything at all moved, a name or a sign-in line included,
+    /// which an agent is drawn by and its program is not started by.
+    pub words: bool,
+}
 
 /// One adapter's pinned package.
 pub struct Pin {
@@ -60,61 +204,129 @@ pub struct Pin {
 pub enum Route {
     /// Its vendor's adapter, a pinned npm package Hide installs.
     Package(Pin),
-    /// Its own CLI (the catalog's executable), with these arguments.
-    Native(&'static [&'static str]),
+    /// Its own CLI (the catalog's executable, or the program an added
+    /// agent's `[acp] run` names), with these arguments.
+    Native(Vec<String>),
 }
 
 impl AdapterId {
-    pub const CLAUDE: Self = Self(AgentId::ClaudeCode);
-    pub const CODEX: Self = Self(AgentId::Codex);
-    pub const PI: Self = Self(AgentId::Pi);
-    pub const OMP: Self = Self(AgentId::Omp);
-    pub const ANTIGRAVITY: Self = Self(AgentId::Antigravity);
-    pub const GROK: Self = Self(AgentId::Grok);
+    pub const CLAUDE: Self = Self(Kind::Builtin(AgentId::ClaudeCode));
+    pub const CODEX: Self = Self(Kind::Builtin(AgentId::Codex));
+    pub const PI: Self = Self(Kind::Builtin(AgentId::Pi));
+    pub const OMP: Self = Self(Kind::Builtin(AgentId::Omp));
+    pub const ANTIGRAVITY: Self = Self(Kind::Builtin(AgentId::Antigravity));
+    pub const GROK: Self = Self(Kind::Builtin(AgentId::Grok));
 
-    /// Every agent of the catalog Desk speaks ACP with, in the catalog's
-    /// order.
-    pub fn all() -> impl Iterator<Item = AdapterId> {
+    /// The catalog's agents Desk speaks ACP with, in the catalog's order:
+    /// the kinds every build names alike, whatever definition files add.
+    pub fn builtins() -> impl Iterator<Item = AdapterId> {
         ADAPTERS
             .iter()
             .filter(|row| row.start.is_some())
             .filter_map(|row| Self::from_key(row.key))
     }
 
+    /// Every agent Desk speaks ACP with now: the catalog's, in its order,
+    /// then the ones definition files add, in theirs.
+    pub fn all() -> impl Iterator<Item = AdapterId> {
+        let added = added();
+        Self::builtins()
+            .chain(added.iter().map(|added| added.id))
+            .collect::<Vec<_>>()
+            .into_iter()
+    }
+
     /// The agent `key` names, when Desk speaks ACP with it.
     pub fn from_key(key: AgentId) -> Option<Self> {
-        route(key).map(|_| Self(key))
+        route(key).map(|_| Self(Kind::Builtin(key)))
     }
 
-    pub fn key(self) -> AgentId {
-        self.0
+    /// The catalog's agent this is, for one of them.
+    pub fn key(self) -> Option<AgentId> {
+        match self.0 {
+            Kind::Builtin(key) => Some(key),
+            Kind::Named(_) => None,
+        }
     }
 
-    /// Its row in the catalog.
-    pub fn catalog(self) -> &'static AgentAdapter {
-        self.0.adapter()
+    /// Its row in the catalog, for one of the catalog's agents.
+    pub fn catalog(self) -> Option<&'static AgentAdapter> {
+        self.key().map(AgentId::adapter)
     }
 
-    pub fn as_str(self) -> &'static str {
-        self.catalog().engine_kind
+    /// Its row among the agents definition files add, while one names it.
+    pub fn added(self) -> Option<Added> {
+        match self.0 {
+            Kind::Builtin(_) => None,
+            Kind::Named(_) => added().iter().find(|added| added.id == self).cloned(),
+        }
     }
 
+    /// Whether Desk speaks ACP with it now: one of the catalog's agents, or
+    /// one a definition file adds as last read. A kind that is neither is an
+    /// unknown agent, kept by its name alone.
+    pub fn listed(self) -> bool {
+        self.key().is_some() || self.added().is_some()
+    }
+
+    pub fn as_str(&self) -> &str {
+        match &self.0 {
+            Kind::Builtin(key) => key.adapter().engine_kind,
+            Kind::Named(name) => name.as_str(),
+        }
+    }
+
+    /// The id of its definition file, which the kit, Hide AI and a profile
+    /// name an agent by: the catalog row's for one of its agents
+    /// (`claude-code`), its own name for any other.
+    pub fn definition_id(&self) -> &str {
+        match &self.0 {
+            Kind::Builtin(key) => key.adapter().id,
+            Kind::Named(name) => name.as_str(),
+        }
+    }
+
+    /// The kind `name` spells, whether or not Desk speaks with it: what a
+    /// store or a frame holds reads through this, so a kind this Hide does
+    /// not know is kept as written. `None` only for text that is no agent
+    /// kind at all (`definition::id_is_valid`).
+    pub fn named(name: &str) -> Option<Self> {
+        Self::builtins()
+            .find(|adapter| adapter.as_str() == name)
+            .or_else(|| Name::new(name).map(|name| Self(Kind::Named(name))))
+    }
+
+    /// The agent Desk speaks with now that `id` names; `None` for any other
+    /// kind. What takes a pick (a command line's `--kind`, a form) reads
+    /// through this.
     pub fn parse(id: &str) -> Option<Self> {
-        Self::all().find(|adapter| adapter.as_str() == id)
+        Self::named(id).filter(|adapter| adapter.listed())
     }
 
-    pub fn label(self) -> &'static str {
-        self.catalog().label
+    /// Its name as a person reads it: the catalog's label, an added agent's
+    /// definition name, and the kind as written for an unknown agent.
+    pub fn label(self) -> Cow<'static, str> {
+        match self.catalog() {
+            Some(row) => Cow::Borrowed(row.label),
+            None => Cow::Owned(
+                self.added()
+                    .map_or_else(|| self.as_str().to_owned(), |added| added.label),
+            ),
+        }
     }
 
-    pub fn route(self) -> Route {
-        route(self.0).expect("an AdapterId has a route")
+    /// How it speaks ACP; `None` for an unknown agent, which never starts.
+    pub fn route(self) -> Option<Route> {
+        match self.0 {
+            Kind::Builtin(key) => route(key),
+            Kind::Named(_) => self.added().map(|added| Route::Native(added.args)),
+        }
     }
 
     /// The pinned package Hide installs, for an agent spoken to through its
     /// vendor's adapter.
     pub fn pin(self) -> Option<Pin> {
-        match self.route() {
+        match self.key().and_then(route)? {
             Route::Package(pin) => Some(pin),
             Route::Native(_) => None,
         }
@@ -122,37 +334,51 @@ impl AdapterId {
 
     /// The agent's own CLI the process starts, which the operator installs:
     /// the catalog's executable, run by itself for an agent with its own ACP
-    /// mode and by its vendor's adapter otherwise.
-    pub fn own_cli(self) -> &'static str {
-        self.catalog()
-            .executables
-            .first()
-            .copied()
-            .expect("every Desk agent has an executable")
+    /// mode and by its vendor's adapter otherwise, and the program an added
+    /// agent's `[acp] run` names. `None` for an unknown agent.
+    pub fn own_cli(self) -> Option<Cow<'static, str>> {
+        match self.catalog() {
+            Some(row) => row.executables.first().copied().map(Cow::Borrowed),
+            None => self.added().map(|added| Cow::Owned(added.program)),
+        }
     }
 
     /// What the operator runs in a terminal to sign in (B6): the agent's own
     /// sign-in, which Desk uses as it is (D-81), as its definition file
-    /// names it (`[sign_in] run`). Every Desk agent's file names one, which
-    /// this crate's tests check.
-    pub fn login_command(self) -> &'static str {
-        hide_agent_adapter::definition::builtin(self.catalog().id)
-            .and_then(|definition| definition.sign_in.as_deref())
-            .expect("every Desk agent's definition names its sign-in")
+    /// names it (`[sign_in] run`). Every one of the catalog's Desk agents
+    /// names one, which this crate's tests check; an agent whose file names
+    /// none signs in where it runs, so the line is its program's name, and
+    /// an unknown agent has none.
+    pub fn login_command(self) -> String {
+        match self.catalog() {
+            Some(row) => definition::builtin(row.id)
+                .and_then(|definition| definition.sign_in.clone())
+                .unwrap_or_default(),
+            None => self
+                .added()
+                .map(|added| added.sign_in.unwrap_or(added.program))
+                .unwrap_or_default(),
+        }
     }
 
     /// The commands Desk keeps out of the agent's own list, as its definition
-    /// file names them (`[desk] left_out`, [`crate::commands`]).
+    /// file names them (`[desk] left_out`, [`crate::commands`]); none for an
+    /// agent a definition file adds.
     pub fn left_out(self) -> &'static [String] {
-        hide_agent_adapter::definition::builtin(self.catalog().id)
+        self.catalog()
+            .and_then(|row| definition::builtin(row.id))
             .map_or(&[], |definition| &definition.desk.left_out)
     }
 
     /// The commands that start the agent's session over, as its definition
     /// file names them (`[desk] restart`, [`crate::commands::restarts`]).
-    pub fn restarts(self) -> &'static [String] {
-        hide_agent_adapter::definition::builtin(self.catalog().id)
-            .map_or(&[], |definition| &definition.desk.restart)
+    pub fn restarts(self) -> Vec<String> {
+        match self.added() {
+            Some(added) => added.restart,
+            None => hide_agent_adapter::definition::builtin(self.definition_id())
+                .map(|definition| definition.desk.restart.clone())
+                .unwrap_or_default(),
+        }
     }
 
     /// How the adapter marks a turn that failed when it still answers the
@@ -162,7 +388,7 @@ impl AdapterId {
     /// An adapter that refuses the prompt itself, as Claude's does, needs
     /// none.
     pub fn failed_turn_mark(self) -> Option<FailedTurnMark> {
-        match self.0 {
+        match self.key()? {
             AgentId::Codex => Some(FailedTurnMark {
                 pointer: "/_meta/codex/threadStatus/type",
                 value: "systemError",
@@ -184,7 +410,7 @@ impl AdapterId {
     /// open until its background command ends, and Pi runs none; their
     /// unprompted words stay out of every turn ([`crate::session::TurnReader`]).
     pub fn own_turn_end(self) -> Option<OwnTurnEnd> {
-        match self.0 {
+        match self.key()? {
             AgentId::ClaudeCode => Some(OwnTurnEnd {
                 method: "session/update",
                 pointer: "/update/cost",
@@ -205,9 +431,9 @@ impl AdapterId {
     /// spoken to through its own CLI, else the variable its vendor's adapter
     /// starts the agent's CLI from ([`Pin::cli_variable`]).
     pub fn program_slot(self) -> ProgramSlot {
-        match self.route() {
-            Route::Native(_) => ProgramSlot::Process,
-            Route::Package(pin) => ProgramSlot::Variable(pin.cli_variable),
+        match self.pin() {
+            Some(pin) => ProgramSlot::Variable(pin.cli_variable),
+            None => ProgramSlot::Process,
         }
     }
 
@@ -217,7 +443,7 @@ impl AdapterId {
     /// 2026-12-05). Every other agent's answer is not read for it, since
     /// what it carries there (Claude Code's `usage`) sums the turn's calls.
     pub fn context_in_reply(self) -> bool {
-        matches!(self.0, AgentId::Grok)
+        self.key() == Some(AgentId::Grok)
     }
 }
 
@@ -312,12 +538,16 @@ fn route(key: AgentId) -> Option<Route> {
             cli_variable: "PI_ACP_PI_COMMAND",
             starts_batch_files: true,
         }),
-        AgentId::Omp => Route::Native(&["--mode", "acp"]),
-        AgentId::Antigravity => Route::Native(&["acp"]),
-        AgentId::Grok => Route::Native(&["agent", "--no-leader", "stdio"]),
+        AgentId::Omp => native(&["--mode", "acp"]),
+        AgentId::Antigravity => native(&["acp"]),
+        AgentId::Grok => native(&["agent", "--no-leader", "stdio"]),
         // Retired: Hide starts no Cursor.
         AgentId::Cursor => return None,
     })
+}
+
+fn native(args: &[&str]) -> Route {
+    Route::Native(args.iter().map(|arg| (*arg).to_owned()).collect())
 }
 
 impl Serialize for AdapterId {
@@ -329,8 +559,8 @@ impl Serialize for AdapterId {
 impl<'de> Deserialize<'de> for AdapterId {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         let name = String::deserialize(deserializer)?;
-        Self::parse(&name)
-            .ok_or_else(|| serde::de::Error::custom(format!("no Desk agent is named {name}")))
+        Self::named(&name)
+            .ok_or_else(|| serde::de::Error::custom(format!("{name:?} is not an agent kind")))
     }
 }
 
@@ -397,6 +627,14 @@ pub fn work_dir(desk: &Path) -> PathBuf {
 pub const SEAT_VARIABLE: &str = "HIDE_DESK_SEAT";
 
 pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError> {
+    // A kind no route is known for starts nothing, by any path.
+    let Some(route) = adapter.route() else {
+        return Err(OpenError::Refused(format!(
+            "{} is not an agent this Hide can talk to. Its definition file may be gone or \
+             no longer name [acp].",
+            adapter.as_str(),
+        )));
+    };
     let program = paths.profile.and_then(|profile| profile.program);
     let mut search = OsString::from(paths.hide_dir.as_os_str());
     if let Some(account) = paths.search.filter(|path| !path.is_empty()) {
@@ -409,11 +647,14 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError
         env.push((SEAT_VARIABLE.into(), "1".into()));
     }
     let own_cli = || {
-        paths
-            .own_cli
-            .ok_or_else(|| OpenError::Failed(format!("{} is not given", adapter.own_cli())))
+        paths.own_cli.ok_or_else(|| {
+            OpenError::Failed(format!(
+                "{} is not given",
+                adapter.own_cli().unwrap_or_default()
+            ))
+        })
     };
-    if let Some(pin) = adapter.pin() {
+    if let Route::Package(pin) = &route {
         // The profile's own program in the CLI's place, else the CLI Hide
         // found on the `PATH`, as a pane runs: each judged the one way the
         // adapter can start it.
@@ -441,7 +682,7 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError
             program_of(adapter, start, profile)?.into(),
         ));
     }
-    if adapter.key() == AgentId::Codex {
+    if adapter.key() == Some(AgentId::Codex) {
         // codex-acp starts in a preset of its own, never in what the
         // account's `config.toml` sets; `workspace-write` is the Codex CLI's
         // own default (asks before leaving the workspace or using the
@@ -474,27 +715,36 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError
     account.extend(profile);
     account.extend(env);
     let env = account;
-    let (program, args) = match adapter.route() {
+    let (program, args) = match route {
         Route::Package(pin) => {
             let (package, node) = paths.package.ok_or_else(|| {
                 OpenError::Failed(format!("{}'s adapter is not installed", adapter.label()))
             })?;
             (node.to_path_buf(), vec![package.join(pin.entry).into()])
         }
-        Route::Native(args) => match program {
-            Some((file, leading)) => (
-                file.to_path_buf(),
-                leading
-                    .iter()
-                    .map(OsString::from)
-                    .chain(args.iter().map(OsString::from))
-                    .collect(),
-            ),
-            None => (
-                own_cli()?.to_path_buf(),
-                args.iter().map(OsString::from).collect(),
-            ),
-        },
+        Route::Native(args) => {
+            let args = args.into_iter().map(OsString::from);
+            match program {
+                Some((file, leading)) => (
+                    file.to_path_buf(),
+                    leading.iter().map(OsString::from).chain(args).collect(),
+                ),
+                // One of the catalog's agents starts as it always has, the
+                // file Hide found, each measured on every system.
+                None if adapter.key().is_some() => (own_cli()?.to_path_buf(), args.collect()),
+                // An added agent's program is whatever its file names, and
+                // npm puts a Windows batch file on the `PATH` for one: read
+                // as the program it runs, so each word reaches it whole. A
+                // batch file Hide cannot read (pnpm's and Yarn's launchers)
+                // is refused as it is for every agent ([`launcher_refused`]).
+                None => match programs::start(own_cli()?, &search) {
+                    Start::Direct { program, leading } => {
+                        (program, leading.into_iter().chain(args).collect())
+                    }
+                    Start::Batch => return Err(launcher_refused(adapter, None)),
+                },
+            }
+        }
     };
     Ok(Launch {
         program,
@@ -515,32 +765,61 @@ fn program_of(
     start: Start,
     profile: Option<&str>,
 ) -> Result<PathBuf, OpenError> {
-    match (start, profile) {
-        (Start::Direct { program, leading }, _) if leading.is_empty() => Ok(program),
-        (_, None) => Err(OpenError::Refused(format!(
-            "{} was found, but it was installed in a way Hide Bot cannot start (such as a \
-             pnpm or Yarn launcher). Install it with its official installer.",
-            adapter.label(),
-        ))),
-        (_, Some(profile)) => Err(OpenError::Refused(format!(
-            "The profile {profile}'s program is a launcher Hide Bot cannot start {} through \
-             (such as a pnpm or Yarn launcher). Give the profile a program that is not a launcher.",
-            adapter.label(),
-        ))),
+    match start {
+        Start::Direct { program, leading } if leading.is_empty() => Ok(program),
+        _ => Err(launcher_refused(adapter, profile)),
     }
 }
 
+/// The refusal of a program Hide Bot cannot start `adapter` through, its own
+/// or the profile `profile`'s: the one answer for every agent, the catalog's
+/// and an added one alike.
+fn launcher_refused(adapter: AdapterId, profile: Option<&str>) -> OpenError {
+    OpenError::Refused(match profile {
+        None => format!(
+            "{} was found, but it was installed in a way Hide Bot cannot start (such as a \
+             pnpm or Yarn launcher). Install it with its official installer.",
+            adapter.label(),
+        ),
+        Some(profile) => format!(
+            "The profile {profile}'s program is a launcher Hide Bot cannot start {} through \
+             (such as a pnpm or Yarn launcher). Give the profile a program that is not a launcher.",
+            adapter.label(),
+        ),
+    })
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
 
+    /// The agents this crate's tests add to Desk's. The table is one per
+    /// process ([`replace_added`]), so a test installs only through this:
+    /// one fixed set, once, which no test replaces or clears. `echo` is an
+    /// operator's file beside the built-in ones.
+    pub(crate) fn with_an_added_agent() -> AdapterId {
+        static INSTALLED: LazyLock<()> = LazyLock::new(|| {
+            let catalog = definition::Catalog::read(vec![definition::UserFile::Text {
+                name: "echo.toml".to_owned(),
+                text: "schema = 1\nid = \"echo\"\nname = \"Echo Agent\"\nexecutables = [\"echo-agent\"]\nhooks = \"none\"\n[acp]\nrun = [\"echo-agent\", \"--acp\", \"stdio\"]\n".to_owned(),
+            }]);
+            assert_eq!(catalog.rejected, []);
+            replace_added(&catalog.definitions);
+        });
+        *INSTALLED;
+        AdapterId::named("echo").unwrap()
+    }
+
     #[test]
     fn desk_speaks_with_every_agent_the_catalog_can_start_by_its_engine_kind() {
-        let names: Vec<&str> = AdapterId::all().map(AdapterId::as_str).collect();
-        assert_eq!(names, ["claude", "codex", "grok", "pi", "omp", "agy"]);
+        let names: Vec<String> = AdapterId::all()
+            .map(|adapter| adapter.as_str().to_owned())
+            .collect();
+        // The catalog's, in its order, before any a definition file adds.
+        assert_eq!(names[..6], ["claude", "codex", "grok", "pi", "omp", "agy"]);
         for adapter in AdapterId::all() {
-            assert!(!adapter.login_command().is_empty());
+            assert!(!adapter.login_command().is_empty(), "{adapter:?}");
             assert_eq!(AdapterId::parse(adapter.as_str()), Some(adapter));
             assert_eq!(
                 serde_json::to_value(adapter).unwrap(),
@@ -552,9 +831,197 @@ mod tests {
             serde_json::from_value::<AdapterId>(json!("claude")).unwrap(),
             AdapterId::CLAUDE
         );
-        // One Hide no longer starts does not.
-        for retired in ["cursor", "opencode"] {
-            assert!(serde_json::from_value::<AdapterId>(json!(retired)).is_err());
+    }
+
+    /// A kind this Hide does not talk to (one it stopped supporting, one a
+    /// newer build or a removed definition file named) is kept as written
+    /// wherever it is read, and is no agent to pick or start.
+    #[test]
+    fn a_kind_desk_does_not_speak_with_reads_and_writes_back_as_written_and_starts_nothing() {
+        for unknown in ["cursor", "opencode", "an-agent-from-later"] {
+            let read: AdapterId = serde_json::from_value(json!(unknown)).unwrap();
+            assert_eq!(serde_json::to_value(read).unwrap(), json!(unknown));
+            assert_eq!(read.as_str(), unknown);
+            assert_eq!(read.label(), unknown);
+            assert!(!read.listed(), "{unknown}");
+            assert_eq!(AdapterId::parse(unknown), None);
+            assert!(!AdapterId::all().any(|adapter| adapter == read));
+            assert!(read.route().is_none() && read.own_cli().is_none());
+            assert_eq!(read.login_command(), "");
+            let refused = launch(
+                read,
+                &Paths {
+                    own_cli: Some(Path::new("/opt/bin/own")),
+                    ..paths(Path::new("/state/desk"), None)
+                },
+            );
+            assert!(
+                matches!(&refused, Err(OpenError::Refused(why)) if why.contains(unknown)),
+                "{refused:?}"
+            );
+        }
+        // Text that is no kind at all is refused where it is read.
+        for text in ["", "Claude", "a b", "-x", &"x".repeat(33)] {
+            assert!(
+                serde_json::from_value::<AdapterId>(json!(text)).is_err(),
+                "{text:?}"
+            );
+        }
+        // The longest kind a definition may have is held whole.
+        let longest = "x".repeat(32);
+        assert_eq!(AdapterId::named(&longest).unwrap().as_str(), longest);
+    }
+
+    /// The built-in files' `[acp]` and the operator's alike: such an agent
+    /// is Desk's after the catalog's, speaks through its own program with
+    /// the words its file names, and has none of what Hide declares for the
+    /// catalog's agents.
+    #[test]
+    fn an_agent_whose_definition_names_acp_is_desk_s_and_starts_its_own_program() {
+        let echo = with_an_added_agent();
+        let hermes = AdapterId::parse("hermes").expect("hermes.toml names [acp]");
+        let names: Vec<String> = AdapterId::all()
+            .map(|adapter| adapter.as_str().to_owned())
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "claude", "codex", "grok", "pi", "omp", "agy", "hermes", "echo"
+            ]
+        );
+        assert_eq!(hermes.label(), "Hermes");
+        assert_eq!(hermes.own_cli().as_deref(), Some("hermes"));
+        assert_eq!(echo.label(), "Echo Agent");
+        assert_eq!(echo.definition_id(), "echo");
+        assert_eq!(echo.own_cli().as_deref(), Some("echo-agent"));
+        // No `[sign_in]`: it signs in where it runs.
+        assert_eq!(echo.login_command(), "echo-agent");
+        assert!(echo.pin().is_none() && echo.key().is_none() && echo.catalog().is_none());
+        assert_eq!(echo.program_slot(), ProgramSlot::Process);
+        assert_eq!(echo.failed_turn_mark(), None);
+        assert_eq!(echo.own_turn_end(), None);
+        assert!(!echo.context_in_reply());
+        assert!(echo.left_out().is_empty());
+
+        let desk = Path::new("/state/desk");
+        let started = launch(
+            echo,
+            &Paths {
+                own_cli: Some(Path::new("/opt/bin/echo-agent")),
+                ..paths(desk, None)
+            },
+        )
+        .unwrap();
+        assert_eq!(started.program, Path::new("/opt/bin/echo-agent"));
+        assert_eq!(started.args, ["--acp", "stdio"]);
+        assert_eq!(
+            launch(hermes, &paths(desk, None)),
+            Err(OpenError::Failed("hermes is not given".to_owned()))
+        );
+        // A profile's own program runs in its place, its words first.
+        let leading = vec!["/npm/echo.js".to_owned()];
+        let wrapped = launch(
+            echo,
+            &Paths {
+                own_cli: Some(Path::new("/opt/bin/echo-agent")),
+                profile: Some(ProfileRun {
+                    name: "work",
+                    env: &[],
+                    program: Some((Path::new("/usr/local/bin/node"), &leading)),
+                }),
+                ..paths(desk, None)
+            },
+        )
+        .unwrap();
+        assert_eq!(wrapped.program, Path::new("/usr/local/bin/node"));
+        assert_eq!(wrapped.args, ["/npm/echo.js", "--acp", "stdio"]);
+    }
+
+    /// One of the catalog's agents keeps the route declared here: a file
+    /// cannot move it, and none of their files names another.
+    #[test]
+    fn no_agent_with_a_declared_route_names_acp_in_its_file() {
+        for adapter in AdapterId::builtins() {
+            let id = adapter.definition_id();
+            assert_eq!(
+                definition::builtin(id).unwrap().acp_run,
+                None,
+                "{id}: its route is declared in `route`"
+            );
+        }
+    }
+
+    /// npm puts a Windows batch file on the `PATH` for a CLI it installs:
+    /// an added agent's is read as the program it runs, so each word reaches
+    /// that program whole, and a batch file Hide cannot read is refused in
+    /// the words every agent's is. The launcher is the platform layer's own fixture
+    /// (`hide-platform/tests/it/launchers.rs`), whose reading that test owns.
+    #[test]
+    fn an_added_agent_s_npm_launcher_on_windows_starts_the_program_it_runs() {
+        let echo = with_an_added_agent();
+        let root = tempfile::tempdir().unwrap();
+        let modules = root.path().join("node_modules");
+        let package = modules.join("@openai").join("codex");
+        std::fs::create_dir_all(package.join("bin")).unwrap();
+        std::fs::write(
+            package.join("package.json"),
+            r#"{"name":"@openai/codex","bin":{"codex":"bin/codex.js"}}"#,
+        )
+        .unwrap();
+        let script = package.join("bin").join("codex.js");
+        std::fs::write(&script, "#!/usr/bin/env node\n").unwrap();
+        let bin = modules.join(".bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let launcher = bin.join("codex.cmd");
+        std::fs::write(
+            &launcher,
+            include_str!("../../hide-platform/tests/fixtures/launchers/npm-script.cmd"),
+        )
+        .unwrap();
+        let unread = bin.join("other.cmd");
+        std::fs::write(&unread, "@echo off\r\n\"C:\\tools\\other.exe\" %*\r\n").unwrap();
+        let nodes = root.path().join("nodejs");
+        std::fs::create_dir_all(&nodes).unwrap();
+        std::fs::write(nodes.join("node.exe"), "").unwrap();
+        let search = std::env::join_paths([&bin, &nodes]).unwrap();
+        let started = |cli: &Path| {
+            launch(
+                echo,
+                &Paths {
+                    own_cli: Some(cli),
+                    ..paths(root.path(), Some(&search))
+                },
+            )
+        };
+        let read = started(&launcher).unwrap();
+        if cfg!(windows) {
+            // Node with the launcher's script, before the agent's own words.
+            assert_eq!(read.program, nodes.join("node.exe"));
+            assert_eq!(
+                read.args,
+                [
+                    script.into_os_string(),
+                    OsString::from("--acp"),
+                    OsString::from("stdio")
+                ]
+            );
+        } else {
+            assert_eq!(read.program, launcher);
+            assert_eq!(read.args, ["--acp", "stdio"]);
+        }
+        if cfg!(windows) {
+            let Err(OpenError::Refused(why)) = started(&unread) else {
+                panic!("a launcher Hide cannot read was started");
+            };
+            assert!(
+                why.starts_with("Echo Agent was found, but it was installed in a way"),
+                "{why}"
+            );
+        } else {
+            // Off Windows a `.cmd` name is a program like any other.
+            let kept = started(&unread).unwrap();
+            assert_eq!(kept.program, unread);
+            assert_eq!(kept.args, ["--acp", "stdio"]);
         }
     }
 
@@ -725,7 +1192,7 @@ mod tests {
                 account: Some(&account),
                 ..paths(desk, None)
             };
-            assert_eq!(adapter.own_cli(), cli);
+            assert_eq!(adapter.own_cli().as_deref(), Some(cli));
             let found = Path::new("/opt/bin").join(cli);
             let launched = launch(
                 adapter,
