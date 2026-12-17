@@ -1029,6 +1029,11 @@ pub struct DeskAgentProfileSnapshot {
     pub name: String,
     /// Why it cannot be picked for a bot now; none when it can.
     pub refused: Option<DeskProfileRefusal>,
+    /// A message in it waits for its sign-in (`Runtime::desk_login_blocked`):
+    /// its list says signed out, or the agent itself refused one for it, which
+    /// leaves the profile pickable.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub login_blocked: bool,
 }
 
 /// Why a bot's session cannot open in a profile

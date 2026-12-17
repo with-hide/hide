@@ -58,7 +58,7 @@ import { HIDE_FACE } from "../deskBots";
 import { SessionRow } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { outputKindOf, recordCard, threadLines, type DeskAgent, type DeskItem, type DeskJob, type DeskMention, type DeskQueuedMessage, type DeskOutput, type DeskSelection, type DeskSessionRef, type ThreadReadFailure, type WorkingPhase } from "../desk";
+import { outputKindOf, recordCard, threadLines, type DeskAgent, type DeskItem, type DeskJob, type DeskMention, type DeskQueuedMessage, type DeskOutput, type DeskSelection, type DeskSessionRef, type DeskTurnLine, type ThreadReadFailure, type WorkingPhase } from "../desk";
 import { commandRows, keepSent, mentionTree, type ComposerTray, type TrayFile } from "../deskComposer";
 import { useInterfaceTranslation } from "../i18n/client";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -529,14 +529,18 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   const read = (lines: number, data: string | null): AskBundle => ({ ...SCENE_BUNDLE, pieces: Array.from({ length: lines }, () => SCENE_BUNDLE.pieces[0]!), image: data === null ? null : picture(data) });
   const mine: DeskItem = { kind: "user", id: 1, text: SCENE_WORDS, at_ms: at, mentions: [], attachments: [{ name: "메신저 · 고른 영역.jpg", bytes: 1, path: SCENE_PICKED }] };
   const answer: DeskItem = { kind: "reply", id: 2, agent: "claude", text: SCENE_ANSWER, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [] };
-  const live = (text: string) => ({ text, lines: [], cut: 0, mentions: [], missions: [] });
+  const live = (text: string, lines: DeskTurnLine[] = []) => ({ text, lines, cut: 0, mentions: [], missions: [] });
+  // The steps an answer takes, drawn as the room draws them.
+  const call = (id: string, title: string, status: "completed" | "in_progress" = "completed"): DeskTurnLine => ({ kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: id, title, kind: "execute", status, rawInput: { command: title } } });
+  const steps: DeskTurnLine[] = [call("read", "hide app read"), { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "대화에서 날짜와 장소를 찾았어요." } } }, call("calendar", "gws calendar list")];
   const region: Partial<AskPicked> = { target: { kind: "region", app: "메신저", title: "" }, bundle: read(3, shots.region) };
   const states: { name: string; box: Partial<ComponentProps<typeof AskBox>>; talk?: Pick<ComponentProps<typeof DeskChat>, "items" | "live" | "working" | "named"> }[] = [
     { name: "1 비어 있음", box: { update: pick({ bundle: read(24, shots.window) }) } },
     { name: "2 쓰는 중", box: { update: pick(region), draft: SCENE_WORDS } },
     { name: "3 창 읽는 중", box: { update: pick({ state: "reading", preview: picture(shots.window) }), draft: SCENE_WORDS, waiting: true, hint: "다 읽으면 보내요" } },
     { name: "4 답 기다림", box: { talking: true }, talk: { items: [mine], live: live(""), working: { phase: "thinking", since: null } } },
-    { name: "5 답 쓰는 중", box: { talking: true }, talk: { items: [mine], live: live("다음 주 화요일 저녁 7시, 역 근처 식당으로 캘린더에"), working: { phase: "answering", since: null } } },
+    { name: "5 답 쓰는 중", box: { talking: true }, talk: { items: [mine], live: live("다음 주 화요일 저녁 7시, 역 근처 식당으로 캘린더에", steps), working: { phase: "answering", since: null } } },
+    { name: "과정 보이기", box: { talking: true }, talk: { items: [mine], live: live("", [...steps, call("add", "gws calendar insert", "in_progress")]), working: { phase: "files", since: null } } },
     { name: "6 답 끝", box: { talking: true }, talk: { items: [mine, answer] } },
     { name: "7 읽지 못함", box: { update: pick({ state: "failed", failure: platform === "win32" ? "read" : "permission" }), draft: SCENE_WORDS } },
     { name: "그림을 못 찍음", box: { update: pick({ bundle: read(24, null) }) } },

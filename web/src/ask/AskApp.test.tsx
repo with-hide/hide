@@ -626,7 +626,7 @@ it("starts each press with its pick and no talk, and goes on from the bot's last
   expect(talk()).toBeNull();
 });
 
-it("draws the sent message as a bubble under its pick, its answer under the bot's one line, and leaves the steps to Hide", async () => {
+it("draws the sent message as a bubble under its pick, its answer under the bot's one line, with the steps the room draws", async () => {
   const call = { kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: "t", title: "Bash", kind: "execute", status: "completed", rawInput: { command: "hide app read" } } };
   conversationOf([
     { kind: "user", id: 7, text: "이거 뭐야?", at_ms: 7, mentions: [], attachments: [{ name: "Slack · whole app.jpg", bytes: 3, path: "/state/attachments/6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4b-0-Slack · whole app.jpg" }] },
@@ -643,8 +643,8 @@ it("draws the sent message as a bubble under its pick, its answer under the bot'
   expect(mine.querySelector("[data-ask-picked]")!.textContent).toBe("Slack · whole app");
   expect(mine.querySelector("[data-my-face], time")).toBeNull();
   expect(talk.querySelector('[data-desk-message="bot"] [data-desk-message-head]')!.textContent).toBe("Hide2:14 PM");
-  // The call it made is Hide's window's to show.
-  expect(talk.querySelector("[data-thread-row] button, [data-tool-run]")).toBeNull();
+  // The call it made stands as the room's gray line.
+  expect(talk.querySelector("[data-tool-run]")).not.toBeNull();
 });
 
 /** The conversation's row as the core says it. */

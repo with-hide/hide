@@ -37,7 +37,7 @@ import { StartTrail, type DeskJobCardActions } from "./desk-job-card";
 import { SessionChip, sessionTarget, useSessionChipBridge, useSessionFacts } from "./session-chip";
 import { SentAttachments } from "./desk-composer";
 import { messagePictures, PicturePreview, useOpenPicture } from "../conversation/image-preview";
-import { ThinkingDots, WorkingLine } from "./working-line";
+import { WorkingLine } from "./working-line";
 import { RuleLine } from "../conversation/rule-line";
 import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/mission-answer-line";
 import { CompactionLine } from "../conversation/compaction-line";
@@ -50,7 +50,7 @@ import { useLongPress } from "../../lib/useLongPress";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView } from "../conversation/tool-lines";
-import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource, windowRows } from "./desk-turns";
+import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
 import { useOverflowing } from "./useOverflowing";
 import { bringToMiddle } from "../conversation/bring-to-middle";
@@ -818,7 +818,7 @@ const noFile = () => undefined;
 export type DeskChatSize = RailSize | "window";
 const ChatSize = createContext<DeskChatSize>("desktop");
 
-/** The rail's size in a conversation of this one; the small ask window draws no rail (`windowRows`). */
+/** The rail's size in a conversation of this one; the small ask window's is the desktop's. */
 function useRailSize(): RailSize {
   return useContext(ChatSize) === "phone" ? "phone" : "desktop";
 }
@@ -1055,7 +1055,6 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
         </RailItem>
       );
     case "foot":
-      if (inWindow) return context.working ? <div className="pl-xxs" data-desk-item="working"><ThinkingDots line={context.working} /></div> : null;
       return context.working ? (
         // On the phone the line takes `--spacing-xs` above it, so it stands as far under the name as the desktop's under the
         // words before it (8 px, operator 2026-12-11).
@@ -1173,10 +1172,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, compactions: live.compactions ?? [], thoughtMs: null, mentions: liveMentions, missions: liveMissions, automations: liveAutomations, live: true, stopped: false } : null), [live, liveMentions, liveMissions, liveAutomations]);
   const footed = working !== null;
   const inWindow = size === "window";
-  const built = useMemo(() => {
-    const all = deskRows(items, source, { open, working: footed });
-    return inWindow ? { ...all, rows: windowRows(all.rows) } : all;
-  }, [items, source, open, footed, inWindow]);
+  const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
   // A model line holds the choice's id; its words are the choice's label, or the id an agent no longer offers.
   const choice = (id: string | null, of: "models" | "efforts") => id === null ? t("desk.bar.default") : (agents.flatMap((agent) => agent[of]).find((one) => one.id === id)?.label ?? id);
   // A reply's quote pressed, or an item gone to from outside (`goTo`): the row drawing it comes to the middle and
@@ -1468,7 +1464,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const line = (
           // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows
           // carry their own gaps.
-          <li key={row.key} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? "pt-sm" : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED)} style={raisedAt(hold, held?.item)} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
+          <li key={row.key} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? (linked[0]!.above ? "" : "pt-sm") : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED)} style={raisedAt(hold, held?.item)} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
             {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
             {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} live={row.kind === "segment" ? row.segment.source.live : row.kind !== "item" && row.source.live} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
           </li>
