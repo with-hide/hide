@@ -447,8 +447,8 @@ export type FinalOutcome = {
 };
 
 /** What the agent does with a confirmed press: Hide reads the window once after it and leaves telling whether it went to the agent. */
-const LOOK = "whether it went shows in the window, which `hide app read` shows as it is now (`hide app screenshot` for a picture): tell the operator what you see there, such as the new message at the bottom, and when it does not show, ask them to look; never press it again";
-/** How long such a question is let finish drawing before it is read for its answer. */
+const LOOK = "whether it went shows in the window, which `hide app read` shows as it is now (`hide app screenshot` for a picture): tell the operator what you see there, such as the new message at the bottom, and when it does not show, ask them to look; if the app asks something of its own about it, press its yes with `--final`, which shows the operator a card of its own; never press the step itself again";
+/** How long a confirmed press is let settle before the window is read, so a question the app puts up for it (a sheet that slides in, a modal whose reader tree lands a moment later) has finished drawing. */
 const DIALOG_SETTLE_MS = 400;
 
 const FACT_SAID: Record<FinalFact | "unread", string> = {
@@ -1246,9 +1246,16 @@ export class ActHost {
     return { outcome: "done", did: `${what}${seen}; ${LOOK}`, ...(still ? { still } : {}) };
   }
 
-  /** One press of a confirmed step and one read of its window right after it, as it is listed then: no proof of its effect is waited for. */
+  /** One press of a confirmed step and one read of its window once it settled (`DIALOG_SETTLE_MS`), as it is listed then: no proof of its effect is waited for. */
   private finalStep(run: (ms: number) => Promise<unknown>, before: ReadSession, conversationId: string): Promise<Attempted> {
-    return this.attempt(run, before.window, conversationId, () => null, () => [0], { budget: 0, relist: true });
+    const settled = async (ms: number): Promise<unknown> => {
+      try {
+        return await run(ms);
+      } finally {
+        await this.sleep(DIALOG_SETTLE_MS);
+      }
+    };
+    return this.attempt(settled, before.window, conversationId, () => null, () => [0], { budget: 0, relist: true });
   }
 
   /**

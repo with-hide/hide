@@ -125,6 +125,8 @@ type FakeWorld = {
   msaaMode: "ok" | "no_match" | "silent_noop" | "refused";
   wheelMode: "ok" | "silent_noop";
   snapshotSeq: number;
+  /** Every wait the host took, in ms. */
+  naps: number[];
   releasedFolders: string[];
   pressCalls: { key: string; windowId?: string }[];
   clickCalls: string[];
@@ -197,6 +199,7 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     msaaMode: "ok",
     wheelMode: "ok",
     snapshotSeq: 0,
+    naps: [],
     releasedFolders: [],
     pressCalls: [],
     clickCalls: [],
@@ -543,7 +546,7 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     winFallback,
     displays: () => [{ x: 0, y: 0, width: 1440, height: 900 }],
     log: { event: (name, fields) => events.push({ name, fields }) },
-    sleep: async () => undefined,
+    sleep: async (ms) => void world.naps.push(ms),
     now: () => clock.now,
     marker,
     passThrough: world.passThrough,
@@ -3420,8 +3423,8 @@ describe("a step the operator confirmed", () => {
 
   describe("when the app asks something of its own first", () => {
     const at = (y: number, x = 20, width = 500): AdRect => ({ x, y, width, height: 30 });
-    type Asking = { says?: string[]; buttons?: string[]; change?: (dialog: AdNode, reads: number) => void };
-    const deleting = ({ says = ["정말 사진 2를 삭제할까요?"], buttons = ["확인", "취소"], change }: Asking = {}) => {
+    type Asking = { says?: string[]; buttons?: string[]; change?: (dialog: AdNode, reads: number) => void; late?: true };
+    const deleting = ({ says = ["정말 사진 2를 삭제할까요?"], buttons = ["확인", "취소"], change, late }: Asking = {}) => {
       let shown = 0;
       const harness: Harness = makeHarness({
         focus: "none",
@@ -3431,6 +3434,8 @@ describe("a step the operator confirmed", () => {
           const row = (name: string, n: number): AdNode => ({ role: "row", bounds: at(40 + n * 40), children: [{ role: "statictext", value: name, bounds: at(40 + n * 40) }, { ref_id: `@x:del${n}`, role: "button", name: "삭제", available_actions: ["Click"], bounds: at(40 + n * 40, 540, 60) }] });
           snapshot.tree.children = [{ role: "table", name: "사진", bounds: { x: 0, y: 0, width: 640, height: 190 }, children: (gone ? ["사진 1", "사진 3"] : ["사진 1", "사진 2", "사진 3"]).map(row) }];
           if (clickCalls.length === 0 || gone) return;
+          // One that draws a moment after the press: there only once the host waited after it.
+          if (late && harness.world.naps.length === 0) return;
           shown += 1;
           const dialog: AdNode = { role: "sheet", bounds: { x: 200, y: 200, width: 300, height: 200 }, children: [...says.map((value, n) => ({ role: "statictext", value, bounds: at(210 + n * 30, 210, 200) })), ...buttons.map((name, n) => ({ ref_id: `@x:yes${n}`, role: "button", name, available_actions: ["Click"], bounds: at(330, 210 + n * 100, 80) }))] };
           change?.(dialog, shown);
@@ -3443,6 +3448,7 @@ describe("a step the operator confirmed", () => {
       const harness = deleting(asking);
       const card = await asks(harness, () => ({ kind: "click", ref: "@x:del1" }));
       expect(card).toMatchObject({ kind: "delete", about: "사진 2", whole: true, texts: [] });
+      harness.world.naps = [];
       return { harness, card, outcome: await confirmed(harness, card) };
     };
 
@@ -3452,6 +3458,12 @@ describe("a step the operator confirmed", () => {
         expect(outcome, says[0]).toMatchObject({ outcome: "done", did: expect.stringContaining("the app's own question answered once") });
         expect(harness.world.clickCalls).toEqual(["@x:del1", "@x:yes0"]);
       }
+    });
+
+    it("answers one that draws a moment after the press, since the window is read once it settled", async () => {
+      const { harness, outcome } = await run({ late: true });
+      expect(outcome).toMatchObject({ outcome: "done", did: expect.stringContaining("the app's own question answered once") });
+      expect(harness.world.clickCalls).toEqual(["@x:del1", "@x:yes0"]);
     });
 
     it("never goes on with a payment: the amount may be another, so its yes is a step of its own", async () => {
