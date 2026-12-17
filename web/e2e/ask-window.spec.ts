@@ -25,7 +25,6 @@ async function standInHost(page: Page) {
         return () => listeners.splice(listeners.indexOf(listener), 1);
       },
       drawn: () => undefined,
-      typed: () => host.calls.push("typed"),
       endPicking: () => host.calls.push("endPicking"),
       close: () => host.calls.push("close"),
       fold: () => host.calls.push("fold"),

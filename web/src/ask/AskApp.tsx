@@ -265,8 +265,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     bridge?.openHide();
   };
   const send = (open: boolean) => {
-    // Words kept from an earlier press are shown before they go anywhere.
-    if (folded) return bridge?.typed();
+    // A drag under way folds the card: nothing goes before what it picks shows.
+    if (folded) return;
     if (choosing) return;
     const text = draft.trim();
     // ⌘Enter on an empty box sends nothing; with a conversation drawn here it opens that conversation in Hide (verify
@@ -391,7 +391,6 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
           edits.current += 1;
           setDraft(words);
           typed(words);
-          if (folded) bridge?.typed();
         }}
         onKeyDown={onKeyDown}
         onSend={() => send(false)}

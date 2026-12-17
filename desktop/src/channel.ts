@@ -232,7 +232,7 @@ export const REMOTE_PAIRED_CHANNEL = "hide:remote-paired";
 /**
  * Ask with a hotkey's small window (`web/src/hostAsk.ts`): the pick's state,
  * main -> renderer on every change and once more when the page asks
- * (`ASK_GET_CHANNEL`); that it drew a press, the first typing of one, the page's end of the pick after it sent, its close, its fold into the pill,
+ * (`ASK_GET_CHANNEL`); that it drew a press, the page's end of the pick after it sent, its close, its fold into the pill,
  * the height its content needs, its ask for Hide's own window, a press on its handle beginning and ending, and whether its
  * conversation works or asks now, renderer -> main. The main process hears
  * them only from the small window's own top frame on the daemon origin.
@@ -247,7 +247,6 @@ export const ASK_OPEN_HIDE_CHANNEL = "hide-ask:open-hide";
 export const ASK_OPEN_SETTINGS_CHANNEL = "hide-ask:open-settings";
 export const ASK_CARD_CHANNEL = "hide-ask:card";
 export const ASK_DRAWN_CHANNEL = "hide-ask:drawn";
-export const ASK_TYPED_CHANNEL = "hide-ask:typed";
 export const ASK_MOVE_CHANNEL = "hide-ask:move";
 export const ASK_ACTIVITY_CHANNEL = "hide-ask:activity";
 

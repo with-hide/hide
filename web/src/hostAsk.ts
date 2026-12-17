@@ -342,8 +342,6 @@ export type HideAskBridge = {
   onUpdate(listener: (update: AskUpdate) => void): () => void;
   /** The page has drawn press `session`, so nothing of an earlier one is left in the window and it may show. */
   drawn(session: string): void;
-  /** The operator typed in the folded box: what the overlay outlines now is picked, and the card unfolds. */
-  typed(): void;
   /** The question went out: close the overlay and keep the small window for the answer. */
   endPicking(): void;
   /** Close the small window and the overlay, leaving no pill (`×`, Esc); the page keeps its draft for the next press. */

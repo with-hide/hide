@@ -62,7 +62,7 @@ const bundle: AskBundle = {
 const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
 let push: (update: AskUpdate) => void = () => undefined;
-let bridge: HideAskBridge & { move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; typed: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn> };
+let bridge: HideAskBridge & { move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn> };
 let root: ReturnType<typeof createRoot> | null = null;
 const saved = useShellStore.getState();
 
@@ -82,7 +82,6 @@ beforeEach(() => {
       return () => undefined;
     },
     drawn: vi.fn(),
-    typed: vi.fn(),
     endPicking: vi.fn(),
     close: vi.fn(),
     fold: vi.fn(),
@@ -247,39 +246,26 @@ it("sends with no attachment once the chip's × was pressed, until the next pres
   expect(calls.staged).toEqual([]);
 });
 
-/** A press as the host starts it: the card folded, nothing picked. */
+/** A card folded while a drag is under way, nothing picked. */
 const folded = (session: string): AskUpdate => ({ session, pick: 0, icon: null, preview: null, maxHeight: 640, picking: true, folded: true, state: "choosing", target: null, bundle: null, failure: null });
 const cardShown = () => document.querySelector("[data-window-card]")!.parentElement!.classList.contains("opacity-0") === false;
 
-// The face first (operator, 2026-12-15): the folded box has the keyboard from the press, and its first typing unfolds it.
-it("draws nothing while folded, keeps the same box and its words as it unfolds, and says so at the first typing", async () => {
+// A drag under way folds the card until what it picks shows; the box keeps the keyboard and its words all along.
+it("draws nothing while folded, keeps the same box and its words as it unfolds, and sends nothing meanwhile", async () => {
   useShellStore.setState({ rest: { ui_state: { theme: "light", color_theme: "neutral" } } as never });
   await render();
   await act(async () => push(folded("p1")));
   expect(cardShown()).toBe(false);
   const before = box();
-  expect(bridge.typed).not.toHaveBeenCalled();
   await type("ㅎ");
-  expect(bridge.typed).toHaveBeenCalledOnce();
+  await press("Enter");
+  expect(calls.sends).toEqual([]);
   await act(async () => push({ ...ready("p1", "Slack", 1), state: "reading", bundle: null }));
   expect(cardShown()).toBe(true);
   // The same element: replaced, it would drop the syllable being composed.
   expect(box()).toBe(before);
   expect(document.activeElement).toBe(before);
   expect(box().value).toBe("ㅎ");
-  // Typing in the open card tells the host nothing.
-  await type("하");
-  expect(bridge.typed).toHaveBeenCalledOnce();
-});
-
-it("shows words kept from an earlier press before Enter sends them", async () => {
-  await render();
-  await act(async () => push(ready("p1")));
-  await type("쓰던 글");
-  await act(async () => push(folded("p2")));
-  await press("Enter");
-  expect(calls.sends).toEqual([]);
-  expect(bridge.typed).toHaveBeenCalledOnce();
 });
 
 it("asks for a pick and sends nothing while the words are about nothing yet, and sends them with the pick once made", async () => {
