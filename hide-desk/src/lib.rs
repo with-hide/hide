@@ -15,7 +15,7 @@ pub mod read_ahead;
 pub mod rpc;
 pub mod session;
 
-pub use adapter::{AdapterId, AddedMoved, replace_added};
+pub use adapter::{AdapterId, AddedMoved, OwnAdded, own_added, replace_added};
 pub use answer::Answer;
 
 /// What the Desk agent is told before the operator's first message in a

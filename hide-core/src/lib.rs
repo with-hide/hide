@@ -4,7 +4,7 @@ mod agent_adapter_contract_tests;
 mod agent_find;
 pub mod agent_profiles;
 #[cfg(test)]
-mod test_copies;
+mod test_tables;
 /// The one spelling of an id the core scopes to a device.
 pub use hide_node_link::address;
 pub mod agent_hooks;
