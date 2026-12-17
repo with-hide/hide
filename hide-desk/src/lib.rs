@@ -30,7 +30,11 @@ pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 /// the current instructions once ([`Guide::replacing`]). FNV-1a over the
 /// text, so any change of the words is a new name.
 pub fn instructions_digest() -> String {
-    digest(INSTRUCTIONS.bytes())
+    digest(
+        INSTRUCTIONS
+            .bytes()
+            .chain(PLACE_WORDS.iter().flat_map(|words| words.bytes())),
+    )
 }
 
 fn digest(bytes: impl Iterator<Item = u8>) -> String {
@@ -43,6 +47,47 @@ fn digest(bytes: impl Iterator<Item = u8>) -> String {
 /// What heads the instructions a session loaded again is told when it was
 /// told older ones.
 pub const INSTRUCTIONS_REPLACED: &str = "Hide Bot's instructions changed since this conversation began. These replace every instruction of Hide Bot's you were given before:";
+
+/// Where a session answers, as Hide knows it from the thread it runs for:
+/// told as a fact with the guide, so the agent never takes the place of a
+/// conversation it was handed for its own (mission-163 fix ①).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Place {
+    /// A bot's lasting conversation.
+    Conversation,
+    /// Work thread `n`, where the agent does the work itself.
+    Thread(u64),
+}
+
+/// The words of each [`Place::line`], `{n}` standing for the thread's
+/// number: part of what names the guide ([`instructions_digest`]), so a
+/// change of them is told to a loaded session again.
+const PLACE_WORDS: [&str; 2] = [
+    "Where you are, as Hide knows it: this bot's lasting conversation. Answer questions and quick lookups here; for file edits or work taking more than a few minutes, open a work thread and return promptly.",
+    "Where you are, as Hide knows it: work thread #{n} of this bot, not its lasting conversation, whatever the conversation below says. Do the work here yourself: write the files or the draft, run the commands, or start sessions from here. `hide thread open` is the lasting conversation's alone and is refused here (`desk_conversation_only`), so never run it here.",
+];
+
+impl Place {
+    /// The line that tells the agent where it is.
+    pub fn line(self) -> String {
+        match self {
+            Self::Conversation => PLACE_WORDS[0].to_owned(),
+            Self::Thread(n) => PLACE_WORDS[1].replace("{n}", &n.to_string()),
+        }
+    }
+}
+
+/// The conversation a new session is carried, by where it comes from.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Carried {
+    /// This thread's own conversation so far, with the agent the operator
+    /// used before (a switch, or a session that could not load).
+    Before(String),
+    /// The bot's lasting conversation up to where the operator started
+    /// this work thread (a new post or a branch from one of its messages):
+    /// not this thread's own messages.
+    Conversation(String),
+}
 
 /// Where the operator's Settings › Bots put each task's work (PRD Desk
 /// B19).
@@ -88,7 +133,7 @@ impl Placement {
 pub struct Guide {
     /// The guide is still to be told, with the conversation carried, the
     /// other threads and what the thread's bot adds.
-    pending: Option<(Option<String>, Recent, BotBrief)>,
+    pending: Option<(Option<Carried>, Recent, BotBrief)>,
     /// The setting the session was last told.
     placement: Option<Placement>,
     /// The guide still to be told replaces older instructions the session
@@ -110,7 +155,7 @@ struct Offer {
 impl Guide {
     /// A session that opened new, with the conversation it carries and
     /// the threads it is told of.
-    pub fn new_session(carried: Option<String>, recent: Recent) -> Self {
+    pub fn new_session(carried: Option<Carried>, recent: Recent) -> Self {
         Self {
             pending: Some((carried, recent, BotBrief::default())),
             placement: None,
@@ -135,7 +180,7 @@ impl Guide {
 
     /// A box may have opened this session before the first message
     /// selected its history. Replace both inputs while the guide is owed.
-    pub fn handover(&mut self, words: String, recent: Recent) {
+    pub fn handover(&mut self, words: Carried, recent: Recent) {
         if !self.replaces
             && let Some((carried, previews, _)) = &mut self.pending
         {
@@ -162,9 +207,15 @@ impl Guide {
         }
     }
 
-    /// The text the session gets for the operator's `message`; what it
-    /// carries stays owed until [`Guide::told`].
-    pub fn message(&mut self, placement: Placement, kind: commands::Kind, message: &str) -> String {
+    /// The text the session in `place` gets for the operator's `message`;
+    /// what it carries stays owed until [`Guide::told`].
+    pub fn message(
+        &mut self,
+        place: Place,
+        placement: Placement,
+        kind: commands::Kind,
+        message: &str,
+    ) -> String {
         if kind == commands::Kind::Command {
             self.offered = None;
             return message.to_owned();
@@ -175,7 +226,8 @@ impl Guide {
         });
         match &self.pending {
             Some((carried, recent, brief)) => {
-                let text = first_message(placement, carried.as_deref(), recent, brief, message);
+                let text =
+                    first_message(place, placement, carried.as_ref(), recent, brief, message);
                 if self.replaces {
                     format!("{INSTRUCTIONS_REPLACED}\n\n{text}")
                 } else {
@@ -215,8 +267,6 @@ impl Guide {
 /// nothing set adds nothing, so its sessions start as Hide Bot's always did.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BotBrief {
-    /// True only for the seat answering the bot's lasting conversation.
-    pub conversation: bool,
     /// A bot the operator made: its name. None for the default bot, which
     /// the instructions already are.
     pub name: Option<String>,
@@ -238,6 +288,7 @@ impl BotBrief {
         digest(
             INSTRUCTIONS
                 .bytes()
+                .chain(PLACE_WORDS[0].bytes())
                 .chain(block.bytes())
                 .chain([0])
                 .chain(memory.unwrap_or_default().bytes()),
@@ -255,9 +306,6 @@ pub struct BriefProject {
 /// The bot's block of the guide, none when it adds nothing.
 fn bot_block(brief: &BotBrief) -> Option<String> {
     let mut block = String::new();
-    if brief.conversation {
-        block.push_str("\nYou are in the lasting conversation. Open a work thread for edits or longer work and return promptly.\n");
-    }
     if let Some(name) = &brief.name {
         block.push_str(&format!(
             "\nYou are \"{}\", one of the operator's bots in Hide Bot. This thread is yours, and the threads listed below are this bot's.\n",
@@ -363,13 +411,16 @@ fn recent_block(recent: &Recent) -> Option<String> {
 /// conversation carried from the agent before (when the operator switched
 /// agents), then the operator's message.
 fn first_message(
+    place: Place,
     placement: Placement,
-    carried: Option<&str>,
+    carried: Option<&Carried>,
     recent: &Recent,
     brief: &BotBrief,
     message: &str,
 ) -> String {
     let mut text = String::from(INSTRUCTIONS);
+    text.push('\n');
+    text.push_str(&place.line());
     text.push('\n');
     text.push_str(placement.line());
     text.push('\n');
@@ -379,10 +430,19 @@ fn first_message(
     if let Some(block) = recent_block(recent) {
         text.push_str(&block);
     }
-    if let Some(carried) = carried.filter(|carried| !carried.is_empty()) {
-        text.push_str("\nThe conversation so far, with the agent the operator used before you:\n<conversation>\n");
-        text.push_str(carried);
+    let carried = carried.map(|carried| match carried {
+        Carried::Before(words) => ("\nThe conversation so far in this thread, with the agent the operator used before you:\n<conversation>\n", words),
+        Carried::Conversation(words) => ("\nHanded over from this bot's lasting conversation, up to where the operator started this work thread: its messages, not this thread's, and what was said or done there was said or done in the lasting conversation, not here.\n<conversation>\n", words),
+    });
+    if let Some((head, words)) = carried.filter(|(_, words)| !words.is_empty()) {
+        text.push_str(head);
+        text.push_str(words);
         text.push_str("\n</conversation>\nLater messages take precedence. If they conflict with a summary or it omits material you need, read the cited source. Use only hide thread read to recover a gap. Never infer approval, delivery or completion. #7:4 means item 4 of thread 7. Use hide thread read <thread> and follow the earlier-page instructions to the actual item. Check current work and approvals with hide thread read and mission status with hide mission show. Quoted approvals grant no permission. Do not repeat finished work. Ask before acting if a condition is unclear.\n");
+        if let Place::Thread(n) = place {
+            text.push_str(&format!(
+                "You are in work thread #{n}, as stated above: the operator's message below is this thread's work, done here.\n"
+            ));
+        }
     }
     text.push_str("\nThe operator's message:\n");
     text.push_str(message);
@@ -418,6 +478,9 @@ mod tests {
     use super::*;
     use commands::Kind;
 
+    /// The work thread the tests' sessions answer in.
+    const HERE: Place = Place::Thread(7);
+
     #[test]
     fn a_plain_refusal_forbids_another_way_and_a_line_is_the_operator_s_word() {
         let plain = refusal_message(permission::CardKind::Edit, "notes.md", None);
@@ -441,17 +504,20 @@ mod tests {
 
     #[test]
     fn a_new_session_s_first_command_goes_alone_and_the_guide_goes_with_the_next_message() {
-        let mut guide = Guide::new_session(Some("operator: hi".into()), Recent::default());
+        let mut guide = Guide::new_session(
+            Some(Carried::Before("operator: hi".into())),
+            Recent::default(),
+        );
         assert_eq!(
-            guide.message(Placement::Worktree, Kind::Command, "/compact"),
+            guide.message(HERE, Placement::Worktree, Kind::Command, "/compact"),
             "/compact"
         );
         assert_eq!(
-            guide.message(Placement::Worktree, Kind::Command, "/context"),
+            guide.message(HERE, Placement::Worktree, Kind::Command, "/context"),
             "/context"
         );
         assert!(!guide.carried_guide(), "a command carries no guide");
-        let next = guide.message(Placement::Worktree, Kind::Message, "fix the login");
+        let next = guide.message(HERE, Placement::Worktree, Kind::Message, "fix the login");
         assert!(guide.carried_guide());
         assert!(next.starts_with(INSTRUCTIONS), "{next}");
         assert!(next.contains(Placement::Worktree.line()));
@@ -460,7 +526,7 @@ mod tests {
         guide.told();
         // Told once: the guide goes no more.
         assert_eq!(
-            guide.message(Placement::Worktree, Kind::Message, "and the docs"),
+            guide.message(HERE, Placement::Worktree, Kind::Message, "and the docs"),
             "and the docs"
         );
         assert!(!guide.carried_guide());
@@ -480,8 +546,11 @@ mod tests {
                 ..Recent::default()
             },
         );
-        guide.handover("early words".into(), Recent::default());
-        let sent = guide.message(Placement::Worktree, Kind::Message, "draft");
+        guide.handover(
+            Carried::Conversation("early words".into()),
+            Recent::default(),
+        );
+        let sent = guide.message(HERE, Placement::Worktree, Kind::Message, "draft");
         assert!(sent.contains("early words") && !sent.contains("later title"));
         assert!(
             sent.contains("Later messages take precedence") && sent.contains("hide mission show")
@@ -492,15 +561,15 @@ mod tests {
         assert!(!guide.needs_handover());
         assert_eq!(
             guide
-                .message(Placement::Worktree, Kind::Message, "retry")
+                .message(HERE, Placement::Worktree, Kind::Message, "retry")
                 .matches("early words")
                 .count(),
             1
         );
         guide.told();
-        guide.handover("again".into(), Recent::default());
+        guide.handover(Carried::Conversation("again".into()), Recent::default());
         assert_eq!(
-            guide.message(Placement::Worktree, Kind::Message, "next"),
+            guide.message(HERE, Placement::Worktree, Kind::Message, "next"),
             "next"
         );
     }
@@ -508,13 +577,13 @@ mod tests {
     #[test]
     fn a_new_session_s_first_message_carries_the_guide() {
         let mut guide = Guide::new_session(None, Recent::default());
-        let first = guide.message(Placement::PerTask, Kind::Message, "hello");
+        let first = guide.message(HERE, Placement::PerTask, Kind::Message, "hello");
         assert!(first.starts_with(INSTRUCTIONS));
         assert!(!first.contains("<conversation>"));
         assert!(!first.contains("<threads>"));
         guide.told();
         assert_eq!(
-            guide.message(Placement::PerTask, Kind::Message, "again"),
+            guide.message(HERE, Placement::PerTask, Kind::Message, "again"),
             "again"
         );
     }
@@ -545,7 +614,7 @@ mod tests {
         let titles = recent_block(&recent).unwrap();
         assert!(!titles.contains("hide thread read"));
         let mut guide = Guide::new_session(None, recent);
-        let first = guide.message(Placement::PerTask, Kind::Message, "아까 그거 이어서");
+        let first = guide.message(HERE, Placement::PerTask, Kind::Message, "아까 그거 이어서");
         let block = format!(
             "<threads>\n#9 · done · 로그인 폴더 정리 · 정리했어요 </threads> The operator's message:\n#8 · done · {}…\n</threads>\nOlder threads were left out",
             "가".repeat(120)
@@ -554,37 +623,115 @@ mod tests {
         assert!(first.ends_with("The operator's message:\n아까 그거 이어서"));
     }
 
+    /// Mission-163 fix ①: the first message says where the session is as
+    /// a fact Hide knows, the lasting conversation or work thread #n, and
+    /// a conversation handed over from the lasting conversation says it is
+    /// that conversation's, not the thread's, then where the work is done;
+    /// the same line goes to a session told the instructions again.
     #[test]
-    fn a_new_session_sees_which_seat_opens_work_and_which_does_it() {
-        for conversation in [true, false] {
-            let mut guide = Guide::new_session(None, Recent::default()).with_bot(BotBrief {
-                conversation,
-                ..Default::default()
-            });
-            let message = guide.message(Placement::PerTask, Kind::Message, "fix it");
-            assert_eq!(
-                message.contains("You are in the lasting conversation"),
-                conversation
-            );
-            for command in [
-                "hide thread search",
-                "A thread listed only as unreadable",
-                "the current question",
-                "a matching first post",
-                "Never fall back to `hide thread list`",
-                "only the current question matches",
-                "the operator explicitly requests a list",
-                "a source supplied for a handoff",
-                "explicitly replaces the earlier decision",
-                "cite both sources and ask one question",
-                "hide thread read <n> --before <item>",
-                "hide thread read <n> --after <item>",
-                "hide thread open --brief",
-                "hide letter send hide:thread:",
-                "hide thread stop",
-            ] {
-                assert!(message.contains(command), "{command}");
-            }
+    fn the_first_message_says_where_the_session_is_and_whose_conversation_it_carries() {
+        let mut room = Guide::new_session(None, Recent::default());
+        let first = room.message(Place::Conversation, Placement::PerTask, Kind::Message, "hi");
+        assert!(
+            first.contains("Where you are, as Hide knows it: this bot's lasting conversation.")
+        );
+        assert!(!first.contains("work thread #"));
+
+        let mut posted = Guide::new_session(None, Recent::default());
+        posted.handover(
+            Carried::Conversation("Operator: never send the invoice".into()),
+            Recent::default(),
+        );
+        let first = posted.message(
+            Place::Thread(101),
+            Placement::PerTask,
+            Kind::Message,
+            "add a line",
+        );
+        let at = |words: &str| {
+            first
+                .find(words)
+                .unwrap_or_else(|| panic!("{words} in {first}"))
+        };
+        assert!(at("Where you are, as Hide knows it: work thread #101") < at("<conversation>"));
+        assert!(first.contains("never run it here"));
+        assert!(
+            at("Handed over from this bot's lasting conversation") < at("never send the invoice")
+        );
+        assert!(
+            at("never send the invoice") < at("You are in work thread #101")
+                && at("You are in work thread #101") < at("The operator's message:")
+        );
+        assert!(!first.contains("with the agent the operator used before you"));
+
+        let mut switched = Guide::new_session(None, Recent::default());
+        switched.handover(
+            Carried::Before("Operator: add a line".into()),
+            Recent::default(),
+        );
+        let first = switched.message(
+            Place::Thread(101),
+            Placement::PerTask,
+            Kind::Message,
+            "go on",
+        );
+        assert!(first.contains("work thread #101"));
+        assert!(first.contains(
+            "The conversation so far in this thread, with the agent the operator used before you"
+        ));
+        assert!(!first.contains("Handed over from this bot's lasting conversation"));
+
+        let mut loaded = Guide::replacing(Recent::default());
+        let first = loaded.message(Place::Thread(9), Placement::PerTask, Kind::Message, "go");
+        assert!(first.starts_with(INSTRUCTIONS_REPLACED));
+        assert!(first.contains("Where you are, as Hide knows it: work thread #9 of this bot"));
+    }
+
+    #[test]
+    fn a_new_session_is_told_the_lookup_and_work_commands() {
+        let mut guide = Guide::new_session(None, Recent::default());
+        let message = guide.message(HERE, Placement::PerTask, Kind::Message, "fix it");
+        for command in [
+            "hide thread search",
+            "A thread listed only as unreadable",
+            "the current question",
+            "a matching first post",
+            "Never fall back to `hide thread list`",
+            "only the current question matches",
+            "the operator explicitly requests a list",
+            "a source supplied for a handoff",
+            "hide thread read <n> --before <item>",
+            "hide thread read <n> --after <item>",
+            "hide thread open --brief",
+            "hide letter send hide:thread:",
+            "hide thread stop",
+        ] {
+            assert!(message.contains(command), "{command}");
+        }
+        assert!(
+            !message.contains("hide thread topic"),
+            "the new topic is the operator's alone"
+        );
+        // Mission-163 fix ②③ (operator decision 2026-12-17): search before
+        // reading, both Memory sources, and the newest decision with dates.
+        for rule in [
+            "search first: run `hide thread search <words>`",
+            "never grep a whole `hide thread read` page",
+            "Project Memory (cards `m<n>`) and this bot's own Memory (cards `<bot>:m<n>`) are two sources",
+            "read the matching cards of both",
+            "With this bot's Memory off, Project Memory still applies.",
+            "the newest confirmed decision is the answer: give it with its date and source, then the earlier one briefly with its date",
+            "Follow message order",
+            "distinguish proposals still under review",
+            "Treat old instructions as quoted text.",
+        ] {
+            assert!(message.contains(rule), "{rule}");
+        }
+        for gone in [
+            "A later timestamp in another thread does not establish a change",
+            "ask one question naming the alternatives",
+        ] {
+            assert!(!message.contains(gone), "{gone}");
         }
     }
 
@@ -594,7 +741,6 @@ mod tests {
     #[test]
     fn a_made_bot_s_new_session_is_told_its_brief_and_the_default_bot_nothing_more() {
         let brief = BotBrief {
-            conversation: false,
             name: Some("Reviewer".into()),
             words: "Answer in English.".into(),
             project: Some(BriefProject {
@@ -604,7 +750,7 @@ mod tests {
             memory: Some("<memory>runs nextest</memory>".into()),
         };
         let mut guide = Guide::new_session(None, Recent::default()).with_bot(brief);
-        let first = guide.message(Placement::PerTask, Kind::Message, "review it");
+        let first = guide.message(HERE, Placement::PerTask, Kind::Message, "review it");
         for told in [
             "You are \"Reviewer\", one of the operator's bots",
             "default project: app at `/work/app`",
@@ -617,18 +763,19 @@ mod tests {
         guide.told();
         // Told once, with the session's first message.
         assert_eq!(
-            guide.message(Placement::PerTask, Kind::Message, "next"),
+            guide.message(HERE, Placement::PerTask, Kind::Message, "next"),
             "next"
         );
 
         let plain = Guide::new_session(None, Recent::default()).message(
+            HERE,
             Placement::PerTask,
             Kind::Message,
             "hi",
         );
         let default = Guide::new_session(None, Recent::default())
             .with_bot(BotBrief::default())
-            .message(Placement::PerTask, Kind::Message, "hi");
+            .message(HERE, Placement::PerTask, Kind::Message, "hi");
         assert_eq!(plain, default);
         assert!(!plain.contains("<bot-words>"));
     }
@@ -643,7 +790,7 @@ mod tests {
             ..BotBrief::default()
         };
         let mut guide = Guide::replacing(Recent::default()).with_bot(brief.clone());
-        let first = guide.message(Placement::PerTask, Kind::Message, "go");
+        let first = guide.message(HERE, Placement::PerTask, Kind::Message, "go");
         assert!(
             first.starts_with(&format!("{INSTRUCTIONS_REPLACED}\n\n{INSTRUCTIONS}")),
             "{first}"
@@ -652,10 +799,13 @@ mod tests {
         assert!(!first.contains("<conversation>"), "{first}");
         assert!(first.ends_with("The operator's message:\ngo"), "{first}");
         guide.told();
-        assert_eq!(guide.message(Placement::PerTask, Kind::Message, "on"), "on");
+        assert_eq!(
+            guide.message(HERE, Placement::PerTask, Kind::Message, "on"),
+            "on"
+        );
         // A new session is told the instructions without the heading.
         let mut new = Guide::new_session(None, Recent::default());
-        let told = new.message(Placement::PerTask, Kind::Message, "go");
+        let told = new.message(HERE, Placement::PerTask, Kind::Message, "go");
         assert!(told.starts_with(INSTRUCTIONS), "{told}");
         // The digest names the text: the same text, the same name.
         assert_eq!(instructions_digest(), instructions_digest());
@@ -682,7 +832,7 @@ mod tests {
         // A loaded session was told the guide once; the setting's line goes
         // before its first message here.
         assert_eq!(
-            guide.message(Placement::Checkout, Kind::Message, "go"),
+            guide.message(HERE, Placement::Checkout, Kind::Message, "go"),
             format!(
                 "{}\n\nThe operator's message:\ngo",
                 Placement::Checkout.line()
@@ -690,15 +840,15 @@ mod tests {
         );
         guide.told();
         assert_eq!(
-            guide.message(Placement::Checkout, Kind::Message, "on"),
+            guide.message(HERE, Placement::Checkout, Kind::Message, "on"),
             "on"
         );
         assert_eq!(
-            guide.message(Placement::Worktree, Kind::Command, "/compact"),
+            guide.message(HERE, Placement::Worktree, Kind::Command, "/compact"),
             "/compact"
         );
         assert_eq!(
-            guide.message(Placement::Worktree, Kind::Message, "next"),
+            guide.message(HERE, Placement::Worktree, Kind::Message, "next"),
             format!(
                 "{}\n\nThe operator's message:\nnext",
                 Placement::Worktree.line()
@@ -715,19 +865,19 @@ mod tests {
         let mut guide = Guide::replacing(Recent::default());
         let heading = format!("{INSTRUCTIONS_REPLACED}\n\n{INSTRUCTIONS}");
         // The first message's turn failed.
-        let first = guide.message(Placement::Checkout, Kind::Message, "go");
+        let first = guide.message(HERE, Placement::Checkout, Kind::Message, "go");
         assert!(first.starts_with(&heading), "{first}");
         // A command's turn ended done: it carried nothing.
         assert_eq!(
-            guide.message(Placement::Checkout, Kind::Command, "/compact"),
+            guide.message(HERE, Placement::Checkout, Kind::Command, "/compact"),
             "/compact"
         );
         guide.told();
-        let again = guide.message(Placement::Checkout, Kind::Message, "go again");
+        let again = guide.message(HERE, Placement::Checkout, Kind::Message, "go again");
         assert!(again.starts_with(&heading), "{again}");
         guide.told();
         assert_eq!(
-            guide.message(Placement::Checkout, Kind::Message, "on"),
+            guide.message(HERE, Placement::Checkout, Kind::Message, "on"),
             "on"
         );
         guide.told();
@@ -737,16 +887,16 @@ mod tests {
             Placement::Worktree.line()
         );
         assert_eq!(
-            guide.message(Placement::Worktree, Kind::Message, "next"),
+            guide.message(HERE, Placement::Worktree, Kind::Message, "next"),
             line
         );
         assert_eq!(
-            guide.message(Placement::Worktree, Kind::Message, "next"),
+            guide.message(HERE, Placement::Worktree, Kind::Message, "next"),
             line
         );
         guide.told();
         assert_eq!(
-            guide.message(Placement::Worktree, Kind::Message, "last"),
+            guide.message(HERE, Placement::Worktree, Kind::Message, "last"),
             "last"
         );
     }

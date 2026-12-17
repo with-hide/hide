@@ -1,4 +1,4 @@
-//! `hide thread list|search|read|open|stop|topic|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
+//! `hide thread list|search|read|open|stop|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
 //! Hide Bot 2 B18): Hide Bot's threads as the core answers them
 //! (`hide_core::DeskThreadCommand`), drawn as text for an agent to read or
 //! printed with `--json`. Both forms carry the same threads and items; a
@@ -20,7 +20,6 @@ pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
      hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
      hide thread open --brief <text> --intent <key> [--json]\n\
      hide thread stop <n> [--json]\n\
-     hide thread topic [--json]\n\
      hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
@@ -85,7 +84,6 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         ("stop", [number]) if allowed(&[]) => DeskThreadCommand::Stop {
             thread: thread_number(number).ok_or(USAGE)?,
         },
-        ("topic", []) if allowed(&[]) => DeskThreadCommand::Topic {},
         ("ask", [question]) if allowed(&["--option", "--pane"]) && !question.trim().is_empty() => {
             DeskThreadCommand::Ask {
                 question: (*question).to_owned(),
@@ -204,18 +202,25 @@ pub fn run_command(
     } else {
         print!(
             "{}",
-            draw(command, value, spelling, hide_core::links::now_ms())
+            draw(
+                command,
+                value,
+                spelling,
+                hide_core::links::now_ms(),
+                &jiff::tz::TimeZone::system()
+            )
         );
     }
     Ok(())
 }
 
-/// The answer to `command` as text.
+/// The answer to `command` as text, a search's times in `zone`.
 pub(crate) fn draw(
     command: &DeskThreadCommand,
     value: &Value,
     spelling: Spelling,
     now: u64,
+    zone: &jiff::tz::TimeZone,
 ) -> String {
     match command {
         DeskThreadCommand::List { bot, .. } => {
@@ -225,14 +230,10 @@ pub(crate) fn draw(
             };
             draw_list(&one_line(value), now, &more)
         }
-        DeskThreadCommand::Search { .. } => draw_search(&one_line(value)),
+        DeskThreadCommand::Search { .. } => draw_search(&one_line(value), zone),
         DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now, spelling),
         DeskThreadCommand::Open { .. } => format!("opened thread #{}\n", value["thread"]),
         DeskThreadCommand::Stop { .. } => format!("stopped thread #{}\n", value["thread"]),
-        DeskThreadCommand::Topic {} => format!(
-            "a new topic starts in thread #{} after this turn; answer this message and carry nothing of the earlier work\n",
-            value["thread"]
-        ),
         DeskThreadCommand::Ask { .. } => format!(
             "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
             value["thread"]
@@ -376,7 +377,10 @@ fn draw_list(value: &Value, now: u64, more: &str) -> String {
     text
 }
 
-fn draw_search(page: &Value) -> String {
+/// A search's page: each match with the wall time it was said, in `zone`,
+/// as an automation's times are written, so the agent can tell which
+/// decision is the newest and name its date (mission-163 fix ③).
+fn draw_search(page: &Value, zone: &jiff::tz::TimeZone) -> String {
     let mut text = format!(
         "bot {} · device {} · conversation and work threads\n",
         page["bot"].as_str().unwrap_or_default(),
@@ -389,10 +393,13 @@ fn draw_search(page: &Value) -> String {
         for hit in hits {
             let _ = writeln!(
                 text,
-                "#{}:{} · {} ms since epoch · {}",
+                "#{}:{} · {} · {}",
                 hit["thread"],
                 hit["item"],
-                hit["at_unix_ms"],
+                hit["at_unix_ms"].as_u64().map_or_else(
+                    || "-".to_owned(),
+                    |at| hide_core::automations::local_minute(at, zone)
+                ),
                 hit["text"].as_str().unwrap_or_default()
             );
         }
@@ -400,7 +407,7 @@ fn draw_search(page: &Value) -> String {
             && rest.iter().any(|hit| hit["thread"] != first["thread"])
         {
             text.push_str(
-                "Never choose between threads by timestamp. If decisions conflict without an explicit change, cite both and ask which applies.\n",
+                "Matches come from more than one thread: if their decisions differ, the newest confirmed one is the answer. Give it with its date and source, then the earlier one briefly with its date.\n",
             );
         }
     }
@@ -737,7 +744,7 @@ mod tests {
             json!({"hits":[current]}),
             json!({"hits":[], "unreadable":[7], "next":"7:9:1:2"}),
         ] {
-            let text = draw_search(&page);
+            let text = draw_search(&page, &jiff::tz::TimeZone::UTC);
             assert!(text.contains("Do not list threads or sessions"), "{text}");
             assert!(text.contains("earlier matches"), "{text}");
         }
@@ -746,16 +753,24 @@ mod tests {
         assert!(missing.contains("thread number"), "{missing}");
     }
 
+    /// Mission-163 fix ③ (operator decision 2026-12-17): matches from
+    /// different threads that disagree are settled by the newest, which
+    /// the answer gives with its date, the earlier one following briefly.
     #[test]
-    fn a_search_across_threads_warns_against_choosing_by_time() {
+    fn a_search_across_threads_answers_with_the_newest_and_dates_the_earlier() {
         let hit = |n, i| json!({"thread":n, "item":i, "at_unix_ms":i, "text":"day"});
         let mut page = json!({"bot":"hide", "device_id":"here", "hits":[hit(7, 2), hit(7, 3)]});
-        let advice = "Never choose between threads by timestamp";
-        assert!(!draw_search(&page).contains(advice));
+        let utc = jiff::tz::TimeZone::UTC;
+        let advice = "the newest confirmed one is the answer";
+        assert!(!draw_search(&page, &utc).contains(advice));
         page["hits"].as_array_mut().unwrap().push(hit(8, 1));
-        let text = draw_search(&page);
+        let text = draw_search(&page, &utc);
         assert!(text.contains(advice), "{text}");
-        assert!(text.contains("ask which applies"), "{text}");
+        assert!(
+            text.contains("the earlier one briefly with its date"),
+            "{text}"
+        );
+        assert!(!text.contains("ask which applies"), "{text}");
     }
 
     #[test]
@@ -763,13 +778,15 @@ mod tests {
         assert!(next_action("desk_bots_unreadable").contains("bot list"));
         let cli = parse(args(&["search", "결제", "--bot", "hide", "--cursor", "1:2:3:4"]).iter())
             .unwrap();
+        // 2026-12-16 00:30 UTC is 09:30 that day in Seoul.
         let page = json!({"bot":"hide", "device_id":"here",
-            "hits":[{"thread":7, "item":5, "at_unix_ms":1234, "text":"결제 변경"}],
+            "hits":[{"thread":7, "item":5, "at_unix_ms":1_797_381_000_000_u64, "text":"결제 변경"}],
             "unreadable":[8], "next":"7:9:1:2"});
-        let text = draw(&cli.command, &page, Spelling::Thread, 2000);
+        let seoul = jiff::tz::TimeZone::get("Asia/Seoul").unwrap();
+        let text = draw(&cli.command, &page, Spelling::Thread, 2000, &seoul);
+        assert!(!text.contains("since epoch"), "{text}");
         for word in [
-            "#7:5",
-            "1234",
+            "#7:5 · 2026-12-16 09:30 · 결제 변경",
             "결제 변경",
             "unreadable",
             "#8",
@@ -807,7 +824,14 @@ mod tests {
             (stop.command, "stopped thread #7"),
         ] {
             assert_eq!(
-                draw(&command, &json!({"thread":7}), Spelling::Thread, 0).trim(),
+                draw(
+                    &command,
+                    &json!({"thread":7}),
+                    Spelling::Thread,
+                    0,
+                    &jiff::tz::TimeZone::UTC
+                )
+                .trim(),
                 expected
             );
         }
@@ -1059,7 +1083,13 @@ mod tests {
             intent: Some("k".into()),
         };
         assert_eq!(
-            draw(&reply, &json!({"thread": 3, "item": 5}), Spelling::Bot, 0),
+            draw(
+                &reply,
+                &json!({"thread": 3, "item": 5}),
+                Spelling::Bot,
+                0,
+                &jiff::tz::TimeZone::UTC
+            ),
             "sent in thread #3, item 5; wait for its answer with hide bot read 3 --after 5 --wait\n"
         );
     }
@@ -1080,9 +1110,11 @@ mod tests {
         let value = json!({"threads": [{"number": 3, "state": "done", "opener": operator(),
             "agent": "claude", "replies": 1, "sessions": 0, "last_at_unix_ms": 0, "title": "a"}],
             "more": true});
-        assert!(draw(&list, &value, Spelling::Bot, 0).ends_with(&format!(
-            "older threads left out; hide bot list hide --limit {} shows more\n",
-            hide_core::DESK_THREAD_LIST_MAX
-        )));
+        assert!(
+            draw(&list, &value, Spelling::Bot, 0, &jiff::tz::TimeZone::UTC).ends_with(&format!(
+                "older threads left out; hide bot list hide --limit {} shows more\n",
+                hide_core::DESK_THREAD_LIST_MAX
+            ))
+        );
     }
 }

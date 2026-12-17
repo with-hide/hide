@@ -319,7 +319,6 @@ hide thread search <words> [--bot <id|name>] [--device <device id>] [--cursor <c
 hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]
 hide thread open --brief <text> --intent <key> [--json]
 hide thread stop <n> [--json]
-hide thread topic [--json]
 hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 ```
 
@@ -331,7 +330,7 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 - `rename <id> <name>` gives a session the name every screen then calls it by, as the operator's `Rename…` does; `--clear` takes it back to its automatic name. Rename a session only when the operator asks you to; a rename made later inside the agent (Claude Code's `/rename`) wins over it.
 - `fold-ask` folds a question your own session asked, as your prompt's open questions list it, out of the operator's Needs You.
 - `hide thread list` prints the lasting conversation first when present, then the newest threads (20 unless you ask, 100 at most), one line each with its number, state, who opened it, its agent, replies, sessions and title.
-- To find an earlier decision without a title, use `hide thread search <words>`. In a pane name one bot from `hide bot list` with `--bot`. In a bot thread omit it to search your own bot.
+- To find an earlier decision, search first with `hide thread search <words>` before reading any thread, rather than grepping a read page. In a pane name one bot from `hide bot list` with `--bot`. In a bot thread omit it to search your own bot.
   A pane on a connected device searches the conversation and work threads on the host that owns them. The returned device identifies that host. Use `--device` to check it.
   Repeat with the returned `--cursor` even if this page has no hits. If the position is no longer valid, restart without it. Report unreadable threads and say what you searched if you cannot establish a decision.
   Quote phrases with spaces. For automatic lookup, read only threads with earlier matching messages, including a matching first post.
@@ -339,7 +338,7 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
   If the operator requests a list or names a thread, use that list or thread. A handoff can also give you a source to read directly.
   Skip the current question, titles and numbers listed only as unreadable. If a thread has both a hit and a gap, read the hit and mention the gap.
   Read either side of a hit with `hide thread read <n> --before <item>` and `--after <item>`. Follow message order, since item numbers can go backwards.
-  When threads disagree, cite both messages and ask which choice applies. A later timestamp alone cannot settle the question.
+  Each match shows when it was said. When threads disagree, the newest confirmed decision is the answer: give it with its date and source, then the earlier one briefly with its date.
   If the operator explicitly replaced a decision, cite the change as #thread:item. Keep later proposals separate from confirmed choices.
 - `hide thread read <n>` (or `#<n>`) prints the first post and a page of replies with a line for each session, letter and question.
   A page targets 64 KiB and keeps one larger item whole. When earlier replies were left out it names the `--before <item>` that reads them.
@@ -349,7 +348,6 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
   Send new instructions with `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>`.
   Request work only when answering an operator message. A request returns its result. Use `--kind report` to leave a note without calling the conversation back.
   Stopping a thread stops a waiting start or the current turn. Its sessions run on.
-  When the operator plainly asks the conversation to start on a new topic, its bot runs `hide thread topic` in that turn: a divider stands after the answer and the next answer carries nothing of the earlier work.
   Start sessions and missions in the work thread, and do its work there. Use `hide thread ask` there to ask the operator.
 
 ## Where to go next

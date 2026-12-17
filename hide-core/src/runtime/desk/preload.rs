@@ -774,7 +774,6 @@ mod tests {
             assert_eq!(opens(&first).len(), 1, "{kind}");
             assert!(ends(&first).is_empty(), "{kind}");
             let (seat, open) = opens(&first)[0];
-            assert_eq!(open.bot.brief.conversation, kind == "conversation");
             // The fit runs both while the process opens and after it reports ready.
             runtime.desk_dispatch();
             opened(&mut runtime, seat, open.tag, "claude-kept", 503);

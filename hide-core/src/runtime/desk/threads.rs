@@ -2301,8 +2301,8 @@ impl Runtime {
             .any(|line| self.desk.bots.owner(line.bot.as_deref()) == bot && line.holds_project(id))
     }
 
-    /// Opening a box and keeping its process must use the same brief.
-    /// A conversation gets its own instructions even on the same bot.
+    /// Opening a box and keeping its process must use the same brief; where
+    /// the session answers is told with each turn (`hide_desk::Place`).
     pub(super) fn desk_box_bot(&self, of: &super::preload::DeskBox) -> super::seat::SeatBot {
         use super::preload::DeskBox;
         match of {

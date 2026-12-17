@@ -569,6 +569,7 @@ fn talk_relay(
             &value,
             crate::thread_cli::Spelling::Bot,
             hide_core::links::now_ms(),
+            &jiff::tz::TimeZone::system(),
         );
         print!("{}", printable(&drawn));
     }

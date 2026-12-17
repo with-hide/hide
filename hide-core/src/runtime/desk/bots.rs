@@ -419,9 +419,7 @@ impl Runtime {
             .threads
             .line(thread)
             .and_then(|line| line.bot.as_deref());
-        let mut seat = self.desk_bot_seat_of(self.desk.bots.owner(named));
-        seat.brief.conversation = self.desk.threads.exempt(thread);
-        seat
+        self.desk_bot_seat_of(self.desk.bots.owner(named))
     }
 
     /// What a session of bot `bot` takes from it, a new post's opened ahead
@@ -439,7 +437,6 @@ impl Runtime {
                 })
         });
         let brief = hide_desk::BotBrief {
-            conversation: false,
             name: (!bot.is_default()).then(|| bot.name.clone()),
             words: bot.words.clone(),
             project,

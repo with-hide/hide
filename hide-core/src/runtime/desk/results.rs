@@ -467,7 +467,7 @@ mod tests {
         )
         .unwrap();
         let quick = sent(&rx);
-        assert!(quick.bot.brief.conversation);
+        assert_eq!(quick.place, hide_desk::Place::Conversation);
         finish(&mut runtime, job.tag, "answer one");
         assert!(runtime.tick_desk_results(u64::MAX));
         assert!(
