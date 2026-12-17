@@ -2370,7 +2370,7 @@ impl Core {
 
     /// What a hook's Memory read for `pane`, a pane in `context` as the hook
     /// names it, is answered from, which the daemon then answers off this
-    /// thread (`crate::memory_hook::answer`), or why there is none.
+    /// thread (`crate::memory_hook::answer_joined`), or why there is none.
     pub fn memory_scope(
         &self,
         context: &crate::workspace_control::Context,

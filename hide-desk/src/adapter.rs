@@ -871,6 +871,30 @@ pub(crate) mod tests {
         AdapterId::named("echo").unwrap()
     }
 
+    /// ADR 0068: the agents whose own hooks give a session Memory, so a
+    /// seat's bot's Memory comes there and not in its first message: every
+    /// catalog agent that declares Memory; Grok declares none, and an agent a
+    /// definition file adds runs no Hide hook.
+    #[test]
+    fn the_agents_whose_hooks_give_memory_are_the_catalog_s_that_declare_it() {
+        for (adapter, by_hooks) in [
+            (AdapterId::CLAUDE, true),
+            (AdapterId::CODEX, true),
+            (AdapterId::PI, true),
+            (AdapterId::OMP, true),
+            (AdapterId::ANTIGRAVITY, true),
+            (AdapterId::GROK, false),
+            (with_an_added_agent(), false),
+        ] {
+            assert_eq!(adapter.memory_by_hooks(), by_hooks, "{}", adapter.as_str());
+        }
+        assert_eq!(
+            AdapterId::builtins().count(),
+            6,
+            "a new agent takes its row above"
+        );
+    }
+
     /// A thread that keeps a table of its own hands a read to no other
     /// thread, and reads the process's again once it lets go: with one
     /// table, a test of the core that handed in a read under `cargo test`

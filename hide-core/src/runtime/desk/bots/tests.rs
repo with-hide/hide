@@ -2618,7 +2618,7 @@ fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_ch
 /// project's still is; with no default project, the bot's alone.
 #[test]
 fn a_seat_s_hooks_give_its_bot_s_memory_beside_its_project_s() {
-    use crate::memory_hook::{Ask, Scope, answer_until, joined};
+    use crate::memory_hook::{Ask, Scope, seat_within};
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = started(root.path());
     runtime.desk.stored.settings.threads_cap = Some(8);
@@ -2685,12 +2685,20 @@ fn a_seat_s_hooks_give_its_bot_s_memory_beside_its_project_s() {
     }))
     .unwrap();
     // What the seat's hook answers: its project's Memory, when it has one,
-    // and its bot's own beside it.
+    // and its bot's own beside it; with its bot's Memory off, the project's
+    // as a pane of it gets.
     let hook = |project: Option<Scope>, bot: Option<Scope>, ask: &Ask| {
-        let answer = |scope: Scope| answer_until(&scope, ask, || false);
-        joined(project.map(answer), bot.map(answer))
-            .and_then(|answer| answer.context)
-            .unwrap_or_default()
+        let answer = match &bot {
+            Some(bot) => seat_within(project.as_ref(), bot, ask, || || false),
+            None => crate::memory_hook::answer_joined(
+                project.as_ref(),
+                None,
+                ask,
+                std::time::Instant::now() + std::time::Duration::from_secs(60),
+            )
+            .unwrap(),
+        };
+        answer.context.unwrap_or_default()
     };
 
     let both = hook(Some(in_project()), runtime.desk_seat_memory(ops), &start);
@@ -2702,6 +2710,8 @@ fn a_seat_s_hooks_give_its_bot_s_memory_beside_its_project_s() {
     assert!(project_index < bot_index, "{both}");
     assert!(both.contains("\nm1 Tests run with nextest\n"), "{both}");
     assert!(both.contains("\nb1:m1 Deploys go from release\n"), "{both}");
+    // Another bot's Memory is never this seat's.
+    assert!(!both.contains("hide:m1"), "{both}");
     let cards = hook(Some(in_project()), runtime.desk_seat_memory(ops), &prompt);
     assert!(cards.contains("\"id\":\"m1\""), "{cards}");
     assert!(cards.contains("\"id\":\"b1:m1\""), "{cards}");
@@ -2720,6 +2730,17 @@ fn a_seat_s_hooks_give_its_bot_s_memory_beside_its_project_s() {
     );
     assert!(!project_only.contains("Bot Memory"), "{project_only}");
     runtime.desk.bots.list.get_mut("b1").unwrap().memory = true;
+
+    // A default project on another device: no project Memory here, the
+    // bot's own still.
+    runtime.snapshot.navigator.workspaces[0].device_id = "another-device".into();
+    assert_eq!(runtime.desk_seat_context(ops), None);
+    let elsewhere = hook(None, runtime.desk_seat_memory(ops), &start);
+    assert!(
+        elsewhere.contains("\nb1:m1 Deploys go from release\n"),
+        "{elsewhere}"
+    );
+    assert!(!elsewhere.contains("Project Memory index"), "{elsewhere}");
 
     // No default project: no project Memory, the bot's own alone.
     assert_eq!(runtime.desk_seat_context(plain), None);
