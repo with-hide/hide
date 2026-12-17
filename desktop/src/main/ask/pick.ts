@@ -179,7 +179,7 @@ export type PickElement = {
   name: string;
   /** Short reading-order text snippet for the small window chip. */
   snippet: string;
-  /** True when the hover tag should show `<role> · <name>` instead of `<role> · 누르면 이것만`. */
+  /** True when the element's role names it well enough to show `<role> · <name>` for it, else `<role>` alone. */
   named: boolean;
   /** True element bounds on screen in native unit (`point` on macOS, `pixel` on Windows). */
   bounds: AdRect;

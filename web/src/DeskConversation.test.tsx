@@ -38,7 +38,7 @@ const CENTRE = "[data-desk-chat-column]";
 const SIDE = "[data-hide-bot-thread='7']";
 const START = { conversation: TALK, item: 2 };
 
-const agent = (id: "claude" | "codex" | "grok", label: string, signed_in = true): DeskAgent => ({ id, label, state: "ready", detail: null, signed_in, login_command: "", models: [], efforts: [] });
+const agent = (id: string, label: string, signed_in = true): DeskAgent => ({ id, label, state: "ready", detail: null, signed_in, login_command: `${id} login`, models: [], efforts: [] });
 const BOT_ROW = { id: BOT, name: "마케팅", default: false, look: { animal: "fox", color: "slate" }, look_picked: true, photo: null, agent: "claude", model: null, effort: null, selection: { agent: "claude", model: null, effort: null }, project: null, words: "", memory: true, memory_problem: null, threads: 1, running: 0 } as DeskBot;
 const DESK = { selection: { agent: "claude", model: null, effort: null }, agents: [agent("claude", "Claude Code"), agent("codex", "Codex"), agent("grok", "Grok", false)], settings: { enabled: true, location: "desk", threads_cap: null }, lane: { view_width: null, session_width: null }, bots: [BOT_ROW] } as unknown as DeskSection;
 
@@ -738,6 +738,17 @@ describe("a bot's lasting conversation", () => {
     await press("[data-desk-line='7'] [data-desk-line-action='retry']");
     expect(sends()).toEqual([{ thread: 7, text: "잔잔한 걸로", mentions: [], again: 3 }]);
     expect(useUiStore.getState().deskRoom.thread, "the line's button opens nothing").toBeNull();
+  });
+
+  // mission-164: an agent a definition file adds has no row in Settings › Agents and no adapter the page knows, so the
+  // command that signs it in is the one the core says of it, as it is for every agent.
+  it("offers the sign-in command the core says of an agent a definition file adds", async () => {
+    rows = [row(7, "구독자 변화", { agent: "echo", state: "stopped", blocked: "signed_out" })];
+    await open();
+    await act(async () => { useShellStore.setState({ desk: { ...DESK, agents: [...DESK.agents, { ...agent("echo", "Echo Agent", false), login_command: "echo-agent sign-in" }] } }); });
+    await press("[data-desk-line='7'] [data-desk-line-open]");
+    expect(find(`${SIDE} [data-desk-talk-sign-in-command='echo'] code`)?.textContent).toBe("echo-agent sign-in");
+    expect(find(`${SIDE} [data-desk-thread-agent-settings]`), "no dead end in Settings").toBeNull();
   });
 
   // Drawing 12, Q-5 widened (operator 2026-12-15): a blocked box is never a dead end, in the conversation and in a thread.

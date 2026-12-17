@@ -93,6 +93,53 @@ fn a_read_that_brings_no_list_says_why_and_ends_its_process() {
     );
 }
 
+/// mission-164: the read is the test of an agent a definition file adds,
+/// whose kind is its file's id. A session that opened is told apart from a
+/// list (`NoList`: the agent answers ACP and sent no commands), and a
+/// process that never opens one says why, in words for the operator who
+/// added it; its process is gone after either.
+#[test]
+fn a_read_of_any_kind_tells_a_session_that_opened_from_one_that_did_not_with_why() {
+    let kind = AdapterId::named("echo").expect("a well-formed kind");
+    let bounds = Bounds {
+        list_wait: Duration::from_millis(500),
+        settle: Duration::from_millis(300),
+        ..Bounds::DEFAULT
+    };
+    let read = |role: &str| {
+        let folder = tempfile::tempdir().unwrap();
+        let pid_file = folder.path().join("pid");
+        let mut launch = launch(role, folder.path());
+        launch.env.push((PID_FILE.into(), pid_file.clone().into()));
+        let stop = AtomicBool::new(false);
+        let read = read_ahead::read(kind, &launch, folder.path(), &stop, bounds);
+        let pid: u32 = std::fs::read_to_string(&pid_file)
+            .ok()
+            .and_then(|pid| pid.parse().ok())
+            .unwrap_or(0);
+        assert!(pid != 0 && !hide_platform::process::is_alive(pid), "{role}");
+        read
+    };
+    // It answers `initialize` and `session/new` and sends no list.
+    assert_eq!(read("agent").unwrap_err(), Unread::NoList);
+    // It sends a list: no definition leaves a command of this kind out.
+    let listed = read("lists").unwrap();
+    assert_eq!(
+        listed
+            .commands
+            .iter()
+            .map(|command| command.name.as_str())
+            .collect::<Vec<_>>(),
+        ["/compact", "/logout"]
+    );
+    // A program that is no ACP agent: it prints a line and ends, and the
+    // read says what it saw of it (its stream closing, or the write to it).
+    match read("hide").unwrap_err() {
+        Unread::Failed(why) => assert!(!why.is_empty()),
+        other => panic!("the session did not open: {other:?}"),
+    }
+}
+
 /// A read the caller stops ends with its process, however long the agent
 /// would have kept it waiting.
 #[test]

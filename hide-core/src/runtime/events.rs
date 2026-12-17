@@ -1536,7 +1536,7 @@ pub(super) struct KitCheckPayload {}
 pub(super) struct SshHostsListPayload {}
 
 /// Settings › Agents opened: the operator's agent definition folder is read
-/// again, with the development switch on only (`status.agent_definitions`).
+/// again (`status.agent_definitions`).
 #[derive(Debug, Deserialize)]
 pub(super) struct AgentDefinitionsReadPayload {}
 

@@ -48,6 +48,10 @@ struct File {
     pub start: Option<Start>,
     #[serde(default)]
     pub resume: Option<Resume>,
+    /// How the agent's own program speaks ACP ([`Acp`]), which makes it one
+    /// of Hide Bot's agents.
+    #[serde(default)]
+    pub acp: Option<Acp>,
     /// Where the agent keeps an account's folders and which variables move
     /// them ([`AccountRule`]).
     #[serde(default)]
@@ -646,6 +650,34 @@ pub struct Resume {
     pub last: Option<Vec<String>>,
 }
 
+/// How the agent's own program speaks the Agent Client Protocol on its
+/// standard input and output (`[acp]`), which is how Hide Bot talks to it
+/// (docs/adr/0032-desk.md, Desk's agents): a file that names it adds the
+/// agent to Hide Bot's beside the built-in ones, in the built-in files and
+/// the operator's alike.
+#[derive(Clone, Debug, Default, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Acp {
+    /// The program and the words after it, as the operator would type them
+    /// in a terminal (`["hermes", "acp"]`): the program by its name, found
+    /// on the account's `PATH`, never typed into a shell.
+    pub run: Vec<String>,
+}
+
+/// `[acp] run` names its program as a start does, a plain command name, and
+/// holds the words after it to a start's limits.
+fn check_acp(name: &str, acp: &Acp) -> Result<(), String> {
+    let Some((program, words)) = acp.run.split_first() else {
+        return Err(format!("{name}: acp.run is empty"));
+    };
+    if program.len() > 64 || !is_plain_command(program) {
+        return Err(format!(
+            "{name}: acp.run starts with {program:?}, which is not a plain command name"
+        ));
+    }
+    check_words(name, "acp.run", words, 0)
+}
+
 /// Which files a definition comes from: what each may say differs.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Origin {
@@ -672,6 +704,8 @@ pub struct Fields {
     pub start_ready: Option<String>,
     pub resume_session: Option<Vec<String>>,
     pub resume_last: Option<Vec<String>>,
+    /// `[acp] run`: the program and the words after it.
+    pub acp_run: Option<Vec<String>>,
     pub account: Option<AccountRule>,
     pub screen: Option<toml::Table>,
     pub answer: Option<Answer>,
@@ -793,6 +827,9 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     if let Some(words) = &resume.last {
         check_words(name, "resume.last", words, 0)?;
     }
+    if let Some(acp) = &file.acp {
+        check_acp(name, acp)?;
+    }
     let account = file
         .account
         .map(|account| account_rule(name, account))
@@ -810,6 +847,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         start_ready: start.ready,
         resume_session: resume.session,
         resume_last: resume.last,
+        acp_run: file.acp.map(|acp| acp.run),
         account,
         screen: file.screen,
         answer: file.answer,

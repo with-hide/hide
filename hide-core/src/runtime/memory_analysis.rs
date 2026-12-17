@@ -2326,7 +2326,7 @@ fn record_sighted_receipts(
         if sighted.context_reset {
             match store.observe_context_reset(
                 &identity.id,
-                sighted.provider,
+                &sighted.provider,
                 &sighted.session_id,
                 sighted.offset,
             ) {
@@ -2339,7 +2339,7 @@ fn record_sighted_receipts(
             record_receipt(
                 &mut store,
                 &identity.id,
-                sighted.provider,
+                &sighted.provider,
                 &sighted.session_id,
                 true,
                 &sighted.text,

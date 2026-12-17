@@ -1,9 +1,9 @@
 // What the host hands the pick overlay page (`desktop/static/pick.js`) on each
 // display: the theme, platform, where the pointer was at the press and whether
-// Hide's face still stands beside it, windows front-to-back with their
-// hit-testable elements converted to DIPs and pre-sorted smallest-first (none
+// Hide's face still stands beside it, windows front-to-back in DIPs (none
 // before the press's list is in), and the picked target with its tag label,
-// once one is picked. Pure, so tests pin the exact wire shape without Electron.
+// once one is picked. The page outlines and picks whole windows only, so no
+// window's elements go to it. Pure, so tests pin the exact wire shape without Electron.
 
 import type { Rectangle } from "electron";
 import type { TFunction } from "i18next";
@@ -13,18 +13,10 @@ import { targetRect, type PickElement, type PickTargetState, type PickWindow, ty
 import { holds } from "./rect";
 
 
-export type OverlayElement = {
-  id: string;
-  rect: Rectangle;
-  tag: string;
-};
-
 export type OverlayWindow = {
   id: string;
   rect: Rectangle;
   app: string;
-  /** Sorted smallest visible area first, deepest on ties (`extractPickElements`). */
-  elements: OverlayElement[];
 };
 
 export type OverlayTarget = {
@@ -55,15 +47,6 @@ export type OverlayState = {
   words: { window: string; face: string };
 };
 
-/**
- * Hover pill text for an element (Doop ① `TstLuqYm_B.png` & I3): the label
- * when it names the element (`버튼 · 보내기`), else `<종류> · 누르면 이것만`.
- */
-export function formatHoverTag(element: Pick<PickElement, "role" | "name" | "named">, t: TFunction<"translation">): string {
-  const label = askElementLabel({ role: element.role, name: element.named ? element.name : "" }, t);
-  return element.named && element.name ? label : `${label} · ${t("native.pick.element")}`;
-}
-
 function overlayTarget(target: PickTargetState, tagBelow: boolean, coords: Coords, t: TFunction<"translation">): OverlayTarget {
   const app = target.window.app_name;
   const tag =
@@ -71,7 +54,7 @@ function overlayTarget(target: PickTargetState, tagBelow: boolean, coords: Coord
       ? app === "" ? t("ask.target.area") : t("ask.target.region", { app })
       : target.kind === "element"
         ? t("ask.target.element", { app, element: askElementLabel({ role: target.element.role, name: target.element.named ? target.element.name : "" }, t) })
-        : t("ask.target.window", { app });
+        : t("native.pick.windowPicked", { app });
   return { kind: target.kind, windowId: target.window.id, ...(target.kind === "element" ? { elementId: target.element.id } : {}), rect: coords.toDip(targetRect(target)), tag, tagBelow };
 }
 
@@ -85,13 +68,14 @@ export function buildOverlayState(input: {
   pointer: Point;
   choosing: boolean;
   windows: readonly PickWindow[];
-  elementsByWindow: ReadonlyMap<string, readonly PickElement[]>;
+  /** Handed in by the host until it stops reading windows' elements; the page picks whole windows only, so none is sent. */
+  elementsByWindow?: ReadonlyMap<string, readonly PickElement[]>;
   target: PickTargetState | null;
   /** Whether the small window stands above the element or region picked (`cardAbove`). */
   cardAbove: boolean;
   t: TFunction<"translation">;
 }): OverlayState {
-  const { session, display, dark, platform, coords, pointer, choosing, windows, elementsByWindow, target, cardAbove, t } = input;
+  const { session, display, dark, platform, coords, pointer, choosing, windows, target, cardAbove, t } = input;
   return {
     session,
     display,
@@ -99,16 +83,7 @@ export function buildOverlayState(input: {
     platform,
     pointer: holds(display, pointer) ? pointer : null,
     choosing,
-    windows: windows.map((window) => ({
-      id: window.id,
-      rect: coords.toDip(window.bounds),
-      app: window.app_name,
-      elements: (elementsByWindow.get(window.id) ?? []).map((element) => ({
-        id: element.id,
-        rect: coords.toDip(element.hitBounds),
-        tag: formatHoverTag(element, t),
-      })),
-    })),
+    windows: windows.map((window) => ({ id: window.id, rect: coords.toDip(window.bounds), app: window.app_name })),
     target: target && overlayTarget(target, cardAbove, coords, t),
     words: { window: t("native.pick.window"), face: t("native.pick.face") },
   };

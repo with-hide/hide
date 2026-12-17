@@ -7,7 +7,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import type { Actions } from "./actions";
 import { threadFolders, threadFoldersKey } from "./answerPaths";
-import { agentProductName, agentSignIn } from "./agentAdapters";
+import { agentProductName } from "./agentAdapters";
 import { signInStart } from "./agentProfiles";
 import { AuthorFace, AuthorName, authorKey } from "./components/desk/post-author";
 import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
@@ -572,7 +572,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
             >
               {blocked ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
-                  <BlockedFix blocked={blocked} agent={started} profile={page?.profile ?? null} actions={actions} />
+                  <BlockedFix blocked={blocked} agent={started} agents={desk?.agents ?? NO_AGENTS} profile={page?.profile ?? null} actions={actions} />
                   {agentContinues(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={started} onPick={(id) => { send.goOn(id, queued.length > 0); unfold(); }} /> : null}
                 </span>
               ) : !row ? bar : agent && desk && thread !== null ? (
@@ -596,9 +596,10 @@ function ownThread(threads: readonly DeskThreadRow[] | undefined, item: Extract<
  * The fix for what holds a box up, first in its row (contract, Q-5 widened: never a dead end): signed out, `로그인` starts
  * the agent in a tab of this machine's project with the box's profile, as Settings' sign-in does, and the agent shows its
  * own sign-in, the waiting words going once it reports signed in; with no project to start it in, its sign-in command to
- * copy. Any other cause is Settings › Agents.
+ * copy, as the core says it of each of Hide Bot's agents (`login_command`), one a definition file adds included, which has
+ * no row in Settings › Agents. Any other cause is Settings › Agents.
  */
-function BlockedFix({ blocked, agent, profile, actions }: { blocked: DeskThreadBlocked; agent: DeskAgentId | null; profile: string | null; actions: Actions }) {
+function BlockedFix({ blocked, agent, agents, profile, actions }: { blocked: DeskThreadBlocked; agent: DeskAgentId | null; agents: readonly DeskAgent[]; profile: string | null; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   const settings = <Button variant="text-link" size="inline" className="text-caption" data-desk-thread-agent-settings="true" onClick={() => actions.openSettings("agents")}>{t("desk.panel.blockedAction")}</Button>;
   if (blocked !== "signed_out" || agent === null) return settings;
@@ -613,6 +614,6 @@ function BlockedFix({ blocked, agent, profile, actions }: { blocked: DeskThreadB
       </Button>
     );
   }
-  const command = agentSignIn(agent);
+  const command = agents.find((one) => one.id === agent)?.login_command;
   return command ? <FixCommand command={command} what={`${agent} sign-in command`} actions={actions} data-desk-talk-sign-in-command={agent} /> : settings;
 }

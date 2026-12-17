@@ -3320,7 +3320,12 @@ impl Runtime {
                         })
                         .transpose()
                 };
-                let agent = picked.agent.ok_or("automation_agent_unknown")?;
+                // A kind reads as written; only one Hide Bot talks with
+                // here now takes a post.
+                let agent = picked
+                    .agent
+                    .filter(|agent| agent.listed())
+                    .ok_or("automation_agent_unknown")?;
                 Some(crate::model::DeskSelection {
                     agent: Some(agent),
                     model: value(&picked.model)?,
