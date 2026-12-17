@@ -3438,6 +3438,7 @@ pub(super) mod tests {
         running.guide.told();
         let message = |running: &mut Running| {
             running.guide.message(
+                hide_desk::Place::Conversation,
                 hide_desk::Placement::PerTask,
                 hide_desk::commands::Kind::Message,
                 "continue",
