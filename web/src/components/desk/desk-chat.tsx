@@ -51,6 +51,7 @@ import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine, ThoughtLineView, ToolLineView } from "../conversation/tool-lines";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
+import { drawnKey, useHandedTurns } from "./handed-turns";
 import { DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
 import { useOverflowing } from "./useOverflowing";
 import { bringToMiddle } from "../conversation/bring-to-middle";
@@ -1189,7 +1190,9 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   const liveMentions = useMemo(() => (chips.length ? chips.map(chipMention) : NO_REPLY_MENTIONS), [chips]);
   const liveMissions = useSameList(live?.missions.length ? live.missions : NO_REPLY_MISSIONS, (mission) => `${mission.id} ${mission.title}`);
   const liveAutomations = useSameList(live?.automations?.length ? live.automations : NO_REPLY_AUTOMATIONS, (automation) => `${automation.id} ${automation.name}`);
-  const source = useMemo<DeskTurnSource | null>(() => (live ? { key: "live", text: live.text, lines: live.lines, cut: live.cut, compactions: live.compactions ?? [], thoughtMs: null, mentions: liveMentions, missions: liveMissions, automations: liveAutomations, live: true, stopped: false } : null), [live, liveMentions, liveMissions, liveAutomations]);
+  // The turn's line stays the same line once its reply came (`useHandedTurns`).
+  const { liveKey, handed } = useHandedTurns(items, live !== null && live !== undefined);
+  const source = useMemo<DeskTurnSource | null>(() => (live ? { key: liveKey, text: live.text, lines: live.lines, cut: live.cut, compactions: live.compactions ?? [], thoughtMs: null, mentions: liveMentions, missions: liveMissions, automations: liveAutomations, live: true, stopped: false } : null), [live, liveKey, liveMentions, liveMissions, liveAutomations]);
   const footed = working !== null;
   const inWindow = size === "window";
   const built = useMemo(() => deskRows(items, source, { open, working: footed }), [items, source, open, footed]);
@@ -1488,12 +1491,12 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
         const line = (
           // A grouped message of mine or a card stands a step under the one before, inside the message; a reply's rows
           // carry their own gaps.
-          <li key={row.key} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? (linked[0]!.above ? "" : "pt-sm") : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED)} style={raisedAt(hold, held?.item)} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
+          <li key={drawnKey(row, handed)} className={cn("relative isolate flex min-w-0 flex-col rounded-md", inWindow && (grouped ? (linked[0]!.above ? "" : "pt-sm") : "not-first:pt-lg"), held !== null && hold?.item === held.item && RAISED)} style={raisedAt(hold, held?.item)} data-scroll-anchor={row.key} data-desk-quoted={found?.key === row.key ? "true" : undefined} data-desk-found={lit?.list === row.key || undefined}>
             {found?.key === row.key ? <FoundWash press={found.press} onEnd={() => foundEnd(row.key)} /> : null}
             {by === null ? body : <HeldMessage hold={hold} post={held}><ThreadMessage face={inWindow && posted(by) ? null : faceOf(by)} name={nameOf(by)} at={at} grouped={grouped} ends={ends} size={messageSize} live={row.kind === "segment" ? row.segment.source.live : row.kind !== "item" && row.source.live} room={linked[0]!.above ? "" : row.kind === "item" ? JOINED_ROOM : ""} timed={timed && !folded} lit={hover.lit(head)} onHover={(on) => hover.hover(head, on)} tools={toolsOf(row)} data-desk-message={by.key}>{body}{under[index]}</ThreadMessage></HeldMessage>}
           </li>
         );
-        return day === null ? line : <Fragment key={row.key}><li><DayCaption at={day} className="px-lg" /></li>{line}</Fragment>;
+        return day === null ? line : <Fragment key={drawnKey(row, handed)}><li><DayCaption at={day} className="px-lg" /></li>{line}</Fragment>;
       })}
     </ol>
     </PicturePreview>

@@ -938,6 +938,39 @@ describe("a bot's lasting conversation", () => {
     expect(find(`${SIDE} [data-desk-thread-scroll]`)?.textContent).toMatch(/읽지 못했/);
   });
 
+  // The operator's report of 2026-12-17: an answer that ended went off the screen while the window read its stored copy, and came back.
+  it("keeps the answer in place, the same words on the same line, from its last written word to its stored copy", async () => {
+    await open();
+    const ANSWER = "안녕하세요! 편하게 말씀해 주세요.";
+    talk = [...talk, me(3, "안녕")];
+    talkRow = { rev: 2 };
+    await draw([], { [TALK]: { text: ANSWER, started_at_ms: 1, step: null, lines: [], lines_cut: 0, mentions: [], missions: [] } });
+    const drawn = () => [...document.body.querySelectorAll<HTMLElement>(`${CENTRE} [data-conversation-text]`)].filter((one) => one.textContent?.includes(ANSWER));
+    const before = drawn();
+    expect(before).toHaveLength(1);
+    const line = before[0]!.closest("li")!;
+    // Watched through every change, so a frame the answer was off the conversation fails however short it was.
+    let missing = 0;
+    const watch = new MutationObserver(() => { if (drawn().length !== 1) missing += 1; });
+    watch.observe(find(CENTRE)!, { childList: true, subtree: true, characterData: true });
+    // The core stores the reply and ends the live turn under one lock: the stored copy is a read away.
+    let give: (answer: unknown) => void = () => undefined;
+    const answer = calls.answer;
+    calls.answer = (call) => ("read" in (call as DeskThreadCall) ? new Promise((resolve) => { give = resolve; }) : answer(call));
+    talk = [...talk, bot(4, ANSWER)];
+    talkRow = { rev: 3 };
+    await draw([], {});
+    expect(drawn()).toHaveLength(1);
+    calls.answer = answer;
+    await act(async () => give(answer({ read: { thread: TALK } })));
+    await settle();
+    watch.disconnect();
+    expect(drawn()).toHaveLength(1);
+    expect(missing).toBe(0);
+    // Not drawn again: the line the operator was reading stays the very element.
+    expect(drawn()[0]!.closest("li")).toBe(line);
+  });
+
   // Drawing 13: a room too narrow for both shows the thread over the conversation, and ✕ brings the conversation back.
   it("covers the conversation with the thread in a narrow room, its box put away with it", async () => {
     rows = [row(7, "첫 장면 정하기")];
