@@ -1024,6 +1024,18 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     vi.useRealTimers();
   });
 
+  // Operator, 2026-12-18: once pressed, macOS grew the desk Hide's panel upward by a title bar.
+  it("keeps the desk Hide's window at its own size when macOS grows it by a title bar, its foot where it was", () => {
+    const { host } = setup();
+    host.warm();
+    if (process.platform !== "darwin") return void host.cool();
+    const before = { ...desk()!.bounds };
+    desk()!.bounds = { ...before, y: before.y - 28, height: before.height + 28 };
+    desk()!.heard.resize!();
+    expect(desk()!.bounds).toEqual(before);
+    host.cool();
+  });
+
   it("poses for the most pressing of what goes on", () => {
     const quiet = { working: false, doing: null, asking: null, unread: false };
     expect([

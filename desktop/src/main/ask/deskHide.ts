@@ -4,7 +4,7 @@
 // the screen mini's cards pop out over it. A press that does not move it unfolds or folds the small window; a drag puts
 // it elsewhere, which is kept (`places.ts`), and one against the screen's left or right edge leaves it half hidden there,
 // peeking out while it has something to say. After a long rest it dozes, and wakes when the pointer comes near. A right
-// press shows the tray's menu of Hide & Peek. The tray's `책상 위 Hide 보이기` takes it off the screen. It shows without the keyboard (a panel shown inactive on macOS, a window
+// press shows the tray's menu of Hide & Peek. The tray's `화면 위에 Hide 보이기` takes it off the screen. It shows without the keyboard (a panel shown inactive on macOS, a window
 // that cannot be focused on Windows), never brings Hide in front (`keepBehind.ts`), takes the mouse only over its body
 // and its bubble (`CardPointer`), and its page is a static one of the host's own (`desktop/static/desk-hide.*`).
 
@@ -161,7 +161,7 @@ export class DeskHide {
     return this.dock === "left";
   }
 
-  /** Whether Hide sits on the screen (the tray's `책상 위 Hide 보이기`). */
+  /** Whether Hide sits on the screen (the tray's `화면 위에 Hide 보이기`). */
   get enabled(): boolean {
     return this.deps.places.deskShown();
   }
@@ -221,7 +221,7 @@ export class DeskHide {
     if (body) this.deps.places.keep({ x: body.x, y: body.y }, displays(), this.dock);
   }
 
-  /** The tray's `책상 위 Hide 보이기`: Hide sits on the screen again, or goes, the small window and the cards opening under the tray meanwhile. */
+  /** The tray's `화면 위에 Hide 보이기`: Hide sits on the screen again, or goes, the small window and the cards opening under the tray meanwhile. */
   setEnabled(on: boolean): void {
     this.deps.places.setDeskShown(on);
     if (on) this.show();
@@ -448,7 +448,15 @@ export class DeskHide {
     this.deps.keepBehind(window);
     // A pick's capture never shows it.
     window.setContentProtection(true);
-    if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+    if (process.platform === "darwin") {
+      window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+      // macOS grows the frameless panel upward by a title bar (28 DIP) once it has been pressed (measured 2026-12-18 on
+      // 15.1, as the pick's overlay does): it is set back to its own size, its foot, where the body stands, kept.
+      window.on("resize", () => {
+        const { x, y, width, height } = window.getBounds();
+        if (width !== DESK_HIDE.width || height !== DESK_HIDE.height) window.setBounds({ x, y: y + height - DESK_HIDE.height, width: DESK_HIDE.width, height: DESK_HIDE.height });
+      });
+    }
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event) => event.preventDefault());
     window.webContents.on("render-process-gone", () => {
