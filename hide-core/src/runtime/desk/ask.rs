@@ -549,6 +549,35 @@ mod tests {
             .expect("the card")
     }
 
+    /// Mission-163, C6: another agent chosen for a thread leaves its bot's
+    /// question where it is, on the thread's number: the card waits, the
+    /// thread still asks, and its answer goes as the thread's next message.
+    #[test]
+    fn a_bots_question_stays_its_threads_across_a_switch_of_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "merge when green"})
+        ));
+        let (tag, _) = bot.sends().pop().expect("the turn went");
+        let caller = desk_caller_id(bot.grant);
+        ask_as(
+            &mut bot.runtime,
+            &caller,
+            &["Merge", "Not yet"],
+            Some(CHILD_PANE),
+        )
+        .unwrap();
+        ended(&mut bot.runtime, 0, tag);
+        let before = bot.asks();
+        assert!(!before.is_empty());
+        bot.runtime.test_thread_switch(1, AdapterId::PI);
+        assert_eq!(bot.asks(), before, "the card waits on the thread");
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+    }
+
     /// B18, B46: the bot's question is a card in its thread and one bot
     /// line in Needs You until the operator answers; a choice pressed goes
     /// to the bot as its next message, with the question and its session.

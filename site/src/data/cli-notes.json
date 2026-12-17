@@ -581,6 +581,10 @@
     "line": "Stops this bot's work from its conversation.",
     "example": "hide thread stop 12"
   },
+  "thread topic": {
+    "line": "Run by a bot's agent in its conversation when the operator plainly asks for a new topic: a divider stands after the answer, and the next answer carries nothing of the earlier work.",
+    "example": "hide thread topic"
+  },
   "thread ask": {
     "line": "Run by Hide Bot's agent only: asks the operator in its own thread, with up to 6 options and the pane of one of its sessions the question is about; the card and one line in Needs You stay until the operator answers, and the answer comes as the thread's next message.",
     "example": "hide thread ask \"Merge the fix?\" --option \"Merge\" --option \"Not yet\" --pane w1:p4"

@@ -271,6 +271,14 @@ pub struct Desk {
     /// list, and a message that starts with any entry's words is never sent.
     #[serde(default)]
     pub left_out: Vec<String>,
+    /// Each a command's name, as the operator types it after `/`, that starts
+    /// the agent's session over (mission-163): in a bot's conversation a
+    /// message whose first word is one of these, and one the agent listed,
+    /// never goes, and its notice points to `새 주제로 시작`; anywhere else it
+    /// goes as any command does. Filled only from what an agent was seen to
+    /// list (docs/ARCHITECTURE.md, Desk's commands).
+    #[serde(default)]
+    pub restart: Vec<String>,
 }
 
 /// The most entries a `[desk] left_out` holds, and the most bytes in one.
@@ -296,6 +304,20 @@ fn check_desk(name: &str, desk: &Desk) -> Result<(), String> {
     }) {
         return Err(format!(
             "{name}: desk.left_out {bad:?} is not a command name, and at most one argument, without the slash"
+        ));
+    }
+    if desk.restart.len() > MAX_LEFT_OUT {
+        return Err(format!(
+            "{name}: desk.restart holds more than {MAX_LEFT_OUT} commands"
+        ));
+    }
+    if let Some(bad) = desk
+        .restart
+        .iter()
+        .find(|entry| entry.len() > MAX_LEFT_OUT_BYTES || !word(entry))
+    {
+        return Err(format!(
+            "{name}: desk.restart {bad:?} is not a command name without the slash"
         ));
     }
     Ok(())
@@ -1693,7 +1715,18 @@ mod tests {
         .desk
         .unwrap();
         assert_eq!(desk.left_out, ["logout", "session delete"]);
+        let restart = read(
+            "x.toml",
+            &file("restart = [\"clear\", \"new\"]\n"),
+            Origin::Builtin,
+        )
+        .unwrap()
+        .desk
+        .unwrap();
+        assert_eq!(restart.restart, ["clear", "new"]);
         for refused in [
+            "restart = [\"/clear\"]\n",
+            "restart = [\"session new\"]\n",
             "left_out = [\"/logout\"]\n",
             "left_out = [\"\"]\n",
             "left_out = [\"a b c\"]\n",

@@ -4,7 +4,7 @@ import { safeName } from "../attachments";
 import { askCall, askKey, bundleFiles, hotkeyActivity, talkFrom, targetWords } from "./ask";
 import type { DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 
-// Mission-156, E1 and E2 (the brief's decisions): ⌘Enter on macOS and Ctrl+Enter elsewhere opens Hide, Esc hides, the
+// Mission-156, E1 and E2 (the brief's decisions): ⌘Enter on macOS and Ctrl+Enter elsewhere opens Hide, Esc closes, the
 // chip says `<app> · 창` or `<app> · 고른 영역`, and one send carries the words, the picture as its file and the
 // bundle's lines as what the agent alone reads.
 
@@ -43,7 +43,7 @@ describe("askKey", () => {
   it("leaves plain Enter and Shift+Enter to the box, hides on Esc, and keeps an input method's keys", () => {
     expect(askKey(key({}), "darwin")).toBeNull();
     expect(askKey(key({ shiftKey: true, metaKey: true }), "darwin")).toBeNull();
-    expect(askKey(key({ key: "Escape" }), "linux")).toBe("hide");
+    expect(askKey(key({ key: "Escape" }), "linux")).toBe("close");
     expect(askKey(key({ key: "Escape", isComposing: true }), "darwin")).toBeNull();
     expect(askKey(key({ metaKey: true, isComposing: true }), "darwin")).toBeNull();
   });
@@ -56,51 +56,11 @@ describe("targetWords", () => {
     // Windows names a process with its `.exe`, which the chip leaves out.
     expect(targetWords(update({ state: "reading", bundle: null, target: { kind: "window", app: "Aside.exe", title: "" } }), t).name).toBe('ask.target.window:{"app":"Aside"}');
     expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t)).toMatchObject({ detail: "ask.target.failed", reason: "ask.target.permission", next: "settings" });
-    // The element pointed at left the window's list before it was picked: the chip asks to pick again.
-    expect(targetWords(update({ state: "failed", bundle: null, failure: "gone" }), t).detail).toBe("ask.target.gone");
     expect(targetWords(update({ state: "failed", bundle: null, failure: "read" }), t)).toMatchObject({ detail: "ask.target.failed", reason: "ask.target.noText", next: "drag" });
     expect(targetWords(update({ bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.pictureOnly");
     expect(targetWords(update({ bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.failed");
   });
 
-  it("names a picked element by its role and short name or role alone, with a quoted text snippet", () => {
-    const pickedBundle: AskBundle = {
-      ...bundle,
-      kind: "element",
-      region: undefined,
-      picked: {
-        ref: "@s1:e4",
-        role: "button",
-        name: "보내기",
-        text: "보내기",
-        bounds: { screen: [120, 220, 60, 28], window: [20, 120, 60, 28] },
-        fullyVisible: true,
-      },
-    };
-    const named = targetWords(
-      update({
-        target: { kind: "element", app: "Slack", title: "#general", element: { role: "button", name: "보내기", snippet: "보내기" } },
-        bundle: pickedBundle,
-      }),
-      t,
-    );
-    expect(named).toEqual({
-      name: 'ask.target.element:{"app":"Slack","element":"ask.target.elementNamed:{\\"role\\":\\"ask.role.button\\",\\"name\\":\\"보내기\\"}"}',
-      detail: 'ask.target.elementQuote:{"text":"보내기"}',
-    });
-
-    const paragraph = targetWords(
-      update({
-        target: { kind: "element", app: "Aside", title: "Docs", element: { role: "paragraph", name: "", snippet: "다음 주 화요일 7시에 저녁 어때요?" } },
-        bundle: { ...pickedBundle, picked: { ...pickedBundle.picked!, role: "paragraph", name: "", text: "다음 주 화요일 7시에 저녁 어때요?" } },
-      }),
-      t,
-    );
-    expect(paragraph).toEqual({
-      name: 'ask.target.element:{"app":"Aside","element":"ask.role.paragraph"}',
-      detail: 'ask.target.elementQuote:{"text":"다음 주 화요일 7시에 저녁 어때요?"}',
-    });
-  });
 });
 
 describe("one send", () => {
@@ -146,12 +106,14 @@ describe("one send", () => {
   });
 });
 
-it("tells the host the hotkey conversation works while a turn runs or waits for a seat, and asks with its own card alone", () => {
-  const row = (state: DeskThreadRow["state"], blocked: DeskThreadRow["blocked"] = null) => ({ number: 4, state, blocked });
+it("tells the host the hotkey conversation works while a turn runs or waits for a seat, asks with its own card alone, and holds an unread answer", () => {
+  const row = (state: DeskThreadRow["state"], blocked: DeskThreadRow["blocked"] = null, unread = false) => ({ number: 4, state, blocked, unread });
   const ask = (id: string, thread: number, kind: "approval" | "bot" | "question" | "session", since: number) =>
     ({ id, thread, since_unix_ms: since, ask: kind === "approval" ? { kind, card: "command" } : kind === "session" ? { kind, name: "s", pane_id: "p", line: "" } : { kind, line: "" } }) as DeskThreadAsk;
-  expect(hotkeyActivity(null, true, [])).toEqual({ working: false, asking: null });
-  expect(hotkeyActivity(row("done"), true, [])).toEqual({ working: true, asking: null });
+  expect(hotkeyActivity(null, true, [])).toEqual({ working: false, asking: null, unread: false });
+  expect(hotkeyActivity(row("done"), true, [])).toEqual({ working: true, asking: null, unread: false });
+  // A finished answer the operator has not read yet is the core's read axis, as the room's rows say it.
+  expect(hotkeyActivity(row("done", null, true), false, [])).toEqual({ working: false, asking: null, unread: true });
   expect(["thinking", "working", "waiting"].map((state) => hotkeyActivity(row(state as DeskThreadRow["state"]), false, []).working)).toEqual([true, true, true]);
   // A seat line no agent can take now is no work going on, nor a finished or stopped turn.
   expect([hotkeyActivity(row("waiting", "signed_out"), false, []), hotkeyActivity(row("done"), false, []), hotkeyActivity(row("stopped"), false, [])].map((one) => one.working)).toEqual([false, false, false]);

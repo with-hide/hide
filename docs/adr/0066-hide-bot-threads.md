@@ -38,7 +38,7 @@ Only a fresh work session needing a summary waits (8 seconds).
 A valid result within 60 seconds can still serve the next session.
 See with-hide/hide-private, `docs/desk-threads.md`, “Why a conversation carries on”.
 
-If the agent signs out, is disabled or goes missing, the operator can switch that room or thread alone, retaining text and queue.
+The operator can switch that room or thread alone at any time, retaining text and queue; the line keeps the choice (`ThreadLine::switch`) and moves only once its session opened, so a failed open keeps the old agent and session (mission-163).
 An empty `continue_with` send resumes waiting work once per intent.
 New words go behind it.
 Agent and profile defaults govern new threads, while a compatible model and effort follow the bot.
@@ -49,7 +49,7 @@ The bot's unread dot and mark-all-read include it, as does weekly cost, outside 
 
 ### Threads on disk
 
-A thread is a number, its first post, its conversation and its waiting messages, and it keeps the agent it started with until an explicit choice on a blocked thread (D-10).
+A thread is a number, its first post, its conversation and its waiting messages, and it keeps its agent until the operator picks another (D-10, mission-163).
 Its line keeps who opened it (`opener`), the operator, a connection, a bot or an automation with its id, name and day then, whose thread is titled `<name> · <MM-DD>` with its task as the first post and is named by the automation in the room, the thread and the phone (PRD bot-automation D-16, B9, [ADR 0031, Bot automations](0031-automations.md#bot-automations)).
 They live in `~/.hide/state/desk/threads/` (`hide_kit::layout::desk_threads_dir`), beside `desk.json` and outside it, so an older Hide neither reads nor removes them (B44).
 `index.json` holds the next number, the mark of the move from `desk.json`, and one line per thread (`ThreadLine`), which carries every fact the thread's state, counts and unread are read from: the stop cause, a paused line, its agent session, Hide AI's verdict, the reply the operator last read, the last reply, and the sessions it started (at most 64, D-28), each with the session identity its row last ran once a row was seen.

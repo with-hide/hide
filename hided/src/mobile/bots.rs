@@ -54,6 +54,12 @@ enum Call {
     },
     Threads(Threads),
     Send(Box<Send>),
+    /// `새 주제로 시작` in a bot room (mission-163), the desktop's own
+    /// `topic`: settled by the core, which places one divider however often
+    /// it is pressed.
+    Topic {
+        bot: String,
+    },
 }
 
 /// A bot's threads as the core's `DeskThreadsRead` names them, with no
@@ -128,7 +134,8 @@ fn core_call(call: &Call, bots: &PhoneBots) -> Result<CoreCall, &'static str> {
             "bot": read.bot, "place": if read.outside { "outside" } else { "room" },
             "find": read.find, "from": read.from, "since": read.since,
         }}),
-        Call::List { .. } | Call::Threads(_) => return Err("gone"),
+        Call::Topic { bot } if listed(bot) => json!({"topic": {"bot": bot}}),
+        Call::List { .. } | Call::Threads(_) | Call::Topic { .. } => return Err("gone"),
         Call::Send(send) => {
             if send
                 .source
@@ -186,7 +193,7 @@ fn phone_value(call: &Call, value: Value) -> Result<Value, &'static str> {
         Call::Threads(_) => {
             serde_json::to_value(PhoneThreadsPage::of_wire(value).map_err(|_| "unavailable")?)
         }
-        Call::Send(_) => Ok(json!({"thread": value.get("thread")})),
+        Call::Send(_) | Call::Topic { .. } => Ok(json!({"thread": value.get("thread")})),
     };
     shown.map_err(|_| "unavailable")
 }
@@ -364,8 +371,8 @@ struct Select {
 
 /// A phone's `bot_select`: the desktop's own `desk_select`, which the core
 /// judges as it judges a window's (no rule of the phone's own). It names a
-/// bot the phone was sent, or a thread, whose agent stays its own (D-10);
-/// only while Hide Bot is on.
+/// bot the phone was sent, or a thread, whose agent its next turn opens
+/// (mission-163); only while Hide Bot is on.
 pub(super) fn select_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>, &'static str> {
     if bots.bots.is_empty() {
         return Err("desk_off");
@@ -378,8 +385,7 @@ pub(super) fn select_event(message: &Value, bots: &PhoneBots) -> Result<Vec<u8>,
         .ok_or("invalid_request")?;
     match (&select.bot, select.thread) {
         (Some(bot), None) if bots.bot(bot).is_none() => return Err("gone"),
-        (Some(_), None) => {}
-        (None, Some(_)) if select.agent.is_none() => {}
+        (Some(_), None) | (None, Some(_)) => {}
         _ => return Err("invalid_request"),
     }
     Ok(json!({
@@ -456,6 +462,17 @@ mod tests {
         );
         let list = call(json!({"list": {"bot": "b9", "before": 10}})).unwrap();
         assert_eq!(core_call(&list, &bots(&["hide"])).err(), Some("gone"));
+        // `새 주제로 시작` names a bot it was sent (mission-163).
+        let topic = call(json!({"topic": {"bot": "hide"}})).unwrap();
+        let CoreCall::Call(topic) = core_call(&topic, &bots(&["hide"])).unwrap() else {
+            panic!("a call");
+        };
+        let hide_core::DeskThreadCall::Topic(topic) = *topic else {
+            panic!("the desktop's topic");
+        };
+        assert_eq!(topic.bot.as_deref(), Some("hide"));
+        let elsewhere = call(json!({"topic": {"bot": "b9"}})).unwrap();
+        assert_eq!(core_call(&elsewhere, &bots(&["hide"])).err(), Some("gone"));
         let refresh = call(json!({"list": {"bot": "hide", "before": 10, "since": 5}})).unwrap();
         let CoreCall::Call(refresh) = core_call(&refresh, &bots(&["hide"])).unwrap() else {
             panic!("a call");
@@ -648,6 +665,10 @@ mod tests {
         assert_eq!(thread["payload"]["thread"], 4);
         assert_eq!(thread["payload"]["model"], "opus");
         assert!(thread["payload"]["agent"].is_null());
+        // Another agent for a thread's next turn (mission-163).
+        let switch = event(json!({"thread": 4, "agent": "codex"}));
+        assert_eq!(switch["payload"]["thread"], 4);
+        assert_eq!(switch["payload"]["agent"], "codex");
         let refused = |select: Value, on: &[&str]| select_event(&pick(select), &bots(on)).err();
         assert_eq!(
             refused(json!({"bot": "hide", "agent": "claude"}), &[]),
@@ -658,7 +679,6 @@ mod tests {
             Some("gone")
         );
         for invalid in [
-            json!({"thread": 4, "agent": "codex"}),
             json!({"bot": "hide", "thread": 4}),
             json!({"model": "opus"}),
             json!({"bot": "hide", "words": "x"}),

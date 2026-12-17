@@ -67,6 +67,12 @@ pub struct PhoneThreadPage {
     /// desktop's agent bar, its agent fixed (D-10, mission-135). An
     /// addition an older phone page reads past.
     pub selection: DeskSelection,
+    /// Another agent chosen for the thread that its next turn opens, the
+    /// desktop page's own (`DeskThreadPage::switch`, mission-163), which the
+    /// bar shows in place of `selection`. Absent while none waits, so an
+    /// older phone reads past it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch: Option<DeskSelection>,
     /// The model and the effort the bar shows, each with where it came from,
     /// the desktop page's own (`DeskThreadPage::choice`): what was picked,
     /// else what the thread's session ran with. Absent where neither says,
@@ -352,6 +358,9 @@ pub enum PhoneItem {
     /// blocked (`DeskItem::Profile` naming one), which is `agent`. A phone
     /// before it passes the line by, as it does a model's change.
     Switched { id: u64, agent: AdapterId },
+    /// The room's new topic began here (`새 주제로 시작`, mission-163), the
+    /// divider the desktop draws. A phone before it passes the line by.
+    Topic { id: u64, at_ms: u64 },
     /// A session the thread started, as its card names it; none once the
     /// page carries no card for it.
     Job {
@@ -394,6 +403,8 @@ struct PageIn {
     profile: Option<String>,
     #[serde(default)]
     choice: ThreadChoice,
+    #[serde(default)]
+    switch: Option<DeskSelection>,
     #[serde(default)]
     question: Option<QuestionIn>,
     #[serde(default)]
@@ -574,6 +585,10 @@ enum ItemIn {
         #[serde(default)]
         agent: Option<AdapterId>,
     },
+    Topic {
+        id: u64,
+        at_ms: u64,
+    },
     /// A kind the phone does not draw (a model change) or one a later core
     /// adds.
     #[serde(other)]
@@ -650,6 +665,7 @@ impl PhoneThreadPage {
                 effort: page.effort,
                 profile: page.profile,
             },
+            switch: page.switch,
             choice: page.choice,
             question: page.question.map(PhoneThreadQuestion::from),
             held_question: page.held_question.map(PhoneThreadQuestion::from),
@@ -1079,6 +1095,7 @@ fn phone_item(item: ItemIn, cards: &[CardIn]) -> Option<PhoneItem> {
             id,
             agent: Some(agent),
         } => PhoneItem::Switched { id, agent },
+        ItemIn::Topic { id, at_ms } => PhoneItem::Topic { id, at_ms },
         ItemIn::Profile { agent: None, .. } | ItemIn::Other => return None,
     })
 }
@@ -1354,6 +1371,34 @@ pub(super) mod tests {
             wire["items"],
             json!([{"kind": "switched", "id": 8, "agent": "codex"}])
         );
+    }
+
+    /// V2, mission-163: the room's new-topic divider and the line where
+    /// another agent went on reach the phone in their place, and a page's
+    /// waiting switch with them; a phone before either passes them by, as
+    /// it does any kind it does not know.
+    #[test]
+    fn a_new_topic_and_a_switch_reach_the_phone_in_their_place() {
+        let mut wire = page(json!([
+            {"kind": "user", "id": 6, "text": "pay by card", "at_ms": 6, "mentions": []},
+            {"kind": "topic", "id": 7, "at_ms": 7},
+            {"kind": "profile", "id": 8, "name": null, "agent": "pi"},
+            {"kind": "user", "id": 9, "text": "plan a trip", "at_ms": 9, "mentions": []}
+        ]));
+        wire["switch"] = json!({"agent": "codex", "model": null, "effort": null});
+        let page = serde_json::to_value(PhoneThreadPage::of_wire(wire).unwrap()).unwrap();
+        let kinds: Vec<&str> = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["kind"].as_str().unwrap())
+            .collect();
+        assert_eq!(kinds, ["user", "topic", "switched", "user"]);
+        assert_eq!(
+            page["items"][1],
+            json!({"kind": "topic", "id": 7, "at_ms": 7})
+        );
+        assert_eq!(page["switch"]["agent"], "codex");
     }
 
     /// A stopped reply reaches the phone with the end the core wrote, which

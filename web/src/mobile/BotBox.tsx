@@ -10,6 +10,7 @@ import { agentProductName } from "../agentAdapters";
 import { PhoneContextMeter } from "../components/desk/context-meter";
 import { agentContinues, ContinueWith } from "../components/desk/continue-with";
 import { DeskAgentBar } from "../components/desk/desk-composer";
+import { SwitchAgentBar } from "../components/desk/switch-bar";
 import { postHead, QuoteBand } from "../components/desk/post-menu";
 import type { DeskSelection } from "../desk";
 import { deskBoxSends, deskChosenAgent, deskSendRefusal } from "../deskBox";
@@ -68,9 +69,10 @@ function namedAgent(id: DeskAgentId, model: string | null, effort: string | null
  * the box asks for one before a send, and with one the core takes no message to now send waits, the bar saying why. A
  * computer that takes no pick from the phone sends no agents: its bar shows the names alone.
  */
-export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: DeskAgentId | null; selection: DeskSelection | null; choice?: ThreadChoice }): BotBar {
+export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: DeskAgentId | null; selection: DeskSelection | null; choice?: ThreadChoice; switch?: DeskSelection }): BotBar {
   const { t } = useInterfaceTranslation();
   const agents = usePhone((s) => s.bots?.agents);
+  const switches = usePhone((s) => s.switches);
   if ("bot" in target) {
     const { bot } = target;
     if (agents && bot.selection) {
@@ -86,7 +88,10 @@ export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: D
     if (!bot.agent) return OLDER;
     return { ...OLDER, bar: <DeskAgentBar size="phone" agents={[namedAgent(bot.agent, bot.model, bot.effort)]} selection={{ agent: bot.agent, model: bot.model, effort: bot.effort }} still={t("mobile.bots.modelHint")} onAgent={nothing} onModel={nothing} onEffort={nothing} /> };
   }
-  const { thread, selection, choice } = target;
+  const { thread, choice } = target;
+  // Another agent picked for the thread's next turn shows in its place (mission-163), on a computer that takes it.
+  const waiting = switches && target.switch?.agent ? target.switch : null;
+  const selection = waiting ?? target.selection;
   if (agents && selection) {
     // A thread whose agent the computer no longer offers draws no bar, as the desktop's does not.
     const chosen = deskChosenAgent(selection, agents);
@@ -94,7 +99,14 @@ export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: D
     return {
       pickFirst: false,
       sends: deskBoxSends(chosen),
-      bar: <DeskAgentBar size="phone" fixed agents={agents} selection={selection} choice={choice} onAgent={(_, profile) => selectBot({ thread, profile })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })} />,
+      bar: switches ? (
+        <SwitchAgentBar
+          size="phone" agents={agents} current={target.selection ?? selection} waiting={waiting} choice={choice}
+          onSwitch={(pick) => selectBot({ thread, ...pick })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })}
+        />
+      ) : (
+        <DeskAgentBar size="phone" fixed agents={agents} selection={selection} choice={choice} onAgent={(_, profile) => selectBot({ thread, profile })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })} />
+      ),
     };
   }
   if (!target.agent) return OLDER;

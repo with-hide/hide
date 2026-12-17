@@ -12979,6 +12979,8 @@ mod wire_enum_tests {
                 DeskNotice::TurnFailed,
                 DeskNotice::AttachmentsGone,
                 DeskNotice::CommandLeftOut,
+                DeskNotice::RestartInRoom,
+                DeskNotice::SwitchFailed,
                 DeskNotice::HistoryGap,
             ],
         );

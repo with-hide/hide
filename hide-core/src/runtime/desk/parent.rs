@@ -1034,7 +1034,16 @@ impl Runtime {
     pub(super) fn desk_goes(&self, line: &ThreadLine) -> bool {
         // Keep unplaced messages and letters in their owners while a
         // stalled archive is full. A turn already admitted can finish.
+        // Another agent chosen for the next turn whose account refused its
+        // sign-in holds the line for it, as the line's own refusal does
+        // (mission-163 review S3).
+        let switch_held = line.switch.as_ref().is_some_and(|switch| {
+            switch
+                .agent
+                .is_some_and(|agent| self.desk_login_blocked(agent, switch.profile.as_deref()))
+        });
         !self.desk.threads.history_full(line.number)
+            && !switch_held
             && (line.can_go() || (self.desk_owes(line) && self.desk_thread_can_move(line)))
     }
 
@@ -2156,10 +2165,22 @@ pub(super) mod tests {
 
         /// The texts sent to seats since the last read, each with its tag.
         pub(in crate::runtime::desk) fn sends(&self) -> Vec<(u64, String)> {
+            self.sent_to()
+                .into_iter()
+                .map(|(tag, _, text)| (tag, text))
+                .collect()
+        }
+
+        /// [`Bot::sends`] with the agent each went to.
+        pub(in crate::runtime::desk) fn sent_to(
+            &self,
+        ) -> Vec<(u64, crate::desk::AdapterId, String)> {
             self.received
                 .try_iter()
                 .filter_map(|order| match order {
-                    Order::Seat(_, SeatOrder::Send(send)) => Some((send.tag, send.text)),
+                    Order::Seat(_, SeatOrder::Send(send)) => {
+                        Some((send.tag, send.adapter, send.text))
+                    }
                     _ => None,
                 })
                 .collect()
@@ -2627,6 +2648,67 @@ pub(super) mod tests {
         ended(&mut bot.runtime, 0, tag);
         bot.install();
         assert!(bot.sends().is_empty());
+    }
+
+    /// Mission-163, c3: a thread that conducts a session on a connected
+    /// device reads that session's letters once each across a change of its
+    /// agent: the one before on the old agent, the one after on the new,
+    /// neither again, and the device session stays the thread's child.
+    #[test]
+    fn thread_conductor_reads_its_remote_childs_letters_once_each_across_a_switch() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        conducting(&mut bot);
+        let origin = bot.ledger.agents[0].id.clone();
+        let child = Child {
+            machine: "mini",
+            pane: "w1:p4",
+            session: "remote",
+        };
+        spawn(
+            &mut bot.ledger,
+            &bot.thread,
+            &origin,
+            true,
+            None,
+            "port",
+            child,
+        )
+        .unwrap();
+        bot.child = pane_on("mini", "w1:p4", "remote");
+        bot.child.name = "child-port".into();
+        crate::runtime::delivery::tests::show_rows(&mut bot.runtime, Some("mini"), Vec::new());
+        bot.install();
+        assert!(bot.sends().is_empty());
+        bot.letter("report", "first report from the device");
+        let sent = bot.sent_to();
+        assert_eq!(sent.len(), 1);
+        let (tag, agent, text) = &sent[0];
+        assert_eq!(*agent, crate::desk::AdapterId::CLAUDE);
+        assert!(text.contains("first report from the device"));
+        ended(&mut bot.runtime, 0, *tag);
+        bot.runtime
+            .test_thread_switch(1, crate::desk::AdapterId::PI);
+        bot.install();
+        assert!(
+            bot.sends().is_empty(),
+            "nothing is read again for the switch"
+        );
+        bot.letter("report", "second report from the device");
+        let sent = bot.sent_to();
+        assert_eq!(sent.len(), 1);
+        let (_, agent, text) = &sent[0];
+        assert_eq!(*agent, crate::desk::AdapterId::PI);
+        assert!(text.contains("second report from the device"));
+        assert!(!text.contains("first report from the device"));
+        assert!(
+            bot.ledger
+                .agents
+                .iter()
+                .any(|agent| agent.machine == "mini"
+                    && agent.parent.as_deref() == Some(origin.as_str())),
+            "the device session stays the thread's child"
+        );
     }
 
     #[test]

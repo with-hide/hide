@@ -511,7 +511,7 @@ export type ServerFrame =
    * reply of `MAX_REPLY_CHARS`.
    */
   /** `attachments`: the computer takes files attached to a reply (`uploads.ts`); absent from every computer before it, which shows no `+`. */
-  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** The computer takes Tab, Shift+Tab, Left and Right from the keys over the terminal (`QuickKey`). */ terminal_keys?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
+  | { type: "hello"; mac_name: string | null; phone_id: string; name: string | null; vapid_public_key: string; notifications: Notifications; device_connect?: boolean; /** The computer reads the thread `bot_viewing` names. */ thread_look?: boolean; machine?: string; answer?: boolean; attachments?: boolean; /** The computer takes a reply's files on a Hide Bot post or reply (`stages`) and reads a sent picture back by the name Hide gave it (`still_open` with `sent`). */ sent_files?: boolean; /** The computer takes another agent picked in a Hide Bot thread's bar (`bot_select` with `thread` and `agent`) and `새 주제로 시작` (`bot_thread` `topic`), mission-163. */ switch?: boolean; /** The computer holds a pane's waiting words and takes ■ (PRD desk-queue D-11): `queue` frames and requests, `input` with `interrupt`. */ queue?: boolean; /** The computer takes Tab, Shift+Tab, Left and Right from the keys over the terminal (`QuickKey`). */ terminal_keys?: boolean; /** On a relay connection, how long the computer keeps one it hears nothing from; a phone back from the background replaces a socket silent that long at once. */ silent_limit_ms?: number; /** The computer's direct door on a tailnet both may share (mission-127): its tailnet name, absent while the door is not answering. */ direct?: { host?: unknown } }
   // Older computers still send off; new phone settings do not use this global mode.
   /** `machines`: the other machines this computer opens that run work of their own (PRD device-connect-iroh B56); absent when none. */
   | { type: "meta"; push_mode: "off" | "app_closed" | "always"; other_phones: number; machines?: OtherMachine[] }
@@ -803,6 +803,8 @@ export type BotThreadCall =
   | { list: { bot: string; before: number; since?: number } }
   /** The bot's threads by when each last moved, or those `find` names, the page after `from`, of what changed after `since` (contract B17, B20). */
   | { threads: { bot: string; outside: boolean; find: string; from: DeskThreadSpot | null; since?: number } }
+  /** `새 주제로 시작` in bot `bot`'s room, to a computer whose hello says `switch` (mission-163). */
+  | { topic: { bot: string } }
   | { send: { thread?: number; bot?: string; text: string; source?: "conversation"; start?: DeskThreadStart; continue_with?: DeskAgentId; ask?: number; way?: "choice" | "direct"; intent?: string; /** The files uploaded for the box (`uploads.ts`), to a computer whose hello says `sent_files`. */ stages?: string[] } };
 
 /**
@@ -836,6 +838,8 @@ export type PhoneItem =
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null }
   /** Another agent went on with a blocked conversation or thread (contract, Q-5): the one that did. */
   | { kind: "switched"; id: number; agent: DeskAgentId }
+  /** The room's new topic began here (mission-163): its divider. */
+  | { kind: "topic"; id: number; at_ms: number }
   | { kind: "job"; id: number; title: string | null; agent_kind: string | null; mark: RowMark | null };
 
 /** A page of a bot's threads, the one that moved last first, or of those some words find (`bot_thread` `threads`); `next` is where to go on, `rev` how far the threads had changed (what `since` takes) and `unreadable` the threads whose record could not be read whole. */
@@ -865,16 +869,18 @@ export type PhoneThreadPage = {
   selection?: DeskSelection;
   /** The model and effort that bar shows, the desktop page's own (`DeskThreadPage.choice`); absent where nothing says and from an older computer. */
   choice?: ThreadChoice;
+  /** Another agent picked for the thread, which its next turn opens (`DeskThreadPage.switch`, mission-163); absent while none waits and from an older computer. */
+  switch?: DeskSelection;
   /** What the thread asks, read or not, until answered or folded, which the tray over its box lists (`DeskThreadPage.question`), the value its dot reads; absent while none and from a Mac that predates it. */
   question?: { id: string; since_unix_ms: number; ask: DeskAskWords; /** The pane of the mission's session it asks for (mission-147), which the phone opens to answer it. */ pane_id?: string; /** That pane's device, as the core projection keys it. */ device_id?: string };
   /** The question the thread holds while `question` is another ask before it, the tray's second line (`DeskThreadPage.held_question`); absent while none and from an older Mac. */
   held_question?: { id: string; since_unix_ms: number; ask: DeskAskWords };
 };
 
-/** A pick in a bot box's agent bar: for bot `bot`'s next post, or for thread `thread`, whose agent stays (D-10). */
+/** A pick in a bot box's agent bar: for bot `bot`'s next post, or for thread `thread`'s next turn, another agent only to a computer whose hello says `switch` (mission-163). */
 export type BotSelect =
   | { bot: string; agent?: DeskAgentId; model?: string; effort?: string; profile?: string }
-  | { thread: number; model?: string; effort?: string; profile?: string };
+  | { thread: number; agent?: DeskAgentId; model?: string; effort?: string; profile?: string };
 
 /** The target a pane's wake is answered under (`AgentKey::tag` in hided): one id per pane, as a SleepId is per conversation. */
 export function sleepTarget(key: AgentKey): string {

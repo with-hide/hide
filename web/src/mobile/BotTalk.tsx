@@ -186,7 +186,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
   // A computer whose bots keep a list of posts holds no message for a blocked agent and takes no other agent for one, so its box
   // says a refusal as it comes (contract B25).
   const blocked = bot.conversation === undefined ? null : (row?.blocked ?? null);
-  const bar = useBotBar(thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice });
+  const bar = useBotBar(thread === null || !held ? { bot } : { thread, agent: row?.agent ?? null, selection: held.selection ?? null, choice: held.choice, ...(held.switch ? { switch: held.switch } : {}) });
   return (
     <>
       <ConnectionLine dim={dim} waiting={false} />
@@ -206,7 +206,7 @@ export function BotTalk({ bot, thread, row, page, box, lasting = false, drawn = 
       {thread !== null ? <AskRefusal thread={thread} /> : null}
       <BotBoxComposer
         tray={<ThreadAsks tucked={false} asks={tray.asks} onGo={tray.onGo} lit={tray.lit} gone={tray.gone} views={views} running={tray.running} />}
-        box={box} placeholder={placeholder} label={label} agent={row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
+        box={box} placeholder={placeholder} label={label} agent={held?.switch?.agent ?? row?.agent ?? null} bar={bar.bar} pickFirst={bar.pickFirst} sends={bar.sends}
         context={contextShown(held?.context ?? null, lasting)} blocked={blocked} agents={agents} waiting={(held?.queued.length ?? 0) > 0}
       />
       <MessageSheet post={raised} box={key} onStart={onStart} onLift={setLift} onClose={() => setRaised(null)} />

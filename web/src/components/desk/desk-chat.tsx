@@ -70,6 +70,21 @@ import { DayCaption } from "./day-caption";
  * words spell a mention: a session's own words say `@name`, a Desk message
  * holds `@session(<id> <name>)`.
  */
+/**
+ * The room's divider where a new topic began (`새 주제로 시작`, mission-163): its title on the rule and one line under it
+ * of what stays, so the operator reads that the record and Memory are kept and the next answer starts fresh.
+ */
+export function TopicLine() {
+  const { t } = useInterfaceTranslation();
+  const size = useContext(ChatSize);
+  return (
+    <div className="px-lg py-md" data-desk-item="topic">
+      <RuleLine align="center" tone="count"><span className="truncate">{t("desk.topic.title")}</span></RuleLine>
+      <p className={cn("mt-xxs break-keep text-center text-muted-foreground", size === "phone" ? "text-caption" : "text-micro")}>{t("desk.topic.kept")}</p>
+    </div>
+  );
+}
+
 export function MentionText({ text, mentions, token = namedMention, onMention }: { text: string; mentions: readonly DeskMention[]; token?: (mention: DeskMention) => string; onMention?: (mention: DeskMention) => void }) {
   return <>{mentionParts(text, mentions, token).map((part, index) => (typeof part === "string" ? part : <DeskMentionChip key={index} mention={part} onPress={onMention ? () => onMention(part) : undefined} />))}</>;
 }
@@ -529,6 +544,8 @@ const NOTICE: Record<Extract<DeskItem, { kind: "notice" }>["notice"], MessageKey
   turn_failed: "desk.notice.turn_failed",
   attachments_gone: "desk.notice.attachments_gone",
   command_left_out: "desk.notice.command_left_out",
+  restart_in_room: "desk.notice.restart_in_room",
+  switch_failed: "desk.notice.switch_failed",
   history_gap: "desk.notice.history_gap",
 };
 
@@ -538,6 +555,8 @@ export type DeskNoticeAction = "retry" | "restart" | "reinstall";
 const NOTICE_ACTION: Partial<Record<DeskNoticeKind, DeskNoticeAction>> = {
   install_failed: "reinstall",
   host_stopped: "restart",
+  // The pick could not open: `다시 시작` goes on with the agent the thread is on (mission-163).
+  switch_failed: "restart",
   login_needed: "restart",
   profile_login_needed: "restart",
   turn_failed: "retry",
@@ -970,6 +989,7 @@ function itemOnRail(item: DeskItem): boolean {
     case "reply":
     case "model":
     case "profile":
+    case "topic":
     case "approval":
     case "notice":
     case "ask":
@@ -1261,6 +1281,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
       // The operator's answer to a mission is a line between messages, in time order, as a model change is.
       case "model":
       case "profile":
+      case "topic":
       case "mission_answer":
         return null;
       case "session_end":
@@ -1364,6 +1385,9 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
             <span className="truncate">{t("desk.model", { model: choice(item.model, "models"), effort: choice(item.effort, "efforts") })}</span>
           </RuleLine>
         );
+      case "topic":
+        // `새 주제로 시작` (mission-163): the one boundary the core reads too, so what stands under it is the new topic's.
+        return <TopicLine />;
       case "profile":
         // The agent itself changed, the one a blocked conversation went on with (contract, Q-5): the line names the new one.
         if (item.agent) {
