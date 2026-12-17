@@ -201,7 +201,7 @@ it("says what could not be read, in the card itself", async () => {
   expect(bridge.settle).toHaveBeenCalledWith("s-1", false);
 });
 
-it("says a confirmed step was done only when the host saw it, else asks the person to check, or says why nothing was pressed", async () => {
+it("says a confirmed step was pressed, asks the person to check one that may have been, or says why nothing was pressed", async () => {
   threadPage();
   await render({ kind: "using", id: "s-1", threadId: 4, line, final: "send" });
   // Nothing of the screen is used and nothing can be stopped halfway.
@@ -210,7 +210,7 @@ it("says a confirmed step was done only when the host saw it, else asks the pers
     await act(async () => show({ kind: "done", id: "s-1", threadId: 4, line, action: "send", label: "전송", ...view } as MiniView));
     return [document.querySelector("[data-mini]")!.getAttribute("data-mini"), text("[data-mini-title]")];
   };
-  expect(await ended({ outcome: "done" })).toEqual(["done", "Sent"]);
+  expect(await ended({ outcome: "done" })).toEqual(["done", "Pressed send"]);
   expect(await ended({ outcome: "unconfirmed" })).toEqual(["asking", "Check that it was sent"]);
   expect(await ended({ outcome: "failed", why: "room" })).toEqual(["failed", "Not sent: the room or document changed"]);
   expect(await ended({ outcome: "failed", why: "by_hand" })).toEqual(["failed", "Please press it yourself"]);
