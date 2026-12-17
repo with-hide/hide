@@ -26,6 +26,7 @@
 //! box answers ([`crate::permission`]).
 
 use std::borrow::Cow;
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, PoisonError, RwLock};
@@ -146,9 +147,35 @@ fn added() -> Arc<[Added]> {
 /// `definitions` hold. The core hands in each read of the definition folder
 /// whole, beside `hide_agent_adapter::replace_copies`, so an edited or
 /// removed file takes effect on the next read and nothing of an earlier one
-/// stays; the folder's own caps bound the table.
-pub fn replace_added(definitions: &[Definition]) {
-    *ADDED.write().unwrap_or_else(PoisonError::into_inner) = Some(added_of(definitions));
+/// stays; the folder's own caps bound the table. Answers what moved.
+pub fn replace_added(definitions: &[Definition]) -> AddedMoved {
+    let next = added_of(definitions);
+    let before = added();
+    let start = |one: &Added| (one.id, one.program.clone(), one.args.clone());
+    let (was, is): (BTreeSet<_>, BTreeSet<_>) = (
+        before.iter().map(start).collect(),
+        next.iter().map(start).collect(),
+    );
+    let started: BTreeSet<AdapterId> = was.symmetric_difference(&is).map(|one| one.0).collect();
+    let moved = AddedMoved {
+        started: started.into_iter().collect(),
+        words: before != next,
+    };
+    *ADDED.write().unwrap_or_else(PoisonError::into_inner) = Some(next);
+    moved
+}
+
+/// What a read of the definitions moved among the agents they add
+/// ([`replace_added`]).
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct AddedMoved {
+    /// The kinds whose start is not what it was: one a file adds, one whose
+    /// file went, and one whose `[acp] run` was edited in place. What was
+    /// read of the program it named before is not the new one's.
+    pub started: Vec<AdapterId>,
+    /// Whether anything at all moved, a name or a sign-in line included,
+    /// which an agent is drawn by and its program is not started by.
+    pub words: bool,
 }
 
 /// One adapter's pinned package.

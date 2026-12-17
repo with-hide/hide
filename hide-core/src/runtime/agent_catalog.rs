@@ -511,7 +511,7 @@ fn definition_fields(
                 AcpTest::Passed => ("passed", None),
                 AcpTest::Failed(why) => ("failed", Some(why.as_str())),
                 AcpTest::Pending => ("pending", None),
-                AcpTest::Untested(why) => ("untested", Some(*why)),
+                AcpTest::Untested(why) => ("untested", Some(why.as_str())),
             };
             json!({ "run": test.run, "test": state, "reason": reason })
         }),

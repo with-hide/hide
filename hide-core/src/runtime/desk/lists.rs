@@ -117,6 +117,10 @@ impl Schedule {
                     self.failed.clear();
                 }
                 self.ready = ready.into_iter().collect();
+                // A failure is of a program that was in place: one whose
+                // program went (its definition file names another now) is
+                // read afresh when a program is found for it again.
+                self.failed.retain(|agent, _| self.ready.contains(agent));
                 self.catalog(marks, on, signed_out);
             }
             Wanted::Catalog {

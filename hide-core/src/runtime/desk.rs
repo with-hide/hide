@@ -147,7 +147,7 @@ pub(in crate::runtime) enum AcpTest {
     /// Its read is under way or waits its turn.
     Pending,
     /// Hide does not start it now, with why.
-    Untested(&'static str),
+    Untested(String),
 }
 
 #[derive(Default)]
@@ -3061,7 +3061,7 @@ impl Runtime {
         agent: AdapterId,
         payload: SelectPayload,
     ) -> bool {
-        if self.desk_agent_state(agent) == DeskAgentState::Off {
+        if !self.desk_agent_offered(agent) {
             return refused("agent_not_offered");
         }
         if [&payload.model, &payload.effort, &payload.profile]
@@ -3166,7 +3166,7 @@ impl Runtime {
         let next = if let Some(agent) = payload.agent
             && Some(agent) != selection.agent
         {
-            if self.desk_agent_state(agent) == DeskAgentState::Off {
+            if !self.desk_agent_offered(agent) {
                 return refused("agent_not_offered");
             }
             // A profile of another agent does not carry over.
@@ -3842,6 +3842,19 @@ impl Runtime {
                 self.desk
                     .agents
                     .insert(adapter, (DeskAgentState::Ready, None));
+                // The reader leaves an agent with a session open alone, since
+                // the session sends its list. One that opened with no list
+                // kept has sent none, which is what is known of it from now
+                // (an older failure is of a start that opened nothing) until
+                // it sends one: nothing else would ever say so, and its test
+                // would wait for good once the session closed.
+                if !self.agent_commands.lists.contains_key(&adapter) {
+                    self.desk.unread_detail.remove(&adapter);
+                    self.desk
+                        .unread
+                        .insert(adapter, crate::model::DeskCommandsUnread::NoList);
+                    self.compose_agent_commands();
+                }
                 // A session opened in another profile than the thread's now
                 // (switched while it opened) is another account's: the thread
                 // keeps none of it, and its next turn opens in its own
@@ -4624,36 +4637,49 @@ impl Runtime {
             .collect()
     }
 
-    /// The definition files were read, so which agents Hide Bot talks to
-    /// may have moved (`hide_desk::replace_added`): the command list and
-    /// read mark of a kind that is no agent now go, the bar is composed
-    /// again, and while Hide Bot is on every agent is looked at again, so
-    /// one a file just added is found. Whether the snapshot changed.
-    pub(in crate::runtime) fn desk_agents_settled(&mut self) -> bool {
+    /// The definition files were read, and `moved` says what that moved
+    /// among the agents they add (`hide_desk::replace_added`). What was read
+    /// of an agent is of the program its file started then, so a kind that
+    /// is no agent now and one whose start moved (added, gone, or its
+    /// `[acp] run` edited in place) keep none of it: the command list and
+    /// read mark, why a read failed, and where its program was found. An
+    /// edit of a name or a sign-in line alone keeps all of it, since the
+    /// reader does not read the same program twice. The bar and the commands
+    /// are composed again, and while Hide Bot is on a start that moved has
+    /// every agent looked at again, so one a file just added is found and
+    /// an edited one is read afresh. Whether the snapshot changed.
+    pub(in crate::runtime) fn desk_agents_settled(
+        &mut self,
+        moved: &hide_desk::AddedMoved,
+    ) -> bool {
+        let stays = |agent: &AdapterId| agent.listed() && !moved.started.contains(agent);
         let kept = |commands: &crate::agent_commands::AgentCommands| {
             commands.lists.len() + commands.read_marks.len()
         };
         let before = kept(&self.agent_commands);
-        self.agent_commands.lists.retain(|agent, _| agent.listed());
+        self.agent_commands.lists.retain(|agent, _| stays(agent));
         self.agent_commands
             .read_marks
-            .retain(|agent, _| agent.listed());
-        self.desk.unread.retain(|agent, _| agent.listed());
-        self.desk.unread_detail.retain(|agent, _| agent.listed());
+            .retain(|agent, _| stays(agent));
+        self.desk.unread.retain(|agent, _| stays(agent));
+        self.desk.unread_detail.retain(|agent, _| stays(agent));
         self.desk.lists_asked.retain(|agent| agent.listed());
         let dropped = kept(&self.agent_commands) != before;
         if dropped {
             self.save_agent_commands();
+        }
+        if dropped || moved.words {
             self.compose_agent_commands();
         }
-        if self.desk.worker.is_none()
-            || AdapterId::all().eq(self.desk.catalog.iter().map(|agent| agent.id))
-        {
+        if self.desk.worker.is_none() || !moved.words {
             return dropped;
         }
-        self.desk.agents.retain(|agent, _| agent.listed());
+        self.desk.agents.retain(|agent, _| stays(agent));
+        // An agent added or gone moves the catalog, and a name alone moves
+        // only what the bar says of its agent.
         self.desk_catalog_moved();
-        if self.desk.stored.settings.enabled {
+        self.compose_desk();
+        if !moved.started.is_empty() && self.desk.stored.settings.enabled {
             self.order(self.desk_check(false));
         }
         true
@@ -4734,7 +4760,7 @@ impl Runtime {
         use crate::model::DeskCommandsUnread as Why;
         if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
             return AcpTest::Untested(
-                "Hide Bot is off, and Hide starts an agent only while it is on",
+                "Hide Bot is off, and Hide starts an agent only while it is on".to_owned(),
             );
         }
         let detail = || {
@@ -4745,14 +4771,15 @@ impl Runtime {
         };
         match self.desk_agent_state(agent) {
             DeskAgentState::Ready => {}
+            // Nothing was tried: there is no program to start.
             DeskAgentState::CliMissing => {
-                return AcpTest::Failed(format!(
+                return AcpTest::Untested(format!(
                     "{} is not on this machine",
                     detail().unwrap_or_else(|| agent.as_str().to_owned())
                 ));
             }
             DeskAgentState::Off => {
-                return AcpTest::Untested("its definition file names no [acp] any more");
+                return AcpTest::Untested("its definition file names no [acp] any more".to_owned());
             }
             DeskAgentState::Checking
             | DeskAgentState::NotFetched
@@ -4824,6 +4851,15 @@ impl Runtime {
                 .is_some_and(|row| row.enabled),
             None => agent.listed(),
         }
+    }
+
+    /// Whether a box, a thread or a bot may be moved to `agent`: one Hide
+    /// Bot lists that is not switched off. A kind no agent is listed for is
+    /// never offered, whatever this machine's agent check is doing, since
+    /// [`Self::desk_agent_state`] answers `checking` for every kind until
+    /// the first check answers.
+    pub(in crate::runtime) fn desk_agent_offered(&self, agent: AdapterId) -> bool {
+        agent.listed() && self.desk_agent_state(agent) != DeskAgentState::Off
     }
 
     /// Whether Desk can talk to `agent` now: `checking` while this machine's
@@ -6120,6 +6156,191 @@ mod tests {
         assert_eq!(answers(&received), [selected("allow-once")]);
     }
 
+    /// A definition file that adds `echo` under `name`, started as
+    /// `echo-agent <word>`.
+    fn echo_file(name: &str, word: &str) -> hide_agent_adapter::definition::UserFile {
+        hide_agent_adapter::definition::UserFile::Text {
+            name: "echo.toml".into(),
+            text: format!(
+                "schema = 1\nid = \"echo\"\nname = \"{name}\"\nexecutables = [\"echo-agent\"]\nhooks = \"none\"\n[acp]\nrun = [\"echo-agent\", \"{word}\"]\n"
+            ),
+        }
+    }
+
+    /// What `hide agent catalog` answers of definition `id`'s test, and
+    /// whether it says a test is still on its way.
+    fn acp_answer(runtime: &mut Runtime, id: &str) -> (Value, bool) {
+        let node = runtime.node.as_str().to_owned();
+        let catalog = runtime.agent_catalog(&node, None, false).unwrap();
+        let row = catalog["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|item| item["id"] == id)
+            .unwrap_or_else(|| panic!("no {id} in the catalog"))
+            .clone();
+        (row["acp"].clone(), catalog["acp_tests_pending"] == true)
+    }
+
+    /// Reads the definition folder again as holding `file` alone; whether
+    /// the snapshot changed.
+    fn settle_file(
+        runtime: &std::sync::Mutex<Runtime>,
+        root: &std::path::Path,
+        file: hide_agent_adapter::definition::UserFile,
+    ) -> bool {
+        crate::runtime::agent_definitions::settle_and_hand_off(
+            runtime,
+            root.to_owned(),
+            Ok(hide_agent_adapter::definition::Catalog::read(vec![file])),
+        )
+    }
+
+    /// A runtime whose definition folder holds `echo` (`echo_file`), with
+    /// its program found on this machine.
+    fn with_echo(root: &std::path::Path) -> (std::sync::Mutex<Runtime>, Receiver<Order>) {
+        let (mut runtime, received) = runtime(root);
+        no_added_program(&mut runtime);
+        let runtime = std::sync::Mutex::new(runtime);
+        assert!(settle_file(&runtime, root, echo_file("Echo Agent", "acp")));
+        let echo = AdapterId::named("echo").expect("a well-formed kind");
+        runtime
+            .lock()
+            .unwrap()
+            .desk_report(Report::Availability(vec![(
+                echo,
+                DeskAgentState::Ready,
+                None,
+            )]));
+        (runtime, received)
+    }
+
+    /// Verify round 1 of mission-164: a definition file edited in place
+    /// names another program under the same id, and what was read of the
+    /// old one is not the new one's. Its failed test stood beside the new
+    /// `run` until Hide started again, nothing read the new program, and a
+    /// new name was not drawn. A name alone moves only what is drawn: the
+    /// reader does not read the same program twice, so a result dropped
+    /// then would never come back.
+    #[test]
+    fn a_definition_file_edited_in_place_is_tested_and_named_afresh() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, received) = with_echo(root.path());
+        let echo = AdapterId::named("echo").expect("a well-formed kind");
+        let label = |runtime: &Runtime| -> Option<String> {
+            let desk = runtime.snapshot.desk.as_ref().expect("desk");
+            let listed = desk.agents.iter().find(|agent| agent.id == echo)?;
+            Some(listed.label.clone())
+        };
+        let failed = json!({"run": ["echo-agent", "acp"], "test": "failed",
+            "reason": "the process did not start: echo-agent: no such file"});
+        {
+            let mut guard = runtime.lock().unwrap();
+            assert_eq!(acp_answer(&mut guard, "echo").0["test"], "pending");
+            guard.desk_report(Report::Unread {
+                adapter: echo,
+                why: crate::model::DeskCommandsUnread::Failed,
+                detail: Some("the process did not start: echo-agent: no such file".into()),
+            });
+            assert_eq!(acp_answer(&mut guard, "echo").0, failed);
+            while received.try_recv().is_ok() {}
+        }
+
+        // The same program under another name: drawn, and nothing read.
+        assert!(settle_file(
+            &runtime,
+            root.path(),
+            echo_file("Echo Two", "acp")
+        ));
+        {
+            let mut guard = runtime.lock().unwrap();
+            assert_eq!(label(&guard).as_deref(), Some("Echo Two"));
+            assert_eq!(acp_answer(&mut guard, "echo").0, failed);
+            assert!(
+                received
+                    .try_iter()
+                    .all(|order| !matches!(order, Order::Check { .. })),
+                "a name starts no look"
+            );
+        }
+
+        // Another start: the old result is gone, and every agent is looked
+        // at again, which reads this one.
+        assert!(settle_file(
+            &runtime,
+            root.path(),
+            echo_file("Echo Two", "stdio")
+        ));
+        let mut guard = runtime.lock().unwrap();
+        let looked: Vec<Vec<AdapterId>> = received
+            .try_iter()
+            .filter_map(|order| match order {
+                Order::Check { on, .. } => Some(on),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            looked.iter().any(|on| on.contains(&echo)),
+            "a look that reads echo is ordered: {looked:?}"
+        );
+        // Off the bar until that look finds the new program.
+        assert_eq!(label(&guard), None);
+        guard.desk_report(Report::Availability(vec![(
+            echo,
+            DeskAgentState::Ready,
+            None,
+        )]));
+        assert_eq!(label(&guard).as_deref(), Some("Echo Two"));
+        assert_eq!(
+            acp_answer(&mut guard, "echo"),
+            (
+                json!({"run": ["echo-agent", "stdio"], "test": "pending", "reason": null}),
+                true
+            )
+        );
+    }
+
+    /// Verify round 1 of mission-164: the reader leaves an agent alone while
+    /// a session of it is open, since the session sends its list. One that
+    /// sends none was never said to have none, so once its session closed
+    /// its test waited for good and each `hide agent catalog` with it. A
+    /// session that opens with no list kept says so, over an older failure.
+    #[test]
+    fn an_agent_whose_session_opened_with_no_list_has_passed_after_it_closes() {
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, _received) = with_echo(root.path());
+        let echo = AdapterId::named("echo").expect("a well-formed kind");
+        let mut guard = runtime.lock().unwrap();
+        let runtime = &mut *guard;
+        assert!(event(runtime, "desk_select", json!({"agent": "echo"})));
+        assert_eq!(acp_answer(runtime, "echo").0["test"], "pending");
+        runtime.desk_report(Report::Unread {
+            adapter: echo,
+            why: crate::model::DeskCommandsUnread::Failed,
+            detail: Some("the process did not start".into()),
+        });
+        assert_eq!(acp_answer(runtime, "echo").0["test"], "failed");
+
+        assert!(send(runtime, None, json!({"text": "hello"})));
+        let grant = opened(runtime, echo);
+        let passed = (
+            json!({"run": ["echo-agent", "acp"], "test": "passed", "reason": null}),
+            false,
+        );
+        assert_eq!(acp_answer(runtime, "echo"), passed);
+        runtime.test_seat_report(SeatReport::Ended {
+            grant,
+            cause: EndCause::Asked,
+            detail: None,
+            turn: None,
+        });
+        assert_eq!(acp_answer(runtime, "echo"), passed);
+        // The list its session sends later is its list.
+        read_ahead(runtime, echo, &["help"], "echo 1");
+        assert_eq!(acp_answer(runtime, "echo"), passed);
+        assert!(runtime.agent_commands.lists.contains_key(&echo));
+    }
+
     /// mission-164: an agent a definition file adds is one of the bar's
     /// after the catalog's under its file's name, once its program was found
     /// on this machine, and can be chosen, and `hide agent catalog` says how
@@ -6142,11 +6363,7 @@ mod tests {
                 Ok(Catalog::read(files)),
             )
         };
-        let echo_file = UserFile::Text {
-            name: "echo.toml".into(),
-            text: "schema = 1\nid = \"echo\"\nname = \"Echo Agent\"\nexecutables = [\"echo-agent\"]\nhooks = \"none\"\n[acp]\nrun = [\"echo-agent\", \"acp\"]\n".into(),
-        };
-        assert!(settle(vec![echo_file]));
+        assert!(settle(vec![echo_file("Echo Agent", "acp")]));
         let echo = AdapterId::named("echo").expect("a well-formed kind");
         let bar = |runtime: &Runtime| -> Vec<(String, String, DeskAgentState)> {
             runtime
@@ -6165,18 +6382,7 @@ mod tests {
                 })
                 .collect()
         };
-        let test = |runtime: &mut Runtime, id: &str| -> (Value, bool) {
-            let node = runtime.node.as_str().to_owned();
-            let catalog = runtime.agent_catalog(&node, None, false).unwrap();
-            let row = catalog["items"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .find(|item| item["id"] == id)
-                .unwrap_or_else(|| panic!("no {id} in the catalog"))
-                .clone();
-            (row["acp"].clone(), catalog["acp_tests_pending"] == true)
-        };
+        let test = acp_answer;
         {
             let mut guard = runtime.lock().unwrap();
             let runtime = &mut *guard;
@@ -6284,7 +6490,8 @@ mod tests {
                 )
             );
 
-            // A program that is not on the machine is never started.
+            // A program that is not on the machine is never started, so
+            // nothing was tried.
             runtime.desk_report(Report::Availability(vec![(
                 echo,
                 DeskAgentState::CliMissing,
@@ -6292,7 +6499,7 @@ mod tests {
             )]));
             assert_eq!(
                 test(runtime, "echo").0,
-                json!({"run": ["echo-agent", "acp"], "test": "failed",
+                json!({"run": ["echo-agent", "acp"], "test": "untested",
                     "reason": "echo-agent is not on this machine"})
             );
             // The box that chose it keeps it on the bar, saying so.
@@ -6307,7 +6514,7 @@ mod tests {
             // The built-in file's agent is tested the same way.
             assert_eq!(
                 test(runtime, "hermes").0,
-                json!({"run": ["hermes", "acp"], "test": "failed",
+                json!({"run": ["hermes", "acp"], "test": "untested",
                     "reason": "hermes is not on this machine"})
             );
         }
