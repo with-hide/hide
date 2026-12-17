@@ -217,7 +217,8 @@ describe("the local Hide scene", () => {
       ["Claude", true, "Agent started"], ["Codex", true, "Agents at work"], ["Orca", true, "Handed to a bot"], ["Herdr", true, "Automation added"],
     ]);
     expect([...inside.querySelectorAll<HTMLElement>("[data-scene-part]")].map((part) => part.dataset.scenePart)).toEqual(["agents", "missions", "automations", "bots"]);
-    expect([...inside.querySelectorAll<HTMLElement>("[data-scene-row]")].map((row) => row.dataset.sceneRow)).toEqual(["Fix the sign-in error", "Fix the API tests", "Show payment failures", "Morning market briefing", "Weekly report", "Investing"]);
+    expect([...inside.querySelectorAll<HTMLElement>("[data-scene-row]")].map((row) => row.dataset.sceneRow)).toEqual(["Fix the sign-in error", "Fix the API tests", "Show payment failures", "Morning market briefing", "Weekly report"]);
+    expect([...inside.querySelectorAll<HTMLElement>("[data-scene-bot]")].map((bot) => [bot.dataset.sceneBot, bot.dataset.sceneBotLit])).toEqual([["Hide", "false"], ["Investing", "true"], ["Marketing", "false"]]);
     expect(inside.querySelector("[data-scene-assistant]")).toBeNull();
     const outside = scene.querySelector('[data-scene-side="outside"]')!;
     expect([...outside.querySelectorAll<HTMLElement>("[data-scene-assistant]")].map((one) => one.dataset.sceneAssistant)).toEqual(["pickle", "Muse", "Claude Duet"]);

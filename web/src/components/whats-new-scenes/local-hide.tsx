@@ -110,8 +110,9 @@ export function LocalHideScene({ at }: SceneProps) {
               {at >= fourth.lands ? <Row lead={<AutomationMark />} title={told.newAutomation} added /> : null}
             </Part>
             <Part name={t("whatsNewScene.localHide.bots")} part="bots" lit={lit("bots")}>
-              <Row lead={<BotFace bot={told.invest} size="row" />} title={told.invest.name} selected />
-              <div className="flex items-center gap-xs px-xs">{told.bots.map((bot) => <BotFace key={bot.name} bot={bot} size="row" />)}</div>
+              <div className="flex flex-1 items-center justify-around">
+                {[told.bots[0]!, told.invest, told.bots[1]!].map((bot) => <BotTile key={bot.name} bot={bot} lit={bot === told.invest} />)}
+              </div>
             </Part>
           </div>
         </div>
@@ -216,10 +217,20 @@ function Part({ name, part, lit, children }: { name: string; part: Quadrant; lit
   );
 }
 
-/** A row of a part: its state mark, its lead mark and its title. */
-function Row({ mark = null, lead, title, added = false, selected = false }: { mark?: ReactNode; lead: ReactNode; title: string; added?: boolean; selected?: boolean }) {
+/** A bot as a tile a viewer knows at a glance: its face large and its name under it; the bot the work goes to stands lit. */
+function BotTile({ bot, lit }: { bot: DeskBotFaceOf; lit: boolean }) {
   return (
-    <div className={cn("flex h-(--size-control) min-w-0 items-center gap-xs rounded-md px-xs text-caption", selected && "bg-accent", added && "wns-rise")} data-scene-row={title}>
+    <div className={cn("flex min-w-0 flex-col items-center gap-xs rounded-lg p-xs", lit && "bg-accent ring-1 ring-primary")} data-scene-bot={bot.name} data-scene-bot-lit={lit ? "true" : "false"}>
+      <BotFace bot={bot} size="large" />
+      <span className={cn("truncate text-caption", lit ? "font-semibold text-foreground" : "text-muted-foreground")}>{bot.name}</span>
+    </div>
+  );
+}
+
+/** A row of a part: its state mark, its lead mark and its title. */
+function Row({ mark = null, lead, title, added = false }: { mark?: ReactNode; lead: ReactNode; title: string; added?: boolean }) {
+  return (
+    <div className={cn("flex h-(--size-control) min-w-0 items-center gap-xs rounded-md px-xs text-caption", added && "wns-rise")} data-scene-row={title}>
       {mark ? <span className="flex size-(--size-icon) shrink-0 items-center justify-center">{mark}</span> : null}
       <span className="flex shrink-0 items-center">{lead}</span>
       <span className="truncate">{title}</span>
