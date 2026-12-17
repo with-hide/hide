@@ -47,13 +47,15 @@ function useCardBox(card: RefObject<HTMLDivElement | null>, onCard?: (box: CardB
   }, [card]);
 }
 
-export function WindowCard({ platform, className, cardRef, cardClass, maxHeight, onCard, children }: {
+export function WindowCard({ platform, className, cardRef, cardClass, edge: lit, maxHeight, onCard, children }: {
   platform: string;
   /** The card with its shadow's room. */
   className?: string;
   cardRef?: RefObject<HTMLDivElement | null>;
   /** What stands inside the card's edge. */
   cardClass: string;
+  /** The edge's colour in place of the system's own (the small window's lime while it picks). */
+  edge?: string;
   maxHeight?: number;
   /** Where the card stands (`HideAskBridge.card`, `HideMiniBridge.card`). */
   onCard?: (box: CardBox) => void;
@@ -68,7 +70,7 @@ export function WindowCard({ platform, className, cardRef, cardClass, maxHeight,
       <div ref={cardRef} className="relative isolate flex flex-col" style={{ maxHeight }} data-window-card="true">
         {/* Light's values in both themes (`window-card-shadow`); its own hairline stays under the card's edge. */}
         <span aria-hidden="true" className={cn("light absolute inset-(--size-hairline) -z-10 window-card-shadow", corners)} />
-        <div ref={edge} className={cn("flex min-h-0 border bg-popover text-popover-foreground", corners, platform === "win32" ? "border-input" : "border-border", cardClass)}>{children}</div>
+        <div ref={edge} className={cn("flex min-h-0 border bg-popover text-popover-foreground", corners, lit ?? (platform === "win32" ? "border-input" : "border-border"), cardClass)}>{children}</div>
       </div>
     </div>
   );

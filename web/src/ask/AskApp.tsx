@@ -1,18 +1,19 @@
 // The small window of Ask with a hotkey (UI_BEHAVIOR, Ask with a hotkey;
-// mission-156, E1 and E2): the shell's own page loaded with `?ask=1`, on a
-// connection of its own to this machine's Hide. The box has the keyboard from
-// the press, with the card folded (nothing drawn) until the operator picks
-// something or types; the pick stands in it as its chip; Enter sends to the
-// default bot's hotkey conversation and the answer reads here, ⌘Enter sends
-// and opens that conversation in Hide, Esc hides the window. The host
-// (`window.hideAsk`) owns the pick and the window; the core owns the
-// conversation, which this page only reads. The system window is see-through:
-// its card, corners, edge and shadow are drawn here (Doop 리디자인 ②). Its top is
-// a handle the window moves by, with ↗ (⌘Enter's open) and – (Esc's hide); the
-// box is the bot room's own, without files or mentions, with the room's agent
-// bar under it.
+// Doop page `Hide & Peek 최종 UI (12-17)`, 02 A안): the shell's own page loaded
+// with `?ask=1`, on a connection of its own to this machine's Hide. The box has
+// the keyboard from the press, over the hotkey conversation as it stands; a
+// pick stands in it as its chip, which looks as the pointer's label did; Enter
+// sends to the default bot's hotkey conversation and the answer reads here,
+// ⌘Enter sends and opens that conversation in Hide, Esc ends picking and then
+// hides the window. The host (`window.hideAsk`) owns the pick and the window;
+// the core owns the conversation, which this page only reads. The system window
+// is see-through: its card, corners, edge and shadow are drawn here. Its head is
+// Hide's face and name and a handle the window moves by, with ↗ (⌘Enter's
+// open), – (fold) and × (hide); the box is the bot room's own, without files or
+// mentions, with `앱 붙이기` and the room's agent bar under it, and the keys
+// under the box.
 
-import { ArrowUpRightIcon, MinusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, CrosshairIcon, MinusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { agentProductName } from "../agentAdapters";
 import { useAppearance } from "../appearance";
@@ -20,9 +21,11 @@ import { createActions } from "../actions";
 import { useDeskTyping } from "../deskTyping";
 import { stageDeskFiles } from "../attachments";
 import { browserClipboard } from "../clipboard";
+import { HideBotFace } from "../components/bot-mark";
 import { Button } from "../components/ui/button";
+import { Kbd } from "../components/ui/kbd";
 import { Hint } from "../components/ui/tooltip";
-import { DeskChat, PickedPicture, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
+import { DeskChat, PickedThumb, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
 import { DeskAgentBar, DeskComposer, WaitRing } from "../components/desk/desk-composer";
 import { useDeskThreadPage } from "../components/desk/desk-thread-panel";
 import { laneCards, threadTurnLine } from "../desk";
@@ -42,7 +45,7 @@ import { useConversationFoot } from "../useConversationFoot";
 import { connectShell, type DispatchFn } from "../ws";
 import { layoutBox } from "./layoutBox";
 import { WindowCard } from "./WindowCard";
-import { askCall, askKey, bundleFiles, hotkeyActivity, lastAnswerStart, modKey, talkFrom, targetWords, type AskPick } from "./ask";
+import { askCall, askKey, bundleFiles, hotkeyActivity, lastExchangeStart, modKey, talkFrom, targetWords, type AskPick } from "./ask";
 
 const NOTHING = () => undefined;
 
@@ -87,24 +90,17 @@ function useShownHere(dispatch: RefObject<DispatchFn | null>, thread: number | n
 /**
  * The newest update of the pick the host sent, one of an earlier press dropped, and the pick it is: each the operator
  * makes is a pick of its own (`AskUpdate.pick`), so a send waiting on one never goes with the next, however alike their
- * names (review round 2, S1).
+ * names (review round 2, S1). A pick that ends (Esc, `앱 붙이기`, a send) leaves the window as it stands.
  */
-function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void, onHostEnd: () => void, ending: RefObject<boolean>): AskUpdate | null {
+function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void): AskUpdate | null {
   const [held, setHeld] = useState<AskUpdate | null>(null);
   const press = useRef(onPress);
   press.current = onPress;
-  const hostEnd = useRef(onHostEnd);
-  hostEnd.current = onHostEnd;
   useEffect(() => {
     if (!bridge) return;
     let before: AskUpdate | null = null;
     return bridge.onUpdate((next) => {
       if (next.session !== before?.session) press.current();
-      // The pick ended without this page asking (the host's own Escape over it): the window is going (review round 2).
-      else if (before?.picking && !next.picking) {
-        if (ending.current) ending.current = false;
-        else hostEnd.current();
-      }
       before = next;
       setHeld(next);
     });
@@ -114,12 +110,6 @@ function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void, onHostE
 
 /** What one send carries, fixed when it was pressed (review S1): the words, the pick it goes with (or none), Hide opened after. */
 type Pressed = { text: string; pick: string | null; open: boolean; /** What the bar showed at Enter, which the message runs on even when it waits for a read; null when nothing was read to show yet. */ agent: AskPick | null; /** How many times the words had been edited at Enter (`edits`). */ edits: number };
-
-/**
- * Where the conversation drawn here starts: the thread and the first message this press sent into it (review S7), or
- * null for the bot's last answer, which the chip's × goes on from (Doop 리디자인 ② 8).
- */
-type Shown = { thread: number; since: number | null };
 
 const NO_NAMES: ReadonlyMap<number, string> = new Map();
 
@@ -149,7 +139,6 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const [pending, setPending] = useState<Pressed | null>(null);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [shown, setShown] = useState<Shown | null>(null);
   // What each message sent with a pick and no picture was about, by its item, which its bubble then says alone.
   const [named, setNamed] = useState<ReadonlyMap<number, string>>(NO_NAMES);
   // One key per thing sent, kept until the core took it, so a send asked again after a lost answer makes nothing twice
@@ -157,25 +146,14 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const key = useRef(resendKey());
   const textRef = useRef<HTMLTextAreaElement>(null);
   const page = useRef<HTMLDivElement>(null);
-  // This page asked the host to end the pick (a send went out), which its next update reports.
-  const ending = useRef(false);
-  const update = useAskUpdate(
-    bridge,
-    () => {
-      setSpent(null);
-      setNotice(null);
-      // A press starts with its pick and an empty talk (Doop 리디자인 ② 1); the conversation goes on from its first send or the chip's ×.
-      setShown(null);
-      setNamed(NO_NAMES);
-      // The box has the keyboard at once on each press (E1).
-      requestAnimationFrame(() => textRef.current?.focus());
-    },
-    () => {
-      now.current.hid += 1;
-      setPending(null);
-    },
-    ending,
-  );
+  // A press keeps the conversation as it stands and the words typed (Doop `Hide & Peek 최종 UI`, 02 ①): the box has the
+  // keyboard at once, and a notice of an earlier press goes.
+  const update = useAskUpdate(bridge, () => {
+    setSpent(null);
+    setNotice(null);
+    requestAnimationFrame(() => textRef.current?.focus());
+  });
+  const picking = update?.picking === true;
   const target = update?.target && !(update.session === spent?.press && update.pick <= spent.pick) ? (update as AskPicked) : null;
   // Nothing is picked yet: words sent now go alone, until a click or a drag picks what they are about.
   const choosing = update?.picking === true && update.state === "choosing";
@@ -188,7 +166,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   now.current.press = update?.session ?? null;
   // A drag that began has its number and no target yet.
   now.current.pick = `${pickKey}/${update?.pick ?? 0}`;
-  // The window hid, by Esc here or the host's own (its Escape over the pick): a send waiting on the pick goes nowhere.
+  // The window hid, by Esc here or the host's own: a send waiting on the pick goes nowhere.
   useEffect(() => {
     const hidden = () => {
       if (document.visibilityState !== "hidden") return;
@@ -230,20 +208,14 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     // nothing sends it a second time; words written since stay, and under the same pick only when they differ.
     if (untouched) setDraft("");
     else if (same) setDraft((words) => (words.trim() === pressed.text ? "" : words));
-    const { thread, item } = answer.value as { thread: number; item?: number | null };
-    // The conversation drawn here starts at this press's first message in it, again when a new conversation took the
-    // place of the one shown (it was deleted); a press that came meanwhile keeps its empty talk.
-    if (now.current.press === from.press) {
-      if (name !== null && !bundle!.image && item != null) setNamed((all) => new Map(all).set(item, name));
-      setShown((shownNow) => (shownNow?.thread === thread ? shownNow : { thread, since: item ?? null }));
-    }
+    const { item } = answer.value as { thread: number; item?: number | null };
+    // A message sent with a pick that had no picture says what it was about in its bubble.
+    if (name !== null && !bundle!.image && item != null) setNamed((all) => new Map(all).set(item, name));
     // A new press or another pick came while it was on its way: the press in front keeps its pick.
     if (!same) return;
     if (target) setSpent({ press: target.session, pick: target.pick });
     // The window hid meanwhile: it stays as the operator left it.
     if (!shownStill) return;
-    // Only a pick still up reports its end, which then is this page's.
-    if (update?.picking) ending.current = true;
     bridge?.endPicking();
     // A main window open now comes to the conversation by the `window_call` the send made; with none, the host opens one.
     // The small window stays as it is, beside it.
@@ -255,7 +227,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // Only the conversation drawn here is opened, and only once the core took its number (it may have left): a refusal
   // keeps the window and says why (review round 2, S13). The core also moves the bot's kept side to it, so a main window
   // the host makes now lands on it.
-  const drawn = row !== null && shown?.thread === row.number ? row.number : null;
+  const drawn = row?.number ?? null;
   const openHide = async (thread: number | null = drawn) => {
     if (thread === null) return;
     const from = { ...now.current };
@@ -312,7 +284,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const meaning = askKey(event.nativeEvent, platform);
     if (meaning === null) return;
     event.preventDefault();
-    if (meaning === "close") return away("close");
+    // Esc ends picking first, as the host's own Escape over the pick does, and only then hides the window.
+    if (meaning === "close") return picking ? bridge?.pick() : away("close");
     send(true);
   };
 
@@ -350,14 +323,6 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // another agent or profile opens at its message's own turn.
   const typed = useDeskTyping({ thread: row?.number ?? 0 }, draft, actions.deskTyping, visible && row !== null && live && hotkeyPick.runs);
 
-  // A window the host brought back with no pick (a press cancelled before it picked, then a question or the pill): its
-  // conversation stands in it, from the bot's last answer, as after the chip's ×.
-  const back = update !== null && !update.folded && !update.picking && update.state === "choosing";
-  const hotkeyThread = row?.number ?? null;
-  useEffect(() => {
-    if (back && hotkeyThread !== null) setShown((now) => now ?? { thread: hotkeyThread, since: null });
-  }, [back, hotkeyThread]);
-
   // Whether the conversation works, asks or holds an answer not read yet, which the host follows while the window is
   // folded (what the pill says, a question that brings the window back).
   const liveTurn = useShellStore((s) => (row ? (s.deskLive?.threads?.[String(row.number)] ?? null) : null));
@@ -373,9 +338,9 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   }, [bridge, working, asking, unread]);
 
   return (
-    <AskCard cardRef={page} platform={platform} known={known} folded={folded} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
+    <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
       <AskHead platform={platform} canOpen={!sending && (draft.trim() !== "" || drawn !== null)} onMove={(phase) => bridge?.move(phase)} onOpen={() => send(true)} onFold={() => away("fold")} onClose={() => away("close")} />
-      {row && shown?.thread === row.number ? <AskConversation key={row.number} row={row} since={shown.since} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} /> : null}
+      {row ? <AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} /> : null}
       <AskBox
         update={target}
         draft={draft}
@@ -386,6 +351,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         notice={notice}
         held={held ? { words: t(`desk.talk.blocked.${held.blocked}`, { agent: held.agent }), onOpen: () => void openHide(row?.number ?? null) } : null}
         hint={pending ? t("ask.waiting") : !live ? t("ask.connecting") : null}
+        lead={<AttachButton picking={picking} onPress={() => bridge?.pick()} />}
         bar={<AskAgentBar shown={hotkeyPick.shown} onChoose={hotkeyPick.choose} />}
         onChange={(words) => {
           edits.current += 1;
@@ -395,23 +361,54 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         onKeyDown={onKeyDown}
         onSend={() => send(false)}
         onRemove={() => {
-          if (!target) return;
-          setSpent({ press: target.session, pick: target.pick });
-          if (row) setShown((now) => now ?? { thread: row.number, since: null });
+          if (target) setSpent({ press: target.session, pick: target.pick });
         }}
         onSettings={() => bridge?.openSettings()}
       />
+      <AskKeys chord={update?.chord ?? null} picking={picking} />
     </AskCard>
   );
 }
 
 /**
  * The small window's card (`WindowCard`), drawn once Hide's appearance is known, and unfolding from where Hide's face
- * stood each time it stops being folded; its box keeps the keyboard all along. Drawn alone by the gallery.
+ * stood each time it stops being folded; its box keeps the keyboard all along. While picking is on its edge is lime,
+ * as `앱 붙이기` is (Doop `Hide & Peek 최종 UI`, 02 ①②). Drawn alone by the gallery.
  */
-export function AskCard({ platform, known = true, folded = false, cardRef, maxHeight = ASK_WINDOW.maxHeight, onCard, children }: { platform: string; known?: boolean; folded?: boolean; cardRef?: RefObject<HTMLDivElement | null>; /** The host's, for the display the card stands on. */ maxHeight?: number; onCard?: (box: CardBox) => void; children: ReactNode }) {
-  // The thin head sits in the card's top edge, and what the card holds starts right under it.
-  return <WindowCard platform={platform} className={!known || folded ? "opacity-0" : "origin-top-left motion-safe:animate-ask-unfold"} cardRef={cardRef} cardClass="flex-col gap-xs px-sm pt-xs pb-sm" maxHeight={maxHeight} onCard={onCard}>{children}</WindowCard>;
+export function AskCard({ platform, known = true, folded = false, picking = false, cardRef, maxHeight = ASK_WINDOW.maxHeight, onCard, children }: { platform: string; known?: boolean; folded?: boolean; picking?: boolean; cardRef?: RefObject<HTMLDivElement | null>; /** The host's, for the display the card stands on. */ maxHeight?: number; onCard?: (box: CardBox) => void; children: ReactNode }) {
+  return <WindowCard platform={platform} className={!known || folded ? "opacity-0" : "origin-top-left motion-safe:animate-ask-unfold"} cardRef={cardRef} cardClass="flex-col gap-xs px-sm pt-xs pb-sm" edge={picking ? "border-primary" : undefined} maxHeight={maxHeight} onCard={onCard}>{children}</WindowCard>;
+}
+
+/**
+ * `앱 붙이기` under the box: picking comes on as the chord turns it on, with the window where it stands; while it is on
+ * the button is lime and says `고르는 중`, and a press turns it off as Esc does.
+ */
+export function AttachButton({ picking, onPress }: { picking: boolean; onPress: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Button variant={picking ? "tint" : "outline"} size="sm" className={cn("-ml-xxs h-(--size-control-sm) gap-xs px-sm text-caption", picking && "inset-ring inset-ring-primary")} aria-pressed={picking} onClick={onPress} data-ask-attach={picking ? "picking" : "true"}>
+      <CrosshairIcon />
+      {t(picking ? "ask.attach.picking" : "ask.attach.label")}
+    </Button>
+  );
+}
+
+/** The keys under the box: Enter sends, the chord attaches an app, Esc ends picking and then hides the window. */
+export function AskKeys({ chord, picking }: { chord: string | null; picking: boolean }) {
+  const { t } = useInterfaceTranslation();
+  const key = (cap: string, words: string) => (
+    <span className="flex items-center gap-xs">
+      <Kbd className="text-micro">{cap}</Kbd>
+      {words}
+    </span>
+  );
+  return (
+    <div className="flex flex-wrap items-center gap-x-md gap-y-xxs px-xs text-micro text-muted-foreground" data-ask-keys={picking ? "picking" : "true"}>
+      {key("↵", t("ask.keys.send"))}
+      {chord ? key(chord, t("ask.attach.label")) : null}
+      {key("Esc", t(picking ? "ask.keys.stopPicking" : "ask.keys.hide"))}
+    </div>
+  );
 }
 
 /**
@@ -419,7 +416,7 @@ export function AskCard({ platform, known = true, folded = false, cardRef, maxHe
  * the room's agent bar (`bar`); it takes no files and no mentions. The page decides what a send and a key do; the keys are
  * told by the send button's and the head's tooltips. Drawn alone by the gallery.
  */
-export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, bar = null, onChange, onKeyDown, onSend, onRemove, onSettings }: {
+export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, onChange, onKeyDown, onSend, onRemove, onSettings }: {
   update: AskPicked | null;
   draft: string;
   textRef?: RefObject<HTMLTextAreaElement | null>;
@@ -433,6 +430,8 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
   /** Why the conversation's agent cannot take its messages now, and Hide's window, where the room offers the fix. */
   held?: { words: string; onOpen: () => void } | null;
   hint?: string | null;
+  /** What leads the row under the words (`AttachButton`). */
+  lead?: ReactNode;
   /** Which agent answers, the room's own bar (`AskAgentBar`). */
   bar?: ReactNode;
   onChange: (value: string) => void;
@@ -456,6 +455,7 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
       held={offline || waiting}
       notice={notice ?? (reason ? <PickTrouble reason={reason} next={next} onSettings={onSettings} /> : held ? <PickTrouble reason={held.words} next="hide" onOpen={held.onOpen} /> : null)}
       hint={hint}
+      lead={lead}
       onChange={(value) => onChange(value)}
       onKeyDown={onKeyDown}
       onSend={onSend}
@@ -466,9 +466,10 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
 }
 
 /**
- * The card's thin head: a handle the window moves by while it is held, the host following the pointer and keeping where
- * it was let go; ↗ opens the conversation in Hide beside the window, as ⌘Enter does, – folds the window into its pill,
- * and × closes it, as Esc does. Drawn alone by the gallery.
+ * The card's head (Doop `Hide & Peek 최종 UI`, 02): Hide's face, `Hide` and a muted `Hide & Peek`, then ↗, which opens
+ * the conversation in Hide beside the window as ⌘Enter does, –, which folds the window into its pill, and ×, which
+ * closes it as Esc does when nothing is picked. Held anywhere but its buttons, the window moves with the pointer, the
+ * host following it and keeping where it was let go. Drawn alone by the gallery.
  */
 export function AskHead({ platform, canOpen, onMove, onOpen, onFold, onClose }: { platform: string; canOpen: boolean; onMove: (phase: "start" | "end") => void; onOpen: () => void; onFold: () => void; onClose: () => void }) {
   const { t } = useInterfaceTranslation();
@@ -480,7 +481,7 @@ export function AskHead({ platform, canOpen, onMove, onOpen, onFold, onClose }: 
   };
   return (
     <div
-      className="grid h-(--size-icon-lg) cursor-grab grid-cols-[1fr_auto_1fr] items-center active:cursor-grabbing"
+      className="flex h-(--size-control) cursor-grab items-center gap-sm pl-xxs active:cursor-grabbing"
       data-ask-handle="true"
       // The caret stays in the box while the window is moved.
       onMouseDown={(event) => event.preventDefault()}
@@ -493,16 +494,19 @@ export function AskHead({ platform, canOpen, onMove, onOpen, onFold, onClose }: 
       onPointerUp={end}
       onLostPointerCapture={end}
     >
-      <span />
-      <span aria-hidden="true" className="h-xxs w-xl rounded-full bg-border" />
-      <span className="flex justify-end gap-xxs">
+      <HideBotFace className="size-(--size-icon-lg) rounded-sm" />
+      <span className="flex min-w-0 flex-1 items-baseline gap-sm" data-ask-title="true">
+        <b className="shrink-0 text-body font-semibold text-foreground">Hide</b>
+        <span className="truncate text-caption text-muted-foreground">Hide &amp; Peek</span>
+      </span>
+      <span className="flex shrink-0 gap-xxs">
         <Hint label={t("ask.keys.open")} shortcut={`${modKey(platform)}↵`}>
           <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t("ask.keys.open")} disabled={!canOpen} onClick={onOpen} data-ask-open="true"><ArrowUpRightIcon /></Button>
         </Hint>
         <Hint label={t("ask.keys.fold")}>
           <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t("ask.keys.fold")} onClick={onFold} data-ask-fold="true"><MinusIcon /></Button>
         </Hint>
-        <Hint label={t("ask.keys.close")} shortcut="Esc">
+        <Hint label={t("ask.keys.close")}>
           <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t("ask.keys.close")} onClick={onClose} data-ask-close="true"><XIcon /></Button>
         </Hint>
       </span>
@@ -599,56 +603,30 @@ function PickTrouble({ reason, next, onSettings, onOpen }: { reason: string; nex
   );
 }
 
-/** The chip's × inside the corner of its picture, opaque since a picture is of any colour. */
-const ON_PICTURE = "absolute top-xs right-xs rounded-full border border-border bg-raised hover:bg-raised";
-
 /**
- * The picked window, region or element in the box (E1, I4; operator 2026-12-15): the picture the press
- * took of it, with `읽는 중` beside it while its text is read, and under it the app's icon, when the system gave one, its
- * name (`<앱> · 창`, `<앱> · 고른 영역`, `<앱> · <요소>`) and what was read; × sends without it. With no picture the name stands alone.
+ * The picked window or region in the box, as the pointer's label showed it (Doop `Hide & Peek 최종 UI`, 02 ②): the
+ * picture the press took of it with the app's icon on its corner, or the icon alone with no picture, the pick's name
+ * (`<앱> · 앱 전체`, `<앱> · 고른 영역`), `읽는 중` with its ring while its text is read or why it could not be, and × to
+ * send without it.
  */
 function TargetChip({ update, onRemove }: { update: AskPicked; onRemove: () => void }) {
   const { t } = useInterfaceTranslation();
   const { name, detail, failed = false } = targetWords(update, t);
   const image = update.bundle?.image ?? update.preview;
-  const data = { "data-ask-target": update.target.kind, "data-ask-target-state": update.state };
-  // While the overlay is up its name says how to pick another.
-  const nameText = <span className="min-w-0 shrink truncate font-medium text-foreground" data-ask-target-name="true">{name}</span>;
-  const said = (
-    <>
-      {update.icon ? <img src={update.icon} alt="" className="size-(--size-icon) shrink-0" data-ask-target-icon="true" /> : null}
-      {update.picking ? <Hint label={t("ask.keys.again")}>{nameText}</Hint> : nameText}
-    </>
-  );
-  const read = (
-    <span className={cn("flex min-w-0 shrink-[2] items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]", failed ? "text-warning" : "text-muted-foreground")}>
-      {update.state === "reading" ? <WaitRing className="size-[calc(var(--size-icon-sm)-var(--spacing-xxs))] border-t-muted-foreground" /> : failed ? <TriangleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" /> : null}
+  const nameText = <span className="min-w-0 shrink truncate text-foreground" data-ask-target-name="true">{name}</span>;
+  // What was read stands beside the name only while it says something to act on or wait for.
+  const read = update.state === "reading" || failed ? (
+    <span className={cn("flex min-w-0 shrink-[2] items-center gap-xs", failed ? "text-warning" : "text-muted-foreground")}>
+      {update.state === "reading" ? <WaitRing className="size-[calc(var(--size-icon-sm)-var(--spacing-xxs))] border-t-muted-foreground" /> : <TriangleAlertIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />}
       <span className="min-w-0 truncate" data-ask-target-detail="true">{detail}</span>
     </span>
-  );
-  const remove = (className: string) => <Button variant="row-action" size="icon-xs" className={cn("size-(--size-icon-lg) shrink-0", className)} aria-label={t("ask.target.remove", { name })} onClick={onRemove} data-ask-target-remove="true"><XIcon /></Button>;
-  if (!image) {
-    return (
-      <span className="flex h-(--size-control) min-w-0 max-w-full items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))] rounded-sm bg-secondary pr-[calc(var(--spacing-xs)-var(--size-hairline))] pl-sm text-caption inset-ring inset-ring-hairline" {...data}>
-        {said}
-        {read}
-        {remove("")}
-      </span>
-    );
-  }
+  ) : null;
   return (
-    <span className="flex min-w-0 max-w-full flex-col gap-xs text-caption" {...data}>
-      <span className="flex min-w-0 items-center gap-md">
-        <span className="relative flex min-w-0">
-          <PickedPicture src={`data:${image.mime};base64,${image.data}`} />
-          {remove(ON_PICTURE)}
-        </span>
-        {update.state === "reading" ? read : null}
-      </span>
-      <span className="flex min-w-0 items-center gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]">
-        {said}
-        {update.state === "reading" ? null : read}
-      </span>
+    <span className="flex h-(--size-control) min-w-0 max-w-full items-center gap-sm rounded-md bg-secondary pr-xxs pl-xs text-caption" data-ask-target={update.target.kind} data-ask-target-state={update.state}>
+      {image ? <PickedThumb src={`data:${image.mime};base64,${image.data}`} icon={update.icon} /> : update.icon ? <img src={update.icon} alt="" className="size-(--size-icon) shrink-0" data-ask-target-icon="true" /> : null}
+      {update.picking ? <Hint label={t("ask.keys.again")}>{nameText}</Hint> : nameText}
+      {read}
+      <Button variant="row-action" size="icon-xs" className="shrink-0 text-muted-foreground" aria-label={t("ask.target.remove", { name })} onClick={onRemove} data-ask-target-remove="true"><XIcon /></Button>
     </span>
   );
 }
@@ -659,10 +637,11 @@ const NO_ASKS: readonly DeskThreadAsk[] = [];
 const NOT_BEGUN: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: [], missions: [] };
 
 /**
- * The hotkey conversation from the first message this press sent into it (E1), or from the bot's last answer (`since`
- * null), its answer being written included and a message that waits for the turn before it.
+ * The hotkey conversation as it stands (Doop `Hide & Peek 최종 UI`, 02 ①): from the exchange that was last when the window
+ * first drew it, on through everything after it, its answer being written included and a message that waits for the
+ * turn before it. A press keeps it.
  */
-function AskConversation({ row, since: given, named, dispatch, press, onOpenHide }: { row: DeskThreadRow; since: number | null; named: ReadonlyMap<number, string>; dispatch: RefObject<DispatchFn | null>; press: string | null; onOpenHide: () => void }) {
+function AskConversation({ row, named, dispatch, press, onOpenHide }: { row: DeskThreadRow; named: ReadonlyMap<number, string>; dispatch: RefObject<DispatchFn | null>; press: string | null; onOpenHide: () => void }) {
   const { t } = useInterfaceTranslation();
   const sweep = useShellStore((s) => s.deskThreads?.sweep_rev ?? null);
   const read = useDeskThreadPage(row.number, row.rev, sweep);
@@ -681,9 +660,9 @@ function AskConversation({ row, since: given, named, dispatch, press, onOpenHide
     () => [...(read.page?.items ?? []), ...(read.page?.queued ?? []).map((one) => ({ kind: "user" as const, id: one.id, text: one.text, at_ms: one.at_ms, mentions: one.mentions, attachments: one.attachments }))],
     [read.page],
   );
-  // The bot's last answer is the one that was last when the × was pressed; what comes after it follows it.
-  const [found, setFound] = useState<number | null>(given);
-  if (found === null && head) setFound(lastAnswerStart(all, head.item));
+  // The last exchange is the one that was last when the window first read the conversation; what comes after it follows it.
+  const [found, setFound] = useState<number | null>(null);
+  if (found === null && head) setFound(lastExchangeStart(all, head.item));
   const talk = useMemo(() => (found === null ? null : talkFrom(all, head?.item ?? null, found)), [all, head, found]);
   const items = talk?.items ?? NO_ITEMS;
   const first = head && talk?.head ? { item: head.item, text: head.text, mentions: head.mentions, attachments: head.attachments, at_ms: head.at_unix_ms, replies: row.replies, author: row.opener } : null;

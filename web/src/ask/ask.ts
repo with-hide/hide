@@ -52,17 +52,15 @@ export function targetWords(update: AskPicked, t: TFunction<"translation">): { n
 }
 
 /**
- * Where the bot's last answer starts in a conversation, as the item that comes first: the answer itself, or a card it asked
- * with, which stands before it in the page and is drawn inside it. With no answer yet it is the operator's newest message,
- * the thread's first (`head`) when it is the only one. An item's id names it and never orders it (`next_id` in
+ * Where the conversation's last exchange starts, which the small window draws on from (Doop `Hide & Peek 최종 UI`, 02 ①):
+ * the operator's message the bot's last answer came to, else the thread's first message (`head`) when it was that one;
+ * with no answer yet, the operator's newest message. An item's id names it and never orders it (`next_id` in
  * `hide-core/src/desk.rs`), so every place is read from the page.
  */
-export function lastAnswerStart(items: readonly DeskItem[], head: number | null): number | null {
+export function lastExchangeStart(items: readonly DeskItem[], head: number | null): number | null {
   const answer = items.findLastIndex((item) => item.kind === "reply");
   if (answer < 0) return items.findLast((item) => item.kind === "user")?.id ?? head;
-  const reply = items[answer] as Extract<DeskItem, { kind: "reply" }>;
-  const held = new Set((reply.lines ?? []).flatMap((line) => (line.kind === "item" ? [line.id] : [])));
-  return (items.find((item, index) => index < answer && held.has(item.id)) ?? reply).id;
+  return items.slice(0, answer).findLast((item) => item.kind === "user")?.id ?? head ?? items[answer]!.id;
 }
 
 /**

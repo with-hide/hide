@@ -59,10 +59,10 @@ const bundle: AskBundle = {
   image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1, source: "window", takenAt: 0, complete: true },
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
-const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
+const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
 let push: (update: AskUpdate) => void = () => undefined;
-let bridge: HideAskBridge & { move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn> };
+let bridge: HideAskBridge & { move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn>; pick: ReturnType<typeof vi.fn> };
 let root: ReturnType<typeof createRoot> | null = null;
 const saved = useShellStore.getState();
 
@@ -83,6 +83,7 @@ beforeEach(() => {
     },
     drawn: vi.fn(),
     endPicking: vi.fn(),
+    pick: vi.fn(),
     close: vi.fn(),
     fold: vi.fn(),
     openHide: vi.fn(),
@@ -142,7 +143,7 @@ it("sends a text-only pick (no image) without staging an empty file list (d2)", 
   };
   await act(async () =>
     push({
-      session: "p-no-img", pick: 0, icon: null, preview: null, maxHeight: 640,
+      session: "p-no-img", pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space",
       picking: true,
       folded: false,
       state: "ready",
@@ -213,7 +214,7 @@ it("sends with no attachment once the chip's × was pressed, until the next pres
 });
 
 /** A card folded while a drag is under way, nothing picked. */
-const folded = (session: string): AskUpdate => ({ session, pick: 0, icon: null, preview: null, maxHeight: 640, picking: true, folded: true, state: "choosing", target: null, bundle: null, failure: null });
+const folded = (session: string): AskUpdate => ({ session, pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", picking: true, folded: true, state: "choosing", target: null, bundle: null, failure: null });
 const cardShown = () => document.querySelector("[data-window-card]")!.parentElement!.classList.contains("opacity-0") === false;
 
 // A drag under way folds the card until what it picks shows; the box keeps the keyboard and its words all along.

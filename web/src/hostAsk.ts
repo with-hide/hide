@@ -279,6 +279,8 @@ export type AskUpdate = {
   preview: AskImage | null;
   /** The most the card may take on the display it stands on, in CSS pixels. */
   maxHeight: number;
+  /** The chord that opens the window and turns picking on, as the operator reads it (`⇧⌘Space`), for the window's key hints. */
+  chord: string;
   bundle: AskBundle | null;
   /** Why the read failed: `permission` (macOS Accessibility missing), `read` (the reader answered with an error or nothing). */
   failure: "permission" | "read" | null;
@@ -311,6 +313,11 @@ export type HideAskBridge = {
   drawn(session: string): void;
   /** The question went out: close the overlay and keep the small window for the answer. */
   endPicking(): void;
+  /**
+   * `앱 붙이기`: picking comes on as the chord turns it on, with the window where it stands and its words kept, or, while
+   * it is on, goes off as Esc turns it off.
+   */
+  pick(): void;
   /** Close the small window and the overlay, leaving no pill (`×`, Esc); the page keeps its draft for the next press. */
   close(): void;
   /** Fold the small window into its pill (`–`), which stays until the operator presses its `×`; the overlay goes. */
@@ -367,8 +374,8 @@ export function readCardBox(value: unknown): CardBox | null {
  */
 export function readAskUpdate(value: unknown): AskUpdate | null {
   if (!isRecord(value)) return null;
-  const { session, pick, picking, folded, state, target, icon, preview, maxHeight, bundle, failure } = value;
-  if (typeof session !== "string" || typeof picking !== "boolean" || typeof folded !== "boolean" || !isCount(pick)) return null;
+  const { session, pick, picking, folded, state, target, icon, preview, maxHeight, chord, bundle, failure } = value;
+  if (typeof session !== "string" || typeof picking !== "boolean" || typeof folded !== "boolean" || !isCount(pick) || typeof chord !== "string") return null;
   if (!(icon === null || (typeof icon === "string" && icon.startsWith("data:image/png;base64,"))) || !isImage(preview) || (preview !== null && state !== "reading")) return null;
   if (typeof maxHeight !== "number" || !(maxHeight > 0)) return null;
   if (state === "choosing") return target === null && bundle === null && failure === null ? (value as AskUpdate) : null;

@@ -6,12 +6,14 @@
 // window picked, each bundle saying when. Nothing is picked at the press: words
 // sent before a pick go alone; the overlay stays over the screen, and a click
 // picks the app it outlined there, a drag a region, each moving the small window
-// there with its words; Escape closes both.
+// there with its words. Escape ends the pick and leaves the small window; the
+// chord, or its `앱 붙이기`, while the window stands turns picking on again with
+// the window where it is.
 //
-//   idle -> choosing   the hotkey; Escape is held from here
+//   idle -> choosing   the hotkey or `앱 붙이기`; Escape is held from here
 //   choosing -> picked a click or a drag; the next one picks again
-//   any -> idle        Escape, the small window's close, its endPicking,
-//                      the switch going off, quit, or a part failing to show
+//   any -> idle        Escape, `앱 붙이기` again, the small window's close, its
+//                      endPicking, the switch going off, quit, or a part failing
 //
 // The order at the press is the system's. On macOS the overlay takes the mouse
 // at once, drawing nothing, then the screen's picture begins, and the face
@@ -27,7 +29,7 @@
 import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type NativeImage, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import { ASK_WINDOW, readAskActivity, readCardBox, type AskActivity, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
@@ -131,6 +133,8 @@ type Session = {
   dragging: boolean;
   /** Where the card stands for this pick; null while it has not unfolded. */
   place: AskPlace | null;
+  /** The press came while the small window stood open: it stays where it is, its card as it was, until a click or a drag picks. */
+  stays: boolean;
   /** Whether it opened above what was picked; a card keeps its side as it grows. */
   above: boolean;
   /** Bumped by each click and by a drag's start, never by a frame arriving: what waited on the pick before it ends there. */
@@ -241,6 +245,8 @@ export class AskHost {
   private activity: AskActivity = { working: false, asking: null, unread: false };
   /** The operator folded the small window (`–`): the pill stands for it until its `×`, and a question brings it back. */
   private folded = false;
+  /** A pick ended by Escape or `앱 붙이기` while its target was still read: that read still ends in the small window's chip. */
+  private finishing: Session | null = null;
 
   constructor(private readonly deps: AskHostDeps) {
     this.pill = new AskPill({ distDir: deps.distDir, places: deps.places, log: deps.log, t: () => deps.language().t, back: () => this.back(true), close: () => this.closePill(), keepBehind: deps.keepBehind });
@@ -265,6 +271,11 @@ export class AskHost {
     });
     ipcMain.on(ASK_END_PICKING_CHANNEL, (event) => {
       if (this.fromAsk(event)) this.endPicking("sent");
+    });
+    ipcMain.on(ASK_PICK_CHANNEL, (event) => {
+      if (!this.fromAsk(event)) return;
+      if (this.session) this.endPicking("button");
+      else void this.press();
     });
     ipcMain.on(ASK_CLOSE_CHANNEL, (event) => {
       if (this.fromAsk(event)) this.close("page");
@@ -346,7 +357,10 @@ export class AskHost {
       this.overlays.some(({ window: overlay }) => !overlay.isDestroyed() && window.id === `w-${overlay.getNativeWindowHandle().readBigUInt64LE()}`);
   }
 
-  /** The hotkey. A press while a pick is up is ignored. */
+  /**
+   * The hotkey, and `앱 붙이기`. A press while a pick is up is ignored; one while the small window stands open turns
+   * picking on with the window where it is and its conversation and words as they are.
+   */
   async press(): Promise<void> {
     // Every press is one line, so a press that changes nothing on the screen still shows in the log.
     this.deps.log.event("ask.press", { picking: this.session !== null });
@@ -364,6 +378,11 @@ export class AskHost {
     }
     // Escape is the pick's from the press.
     this.holdEscape();
+    // A read an earlier pick left to finish is the earlier pick's: it no longer reaches the chip.
+    if (this.finishing) {
+      this.finishing = null;
+      this.deps.reader.cancel();
+    }
     const capturedAt = Date.now();
     const coords = coordsFor(process.platform, screen);
     const displays = screen.getAllDisplays();
@@ -371,8 +390,9 @@ export class AskHost {
     const session: Session = {
       id: `ask-${capturedAt}-${(sessions += 1)}`, generation: this.generation, capturedAt, coords, pointer: screen.getCursorScreenPoint(),
       windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, displays: displays.map((display) => coords.toNative(display.bounds)),
-      target: null, under: null, looks: new Map(), face: false, dragging: false, place: null, above: false, pick: 0, turn: 0, seen: false, early: null, unseen: null, awaiting: new Set(["overlay", "page"]), reads: new Map(),
+      target: null, under: null, looks: new Map(), face: false, dragging: false, place: null, stays: false, above: false, pick: 0, turn: 0, seen: false, early: null, unseen: null, awaiting: new Set(["overlay", "page"]), reads: new Map(),
     };
+    session.stays = this.askOut();
     this.session = session;
     this.late = setTimeout(() => this.neverReady(session), READY_DEADLINE_MS);
     try {
@@ -403,8 +423,9 @@ export class AskHost {
       session.shots = coming(captureScreens(displays).catch(() => null));
     };
     if (process.platform === "darwin") {
-      // An earlier press's answer still in front goes first, so it is neither in the picture nor in the operator's way.
-      if (this.askOut()) {
+      // An earlier press's card still in front goes first, so it is neither in the picture nor in the operator's way, unless
+      // the press turns picking on in it, which keeps it where it stands, unblinking.
+      if (this.askOut() && !session.stays) {
         this.ask!.setOpacity(0);
         await wait(FACE_AFTER_CAPTURE_MS);
         if (!current()) return;
@@ -652,7 +673,9 @@ export class AskHost {
    * picked: words sent now go alone, and a click picks an app or a drag a region (operator decisions of 2026-12-17).
    */
   private openAtPress(session: Session): void {
-    this.stand(session, { pointer: session.pointer, beside: null });
+    // Open already, it stays as it stands: the press turns picking on in it.
+    if (session.stays) session.place = { pointer: session.pointer, beside: null };
+    else this.stand(session, { pointer: session.pointer, beside: null });
     this.pointer?.follow();
     this.sendChoosing(session);
   }
@@ -741,6 +764,7 @@ export class AskHost {
   /** Where the small window stands for a pick; nothing of the keyboard moves. */
   private stand(session: Session, place: AskPlace): void {
     session.place = place;
+    session.stays = false;
     const ask = this.ask;
     if (!ask || ask.isDestroyed()) return;
     // The screen it opens on is the pick's own: a region or element on another display takes the small window there.
@@ -842,7 +866,8 @@ export class AskHost {
     // Current until another read of the session begins, for another pick or for a region found to be another window's; a
     // frame arriving redraws the target without either.
     const turn = (session.turn += 1);
-    const current = () => this.session === session && session.turn === turn && session.generation === this.generation;
+    // A pick that Escape or `앱 붙이기` ended while this read ran still gets what it read (`finishing`).
+    const current = () => session.turn === turn && ((this.session === session && session.generation === this.generation) || this.finishing === session);
     this.sendReading(session, target);
     // Whose window it is waits until the windows are known as a person sees them, and is read then (`settle`).
     if (!session.windows || (target.window === NO_WINDOW && !session.seen)) return;
@@ -930,7 +955,7 @@ export class AskHost {
 
   private sendState(session: Session, state: Pick<AskUpdate, "state" | "target"> & Partial<AskUpdate>): void {
     const room = this.ask && !this.ask.isDestroyed() ? screen.getDisplayMatching(this.ask.getBounds()).workArea.height : ASK_WINDOW.maxHeight;
-    this.send({ session: session.id, pick: session.pick, picking: true, folded: session.place === null || session.dragging, maxHeight: Math.min(ASK_WINDOW.maxHeight, room), icon: null, preview: null, bundle: null, failure: null, ...state });
+    this.send({ session: session.id, pick: session.pick, picking: this.session === session, folded: session.place === null || session.dragging, maxHeight: Math.min(ASK_WINDOW.maxHeight, room), chord: this.deps.chord(), icon: null, preview: null, bundle: null, failure: null, ...state });
   }
 
   private send(update: AskUpdate): void {
@@ -943,19 +968,28 @@ export class AskHost {
    * pick (`park`), Escape is released, and the small window stays for the
    * answer (`sent`) or goes too (`close`).
    */
-  private endPicking(why: "sent" | "escape" | "page" | "fold" | "open" | "settings" | "closed" | "failed" | "load_failed" | "page_gone" | "displays"): void {
+  private endPicking(why: "sent" | "escape" | "button" | "page" | "fold" | "open" | "settings" | "closed" | "failed" | "load_failed" | "page_gone" | "displays"): void {
     const session = this.session;
     this.session = null;
     clearTimeout(this.late);
     this.generation += 1;
-    this.deps.reader.cancel();
+    // Escape and `앱 붙이기` end only the picking: the small window stays, and a target still read keeps its read, which
+    // ends in the chip as it would have (`finishing`). One whose window is not known yet is let go, since only the pick
+    // could decide it.
+    const reading = this.last?.session === session?.id && this.last?.state === "reading";
+    const keep = (why === "escape" || why === "button") && session !== null && reading && session.windows !== null && session.target !== null && (session.target.window !== NO_WINDOW || session.seen);
+    this.finishing = keep ? session : null;
+    if (!keep) this.deps.reader.cancel();
     this.deps.stack?.cancel();
-    this.deps.frames?.cancel();
+    if (!keep) this.deps.frames?.cancel();
     this.releaseEscape();
     if (!session) return;
     for (const overlay of this.overlays) this.park(overlay);
     this.deps.log.event("ask.pick_ended", { why, after_ms: Date.now() - session.capturedAt });
-    if (this.last?.session === session.id) this.send({ ...this.last, picking: false });
+    if (this.last?.session === session.id) {
+      const dropped = reading && !keep && (why === "escape" || why === "button");
+      this.send(dropped ? { ...this.last, picking: false, state: "choosing", target: null, preview: null, icon: null } : { ...this.last, picking: false });
+    }
     if (!this.ask || this.ask.isDestroyed()) return;
     // An answer stays above every window while the operator moves to another app or opens Hide's own beside it, in the
     // Space it was asked in, full screen or not, and follows the operator into no other.
@@ -1074,7 +1108,7 @@ export class AskHost {
     if (!ask || ask.isDestroyed()) return;
     const area = screen.getDisplayMatching(ask.getBounds()).workArea;
     const kept = this.deps.places.of("card", placeDisplays());
-    const bounds = kept ? askWindowAt(kept, workAreas(), this.askHeight) : this.session?.place ? askWindowBounds(this.session.place, area, this.askHeight) : askWindowResized(ask.getBounds(), this.askHeight, area);
+    const bounds = kept ? askWindowAt(kept, workAreas(), this.askHeight) : this.session?.place && !this.session.stays ? askWindowBounds(this.session.place, area, this.askHeight) : askWindowResized(ask.getBounds(), this.askHeight, area);
     if (bounds) ask.setBounds(bounds);
   }
 
@@ -1156,7 +1190,8 @@ export class AskHost {
 
   private holdEscape(): void {
     if (this.escape) return;
-    this.escape = globalShortcut.register("Escape", () => this.close("escape"));
+    // Over a pick Escape ends the picking alone; the small window stays with its words, and the next Escape there hides it.
+    this.escape = globalShortcut.register("Escape", () => this.endPicking("escape"));
     if (!this.escape) this.deps.log.event("ask.escape_taken", {});
   }
 
@@ -1377,7 +1412,8 @@ export class AskHost {
     this.folded = false;
     this.pill.hide();
     const ask = this.readyAsk(url);
-    ask.setOpacity(0);
+    // Unseen until its page drew the press, unless it stands open already with what it shows (`stays`).
+    if (!session.stays) ask.setOpacity(0);
     // Back from minimized first: a window put on top while Windows holds it minimized comes back under the overlay,
     // where Chromium takes it for covered and its page stops drawing.
     if (ask.isMinimized()) ask.restore();

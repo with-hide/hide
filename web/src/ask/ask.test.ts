@@ -27,7 +27,7 @@ const bundle: AskBundle = {
   image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1, source: "window", takenAt: 0, complete: true },
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
-const update = (over: Partial<AskPicked>): AskPicked => ({ session: "s1", pick: 1, icon: null, preview: null, maxHeight: 640, picking: true, folded: false, state: "ready", target: { kind: "region", app: "Slack", title: "#general" }, bundle, failure: null, ...over });
+const update = (over: Partial<AskPicked>): AskPicked => ({ session: "s1", pick: 1, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", picking: true, folded: false, state: "ready", target: { kind: "region", app: "Slack", title: "#general" }, bundle, failure: null, ...over });
 const t = ((words: string, values?: Record<string, unknown>) => (values ? `${words}:${JSON.stringify(values)}` : words)) as never;
 
 describe("askKey", () => {
