@@ -697,11 +697,11 @@ fn confirm_line(result: &Value) -> String {
     };
     match takeover["asked"].as_str() {
         Some("thread") => format!(
-            "confirm: Hide asked the operator whether to do this (request {id}). End your turn and wait for their answer, which comes as your next message. If they said yes, Hide does it once by itself: run `hide app read`, whose `screen step` line says how it ended, and never run the step again. Only `done` means it was done; for `unconfirmed` tell them you could not see it and ask them to check."
+            "confirm: Hide asked the operator whether to do this (request {id}). End your turn and wait for their answer, which comes as your next message. If they said yes, Hide does it once by itself: run `hide app read`, whose `screen step` line says how it ended, and never run the step again. `done` means Hide pressed it once: tell them what that read shows of it, and when it does not show, or the line says `unconfirmed`, ask them to look."
         ),
         Some("failed") => "confirm: Hide could not ask the operator, so nothing will be done. Tell them plainly what needs doing by hand; never retry the step yourself.".to_owned(),
         _ => format!(
-            "confirm: Hide asked the operator in its small window whether to do this (request {id}); their answer does not come to you as a message. Tell them plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, failed, declined or expired. Only `done` means it was done. Never run the step again yourself."
+            "confirm: Hide asked the operator in its small window whether to do this (request {id}); their answer does not come to you as a message. Tell them plainly what you are waiting for, then run `hide app read` after a minute or so: its `screen step` line says asking, running, done, unconfirmed, failed, declined or expired; `done` means Hide pressed it once, and whether it went shows in that read. Never run the step again yourself."
         ),
     }
 }
@@ -1355,7 +1355,7 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("comes as your next message") && text.contains("Only `done` means"),
+            text.contains("comes as your next message") && text.contains("`done` means Hide pressed it once"),
             "{text}"
         );
 

@@ -832,7 +832,7 @@ mod tests {
             "simply press its button",
             "needs_confirm",
             "`--final`",
-            "only when its `screen step` line says `done`",
+            "saying `done` once Hide pressed it",
             "through a command or a connection ask the operator once",
         ] {
             assert!(prompt.contains(phrase), "missing {phrase:?} in:\n{prompt}");

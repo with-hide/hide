@@ -3221,17 +3221,28 @@ describe("a step the operator confirmed", () => {
   const confirmed = (harness: Harness, asked: ActConfirm, begin: () => boolean = () => true) => harness.host.exclusive(() => harness.host.confirmed(asked, conversation.conversationId, begin));
   const received = (harness: Harness) => harness.world.messages.length - 1;
 
-  it("sends once by its button, a Return in its box too, and says so only by the new line that shows", async () => {
+  // The agent, not Hide, tells whether it went: Hide presses once, reads the window once and returns, with no wait for proof.
+  it("sends once by its button, a Return in its box too, reads the window once after it and returns, and never presses it again", async () => {
     // A key reaches no app's window in the background: a Return beside the one send button is that button's press, asked as the same one card.
     for (const action of [undefined, () => ({ kind: "press", key: "return" })]) {
       const harness = chat();
       const asked = await asks(harness, action);
       expect(asked).toMatchObject({ kind: "send", press: { kind: "click" }, texts: [{ name: "Message", text: "내일 봐요" }], whole: true, windowTitle: "Self DM" });
+      let after = 0;
+      harness.world.change = () => void (harness.world.clickCalls.length > 0 && (after += 1));
       const began: string[] = [];
-      expect(await confirmed(harness, asked, () => (began.push(`${harness.world.clickCalls.length + harness.world.pressCalls.length} pressed`), true))).toMatchObject({ outcome: "done", did: expect.stringContaining("new line") });
-      expect([received(harness), harness.world.clickCalls.length, harness.world.pressCalls.length, began]).toEqual([1, 1, 0, ["0 pressed"]]);
+      const begin = () => (began.push(`${harness.world.clickCalls.length + harness.world.pressCalls.length} pressed`), began.length === 1);
+      const outcome = await confirmed(harness, asked, begin);
+      expect(outcome).toMatchObject({ outcome: "done", did: expect.stringContaining("pressed once") });
+      expect(outcome.still).toBeUndefined();
+      expect([received(harness), harness.world.clickCalls.length, harness.world.pressCalls.length, after, began]).toEqual([1, 1, 0, 1, ["0 pressed"]]);
       // What Hide was told to send is gone, so nothing there is held back any more.
       expect(JSON.stringify(harness.events)).not.toContain("내일 봐요");
+      // The agent's next read is the fresh one that shows it.
+      expect(JSON.stringify(ok(await harness.act({ ...conversation, action: { kind: "read" } })).read)).toContain("내일 봐요");
+      // The same step allowed again presses nothing.
+      expect((await confirmed(harness, asked, begin)).outcome).toBe("failed");
+      expect([received(harness), harness.world.clickCalls.length]).toEqual([1, 1]);
     }
   });
 
@@ -3283,40 +3294,26 @@ describe("a step the operator confirmed", () => {
     expect([received(late), received(unwritten)]).toEqual([0, 0]);
   });
 
-  it("never says it was sent for an old line of the same words, someone else's new line, or a box that only went empty", async () => {
-    const cases: Record<string, [Partial<FakeWorld>, (world: FakeWorld) => void]> = {
-      "an old line": [{ messages: ["hello", "내일 봐요"] }, (world) => void (world.fieldValue = "")],
-      "someone else's line": [{}, (world) => void ((world.fieldValue = ""), world.messages.push("네 알겠어요"))],
-      "the same words said by someone else meanwhile": [{ mine: "다른 글" }, (world) => void ((world.fieldValue = ""), world.messages.push("내일 봐요"))],
-      "two new lines of the same words": [{}, (world) => void ((world.fieldValue = ""), world.messages.push("내일 봐요", "내일 봐요"))],
-      "an empty box": [{}, (world) => void (world.fieldValue = "")],
-      "the line is there but the draft stays too": [{}, (world) => void world.messages.push("내일 봐요")],
-      // The list moved: the old line came into view over others that stood there before.
-      "an old line that came into view": [{ messages: ["hello", "잘 가요"] }, (world) => void ((world.fieldValue = ""), world.messages.splice(0, 2, "내일 봐요", "hello", "잘 가요"))],
-      // Review round 3: no line was added, the last one went away or was edited, and the older one of the same words stands last or not.
-      "the last line gone, an older one of the same words last": [{ messages: ["네", "내일 봐요", "네"] }, (world) => void ((world.fieldValue = ""), world.messages.splice(2, 1))],
-      "the last line edited": [{ messages: ["네", "내일 봐요", "네"] }, (world) => void ((world.fieldValue = ""), world.messages.splice(2, 1, "아니요"))],
-      "the last line edited into the very words": [{ messages: ["네", "내일 봐요", "네"] }, (world) => void ((world.fieldValue = ""), world.messages.splice(2, 1, "내일 봐요"))],
-      "the last of lines all alike edited into the very words": [{ messages: ["네", "네", "네"] }, (world) => void ((world.fieldValue = ""), world.messages.splice(2, 1, "내일 봐요"))],
-      "every line the same words, and none added": [{ messages: ["내일 봐요", "내일 봐요", "내일 봐요"] }, (world) => void (world.fieldValue = "")],
-      "someone else's line after it": [{}, (world) => void ((world.fieldValue = ""), world.messages.push("내일 봐요", "네"))],
-      "another room whose last line is the same": [{}, (world) => void ((world.fieldValue = ""), (world.messages = ["내일 봐요"]), (world.windows = [{ ...WINDOW_SLACK, title: "다른 방" }]), (world.change = (snapshot) => void (snapshot.tree.children!.unshift({ role: "heading", name: "다른 방" }))))],
+  it("returns after its one read whatever the window shows then, and says when nothing around the press changed", async () => {
+    const cases: Record<string, [(world: FakeWorld) => void, boolean]> = {
+      "the box emptied and someone else's line": [(world) => void ((world.fieldValue = ""), world.messages.push("네 알겠어요")), false],
+      "nothing at all": [() => undefined, true],
     };
-    for (const [what, [start, pressed]] of Object.entries(cases)) {
-      const harness = chat({ sendMovesFocusOnly: true, ...start });
+    for (const [what, [pressed, still]] of Object.entries(cases)) {
+      const harness = chat({ sendMovesFocusOnly: true });
       const asked = await asks(harness);
-      harness.world.change = () => void 0;
-      const was = harness.world.clickCalls.length;
+      let after = 0;
+      harness.world.change = () => void (harness.world.clickCalls.length > 0 && (after += 1));
       Object.defineProperty(harness.world, "focus", { get: () => "field", set: () => pressed(harness.world) });
       const outcome = await confirmed(harness, asked);
-      expect([outcome.outcome, harness.world.clickCalls.length - was], what).toEqual(["unconfirmed", 1]);
+      expect([outcome.outcome, outcome.still ?? false, harness.world.clickCalls.length, after], what).toEqual(["done", still, 1, 1]);
     }
   });
 
   it("presses once though its answer is lost or it shows nothing, and never by a second way", async () => {
-    for (const [over, platform] of [[{ clickMode: "silent_noop" }, "darwin"], [{ clickMode: "silent_noop", postMode: "took" }, "win32"], [{ clickMode: "unverified_but_applied" }, "win32"]] as const) {
+    for (const [over, platform, outcome] of [[{ clickMode: "silent_noop" }, "darwin", "done"], [{ clickMode: "silent_noop", postMode: "took" }, "win32", "done"], [{ clickMode: "unverified_but_applied" }, "win32", "unconfirmed"]] as const) {
       const harness = chat(over, platform);
-      expect(await confirmed(harness, await asks(harness))).toMatchObject({ outcome: "unconfirmed" });
+      expect(await confirmed(harness, await asks(harness)), outcome).toMatchObject({ outcome });
       expect([harness.world.clickCalls.length, harness.world.posted.length]).toEqual([1, 0]);
     }
   });
@@ -3328,7 +3325,7 @@ describe("a step the operator confirmed", () => {
     expect(await confirmed(none, await asks(none))).toMatchObject({ outcome: "failed", code: "by_hand" });
     const posted = chat({ clickMode: "unsupported", postMode: "silent" }, "win32");
     let starts = 0;
-    expect(await confirmed(posted, await asks(posted), () => ((starts += 1), true))).toMatchObject({ outcome: "unconfirmed" });
+    expect(await confirmed(posted, await asks(posted), () => ((starts += 1), true))).toMatchObject({ outcome: "done", still: true });
     expect([posted.world.posted.length, starts]).toEqual([1, 1]);
     // What an allowed step taught of the app is counted as any other's, once; one that worked or was dropped is not.
     const counted = (harness: Harness) => harness.learned.map(tryOf).filter((one) => one !== null);
@@ -3342,7 +3339,7 @@ describe("a step the operator confirmed", () => {
     expect([counted(went), counted(gone)]).toEqual([[], []]);
   });
 
-  it("goes by the window's title of each moment: a room that changed with its title alone gets no second way and is no proof", async () => {
+  it("goes by the window's title of each moment: a room that changed with its title alone gets no second way", async () => {
     const other = [{ ...WINDOW_SLACK, title: "다른 사람" }, WINDOW_CALENDAR];
     const refusedFirst = chat({ clickMode: "unsupported", postMode: "took" }, "win32");
     const asked = await asks(refusedFirst);
@@ -3359,7 +3356,7 @@ describe("a step the operator confirmed", () => {
     const moved = chat();
     const card = await asks(moved);
     moved.world.change = () => void (moved.world.clickCalls.length > 0 && (moved.world.windows = other));
-    expect(await confirmed(moved, card)).toMatchObject({ outcome: "unconfirmed" });
+    expect(await confirmed(moved, card)).toMatchObject({ outcome: "done" });
     expect(received(moved)).toBe(1);
   });
 
@@ -3386,10 +3383,10 @@ describe("a step the operator confirmed", () => {
       return [ended.outcome, ended.code, harness.world.clickCalls.length, harness.world.posted.length, starts];
     };
     for (const role of ["option", "row", "cell", "treeitem"]) {
-      expect(await run(role, "silent"), role).toEqual(["unconfirmed", undefined, 0, 1, 1]);
+      expect(await run(role, "silent"), role).toEqual(["done", undefined, 0, 1, 1]);
       expect(await run(role, "kind"), role).toEqual(["failed", "by_hand", 0, 1, 1]);
     }
-    expect(await run("button", "took")).toEqual(["unconfirmed", undefined, 1, 0, 1]);
+    expect(await run("button", "took")).toEqual(["done", undefined, 1, 0, 1]);
   });
 
   // Review round 4: what a click by place would land on, and the way a press may go, are told by the last read alone.
@@ -3410,14 +3407,14 @@ describe("a step the operator confirmed", () => {
       return [ended.outcome, ended.code, harness.world.clickCalls.length, harness.world.posted.length];
     };
     const result = (children: AdNode[]) => row("결과 줄", { children });
-    expect(await run("알림", result([inner("확인")]), result([inner("확인")]), 0)).toEqual(["unconfirmed", undefined, 0, 1]);
+    expect(await run("알림", result([inner("확인")]), result([inner("확인")]), 0)).toEqual(["done", undefined, 0, 1]);
     for (const then of [result([inner("취소")]), result([]), result([{ ...inner("확인"), bounds: { x: 20, y: 100, width: 80, height: 30 } }])]) {
       for (const from of [0, 1, 2]) expect(await run("알림", result([inner("확인")]), then, from), String(from)).toEqual(["failed", "control", 0, 0]);
     }
     for (const role of ["option", "treeitem"]) {
       const offers = (...available_actions: string[]) => row("보내기", { role, available_actions });
-      expect(await run("내일 봐요", offers("Click", "Select"), offers("Click", "Select"), 0), role).toEqual(["unconfirmed", undefined, 1, 0]);
-      for (const from of [0, 1]) expect(await run("내일 봐요", offers("Click", "Select"), offers("Click"), from), `${role} ${from}`).toEqual(["unconfirmed", undefined, 0, 1]);
+      expect(await run("내일 봐요", offers("Click", "Select"), offers("Click", "Select"), 0), role).toEqual(["done", undefined, 1, 0]);
+      for (const from of [0, 1]) expect(await run("내일 봐요", offers("Click", "Select"), offers("Click"), from), `${role} ${from}`).toEqual(["done", undefined, 0, 1]);
     }
   });
 
@@ -3449,10 +3446,10 @@ describe("a step the operator confirmed", () => {
       return { harness, card, outcome: await confirmed(harness, card) };
     };
 
-    it("answers it once as part of the same step, and tells the step by the item that is gone", async () => {
+    it("answers it once as part of the same step, then reads once and returns", async () => {
       for (const says of [["정말 사진 2를 삭제할까요?"], ["‘사진 2’를 삭제할까요?", "되돌릴 수 없어요."], ["Are you sure you want to delete “사진 2”?", "This can’t be undone."]]) {
         const { harness, outcome } = await run({ says });
-        expect(outcome, says[0]).toMatchObject({ outcome: "done", did: expect.stringContaining("no longer in its list") });
+        expect(outcome, says[0]).toMatchObject({ outcome: "done", did: expect.stringContaining("the app's own question answered once") });
         expect(harness.world.clickCalls).toEqual(["@x:del1", "@x:yes0"]);
       }
     });

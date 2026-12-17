@@ -109,6 +109,12 @@ export function yesOf(dialog: AdNode, card: FinalCard): AdNode | null {
   return namesOne(said, card.names) && onlyReasks(said, card.names) ? yes[0]! : null;
 }
 
+/** A dialog or a sheet that was not there before the press, when the app asks something of its own first. */
+export function openedOver(before: AdNode, after: AdNode): AdNode | null {
+  const asks = (tree: AdNode): AdNode[] => nodesWhere(tree, (node) => ASKING_ROLES.has(node.role) && !hiddenByState(node.states));
+  return asks(after).find((part) => alike(before, part).length === 0) ?? null;
+}
+
 /** What `dialog` says and offers, wherever it stands: told before its answer to be still the one that came up. */
 export const askedWords = (dialog: AdNode): string => digest(nodesWhere(dialog, (node) => !hiddenByState(node.states)).map((node) => [node.role, node.name, node.description, ownText(node, nodeRole(node))]));
 

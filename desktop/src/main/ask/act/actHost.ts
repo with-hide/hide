@@ -57,8 +57,7 @@ import {
 import { fieldValueMatches, findComposer, heldOnOneLine, inSecure, insertedInto, isEditable, isWritable, mayHideBox, normalizeFieldValue, pageAddress, readBox, readFieldText, sameBox, saysNothing, searches, type BoxRead } from "./box";
 import { detectScrollChange, detectUiChange } from "./change";
 import { alike, findSameNode, followList, indexNodes, inPage, insideFrame, isFocused, isNodeVisible, isWhole, nodesWhere, pathTo, pinList, shownWhole, type PinnedList } from "./find";
-import { askedWords, cardOf, changedFact, dialogFact, finalOf, sameRoom, yesOf, type Final, type FinalFact, type FinalPress, type Reaching } from "./final";
-import { openedOver, receiptOf } from "./receipt";
+import { askedWords, cardOf, changedFact, dialogFact, finalOf, openedOver, sameRoom, yesOf, type Final, type FinalFact, type FinalPress, type Reaching } from "./final";
 import { hiddenByState, innerText } from "../roles";
 import { actOf, called, pressedByMouse, takesPress, tellsItself } from "./press";
 import { reachOf, type AskBox, type Reached } from "./reach";
@@ -168,11 +167,8 @@ const MIN_STEP_MS = 300;
 /** Re-read poll delays after an action (immediate, 100, 250, 500 ms, capped at 3 s). */
 const VERIFY_POLL_DELAYS_MS = [0, 100, 250, 500] as const;
 const VERIFY_BUDGET_MS = 3_000;
-/** A confirmed step's whole time, its read before and the reads that look for its effect included; no caller waits on it. */
+/** A confirmed step's whole time, its read before, its press and the one read after it included; no caller waits on it. */
 const FINAL_DEADLINE_MS = 30_000;
-/** Re-reads after a confirmed step: a message or a page's answer takes seconds to show. */
-const RECEIPT_DELAYS_MS = [0, 300, 700, 1_000, 1_500, 2_000, 2_500, 3_000] as const;
-const RECEIPT_BUDGET_MS = 14_000;
 /** One confirmed press as a whole turn of the reader's line: its own read of the windows and of the window, then the press. */
 const FINAL_TURN_MS = 12_000;
 const DEFAULT_SCROLL_AMOUNT = 3;
@@ -434,22 +430,24 @@ const writeUnknown = (): ActResult =>
   refused("unconfirmed", "A write may have run, and the box does not show it; it may still take effect", "Run `hide app read` and check the box before writing more");
 
 /**
- * How a confirmed step ended: `done` only when something new on the screen
- * shows it (`receiptOf`); `unconfirmed` when it was pressed, or may have
- * been, and nothing shows it; `failed` with nothing pressed, `code` saying
- * why: the part of the screen that changed (`FinalFact`), or what stopped it.
- * `opened`: the app asked something of its own before it does it.
+ * How a confirmed step ended: `done` when it was pressed once, whatever it
+ * did, which the agent tells from the window and Hide does not try to prove;
+ * `unconfirmed` when it may have been pressed (its answer was lost, the
+ * window could not be read after it, or the app asked something of its own
+ * that Hide left unanswered, `opened`); `failed` with nothing pressed, `code`
+ * saying why: the part of the screen that changed (`FinalFact`), or what
+ * stopped it. Nothing ends it pressed twice.
  */
 export type FinalOutcome = {
   outcome: "done" | "unconfirmed" | "failed";
   did: string;
   code?: FinalFact | "unread" | "off" | "unrecorded" | "by_hand" | "opened" | "denied";
-  /** It was pressed and nothing around it changed at all, unlike a form that moved on with no proof: what the app's notes count (`AppNotes`). */
+  /** It was pressed and nothing around it changed at all in the read right after it: what the app's notes count (`AppNotes`). */
   still?: true;
 };
 
-/** What a confirmed press is judged as once the app put up a question of its own instead of doing it. */
-const ASKS_FIRST = "the app asks something of its own first";
+/** What the agent does with a confirmed press: Hide reads the window once after it and leaves telling whether it went to the agent. */
+const LOOK = "whether it went shows in the window, which `hide app read` shows as it is now (`hide app screenshot` for a picture): tell the operator what you see there, such as the new message at the bottom, and when it does not show, ask them to look; never press it again";
 /** How long such a question is let finish drawing before it is read for its answer. */
 const DIALOG_SETTLE_MS = 400;
 
@@ -1177,7 +1175,7 @@ export class ActHost {
     try {
       outcome = await this.makeFinal(asked, conversationId, begin);
     } catch (error) {
-      if (this.acted) outcome = { outcome: "unconfirmed", did: "it was pressed, or may have been, and the window could not be read after it: read the window and ask the operator to check; never press it again" };
+      if (this.acted) outcome = { outcome: "unconfirmed", did: `it was pressed, or may have been, and the window could not be read after it; ${LOOK}` };
       else if (this.isOff()) outcome = off;
       else if (isPermission(error)) outcome = { outcome: "failed", code: "denied", did: "nothing was pressed: the system refused Hide access to the window" };
       else outcome = error instanceof Guarded && error.why === "refused" ? { outcome: "failed", code: "unrecorded", did: "nothing was pressed: Hide could not write down that the step starts" } : dropped(error instanceof Dropped ? error.part : "unread");
@@ -1214,55 +1212,43 @@ export class ActHost {
       const held = await this.holdsStill(asked, before, (target, sends) => this.reach(before.window, before.snapshot, target, (box) => this.valueIn(before, box), sends));
       if ("changed" in held) return dropped(held.changed);
       if (way === "window_event" && (!before.snapshot.complete || !this.fallbackFits())) break;
-      const { node, final } = held;
-      const boxes = final.boxes.map((box) => box.line.at(-1)!);
+      const { node } = held;
       const run = this.finalPress(before, asked, way, start);
       const mark = asked.press.kind === "click" ? await this.markAt(before, node) : null;
-      let dialog: AdNode | null = null;
-      const pressed = await this.finalStep((ms) => this.marked(mark, () => run(ms)), asked, boxes, before, before.snapshot.tree, conversationId, (came) => void (dialog = came));
-      if (pressed.observed === ASKS_FIRST) return this.answerDialog(asked, boxes, before, dialog!, conversationId);
-      if (pressed.observed) return this.finalDone(before.window, pressed.observed);
+      const pressed = await this.finalStep((ms) => this.marked(mark, () => run(ms)), before, conversationId);
+      const dialog = openedOver(before.snapshot.tree, pressed.after.snapshot.tree);
+      if (dialog) return this.answerDialog(asked, before, dialog, conversationId);
       if (pressed.error && pressed.error.outcome !== "failed") {
         // The app refused it, so nothing ran yet.
         this.acted = false;
         continue;
       }
       const still = detectUiChange({ tree: before.snapshot.tree, view: before.view }, { tree: pressed.after.snapshot.tree, view: pressed.after.view }, node) === null;
-      return { outcome: "unconfirmed", did: "pressed once, and nothing on the screen shows that it was done: say that it is not known, ask the operator to check, and never press it again", ...(still ? { still } : {}) };
+      return this.pressedOnce(before.window, pressed, "pressed once", still);
     }
     return { outcome: "failed", code: "by_hand", did: "nothing was pressed: only the real mouse or keyboard reaches this control, so ask the operator to do this last step themselves" };
   }
 
-  private finalDone(window: PickWindow, observed: string): FinalOutcome {
-    // What Hide wrote there went with it.
+  /**
+   * A confirmed press that went: `done` when its answer came back, else
+   * `unconfirmed`, since it may have run; either way the agent tells from the
+   * window whether it went, and nothing presses it again. `still`: nothing
+   * around it changed in the read right after it.
+   */
+  private pressedOnce(window: PickWindow, pressed: Attempted, what: string, still: boolean): FinalOutcome {
+    const seen = still ? ", and nothing around it changed in the read right after it" : "";
+    if (pressed.error) return { outcome: "unconfirmed", did: `${what}, or may have been: its answer was lost${seen}; ${LOOK}`, ...(still ? { still } : {}) };
+    // What Hide wrote there went with the press, or the box still shows it, which the next press is judged by.
     for (const [conversation, held] of this.locks) {
       held.windows.delete(windowKey(window));
       if (held.windows.size === 0) this.locks.delete(conversation);
     }
-    return { outcome: "done", did: `done once, and ${observed}` };
+    return { outcome: "done", did: `${what}${seen}; ${LOOK}`, ...(still ? { still } : {}) };
   }
 
-  /** One press of a confirmed step and the reads that look for its effect, each of the window as it is listed then, so a room that changed with its title alone is told. */
-  private finalStep(run: (ms: number) => Promise<unknown>, asked: ActConfirm, boxes: readonly AdNode[], before: ReadSession, first: AdNode, conversationId: string, asks?: (dialog: AdNode) => void): Promise<Attempted> {
-    return this.attempt(
-      run,
-      before.window,
-      conversationId,
-      async (after) => {
-        const dialog = asks ? openedOver(first, after.snapshot.tree) : null;
-        if (dialog) {
-          asks!(dialog);
-          return ASKS_FIRST;
-        }
-        if (!after.snapshot.complete) return null;
-        const { title } = after.window;
-        const seen = receiptOf(asked, boxes, first, after.snapshot.tree, sameRoom({ title: asked.windowTitle, tree: first }, { title, tree: after.snapshot.tree }, asked.item), title);
-        // The title was listed before the window was read: what shows counts only in a window that is still called so.
-        return seen && (await this.openNow(after.window))?.title === title ? seen : null;
-      },
-      (error) => (error?.outcome === "denied" || error?.outcome === "unsupported" ? [0] : RECEIPT_DELAYS_MS),
-      { budget: RECEIPT_BUDGET_MS, relist: true },
-    );
+  /** One press of a confirmed step and one read of its window right after it, as it is listed then: no proof of its effect is waited for. */
+  private finalStep(run: (ms: number) => Promise<unknown>, before: ReadSession, conversationId: string): Promise<Attempted> {
+    return this.attempt(run, before.window, conversationId, () => null, () => [0], { budget: 0, relist: true });
   }
 
   /**
@@ -1272,7 +1258,7 @@ export class ActHost {
    * exactly those (`yesOf`). Anything
    * else leaves it to the person, and a press there later is asked anew.
    */
-  private async answerDialog(asked: ActConfirm, boxes: readonly AdNode[], before: ReadSession, came: AdNode, conversationId: string): Promise<FinalOutcome> {
+  private async answerDialog(asked: ActConfirm, before: ReadSession, came: AdNode, conversationId: string): Promise<FinalOutcome> {
     const left: FinalOutcome = { outcome: "unconfirmed", code: "opened", did: "the app asks something of its own before it does it, and Hide left that unanswered: read the window and, if it asks about what the operator allowed, press its yes with `--final`, which shows them a card of its own" };
     await this.sleep(DIALOG_SETTLE_MS);
     const window = await this.openNow(before.window);
@@ -1292,12 +1278,14 @@ export class ActHost {
       });
     let pressed: Attempted;
     try {
-      pressed = await this.finalStep(run, asked, boxes, opened, before.snapshot.tree, conversationId);
+      pressed = await this.finalStep(run, opened, conversationId);
     } catch (error) {
       if (error instanceof Guarded) return left;
       throw error;
     }
-    return pressed.observed ? this.finalDone(opened.window, pressed.observed) : { outcome: "unconfirmed", did: "pressed once and the app's own question answered once, and nothing on the screen shows that it was done: say that it is not known, ask the operator to check, and never press it again" };
+    // The app refused the press on its yes, so the question still stands.
+    if (pressed.error && pressed.error.outcome !== "failed") return left;
+    return this.pressedOnce(opened.window, pressed, "pressed once and the app's own question answered once", false);
   }
 
   /** Whether the window `at` is still, part by part, the one the operator was shown for `asked` (`changedFact`), with the control and what it does there. */

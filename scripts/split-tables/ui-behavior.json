@@ -206,7 +206,6 @@
       "code": [
         "desktop/src/main/ask/act/final.ts",
         "desktop/src/main/ask/act/finalWords.ts",
-        "desktop/src/main/ask/act/receipt.ts",
         "desktop/src/main/ask/physical/journal.ts",
         "web/src/ask/MiniApp.tsx",
         "web/src/components/desk/bot-ask-card.tsx",
