@@ -855,7 +855,6 @@ impl Runtime {
             | DeskThreadCommand::Bots {}
             | DeskThreadCommand::Send { .. }
             | DeskThreadCommand::Open { .. }
-            | DeskThreadCommand::Topic {}
             | DeskThreadCommand::Ask { .. } => None,
         }
     }
@@ -976,7 +975,6 @@ impl Runtime {
             DeskThreadCommand::Search { .. }
             | DeskThreadCommand::Open { .. }
             | DeskThreadCommand::Stop { .. }
-            | DeskThreadCommand::Topic {}
             | DeskThreadCommand::Ask { .. }
             | DeskThreadCommand::Send { .. }
             | DeskThreadCommand::Reply { .. }

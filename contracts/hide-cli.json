@@ -13626,28 +13626,6 @@
         },
         {
             "answers": [],
-            "arguments": [],
-            "command": "thread topic",
-            "options": [
-                {
-                    "name": "--json",
-                    "required": false,
-                    "requires": [],
-                    "value": null
-                }
-            ],
-            "refusals": [
-                "desk_conversation_only",
-                "desk_not_running",
-                "desk_topic_operator_only",
-                "desk_conversation_unreadable",
-                "thread_not_found"
-            ],
-            "repeats_at_most": null,
-            "rest": null
-        },
-        {
-            "answers": [],
             "arguments": [
                 {
                     "name": "question",
