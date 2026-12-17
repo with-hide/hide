@@ -426,7 +426,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const unreadable = page === null && read.code === "desk_conversation_unreadable";
   const nextLabel = next === null ? null : (desk?.agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);
   // A refused send says why first, then the agent the next message goes with, then what holds the box up.
-  const hint = nextLabel === null ? null : t("desk.talk.continuesNext", { agent: withParticle(nextLabel, "toward", i18n.language) });
+  // A new topic asked for while the answer runs stands once it ended; the box says so meanwhile (mission-163).
+  const hint = nextLabel === null ? (page?.topic_due ? t("desk.topic.due") : null) : t("desk.talk.continuesNext", { agent: withParticle(nextLabel, "toward", i18n.language) });
   const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : send.notice ?? (blocked && !hint ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(runsOn) ?? "" }) : null);
   // What it asks, read or not, stands over its box until answered or folded (final.html 4), as a session's does,
   // the one value its dot reads (with-hide/hide issue 3838); while a session's stands there, the box says the bot passes the

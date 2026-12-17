@@ -4163,20 +4163,32 @@ impl Runtime {
                             };
                         }
                         if let Some(thread) = thread {
-                            if said {
+                            // The agent picked could not open: the thread is
+                            // still on its own agent, which did not stop
+                            // (mission-163 verify).
+                            if switched {
                                 self.push_notice(
                                     thread,
-                                    DeskNotice::TurnFailed,
+                                    DeskNotice::SwitchFailed,
                                     Some(adapter),
-                                    Some(detail.clone()),
+                                    None,
+                                );
+                            } else {
+                                if said {
+                                    self.push_notice(
+                                        thread,
+                                        DeskNotice::TurnFailed,
+                                        Some(adapter),
+                                        Some(detail.clone()),
+                                    );
+                                }
+                                self.push_notice(
+                                    thread,
+                                    DeskNotice::HostStopped,
+                                    Some(adapter),
+                                    Some(detail),
                                 );
                             }
-                            self.push_notice(
-                                thread,
-                                DeskNotice::HostStopped,
-                                Some(adapter),
-                                Some(detail),
-                            );
                         }
                         self.save_desk();
                         self.compose_desk();
@@ -4202,7 +4214,11 @@ impl Runtime {
                     };
                 }
                 if let Some(thread) = thread {
-                    self.push_notice(thread, notice, Some(adapter), detail);
+                    if switched {
+                        self.push_notice(thread, DeskNotice::SwitchFailed, Some(adapter), None);
+                    } else {
+                        self.push_notice(thread, notice, Some(adapter), detail);
+                    }
                 }
             }
             SeatReport::OwnTurn { tag, adapter, .. } => {

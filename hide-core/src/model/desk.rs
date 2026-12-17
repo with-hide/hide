@@ -1881,6 +1881,10 @@ pub enum DeskNotice {
     /// session over (`[desk] restart`), in the room, so it was not sent: the
     /// room starts over with `새 주제로 시작` (mission-163).
     RestartInRoom,
+    /// The agent the operator picked for the thread could not open its
+    /// session (mission-163): the thread stays on its own agent, held, and
+    /// `다시 시작` goes on there while another pick tries again.
+    SwitchFailed,
     /// An older part of this conversation could not be read.
     HistoryGap,
     /// A notice this build no longer makes or does not know, read from a
@@ -3557,6 +3561,10 @@ pub struct DeskThreadPage {
     /// own. A window that does not know it draws the thread's agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub switch: Option<DeskSelection>,
+    /// The room's new topic asked for while its answer runs, which stands
+    /// once that answer ended (`ThreadLine::topic_due`, mission-163).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub topic_due: bool,
     /// The model and the effort its box's bar shows, each with where it came
     /// from: `model` and `effort` as picked, else what its session's records
     /// name ([`crate::model::ThreadChoice::of`], the rule a pane's session

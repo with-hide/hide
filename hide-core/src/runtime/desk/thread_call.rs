@@ -1119,6 +1119,7 @@ impl Runtime {
             profile: line.profile.clone(),
             next: line.next.clone(),
             switch: line.switch.clone(),
+            topic_due: line.topic_due,
             choice: crate::model::ThreadChoice::of(
                 &hide_agent_adapter::LaunchChoice {
                     model: line.model.clone(),
@@ -2918,11 +2919,9 @@ pub(super) mod tests {
     fn a_running_agent_s_request_is_judged_by_its_own_permission() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
-        assert!(event(
-            &mut runtime,
-            "agent_permission_set",
-            json!({"device_id": crate::node::TEST_NODE, "agent": "claude-code", "mode": "full"})
-        ));
+        let full = json!({"schema_version": crate::SCHEMA_VERSION, "kind": "agent_permission_set",
+            "payload": {"device_id": crate::node::TEST_NODE, "agent": "claude-code", "mode": "full"}});
+        assert!(runtime.dispatch_json(full.to_string().as_bytes()));
         call(&mut runtime, json!({"send":{"text":"first"}})).unwrap();
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
@@ -3021,6 +3020,24 @@ pub(super) mod tests {
                 .iter()
                 .all(|item| item["kind"] != "profile"),
             "no line says it moved"
+        );
+        // The notice says the pick could not open, not that the thread's agent stopped.
+        let notices: Vec<&str> = page["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|item| item["kind"] == "notice")
+            .map(|item| item["notice"].as_str().unwrap())
+            .collect();
+        assert_eq!(notices, ["switch_failed"]);
+        assert_eq!(
+            page["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|item| item["kind"] == "notice")
+                .unwrap()["agent"],
+            "pi"
         );
         assert!(
             received

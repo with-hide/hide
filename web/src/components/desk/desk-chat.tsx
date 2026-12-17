@@ -545,6 +545,7 @@ const NOTICE: Record<Extract<DeskItem, { kind: "notice" }>["notice"], MessageKey
   attachments_gone: "desk.notice.attachments_gone",
   command_left_out: "desk.notice.command_left_out",
   restart_in_room: "desk.notice.restart_in_room",
+  switch_failed: "desk.notice.switch_failed",
   history_gap: "desk.notice.history_gap",
 };
 
