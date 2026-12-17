@@ -1,9 +1,9 @@
 // What the host hands the pick overlay page (`desktop/static/pick.js`) on each
 // display: the theme, platform, where the pointer was at the press and whether
-// Hide's face still stands beside it, windows front-to-back with their
-// hit-testable elements converted to DIPs and pre-sorted smallest-first (none
+// Hide's face still stands beside it, windows front-to-back in DIPs (none
 // before the press's list is in), and the picked target with its tag label,
-// once one is picked. An element is outlined without a tag, so it carries no words. Pure, so tests pin the exact wire shape without Electron.
+// once one is picked. The page outlines and picks whole windows only, so no
+// window's elements go to it. Pure, so tests pin the exact wire shape without Electron.
 
 import type { Rectangle } from "electron";
 import type { TFunction } from "i18next";
@@ -13,17 +13,10 @@ import { targetRect, type PickElement, type PickTargetState, type PickWindow, ty
 import { holds } from "./rect";
 
 
-export type OverlayElement = {
-  id: string;
-  rect: Rectangle;
-};
-
 export type OverlayWindow = {
   id: string;
   rect: Rectangle;
   app: string;
-  /** Sorted smallest visible area first, deepest on ties (`extractPickElements`). */
-  elements: OverlayElement[];
 };
 
 export type OverlayTarget = {
@@ -75,13 +68,14 @@ export function buildOverlayState(input: {
   pointer: Point;
   choosing: boolean;
   windows: readonly PickWindow[];
-  elementsByWindow: ReadonlyMap<string, readonly PickElement[]>;
+  /** Handed in by the host until it stops reading windows' elements; the page picks whole windows only, so none is sent. */
+  elementsByWindow?: ReadonlyMap<string, readonly PickElement[]>;
   target: PickTargetState | null;
   /** Whether the small window stands above the element or region picked (`cardAbove`). */
   cardAbove: boolean;
   t: TFunction<"translation">;
 }): OverlayState {
-  const { session, display, dark, platform, coords, pointer, choosing, windows, elementsByWindow, target, cardAbove, t } = input;
+  const { session, display, dark, platform, coords, pointer, choosing, windows, target, cardAbove, t } = input;
   return {
     session,
     display,
@@ -89,12 +83,7 @@ export function buildOverlayState(input: {
     platform,
     pointer: holds(display, pointer) ? pointer : null,
     choosing,
-    windows: windows.map((window) => ({
-      id: window.id,
-      rect: coords.toDip(window.bounds),
-      app: window.app_name,
-      elements: (elementsByWindow.get(window.id) ?? []).map((element) => ({ id: element.id, rect: coords.toDip(element.hitBounds) })),
-    })),
+    windows: windows.map((window) => ({ id: window.id, rect: coords.toDip(window.bounds), app: window.app_name })),
     target: target && overlayTarget(target, cardAbove, coords, t),
     words: { window: t("native.pick.window"), face: t("native.pick.face") },
   };

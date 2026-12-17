@@ -1,11 +1,10 @@
 /* The pick overlay (Ask with a hotkey, Doop redesign ①, the face first: approved prototype 2026-12-15; the pick seen
-   at once and the pick told apart from what a click would narrow to: approved pages 2026-12-17):
+   at once, and a pick only ever a whole window or a dragged region: operator 2026-12-17):
    - OS theme matching via `.dark` on `<html>` (Light scrim 0.32, Dark scrim 0.6), which dims all but the window under
      the pointer from the face's first frame, and all but the pick once there is one
    - Hovered window: --primary --pick-hover-edge border + --primary at --opacity-subtle-fill + quiet PickTag; a window
      that fills its display is tinted whole, its edge just inside the screen's
    - Picked window: 2px --primary border around it, drawn inside the screen's edge where it reaches one (--radius-lg on macOS, --radius-md on Windows) + primary PickTag inside its bottom left
-   - Hovered element of the picked window: a light dashed --pick-hover-edge line alone (--primary at --opacity-dimmed), no fill and no tag
    - Dragging: live clear cutout with 2px dashed --primary border + quiet size PickTag
    Every color, radius, shadow and text size comes from generated tokens.css beside this file. */
 :root {
@@ -54,10 +53,6 @@ html[data-platform="win32"] #target[data-kind="window"] {
   border-radius: 0;
 }
 
-#target[data-kind="element"] {
-  border-radius: var(--radius-sm);
-}
-
 #hover,
 #drag {
   position: fixed;
@@ -65,21 +60,14 @@ html[data-platform="win32"] #target[data-kind="window"] {
   pointer-events: none;
 }
 
-/* What a click inside the pick would narrow to, drawn apart from the pick's own solid --primary edge: it is not picked
-   yet. The pick's colour, not the OS theme's text, so it shows over an app of either theme. */
-#hover[data-kind="element"] {
-  border: var(--pick-hover-edge) dashed color-mix(in oklab, var(--primary) calc(var(--opacity-dimmed) * 100%), transparent);
-  border-radius: var(--radius-sm);
-}
-
-#hover[data-kind="window"] {
+#hover {
   border: var(--pick-hover-edge) solid var(--primary);
   border-radius: var(--radius-lg);
   /* The shell's subtle accent fill (`FoundWash`), light enough that the window reads through it. */
   background: color-mix(in oklab, var(--primary) calc(var(--opacity-subtle-fill) * 100%), transparent);
 }
 
-html[data-platform="win32"] #hover[data-kind="window"] {
+html[data-platform="win32"] #hover {
   border-radius: var(--radius-md);
 }
 

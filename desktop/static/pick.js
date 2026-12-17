@@ -1,9 +1,8 @@
 // The pick overlay's page, one per display (Ask with a hotkey, Doop redesign ①).
 // The host sends what to draw: this display's bounds, theme and OS, where the
 // pointer was at the press, whether the operator still chooses (Hide's face
-// stands beside the pointer then), the windows front to back with their
-// pre-sorted hit-testable elements, and the picked target, all in screen
-// DIPs. The windows and the target come after the press: until then the page
+// stands beside the pointer then), the windows front to back, and the picked
+// target, all in screen DIPs. The windows and the target come after the press: until then the page
 // draws the face alone and takes a press or a drag all the same. A null state
 // ends the pick: the page draws nothing and says so (`cleared`), and the same
 // page draws the next one. From the first state that shows the face or a pick,
@@ -11,14 +10,13 @@
 // once that the pick is on; the state before that (macOS, until the screen's
 // picture has begun) draws nothing, since anything drawn then is in the picture. The page
 // draws the face, the hover, the dim and the live drag cutout locally at 60fps with zero OS calls, and tells the host
-// each change of what it outlines (which reads an unread window, and is what typing without a pick asks about),
-// the start of a drag, a click, with the ids of what it outlined there, or a finished drag, in screen DIPs. The keyboard
-// never comes here: the window cannot be focused, and Escape is the host's.
-// The whole window comes first: before anything is picked the pointer outlines, and a click picks, the window under it
-// alone, lightly tinted with the rest of the screen dimmed. Once a pick stands, the elements of its window are outlined,
-// dashed and unfilled so that only the pick looks picked, and a click there narrows the pick to one; any other window is
-// still outlined, and picked, whole. A drag picks a region at any time. The overlay takes every click
-// while it is up, so the app under it never sees one.
+// each change of the window it outlines, the start of a drag, a click, with the id of the window it outlined there,
+// or a finished drag, in screen DIPs. The keyboard never comes here: the window cannot be focused, and Escape is the
+// host's.
+// A pick is a whole window or a dragged region, nothing inside a window: the pointer outlines, and a click picks, the
+// window under it, lightly tinted with the rest of the screen dimmed, while nothing is picked and while a pick stands
+// alike, so another window replaces the pick in one click. A drag picks a region at any time. The overlay takes every
+// click while it is up, so the app under it never sees one.
 "use strict";
 
 // A press that moves less than this many DIPs is a click; the main process takes the page's call (`ask/pick.ts`).
@@ -31,7 +29,7 @@ const FACE_OFFSET = { x: 16, y: 18 };
 let state = null;
 let press = null;
 let lastPoint = null;
-/** The window and element last told to the host as outlined. */
+/** The window id last told to the host as outlined (null for none), "" before the first. */
 let told = "";
 /** This press has shown the face or a pick, so the screen dims from here until the pick ends. */
 let pickShown = false;
@@ -118,7 +116,7 @@ function clampPos(el, x, y) {
 
 /**
  * Places the primary PickTag inside a picked window's bottom left, clear of the title and tool bars the pointer goes to
- * next, as much of the window as this display shows; above an element or a region, and below one whose small window
+ * next, as much of the window as this display shows; above a region, and below one whose small window
  * stands above it (`tagBelow`) or that has no room above.
  */
 function placeTargetTag(picked) {
@@ -169,34 +167,15 @@ function draw() {
   const here = picked && overlaps(picked.rect);
   target.hidden = !here;
   target.dataset.kind = picked ? picked.kind : "";
-  // A region's dashed edge is drawn in it, as the drag drew it; a window's and an element's stand around them.
+  // A region's dashed edge is drawn in it, as the drag drew it; a window's stands around it.
   if (here) place(target, picked.rect, picked.kind === "region" ? 0 : target.clientLeft || 0);
   drawDims();
   placeTargetTag(here ? picked : null);
 }
 
+/** The window under a point, front to back: what the page outlines there, and a click picks. */
 function windowAt(x, y) {
   return state.windows.find((window) => holds(window.rect, x, y)) || null;
-}
-
-/** First match in the window's pre-sorted (`area ASC, depth DESC`) elements array. */
-function elementAt(win, x, y) {
-  const list = win && Array.isArray(win.elements) ? win.elements : null;
-  if (!list || list.length === 0) return null;
-  for (let i = 0; i < list.length; i += 1) {
-    if (holds(list[i].rect, x, y)) return list[i];
-  }
-  return null;
-}
-
-/**
- * What the page outlines, and a click picks, at a point: the window under it, and an element of it only when that window
- * is the one already picked, so the first click takes the whole window and a second one inside it narrows the pick.
- */
-function outlineAt(x, y) {
-  const under = windowAt(x, y);
-  const picked = state.target && state.target.windowId;
-  return { under, el: under && picked === under.id ? elementAt(under, x, y) : null };
 }
 
 function screenPoint(event) {
@@ -230,38 +209,27 @@ function hideHover() {
 }
 
 /** Tells the host what this page outlines at the pointer, once per change; nothing when it is over no window, or left. */
-function tellOutline(under, el) {
-  const ids = [under ? under.id : null, el ? el.id : null];
-  const key = JSON.stringify(ids);
-  if (key === told) return;
-  told = key;
-  window.hidePick.pointer("outline", lastPoint ? lastPoint.x : 0, lastPoint ? lastPoint.y : 0, ids[0], ids[1]);
+function tellOutline(under) {
+  const id = under ? under.id : null;
+  if (id === told) return;
+  told = id;
+  window.hidePick.pointer("outline", lastPoint ? lastPoint.x : 0, lastPoint ? lastPoint.y : 0, id);
 }
 
 function updateHover(point) {
   if (!state || !point) return;
-  const { under, el } = outlineAt(point.x, point.y);
-  tellOutline(under, el);
-  outline(under, el);
+  const under = windowAt(point.x, point.y);
+  tellOutline(under);
+  outline(under);
   drawDims();
 }
 
-/** Draws what is outlined at the pointer: an element of the picked window as a light dashed line alone, or a window whole. */
-function outline(under, el) {
+/** Draws the window outlined at the pointer, but not the one already picked whole. */
+function outline(under) {
   if (!under) return hideHover();
-  if (el) {
-    const alreadyPicked = state.target && state.target.kind === "element" && state.target.windowId === under.id && state.target.elementId === el.id;
-    hideHover();
-    if (alreadyPicked) return;
-    hover.hidden = false;
-    hover.dataset.kind = "element";
-    place(hover, el.rect);
-    return;
-  }
   if (state.target && state.target.kind === "window" && state.target.windowId === under.id) return hideHover();
   hovered = under;
   hover.hidden = false;
-  hover.dataset.kind = "window";
   place(hover, under.rect);
   if (hoverLabel) {
     hoverLabel.textContent = `${under.app} · ${state.words.window}`;
@@ -286,7 +254,7 @@ function clear() {
 window.hidePick.onState((next) => {
   if (next === null) return clear();
   // A new press starts with no hover and no drag of the last one, and the pointer where it stood at the press, which no
-  // move has told yet; a redraw of the same one (the windows, a frame or an element tree arriving, a new target) keeps a
+  // move has told yet; a redraw of the same one (the windows, a frame arriving, a new target) keeps a
   // press in progress, so the drag still ends as a region.
   if (!state || state.session !== next.session) {
     press = null;
@@ -343,7 +311,7 @@ document.addEventListener("mousemove", (event) => {
 document.addEventListener("mouseout", (event) => {
   if (event.relatedTarget || !state || (press && press.dragging)) return;
   lastPoint = null;
-  tellOutline(null, null);
+  tellOutline(null);
   hideHover();
   drawDims();
   drawFace();
@@ -362,8 +330,8 @@ document.addEventListener("mouseup", (event) => {
   if (dragged) window.hidePick.pointer("region", press.x, press.y, point.x, point.y);
   else {
     // The click picks what this page outlines at the point, by the same test as the hover, so the two never differ.
-    const { under, el } = outlineAt(point.x, point.y);
-    window.hidePick.pointer("click", point.x, point.y, under ? under.id : null, el ? el.id : null);
+    const under = windowAt(point.x, point.y);
+    window.hidePick.pointer("click", point.x, point.y, under ? under.id : null);
   }
   press = null;
   drawFace();
