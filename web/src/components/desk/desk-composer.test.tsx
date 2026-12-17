@@ -219,6 +219,21 @@ it("lists a thread's own agent's lines alone, and stays a fixed value for an age
   expect(onAgent).toHaveBeenCalledWith("claude", "default");
 });
 
+// mission-164: an agent's kind is the id of any definition file that names `[acp]`, so a bar lists one the start panel has no row
+// for under the name its file gives it, beside the neutral mark, and picks it as it picks any other.
+it("lists an agent a definition file adds by its file's name and picks it", async () => {
+  const hermes: DeskAgent = { id: "hermes", label: "Hermes Agent", state: "ready", detail: null, signed_in: null, login_command: "hermes", models: [], efforts: [], profiles: [] };
+  const plain = AGENTS.map((agent) => ({ ...agent, profiles: [] }));
+  const onAgent = await mountBar({ agents: [...plain, hermes], usage: null, selection: { agent: "hermes", model: null, effort: null } });
+  // With no usage shown the catalog's agents take the start panel's short names; the added one has none there.
+  expect(line("claude/default")?.textContent).toBe("Claude");
+  // The neutral mark (`>_`) stands where Hide has no logo for the kind.
+  expect(line("hermes/default")?.textContent).toBe(">_Hermes Agent");
+  expect(document.body.querySelector<HTMLElement>("[data-desk-bar='agent']")!.textContent).toBe(">_Hermes Agent");
+  await act(async () => line("hermes/default")!.click());
+  expect(onAgent).toHaveBeenCalledWith("hermes", "default");
+});
+
 it("keeps a thread on an agent with no profile as a fixed value", async () => {
   await mountBar({ fixed: true, selection: { agent: "pi", model: null, effort: null } });
   expect(document.body.querySelector("[data-desk-bar-fixed]")?.textContent).toContain("Pi");
@@ -299,4 +314,17 @@ it("shows a thread's model and effort by a session bar's rule: a reply's beside 
   expect(bar("model")).toContain("Opus 5.5");
   expect(bar("model")).not.toContain("Default");
   await unmount();
+});
+
+// Every window draws this bar (the bot room, a thread, the small window, the phone): a choice naming an agent Hide does not
+// list yet (a page loaded before the agents are read) draws no agent and asks for a pick, and names it once it is listed.
+it("asks for a pick while the chosen agent is not listed yet, and names it once it is", async () => {
+  await mountBar({ agents: [], selection: { agent: "claude", model: null, effort: null, profile: null }, open: null });
+  const bar = () => document.body.querySelector("[data-desk-bar='agent']");
+  expect(bar()?.getAttribute("data-desk-bar-pick")).toBe("true");
+  expect(bar()?.getAttribute("data-desk-bar-item")).toBe("");
+  document.body.innerHTML = "";
+  await mountBar({ agents: AGENTS, selection: { agent: "claude", model: null, effort: null, profile: null }, open: null });
+  expect(bar()?.getAttribute("data-desk-bar-pick")).toBeNull();
+  expect(bar()?.getAttribute("data-desk-bar-item")).toBe("claude/default");
 });

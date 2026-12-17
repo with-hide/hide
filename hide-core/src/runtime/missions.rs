@@ -2676,7 +2676,7 @@ fn settle_closed_refusals(book: &mut crate::missions::MissionBook) {
 }
 
 /// Why automatic binding must wait. Stable tags in the low three bits of
-/// a repository notice revision (status_cells::repo_revision).
+/// a repository notice revision (status_cells::reason_revision).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum WorkerRepoIssue {
     Ledger = 1,
@@ -3011,6 +3011,9 @@ impl Runtime {
     pub(crate) fn save_missions(&mut self) {
         self.missions.book_edit = self.missions.book_edit.wrapping_add(1);
         self.desk_mission_inputs_changed();
+        // Who a held letter to a mission's worker is told to (its Conductor)
+        // may have moved (`held_letters.rs`).
+        self.held_letters.touch();
         // A reopened mission is held open until a node moves (B18); the
         // move is seen here, where every change is saved, so a node that
         // went back to work and finished again has moved even though it
@@ -7989,7 +7992,10 @@ fn node_checker_letters(
 
 /// A worker's life as its mission reads it (`coordination::life`): a
 /// worker whose pane was closed is no worker to the mission, as when its
-/// registration ended, until a reopen brings it back.
+/// registration ended, until a reopen brings it back; one whose agent moved
+/// its conversation to its own background session still works there, so the
+/// mission starts no other worker for it (a letter to it is refused
+/// `target_in_background`).
 pub(super) fn worker_life(
     record: &crate::coordination::AgentRecord,
     sleeping: &crate::coordination::RegistrationFacts,
@@ -7997,6 +8003,7 @@ pub(super) fn worker_life(
     use crate::delivery::answer::Runtime as Life;
     match crate::coordination::life(record, sleeping) {
         Life::Closed => Life::Ended,
+        Life::Background => Life::Running,
         life => life,
     }
 }

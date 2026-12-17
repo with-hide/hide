@@ -89,6 +89,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -455,6 +456,13 @@
                             "type": "string"
                         },
                         {
+                            "description": "Left open: the agent moved its conversation to its own background session, outside the pane, and the pane shows that session, another one or the agent's list of them, which closing it would not end.",
+                            "enum": [
+                                "background"
+                            ],
+                            "type": "string"
+                        },
+                        {
                             "description": "Left open: the registration is from before Hide recorded its pane's terminal, and no agent shows in the pane, so nothing proves the pane is still the registration's.",
                             "enum": [
                                 "left"
@@ -468,6 +476,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -861,6 +870,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -1307,6 +1317,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -1904,6 +1915,33 @@
             "required": [
                 "threads",
                 "more"
+            ],
+            "type": "object"
+        },
+        "desk_thread_search": {
+            "properties": {
+                "bot": {
+                    "type": "object"
+                },
+                "device_id": {
+                    "type": "object"
+                },
+                "hits": {
+                    "type": "object"
+                },
+                "next": {
+                    "type": "object"
+                },
+                "unreadable": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "bot",
+                "device_id",
+                "hits",
+                "unreadable",
+                "next"
             ],
             "type": "object"
         },
@@ -3681,7 +3719,7 @@
                     "type": "object"
                 },
                 "PsState": {
-                    "description": "The row's mark as every surface draws it (docs/status-model.md, The mark), `disconnected` for a row on a device that does not answer, `closed` for a registration whose pane was closed for Reopen closed, and `ended` for an ended registration.",
+                    "description": "The row's mark as every surface draws it (docs/status-model.md, The mark), `disconnected` for a row on a device that does not answer, `closed` for a registration whose pane was closed for Reopen closed, `background` for a registration whose agent moved its conversation to its own background session outside its pane, and `ended` for an ended registration.",
                     "enum": [
                         "turn",
                         "look",
@@ -3693,6 +3731,7 @@
                         "unknown",
                         "asleep",
                         "closed",
+                        "background",
                         "disconnected",
                         "ended"
                     ],
@@ -3794,6 +3833,13 @@
                             "description": "Another conversation runs in the pane now, so it was left open.",
                             "enum": [
                                 "other_agent"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Left open: the agent moved its conversation to its own background session, outside the pane, and the pane shows that session, another one or the agent's list of them, which closing it would not end.",
+                            "enum": [
+                                "background"
                             ],
                             "type": "string"
                         },
@@ -4070,6 +4116,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -9266,7 +9313,8 @@
                 "outbox_unavailable",
                 "participant_registering",
                 "recipient_not_agent",
-                "sender_not_registered"
+                "sender_not_registered",
+                "target_in_background"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -9347,7 +9395,8 @@
                 "outbox_unavailable",
                 "participant_registering",
                 "recipient_not_agent",
-                "sender_not_registered"
+                "sender_not_registered",
+                "target_in_background"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -13401,6 +13450,54 @@
             "rest": null
         },
         {
+            "answers": [
+                "desk_thread_search"
+            ],
+            "arguments": [
+                {
+                    "name": "words",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "thread search",
+            "options": [
+                {
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--device",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--cursor",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
             "answers": [],
             "arguments": [
                 {
@@ -13523,6 +13620,28 @@
                 "desk_thread_unsaved",
                 "thread_not_found",
                 "desk_thread_taken"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "thread topic",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "desk_topic_operator_only",
+                "desk_conversation_unreadable",
+                "thread_not_found"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -14255,7 +14374,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:770320fc6c415b8ec1fd503339b4d6cb7bfbea63de048d92bd552af1dad1b0bf",
+    "digest": "sha256:ca9a3fe4be197c6f82680956a5372d6c6d7dd9c1193caac8a131f5ac586e370c",
     "envelopes": {
         "access": {
             "answer": "value",

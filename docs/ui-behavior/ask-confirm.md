@@ -1,9 +1,9 @@
 # Ask with a hotkey: a step that is hard to undo
 
-- Code: `desktop/src/main/ask/act/final.ts`, `desktop/src/main/ask/act/finalWords.ts`, `desktop/src/main/ask/act/receipt.ts`, `desktop/src/main/ask/act/press.ts`, `desktop/src/main/ask/act/actHost.ts`, `desktop/src/main/ask/physical/takeover.ts`, `desktop/src/main/ask/physical/journal.ts`, `desktop/src/main/ask/physical/index.ts`, `web/src/ask/MiniApp.tsx`, `web/src/components/desk/bot-ask-card.tsx`, `hide-core/src/runtime/desk/ask.rs`, `hided/src/app_cli.rs`
+- Code: `desktop/src/main/ask/act/final.ts`, `desktop/src/main/ask/act/finalWords.ts`, `desktop/src/main/ask/act/press.ts`, `desktop/src/main/ask/act/actHost.ts`, `desktop/src/main/ask/physical/takeover.ts`, `desktop/src/main/ask/physical/journal.ts`, `desktop/src/main/ask/physical/index.ts`, `web/src/ask/MiniApp.tsx`, `web/src/components/desk/bot-ask-card.tsx`, `hide-core/src/runtime/desk.rs`, `hide-core/src/runtime/desk/ask.rs`, `hided/src/app_cli.rs`, `hide-desk/src/instructions.md`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
-A step in another app that sends, submits, deletes or pays is confirmed by the person once, made exactly once, and called done only when the screen shows it (operator decision of 2026-12-15).
+A step in another app that sends, submits, deletes or pays is confirmed by the person once and pressed exactly once (operator decision of 2026-12-15); whether it went is the agent's to tell from the window, not Hide's to prove (operator decision of 2026-12-17).
 Every other step is made without asking.
 How an agent reads and acts in another app, and what `hide app` answers, is [Acting inside another app](ask-window.md#acting-inside-another-app-hide-app).
 
@@ -17,7 +17,7 @@ Rule: one place decides it for every click and key, from what the press would do
 | Anything that only mentions one and leads somewhere (`결제 내역`, `게시판 목록`, `삭제된 항목`, `Payment history`) | No; told by where the act stands, last in Korean, Japanese and Chinese and first or last in English (so `Post list` is asked about), by one rule for a button, a link, a row and whatever else a reader calls it (`namedAct`) |
 | A control with no name (an arrow sign or a shortcut such as `Ctrl+Enter` is none), or one whose name could mean anything (`확인`, `완료`, `OK`, `답장`; `tellsItself`), that reaches words still to be sent | Yes; with nothing written beside it, no |
 | The yes of a dialog whose own words speak of such an act or say an amount of money, or of a window that is only such a question | Yes |
-| Return or Enter in a box with a draft, whatever the modifiers | Yes, as what the send, submit or pay button beside the box does; the key itself is pressed, never a button in its place, and since Return reached neither a front window nor one behind others on macOS and Windows (it then ends `unconfirmed` with nothing sent), every agent is told to press the button |
+| Return or Enter in a box with a draft, whatever the modifiers | Yes, as what the send, submit or pay button beside the box does; a plain Return or Enter beside one such button, not disabled, that sends this box and no other, is that button's press, asked and made as one with the same card, since the key reached neither a front window nor one behind others on macOS and Windows (it ended `unconfirmed` with nothing sent) while the button's own press does; with a modifier (Shift+Enter adds a line in most boxes), with none or several such buttons, with one disabled, or with one that would send another box too or instead (a message being edited above a composer that holds a draft), the key itself is pressed, and every agent is told to press the button |
 | Space alone or Return on a control | As a press on that control |
 | Delete or Backspace on an item, with no box in the focus | Yes |
 | Any other shortcut, even beside a draft | No |
@@ -41,7 +41,7 @@ Rule: the step is the thread's own question, so the small ask window, the conver
 - Under that stand the words that go with it exactly as they are in the boxes, each box by its name when there are several, spaces and line breaks kept; a long text scrolls in its own box, which says there is more below. For a delete it is what the row, the dialog or the part around the button says, and for a payment the part around it that says how much.
 - What could not be read is said on the card, never left out unsaid: words not read whole, words past 16,000 characters on the whole card, a password box, a message with no words, a payment with no amount, a delete with nothing that says of what (`무엇인지 읽지 못했어요. 화면에서 확인해 주세요.`).
 - A phone and an outside connection are never sent the path in a project's token (`@project(...)`), so where the words hold one the card says on every screen that a phone shows them without it.
-- Two buttons: the act's own word (보내기, 제출, 삭제, 결제, 누르기), with the key when it is made by one (`Return 키로 보내기`, Enter on Windows), and 직접 할게요.
+- Two buttons: the act's own word (보내기, 제출, 삭제, 결제, 누르기), with the key only when the key itself is pressed (`Return 키로 보내기`, Enter on Windows), never for a Return made by its button, and 직접 할게요.
   The question, both buttons and the note about hidden paths use the same interface language, the one Hide used when it wrote the question.
   Neither is the default.
 
@@ -74,20 +74,11 @@ A control only the real mouse or keyboard reaches is the person's: `마지막은
 When the app asks something of its own right then, in the same window, Hide answers it as part of the same step only when it holds words and answers alone (확인, 취소 and the like), names the very thing the card was about (`정말 ‘사진 2’를 삭제할까요?`) and otherwise only asks again (`yesOf`): by its one yes, once, while the room, the dialog and its words are still those it first showed, in the turn of the press.
 A question that names nothing, another thing or more than the one, one with anything else to press, tick or fill in (a check box, a link, an entry of a list), one with no one yes, and every question after a payment, whose amount may be another, is left unanswered, and its yes is a step of its own with a new card; a card for a question that does not say of what says that it could not be read.
 
-## What counts as done
+## After the press
 
-Rule: `보냈어요` is said only when something new on the screen shows it (`receiptOf`), in reads of the window for at most 14 seconds after the press; else `보냈는지 확인해 주세요`, and nothing is pressed again.
-
-| Step | What shows it |
-| --- | --- |
-| A message | The words in the last row of their list, which is the list of the read before the press with that one row added at its end and nothing else (its first row may have moved out of sight; times and read marks aside), in the same room, no longer in the box, in a row that says neither that it failed nor that it still goes, and told to be the person's own: the room holds no one else, the row names them as the app marks them (`김하나 (나)`), or a chat draws it against its right edge |
-| A form | The same, where what was written shows as the person's own new line, such as a comment; a page that only says it was received is left to the person |
-| A payment | Nothing: the person always checks it |
-| A delete | The item gone from its very list in the same room, while every other row stands there in the same order, in lists both reads give whole |
-| A step only the agent called final | Nothing: it is always left to the person to check |
-
-An old line with the same words, someone else's new line of the very same words, a new line nothing tells whose it is, a list read only in part, a box that only went empty, a page that only moved on or says it took something and a read that stopped short say nothing.
-The agent reads the same in the `screen step` line of its next `hide app` answer and is told to say it was done only for `done`.
+Rule: once the press went, Hide lets the window settle for 400 ms, so a question the app draws for it a moment later has finished drawing, reads it once, waits for no proof of its effect and ends the step: `done` (`보내기를 눌렀어요`) when the press's answer came back, `unconfirmed` (`보냈는지 확인해 주세요`) when it may have run (its answer was lost, or the window could not be read after it); nothing is pressed again either way.
+That one read only tells whether the app put up a question of its own (above), and whether nothing around the control changed, which the app's notes count as a press that showed no effect.
+The agent gets the outcome in the `screen step` line of its next `hide app` answer, whose read is the window as it is then (`hide app screenshot` adds a picture), and is told that `done` means pressed once, not that it went: it tells the operator what it sees there, such as the new message at the bottom, and asks them to look when it does not show or the line says `unconfirmed`; a question the app asks about it later is answered by its yes with `--final`, a card of its own.
 
 Through an app's own command or a connection Hide holds no press, so the hotkey prompt tells every agent to ask the operator once in the conversation before anything hard to undo there (`with_context` in `hide-core/src/runtime/desk.rs`, `hide-desk/src/instructions.md`).
 

@@ -165,6 +165,7 @@ fn a_turns_tool_calls_count_as_sessions_read_letters_and_starts() {
     assert_eq!(run("hide ps && hide agent list"), Step::Sessions);
     assert_eq!(run("hide thread read '#12' --before 40"), Step::Sessions);
     assert_eq!(run("hide thread list"), Step::Sessions);
+    assert_eq!(run("hide thread search 결제"), Step::Sessions);
     assert_eq!(
         run("hide letter send agent-3 --intent k --body hi"),
         Step::Letter

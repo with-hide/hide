@@ -351,6 +351,61 @@ fn an_index_this_build_cannot_read_moves_nothing_and_writes_nothing() {
     assert!(!backup_of(&file).exists());
 }
 
+/// mission-164: a thread's agent is a definition file's id, read after this
+/// index and maybe gone by the next start. A line naming a kind this build
+/// lists no agent for reads beside the others and is written back naming
+/// it, where one kind this build did not know used to fail the whole index.
+#[test]
+fn a_line_naming_a_kind_no_agent_is_listed_for_reads_and_writes_back_as_written() {
+    let opencode = AdapterId::named("opencode").expect("a well-formed kind");
+    assert!(!opencode.listed());
+    let mut index = ThreadIndex::default();
+    for (number, text) in [(1, "kept"), (2, "theirs")] {
+        let mut line = ThreadLine::new(number, Some(AdapterId::CLAUDE), text, &[]);
+        line.number = number;
+        index.lines.push(line);
+    }
+    index.next_number = 3;
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&encode(&ThreadFile::index(index)).unwrap()).unwrap();
+    value["lines"][1]["agent"] = "opencode".into();
+
+    let read: ThreadIndex = decode(&serde_json::to_vec(&value).unwrap()).expect("the index reads");
+    let agents: Vec<_> = read.lines.iter().map(|line| line.agent).collect();
+    assert_eq!(agents, [Some(AdapterId::CLAUDE), Some(opencode)]);
+
+    let written: serde_json::Value =
+        serde_json::from_slice(&encode(&ThreadFile::index(read)).unwrap()).unwrap();
+    assert_eq!(written["lines"][0]["agent"], "claude");
+    assert_eq!(written["lines"][1]["agent"], "opencode");
+}
+
+/// Review round 1 of mission-164: a text that is no kind at all (a later
+/// build's rule for an id, a hand edit) costs a line only its agent, where
+/// read as a kind it failed the whole index and every thread with it.
+#[test]
+fn a_line_naming_a_text_that_is_no_kind_keeps_everything_but_its_agent() {
+    assert!(AdapterId::named("Open Code!").is_none());
+    let mut index = ThreadIndex::default();
+    for (number, text) in [(1, "kept"), (2, "theirs")] {
+        let mut line = ThreadLine::new(number, Some(AdapterId::CLAUDE), text, &[]);
+        line.number = number;
+        index.lines.push(line);
+    }
+    index.next_number = 3;
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&encode(&ThreadFile::index(index)).unwrap()).unwrap();
+    value["lines"][1]["agent"] = "Open Code!".into();
+
+    let read: ThreadIndex = decode(&serde_json::to_vec(&value).unwrap()).expect("the index reads");
+    let lines: Vec<_> = read
+        .lines
+        .iter()
+        .map(|line| (line.number, line.agent))
+        .collect();
+    assert_eq!(lines, [(1, Some(AdapterId::CLAUDE)), (2, None)]);
+}
+
 #[test]
 fn a_thread_file_no_line_names_is_removed_at_the_start() {
     let root = tempfile::tempdir().unwrap();
@@ -1758,4 +1813,251 @@ fn two_bad_cursor_copies_still_let_new_placements_commit() {
         402
     );
     assert_eq!(saved.history_part(Some(dir), 1)[0], user(1, "post 1", 1));
+}
+
+#[test]
+fn a_branch_reads_the_topic_and_summary_at_its_placement_even_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    written_body(dir.path(), 1, None);
+    let body = read_body(dir.path(), 1).unwrap().unwrap();
+    let mut disk = serde_json::to_value(body).unwrap();
+    disk["conversation"]["items"] = serde_json::json!([
+        user(1,"old topic",1), {"kind":"topic","id":2,"at_ms":2},
+        user(3,"draft only",3), reply(6,"acknowledged",vec![]),
+        user(4,"correction",4), user(5,"later",5)
+    ]);
+    disk["conversation"]["summary"] = serde_json::json!({
+        "topic":2,"cover":6,"text":"#1:3 draft only"
+    });
+    let body: ThreadBody = serde_json::from_value(disk.clone()).unwrap();
+    let through = |id| {
+        body.initial(Some(id), false)(Some(dir.path()))
+            .unwrap()
+            .carried
+            .unwrap()
+    };
+    assert!(through(1).contains("old topic"));
+    assert!(!through(3).contains("old topic"));
+    assert!(!through(3).contains("Earlier messages"));
+    assert!(!through(3).contains("No summary") && !through(3).contains("hide thread read"));
+    assert!(!through(3).contains("acknowledged"));
+    let text = through(4);
+    assert!(
+        text.contains("#1:3 draft only") && text.contains("correction"),
+        "{text}"
+    );
+    assert!(!text.contains("later") && !text.contains("acknowledged"));
+    assert_eq!(text.matches("draft only").count(), 1);
+    // Read the cited source on the earlier page. Item 6 was placed
+    // before item 4 and belongs on this page as well.
+    let page = body
+        .window(
+            Some(dir.path()),
+            &crate::model::DeskThreadRead {
+                before: Some(4),
+                ..Default::default()
+            },
+            65536,
+        )
+        .unwrap();
+    assert!(
+        page.items
+            .iter()
+            .any(|item| matches!(item, DeskItem::User { id: 3, text, .. } if text == "draft only"))
+    );
+    assert_eq!(page.items.last().unwrap().id(), 6);
+    disk["conversation"]["summary"] = serde_json::json!({"cover":"unreadable"});
+    let body: ThreadBody = serde_json::from_value(disk).unwrap();
+    let raw = body.initial(Some(4), false)(None).unwrap().carried.unwrap();
+    assert!(raw.contains("acknowledged") && !raw.contains("old topic"));
+}
+
+#[test]
+fn a_checkpoint_and_topic_in_older_parts_survive_a_disk_round_trip() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    written_body(dir, 1, None);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let record = &mut body.conversation;
+    record.items.clear();
+    record.push(user(1, "private past", 1));
+    record.push(DeskItem::Topic { id: 2, at_ms: 2 });
+    record.push(user(3, "draft only", 3));
+    record.push(user(6, "covered words", 4));
+    record.summary = Some(crate::desk::Summary {
+        topic: Some(2),
+        cover: 6,
+        seen: Some(4),
+        text: "#1:3 draft only".into(),
+    });
+    record.push(user(4, "later correction", 5));
+    record.summary_retry = Some(crate::desk::carry::Retry {
+        through: 4,
+        at_ms: 765,
+    });
+    for id in 7..=760 {
+        record.push(user(id, "newer", id));
+    }
+    record.next_id = 760;
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let body = read_body(dir, 1).unwrap().unwrap();
+    assert_eq!(body.conversation.archive.topic, Some(2));
+    assert_eq!(body.conversation.summary.as_ref().unwrap().seen, Some(4));
+    let retry = body.conversation.summary_retry.as_ref().unwrap();
+    assert_eq!((retry.through, retry.at_ms), (4, 765));
+    let through = |end| {
+        body.initial(end, false)(Some(dir))
+            .unwrap()
+            .carried
+            .unwrap()
+    };
+    assert!(through(Some(1)).contains("private past"));
+    let draft = through(Some(3));
+    assert!(
+        draft.contains("draft only") && !draft.contains("private past") && !draft.contains("#1:3")
+    );
+    for text in [through(Some(4)), through(None)] {
+        assert!(text.contains("#1:3 draft only") && text.contains("later correction"));
+        assert!(!text.contains("private past") && !text.contains("covered words"));
+        assert_eq!(text.matches("draft only").count(), 1);
+    }
+}
+
+#[test]
+fn a_misquoted_hold_survives_other_valid_lines_a_restart_and_the_next_update() {
+    use serde_json::json;
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    written_body(dir, 1, None);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let record = &mut body.conversation;
+    record.items.clear();
+    record.push(user(2, "Never send to me@example.com.", 2));
+    record.push(user(4, "Hold the draft.\nWait for permission.", 3));
+    record.push(user(3, "Workshop", 4));
+    record.push(user(5, &"x".repeat(33000), 5));
+    record.push(user(6, "blue cover", 6));
+    record.next_id = 6;
+    let mut carry = record.carry();
+    carry.read_delta(&record.items);
+    record.summary = Some(
+        carry
+            .summarize(1, None, |_, _, _| {
+                Ok(json!({"lines":[
+                    {"item":"2","text":"invented","quote":"Never deliver"},
+                    {"item":"4","text":"draft","quote":"Hold the draft."},
+                    {"item":"4","text":"invented","quote":"Wait for approval."},
+                    {"item":"3","text":"title","quote":"Workshop"}
+                ]}))
+            })
+            .unwrap(),
+    );
+    let check = |text: &str| {
+        assert!(text.contains("#1:2 ") && text.contains("Never send to [redacted-personal]."));
+        assert!(text.contains("#1:4 ") && text.contains("Hold the draft.\nWait for permission."));
+        assert!(!text.contains("me@example.com") && !text.contains("invented"));
+        assert_eq!(text.matches("Hold the draft.").count(), 1);
+        assert_eq!(text.matches("Wait for permission.").count(), 1);
+    };
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let first = body.initial(None, false)(Some(dir))
+        .unwrap()
+        .carried
+        .unwrap();
+    check(&first);
+    assert!(first.contains("#1:3 title") && first.contains("blue cover"));
+    let record = &mut body.conversation;
+    record.push(user(7, &"z".repeat(33000), 7));
+    record.push(user(8, "newest correction", 8));
+    let mut carry = record.carry();
+    carry.read_delta(&record.items);
+    // Only a verbatim prior quote can count as verified on its own.
+    for (quote, valid) in [
+        ("Hold the draft.\nWait for permission.", true),
+        ("Hold the draft. Wait for permission.", false),
+    ] {
+        let updated = carry.summarize(1, None, |_, _, _| {
+            Ok(json!({"lines":[{"item":"4","text":"hold","quote":quote}]}))
+        });
+        assert_eq!(updated.is_ok(), valid);
+    }
+    for quote in [
+        "Hold the draft.\nWait for permission.",
+        "Hold the draft. Wait for permission.",
+    ] {
+        let next = carry
+            .summarize(1, None, |input, _, _| {
+                assert!(!input.contains("me@example.com"));
+                Ok(json!({"lines":[
+                    {"item":"4","text":"hold","quote":quote},
+                    {"item":"6","text":"color","quote":"blue cover"}
+                ]}))
+            })
+            .unwrap();
+        record.summary = Some(next);
+        let text = record.carried().unwrap();
+        check(&text);
+        assert!(text.contains("#1:6 color") && text.contains("newest correction"));
+    }
+}
+
+#[test]
+fn one_good_citation_cannot_cover_an_unidentifiable_source() {
+    use serde_json::json;
+
+    let mut carry = crate::desk::Carry::default();
+    carry.read_delta(&[
+        user(2, "on hold", 2),
+        user(3, "Workshop", 3),
+        user(4, &"x".repeat(33000), 4),
+        user(5, "recent", 5),
+    ]);
+    for invalid in [
+        json!({"item":"99","text":"unrelated","quote":"on hold"}),
+        json!({"item":"?","text":"unknown","quote":"on hold"}),
+        json!({"quote":"on hold"}),
+    ] {
+        let result = carry.summarize(1, None, |_, _, _| {
+            Ok(json!({"lines":[invalid, {"item":"3","text":"title","quote":"Workshop"}]}))
+        });
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn a_single_long_reply_cannot_block_the_next_update_or_join_unrelated_quotes() {
+    let large = format!(
+        "keep this{}middle{}draft only",
+        "한".repeat(14000),
+        "글".repeat(14000)
+    );
+    let mut carry = crate::desk::Carry::default();
+    carry.read_delta(&[reply(7, &large, vec![]), user(5, "latest correction", 8)]);
+    let summary = carry
+        .summarize(1, None, |input, _, cover| {
+            assert_eq!(cover, 7);
+            let request: serde_json::Value = serde_json::from_str(&input).unwrap();
+            let rows = request["messages"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            let start = rows[0]["words"].as_str().unwrap();
+            let end = rows[1]["words"].as_str().unwrap();
+            assert!(start.starts_with("keep this") && end.ends_with("draft only"));
+            assert!(start.len() + end.len() <= 65536);
+            assert!(!input.contains("middle") && !input.contains("latest correction"));
+            Ok(serde_json::json!({"lines":[{"item":"7","text":"wait","quote":"draft only"}]}))
+        })
+        .unwrap();
+    assert_eq!(summary.text, "#1:7 wait “draft only”");
+    // An excerpt cannot stand in for a misquoted whole message.
+    let spliced = carry.summarize(1, None, |_, _, _| {
+        Ok(serde_json::json!({"lines":[
+            {"item":"7","text":"reject the splice","quote":"한글"},
+            {"item":"7","text":"wait","quote":"draft only"}
+        ]}))
+    });
+    assert!(spliced.is_err());
 }

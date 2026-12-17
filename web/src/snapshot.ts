@@ -503,9 +503,17 @@ export type PaneChildren = {
 /**
  * Why a session is not connected: `codex_shared_server`, `started_before_hide`, `setup_needed` (fix it in Settings, no
  * Reopen), `update_agent` (the machine's copy of the agent is older than Hide's minimum; `update` says how to update it),
- * or `session_unreadable` (Hide cannot read the session, so letters and mission answers to it wait; a new session fixes it).
+ * `session_unreadable` (Hide cannot read the session, so letters and mission answers to it wait; a new session fixes it),
+ * or `in_background` (the agent moved its conversation to its own background session outside the pane, so no letter
+ * reaches it; resuming the session in the pane brings it back, no Reopen).
  */
-export type PaneConnectionReason = "codex_shared_server" | "started_before_hide" | "setup_needed" | "update_agent" | "session_unreadable";
+export type PaneConnectionReason =
+  | "codex_shared_server"
+  | "started_before_hide"
+  | "setup_needed"
+  | "update_agent"
+  | "session_unreadable"
+  | "in_background";
 
 /** `PaneConnectionSnapshot`: `reason` is present exactly when `connected` is false; `reopen` is the last Reopen of the pane. */
 export type PaneConnection = {
@@ -3567,8 +3575,12 @@ export type ProjectSuggestions = {
   global?: { path: string; unusable: GlobalInstructionUnusable | null } | null;
 };
 
-/** An agent Desk talks to over ACP, by its kind name (PRD Desk 1차, D-79); `contracts/snapshot-wire-enums.json` `desk_agent`. */
-export type DeskAgentId = "claude" | "codex" | "grok" | "pi" | "omp" | "agy";
+/**
+ * An agent Desk talks to over ACP, by its kind name (PRD Desk 1차, D-79): one of the catalog's (`contracts/snapshot-wire-enums.json`
+ * `desk_agent`) or the id of a definition file that names `[acp]`. Any other kind a store or a later build names arrives as written,
+ * and is an agent only while `desk.agents` lists it.
+ */
+export type DeskAgentId = string;
 /** `desk_agent_state`; `off` is a chosen agent Settings › Agents has since switched off. */
 export type DeskAgentState = "checking" | "ready" | "not_fetched" | "preparing" | "install_failed" | "node_missing" | "cli_missing" | "off";
 /** `desk_answered`: what a Hide Bot thread's agent did in a session's prompt: typed words, picked with Enter, or refused with Esc or Ctrl-C; which choice it picked is never named. */
@@ -3582,8 +3594,8 @@ export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** A message sent while a reply was being written, waiting for the turn before it whole: its words, chips and files (`attachments`, absent when it has none); `desk_queued_remove` takes it out, and none is in `items` until its turn starts. */
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
 export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener };
-/** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent. */
-export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "history_gap";
+/** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent; `restart_in_room`: in a bot's conversation it starts with a command that starts the agent's session over (`[desk] restart`), so it was not sent and the room starts over with `새 주제로 시작` (mission-163); `switch_failed`: the agent picked for the thread could not open, so it stays on its own agent, held, `agent` naming the one that failed. */
+export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "restart_in_room" | "switch_failed" | "history_gap";
 export type DeskLocation = "desk" | "worktree" | "checkout";
 /**
  * A model or an effort a session offers; for a model, the one a session started with it records where that is not its id
@@ -3643,6 +3655,8 @@ export type DeskItem =
    */
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
+  /** The room's new topic began here (`새 주제로 시작`, mission-163): the divider, and the boundary nothing before it is carried past. */
+  | { kind: "topic"; id: number; at_ms: number }
   /** The thread's profile changed: its next turn opens a new session in that profile's account, carrying the conversation; `name` is null for the built-in one (mission-132). */
   | { kind: "profile"; id: number; name: string | null; agent?: DeskAgentId }
   /**
@@ -4351,6 +4365,10 @@ export type DeskThreadPage = {
   choice?: ThreadChoice;
   /** A hotkey conversation's own choice in its small window's bar, which its next messages carry; absent until chosen, on every other thread and from an older core. */
   next?: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
+  /** Another agent the operator chose for the thread, which its next turn opens (mission-163); absent while it runs on its own and from an older core. */
+  switch?: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
+  /** The room's new topic was asked for while its answer runs; it stands once that answer ended. Absent otherwise and from an older core. */
+  topic_due?: true;
   /** The first post; `item` is its id, which `다시 시도` sends as `again` (the head is never among `items`). */
   head: DeskThreadHeadFlags & DeskThreadMessage;
   start?: DeskThreadMessage & { author: DeskThreadOpener; agent: DeskAgentId | null };

@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { TooltipProvider } from "../ui/tooltip";
-import { DeskRoom } from "./desk-room";
+import { DeskChatHead, DeskRoom } from "./desk-room";
 
 // Review round 1 of mission-141 open-list, R1: in a window too narrow for the left beside the thread, the thread shrinks
 // to its strip, and the thread itself stays mounted under it, hidden, since it owns what the left draws of it.
@@ -44,4 +44,19 @@ it("keeps the thread mounted, hidden, under its strip in a narrow room, and show
   const wide = await room(1600);
   expect(wide.querySelector("[data-strip]")).toBeNull();
   expect(wide.querySelector("[data-desk-side-body]")?.getAttribute("data-desk-side-body")).toBe("shown");
+});
+
+// Mission-163: the conversation's `⋯` with `Start a new topic` stands in the room's head once the room holds a conversation.
+it("puts the conversation's menu in the head only while there is a conversation to start over from", async () => {
+  const head = async (onTopic: (() => void) | null) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    roots.push(root);
+    await act(async () => root.render(<TooltipProvider><DeskChatHead onTopic={onTopic} /></TooltipProvider>));
+    return host;
+  };
+  expect((await head(null)).querySelector("[data-desk-room-more]")).toBeNull();
+  const shown = await head(() => undefined);
+  expect(shown.querySelector("[data-desk-room-more]")?.getAttribute("aria-label")).toBe("Conversation menu");
 });

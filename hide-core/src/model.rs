@@ -4123,6 +4123,11 @@ pub enum PaneConnectionReason {
     /// whose read reports turns. Neither Settings nor Reopen fixes it; a new
     /// session does.
     SessionUnreadable,
+    /// The agent moved its conversation to its own background session,
+    /// outside the pane (Claude Code's `/bg` or `←`), so no letter reaches
+    /// it (with-hide/hide#4066). Resuming the session in the pane brings it
+    /// back; Reopen is not offered, since the background session runs on.
+    InBackground,
 }
 
 /// What a Reopen of a not connected pane is doing.
@@ -11391,6 +11396,7 @@ mod wire_enum_tests {
             PaneConnectionReason::SetupNeeded,
             PaneConnectionReason::UpdateAgent,
             PaneConnectionReason::SessionUnreadable,
+            PaneConnectionReason::InBackground,
         ];
         for variant in reasons {
             match variant {
@@ -11398,7 +11404,8 @@ mod wire_enum_tests {
                 | PaneConnectionReason::StartedBeforeHide
                 | PaneConnectionReason::SetupNeeded
                 | PaneConnectionReason::UpdateAgent
-                | PaneConnectionReason::SessionUnreadable => {}
+                | PaneConnectionReason::SessionUnreadable
+                | PaneConnectionReason::InBackground => {}
             }
         }
         assert_wire(&contract, "pane_connection_reason", &reasons);
@@ -12860,10 +12867,13 @@ mod wire_enum_tests {
         );
         checked.insert("device_sign_in_kind");
 
+        // The kinds with a declared route, which every shipped page was
+        // built with; a kind a definition file adds is its file's id and
+        // is no part of the contract (mission-164).
         assert_wire(
             &contract,
             "desk_agent",
-            &hide_desk::AdapterId::all().collect::<Vec<_>>(),
+            &hide_desk::AdapterId::builtins().collect::<Vec<_>>(),
         );
         checked.insert("desk_agent");
         let states = [
@@ -12969,6 +12979,8 @@ mod wire_enum_tests {
                 DeskNotice::TurnFailed,
                 DeskNotice::AttachmentsGone,
                 DeskNotice::CommandLeftOut,
+                DeskNotice::RestartInRoom,
+                DeskNotice::SwitchFailed,
                 DeskNotice::HistoryGap,
             ],
         );

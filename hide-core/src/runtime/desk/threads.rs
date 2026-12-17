@@ -256,6 +256,12 @@ impl Default for Threads {
     }
 }
 
+fn recorded_bot(line: &ThreadLine) -> &str {
+    line.bot
+        .as_deref()
+        .unwrap_or(crate::desk::bots::DEFAULT_BOT)
+}
+
 impl Threads {
     pub(super) fn install(&mut self, store: ThreadStore, restored: ThreadsRestored) {
         let ThreadsRestored {
@@ -313,6 +319,19 @@ impl Threads {
 
     pub(super) fn lines(&self) -> impl DoubleEndedIterator<Item = &ThreadLine> {
         self.lines.values()
+    }
+
+    pub(super) fn recorded_bot(&self, thread: u64) -> Option<&str> {
+        self.line(thread).map(recorded_bot)
+    }
+
+    /// The same records may supply words to a new session or to a search.
+    /// A legacy record with no bot belongs to the default bot. An unknown
+    /// id never falls back to it as it does for display.
+    pub(super) fn history(&self, bot: &str) -> impl DoubleEndedIterator<Item = &ThreadLine> {
+        self.lines().filter(move |line| {
+            (line.source.is_none() || line.is_conversation()) && recorded_bot(line) == bot
+        })
     }
 
     pub(super) fn body(&self, number: u64) -> Option<&ThreadBody> {
@@ -795,14 +814,7 @@ impl Threads {
     ) -> Option<u64> {
         self.lines
             .values()
-            .find(|line| {
-                line.source == Some(source)
-                    && line
-                        .bot
-                        .as_deref()
-                        .unwrap_or(crate::desk::bots::DEFAULT_BOT)
-                        == bot
-            })
+            .find(|line| line.source == Some(source) && recorded_bot(line) == bot)
             .map(|line| line.number)
     }
 
@@ -1855,19 +1867,23 @@ impl Runtime {
                 .or_else(|| body.queued.first().filter(|_| !line.paused))
         });
         next.and_then(|message| message.hotkey.as_ref()?.pick.as_ref()?.agent)
-            .or(line.agent)
+            .or(line.runs_next().0)
     }
 
     pub(super) fn desk_thread_blocked(&self, line: &ThreadLine) -> Option<DeskThreadBlocked> {
-        let agent = line.agent?;
+        // Another agent chosen for the next turn is read, not the stop the
+        // old one left (mission-163 switch).
+        let (agent, profile) = line.runs_next();
+        let agent = agent?;
+        let stopped = line.switch.is_none().then_some(line.stopped).flatten();
         match self.desk_agent_state(agent) {
             DeskAgentState::Off => Some(DeskThreadBlocked::AgentOff),
             DeskAgentState::CliMissing => Some(DeskThreadBlocked::NotInstalled),
             DeskAgentState::NodeMissing => Some(DeskThreadBlocked::NodeMissing),
             DeskAgentState::InstallFailed => Some(DeskThreadBlocked::InstallFailed),
             DeskAgentState::Ready
-                if line.stopped == Some(crate::desk::thread_store::ThreadStopped::SignIn)
-                    || self.desk_login_blocked(agent, line.profile.as_deref()) =>
+                if stopped == Some(crate::desk::thread_store::ThreadStopped::SignIn)
+                    || self.desk_login_blocked(agent, profile) =>
             {
                 Some(DeskThreadBlocked::SignedOut)
             }
@@ -2325,19 +2341,28 @@ impl Runtime {
             hide_desk::instructions_digest()
         };
         let (carried, resume, retell, known) = match line {
-            Some((line, body)) => (
-                if line.is_conversation() {
-                    let mut carry = crate::desk::Carry::default();
-                    let cut =
-                        !carry.take(&body.conversation.items) || !body.conversation.archive.empty();
-                    carry.finish(cut.then_some(line.number))
-                } else {
-                    body.conversation.carried()
-                },
-                line.session.clone(),
-                line.session.is_some() && line.guide.as_deref() != Some(guide.as_str()),
-                line.profile_name.clone(),
-            ),
+            Some((line, body)) => {
+                // Another agent chosen for the thread opens a new session of
+                // its own with the handover; the old session stays the
+                // line's until that one opened (mission-163 switch).
+                let switching = line
+                    .switch
+                    .as_ref()
+                    .is_some_and(|switch| switch.agent == Some(agent));
+                let resume = line.session.clone().filter(|_| !switching);
+                (
+                    // A branch alone brings a prefix from another thread. The
+                    // seat reads its own words only after a fresh session opens.
+                    if body.conversation.items.is_empty() && body.conversation.archive.empty() {
+                        body.conversation.initial.clone()
+                    } else {
+                        None
+                    },
+                    resume.clone(),
+                    resume.is_some() && line.guide.as_deref() != Some(guide.as_str()),
+                    line.profile_name.clone().filter(|_| !switching),
+                )
+            }
             None => (None, None, false, None),
         };
         Opening {
@@ -2357,14 +2382,18 @@ impl Runtime {
         match self.desk.threads.line(thread) {
             // The latest titles and previews could repeat words placed after
             // a draft's starting message, outside the prefix it was given.
-            Some(line) if line.origin.is_some() && !line.head_is_start => {
+            Some(line)
+                if (line.origin.is_some() && !line.head_is_start)
+                    || self
+                        .desk
+                        .threads
+                        .body(thread)
+                        .is_some_and(|b| b.conversation.topic().is_some()) =>
+            {
                 hide_desk::Recent::default()
             }
-            Some(line) => {
-                let bot = self.desk.bots.owner(line.bot.as_deref()).to_owned();
-                self.desk_bot_recent_threads(&bot, Some(thread))
-            }
-            None => self.desk_recent_of(None, Some(thread)),
+            Some(line) => self.desk_bot_recent_threads(recorded_bot(line), Some(thread)),
+            None => hide_desk::Recent::default(),
         }
     }
 
@@ -2375,22 +2404,21 @@ impl Runtime {
         bot: &str,
         except: Option<u64>,
     ) -> hide_desk::Recent {
-        self.desk_recent_of(Some(bot), except)
-    }
-
-    fn desk_recent_of(&self, bot: Option<&str>, except: Option<u64>) -> hide_desk::Recent {
+        if self.desk.bots.unreadable.is_some() || self.desk.bots.list.get(bot).is_none() {
+            return hide_desk::Recent::default();
+        }
         let facts = self.desk_all_thread_facts();
         let none = Facts::default();
         let others: Vec<&ThreadLine> = self
             .desk
             .threads
-            .lines()
+            .history(bot)
             .filter(|line| Some(line.number) != except)
-            .filter(|line| bot.is_none_or(|bot| self.desk.bots.owner(line.bot.as_deref()) == bot))
+            .rev()
+            .take(hide_desk::RECENT_THREADS + 1)
             .collect();
         let threads = others
             .iter()
-            .rev()
             .take(hide_desk::RECENT_THREADS)
             .map(|line| {
                 let state = desk_thread_state(line, facts.get(&line.number).unwrap_or(&none));
@@ -3031,6 +3059,9 @@ impl Runtime {
         if self.desk.seats.get(seat).is_none_or(Seat::busy) {
             return false;
         }
+        // A divider whose turn ended before a restart stands before the
+        // next message (mission-163).
+        self.desk_place_due_topic(number);
         let Some((line, body)) = self.desk.threads.parts(number) else {
             return false;
         };
@@ -3048,7 +3079,8 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts(number) else {
             return false;
         };
-        let Some(agent) = line.agent else {
+        // The agent the operator chose for it opens with this turn.
+        let Some(agent) = line.runs_next().0 else {
             return false;
         };
         // What its sessions owe it is read with the operator's message, or
@@ -3494,6 +3526,8 @@ mod tests {
             profile: None,
             profile_name: None,
             next: None,
+            switch: None,
+            topic_due: false,
             session: None,
             guide: None,
             text: "  \n첫 줄\u{7}이에요\n둘째 줄".into(),

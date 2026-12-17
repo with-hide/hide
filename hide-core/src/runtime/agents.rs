@@ -2106,10 +2106,15 @@ impl Runtime {
                 .get(pane)
                 .is_some_and(|observation| observation.unreadable.is_some())
         };
+        let node = self.node.as_str();
+        let in_background = &self.agents_in_background;
+        let background =
+            |pane: &str, session: Option<&str>| in_background.holds(node, pane, session);
         let updates = crate::sidebar::PaneUpdates {
             update_of: &update_of,
             badged: &previous_badges,
             unreadable: &unreadable,
+            background: &background,
         };
         let mut changed = false;
         let mut reopen_scope = ReopenScope::default();

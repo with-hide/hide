@@ -21,12 +21,12 @@ import { AppNotes, appNotesFile } from "./ask/notes/appNotes";
 import { MiniWindow } from "./ask/mini/miniWindow";
 import { confirmWords, FinalJournal, HeadedAgentDesktop, runScreenStep, screenLine, SCREEN_PATH, Takeover } from "./ask/physical";
 import { coordsFor } from "./ask/coords";
-import { AskHotkey, AskSwitch, askAccelerator, askChord, askHotkeyFile, askSupported } from "./ask/hotkey";
+import { AskHotkey, AskSwitch, askHotkeyFile, askSupported } from "./ask/hotkey";
 import { HostTray, hasTray, trayIconFile, trayTemplate } from "./tray";
 import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
-import { macAppIcon, readerPicture, windowPicture } from "./ask/capture";
+import { MacWindowCapture, macAppIcon, readerPicture, windowPicture } from "./ask/capture";
 import { MacHitTester, WinHitTester } from "./ask/act/hit";
 import { Shots } from "./ask/act/shots";
 import { ProcessInstances } from "./ask/physical/instance";
@@ -96,7 +96,6 @@ if (!app.requestSingleInstanceLock()) {
     ? locateAgentDesktop({ override: env.agentDesktopPath, packaged: app.isPackaged, resourcesPath: process.resourcesPath, desktopDir: path.resolve(__dirname, ".."), platform: process.platform, arch: process.arch, exists: (file) => fs.existsSync(file) })
     : null;
   if (askSupported(process.platform) && !readerFile) log.event("ask.reader_missing", { packaged: app.isPackaged });
-  const chord = askChord(process.platform);
   let tray: HostTray | null = null;
   // The tray is there while the app stays with no window (`staysWithoutWindow`): on Windows and Linux while the hotkey is on.
   const syncTray = () => {
@@ -109,7 +108,7 @@ if (!app.requestSingleInstanceLock()) {
   };
   // In the menus only while it is on, to turn it off there too: off, only Settings › Labs names it (operator, 2026-12-15).
   const arrowItem = (): AskArrowItem | undefined => (arrow && askOn() ? { on: arrow.on, toggle: (on) => (arrow?.set(on), showMenu(current, true)) } : undefined);
-  const askItem = (): AskHotkeyItem | undefined => (askOn() ? { on: true, chord, toggle: (on) => askSwitch?.set(on) } : undefined);
+  const askItem = (): AskHotkeyItem | undefined => (askSwitch && askOn() ? { on: true, chord: askSwitch.chord, toggle: (on) => askSwitch?.set(on) } : undefined);
   app.on("before-quit", () => {
     hotkey?.stop();
     arrow?.stop();
@@ -163,7 +162,7 @@ if (!app.requestSingleInstanceLock()) {
   });
 
   // Settings asks on every system; one without the feature has no switch, so it answers none and the page is not there.
-  const shell = host.serveAskHotkey(() => askSwitch?.status() ?? null, (on) => askSwitch?.set(on));
+  const shell = host.serveAskHotkey(() => askSwitch?.status() ?? null, (on) => askSwitch?.set(on), (chord) => askSwitch?.choose(chord), (paused) => askSwitch?.pause(paused));
 
   app.whenReady().then(
     () => {
@@ -188,6 +187,7 @@ if (!app.requestSingleInstanceLock()) {
         const passThrough = (window: AdWindow) => ask?.passesMouse(window) ?? false;
         // The pictures `hide app screenshot` keeps, for this run alone: the folder is emptied as it starts.
         const shots = new Shots(path.join(app.getPath("userData"), "ask-screenshots"));
+        const macCapture = process.platform === "darwin" ? new MacWindowCapture(path.join(app.getPath("userData"), "ask-capture")) : null;
         // A window's own pixels per unit: 1 on Windows, whose unit is the pixel; its display's scale on macOS, whose unit is the point.
         const pixelsOf = (frame: AdRect) => (process.platform === "win32" ? 1 : screen.getDisplayMatching(frame).scaleFactor);
         const hitFailed = (fields: { code: number | null; timed_out: boolean }) => log.event("ask.act_hit_failed", fields);
@@ -208,11 +208,14 @@ if (!app.requestSingleInstanceLock()) {
           log,
           marker: arrow,
           notes,
-          shots: {
-            store: shots,
-            take: (window) => windowPicture(window, pixelsOf(window.bounds)),
-            fromFile: (file, window) => readerPicture(file, window.bounds, pixelsOf(window.bounds)),
-          },
+          // macOS takes the window alone with the system's capture; Windows the reader's picture first, else the app's capture of every window (the reader's picture on macOS carries the window's shadow, which is not mapped).
+          shots: macCapture
+            ? { store: shots, take: (window) => macCapture.take(window, pixelsOf(window.bounds)), stop: () => macCapture.stop() }
+            : {
+                store: shots,
+                take: (window) => windowPicture(window, pixelsOf(window.bounds)),
+                fromFile: (file, window) => readerPicture(file, window.bounds, pixelsOf(window.bounds)),
+              },
           hits: process.platform === "darwin" ? new MacHitTester(hitFailed) : process.platform === "win32" ? new WinHitTester(path.join(app.getPath("userData"), "ask-helpers"), () => readerEnvironment(env.inherited), hitFailed) : null,
         });
         // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
@@ -245,6 +248,7 @@ if (!app.requestSingleInstanceLock()) {
             runScreenStep(action, tool, {
               stop,
               hardToUndo: (window, snapshot, target, point, ask) => actHost.hardToUndo(window, snapshot, target, point, ask),
+              pictured: (held) => actHost.pictured(held),
               avoid: (point) => shownMini.avoid(point),
               cursor: () => {
                 const at = screen.getCursorScreenPoint();
@@ -280,13 +284,16 @@ if (!app.requestSingleInstanceLock()) {
           notify: (id, title, body) => host.notifyHost(id, title, body),
           windowsChanged: lastWindowCheck,
           distDir: __dirname,
-          chord,
+          chord: () => {
+            if (!askSwitch) throw new Error("the ask host speaks of the chord before the switch is made");
+            return askSwitch.chord;
+          },
           showInactive,
         });
-        hotkey = new AskHotkey(globalShortcut, askAccelerator(process.platform), askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
+        hotkey = new AskHotkey(globalShortcut, system, askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
         // The small window's page is loaded from the core before a press needs it.
         host.listenAttached(() => ask?.attached());
-        askSwitch = new AskSwitch(hotkey, chord, {
+        askSwitch = new AskSwitch(hotkey, system, {
           // The overlay and the small window are kept ready only while the chord can open them.
           on: () => {
             ask?.warm();
@@ -308,7 +315,10 @@ if (!app.requestSingleInstanceLock()) {
           },
         });
         // Only someone who had turned it on is told at launch that another app holds the chord; Settings says it on the switch's own row.
-        if (askSwitch.start() === "taken") host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+        if (askSwitch.start() === "taken") {
+          const chord = askSwitch.chord;
+          host.notifyHost("ask-hotkey-taken", language.t("native.ask.hotkeyTakenTitle", { chord }), language.t("native.ask.hotkeyTaken", { chord }));
+        }
       }
       showMenu(current, true);
       host.start();

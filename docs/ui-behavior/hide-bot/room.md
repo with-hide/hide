@@ -79,6 +79,22 @@ Typing in the conversation, a thread reply or a new post prepares the agent once
 The box shows `준비 중` and a spinner beside send until the agent is ready ([ADR 0066, Seats](../../adr/0066-hide-bot-threads.md#seats); `useDeskTyping` in `web/src/deskTyping.ts`, mission-132).
 A key in a box draws that box alone, never the conversation, its lines or the open thread's replies: the words are read where the box stands (`DraftComposer` in `web/src/DeskTalk.tsx`), and a message or a line is drawn again only when its own data changes (`sameData` in `web/src/steady.ts`); nothing the bot does, opening a thread, asking or ending, moves the keyboard, a syllable being composed, the caret, the place read or the right side (contract, the typing rules; `web/e2e/bot-talk.spec.ts`).
 
+### Another agent and a new topic
+
+The agent bar under the conversation's box and under a thread's names the agent its next turn runs on, and any agent ready on this machine can be picked there at any time (mission-163; `ThreadAgentBar` in `web/src/DeskTalk.tsx`, the phone's `useBotBar` in `web/src/mobile/BotBox.tsx`).
+Another model or effort of the same agent goes to its running session as before.
+Another agent waits for the next turn: the bar shows the one picked with `다음 메시지부터` before it, a turn under way ends on the agent it started on, and the next message opens the new agent's session with the conversation handed over ([ADR 0066](../../adr/0066-hide-bot-threads.md)); only once that session opened does the conversation say `여기부터 <agent>` and the thread run on it.
+Picking the thread's own agent again drops the wait.
+A session that cannot open leaves the thread on its agent and session: the message goes back first in line once, the box keeps its words, the line holds with the failure's notice, and `다시 시작` goes on with the agent it was on while another pick tries again.
+Messages that waited go once, a thread's question and its sessions' letters and approvals stay on its number, and the thread conducts its mission as the same thread; no other thread, and not the bot's settings, change.
+In the hotkey conversation the small window's pick works the same way at each message's own turn, and a pick of a ready agent while the old account's sign-in refusal holds it takes the waiting messages with it.
+
+`⋯` in the room's head, beside `⚙`, holds `새 주제로 시작` once the room holds a conversation (`RoomMenu` in `web/src/components/desk/desk-room.tsx`, on the phone in the room's head too, from a computer whose hello says `switch`); asking the bot plainly does the same through its `hide thread topic`.
+The room gains one divider, `새 주제로 시작` over `이전 대화와 기억은 남아 있어요. 다음 메시지부터 새 주제로 답할게요.` (`TopicLine` in `web/src/components/desk/desk-chat.tsx`): at once, or while an answer is written right after it and before the messages that waited, the box's words untouched; pressed again with nothing said since, nothing changes.
+The next message opens a new session on the same agent, model, effort and profile and is carried nothing from before the divider: no summary, no words and no recent threads; the record, Memory, preferences, threads and their results stay, a restart or another agent keeps the divider, and a thread opened from a message before it still knows the conversation up to that message.
+A message in the room whose first word is a command its agent listed and its definition names as starting the session over (`[desk] restart`) does not go: it stays with a notice pointing to `새 주제로 시작` (`restart_in_room`); the same words inside a sentence, a command the agent does not list, and any command in a work thread go as before.
+On 2026-12-17 none of Claude Code, Codex, Pi, omp, Grok and Antigravity listed such a command over ACP (Claude Code's list has no `/clear`; omp's `/handoff` compacts in place and `/fresh` resets its stream), so no definition names one yet.
+
 ### What a thread's work shows
 
 Under a thread's line, while the missions it records or the sessions it started work or wait on the operator, stand up to two lines that say so whatever its bot does, the mission's first (operator decisions 2026-12-10, mockups `child-working-9` B and `child-working-10`; `ThreadChildWork` in `web/src/components/desk/thread-child-work.tsx`, its rules in `web/src/threadChildWork.ts`): the line's own dot and words keep the rule above, so a thread whose bot rests while its sessions work keeps its still grey dot, and what moves is in its lines.
@@ -131,7 +147,8 @@ A row found by words said in it shows the line that holds them, lit, in place of
 A thread that moves while the list is read or searched stands ahead of what is still to be read, so what changed since is read by itself and none is passed over (`since`, by the core's count of changes, since two can move in one millisecond).
 A list whose connection closed is read again from its top once it is back.
 Another word or leaving the page ends the search at the part under way, and closing the window does too.
-A thread whose record could not be read whole is never taken for one without the words: the list ends in `스레드 n개는 다 읽지 못했어요` with `다시 시도`, which searches again from the top.
+If the search encounters a gap, the list ends in `스레드 n개는 다 읽지 못했어요` even when another part of the same thread matches.
+Each thread counts once across pages. `다시 시도` searches again from the top with a fresh count.
 Over the list stand the chips `전체`, each project the bot's threads worked in and `프로젝트 없음`, with how many threads each lists, once there is something to choose between; the picked one is the room's filter the core keeps (`desk.lane.bot_filters`), which a press on a project in 개요's `프로젝트` picks too.
 With nothing found the page offers `찾기 지우기`, and with no thread in the picked project `모든 프로젝트 보기`; a page that could not be read says so with `다시 시도` under the rows that came.
 A core before this call sends no `listed`: the line then says no number, and the page reads its older threads by number (`list`) and finds in their titles and lines.

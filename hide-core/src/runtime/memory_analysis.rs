@@ -2326,7 +2326,7 @@ fn record_sighted_receipts(
         if sighted.context_reset {
             match store.observe_context_reset(
                 &identity.id,
-                sighted.provider,
+                &sighted.provider,
                 &sighted.session_id,
                 sighted.offset,
             ) {
@@ -2339,7 +2339,7 @@ fn record_sighted_receipts(
             record_receipt(
                 &mut store,
                 &identity.id,
-                sighted.provider,
+                &sighted.provider,
                 &sighted.session_id,
                 true,
                 &sighted.text,
@@ -4551,6 +4551,24 @@ mod tests {
             .map(|request| request.text)
             .collect::<Vec<_>>();
         assert_eq!(requests, [typed]);
+    }
+
+    #[test]
+    fn a_closed_bot_session_is_not_analyzed_for_another_project() {
+        let fixture = Fixture::new();
+        let folder = fixture.home.join("desk/bots/b1");
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut lines = fixture.lines.clone();
+        for line in &mut lines {
+            line["cwd"] = json!(folder);
+        }
+        fixture.write(&lines);
+        fixture.answer(&[]);
+        assert!(fixture.pass(false, true).is_empty());
+        assert!(fixture.backend.inputs.lock().unwrap().is_empty());
+
+        fixture.write(&fixture.lines);
+        assert_eq!(fixture.pass(false, true), ["analyzing", "learned one"]);
     }
 
     #[test]

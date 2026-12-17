@@ -1,6 +1,8 @@
-/* The pill a hidden small window leaves (Ask with a hotkey): Hide's face, a dot while its conversation works,
-   and one or two words. It stands at the right of its see-through window, whose rest lets the mouse through
-   (`CardPointer`). Every color, radius, shadow and text size comes from generated tokens.css beside this file. */
+/* The pill the small window folds into (Ask with a hotkey): Hide's face, a dot and a few words for what its
+   conversation does, in the colour that keeps that meaning everywhere (a question waits: warning; work goes on: the
+   working colour, blinking; an answer waits unread: success), and its `×`. It stands at the right of its see-through
+   window, whose rest lets the mouse through (`CardPointer`). Every color, radius, shadow and text size comes from
+   generated tokens.css beside this file. */
 :root {
   --pill-face: 24px;
   --pill-dot: 7px;
@@ -33,7 +35,7 @@ body {
   align-items: center;
   gap: var(--spacing-sm);
   height: 36px;
-  padding: var(--spacing-xs) var(--spacing-md) var(--spacing-xs) var(--spacing-xs);
+  padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-xs);
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--popover);
@@ -59,15 +61,59 @@ body {
 }
 
 #dot {
+  flex: none;
   width: var(--pill-dot);
   height: var(--pill-dot);
   border-radius: 999px;
+}
+
+/* Only work in progress moves. */
+#pill[data-state="working"] #dot {
   background: var(--agent-working);
   animation: pill-dot 1.2s ease-in-out infinite;
 }
 
-#pill[data-working="false"] #dot {
+#pill[data-state="asking"] #dot {
+  background: var(--warning);
+}
+
+#pill[data-state="answered"] #dot {
+  background: var(--success);
+}
+
+#pill[data-state="idle"] #dot,
+#words[hidden] {
   display: none;
+}
+
+#close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  margin-left: var(--spacing-xxs);
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted-foreground);
+  cursor: default;
+}
+
+#close:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+#close svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
 }
 
 @keyframes pill-dot {

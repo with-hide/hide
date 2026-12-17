@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { askBundleText, readAskUpdate, type AskBundle } from "../../../../web/src/hostAsk";
 import type { AdNode, AdSnapshot, AdWindow } from "./agentDesktop";
 import { buildBundle, type BundleInput } from "./bundle";
-import { extractPickElements } from "./pick";
 
 // A chat window at (100, 50), 800 by 600 points, on one display, with
 // another window in front of its lower right corner. The expected bundles
@@ -194,6 +193,210 @@ describe("the ask bundle", () => {
     ]);
   });
 
+  it("keeps a window's own controls past the element cap and cuts what stands in its lists first, as in Slack's DM to oneself on Windows", () => {
+    // The window as Windows read it when the send button had no ref: each part's role, nesting, whether it takes a
+    // press (*), shows off screen (~), has the keyboard (F), is disabled (D) or picked (S); names but the window's own
+    // controls are left out (x). 97 elements showed, past the cap of 80, and the composer stands last.
+    const outline = `
+group x
+  button* x
+  button* x
+  button*~ x
+  button* x
+  group Chrome Legacy Window
+    document x
+      toolbar History Navigation
+        button* x
+        button* Back in history
+        button*D Forward in history
+        button* Show history
+        button* x
+        button* Clear search
+        button* x
+        button* x
+      group x
+        group* x
+          button* x
+          group* x
+            radiobutton*S x
+              statictext x
+              statictext x
+            menuitem* x
+        tablist x
+          tab* x
+          tab* x
+          tab*S x
+          tab* x
+          tab* x
+          tab* x
+        group x
+          group x
+            toolbar Actions
+              button* Direct messages
+              checkbox* x
+              button* New message
+            group x
+              combobox* Search query
+            list Recent conversations
+              listitem* x
+                image x
+              listitem* x
+                image x
+          slider*~ Sidebar width
+          dialog x
+            toolbar Primary view actions
+              button* Star conversation
+              button* x
+                image x
+              checkbox* Mute conversation
+              button* Search in channel
+              button* More conversation actions
+              button* Close
+            tablist x
+              tab*S Messages
+              tab* x
+              button* Add and Edit Channel Tabs
+            statictext~ x
+            statictext~ x
+            statictext~ x
+            list~ x
+              listitem*~ x
+                button*~ x
+                image~ x
+                button*~ x
+              listitem* Jump to date
+                button* Jump to date
+              listitem*~
+              listitem*~ x
+                button*~ x
+                link*~ x
+                statictext~ x
+              listitem* x
+                link* x
+                group Reactions
+                checkbox*S x
+                button* x
+              listitem* Jump to date
+                button* Jump to date
+              listitem*
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem* Jump to date
+                button* Jump to date
+              listitem*
+              listitem* x
+                button* x
+                link* x
+                statictext x
+              listitem*
+            group*
+            group composer
+              toolbar* Formatting
+                checkbox* Bold
+                checkbox* Italic
+                checkbox* Underline
+                checkbox* Strikethrough
+                button* Paragraph
+                checkbox* Link
+                checkbox* Ordered list
+                checkbox* Bulleted list
+                checkbox* Blockquote
+                checkbox* Code
+                checkbox* Code block
+                checkbox* Divider
+              textfield*F x
+                statictext x
+              toolbar Composer actions
+                button* Attach
+                checkbox*S Show formatting
+                button* Emoji
+                button* Mention someone
+                button* Record video clip
+                button* Record audio clip
+                button*D Run shortcut
+                button* Manage drafts
+                button* Send now
+                button* Schedule for later
+            button* Shift + Enter to add a new line
+        toolbar Control strip
+          button* Create new
+          button* Turn on focus mode
+          button* x
+            image x
+      group~ x
+      group`;
+    const lines = outline.split("\n").filter((line) => line.trim() !== "");
+    let at = 0;
+    const parse = (depth: number): AdNode[] => {
+      const nodes: AdNode[] = [];
+      while (at < lines.length) {
+        const line = lines[at]!;
+        const indent = line.length - line.trimStart().length;
+        if (indent < depth * 2) break;
+        const [, role, flags, name] = /^\s*([a-z]+)([*~FDS]*)(?: (.*))?$/.exec(line)!;
+        const index = at++;
+        const children = parse(depth + 1);
+        const off = flags!.includes("~");
+        const height = (at - index) * 10;
+        const states = [...(flags!.includes("F") ? ["focused"] : []), ...(flags!.includes("D") ? ["disabled"] : []), ...(flags!.includes("S") ? ["selected"] : [])];
+        nodes.push({
+          role: role!,
+          name: name === "x" ? `part ${index}` : (name ?? ""),
+          bounds: box(depth, off ? 2_000 + index * 10 : index * 10, 1_000 - depth * 2, height),
+          ...(flags!.includes("*") ? { ref_id: `@s1:e${index}`, available_actions: ["Click"] } : {}),
+          ...(role === "textfield" ? { value: "x" } : {}),
+          ...(states.length > 0 ? { states } : {}),
+          ...(children.length > 0 ? { children } : {}),
+        });
+      }
+      return nodes;
+    };
+    const frame = box(0, 0, 1_000, 1_600);
+    const tree: AdNode = { role: "window", bounds: frame, children: parse(0) };
+    const bundle = buildBundle({ ...INPUT, window: { ...WINDOW, title: "T", bounds: frame }, displays: [frame], inFront: [], snapshot: { app: "Slack", snapshot_id: "s1", complete: true, tree } });
+    expect(bundle.elements).toHaveLength(80);
+    const refOf = (text: string): string | undefined => bundle.pieces.find((piece) => piece.text === text)?.ref;
+    for (const name of ["Send now", "Attach", "Emoji", "Schedule for later", "Create new", "Back in history", "Search query"]) expect(refOf(name), name).toBeDefined();
+    expect(bundle.focus?.ref).toBe(bundle.pieces.find((piece) => piece.role === "field")?.ref);
+    // What lost its ref stands in a list, the conversation's last messages, which a scroll of that list brings back.
+    const inList = new Set<string>();
+    const walk = (node: AdNode, listed: boolean): void => {
+      if (listed && node.ref_id) inList.add(node.ref_id);
+      for (const child of node.children ?? []) walk(child, listed || node.role === "list");
+    };
+    walk(tree, false);
+    const given = new Set(bundle.elements.map((element) => element.ref));
+    const shown = (node: AdNode): AdNode[] => [...(node.ref_id && node.bounds!.y < 2_000 ? [node] : []), ...(node.children ?? []).flatMap(shown)];
+    const cut = shown(tree).filter((node) => !given.has(node.ref_id!));
+    expect(cut.every((node) => inList.has(node.ref_id!))).toBe(true);
+    expect(bundle.completeness.dropped).toMatchObject({ elements: 17 });
+    // From the list that holds the most, its oldest first: the sidebar's conversations and the newest messages keep theirs.
+    const lists = (node: AdNode): AdNode[] => [...(node.role === "list" ? [node] : []), ...(node.children ?? []).flatMap(lists)];
+    const [sidebar, messages] = lists(tree);
+    expect(shown(sidebar!).every((node) => given.has(node.ref_id!))).toBe(true);
+    const newest = shown(messages!).at(-1)!;
+    expect(given.has(newest.ref_id!)).toBe(true);
+    expect(cut.every((node) => shown(messages!).includes(node) && node.bounds!.y < newest.bounds!.y)).toBe(true);
+  });
+
   it("calls a part with no name in a region only by the words that lie in the region", () => {
     const tree: AdNode = { role: "window", bounds: box(100, 50, 800, 600), children: [{ role: "group", ref_id: "@s1:row", available_actions: ["Click"], bounds: box(100, 50, 60, 28), children: [{ role: "statictext", value: "A", bounds: box(100, 50, 50, 28) }, { role: "statictext", value: "B", bounds: box(320, 50, 30, 28) }] }] };
     const bundle = buildBundle({ ...INPUT, kind: "region", inFront: [], region: box(100, 50, 60, 28), snapshot: { ...SNAPSHOT, tree } });
@@ -322,7 +525,6 @@ describe("the ask bundle", () => {
     expect(readAskUpdate({ ...update, bundle: { ...bundle, image: { mime: "image/jpeg", data: "x" } } })).toBeNull();
     // Optional fields are checked by kind and type, so the page never meets one it cannot read.
     expect(readAskUpdate({ ...update, bundle: { ...bundle, region: {} } })).toBeNull();
-    expect(readAskUpdate({ ...update, bundle: { ...bundle, picked: { role: "button", name: "x", text: "x", bounds: { screen: [0, 0, 1, 1], window: [0, 0, 1, 1] }, fullyVisible: true } } })).toBeNull();
     expect(readAskUpdate({ ...update, bundle: { ...bundle, pieces: [{ ...bundle.pieces[0], states: "active" }] } })).toBeNull();
     expect(readAskUpdate({ ...update, bundle: { ...bundle, pieces: [{ ...bundle.pieces[0], coverage: "full" }] } })).toBeNull();
     expect(readAskUpdate({ ...update, bundle: { ...bundle, elements: [{ ...bundle.elements[0], value: 3 }] } })).toBeNull();
@@ -330,44 +532,4 @@ describe("the ask bundle", () => {
     expect(readAskUpdate({ ...update, bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } })).toBeNull();
   });
 
-  it("pins a picked element bundle (v2) with role, name, reading-order subtree text, screen/window bounds, visibility and page URL", () => {
-    const elements = extractPickElements(TREE, WINDOW.bounds, INPUT.displays, INPUT.inFront);
-    const back = elements.find((el) => el.name === "Back")!;
-    const bundle = buildBundle({ ...INPUT, kind: "element", picked: back });
-    expect(bundle.v).toBe(2);
-    expect(bundle.kind).toBe("element");
-    expect(bundle.window.url).toBe("example.com/chat");
-    expect(bundle.picked).toEqual({
-      ref: "@s1:e1",
-      role: "button",
-      name: "Back",
-      text: "Back",
-      bounds: { screen: [110, 60, 30, 20], window: [10, 10, 30, 20] },
-      fullyVisible: true,
-    });
-    expect(bundle.elements).toEqual([
-      { ref: "@s1:e1", role: "button", name: "Back", actions: ["click"], bounds: { screen: [110, 60, 30, 20], window: [10, 10, 30, 20] }, visible: true },
-    ]);
-    expect(askBundleText(bundle)).toContain('element: button @s1:e1 "Back" screen(point): 110, 60, 30, 20 window(point): 10, 10, 30, 20');
-    const update = {
-      session: "p1",
-      pick: 0,
-      icon: null,
-      preview: null,
-      maxHeight: 640,
-      picking: true,
-      folded: false,
-      state: "ready",
-      target: { kind: "element", app: "Chat", title: "Chat", element: { role: "button", name: "Back", snippet: "Back" } },
-      bundle,
-      failure: null,
-    };
-    expect(readAskUpdate(JSON.parse(JSON.stringify(update)))).toEqual(update);
-    // Element update without target.element or without bundle.picked is refused.
-    expect(readAskUpdate({ ...update, target: { kind: "element", app: "Chat", title: "Chat" } })).toBeNull();
-    expect(readAskUpdate({ ...update, bundle: { ...bundle, picked: undefined } })).toBeNull();
-    // Review O3: an element chip over a whole window's bundle, and a window chip over an element's, are refused.
-    expect(readAskUpdate({ ...update, bundle: { ...bundle, kind: "window", picked: undefined } })).toBeNull();
-    expect(readAskUpdate({ ...update, target: { kind: "window", app: "Chat", title: "Chat" } })).toBeNull();
-  });
 });

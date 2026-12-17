@@ -1067,8 +1067,9 @@ impl DeskProfileRefusal {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeskAgentSnapshot {
     pub id: AdapterId,
-    /// The catalog's name for it (`Claude Code`, `omp`).
-    pub label: &'static str,
+    /// The catalog's name for it (`Claude Code`, `omp`), or the name its
+    /// definition file gives an agent that file adds.
+    pub label: String,
     /// Whether Desk can start it: its adapter and its own CLI.
     pub state: DeskAgentState,
     /// What the state names: the Node version found, the install's last
@@ -1081,7 +1082,7 @@ pub struct DeskAgentSnapshot {
     pub signed_in: Option<bool>,
     /// The command that signs the agent in, shown with a `login_needed`
     /// notice.
-    pub login_command: &'static str,
+    pub login_command: String,
     /// The models and efforts the agent's last session offered; empty until
     /// one has opened.
     pub models: Vec<DeskChoiceSnapshot>,
@@ -1213,6 +1214,8 @@ pub const DESK_QUEUED_MAX: usize = 8;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskItem {
+    /// The next placement starts a separate conversation on the same record.
+    Topic { id: u64, at_ms: u64 },
     User {
         id: u64,
         text: String,
@@ -1547,6 +1550,7 @@ impl DeskItem {
             Self::User { id, .. }
             | Self::Reply { id, .. }
             | Self::Model { id, .. }
+            | Self::Topic { id, .. }
             | Self::Profile { id, .. }
             | Self::Handed { id, .. }
             | Self::Letter { id, .. }
@@ -1637,6 +1641,7 @@ impl DeskItem {
             Self::Model { model, effort, .. } => {
                 model.as_ref().map_or(0, String::len) + effort.as_ref().map_or(0, String::len)
             }
+            Self::Topic { .. } => 0,
             Self::Profile { name, .. } => name.as_ref().map_or(0, String::len),
             Self::Handed {
                 name,
@@ -1873,6 +1878,14 @@ pub enum DeskNotice {
     /// The message starts with a command Desk keeps from this agent (its
     /// definition's `[desk] left_out`), so it was not sent.
     CommandLeftOut,
+    /// The message starts with a command its agent listed that starts the
+    /// session over (`[desk] restart`), in the room, so it was not sent: the
+    /// room starts over with `새 주제로 시작` (mission-163).
+    RestartInRoom,
+    /// The agent the operator picked for the thread could not open its
+    /// session (mission-163): the thread stays on its own agent, held, and
+    /// `다시 시작` goes on there while another pick tries again.
+    SwitchFailed,
     /// An older part of this conversation could not be read.
     HistoryGap,
     /// A notice this build no longer makes or does not know, read from a
@@ -3029,6 +3042,9 @@ pub enum DeskThreadCall {
     /// A thread deleted for good with its conversation; the sessions it
     /// started keep running as the operator's own.
     Delete(DeskThreadDelete),
+    /// `새 주제로 시작` from a bot room's more menu (mission-163): the room's
+    /// next message starts a new topic, its record and Memory kept.
+    Topic(DeskThreadTopic),
     /// A thread a window names to open with nothing sent (the small window's
     /// ⌘Enter on an empty box, mission-156): refused for a gone one, and its
     /// bot's kept side moves to it, so a window opened after this lands on
@@ -3373,8 +3389,8 @@ pub struct DeskThreadsPage {
     /// How far the threads had changed when this was answered, which a
     /// later read takes as `since`; counted anew by each core that starts.
     pub rev: u64,
-    /// The threads a find could not read whole, on none of whose read words
-    /// it found anything: the words may still be in them.
+    /// Threads where the search encountered a gap. A readable part of
+    /// the same thread may also have supplied a hit.
     pub unreadable: Vec<u64>,
 }
 
@@ -3410,6 +3426,14 @@ pub struct DeskThreadCancel {
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadStop {
     pub thread: u64,
+}
+
+/// The bot whose room starts a new topic, the default bot's when none.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadTopic {
+    #[serde(default)]
+    pub bot: Option<String>,
 }
 
 /// What ■ gave back: the operator's message that began the turn when the
@@ -3533,6 +3557,15 @@ pub struct DeskThreadPage {
     /// (`ThreadLine::next`); none until chosen and on every other thread.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<DeskSelection>,
+    /// Another agent the operator chose for the thread, which its next turn
+    /// opens (`ThreadLine::switch`, mission-163); none while it runs on its
+    /// own. A window that does not know it draws the thread's agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch: Option<DeskSelection>,
+    /// The room's new topic asked for while its answer runs, which stands
+    /// once that answer ended (`ThreadLine::topic_due`, mission-163).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub topic_due: bool,
     /// The model and the effort its box's bar shows, each with where it came
     /// from: `model` and `effort` as picked, else what its session's records
     /// name ([`crate::model::ThreadChoice::of`], the rule a pane's session
@@ -3677,6 +3710,14 @@ pub enum DeskThreadCommand {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
     },
+    /// Words in one local bot's room and work threads. A seat supplies
+    /// its own bot, other callers name one explicitly.
+    Search {
+        words: String,
+        bot: Option<String>,
+        device: Option<String>,
+        cursor: Option<String>,
+    },
     /// A thread's first post and its newest replies within
     /// [`DESK_THREAD_READ_BYTES`], those before item `before` when given,
     /// or the oldest after item `after` (B8). A `device` names the machine
@@ -3733,6 +3774,10 @@ pub enum DeskThreadCommand {
     Stop {
         thread: u64,
     },
+    /// The room's agent starts a new topic the operator asked for plainly
+    /// (`hide thread topic`, mission-163): only in a turn that carries the
+    /// operator's message, its divider standing once that turn ended.
+    Topic {},
     /// The caller's thread asks the operator (`DeskItem::Ask`): only a
     /// Hide Bot thread's agent, in its own thread, offering `options` as
     /// the card's choices, about one of its own sessions when it names its
@@ -3756,6 +3801,20 @@ impl DeskThreadCommand {
                 bot.as_ref().is_none_or(|bot| !bot.is_empty())
                     && limit.is_none_or(|limit| (1..=DESK_THREAD_LIST_MAX).contains(&limit))
             }
+            Self::Search {
+                words,
+                bot,
+                device,
+                cursor,
+            } => {
+                !words.trim().is_empty()
+                    && !words.chars().any(char::is_control)
+                    && words.chars().count() <= DESK_FIND_CHARS
+                    && [bot, device, cursor]
+                        .into_iter()
+                        .flatten()
+                        .all(|s| !s.trim().is_empty())
+            }
             Self::Read {
                 thread,
                 before,
@@ -3770,7 +3829,7 @@ impl DeskThreadCommand {
                     && crate::delivery::valid_key(intent)
             }
             Self::Stop { thread } => *thread > 0,
-            Self::Bots {} => true,
+            Self::Bots {} | Self::Topic {} => true,
             Self::Send {
                 text,
                 files,

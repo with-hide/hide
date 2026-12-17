@@ -24,9 +24,6 @@ const BESIDE: readonly (readonly [FinalKind, RegExp])[] = [
 /** A label that says yes to what a dialog asks. */
 const YES = /^(ok|okay|yes|confirm|continue|proceed|확인|예|네|계속|계속하기|はい|確認|続ける|是|确定|確定|确认|继续)$/;
 
-/** Words beside a new line that say it did not go, or still goes: any of them leaves it not known. */
-const NOT = words("not|no|never|cannot|can't|won't|didn't|isn't|wasn't|couldn't|unable|unpaid|unsent|undelivered|error|fail|failed|failure|invalid|required|retry|try again|denied|declined|rejected|cancel|canceled|cancelled|pending|sending|waiting|processing", "오류|실패|못했|못 했|못하|않|없습니다|안 ?(됐|되|돼)|미(결제|발송|전송|제출|완료|접수)|다시 시도|재전송|재시도|입력해|필수|대기|취소|거절|보내는 중|전송 ?중|처리 ?중|エラー|失敗|できません|ません|もう一度|再送|キャンセル|送信中|错误|失败|重试|重发|无法|取消|未(支付|发送|提交)|发送中");
-
 export const plain = (label: string | undefined): string => (label ?? "").replace(/[\u200b\ufeff]/g, "").replace(/\s+/g, " ").trim().toLowerCase();
 
 /** A label alone, without the shortcut a button adds to it and the ending Korean puts after the act. */
@@ -121,6 +118,3 @@ const standing = (name: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}]|\\p{N}
 export const namesOne = (said: string, names: readonly string[]): boolean => names.some((name) => /[\p{L}\p{N}]/u.test(name) && standing(name).test(flat(said)));
 
 export const saysYes = (label: string | undefined): boolean => YES.test(plain(label));
-
-/** Whether `said` takes back or leaves open that a step was done: a failure, a wait, a no. */
-export const saysNot = (said: readonly string[]): boolean => said.some((one) => NOT.test(plain(one)));

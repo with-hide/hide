@@ -8,15 +8,24 @@
 // turns' going as a later one begins; `MAX_SHOTS` in all, oldest dropped
 // first, a file whose removal failed counted until it goes (principle 15);
 // the folder is emptied when the host starts, when Ask with a hotkey is
-// turned off and when the app quits.
+// turned off and when the app quits. With each picture go what a press at a
+// place is held to (`held.ts`): its pixels, packed without loss, and the way
+// it was taken; `MAX_SHOT_PIXEL_BYTES` of them in all, oldest dropped first.
 
 import fs from "node:fs";
 import path from "node:path";
 import type { AdRect } from "../agentDesktop";
 import type { PhysicalPoint } from "./contract";
+import { packPixels, type KeptPixels } from "./held";
 
 /** Pictures kept at once, across conversations. */
 export const MAX_SHOTS = 16;
+/**
+ * The packed pixels of every picture kept, at most: a window's picture packs
+ * to well under 1 MB (mostly flat colour), a photo's to a few MB; past this
+ * the oldest pictures go, and a picture larger alone is kept with none other.
+ */
+export const MAX_SHOT_PIXEL_BYTES = 64 * 1024 * 1024;
 /**
  * How long a picture is kept: a conversation that ends, or is deleted,
  * starts no next turn, and its last pictures go at this age. A point is
@@ -24,11 +33,14 @@ export const MAX_SHOTS = 16;
  */
 export const SHOT_LIFE_MS = 30 * 60_000;
 
-/** One picture as the capture gave it: JPEG bytes, its size, and the part of the screen it shows in the act's unit (`AskImage.area`). */
-export type Picture = { jpeg: Buffer; width: number; height: number; area: AdRect };
+/** One picture as the capture gave it: JPEG bytes, its size, the part of the screen it shows in the act's unit (`AskImage.area`), and its pixels as taken, before the JPEG, four bytes each (`held.ts`). */
+export type Picture = { jpeg: Buffer; width: number; height: number; area: AdRect; bitmap: Buffer };
+
+/** How a picture was taken, so the one a press compares it with is taken the same way: the reader's picture of the window, or the host's own capture (`take`: the system's capture of the window on macOS, the app's capture of every window elsewhere). */
+export type ShotWay = "reader" | "app";
 
 /** A kept picture: whose and of what it is, where it is, and where on the screen it shows. */
-export type Shot = Picture & {
+export type Shot = Omit<Picture, "bitmap"> & KeptPixels & {
   id: string;
   /** When it was kept, on the store's clock. */
   at: number;
@@ -36,6 +48,7 @@ export type Shot = Picture & {
   conversationId: string;
   turn: number | undefined;
   window: { id: string; pid: number; bounds: AdRect };
+  way: ShotWay;
 };
 
 /** Why a picture is not one a point may go by. */
@@ -68,6 +81,7 @@ export class Shots {
   constructor(
     private readonly dir: string,
     private readonly now: () => number = Date.now,
+    private readonly pixelBytes = MAX_SHOT_PIXEL_BYTES,
   ) {
     this.clear();
   }
@@ -78,11 +92,13 @@ export class Shots {
    * earlier turns go too, and past `MAX_SHOTS` the oldest. Throws, keeping
    * nothing, when files it could not remove fill the cap.
    */
-  keep(picture: Picture, conversationId: string, turn: number | undefined, window: Shot["window"]): Shot {
+  keep(picture: Picture, conversationId: string, turn: number | undefined, window: Shot["window"], way: ShotWay): Shot {
     this.sweep();
     this.expire();
     this.drop(this.kept.filter((one) => one.conversationId === conversationId && (one.turn !== turn || (one.window.id === window.id && one.window.pid === window.pid))));
-    while (this.kept.length > 0 && this.kept.length + this.left.length >= MAX_SHOTS) this.drop([this.kept[0]!]);
+    const packed = packPixels(picture.bitmap);
+    const bytes = () => this.kept.reduce((sum, one) => sum + one.packed.length, packed.length);
+    while (this.kept.length > 0 && (this.kept.length + this.left.length >= MAX_SHOTS || bytes() > this.pixelBytes)) this.drop([this.kept[0]!]);
     if (this.left.length >= MAX_SHOTS) throw new Error("shots_full");
     this.seq += 1;
     const id = `shot-${Date.now().toString(36)}-${this.seq}`;
@@ -94,10 +110,16 @@ export class Shots {
       this.drop([], [file]);
       throw error;
     }
-    const shot: Shot = { ...picture, id, at: this.now(), path: file, conversationId, turn, window: { id: window.id, pid: window.pid, bounds: { ...window.bounds } } };
+    const shot: Shot = { jpeg: picture.jpeg, width: picture.width, height: picture.height, area: picture.area, packed, id, at: this.now(), path: file, conversationId, turn, window: { id: window.id, pid: window.pid, bounds: { ...window.bounds } }, way };
     this.kept.push(shot);
     this.arm();
     return shot;
+  }
+
+  /** The picture `id`, whoever's it is: a screen step allowed later is held to the picture its click was pointed in. */
+  get(id: string): Shot | undefined {
+    this.expire();
+    return this.kept.find((one) => one.id === id);
   }
 
   /** The conversation's picture `id`, whatever window or turn it is of. */

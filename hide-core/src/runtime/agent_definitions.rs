@@ -172,9 +172,15 @@ pub(crate) fn settle_and_hand_off(
     let changed = guard.settle_agent_definitions(home, read);
     // The whole table at once, from the read just settled: which kinds are
     // copies of a built-in agent here (`hide_agent_adapter::adapter`).
-    if let Some(state) = guard.agent_definitions.as_ref() {
+    let moved = if let Some(state) = guard.agent_definitions.as_ref() {
         hide_agent_adapter::replace_copies(&state.catalog.definitions);
-    }
+        // And which name `[acp]`: the agents Hide Bot talks to beside the
+        // catalog's (`hide_desk::AdapterId`).
+        hide_desk::replace_added(&state.catalog.definitions)
+    } else {
+        hide_desk::AddedMoved::default()
+    };
+    let changed = guard.desk_agents_settled(&moved) || changed;
     let handoff = guard.agent_definitions_for_engine();
     drop(guard);
     if let Some((engines, catalog)) = handoff {

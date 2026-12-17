@@ -593,9 +593,22 @@ export function serializeChord(chord: Chord): string {
 }
 
 export function parseChord(text: string): Chord | null {
+  return parseChordOf(text, BINDABLE_CODE);
+}
+
+// A chord any app on the system answers to (Hide & Peek's) may also end on
+// Space, which no window chord uses and the default takes.
+const GLOBAL_CODE = /^(Space|Key[A-Z]|Digit[0-9]|Enter|Tab|Backquote|Minus|Equal|BracketLeft|BracketRight|Backslash|Semicolon|Quote|Comma|Period|Slash|Arrow(Up|Down|Left|Right))$/;
+
+/** A stored global chord, in `serializeChord`'s form, or null when it is not one. */
+export function parseGlobalChord(text: string): Chord | null {
+  return parseChordOf(text, GLOBAL_CODE);
+}
+
+function parseChordOf(text: string, codes: RegExp): Chord | null {
   const parts = text.split("+");
   const code = parts.pop() ?? "";
-  if (!BINDABLE_CODE.test(code)) return null;
+  if (!codes.test(code)) return null;
   const chord: Chord = { code };
   for (const part of parts) {
     if (part !== "ctrl" && part !== "alt" && part !== "shift" && part !== "meta") return null;
@@ -670,10 +683,16 @@ export function serializeMacosChord(chord: Chord): string | null {
  * registry's own numbered commands hold them, so a pane chord bound onto one
  * is refused as that command's, by name.
  */
-const MACOS_RESERVED: readonly Chord[] = ["Tab", "KeyQ", "KeyH", "KeyM", "KeyS", "KeyW", "Comma"].map((code) => ({ code, meta: true }));
+const MACOS_RESERVED: readonly Chord[] = [
+  ...["Tab", "KeyQ", "KeyH", "KeyM", "KeyS", "KeyW", "Comma"].map((code) => ({ code, meta: true })),
+  // Spotlight, Finder's search and the input source switch: only a global chord can end on Space.
+  { code: "Space", meta: true },
+  { code: "Space", meta: true, alt: true },
+  { code: "Space", ctrl: true },
+];
 
-/** Chords Windows and Linux keep from the desktop app: the window switcher. */
-const PC_RESERVED: readonly Chord[] = [{ code: "Tab", alt: true }, { code: "Tab", alt: true, shift: true }];
+/** Chords Windows and Linux keep from the desktop app: the window switcher, and for a global chord the window menu and the input method's switch. */
+const PC_RESERVED: readonly Chord[] = [{ code: "Tab", alt: true }, { code: "Tab", alt: true, shift: true }, { code: "Space", alt: true }, { code: "Space", ctrl: true }];
 
 /** The key a command's chord is stored under in `host`'s set. */
 export function storedKey(id: CommandId, host: HostKind): string {
@@ -741,7 +760,8 @@ export type BindingProblem =
   | { code: "modifier"; modifier: "desktop_mac" | "desktop_pc" | "browser_mac" | "browser_pc" }
   | { code: "mac_reserved" | "system_reserved" | "terminal_copy" | "terminal_paste"; chord: string }
   | { code: "browser_reserved"; chord: string; macos: boolean }
-  | { code: "conflict"; chord: string; commandId: CommandId };
+  | { code: "conflict"; chord: string; commandId: CommandId }
+  | { code: "peek"; chord: string };
 
 /**
  * Why `chord` cannot become `id`'s binding on `host` in `registry`, or null
@@ -751,7 +771,7 @@ export type BindingProblem =
  * desktop host's rules are the macOS set's own, with ⌘ read as Ctrl+Shift
  * off macOS.
  */
-export function bindingProblem(id: CommandId, chord: Chord, registry: readonly Command[], host: HostKind, system: KeySystem): BindingProblem | null {
+export function bindingProblem(id: CommandId, chord: Chord, registry: readonly Command[], host: HostKind, system: KeySystem, peek: Chord | null = null): BindingProblem | null {
   const shown = displayChord(chord, system);
   if (system === "pc" && chord.meta) return { code: "system_key" };
   if (host === "electron") {
@@ -767,6 +787,13 @@ export function bindingProblem(id: CommandId, chord: Chord, registry: readonly C
     if (!chord.meta && !chord.ctrl && !chord.alt) return { code: "modifier", modifier: system === "mac" ? "browser_mac" : "browser_pc" };
     if (isChromeReserved(chord, system)) return { code: "browser_reserved", chord: shown, macos: system === "mac" };
   }
+  // Hide & Peek's chord, which every app hands to Hide first (`globalChordProblem`): a window chord on it would never run.
+  if (peek && chordEquals(chord, peek)) return { code: "peek", chord: shown };
+  return heldProblem(chord, shown, registry, host, system, id);
+}
+
+/** What `chord` would take from the window: a terminal's copy or paste, or another command's chord in `registry` on `host`. */
+function heldProblem(chord: Chord, shown: string, registry: readonly Command[], host: HostKind, system: KeySystem, id: CommandId | null): BindingProblem | null {
   if (chordEquals(chord, modChord(TERMINAL_COPY, system))) return { code: "terminal_copy", chord: shown };
   if (chordEquals(chord, modChord(TERMINAL_PASTE, system))) return { code: "terminal_paste", chord: shown };
   const taken = registry.find((command) => {
@@ -775,6 +802,25 @@ export function bindingProblem(id: CommandId, chord: Chord, registry: readonly C
   });
   if (taken) return { code: "conflict", chord: shown, commandId: taken.id };
   return null;
+}
+
+/**
+ * Why `chord` cannot be the chord every app on the system hands to Hide
+ * (Hide & Peek's, `desktop/src/main/ask/hotkey.ts`), or null when it can, in
+ * the same words as a window chord's refusal: the Windows or Super key, a key
+ * outside the bindable ones and Space, no ⌘, ⌃ or ⌥ (Ctrl or Alt), a chord
+ * the system keeps, and one the desktop window's `registry` already runs,
+ * since the global chord would take it from the window. `registry` empty
+ * leaves that last check out, for a side that has no window's set.
+ */
+export function globalChordProblem(chord: Chord, registry: readonly Command[], system: KeySystem): BindingProblem | null {
+  const shown = displayChord(chord, system);
+  if (system === "pc" && chord.meta) return { code: "system_key" };
+  if (!GLOBAL_CODE.test(chord.code)) return { code: "browser_key" };
+  if (!chord.meta && !chord.ctrl && !chord.alt) return { code: "modifier", modifier: system === "mac" ? "browser_mac" : "browser_pc" };
+  if (system === "mac" && MACOS_RESERVED.some((reserved) => chordEquals(reserved, chord))) return { code: "mac_reserved", chord: shown };
+  if (system === "pc" && PC_RESERVED.some((reserved) => chordEquals(reserved, chord))) return { code: "system_reserved", chord: shown };
+  return heldProblem(chord, shown, registry, "electron", system, null);
 }
 
 export type EffectiveRegistry = { registry: readonly Command[]; diagnostic: string | null };

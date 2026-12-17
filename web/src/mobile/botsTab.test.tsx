@@ -1974,10 +1974,11 @@ it("finds a thread by any words exchanged in it on a computer that looks for the
     await act(async () => { await new Promise((done) => setTimeout(done, 250)); });
     const [finds, findsOutside] = calls().slice(-2);
     expect(finds!.call).toEqual({ threads: { bot: "deploy", outside: false, find: "harvest moon", from: null } });
-    await answer({ ok: true, value: { rows: [row(3, at(2000))], hits: [{ thread: 3, item: 9, text: "the harvest moon rises" }], next: null, rev: 1, unreadable: [] } }, finds!.request_id);
+    await answer({ ok: true, value: { rows: [row(3, at(2000))], hits: [{ thread: 3, item: 9, text: "the harvest moon rises" }], next: null, rev: 1, unreadable: [3] } }, finds!.request_id);
     await answer({ ok: true, value: { rows: [], hits: [], next: null, rev: 1, unreadable: [] } }, findsOutside!.request_id);
     expect(items("[data-phone-bot-found]")).toEqual(["3"]);
     expect(q('[data-phone-bot-item="3"]')!.textContent).toContain("the harvest moon rises");
+    expect(q("[data-phone-bot-unreadable]")?.getAttribute("data-phone-bot-unreadable")).toBe("1");
     await click('[data-phone-bot-item="3"] button');
     expect(phone.store.usePhone.getState()).toMatchObject({ threadOpen: 3, talkSeek: { thread: 3, item: 9 } });
     const asked = calls().length;
@@ -1991,6 +1992,11 @@ it("finds a thread by any words exchanged in it on a computer that looks for the
     await lose();
     await reconnect(frame(2));
     expect(calls().slice(-2).map((one) => one.call)).toEqual([false, true].map((outside) => ({ threads: { bot: "deploy", outside, find: "harvest moon", from: null } })));
+    const [again, other] = calls().slice(-2);
+    await answer({ ok: true, value: { rows: [row(3, at(2000))], hits: [{ thread: 3, item: 9, text: "the harvest moon rises" }], next: null, rev: 2, unreadable: [] } }, again!.request_id);
+    await answer({ ok: true, value: { rows: [], hits: [], next: null, rev: 2, unreadable: [] } }, other!.request_id);
+    expect(items("[data-phone-bot-found]")).toEqual(["3"]);
+    expect(q("[data-phone-bot-unreadable]")).toBeNull();
   } finally {
     await unmount();
   }

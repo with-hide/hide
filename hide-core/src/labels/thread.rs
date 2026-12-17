@@ -163,6 +163,7 @@ pub(crate) fn events_after(
             | DeskItem::Job { .. }
             | DeskItem::Notice { .. }
             | DeskItem::Model { .. }
+            | DeskItem::Topic { .. }
             | DeskItem::Profile { .. }
             | DeskItem::Approval { .. } => {}
         }

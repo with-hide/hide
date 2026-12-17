@@ -258,7 +258,9 @@ pub(crate) struct ThreadLine {
     pub at_ms: u64,
     pub last_at_ms: u64,
     /// The agent the thread runs to its end (D-10); none only for thread 1
-    /// moved from a `desk.json` that named none, until its first reply.
+    /// moved from a `desk.json` that named none, until its first reply, and
+    /// for a line that named a text that is no kind at all ([`kind_or_none`]).
+    #[serde(deserialize_with = "kind_or_none")]
     pub agent: Option<AdapterId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -280,6 +282,20 @@ pub(crate) struct ThreadLine {
     /// thread.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub next: Option<crate::model::DeskSelection>,
+    /// Another agent the operator chose for the thread, its profile, model
+    /// and effort beside it, that its next turn opens (mission-163 switch):
+    /// `agent`, `model`, `profile`, `session` and `stopped` stay the old
+    /// agent's until that session opened, so an open that fails leaves the
+    /// thread where it was ([`ThreadLine::runs_next`]). Kept across a
+    /// restart; an older Hide reads past it and stays on the old agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<crate::model::DeskSelection>,
+    /// The room's new topic asked for while a turn ran (`새 주제로 시작`):
+    /// its divider is placed once the turn ended, after its reply and
+    /// before the messages waiting behind it (mission-163). An older Hide
+    /// reads past it and places none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub topic_due: bool,
     /// The thread's ACP session, told Hide Bot's guide, loaded again on its
     /// next start (D-08).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -667,6 +683,8 @@ impl ThreadLine {
             profile: None,
             profile_name: None,
             next: None,
+            switch: None,
+            topic_due: false,
             session: None,
             guide: None,
             text: text[..end].to_owned(),
@@ -932,11 +950,24 @@ impl ThreadLine {
     /// process stopped under it or its agent refused it for the sign-in
     /// (`다시 시작` or a reply to it answers that, and for the sign-in a turn
     /// of its agent answered in any thread, `desk_signed_in`).
+    /// A stop is the old agent's: another agent chosen for the next turn
+    /// (`switch`) is not held by it.
     pub(crate) fn held(&self) -> bool {
-        matches!(
-            self.stopped,
-            Some(ThreadStopped::Process | ThreadStopped::SignIn)
-        )
+        self.switch.is_none()
+            && matches!(
+                self.stopped,
+                Some(ThreadStopped::Process | ThreadStopped::SignIn)
+            )
+    }
+
+    /// The agent and profile the thread's next turn runs on: the one the
+    /// operator chose for it while it waits to open (`switch`), else its
+    /// own.
+    pub(crate) fn runs_next(&self) -> (Option<AdapterId>, Option<&str>) {
+        match &self.switch {
+            Some(switch) => (switch.agent, switch.profile.as_deref()),
+            None => (self.agent, self.profile.as_deref()),
+        }
     }
 
     /// What the line alone says is still to do: a message to go to its
@@ -1314,6 +1345,25 @@ fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(bytes)
+}
+
+/// A line's agent as written, and none for a text that is no kind at all (a
+/// later build's rule for an id, a hand edit), said in the log: read as a
+/// kind it failed the whole index, and every thread with it.
+fn kind_or_none<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<AdapterId>, D::Error> {
+    let Some(kind) = Option::<String>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    let agent = AdapterId::named(&kind);
+    if agent.is_none() {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.thread_agent_left_out",
+        }));
+    }
+    Ok(agent)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {

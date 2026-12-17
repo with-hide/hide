@@ -8,11 +8,10 @@
 // elements with bounds, whether each showed on the screen, and, past a cap,
 // a fixed drop order with every drop counted.
 
-import { ASK_BUNDLE_VERSION, ASK_LIMITS, ASK_TEXT_BUDGET, askBundleText, askPieceLine, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPickedElement, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
+import { ASK_BUNDLE_VERSION, ASK_LIMITS, ASK_TEXT_BUDGET, askBundleText, askPieceLine, type AskBounds, type AskBundle, type AskElement, type AskImage, type AskList, type AskPiece, type AskRect } from "../../../../web/src/hostAsk";
 import type { AdNode, AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 import { ENTRY_ROLES, PAGE_ROLES, ROWS_ROLES } from "./act/find";
 import { clickable } from "./act/press";
-import { findNodeByPath, type PickElement } from "./pick";
 import { area, intersect } from "./rect";
 import { CONTROL_ROLES, foldRole, nodeRole, ownText, repeatsInnerText, shownAtPress } from "./roles";
 
@@ -39,7 +38,7 @@ const NOTED_LISTS = 10;
 const FULL_COVERAGE = 0.8;
 
 export type BundleInput = {
-  kind: "window" | "region" | "element";
+  kind: "window" | "region";
   unit: "point" | "pixel";
   capturedAt: number;
   /** When the window's tree was read. */
@@ -54,8 +53,6 @@ export type BundleInput = {
   inFront: readonly AdRect[];
   /** Region picks only, on the whole screen, in `unit`. */
   region?: AdRect;
-  /** Element picks only: the hit-tested element resolved from `snapshot.tree`. */
-  picked?: PickElement;
   image: AskImage | null;
   imageState: AskBundle["completeness"]["image"];
   textState: AskBundle["completeness"]["text"];
@@ -124,6 +121,17 @@ function landsOn(element: AdNode, panes: ReadonlySet<AdNode>): AdNode | undefine
 
 const unnamed = (node: AdNode): boolean => clean(node.name) === "" && clean(node.description) === "";
 
+/** The parts of `tree` that stand inside a list, each with the nearest list it stands in: one walk, for the whole read. */
+function listedOf(tree: AdNode): ReadonlyMap<AdNode, AdNode> {
+  const listed = new Map<AdNode, AdNode>();
+  const walk = (node: AdNode, list: AdNode | undefined): void => {
+    if (list) listed.set(node, list);
+    for (const child of node.children ?? []) walk(child, ROWS_ROLES.has(node.role) ? node : list);
+  };
+  walk(tree, undefined);
+  return listed;
+}
+
 /** The parts of `tree` that hold a list or a page somewhere inside them: one walk, for the whole read. */
 function panesOf(tree: AdNode): ReadonlySet<AdNode> {
   const panes = new Set<AdNode>();
@@ -161,28 +169,16 @@ function wraps(node: AdNode, panes: ReadonlySet<AdNode>): boolean {
   return isOffered(only, nodeRole(only), ROWS_ROLES.has(nodeRole(node)), panes) || wraps(only, panes);
 }
 
-/** Whether any ancestor along `path` in `tree` is a `webarea` (so element subtrees keep web-list semantics). */
-function ancestorInWeb(tree: AdNode, id: string): boolean {
-  if (!id) return tree.role === "webarea";
-  let current: AdNode | undefined = tree;
-  if (current.role === "webarea") return true;
-  for (const part of id.split(".")) {
-    current = current?.children?.[Number(part)];
-    if (!current) return false;
-    if (current.role === "webarea") return true;
-  }
-  return false;
-}
-
 export function buildBundle(input: BundleInput): AskBundle {
   const win = input.window.bounds;
   const region = input.region;
-  const picked = input.kind === "element" ? input.picked : undefined;
   const dropped: Record<string, number> = {};
   const drop = (reason: string, count = 1) => (dropped[reason] = (dropped[reason] ?? 0) + count);
   const lists: AskList[] = [];
   const pieces: Drafted[] = [];
   const elements: AskElement[] = [];
+  // The elements that stand in a list, with that list (`listedOf`).
+  const inLists = new Map<AskElement, AdNode>();
   let focus: AskBundle["focus"] = null;
 
   // A text past its cap keeps its first characters and an ellipsis, within the cap, and the cut is counted.
@@ -260,6 +256,8 @@ export function buildBundle(input: BundleInput): AskBundle {
       if (value) element.value = cut(value, ASK_LIMITS.valueChars);
       if (kept.length > 0) element.states = kept;
       elements.push(element);
+      const list = listed.get(node);
+      if (list) inLists.set(element, list);
       if (states.includes("focused")) focus = { ref: element.ref, role: element.role, name: element.name, value: element.value ?? "" };
       piece = { role: element.role, text: cut(text, ASK_LIMITS.pieceChars), depth, ref: element.ref, bounds: element.bounds, visible, structural: false, ...coverage };
       if (element.value) piece.value = element.value;
@@ -283,12 +281,10 @@ export function buildBundle(input: BundleInput): AskBundle {
     // A part with no line of its own passes on the words above it, so a label two parts down is said once too.
     for (const child of kids) visit(child, below, control ? text : piece ? "" : labelAbove, web, ROWS_ROLES.has(role), offered ?? outer);
   };
-  const root = picked ? findNodeByPath(input.snapshot.tree, picked.id) : input.snapshot.tree;
-  // The element was found in this same snapshot, so its path always resolves; one that does not is a host bug, not a smaller pick.
-  if (!root) throw new Error("the picked element is not in the snapshot it was found in");
+  const root = input.snapshot.tree;
   const panes = panesOf(root);
-  const rootInWeb = picked ? ancestorInWeb(input.snapshot.tree, picked.id) : false;
-  visit(root, 0, "", rootInWeb, false, null);
+  const listed = listedOf(root);
+  visit(root, 0, "", false, false, null);
 
   // Over a cap: what did not show goes first, from the top, then the oldest lines from the top, never the newest at
   // the bottom, where a composer and the latest messages sit; a window whose text is all off screen keeps its newest.
@@ -315,13 +311,29 @@ export function buildBundle(input: BundleInput): AskBundle {
     return without(low);
   };
   const kept = trim(prune(pieces), (piece) => piece.text.length + (piece.value?.length ?? 0), ASK_LIMITS.textChars, "over_budget");
-  // Over the element cap: what did not show goes first, from the end, then the end of the list (report-round3-context).
+  // Over the element cap: what did not show goes first, from the end; then what stands in a list, a scroll of which
+  // brings it back, from the list that holds the most, its oldest first (from the top), as the text cap keeps a
+  // chat's newest lines; then the end of the rest. A window's own controls outside every list (a composer's send, its
+  // toolbars, its tabs) are reached no other way, and the composer stands last in a chat window.
   const shownElements = [...elements];
   while (shownElements.length > ASK_LIMITS.elements) {
     const hidden = shownElements.findLastIndex((element) => !element.visible);
     if (hidden < 0) break;
     shownElements.splice(hidden, 1);
     drop("offscreen_elements");
+  }
+  const perList = new Map<AdNode, number>();
+  for (const element of shownElements) {
+    const list = inLists.get(element);
+    if (list) perList.set(list, (perList.get(list) ?? 0) + 1);
+  }
+  while (shownElements.length > ASK_LIMITS.elements && perList.size > 0) {
+    const [longest] = [...perList].reduce((most, one) => (one[1] > most[1] ? one : most));
+    shownElements.splice(shownElements.findIndex((element) => inLists.get(element) === longest), 1);
+    const left = perList.get(longest)! - 1;
+    if (left > 0) perList.set(longest, left);
+    else perList.delete(longest);
+    drop("elements");
   }
   if (shownElements.length > ASK_LIMITS.elements) {
     drop("elements", shownElements.length - ASK_LIMITS.elements);
@@ -350,24 +362,9 @@ export function buildBundle(input: BundleInput): AskBundle {
     completeness: { source: "accessibility", complete: input.snapshot.complete, lists: noted.slice(0, NOTED_LISTS), dropped, text: input.textState, image: input.imageState },
   };
   if (region) bundle.region = { screen: rect(region), window: rect({ ...region, x: region.x - win.x, y: region.y - win.y }) };
-  if (picked) {
-    const lines = kept
-      .map((piece) => (piece.value && piece.value !== piece.text ? (piece.text ? `${piece.text}: ${piece.value}` : piece.value) : piece.text))
-      .filter((line) => line.length > 0);
-    const subtreeText = lines.length > 0 ? lines.join("\n") : picked.snippet || picked.name;
-    const pickedElement: AskPickedElement = {
-      ...(picked.ref ? { ref: picked.ref } : {}),
-      role: picked.role,
-      name: cut(picked.name, ASK_LIMITS.nameChars),
-      text: cut(subtreeText, ASK_LIMITS.textChars),
-      bounds: { screen: rect(picked.bounds), window: rect({ ...picked.bounds, x: picked.bounds.x - win.x, y: picked.bounds.y - win.y }) },
-      fullyVisible: picked.fullyVisible,
-    };
-    bundle.picked = pickedElement;
-  }
   // Last, once: the text a conversation is handed (`askBundleText`) is cut to its budget, well under the core's cap,
   // by the same order as the text cap (what did not show, then the oldest), and its notes say how much went.
-  const head = utf8Bytes(askBundleText({ ...bundle, pieces: [], ...(bundle.picked ? { picked: { ...bundle.picked, text: "" } } : {}) })) + NOTE_BYTES;
+  const head = utf8Bytes(askBundleText({ ...bundle, pieces: [] })) + NOTE_BYTES;
   const fitted = trim(kept, (piece) => utf8Bytes(askPieceLine(published(piece))) + 1, ASK_TEXT_BUDGET - head, "over_bytes");
   if (fitted !== kept) bundle.pieces = fitted.map(published);
   return bundle;

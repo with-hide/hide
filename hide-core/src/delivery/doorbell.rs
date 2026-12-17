@@ -122,6 +122,11 @@ pub(crate) enum Hold {
     /// The operator's own words wait in the pane's line: they go first, and
     /// the bell at the rest after the turn they start (PRD desk-queue D-13).
     Queued,
+    /// The agent moved its conversation to its own background session,
+    /// outside its pane (`Runtime::in_background`): what the pane shows is
+    /// not its conversation, so nothing is typed there, and the store ends
+    /// its letters (with-hide/hide#4066).
+    Background,
 }
 
 impl Hold {
@@ -164,6 +169,7 @@ impl Hold {
             Self::ComposerUnreadable => "composer_unreadable",
             Self::Rides => "rides_next_handover",
             Self::Queued => "operator_line_first",
+            Self::Background => "in_background",
         }
     }
 }
@@ -560,13 +566,15 @@ pub(crate) struct Doorbell {
     /// into a working pane moves nothing, so that pane is belled again, for a
     /// later letter, once the letter it rang for has left `pending`.
     rung: HashMap<String, Rung>,
-    /// The panes whose last bell try found no composer on the screen
-    /// (`Hold::ComposerUnreadable`), with the recipient it was tried for:
-    /// one bell names every letter waiting there, so each letter of that
-    /// recipient that waits behind the tried one is held for the same, also
-    /// while the tried one sits out its backoff. Pruned to the pending
-    /// letters of that same recipient.
-    unreadable: HashMap<String, Actor>,
+    /// The panes whose last bell try the screen held, with the recipient it
+    /// was tried for and the hold: text in the composer (`Hold::Draft`) or no
+    /// composer on the screen (`Hold::ComposerUnreadable`). One bell names
+    /// every letter waiting there, so each letter of that recipient that
+    /// waits behind the tried one is held for the same, also while the tried
+    /// one sits out its backoff, and its sender is told as the tried one's is
+    /// (`runtime/held_letters.rs`). Pruned to the pending letters of that
+    /// same recipient.
+    screen_held: HashMap<String, (Actor, Hold)>,
     /// Why each letter waits, logged once per change.
     held: HashMap<String, Hold>,
     /// The composer reads made for panes held on a possible draft.
@@ -847,7 +855,7 @@ impl Doorbell {
         });
         // Kept only while a pending letter waits for that same recipient: a
         // pane whose agent changed starts over.
-        self.unreadable.retain(|pane, actor| {
+        self.screen_held.retain(|pane, (actor, _)| {
             pending.iter().any(|letter| {
                 &letter.recipient.pane_id == pane && letter.recipient.same_identity(actor)
             })
@@ -953,13 +961,17 @@ impl Doorbell {
             if !targets.insert(pane.clone()) {
                 // Behind the letter the pane's bell is tried for: the screen
                 // that held that bell holds this letter too.
-                if self
-                    .unreadable
+                let behind = self
+                    .screen_held
                     .get(pane)
-                    .is_some_and(|actor| actor.same_identity(&letter.recipient))
-                {
-                    self.hold(&letter.id, pane, Hold::ComposerUnreadable);
-                } else if self.held.get(&letter.id) == Some(&Hold::ComposerUnreadable) {
+                    .filter(|(actor, _)| actor.same_identity(&letter.recipient))
+                    .map(|(_, hold)| *hold);
+                if let Some(hold) = behind {
+                    self.hold(&letter.id, pane, hold);
+                } else if matches!(
+                    self.held.get(&letter.id),
+                    Some(Hold::Draft | Hold::ComposerUnreadable)
+                ) {
                     self.held.remove(&letter.id);
                 }
                 continue;
@@ -1036,7 +1048,7 @@ impl Doorbell {
                 Ok(Outcome::Rung(route)) => {
                     self.held.remove(&letter.id);
                     self.tried.remove(&letter.id);
-                    self.unreadable.remove(pane);
+                    self.screen_held.remove(pane);
                     self.rung.insert(
                         pane.clone(),
                         Rung {
@@ -1049,11 +1061,11 @@ impl Doorbell {
                 }
                 Ok(Outcome::Held(reason)) => {
                     self.hold(&letter.id, pane, reason);
-                    if reason == Hold::ComposerUnreadable {
-                        self.unreadable
-                            .insert(pane.clone(), letter.recipient.clone());
+                    if matches!(reason, Hold::Draft | Hold::ComposerUnreadable) {
+                        self.screen_held
+                            .insert(pane.clone(), (letter.recipient.clone(), reason));
                     } else {
-                        self.unreadable.remove(pane);
+                        self.screen_held.remove(pane);
                     }
                     self.tried.insert(
                         letter.id.clone(),
@@ -1075,7 +1087,7 @@ impl Doorbell {
                     };
                     crate::diagnostic!(json!({"component":"delivery","kind":"doorbell.failed",
                         "letter_id":letter.id,"pane_id":pane,"code":code,"maybe_typed":typed}));
-                    self.unreadable.remove(pane);
+                    self.screen_held.remove(pane);
                     record(
                         client,
                         &letter.id,
@@ -2078,11 +2090,11 @@ impl NotClear {
 /// an agent with a composer declaration shows its composer empty now, since
 /// a delayed state update may cover a key the draft record has not seen
 /// (docs/delivery.md, Reading the composer). `forced` reads the composer of
-/// every kind, so one with no declaration is not clear, and takes text an
-/// agent may draw unmarked for its own while nothing reached the pane since
-/// its last submission, as the core observes the pane once the screen is
-/// read (`composer::unless_agents_own`). A refusal is held and tried again
-/// on the caller's bounded retry.
+/// every kind, so one with no declaration is not clear. Text in the
+/// composer is the agent's own while nothing reached the pane since its
+/// last submission, as the core observes the pane once the screen is read
+/// (`composer::unless_agents_own`), for every letter, forced or not. A
+/// refusal is held and tried again on the caller's bounded retry.
 fn clear_to_type(
     owner: &Mutex<Runtime>,
     engine: &dyn Engine,
@@ -2098,15 +2110,11 @@ fn clear_to_type(
         return Ok(Ok(()));
     }
     let read = super::composer::clear(engine, &observed.raw_pane_id, &observed.actor.kind);
-    let read = if forced {
-        super::composer::unless_agents_own(read, &observed.actor, || {
-            owner
-                .lock()
-                .is_ok_and(|guard| guard.untouched_since_submission(&observed.actor))
-        })
-    } else {
-        read
-    };
+    let read = super::composer::unless_agents_own(read, &observed.actor, || {
+        owner
+            .lock()
+            .is_ok_and(|guard| guard.untouched_since_submission(&observed.actor))
+    });
     Ok(read.map_err(NotClear::Composer))
 }
 
@@ -2507,7 +2515,10 @@ mod tests {
             answered_at_unix_ms: 0,
             observed_at_unix_ms: 0,
             hook_submit_at_unix_ms: 0,
-            hide_typed_at_unix_ms: 0,
+            hide_typings: 0,
+            submitted: None,
+            at_work: None,
+            writes_in_flight: 0,
             session: None,
             thread: None,
             host_scope: None,
@@ -3943,48 +3954,274 @@ mod tests {
         assert_eq!(bell.reads(), 2, "after its composer is read again");
     }
 
-    /// The same prediction refuses `--force` wherever its author cannot be
-    /// known: a key, a `hide pane send` or Hide's own typing reached the
-    /// pane since its last submission, or no prompt hook ran in this core's
-    /// life, as after a restart. A draft in a composer whose declaration
-    /// names the agent's own drawings is refused however quiet the pane.
+    /// The same text refuses `--force` wherever its author cannot be known:
+    /// a key, a `hide pane send` or Hide's own typing reached the pane since
+    /// its last submission, or no prompt hook ran in this core's life, as
+    /// after a restart. For omp's prediction, and for Claude Code's
+    /// suggestion drawn with no dim cell, the screen with-hide/hide#4054
+    /// reported, which the composer reads as text.
     #[test]
     fn a_forced_letter_over_text_whose_author_cannot_be_known_is_refused() {
         use crate::runtime::delivery::tests::observe_turn_ended;
-        type Since = fn(&mut Runtime, u64);
-        let cases: [(&str, &'static str, &str, Since); 5] = [
-            ("a key", "omp", OMP_PREDICTED, |runtime, hook| {
+        for (kind, screen) in [("omp", OMP_PREDICTED), ("claude", CLAUDE_TAKEN)] {
+            for (name, since) in someone_may_have_typed() {
+                let bell = Bell::of_kind(kind, screen);
+                let hook = now() - 5_000;
+                {
+                    let mut guard = bell.runtime.lock().unwrap();
+                    observe_turn_ended(&mut guard, "recipient", hook);
+                    since(&mut guard, hook);
+                }
+                let before = letters(&bell);
+                assert_eq!(
+                    send_through_core(&bell, "recipient", "forced", true),
+                    Err("composer_not_empty".to_owned()),
+                    "{kind}: {name}"
+                );
+                assert_eq!(
+                    letters(&bell),
+                    before,
+                    "{kind}: {name}: nothing is recorded"
+                );
+                assert!(bell.typed().is_empty(), "{kind}: {name}: nothing is typed");
+            }
+        }
+    }
+
+    /// Lays on a pane something that reached it after its last prompt hook,
+    /// which ran at the time given.
+    type Since = fn(&mut Runtime, u64);
+
+    /// What can have put text in a pane's composer since a prompt hook of
+    /// its own session took it, each laid on a pane whose last such hook ran
+    /// at the time given.
+    fn someone_may_have_typed() -> [(&'static str, Since); 4] {
+        [
+            ("a key", |runtime, hook| {
                 runtime.note_delivery_key_at("recipient", hook + 10);
             }),
-            ("a pane send", "omp", OMP_PREDICTED, |runtime, _| {
+            ("a pane send", |runtime, _| {
                 let fence = runtime.input_fence("recipient").unwrap();
                 runtime.note_pane_send_write("recipient", fence);
             }),
-            ("Hide's typing", "omp", OMP_PREDICTED, |runtime, _| {
+            ("Hide's typing", |runtime, _| {
                 runtime.note_hide_typing("recipient");
             }),
-            ("a restart", "omp", OMP_PREDICTED, |runtime, _| {
+            ("a restart", |runtime, _| {
                 crate::runtime::delivery::tests::observe_after_restart(runtime, "recipient");
             }),
-            ("a Codex draft", "codex", CODEX_DRAFT, |_, _| {}),
-        ];
-        for (name, kind, screen, since) in cases {
+        ]
+    }
+
+    /// with-hide/hide#4054, as the operator decided on 2026-12-16: text in
+    /// the composer of an agent at rest is the agent's own while nothing
+    /// reached its pane since a prompt hook of its own session took the
+    /// composer, however the screen draws it, and an ordinary letter's bell
+    /// is typed over it, as a forced one is. The report's screen, Claude
+    /// Code's suggestion with no dim cell, held such a letter for 80
+    /// minutes; a Codex composer holding text goes the same way.
+    #[test]
+    fn a_letter_is_typed_over_text_no_one_can_have_typed_since_the_agents_last_prompt() {
+        use crate::runtime::delivery::tests::observe_turn_ended;
+        for (kind, screen) in [("claude", CLAUDE_TAKEN), ("codex", CODEX_DRAFT)] {
             let bell = Bell::of_kind(kind, screen);
-            let hook = now() - 5_000;
+            let start = now();
+            observe_turn_ended(
+                &mut bell.runtime.lock().unwrap(),
+                "recipient",
+                start - 60_000,
+            );
+            let mut doorbell = Doorbell::default();
+            let ((), logged) = crate::diagnostics::capture(|| {
+                doorbell.pass(&bell.runtime, &bell.client, &AtomicBool::new(false), start)
+            });
+            assert_eq!(bell.typed().len(), 1, "{kind}: the bell is typed");
+            assert_eq!(bell.reads(), 1, "{kind}: right after its composer is read");
+            assert!(
+                logged
+                    .iter()
+                    .any(|record| record["kind"] == "composer.agents_own"
+                        && record["pane_id"] == "recipient"
+                        && record.get("text").is_none()),
+                "{kind}: the text taken as the agent's own is logged, without its words"
+            );
+        }
+    }
+
+    /// The safety side of the same rule: wherever someone may have typed the
+    /// text, an ordinary letter waits and nothing is typed over it.
+    #[test]
+    fn a_letter_waits_over_text_someone_may_have_typed() {
+        use crate::runtime::delivery::tests::observe_turn_ended;
+        for (name, since) in someone_may_have_typed() {
+            let bell = Bell::of_kind("claude", CLAUDE_TAKEN);
+            let start = now();
             {
                 let mut guard = bell.runtime.lock().unwrap();
-                observe_turn_ended(&mut guard, "recipient", hook);
-                since(&mut guard, hook);
+                observe_turn_ended(&mut guard, "recipient", start - 60_000);
+                since(&mut guard, start - 60_000);
             }
-            let before = letters(&bell);
-            assert_eq!(
-                send_through_core(&bell, "recipient", "forced", true),
-                Err("composer_not_empty".to_owned()),
-                "{name}"
-            );
-            assert_eq!(letters(&bell), before, "{name}: nothing is recorded");
+            let mut doorbell = Doorbell::default();
+            bell.pass(&mut doorbell, start);
             assert!(bell.typed().is_empty(), "{name}: nothing is typed");
+            assert!(
+                doorbell.held.contains_key(&bell.letter),
+                "{name}: the letter waits"
+            );
         }
+    }
+
+    /// #4077 review, finding 1: a key the core saw after the agent's last
+    /// prompt counts as input whatever time its screen or device stamped it
+    /// with. One stamped before the prompt by a clock that runs behind the
+    /// core's still holds the letter, and nothing is typed over the text.
+    #[test]
+    fn a_key_seen_after_the_prompt_holds_the_letter_whatever_its_clock_says() {
+        use crate::runtime::delivery::tests::observe_turn_ended;
+        let bell = Bell::of_kind("claude", CLAUDE_TAKEN);
+        let start = now();
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            observe_turn_ended(&mut guard, "recipient", start - 120_000);
+            // Reported after the prompt, stamped a minute before it.
+            guard.note_delivery_key_at("recipient", start - 180_000);
+        }
+        let mut doorbell = Doorbell::default();
+        bell.pass(&mut doorbell, start);
+        assert!(bell.typed().is_empty(), "nothing is typed over the text");
+        assert!(doorbell.held.contains_key(&bell.letter), "the letter waits");
+    }
+
+    /// #4077 review, finding 2: a `hide pane send` notes its write as input
+    /// only once the engine answers, while its text may stand in the
+    /// composer from the moment it is written. A letter's bell is never
+    /// typed into that pane meanwhile, and the write counts as input after
+    /// it, also when the engine call unwinds instead of answering.
+    #[test]
+    fn a_letter_waits_while_a_pane_send_is_writing_into_its_pane() {
+        use crate::runtime::delivery::tests::observe_turn_ended;
+        use std::sync::mpsc;
+        for unwinds in [false, true] {
+            let bell = Bell::of_kind("claude", CLAUDE_SUGGESTED);
+            let start = now();
+            observe_turn_ended(
+                &mut bell.runtime.lock().unwrap(),
+                "recipient",
+                start - 120_000,
+            );
+            let (placed, landed) = mpsc::channel::<()>();
+            let (release, released) = mpsc::channel::<()>();
+            let released = Mutex::new(released);
+            let screen = Arc::clone(&bell.screen);
+            // The send's own engine: the text is on the pane's screen before
+            // the engine answers, and the answer waits for the test.
+            let writer = crate::engine::fake::FakeEngine::start(move |method, _| match method {
+                "send_text" => {
+                    *screen.lock().unwrap() = CLAUDE_TAKEN.into();
+                    placed.send(()).unwrap();
+                    // Bounded, so a test that failed before the release
+                    // ends instead of holding its thread.
+                    let _ = released
+                        .lock()
+                        .unwrap()
+                        .recv_timeout(Duration::from_secs(30));
+                    assert!(!unwinds, "the engine call unwinds after the text landed");
+                    crate::engine::fake::reply(())
+                }
+                other => panic!("a send only writes its text, got {other}"),
+            });
+            let mut prepared = {
+                let guard = bell.runtime.lock().unwrap();
+                let context = guard
+                    .workspace_control_query(
+                        crate::node::TEST_NODE,
+                        "sender",
+                        crate::workspace_control::Query::Info,
+                    )
+                    .unwrap()
+                    .context;
+                guard
+                    .prepare_pane_command(
+                        crate::node::TEST_NODE,
+                        "sender",
+                        &context,
+                        crate::pane_command::PaneCommand::Send {
+                            pane: "recipient".into(),
+                            text: Some("half a line".into()),
+                            keys: Vec::new(),
+                            enter: false,
+                            paste: false,
+                        },
+                    )
+                    .unwrap()
+            };
+            prepared.engine = Some(writer.engine());
+            prepared.runtime = Arc::downgrade(&bell.runtime);
+            let mut doorbell = Doorbell::default();
+            std::thread::scope(|scope| {
+                let sending = scope.spawn(move || prepared.run());
+                landed
+                    .recv_timeout(Duration::from_secs(30))
+                    .expect("the send's text reaches the pane");
+                bell.pass(&mut doorbell, start);
+                assert!(
+                    bell.typed().is_empty(),
+                    "unwinds {unwinds}: while it writes"
+                );
+                release.send(()).unwrap();
+                assert_eq!(sending.join().is_err(), unwinds);
+            });
+            bell.pass(&mut doorbell, start + RETRY_LIMIT_MS);
+            assert!(bell.typed().is_empty(), "unwinds {unwinds}: after it");
+        }
+    }
+
+    /// with-hide/hide#4054: a letter its recipient's input box holds is never
+    /// silent. Once it has waited the two minutes a pane's waiting mark
+    /// rests, its sender is given the letter's cell saying why, standing
+    /// while the letter waits.
+    #[test]
+    fn a_letter_held_by_its_recipients_input_box_is_told_to_its_sender() {
+        use crate::runtime::delivery::tests::{observe_turn_ended, observed};
+        let bell = Bell::of_kind("claude", CLAUDE_TAKEN);
+        let start = now();
+        {
+            let mut guard = bell.runtime.lock().unwrap();
+            observe_turn_ended(&mut guard, "recipient", start - 60_000);
+            // Someone typed into the pane after its last prompt.
+            guard.note_delivery_key_at("recipient", start - 50_000);
+        }
+        let mut doorbell = Doorbell::default();
+        bell.pass(&mut doorbell, start);
+        assert!(bell.typed().is_empty());
+        assert_eq!(doorbell.held.get(&bell.letter), Some(&Hold::Draft));
+        let told = |guard: &mut Runtime| {
+            let ledger = guard.delivery_state().unwrap();
+            let sender = observed(guard, "sender").actor;
+            let key = crate::runtime::status_recipient(Some(&*ledger), &sender);
+            let subject = format!("letter:{}", bell.letter);
+            guard
+                .take_status_of(&key, Some(&*ledger), None)
+                .into_iter()
+                .filter(|cell| cell.subject == subject)
+                .collect::<Vec<_>>()
+        };
+        let mut guard = bell.runtime.lock().unwrap();
+        guard.drive_held_letters(start);
+        assert!(
+            told(&mut guard).is_empty(),
+            "not before the waiting mark's rest"
+        );
+        guard.drive_held_letters(start + WAITING_MARK_REST_MS);
+        let cells = told(&mut guard);
+        assert_eq!(cells.len(), 1);
+        assert!(
+            cells[0].line.starts_with("Your report letter")
+                && cells[0].line.contains("input box holds text"),
+            "{}",
+            cells[0].line
+        );
+        assert!(!cells[0].news, "it stands while the letter waits");
     }
 
     /// A key that reaches omp's pane between the send and the doorbell's

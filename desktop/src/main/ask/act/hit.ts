@@ -47,7 +47,8 @@ const NEAR = 2;
 /** Parts read up from the one at the place, at most. */
 const MAX_PARTS = 64;
 
-const near = (a: AdRect, b: AdRect): boolean => Math.abs(a.x - b.x) <= NEAR && Math.abs(a.y - b.y) <= NEAR && Math.abs(a.width - b.width) <= NEAR && Math.abs(a.height - b.height) <= NEAR;
+/** Whether two readers place the same part at `a` and `b`. */
+export const near = (a: AdRect, b: AdRect): boolean => Math.abs(a.x - b.x) <= NEAR && Math.abs(a.y - b.y) <= NEAR && Math.abs(a.width - b.width) <= NEAR && Math.abs(a.height - b.height) <= NEAR;
 
 /** Whether `frame` is the window's own frame as listed, within what two readers may differ by. */
 export const sameWindow = (frame: AdRect, listed: AdRect): boolean => near(frame, listed);

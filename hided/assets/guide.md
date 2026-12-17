@@ -35,7 +35,8 @@ hide inbox
 - `request` asks and waits for a reply; `block` says you cannot go on without one; `progress` is an interim report, such as a plan, and ends nothing: to an agent that waits on no answer of yours it rings no bell and reaches it with its next letter or `hide inbox`, so anything it has to act on is a `request` or `block`, while an agent that waits on your answer (your child whose turn asks you, or one whose `request` or `block` to you is still open) takes any letter of yours at once as that answer, woken if it sleeps; `report` says the work is finished and ends your parent's watch on you.
 - Send `progress` at a plan, a change of direction, or before a long wait, not at every step: the recipient reads only your newest three in full.
 - A recipient that is working reads a letter after five minutes of its work; `--now` hands it over at its next tool call instead, so keep `--now` for what cannot wait.
-- `--force` puts the letter into the recipient's input now, even while it works, and keeps it as a letter with its reply and retry. Hide reads the recipient's input first: while someone is typing there the send is refused with `composer_not_empty`, and one it cannot read as empty with `composer_unconfirmed`; nothing is typed or recorded then, so send it again without `--force`. Someone who starts typing just before Hide types it keeps their text, and the letter waits as one sent with `--now`. Sending a waiting letter again with the same intent, kind and body and `--force` makes no second letter: that letter is forced after the same read, or the send is refused with the same codes and the letter keeps waiting. One forced already is read the same way and gets nothing more. One its recipient already took is answered as it stands.
+- `--force` puts the letter into the recipient's input now, even while it works, and keeps it as a letter with its reply and retry. Hide reads the recipient's input first: while someone is typing there the send is refused with `composer_not_empty`, and one it cannot read as empty with `composer_unconfirmed`; text there when nothing reached the pane since the recipient's last prompt, such as its own suggestion, is the agent's and is typed over; nothing is typed or recorded then, so send it again without `--force`. Someone who starts typing just before Hide types it keeps their text, and the letter waits as one sent with `--now`. Sending a waiting letter again with the same intent, kind and body and `--force` makes no second letter: that letter is forced after the same read, or the send is refused with the same codes and the letter keeps waiting. One forced already is read the same way and gets nothing more. One its recipient already took is answered as it stands.
+- A letter its recipient's input box holds for two minutes, because text someone may have typed stands there or its pane is too narrow to show it, comes back to you as a Hide status line that says so; the letter still waits, and only the operator can clear it. A mission's Conductor gets the same line for a letter to its worker.
 - A prompt that begins with 🦉 is Hide waking you for a letter: the letter comes with it, and `hide inbox` shows it if it did not; answer with `hide letter reply`.
 - Letters come as one bundle: each sender's questions and blocks in full, its newest three other letters in full, and older ones folded into one line you open with `hide letter show <id>`. Taking the bundle takes the folded letters too; an agent with no prompt hook takes it with the one `hide inbox ack <bundle>` that `hide inbox` prints.
 - Once you send your parent a `report`, Hide puts you to sleep at your next rest off the operator's screen, after your pull request's running checks end, ending your process and keeping your conversation; send `progress` instead while you still have work to do; a letter that would wake you (a `request` or `block`, or the operator's Done on your person's turn) keeps you awake when it comes first, and wakes you when it comes after.
@@ -69,7 +70,7 @@ hide agent end <id> [--actor <id>] [--keep-pane]
   If the agent has started but the paired computer is still waiting for its folder, repeat the command with the same intent.
   For Git, pass both `--repo` and `--branch`.
 - See current panes and agents with `hide ps`: one tree of the live panes and the agents in them; `--here` keeps this project, `--all` adds ended registrations, `--json` gives the flat list.
-- `hide agent list` shows the live agents Hide knows, with their machine and their `runtime`: `running`, or `asleep` while Hide holds one asleep (a `request` or `block` letter wakes it); `--all` adds the `ended` ones; `hide ps` says the same; `hide agent show here` is your own registration: your id, parent, origin, machine and the watch on you.
+- `hide agent list` shows the live agents Hide knows, with their machine and their `runtime`: `running`, `asleep` while Hide holds one asleep (a `request` or `block` letter wakes it), or `background` while its agent runs its conversation in its own background session outside its pane (Claude Code's `/bg`), where no letter reaches it (`target_in_background`) until its session is resumed in its pane; `--all` adds the `ended` ones; `hide ps` says the same; `hide agent show here` is your own registration: your id, parent, origin, machine and the watch on you.
 - `hide agent show <id>` adds `state`, what the agent is doing now as the sidebar reads it: `activity` (`working`, `stopped` or `unknown`; a state Hide cannot read now is `unknown`, never ready), `waiting` (null when it waits on nothing; otherwise its `cause`, such as `question`, `approval`, `blocked`, `input_unconfirmed` or `human_turn` (with `human`: its kind, place and time), and `on`, `operator` or the agent id that should answer) and `pending_inputs` (a brief or letter Hide typed that the agent has not recorded, with its `attempts` and `phase`).
 - A child that never registered is still yours to look at: a spawn that stopped partway answers its code with `spawn` (`id` and `pane`), and `hide agent show <spawn id>`, or the intent you spawned it under, shows that spawn, its pane and its state; `error.spawn.cause` says what it waits on, and `hide agent end <spawn id>` gives it up, closing its pane unless another conversation runs there now. Running the same spawn again never starts a second child.
 - A stuck child: read its screen with `hide pane read <pane>`, then answer it with `hide pane send <pane> --key <name>`; Hide types an unconfirmed brief again once the screen is answered. You may answer a trust or approval screen for it when that is within your work: Hide does not check consent, and the operator sets how much agents may approve in Settings > Agents. A sign-in or a permission is the operator's: the agent at it declares it, as below.
@@ -282,9 +283,11 @@ hide session read <id> --request <n> | --from <n> [--events <n>] [--json]
 hide session rename <id> (<name> | --clear) [--json]
 hide session fold-ask <id> --reason <text> [--json]
 hide thread list [--limit <n>] [--json]
+hide thread search <words> [--bot <id|name>] [--device <device id>] [--cursor <cursor>] [--json]
 hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]
 hide thread open --brief <text> --intent <key> [--json]
 hide thread stop <n> [--json]
+hide thread topic [--json]
 hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 ```
 
@@ -296,14 +299,26 @@ hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]
 - `rename <id> <name>` gives a session the name every screen then calls it by, as the operator's `Rename…` does; `--clear` takes it back to its automatic name. Rename a session only when the operator asks you to; a rename made later inside the agent (Claude Code's `/rename`) wins over it.
 - `fold-ask` folds a question your own session asked, as your prompt's open questions list it, out of the operator's Needs You.
 - `hide thread list` prints the lasting conversation first when present, then the newest threads (20 unless you ask, 100 at most), one line each with its number, state, who opened it, its agent, replies, sessions and title.
-- `hide thread read <n>` (or `#<n>`) prints the first post, then the replies up to 64 KiB with a line for each session, letter and question; when earlier replies were left out it names the `--before <item>` that reads them.
+- To find an earlier decision without a title, use `hide thread search <words>`. In a pane name one bot from `hide bot list` with `--bot`. In a bot thread omit it to search your own bot.
+  A pane on a connected device searches the conversation and work threads on the host that owns them. The returned device identifies that host. Use `--device` to check it.
+  Repeat with the returned `--cursor` even if this page has no hits. If the position is no longer valid, restart without it. Report unreadable threads and say what you searched if you cannot establish a decision.
+  Quote phrases with spaces. For automatic lookup, read only threads with earlier matching messages, including a matching first post.
+  Keep the lookup within thread search and those reads. Never widen it to a thread, bot or session list, even when the only hit is the current question, a record disappears or a search fails.
+  If the operator requests a list or names a thread, use that list or thread. A handoff can also give you a source to read directly.
+  Skip the current question, titles and numbers listed only as unreadable. If a thread has both a hit and a gap, read the hit and mention the gap.
+  Read either side of a hit with `hide thread read <n> --before <item>` and `--after <item>`. Follow message order, since item numbers can go backwards.
+  When threads disagree, cite both messages and ask which choice applies. A later timestamp alone cannot settle the question.
+  If the operator explicitly replaced a decision, cite the change as #thread:item. Keep later proposals separate from confirmed choices.
+- `hide thread read <n>` (or `#<n>`) prints the first post and a page of replies with a line for each session, letter and question.
+  A page targets 64 KiB and keeps one larger item whole. When earlier replies were left out it names the `--before <item>` that reads them.
 - Reads have the same scope as `hide session` and leave the operator's screen alone.
 - Only the bot in its conversation opens work under its current reply or stops one of its threads.
   Reuse the opening intent on retry. Use a fresh key for another task or turn. If four bot threads or eight threads in total are waiting, tell the operator and try again when one starts.
   Send new instructions with `hide letter send hide:thread:<n> --kind request --intent <key> --body <text>`.
   Request work only when answering an operator message. A request returns its result. Use `--kind report` to leave a note without calling the conversation back.
   Stopping a thread stops a waiting start or the current turn. Its sessions run on.
-  Start sessions and missions in the work thread. Use `hide thread ask` there to ask the operator.
+  When the operator plainly asks the conversation to start on a new topic, its bot runs `hide thread topic` in that turn: a divider stands after the answer and the next answer carries nothing of the earlier work.
+  Start sessions and missions in the work thread, and do its work there. Use `hide thread ask` there to ask the operator.
 
 ## Where to go next
 

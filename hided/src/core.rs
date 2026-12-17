@@ -10,6 +10,12 @@ use std::thread::{self, JoinHandle};
 const CATALOG_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How often the catalog asks the core again while a read is on its way.
 const CATALOG_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Whether a catalog answer says something it reads is still on its way: the
+/// model lists, or the test of an agent a definition file adds.
+fn catalog_pending(answer: &serde_json::Value) -> bool {
+    answer["models_read_pending"] == true || answer["acp_tests_pending"] == true
+}
 /// How long the one ask of a paired machine's own catalog waits for its
 /// answer: that machine's own `CATALOG_WAIT` and the trip both ways, under
 /// the 20 s the command waits for the daemon (`workspace_cli`).
@@ -153,7 +159,7 @@ enum Command {
         reply: Sender<Result<hide_core::ExecAsk, &'static str>>,
     },
     /// A read of the operator's agent definition folder, made off the owner
-    /// thread with the development switch on.
+    /// thread.
     AgentDefinitions {
         home: std::path::PathBuf,
         read: Result<hide_agent_adapter::definition::Catalog, String>,
@@ -195,7 +201,7 @@ enum Command {
         device: String,
         caller: String,
         command: hide_core::DeskThreadCommand,
-        reply: Sender<Result<serde_json::Value, String>>,
+        reply: Sender<Result<hide_core::DeskThreadAnswer, String>>,
     },
     DeskTalk {
         caller: String,
@@ -971,10 +977,12 @@ impl CoreHandle {
     }
 
     /// `hide agent catalog`, read on the owner thread. While the core says a
-    /// read of the model lists is on its way, the answer is asked again
+    /// read of the model lists, or the test of an agent a definition file
+    /// adds, is on its way (`catalog_pending`), the answer is asked again
     /// every `CATALOG_POLL` until it landed or `CATALOG_WAIT` is over, off
     /// the owner thread and the runtime lock; the last ask says the wait is
-    /// over, so an unread list is answered as `models_read_timeout`.
+    /// over, so an unread list is answered as `models_read_timeout` and a
+    /// test still running as `pending`.
     #[allow(clippy::disallowed_methods)] // a production wait for the core's read, bounded by CATALOG_WAIT
     pub fn agent_catalog(
         &self,
@@ -993,7 +1001,7 @@ impl CoreHandle {
                 // machine waits for its own model read (with-hide/hide#3747).
                 hide_core::core_calls::Catalog::Asked(ask) => return ask.run(CATALOG_ASK_WITHIN),
             };
-            if timed_out || answer["models_read_pending"] != true {
+            if timed_out || !catalog_pending(&answer) {
                 return Ok(answer);
             }
             std::thread::sleep(
@@ -1013,7 +1021,7 @@ impl CoreHandle {
             let timed_out = std::time::Instant::now() >= deadline;
             let asked = key.to_owned();
             let answer = self.on_owner(move |core| core.core_catalog(&asked, timed_out))??;
-            if timed_out || answer["models_read_pending"] != true {
+            if timed_out || !catalog_pending(&answer) {
                 return Ok(answer);
             }
             std::thread::sleep(
@@ -1263,7 +1271,8 @@ impl CoreHandle {
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
         result
             .recv()
-            .map_err(|_| "desk_thread_unavailable".to_owned())?
+            .map_err(|_| "desk_thread_unavailable".to_owned())??
+            .settle()
     }
 
     /// An outside connection's post or reply (`hide bot send|reply`),
@@ -2601,13 +2610,14 @@ fn owner_loop(
             } => {
                 let _ = reply.send(match command {
                     hide_core::DeskThreadCommand::Open { .. }
-                    | hide_core::DeskThreadCommand::Stop { .. } => {
-                        core.desk_delegate(&device, &caller, &command)
-                    }
-                    hide_core::DeskThreadCommand::Ask { .. } => {
-                        core.desk_thread_ask(&device, &caller, &command)
-                    }
-                    _ => core.desk_thread_command(&caller, &command),
+                    | hide_core::DeskThreadCommand::Stop { .. }
+                    | hide_core::DeskThreadCommand::Topic {} => core
+                        .desk_delegate(&device, &caller, &command)
+                        .map(hide_core::DeskThreadAnswer::ready),
+                    hide_core::DeskThreadCommand::Ask { .. } => core
+                        .desk_thread_ask(&device, &caller, &command)
+                        .map(hide_core::DeskThreadAnswer::ready),
+                    _ => core.desk_thread_command(&device, &caller, &command),
                 });
             }
             Command::DeskTalk {
@@ -3138,6 +3148,24 @@ mod tests {
             Ok(())
         }
         fn end(&self, _reason: &str) {}
+    }
+
+    /// The catalog's caller waits while the answer says a read is on its
+    /// way, the model lists' or an added agent's test, and an answer from a
+    /// Hide before the test (a 1.4.3 machine's own catalog names no
+    /// `acp_tests_pending`) is one that waits for nothing.
+    #[test]
+    fn a_catalog_answer_waits_only_on_what_it_says_is_on_its_way() {
+        use serde_json::json;
+        let older = json!({"machine": "mac", "installed_known": true, "items": []});
+        assert!(!catalog_pending(&older));
+        assert!(!catalog_pending(
+            &json!({"models_read_pending": false, "acp_tests_pending": false})
+        ));
+        assert!(catalog_pending(&json!({"models_read_pending": true})));
+        assert!(catalog_pending(
+            &json!({"models_read_pending": false, "acp_tests_pending": true})
+        ));
     }
 
     /// A core stopped in its process, as a Herdr move stops it before the

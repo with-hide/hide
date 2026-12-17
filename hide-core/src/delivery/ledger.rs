@@ -496,6 +496,37 @@ impl Letter {
         })
     }
 
+    /// Keeps why the letter's last bell failed, or why it ended, as `code`
+    /// (`bell_failure`), with whether a line may have been typed by it: a
+    /// failure that typed nothing after one that may have keeps that one's
+    /// `maybe_typed` and time, since the line it may have typed is still
+    /// where it was, which the next bell reads the composer for and its
+    /// sender is told of (`docs/delivery.md`, Letters while the agent works).
+    pub(crate) fn note_failure(&mut self, code: &str, maybe_typed: bool, now: u64) {
+        let lost = self
+            .bell_failure
+            .as_ref()
+            .filter(|failure| failure.maybe_typed && !maybe_typed)
+            .map(|failure| failure.at_unix_ms);
+        self.bell_failure = Some(BellFailure {
+            code: code.to_owned(),
+            maybe_typed: maybe_typed || lost.is_some(),
+            at_unix_ms: lost.unwrap_or(now),
+        });
+    }
+
+    /// Whether the letter came back because its recipient's agent moved its
+    /// conversation to its own background session
+    /// ([`Ledger::end_letters_in_background`]), the reason every reader of
+    /// a returned letter gives with it, another core's retry included.
+    pub(crate) fn ended_in_background(&self) -> bool {
+        self.state == State::NoRecipient
+            && self
+                .bell_failure
+                .as_ref()
+                .is_some_and(|failure| failure.code == super::IN_BACKGROUND)
+    }
+
     /// Whether a bell is on its way: reserved, and its result not yet
     /// recorded. A letter an earlier build rang has no record of it.
     pub(crate) fn bell_in_flight(&self) -> bool {
@@ -850,6 +881,41 @@ impl Ledger {
         )
     }
 
+    /// Ends each letter waiting for registration `id`, whose agent moved its
+    /// conversation to its own background session outside its pane
+    /// (`Runtime::in_background`), as [`Ledger::end_letters_to`] ends one to
+    /// an agent that ended, and keeps why where a failed bell's reason is kept
+    /// (`super::IN_BACKGROUND` in `bell_failure`, as [`Ledger::refuse_core`]
+    /// does), so its sender reads it under `returned` in `hide inbox` and in
+    /// `hide letter show`. A letter whose bell was typed, is on its way, or
+    /// failed in a way that may have typed it says it may be in what the
+    /// pane showed (`maybe_typed`, [`Letter::note_failure`]). Returns whether
+    /// any letter ended.
+    pub(crate) fn end_letters_in_background(&mut self, id: &str, actor: &Actor, now: u64) -> bool {
+        let addressed = |letter: &Letter| match &letter.to {
+            Some(to) => to == id,
+            None => letter.recipient.same_identity(actor),
+        };
+        let ending: HashSet<String> = self
+            .letters
+            .iter()
+            .filter(|letter| addressed(letter) && letter.awaiting_intake())
+            .map(|letter| letter.id.clone())
+            .collect();
+        if !self.end_letters_where(addressed, now) {
+            return false;
+        }
+        for letter in self
+            .letters
+            .iter_mut()
+            .filter(|letter| letter.state == State::NoRecipient && ending.contains(&letter.id))
+        {
+            let typed = letter.bell_typed_at_unix_ms.is_some() || letter.bell_in_flight();
+            letter.note_failure(super::IN_BACKGROUND, typed, now);
+        }
+        true
+    }
+
     /// Ends the letter `id` as [`Ledger::end_letters_to`] ends a letter to an
     /// agent that ended: one sent to an agent that is closed
     /// (`Runtime::closed_target`). Returns whether it ended.
@@ -999,11 +1065,7 @@ impl Ledger {
         };
         letter.end(State::NoRecipient, now);
         if super::valid_key(reason) {
-            letter.bell_failure = Some(BellFailure {
-                code: reason.to_owned(),
-                maybe_typed: false,
-                at_unix_ms: now,
-            });
+            letter.note_failure(reason, false, now);
         }
         crate::diagnostic!(serde_json::json!({
             "component": "delivery", "kind": "letter.no_recipient",
@@ -1547,6 +1609,71 @@ mod tests {
         );
         assert!(!ledger.settle_core("letter-1", &mini, "hide:core:Mac mini:worker", 8));
         ledger.validate().unwrap();
+    }
+
+    /// with-hide/hide#4066: a letter that waited for an agent whose
+    /// conversation moved to its own background session ends with no
+    /// recipient, saying why. What it already said of a line that may have
+    /// been typed into the pane stays: a bell typed, a bell on its way, and
+    /// an earlier bell whose answer was lost each say `maybe_typed`, the last
+    /// with its own time. Once ended, nothing is left to end.
+    #[test]
+    fn a_letter_to_an_agent_in_its_background_ends_saying_why() {
+        let lost = || BellFailure {
+            code: "engine_call_failed".to_owned(),
+            maybe_typed: true,
+            at_unix_ms: 2,
+        };
+        for (case, typed, at) in [
+            ("never rung", false, 3),
+            ("rung", true, 3),
+            ("on its way", true, 3),
+            ("answer lost", true, 2),
+        ] {
+            let mut ledger = letter();
+            let letter = &mut ledger.letters[0];
+            match case {
+                "rung" => letter.bell_typed_at_unix_ms = Some(2),
+                "on its way" => {
+                    letter
+                        .reserve_bell("🦉 sender 보고: once".to_owned())
+                        .unwrap();
+                }
+                "answer lost" => letter.bell_failure = Some(lost()),
+                _ => {}
+            }
+            let recipient = letter.recipient.clone();
+            assert!(!ledger.end_letters_in_background("agent-other", &actor("other"), 3));
+            assert!(ledger.end_letters_in_background("agent-recipient", &recipient, 3));
+            let letter = &ledger.letters[0];
+            assert_eq!(letter.state, State::NoRecipient, "{case}");
+            assert!(letter.ended_in_background(), "{case}");
+            assert_eq!(
+                letter.bell_failure,
+                Some(BellFailure {
+                    code: super::super::IN_BACKGROUND.to_owned(),
+                    maybe_typed: typed,
+                    at_unix_ms: at,
+                }),
+                "{case}"
+            );
+            assert!(
+                !ledger.end_letters_in_background("agent-recipient", &recipient, 4),
+                "{case}"
+            );
+            assert_eq!(ledger.letters[0].finished_at_unix_ms, Some(3), "{case}");
+            ledger.validate().unwrap();
+        }
+    }
+
+    fn actor(pane: &str) -> Actor {
+        Actor {
+            pane_id: pane.into(),
+            name: pane.into(),
+            kind: "codex".into(),
+            device_id: "local".into(),
+            session: Some(format!("{pane}-native")),
+        }
     }
 
     fn letter() -> Ledger {

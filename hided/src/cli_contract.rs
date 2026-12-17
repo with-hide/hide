@@ -2470,7 +2470,8 @@ pub const COMMANDS: &[Spec] = &[
     // someone's text shows there (PRD engine-bundle-1 D-14). The target
     // `parent` is refused `no_parent` for a sender no agent answers for, and
     // `participant_registering` for the seconds the spawn that started the
-    // sender takes to register it.
+    // sender takes to register it. A recipient that moved its conversation
+    // to its own background session is refused `target_in_background`.
     Spec {
         words: &["letter", "send"],
         arguments: TARGET,
@@ -2498,6 +2499,7 @@ pub const COMMANDS: &[Spec] = &[
             "participant_registering",
             "recipient_not_agent",
             "sender_not_registered",
+            "target_in_background",
         ],
     },
     spec(
@@ -3731,6 +3733,22 @@ pub const COMMANDS: &[Spec] = &[
         &["desk_thread_list"],
     ),
     spec(
+        &["thread", "search"],
+        &[Arg {
+            name: "words",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        &[
+            optional("--bot", Text),
+            optional("--device", Text),
+            optional("--cursor", Text),
+            switch("--json"),
+        ],
+        &["desk_thread_search"],
+    ),
+    spec(
         &["thread", "read"],
         &[Arg {
             name: "thread",
@@ -3799,6 +3817,24 @@ pub const COMMANDS: &[Spec] = &[
             "desk_thread_unsaved",
             "thread_not_found",
             "desk_thread_taken",
+        ],
+    },
+    // A bot room's agent starts the new topic the operator asked for plainly
+    // (mission-163): only in a turn that carries the operator's message.
+    Spec {
+        words: &["thread", "topic"],
+        arguments: &[],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_not_running",
+            "desk_topic_operator_only",
+            "desk_conversation_unreadable",
+            "thread_not_found",
         ],
     },
     // A Hide Bot thread's agent asks the operator in its own thread: a card
@@ -4111,6 +4147,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("stop", "stop a watch or a thread"),
     ("switch", "switch a device to another connection"),
     ("take", "take a mission over as its Conductor"),
+    ("topic", "start a new topic in a bot's room"),
     ("type", "type text into a page or an app window"),
     (
         "unbuilt",
@@ -4757,6 +4794,10 @@ fn core_answers() -> Value {
     // A bot's threads, or every bot's, the newest first (`bot list <bot>`,
     // `thread list`).
     map.insert("desk_thread_list".into(), shape(&["threads", "more"]));
+    map.insert(
+        "desk_thread_search".into(),
+        shape(&["bot", "device_id", "hits", "unreadable", "next"]),
+    );
     map.insert("desk_sent".into(), shape(&["thread"]));
     map.insert("access_left".into(), shape(&["state", "name"]));
     map.insert(

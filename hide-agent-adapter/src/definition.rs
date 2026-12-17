@@ -95,6 +95,9 @@ pub struct Definition {
     pub start_ready: Option<String>,
     pub resume_session: Option<Vec<String>>,
     pub resume_last: Option<Vec<String>>,
+    /// The program that speaks ACP and the words after it (`[acp] run`),
+    /// which makes the agent one Hide Bot talks to; a copy names none.
+    pub acp_run: Option<Vec<String>>,
     pub screen: Option<Screen>,
     /// Where the agent keeps an account's folders (`[account]`), read only
     /// through `crate::resolve`; `None` for an agent Hide keeps no folder of.
@@ -429,6 +432,7 @@ fn new_definition(
         start_ready: file.start_ready,
         resume_session: file.resume_session,
         resume_last: file.resume_last,
+        acp_run: file.acp_run,
         screen,
         account: file.account,
         answer: file.answer,
@@ -465,6 +469,13 @@ fn based_on(
             "{name}: account comes from based_on {base} and cannot be set"
         ));
     }
+    // A copy is its base's runtime under its own name, and Hide Bot talks to
+    // the base through the route Hide declares for it.
+    if file.acp_run.is_some() {
+        return Err(format!(
+            "{name}: acp cannot be set with based_on {base}; a file of its own names it"
+        ));
+    }
     let display = required(name, "name", file.name)?;
     let source = Source::User(name.to_owned());
     let screen = match screen {
@@ -496,6 +507,7 @@ fn based_on(
             .resume_session
             .or_else(|| builtin.resume_session.clone()),
         resume_last: file.resume_last.or_else(|| builtin.resume_last.clone()),
+        acp_run: None,
         screen,
         account: builtin.account.clone(),
         // A copy runs the same program, so its screens take the same keys.
@@ -548,6 +560,7 @@ fn screen_override(name: &str, (file, screen): (Fields, Option<Rules>)) -> Resul
             "resume",
             file.resume_session.is_some() || file.resume_last.is_some(),
         ),
+        ("acp", file.acp_run.is_some()),
     ];
     if let Some((field, _)) = other.iter().find(|(_, set)| *set) {
         return Err(format!(

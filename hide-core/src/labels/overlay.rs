@@ -216,6 +216,20 @@ impl LabelOverlay {
         self.apply_at(payload, unix_milliseconds());
     }
 
+    /// Each pane, by its engine id, whose session's last read found the
+    /// conversation went on in another session of the agent, outside the
+    /// pane (Claude Code's `/bg` or `←`), with that session: whatever the
+    /// pane runs now, a client of the background session included, which
+    /// reports no session of its own. The registration of that session is
+    /// in its agent's background (`Runtime::observe_delivery`).
+    pub(crate) fn continued_elsewhere(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.panes.iter().filter_map(|(pane, overlay)| {
+            let label = overlay.label.as_ref()?;
+            label.continued_elsewhere?;
+            Some((pane.as_str(), label.native_session_id.as_deref()?))
+        })
+    }
+
     /// [`Self::apply`] at a given time: a task that announced its own expiry
     /// stops counting when it passes, whatever else changed.
     fn apply_at(&self, payload: &mut SessionSnapshotPayload, now: u64) {

@@ -40,7 +40,7 @@ impl Runtime {
         let listed = profiles
             .profiles
             .iter()
-            .filter(|profile| profile.kind == agent.catalog().id)
+            .filter(|profile| profile.kind == agent.definition_id())
             .map(|profile| DeskAgentProfileSnapshot {
                 signed_in: profile.login == Some(ProfileLogin::SignedIn),
                 id: profile.id.clone(),
@@ -69,7 +69,7 @@ impl Runtime {
                 profiles
                     .profiles
                     .iter()
-                    .find(|profile| profile.kind == agent.catalog().id && profile.id == id)
+                    .find(|profile| profile.kind == agent.definition_id() && profile.id == id)
             });
         match listed {
             Some(profile) => refusal(agent, profile),
@@ -94,7 +94,7 @@ impl Runtime {
             profiles
                 .profiles
                 .iter()
-                .filter(|profile| profile.kind == agent.catalog().id)
+                .filter(|profile| profile.kind == agent.definition_id())
         };
         if ours().any(|profile| profile.id == given) {
             return Some(given);
@@ -189,7 +189,7 @@ pub(in crate::runtime::desk) mod tests {
     ) -> ListedProfile {
         ListedProfile {
             id: ProfileId(id.into()),
-            kind: agent.catalog().id.into(),
+            kind: agent.definition_id().into(),
             name: name.into(),
             account: None,
             program: None,
@@ -526,11 +526,11 @@ pub(in crate::runtime::desk) mod tests {
         assert_eq!(second.resume, None);
         assert!(
             second
-                .carried
+                .fresh_words(&runtime)
                 .as_deref()
                 .is_some_and(|carried| carried.contains("first")),
             "{:?}",
-            second.carried
+            second.fresh_words(&runtime)
         );
         assert_eq!(runtime.desk.test_seat().profile.as_deref(), Some("p-work"));
         let page = super::super::tests::page(&runtime);

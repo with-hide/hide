@@ -234,12 +234,14 @@ impl Runtime {
 
     /// The live registrations whose agent Hide holds asleep now: put to
     /// sleep, waking, or not reopened, in its pane or with its pane closed
-    /// (`asleep_route`), and those whose pane was closed for Reopen closed
-    /// (`closed_registrations.rs`). One whose end still runs is not asleep:
-    /// its agent runs until the end lands. The one source `hide agent list`,
-    /// `hide agent show` and `hide ps` read a registration's life from
-    /// (`coordination::life`), and a mission's map for its workers. With no
-    /// sleep record and nothing closed, no registration is looked at.
+    /// (`asleep_route`), those whose pane was closed for Reopen closed
+    /// (`closed_registrations.rs`), and those whose agent moved its
+    /// conversation to its own background session (`in_background`). One
+    /// whose end still runs is not asleep: its agent runs until the end
+    /// lands. The one source `hide agent list`, `hide agent show` and
+    /// `hide ps` read a registration's life from (`coordination::life`), and
+    /// a mission's map for its workers. With no sleep record, nothing closed
+    /// and no agent in its background, no registration is looked at.
     pub(crate) fn sleeping_registrations<'a>(
         &self,
         records: impl IntoIterator<Item = &'a crate::coordination::AgentRecord>,
@@ -248,7 +250,7 @@ impl Runtime {
         let closed = self.closed_registration_ids();
         let store = &self.snapshot.ui_state.agent_sleep;
         let sleep = !store.records.is_empty() || !store.dormant.is_empty();
-        if !sleep && closed.is_empty() {
+        if !sleep && closed.is_empty() && self.agents_in_background.is_empty() {
             return facts;
         }
         for record in records.into_iter().filter(|record| !record.ended) {
@@ -260,6 +262,8 @@ impl Runtime {
                 facts.asleep.insert(record.id.clone());
             } else if closed.contains(&record.id) {
                 facts.closed.insert(record.id.clone());
+            } else if self.in_background(&record.actor) {
+                facts.background.insert(record.id.clone());
             }
         }
         facts
@@ -775,7 +779,10 @@ pub(in crate::runtime) fn asleep_observation(actor: Actor) -> Observation {
         answered_at_unix_ms: 0,
         observed_at_unix_ms: 0,
         hook_submit_at_unix_ms: 0,
-        hide_typed_at_unix_ms: 0,
+        hide_typings: 0,
+        submitted: None,
+        at_work: None,
+        writes_in_flight: 0,
         session: None,
         thread: None,
         host_scope: None,

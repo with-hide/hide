@@ -213,8 +213,8 @@ impl ExecAsk {
 
 /// Reads the records a page of a bot's threads still needs, off the owner
 /// thread (`Runtime::desk_threads_read`).
-pub(crate) type FindThreads =
-    Box<dyn FnOnce() -> Result<crate::model::DeskThreadsPage, String> + Send>;
+pub(crate) type FindThreads<T = crate::model::DeskThreadsPage> =
+    Box<dyn FnOnce() -> Result<T, String> + Send>;
 
 /// A Hide Bot thread call's answer, held until the files it changed are on
 /// disk: a thread delete's index without its line and its removed file
@@ -223,7 +223,7 @@ pub struct DeskThreadAnswer {
     value: serde_json::Value,
     /// A bot's threads whose records are still to be read for the words a
     /// find names, which the caller reads: the answer in place of `value`.
-    finding: Option<FindThreads>,
+    finding: Option<FindThreads<serde_json::Value>>,
     saving: Vec<crate::latest_file::Written>,
     /// The sessions a delete's `세션도 끝내기` ends, run once its writes are
     /// on disk (with-hide/hide#3784).
@@ -244,9 +244,17 @@ impl DeskThreadAnswer {
         }
     }
 
-    pub(crate) fn finding(read: FindThreads) -> Self {
+    /// A command the owner thread could answer without waiting for files.
+    pub fn ready(value: serde_json::Value) -> Self {
+        Self::new(value, Vec::new(), None)
+    }
+
+    pub(crate) fn finding<T: serde::Serialize + 'static>(read: FindThreads<T>) -> Self {
         Self {
-            finding: Some(read),
+            finding: Some(Box::new(move || {
+                serde_json::to_value(read()?)
+                    .map_err(|error| format!("desk_thread_encode: {error}"))
+            })),
             ..Self::new(serde_json::Value::Null, Vec::new(), None)
         }
     }
@@ -259,8 +267,7 @@ impl DeskThreadAnswer {
     /// same call asked again ends anew.
     pub fn settle(self) -> Result<serde_json::Value, String> {
         if let Some(finding) = self.finding {
-            return serde_json::to_value(finding()?)
-                .map_err(|error| format!("desk_thread_encode: {error}"));
+            return finding();
         }
         for written in &self.saving {
             if let Err(reason) = written.wait(crate::latest_file::DISK_WAIT) {
@@ -1212,11 +1219,15 @@ impl Core {
     /// the thread a read names is read off the lock first; nothing changes.
     pub fn desk_thread_command(
         &self,
+        device: &str,
         caller: &str,
         command: &crate::model::DeskThreadCommand,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<DeskThreadAnswer, String> {
         if !check_owner_thread(self, "desk.thread_command") {
             return Err("desk_thread_unavailable".into());
+        }
+        if matches!(command, crate::model::DeskThreadCommand::Search { .. }) {
+            return lock_recover(&self.runtime).desk_thread_search(device, caller, command);
         }
         let read = self
             .desk_thread_begin_call(crate::runtime::Runtime::desk_thread_command_target(command));
@@ -1232,7 +1243,7 @@ impl Core {
         };
         let answer = runtime.desk_thread_command_prepared(caller, command, window);
         runtime.desk_thread_end_call(loaded);
-        answer
+        answer.map(DeskThreadAnswer::ready)
     }
 
     /// An outside connection's post or reply (`hide bot send|reply`, PRD
@@ -1757,7 +1768,7 @@ impl Core {
     }
 
     /// A read of the operator's agent definition folder in `home`, made off
-    /// the lock by the daemon with the development switch on (PRD
+    /// the lock by the daemon at its start and at each later ask (PRD
     /// engine-bundle-3-core-owns D-17); the first one turns the definitions
     /// on for this core. A change announces like a dispatch.
     pub fn set_agent_definitions(

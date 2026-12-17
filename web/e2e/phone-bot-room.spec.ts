@@ -381,3 +381,33 @@ test("fold a question on the phone, come back, reopen it and reply from the box 
   await expect.poll(() => relay.received.filter((one) => one.type === "bot_thread" && (one.call as { send?: object }).send))
     .toMatchObject([{ call: { send: { thread: 43, text: "둘 다 찍어 주세요" } } }]);
 });
+
+test("a computer that takes a switch starts a new topic from the room's menu and lets a thread's bar pick another agent for its next turn (mission-163)", async ({ page, relay }) => {
+  relay.state.bots = relay.state.botRoom = relay.state.botTalk = true;
+  relay.state.interfaceLanguage = "ko";
+  await pairRelay(page, relay);
+  await page.locator('[data-phone-bot="hide"] button').tap();
+  const room = page.locator('[data-phone-bot-room="hide"]');
+  // A computer before it offers no menu.
+  await expect(room.locator("[data-desk-message-hold]").first()).toBeVisible();
+  await expect(page.locator("[data-desk-room-more]")).toHaveCount(0);
+
+  relay.state.switch = true;
+  relay.disconnect();
+  await page.locator("[data-desk-room-more]").tap();
+  await page.getByRole("menuitem", { name: "새 주제로 시작" }).tap();
+  const divider = room.locator('[data-desk-item="topic"]');
+  await expect(divider).toContainText("새 주제로 시작");
+  await expect(divider).toContainText("이전 대화와 기억은 남아 있어요. 다음 메시지부터 새 주제로 답할게요.");
+  await screenshot(page, "phone-bot-new-topic");
+
+  // The thread's bar takes another agent, which waits for its next turn.
+  await page.locator("[data-desk-head-now]").tap();
+  await page.locator('[data-phone-bot-item="42"] [data-desk-thread-row-open]').tap();
+  const bar = page.locator('[data-phone-bot-box="thread:42"]');
+  await expect(bar.locator('[data-desk-bar="agent"]')).not.toHaveAttribute("data-desk-bar-fixed", "true");
+  await pick(page, "thread:42", "agent", "Codex");
+  await expect(bar.locator("[data-desk-switch-next]")).toHaveText("다음 메시지부터");
+  await expect(bar.locator('[data-desk-bar="agent"]')).toContainText("Codex");
+  await screenshot(page, "phone-bot-switch-waits");
+});

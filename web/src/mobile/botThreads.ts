@@ -56,6 +56,8 @@ type Waiting =
   | RoomRefresh
   | { kind: "threads"; settle: (page: PhoneThreadsPage | null) => void }
   | { kind: "send"; from: BotBox; box: string; sent: Unanswered; unanswered: string }
+  /** `새 주제로 시작`, which the core settles once however often it is pressed: its divider comes back with the page. */
+  | { kind: "topic" }
   /** Whether the core took the new thread's press `sent`, by its intent alone; `then` is what was pressed since, sent once it did not. */
   | { kind: "receipt"; from: StartBox; box: string; sent: Unanswered; unanswered: string; then: Pressed | null };
 
@@ -317,6 +319,11 @@ export function answerBot(thread: number, ask: number, text: string, way: "choic
   });
 }
 
+/** `새 주제로 시작` in bot `bot`'s room (mission-163), to a computer whose hello says `switch`. */
+export function startTopic(bot: string): boolean {
+  return call(requestId(), { topic: { bot } }, { kind: "topic" });
+}
+
 /** The thread whose page this phone shows, or none: the computer reads it while it is open. */
 export function viewThread(thread: number | null): void {
   sendMessage({ type: "bot_viewing", thread });
@@ -394,6 +401,8 @@ export function onBotThreadResult(frame: Extract<ServerFrame, { type: "bot_threa
       patch({ botRoomOlder: { ...older, rows: joinRows(older.rows, value.rows), more: value.more, cursor, reading: false, failed: false, rowsRev } });
       return;
     }
+    case "topic":
+      return;
     case "send": {
       if (state.botSending?.requestId !== frame.request_id || pending.unanswered !== unansweredKey(pending.box)) return;
       // Taken, or refused for a reason a new press would meet again: the next press is a new send.

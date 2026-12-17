@@ -115,7 +115,7 @@ function jobOf(item: Extract<PhoneItem, { kind: "job" }>): DeskJob {
 }
 
 /** The notices the phone words; the others' answers (a sign-in, an install) are the desktop's, where they stay. */
-const PHONE_NOTICES: ReadonlySet<string> = new Set(["preparing", "host_stopped", "resume_failed", "turn_failed", "attachments_gone", "command_left_out", "history_gap"]);
+const PHONE_NOTICES: ReadonlySet<string> = new Set(["preparing", "host_stopped", "resume_failed", "turn_failed", "attachments_gone", "command_left_out", "restart_in_room", "switch_failed", "history_gap"]);
 
 /** A word cut at the phone's limit ends in `…`, as a cut row's post does on the desktop. */
 function cutWords(text: string, cut: boolean | undefined): string {
@@ -187,6 +187,8 @@ export function deskItemsOf(items: readonly PhoneItem[]): { items: DeskItem[]; j
         return PHONE_NOTICES.has(item.notice) ? [{ kind: "notice", id: item.id, notice: item.notice, agent: item.agent, detail: null }] : [];
       case "switched":
         return [{ kind: "profile", id: item.id, name: null, agent: item.agent }];
+      case "topic":
+        return [{ kind: "topic", id: item.id, at_ms: item.at_ms }];
       case "job": {
         if (!item.title) return [];
         const job = jobOf(item);

@@ -1058,7 +1058,8 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
     let folder = desk_folder(root.path()).join("bots").join("b1");
     {
         let mut guard = runtime.lock().unwrap();
-        guard.desk.stored.settings.threads_cap = Some(8);
+        // A thread per agent below, and the two posts after them.
+        guard.desk.stored.settings.threads_cap = Some(AdapterId::all().count() as u16 + 2);
         make(
             &mut guard,
             json!({"name": "Writer", "words": "Keep it short.", "memory": true}),
@@ -2185,6 +2186,67 @@ fn a_bot_keeps_an_agent_that_is_off_and_is_never_moved_to_one() {
     );
 }
 
+/// Verify round 1 of mission-164: a kind is any well-formed text now, so a
+/// new bot, an edit or a box's pick could name one no agent is listed for,
+/// also while this machine's agent check is still out, when every agent
+/// reads as being checked. None sets it, and a bot that names one already
+/// (its definition file went) keeps it through an edit of anything else.
+#[test]
+fn a_bot_is_never_moved_to_a_kind_no_agent_is_listed_for() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    assert_eq!(
+        make(&mut runtime, json!({"name": "Release", "agent": "codex"})),
+        Ok(json!({"bot": "b1"}))
+    );
+    let refused = |runtime: &mut Runtime| {
+        assert_eq!(
+            call(
+                runtime,
+                json!({"bot_edit": {"id": "b1", "agent": "no-such-agent"}})
+            ),
+            Err("agent_not_offered".to_owned())
+        );
+        assert_eq!(
+            make(runtime, json!({"name": "Other", "agent": "no-such-agent"})),
+            Err("agent_not_offered".to_owned())
+        );
+        assert_eq!(bots(runtime).len(), 2, "no bot is made");
+        assert_eq!(bots(runtime)[1]["agent"], "codex");
+        let picked = runtime.desk.stored.selection.agent;
+        assert!(!event(
+            runtime,
+            "desk_select",
+            json!({"agent": "no-such-agent"})
+        ));
+        assert_eq!(runtime.desk.stored.selection.agent, picked);
+    };
+    refused(&mut runtime);
+    let node = runtime.node.to_string();
+    let found = runtime.kit_state(&node);
+    let mut checking = found.clone();
+    checking.busy = true;
+    checking.agents.clear();
+    runtime.kit_states.insert(node.clone(), checking);
+    refused(&mut runtime);
+    runtime.kit_states.insert(node, found);
+
+    let gone = AdapterId::named("gone-agent");
+    runtime.desk.bots.list.get_mut("b1").unwrap().agent = gone;
+    assert_eq!(
+        call(
+            &mut runtime,
+            json!({"bot_edit": {"id": "b1", "agent": "gone-agent", "name": "Shipping"}})
+        ),
+        Ok(json!({"bot": "b1"}))
+    );
+    let kept = &bots(&runtime)[1];
+    assert_eq!(
+        (&kept["name"], &kept["agent"]),
+        (&json!("Shipping"), &json!("gone-agent"))
+    );
+}
+
 /// The projects each of bot `bot`'s threads records, by number.
 fn thread_projects(runtime: &Runtime) -> Vec<(u64, Vec<String>)> {
     runtime
@@ -2322,6 +2384,21 @@ fn a_seat_s_hooks_are_answered_for_its_bot_s_default_project() {
         ("ws-app", "/work/app")
     );
 
+    runtime
+        .snapshot
+        .navigator
+        .workspaces
+        .push(crate::runtime::tests::workspace(
+            "other",
+            "other",
+            "/work/other",
+            vec![checkout("other", "/work/other")],
+        ));
+    runtime.snapshot.navigator.workspaces[0].device_id = "another-device".into();
+    assert_eq!(runtime.desk_seat_context(grant), None);
+    runtime.snapshot.navigator.workspaces.remove(0);
+    assert_eq!(runtime.desk_seat_context(grant), None);
+
     post(&mut runtime, None, "hi").unwrap();
     sent(&received);
     let grant = opened_in(&mut runtime, 1, AdapterId::CLAUDE);
@@ -2397,7 +2474,7 @@ fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_ch
             },
         )
     };
-    let (project, _) = seed(
+    let (project, project_memory) = seed(
         &runtime,
         "app",
         "Run tests with nextest before a merge",
@@ -2539,6 +2616,19 @@ fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_ch
         search(&runtime, plain, "merge"),
         Err("desk_bot_memory_off".to_owned())
     );
+    // Both switches are local to their source, even for the same number.
+    runtime.desk.bots.list.get_mut("b1").unwrap().memory = false;
+    assert_eq!(search(&runtime, ops, "merge"), Ok(vec!["m1".to_owned()]));
+    runtime.desk.bots.list.get_mut("b1").unwrap().memory = true;
+    MemoryStore::open(&runtime.memory_database_path())
+        .unwrap()
+        .set_enabled(&project_memory.id, false, true)
+        .unwrap();
+    assert_eq!(search(&runtime, ops, "merge"), Ok(vec!["b1:m1".to_owned()]));
+    MemoryStore::open(&runtime.memory_database_path())
+        .unwrap()
+        .set_enabled(&project_memory.id, true, true)
+        .unwrap();
     // A seat changes no card, its own bot's or its project's.
     assert_eq!(
         run(

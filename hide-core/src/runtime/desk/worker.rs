@@ -102,10 +102,13 @@ pub(super) enum Report {
         commands: hide_desk::commands::Commands,
         read: Option<crate::agent_commands::ReadMark>,
     },
-    /// A read of the agent's commands ahead of the operator brought none.
+    /// A read of the agent's commands ahead of the operator brought none;
+    /// `detail` is why a read that failed did, which the catalog says of an
+    /// agent a definition file adds (`Runtime::acp_test`).
     Unread {
         adapter: AdapterId,
         why: crate::model::DeskCommandsUnread,
+        detail: Option<String>,
     },
     /// What the runner of seat `.0` learned of its process.
     Seat(usize, SeatReport),
@@ -120,6 +123,10 @@ pub(super) struct Reporter {
 }
 
 impl Reporter {
+    pub(super) fn handover(&self, thread: u64, tag: u64) -> Option<String> {
+        super::summary::handover(&self.runtime, thread, tag)
+    }
+
     pub(super) fn report(&self, report: Report) {
         let Some(runtime) = self.runtime.upgrade() else {
             return;
@@ -406,6 +413,7 @@ impl Worker {
                         self.report(Report::Unread {
                             adapter,
                             why: crate::model::DeskCommandsUnread::Failed,
+                            detail: Some(format!("the reader did not start: {error}")),
                         });
                     }
                     return;
@@ -429,7 +437,7 @@ impl Worker {
             Unread,
         >,
     ) {
-        let why = match result {
+        let (why, detail) = match result {
             Ok((commands, read)) => {
                 self.report(Report::Commands {
                     adapter,
@@ -439,8 +447,8 @@ impl Worker {
                 return;
             }
             Err(Unread::Stopped) => return,
-            Err(Unread::SignIn) => crate::model::DeskCommandsUnread::SignIn,
-            Err(Unread::NoList) => crate::model::DeskCommandsUnread::NoList,
+            Err(Unread::SignIn) => (crate::model::DeskCommandsUnread::SignIn, None),
+            Err(Unread::NoList) => (crate::model::DeskCommandsUnread::NoList, None),
             Err(Unread::Failed(detail)) => {
                 crate::diagnostic!(json!({
                     "component": "desk",
@@ -448,10 +456,14 @@ impl Worker {
                     "adapter": adapter.as_str(),
                     "error": detail,
                 }));
-                crate::model::DeskCommandsUnread::Failed
+                (crate::model::DeskCommandsUnread::Failed, Some(detail))
             }
         };
-        self.report(Report::Unread { adapter, why });
+        self.report(Report::Unread {
+            adapter,
+            why,
+            detail,
+        });
     }
 
     fn report(&self, report: Report) {
@@ -583,17 +595,17 @@ pub(super) fn launch_for(
                 .map(|(_, value)| std::ffi::OsString::from(value))
         })
         .or_else(programs::account_path);
-    let own_cli = if replaced {
-        None
-    } else {
-        let cli = adapter.own_cli();
-        Some(
+    // A kind Hide does not talk to names no CLI, and `adapter::launch`
+    // refuses it by name.
+    let own_cli = match adapter.own_cli() {
+        Some(cli) if !replaced => Some(
             search
                 .as_deref()
-                .and_then(|search| programs::Program::find(search, cli))
+                .and_then(|search| programs::Program::find(search, &cli))
                 .ok_or_else(|| missing(&format!("{cli} is missing")))?
                 .into_path(),
-        )
+        ),
+        _ => None,
     };
     // From the same login shell read as the search, kept until a startup
     // file changes, so a start asks no shell of its own.
@@ -626,9 +638,12 @@ fn look(
     cli_found: &dyn Fn(&str) -> bool,
     installed: &dyn Fn(AdapterId) -> bool,
 ) -> (DeskAgentState, Option<String>) {
-    let cli = adapter.own_cli();
-    if !cli_found(cli) {
-        return (DeskAgentState::CliMissing, Some(cli.to_owned()));
+    // Only an agent Desk talks to is looked at; any other is not on.
+    let Some(cli) = adapter.own_cli() else {
+        return (DeskAgentState::Off, None);
+    };
+    if !cli_found(&cli) {
+        return (DeskAgentState::CliMissing, Some(cli.into_owned()));
     }
     if adapter.pin().is_none() || installed(adapter) {
         return (DeskAgentState::Ready, None);
@@ -728,16 +743,21 @@ mod tests {
         installed: &[AdapterId],
     ) -> Vec<(&'static str, (DeskAgentState, Option<String>))> {
         AdapterId::all()
-            .map(|adapter| {
-                (
-                    adapter.as_str(),
+            .filter_map(|adapter| {
+                // The catalog's six by their kinds, and Hermes, which its
+                // built-in file adds.
+                let name = ["claude", "codex", "grok", "pi", "omp", "agy", "hermes"]
+                    .into_iter()
+                    .find(|name| *name == adapter.as_str())?;
+                Some((
+                    name,
                     look(
                         adapter,
                         &node,
                         &|cli| !missing_cli.contains(&cli),
                         &|adapter| installed.contains(&adapter),
                     ),
-                )
+                ))
             })
             .collect()
     }
@@ -756,6 +776,9 @@ mod tests {
                 ("pi", fetched()),
                 ("omp", (DeskAgentState::Ready, None)),
                 ("agy", (DeskAgentState::Ready, None)),
+                // An agent a definition file adds runs its own program:
+                // nothing is fetched for it.
+                ("hermes", (DeskAgentState::Ready, None)),
             ]
         );
         // An installed adapter is ready without the network.
@@ -781,6 +804,15 @@ mod tests {
         assert_eq!(
             looked[4],
             ("omp", (DeskAgentState::CliMissing, Some("omp".into())))
+        );
+        // The program an added agent's `[acp] run` starts with.
+        let added = self::looked(Ok(()), &["hermes"], &[]);
+        assert_eq!(
+            added[6],
+            (
+                "hermes",
+                (DeskAgentState::CliMissing, Some("hermes".into()))
+            )
         );
     }
 }

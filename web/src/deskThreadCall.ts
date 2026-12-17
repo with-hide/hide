@@ -39,6 +39,8 @@ export type DeskThreadCall =
   | { delete: { thread: number; end_sessions?: boolean } }
   /** Which of `threads` have no thread now, at most `DESK_THREAD_GONE_MAX` a call (review round 3, C3). */
   | { gone: { threads: number[] } }
+  /** `새 주제로 시작` in a bot room's `⋯` (mission-163): the room's next message starts a new topic; absent bot is the default one. */
+  | { topic: { bot?: string } }
   | { bot_create: DeskBotEdit }
   | { bot_edit: DeskBotEdit & { id: string } }
   | { bot_delete: { id: string } };
@@ -77,7 +79,7 @@ type Answer<C> = C extends { send: unknown } | { open: unknown }
         ? DeskThreadCancelled
         : C extends { stop: unknown }
         ? DeskThreadStopped
-        : C extends { delete: unknown }
+        : C extends { delete: unknown } | { topic: unknown }
           ? { thread: number }
           : C extends { gone: unknown }
           ? { gone: number[] }
