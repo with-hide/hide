@@ -1187,12 +1187,12 @@ export class AskHost {
     return { x: area.x + area.width - 1, y, width: 1, height: 1 };
   }
 
-  /** Whether the desk Hide sits on the screen (the tray's `책상 위 Hide 보이기`). */
+  /** Whether the desk Hide sits on the screen (the tray's `화면 위에 Hide 보이기`). */
   get deskShown(): boolean {
     return this.desk.enabled;
   }
 
-  /** The tray's `책상 위 Hide 보이기`: Hide sits on the screen again, or goes, what stood beside it moving with it. */
+  /** The tray's `화면 위에 Hide 보이기`: Hide sits on the screen again, or goes, what stood beside it moving with it. */
   setDeskShown(on: boolean): void {
     this.desk.setEnabled(on);
     this.fitAsk();

@@ -10,7 +10,7 @@
 // Dock icon for those, and its menu bar item is the face alone. Off, there is
 // no tray icon.
 
-import { Menu, nativeImage, Tray, type MenuItemConstructorOptions, type NativeImage, type Rectangle } from "electron";
+import { Menu, nativeImage, nativeTheme, Tray, type MenuItemConstructorOptions, type NativeImage, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
 import { askArrowItem, askHotkeyItem, QUIT_CHORD_PC, type AskArrowItem, type AskHotkeyItem } from "./menu";
 import { staticFile } from "./statusPage";
@@ -27,12 +27,12 @@ export type TrayDot = "working" | "asking" | "done" | null;
 const DOT_COLOURS: Record<Exclude<TrayDot, null>, [number, number, number]> = { working: [0x71, 0xa3, 0xff], asking: [0xff, 0xb7, 0x56], done: [0xb9, 0xff, 0x66] };
 
 /**
- * Paints the dot into a square BGRA picture of `size` pixels: a disc at its bottom right, a fifth of the side across,
+ * Paints the dot into a square BGRA picture of `size` pixels: a small disc at its bottom right, about a third of the side across,
  * with a clear ring around it so it stands apart from the face under it.
  */
 export function paintDot(bitmap: Buffer, size: number, dot: Exclude<TrayDot, null>): Buffer {
   const out = Buffer.from(bitmap);
-  const radius = size * 0.2;
+  const radius = size * 0.16;
   const ring = Math.max(1, size * 0.06);
   const centre = size - radius - 0.5;
   const [r, g, b] = DOT_COLOURS[dot];
@@ -49,6 +49,42 @@ export function paintDot(bitmap: Buffer, size: number, dot: Exclude<TrayDot, nul
       out[at + 1] = g;
       out[at + 2] = r;
       out[at + 3] = 255;
+    }
+  }
+  return out;
+}
+
+/** Whether `(x, y)`, in the glyph's own square from 0 to 1, lies in a rounded square of half side `half` and corner `corner` about its middle. */
+function inRounded(x: number, y: number, half: number, corner: number): boolean {
+  const dx = Math.max(Math.abs(x - 0.5) - (half - corner), 0);
+  const dy = Math.max(Math.abs(y - 0.5) - (half - corner), 0);
+  return Math.hypot(dx, dy) <= corner;
+}
+
+/** Whether `(x, y)` is ink of Hide's face glyph: the tile's rounded outline and the owl's two eyes, as the mark draws them. */
+function faceInk(x: number, y: number): boolean {
+  const outline = inRounded(x, y, 0.4, 0.12) && !inRounded(x, y, 0.4 - 0.08, 0.12 - 0.08);
+  const eye = (cx: number, cy: number) => Math.hypot(x - cx, y - cy) <= 0.105;
+  return outline || eye(0.37, 0.58) || eye(0.64, 0.55);
+}
+
+/**
+ * Hide's face as a menu bar glyph (operator, 2026-12-18: the colour tile stood larger than every other item): its tile's
+ * outline and its eyes in one ink, a square BGRA picture of `size` pixels, its edges smoothed by 4x4 samples a pixel.
+ */
+export function faceGlyph(size: number, ink: [number, number, number]): Buffer {
+  const out = Buffer.alloc(size * size * 4);
+  const [r, g, b] = ink;
+  for (let y = 0; y < size; y += 1) {
+    for (let x = 0; x < size; x += 1) {
+      let hits = 0;
+      for (let sy = 0; sy < 4; sy += 1) for (let sx = 0; sx < 4; sx += 1) if (faceInk((x + (sx + 0.5) / 4) / size, (y + (sy + 0.5) / 4) / size)) hits += 1;
+      if (hits === 0) continue;
+      const at = (y * size + x) * 4;
+      out[at] = b;
+      out[at + 1] = g;
+      out[at + 2] = r;
+      out[at + 3] = Math.round((hits / 16) * 255);
     }
   }
   return out;
@@ -108,7 +144,7 @@ export function trayIconFile(distDir: string): string {
   return staticFile(distDir, "tray.png");
 }
 
-/** The face's size: macOS's menu bar takes 18 points (36 px at 2x); Windows draws a tray icon at 16 DIPs, GNOME and KDE at 22 to 24, and the system scales 32 px down cleanly. */
+/** The face's size: macOS's menu bar item is 18 points (36 px at 2x), as other items are; Windows draws a tray icon at 16 DIPs, GNOME and KDE at 22 to 24, and the system scales 32 px down cleanly. */
 const faceSize = (platform: NodeJS.Platform) => (platform === "darwin" ? { pixels: 36, scaleFactor: 2 } : { pixels: 32, scaleFactor: 1 });
 
 export class HostTray {
@@ -123,7 +159,13 @@ export class HostTray {
     this.tray.setToolTip("hide");
     // A left click opens the window on Windows; macOS shows the menu on a click, and Linux on any click.
     if (process.platform !== "darwin") this.tray.on("click", () => this.open());
+    // macOS: a face with its dot is drawn in the menu bar's ink, which follows the system's light or dark look.
+    else nativeTheme.on("updated", this.restyle);
   }
+
+  private readonly restyle = () => {
+    if (!this.tray.isDestroyed()) this.tray.setImage(this.picture(this.dot));
+  };
 
   show(template: MenuItemConstructorOptions[]): void {
     this.tray.setContextMenu(Menu.buildFromTemplate(template));
@@ -143,12 +185,25 @@ export class HostTray {
   }
 
   destroy(): void {
+    nativeTheme.removeListener("updated", this.restyle);
     this.tray.destroy();
   }
 
+  /**
+   * macOS: the face glyph at 18 points, a template image at rest that the menu bar tints for its light or dark look as it
+   * does every item, and with a dot drawn in the menu bar's ink (`nativeTheme`) and the dot's colour, since a template
+   * holds no colour. Windows and Linux: the app's colour face at their tray's size, the dot painted on it.
+   */
   private picture(dot: TrayDot): NativeImage {
-    if (dot === null) return this.face;
     const { pixels, scaleFactor } = faceSize(process.platform);
+    if (process.platform === "darwin") {
+      const ink: [number, number, number] = dot === null || !nativeTheme.shouldUseDarkColors ? [0, 0, 0] : [255, 255, 255];
+      const glyph = faceGlyph(pixels, ink);
+      const image = nativeImage.createFromBitmap(dot === null ? glyph : paintDot(glyph, pixels, dot), { width: pixels, height: pixels, scaleFactor });
+      image.setTemplateImage(dot === null);
+      return image;
+    }
+    if (dot === null) return this.face;
     return nativeImage.createFromBitmap(paintDot(this.face.toBitmap(), pixels, dot), { width: pixels, height: pixels, scaleFactor });
   }
 }

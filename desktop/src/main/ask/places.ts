@@ -24,7 +24,7 @@ type Stored = {
   hide: HidePlace | null;
   /** The small window's card size, kept with Hide's place on the same displays. */
   size?: ChosenSize | null;
-  /** Whether the desk Hide sits on the screen at all (the tray's `책상 위 Hide 보이기`), whatever the displays. */
+  /** Whether the desk Hide sits on the screen at all (the tray's `화면 위에 Hide 보이기`), whatever the displays. */
   desk?: boolean;
 };
 

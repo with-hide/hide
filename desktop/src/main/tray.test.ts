@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { initializeInterfaceI18n } from "../../../web/src/i18n/instance";
 
-vi.mock("electron", () => ({ Menu: {}, Tray: class {}, nativeImage: {} }));
-const { hasTray, paintDot, trayTemplate } = await import("./tray");
+vi.mock("electron", () => ({ Menu: {}, Tray: class {}, nativeImage: {}, nativeTheme: { on() {} } }));
+const { faceGlyph, hasTray, paintDot, trayTemplate } = await import("./tray");
 const korean = initializeInterfaceI18n("ko").getFixedT(null, "translation");
 
 describe("the tray", () => {
@@ -38,7 +38,7 @@ describe("the tray", () => {
     const peek = { status: "쉬는 중", chord: "⇧⌘Space", openSmall: () => done.push("small"), openHide: () => done.push("hide"), desk: true, setDesk: (on: boolean) => done.push(`desk:${on}`) };
     const mac = trayTemplate({ t: korean, platform: "darwin", open: () => undefined, quit: () => undefined, peek });
     expect(mac.map((item) => item.id ?? item.type)).toEqual(["peek_status", "separator", "peek_small", "peek_hide", "separator", "peek_desk"]);
-    expect(mac.map((item) => item.label).filter(Boolean)).toEqual(["Hide && Peek · 쉬는 중", "작은 창 열기  ⇧⌘Space", "Hide에서 열기", "책상 위 Hide 보이기"]);
+    expect(mac.map((item) => item.label).filter(Boolean)).toEqual(["Hide && Peek · 쉬는 중", "작은 창 열기  ⇧⌘Space", "Hide에서 열기", "화면 위에 Hide 보이기"]);
     expect([mac[0]!.enabled, mac.at(-1)!.type, mac.at(-1)!.checked]).toEqual([false, "checkbox", true]);
     for (const item of mac.filter((one) => one.click)) (item.click as (menuItem: { checked: boolean }) => void)({ checked: false });
     expect(done).toEqual(["small", "hide", "desk:false"]);
@@ -54,6 +54,16 @@ describe("the tray", () => {
     // BGRA: the dark theme's lime.
     expect(at(15, 15)).toEqual([0x66, 0xff, 0xb9, 255]);
     expect(at(2, 2)).toEqual([0x80, 0x80, 0x80, 0x80]);
-    expect(at(11, 15)[3]).toBe(0);
+    expect(at(13, 15)[3]).toBe(0);
+  });
+
+  // Operator, 2026-12-18: the colour tile stood at the menu bar's full height, larger than every other item.
+  it("draws Hide's face as a one-ink glyph: its tile's outline and two eyes, clear everywhere else", () => {
+    const size = 36;
+    const glyph = faceGlyph(size, [0, 0, 0]);
+    const alpha = (x: number, y: number) => glyph[(y * size + x) * 4 + 3]!;
+    // An eye, the outline's left edge, and the clear middle above the eyes and the corner outside the tile.
+    expect([alpha(13, 21), alpha(5, 18), alpha(18, 9), alpha(0, 0)]).toEqual([255, 255, 0, 0]);
+    expect(new Set([...glyph].filter((_, at) => at % 4 !== 3))).toEqual(new Set([0]));
   });
 });
