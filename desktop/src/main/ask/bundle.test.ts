@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { askBundleText, readAskUpdate, type AskBundle } from "../../../../web/src/hostAsk";
 import type { AdNode, AdSnapshot, AdWindow } from "./agentDesktop";
 import { buildBundle, type BundleInput } from "./bundle";
-import { extractPickElements } from "./pick";
 
 // A chat window at (100, 50), 800 by 600 points, on one display, with
 // another window in front of its lower right corner. The expected bundles
@@ -526,7 +525,6 @@ group x
     expect(readAskUpdate({ ...update, bundle: { ...bundle, image: { mime: "image/jpeg", data: "x" } } })).toBeNull();
     // Optional fields are checked by kind and type, so the page never meets one it cannot read.
     expect(readAskUpdate({ ...update, bundle: { ...bundle, region: {} } })).toBeNull();
-    expect(readAskUpdate({ ...update, bundle: { ...bundle, picked: { role: "button", name: "x", text: "x", bounds: { screen: [0, 0, 1, 1], window: [0, 0, 1, 1] }, fullyVisible: true } } })).toBeNull();
     expect(readAskUpdate({ ...update, bundle: { ...bundle, pieces: [{ ...bundle.pieces[0], states: "active" }] } })).toBeNull();
     expect(readAskUpdate({ ...update, bundle: { ...bundle, pieces: [{ ...bundle.pieces[0], coverage: "full" }] } })).toBeNull();
     expect(readAskUpdate({ ...update, bundle: { ...bundle, elements: [{ ...bundle.elements[0], value: 3 }] } })).toBeNull();
@@ -534,44 +532,4 @@ group x
     expect(readAskUpdate({ ...update, bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } })).toBeNull();
   });
 
-  it("pins a picked element bundle (v2) with role, name, reading-order subtree text, screen/window bounds, visibility and page URL", () => {
-    const elements = extractPickElements(TREE, WINDOW.bounds, INPUT.displays, INPUT.inFront);
-    const back = elements.find((el) => el.name === "Back")!;
-    const bundle = buildBundle({ ...INPUT, kind: "element", picked: back });
-    expect(bundle.v).toBe(2);
-    expect(bundle.kind).toBe("element");
-    expect(bundle.window.url).toBe("example.com/chat");
-    expect(bundle.picked).toEqual({
-      ref: "@s1:e1",
-      role: "button",
-      name: "Back",
-      text: "Back",
-      bounds: { screen: [110, 60, 30, 20], window: [10, 10, 30, 20] },
-      fullyVisible: true,
-    });
-    expect(bundle.elements).toEqual([
-      { ref: "@s1:e1", role: "button", name: "Back", actions: ["click"], bounds: { screen: [110, 60, 30, 20], window: [10, 10, 30, 20] }, visible: true },
-    ]);
-    expect(askBundleText(bundle)).toContain('element: button @s1:e1 "Back" screen(point): 110, 60, 30, 20 window(point): 10, 10, 30, 20');
-    const update = {
-      session: "p1",
-      pick: 0,
-      icon: null,
-      preview: null,
-      maxHeight: 640,
-      picking: true,
-      folded: false,
-      state: "ready",
-      target: { kind: "element", app: "Chat", title: "Chat", element: { role: "button", name: "Back", snippet: "Back" } },
-      bundle,
-      failure: null,
-    };
-    expect(readAskUpdate(JSON.parse(JSON.stringify(update)))).toEqual(update);
-    // Element update without target.element or without bundle.picked is refused.
-    expect(readAskUpdate({ ...update, target: { kind: "element", app: "Chat", title: "Chat" } })).toBeNull();
-    expect(readAskUpdate({ ...update, bundle: { ...bundle, picked: undefined } })).toBeNull();
-    // Review O3: an element chip over a whole window's bundle, and a window chip over an element's, are refused.
-    expect(readAskUpdate({ ...update, bundle: { ...bundle, kind: "window", picked: undefined } })).toBeNull();
-    expect(readAskUpdate({ ...update, target: { kind: "window", app: "Chat", title: "Chat" } })).toBeNull();
-  });
 });
