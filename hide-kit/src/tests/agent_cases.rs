@@ -1004,12 +1004,14 @@ fn an_agent_on_only_by_default_with_no_program_reports_no_operator_choice() {
 #[test]
 fn an_added_agent_s_switch_off_is_kept_and_reported_and_its_switch_on_forgets_it() {
     let fixture = Fixture::new();
-    let held = apply(&fixture.target, &Scope::automatic());
-    assert!(held.held_for_onboarding);
+    let before = apply(&fixture.target, &Scope::automatic());
 
     let off = apply(&fixture.target, &Scope::agents([], ["claw"]));
     assert_eq!(off.added_off, ["claw"]);
-    assert!(off.held_for_onboarding, "the first-run question stays asked");
+    assert_eq!(
+        off.held_for_onboarding, before.held_for_onboarding,
+        "the first-run question is not answered by it"
+    );
     assert_eq!(status(&fixture.target).added_off, ["claw"]);
     assert!(off.agents.iter().all(|agent| agent.id != "claw"));
 

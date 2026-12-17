@@ -388,7 +388,7 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let folder = crate::layout::agent_definitions(home.path());
         std::fs::create_dir_all(&folder).unwrap();
-        added(&folder, "muse", None);
+        added(&folder, "claw", None);
         let ids = |home: &Path| -> Vec<String> {
             read(home)
                 .unwrap()
@@ -398,22 +398,22 @@ mod tests {
                 .map(|definition| definition.id)
                 .collect()
         };
-        assert_eq!(remove(home.path(), "muse.toml").unwrap(), "muse.toml");
+        assert_eq!(remove(home.path(), "claw.toml").unwrap(), "claw.toml");
         assert!(ids(home.path()).is_empty());
         // A second file of the same name is kept beside the first, never over it.
-        added(&folder, "muse", None);
-        assert_eq!(remove(home.path(), "muse.toml").unwrap(), "muse-1.toml");
+        added(&folder, "claw", None);
+        assert_eq!(remove(home.path(), "claw.toml").unwrap(), "claw-1.toml");
         let removed = crate::layout::agent_definitions_removed(home.path());
-        assert!(removed.join("muse.toml").is_file() && removed.join("muse-1.toml").is_file());
-        restore(home.path(), "muse-1.toml", "muse.toml").unwrap();
-        assert_eq!(ids(home.path()), ["muse"]);
+        assert!(removed.join("claw.toml").is_file() && removed.join("claw-1.toml").is_file());
+        restore(home.path(), "claw-1.toml", "claw.toml").unwrap();
+        assert_eq!(ids(home.path()), ["claw"]);
         // The folder holds that name again, so the other one waits.
         assert!(
-            restore(home.path(), "muse.toml", "muse.toml")
+            restore(home.path(), "claw.toml", "claw.toml")
                 .unwrap_err()
                 .contains("again")
         );
-        assert!(remove(home.path(), "../muse.toml").is_err());
+        assert!(remove(home.path(), "../claw.toml").is_err());
         assert!(remove(home.path(), "nothing.toml").is_err());
     }
 }
