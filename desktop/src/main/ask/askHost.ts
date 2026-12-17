@@ -1208,6 +1208,15 @@ export class AskHost {
     this.desk.screen(shown, shown !== "idle");
   }
 
+  /**
+   * One of Hide's other windows took the keyboard, the main window brought up most of all: the small window folds into
+   * the desk Hide, which stays where it is (operator, 2026-12-18: the small window came up and went with Hide's main
+   * window; with Hide in front it should step aside, and with Hide hidden or behind stay as it was left).
+   */
+  otherWindowFocused(): void {
+    if (this.askOut()) this.fold();
+  }
+
   /** `작은 창에서 보기` on a card over the desk Hide: the small window unfolds beside it with the keyboard. */
   unfoldBesideHide(): void {
     if (!this.askOut()) this.toggle();
