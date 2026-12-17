@@ -218,12 +218,25 @@ describe("the pick overlay page", () => {
       return [left, top, width, height].map((v) => Number.parseFloat(v!));
     };
 
-    it("paints nothing over the apps: no dim, no outline and no tag on the window under the pointer", () => {
+    // Operator, 2026-12-17: the window a click picks has to be clear; a dim at the press startled.
+    it("rings the window under the pointer, dims nothing, and rings neither the desktop, one of Hide's own nor the picked window", () => {
       const page = loadPage();
-      page.state(pressed({ windows: state("p1").windows }));
+      const chat = state("p1").windows[0]!;
+      const own = { id: "w-9", rect: { x: 600, y: 100, width: 300, height: 300 }, app: "Hide", own: true };
+      page.state(pressed({ windows: [chat, own] }));
       page.mouse("mousemove", 210, 190);
-      expect(["dim-top", "hover", "hover-label"].filter((id) => page.elements.has(id))).toEqual([]);
+      const hover = page.elements.get("hover")!;
+      // It stands just outside the window, by its own edge.
+      expect([hover.hidden, hover.style.left, hover.style.width]).toEqual([false, "98px", "404px"]);
+      expect(page.elements.has("dim-top")).toBe(false);
       expect([page.elements.get("target")!.hidden, page.elements.get("target-tag")!.hidden]).toEqual([true, true]);
+      page.mouse("mousemove", 700, 200);
+      expect(hover.hidden).toBe(true);
+      page.mouse("mousemove", 50, 50);
+      expect(hover.hidden).toBe(true);
+      page.mouse("mousemove", 210, 190);
+      page.state(pressed({ windows: [chat, own], target: { kind: "window", windowId: chat.id, rect: chat.rect, tag: null, tagBelow: false } }));
+      expect(hover.hidden).toBe(true);
     });
 
     it("before the face may show (macOS, while the screen's picture begins) draws nothing, since it would be in the picture", () => {

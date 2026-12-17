@@ -16,6 +16,9 @@
   --pick-picture-width: 44px;
   --pick-icon: 16px;
   --pick-icon-badge: 13px;
+  /* What a drag dims outside its region: the scrim's dark at about a fifth, the region itself left clear. */
+  --pick-drag-dim: color-mix(in srgb, var(--scrim) 62%, transparent);
+  --pick-drag-fade: 120ms;
 }
 
 html,
@@ -31,6 +34,21 @@ body {
   font-size: var(--text-caption);
   -webkit-user-select: none;
   user-select: none;
+}
+
+/* The window under the pointer, which a click picks (operator, 2026-12-17): a lime ring with a soft glow around it,
+   following its corners; no other window is dimmed. */
+#hover {
+  position: fixed;
+  box-sizing: border-box;
+  border: var(--size-selected-edge) solid var(--primary);
+  border-radius: var(--radius-lg);
+  box-shadow: 0 0 var(--spacing-md) color-mix(in srgb, var(--primary) 45%, transparent);
+  pointer-events: none;
+}
+
+html[data-platform="win32"] #hover {
+  border-radius: var(--radius-md);
 }
 
 #target {
@@ -50,12 +68,21 @@ html[data-platform="win32"] #target[data-kind="window"] {
   border-radius: 0;
 }
 
+/* While a drag runs, what lies outside it dims a little, fading in; the region stays clear in its lime edge. */
 #drag {
   position: fixed;
   box-sizing: border-box;
   pointer-events: none;
-  border: var(--size-selected-edge) dashed var(--primary);
+  border: var(--size-selected-edge) solid var(--primary);
   border-radius: 0;
+  box-shadow: 0 0 0 100vmax var(--pick-drag-dim);
+  animation: drag-dim var(--pick-drag-fade) ease-out;
+}
+
+@keyframes drag-dim {
+  from {
+    box-shadow: 0 0 0 100vmax transparent;
+  }
 }
 
 .pick-tag {

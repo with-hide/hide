@@ -6,8 +6,9 @@
 // window's picture at the press and its app's icon, each once it is in), and
 // the picked target, all in screen DIPs. A null state ends the pick: the page
 // draws nothing and says so (`cleared`), and the same page draws the next one.
-// Nothing is painted over the apps: from the first state that shows the pick,
-// Hide's face stands beside the pointer, and over a window it carries that
+// Nothing dims the apps but a drag, which dims what lies outside its region while
+// it runs; the window under the pointer has a lime ring. From the first state
+// that shows the pick, Hide's face stands beside the pointer, and over a window it carries that
 // window's picture with its app's icon and its app's name, the window a press
 // there picks whole and attaches; over no window the face stands alone. The state
 // before that (macOS, until the screen's picture has begun) draws nothing, since
@@ -38,6 +39,7 @@ let pickShown = false;
 /** The window under the pointer, which the label names and a click picks. */
 let hovered = null;
 
+const hover = document.getElementById("hover");
 const target = document.getElementById("target");
 const targetTag = document.getElementById("target-tag");
 const drag = document.getElementById("drag");
@@ -144,6 +146,7 @@ function showImage(element, src) {
 function drawFace() {
   const shown = Boolean(lastPoint) && pickShown;
   face.hidden = !shown;
+  drawHover(shown && !(press && press.dragging) ? hovered : null);
   if (!shown) return;
   const under = press && press.dragging ? null : hovered;
   const look = (under && state.looks && state.looks[under.id]) || null;
@@ -162,6 +165,17 @@ function drawFace() {
   const left = x + FACE_OFFSET.x + w + EDGE_PAD <= state.display.width ? x + FACE_OFFSET.x : x - FACE_OFFSET.x - w;
   const top = y + FACE_OFFSET.y + h + EDGE_PAD <= state.display.height ? y + FACE_OFFSET.y : y - FACE_OFFSET.y - h;
   face.style.translate = `${left}px ${top}px`;
+}
+
+/**
+ * Rings the window under the pointer, which a click there picks, lime with a soft glow; none over no window, over one
+ * of Hide's own, while a drag runs, or over the window already picked, whose edge says so.
+ */
+function drawHover(under) {
+  const picked = Boolean(under && state && state.target && state.target.kind === "window" && state.target.windowId === under.id);
+  const ring = under && !picked && overlaps(under.rect) ? under : null;
+  hover.hidden = !ring;
+  if (ring) place(hover, ring.rect, hover.clientLeft || 0);
 }
 
 /** Tells the host the window under the pointer, once per change, so the label gets its picture and icon; null when it is over no window, or left. */
@@ -186,7 +200,7 @@ function clear() {
   told = "";
   pickShown = false;
   hovered = null;
-  for (const element of [target, targetTag, drag, dragLabel, face]) element.hidden = true;
+  for (const element of [hover, target, targetTag, drag, dragLabel, face]) element.hidden = true;
   window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.hidePick.pointer("cleared", 0, 0)));
 }
 
