@@ -153,6 +153,26 @@ describe("which steps are hard to undo", () => {
       }
       expect(await kindOf(tree, "전송"), title).toBe("send");
     }
+    // A row the list has not filled in yet says nothing, and opening it is still no step to ask about.
+    const empty = chat("모임", "안녕");
+    const blank = node("row", "", [node("cell", "", [], { available_actions: ["Click"] })], { available_actions: ["Click"] });
+    empty.children![0]!.children!.push(blank);
+    for (const part of [blank, blank.children![0]!]) expect((await finalOf(empty, { kind: "click" }, part, false, (target, sending) => reachOf(snapshot(empty), target, [], undefined, sending)))?.kind ?? null, `blank ${part.role}`).toBeNull();
+    // An entry that holds only its own name is called by it, pressed on itself or on its words: asked once, as a menu item is.
+    for (const role of ["option", "listitem", "row", "treeitem"]) {
+      for (const [name, kind] of [["Delete issue", "delete"], ["결제하기", "pay"], ["Send", "send"]] as const) {
+        const entry = node(role, name, [text(name)], { available_actions: ["Click"] });
+        const tree = page(node("listbox", "", [entry]), box("카드 번호", "1234"));
+        for (const part of [entry, entry.children![0]!]) {
+          const found = await finalOf(tree, { kind: "click" }, part, false, (target, sending) => reachOf(snapshot(tree), target, [], undefined, sending));
+          expect(found?.kind ?? null, `${role} ${name} ${part.role}`).toBe(kind);
+        }
+        // The shortcut a command list shows beside the name is no more words of it.
+        const keyed = node(role, name, [text(name), text("Ctrl+D")], { available_actions: ["Click"] });
+        const withKey = page(node("listbox", "", [keyed]));
+        expect(await kindOf(withKey, name), `${role} ${name} with a shortcut`).toBe(kind);
+      }
+    }
     // A control in the row is told by its own label and role: a delete is asked, a part with no name beside a draft may send.
     expect(await kindOf(chat("모임", "안녕", [button("나가기 및 삭제")]), "나가기 및 삭제")).toBe("delete");
     const sign = chat("모임", "안녕", [node("group", "", [], { available_actions: ["Click"] })]);

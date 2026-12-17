@@ -245,6 +245,10 @@ const writesKey = (key: string): boolean => {
 /** What an add at the end of a box that does not tell what it holds answers, once the box's own count grew by exactly the words. */
 const ADDED_AT_END = "added at the end of the box, which does not tell what it holds, so whatever was in it stays; the box counts exactly the added characters more";
 
+/** An add at the end of a box that does not tell what it holds that may have run: no read shows it, so it is looked for in a picture, never added again blind. */
+const addUnknown = (): ActResult =>
+  refused("unconfirmed", "The words may have been added at the end of the box, and the box does not tell what it holds, so no read shows whether they are there", "Look at the box in `hide app screenshot`; add the words again only if they are not there, else ask the operator");
+
 /** A key that may take from a box that does not tell what it holds is never pressed there: what it would take is not known. */
 const keyIntoUnread = (): ActResult =>
   refused("read_failed", "The box does not tell what it holds, so a key that may write or erase there is not pressed", "Put text in with `hide app type` or `hide app fill`, which add it at the end of such a box; leave any other edit there to the operator");
@@ -2297,7 +2301,7 @@ export class ActHost {
     attempts.push(attemptOf("append_end", tried, "added, and the box's count does not show the words whole"));
     if (tried.observed) return this.ok("append_end", true, tried.observed, attempts, tried.after);
     if (tried.error?.outcome === "unsupported") return this.physicalWrite(kind, "The box does not tell what it holds, and adding at its end did not run; the operator writes there", attempts, tried.after, node, text);
-    return writeUnknown();
+    return addUnknown();
   }
 
   /**

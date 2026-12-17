@@ -2391,7 +2391,8 @@ describe("ActHost after a write and around drafts", () => {
         expect([notRun.world.fieldValue, notRun.world.writes, notRun.world.typeRefs, notRun.world.msaaBounds]).toEqual(["쓰던 글", [], [], []]);
         const unknown = silent({ appendMode: "unknown" });
         await readNow(unknown);
-        expect(await unknown.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "시험" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+        // Its answer sends the agent to a picture, since no read of the box shows the words.
+        expect(await unknown.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "시험" } })).toMatchObject({ status: "refused", code: "unconfirmed", nextAction: expect.stringContaining("screenshot") });
         expect([unknown.world.appended, unknown.world.writes, unknown.world.typeRefs, unknown.world.msaaBounds]).toEqual([["시험"], [], [], []]);
       }
     });

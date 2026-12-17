@@ -6,7 +6,8 @@
 //
 // - macOS: the box is the app's own element at its middle
 //   (`AXUIElementCopyElementAtPosition`), a text area, field or combo box of
-//   the box's frame; its `AXNumberOfCharacters` is where its end is,
+//   the box's frame in a window of the target window's frame (another window
+//   of the app over it is not it); its `AXNumberOfCharacters` is where its end is,
 //   `AXSelectedTextRange` is set there and read back, then `AXSelectedText`
 //   is set to the words, which inserts them at that empty selection. Public
 //   calls, run by the system's `osascript`, as `hit.ts` asks.
@@ -33,8 +34,8 @@ import { powershellArgs, WIN_ACT_DEADLINE_MS } from "./winMsaa";
 export type Appended = { outcome: "added"; before: number; after: number; units: number } | { outcome: "not_run"; why: string } | { outcome: "unknown"; why: string };
 
 export type BoxAppender = {
-  /** Adds `text` at the end of the box of `bounds` in `window`, within `ms`. */
-  append(window: { id: string; pid: number }, bounds: AdRect, text: string, ms: number): Promise<Appended>;
+  /** Adds `text` at the end of the box of `bounds` in `window` (its frame too), within `ms`. */
+  append(window: { id: string; pid: number; bounds: AdRect }, bounds: AdRect, text: string, ms: number): Promise<Appended>;
   stop(): Promise<void>;
 };
 
@@ -64,8 +65,8 @@ export function parseAppended(stdout: string): Appended {
 export const addedWhole = (added: Appended): boolean => added.outcome === "added" && added.after === added.before + added.units;
 
 /**
- * The macOS helper, for `osascript -l JavaScript`: argv is the app's pid and
- * the box's frame; the words come base64 in `HIDE_APPEND_TEXT`. AX errors
+ * The macOS helper, for `osascript -l JavaScript`: argv is the app's pid,
+ * the box's frame, the tolerance and the target window's frame; the words come base64 in `HIDE_APPEND_TEXT`. AX errors
  * that say the attribute or its value was not taken (unsupported, illegal,
  * not implemented, no value) wrote nothing; any other one may have.
  */
@@ -79,7 +80,7 @@ ObjC.bindFunction("AXUIElementSetAttributeValue", ["int", ["id", "id", "id"]]);
 ObjC.bindFunction("AXValueCreate", ["id", ["int", "void*"]]);
 const TAKEN_NOT = [-25201, -25205, -25208, -25212];
 function run(argv) {
-  const [pid, x, y, w, h, tol] = argv.map(Number);
+  const [pid, x, y, w, h, tol, wx, wy, ww, wh] = argv.map(Number);
   const said = (o) => (o === null || o === undefined ? "" : o.description.js);
   const get = (e, n) => { const r = Ref(); return $.AXUIElementCopyAttributeValue(e, $(n), r) === 0 ? r[0] : null; };
   const numbers = (text, a, b) => { const m = new RegExp(a + ":(-?[0-9.]+) " + b + ":(-?[0-9.]+)").exec(text); return m ? [Number(m[1]), Number(m[2])] : null; };
@@ -103,6 +104,10 @@ function run(argv) {
   const at = numbers(said(get(box, "AXPosition")), "x", "y");
   const size = numbers(said(get(box, "AXSize")), "w", "h");
   if (!at || !size || Math.abs(at[0] - x) > tol || Math.abs(at[1] - y) > tol || Math.abs(size[0] - w) > tol || Math.abs(size[1] - h) > tol) return JSON.stringify({ not_run: "frame" });
+  const win = get(box, "AXWindow");
+  const wat = win && numbers(said(get(win, "AXPosition")), "x", "y");
+  const wsize = win && numbers(said(get(win, "AXSize")), "w", "h");
+  if (!wat || !wsize || Math.abs(wat[0] - wx) > tol || Math.abs(wat[1] - wy) > tol || Math.abs(wsize[0] - ww) > tol || Math.abs(wsize[1] - wh) > tol) return JSON.stringify({ not_run: "window" });
   const before = count(box);
   if (before === null) return JSON.stringify({ not_run: "count" });
   if ($.AXUIElementSetAttributeValue(box, $("AXSelectedTextRange"), range(before, 0)) !== 0) return JSON.stringify({ not_run: "caret" });
@@ -120,8 +125,8 @@ export class MacAppender implements BoxAppender {
 
   constructor(private readonly failed: (fields: { code: number | null; timed_out: boolean }) => void) {}
 
-  async append(window: { id: string; pid: number }, bounds: AdRect, text: string, ms: number): Promise<Appended> {
-    const args = [window.pid, bounds.x, bounds.y, bounds.width, bounds.height, TOLERANCE].map(String);
+  async append(window: { id: string; pid: number; bounds: AdRect }, bounds: AdRect, text: string, ms: number): Promise<Appended> {
+    const args = [window.pid, bounds.x, bounds.y, bounds.width, bounds.height, TOLERANCE, window.bounds.x, window.bounds.y, window.bounds.width, window.bounds.height].map(String);
     const encoded = Buffer.from(text, "utf8").toString("base64");
     const result = await this.child.run("/usr/bin/osascript", ["-l", "JavaScript", "-e", MAC_SCRIPT, ...args], ms, () => ({ PATH: "/usr/bin:/bin", HIDE_APPEND_TEXT: encoded }), false).catch(() => null);
     return answered(result, this.failed);
@@ -189,7 +194,7 @@ export class WinAppender implements BoxAppender {
     private readonly failed: (fields: { code: number | null; timed_out: boolean }) => void,
   ) {}
 
-  async append(window: { id: string; pid: number }, bounds: AdRect, text: string, ms: number): Promise<Appended> {
+  async append(window: { id: string; pid: number; bounds: AdRect }, bounds: AdRect, text: string, ms: number): Promise<Appended> {
     const handle = handleOf(window.id);
     if (!handle) return { outcome: "not_run", why: "nowhere" };
     const encoded = Buffer.from(text, "utf8").toString("base64");

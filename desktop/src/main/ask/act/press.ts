@@ -57,14 +57,19 @@ const wordsOf = (said: string | undefined): string[] => plain(said).split(/[^\p{
 
 /**
  * Whether `node` is an entry of a list (a chat, a file, a mail, a channel),
- * or a cell of one, whose name is made of the words it holds, as a reader
- * names a row: its name is content then, never a label of what a press on
- * it does.
+ * or a cell of one, whose name is made of the words it holds and that holds
+ * more than its name (a chat's name beside its latest line and time), as a
+ * reader names a row: its name is content then, never a label of what a
+ * press on it does. An entry that holds only its own name ("Delete issue" in
+ * a command list, "결제하기" in a list of choices), a shortcut beside it or
+ * not, is called by it.
  */
 export function namedByContent(node: AdNode): boolean {
   if (!ENTRY_ROLES.has(node.role) && node.role !== "cell") return false;
-  const inside = new Set(nodesWhere(node, (one) => one !== node).flatMap((one) => [one.name, one.value, one.description].flatMap(wordsOf)));
-  return inside.size > 0 && wordsOf(node.name).every((word) => inside.has(word));
+  const own = wordsOf(node.name);
+  // A shortcut shown beside an entry's name ("Ctrl+D", "⌘⌫") is no more words of it.
+  const inside = new Set(nodesWhere(node, (one) => one !== node).flatMap((one) => [one.name, one.value, one.description].filter((said) => !isShortcut(said)).flatMap(wordsOf)));
+  return own.every((word) => inside.has(word)) && [...inside].some((word) => !own.includes(word));
 }
 
 /** What `node` is called by its own label: none for an entry named by what it holds (`namedByContent`). */
@@ -88,8 +93,8 @@ export const called = (node: AdNode): string => ([node.name, node.description].f
  * one judge of it, for what a press reaches and for what is asked.
  */
 export function tellsItself(node: AdNode): boolean {
-  // An entry named by what it holds says what it is, and a press on it opens it.
-  if (namedByContent(node)) return besideOf(node) === null;
+  // An entry of a list, or a cell of one, says by its role what a press does: it opens it, whatever words it holds or lacks, unless its own label could mean anything.
+  if (ENTRY_ROLES.has(node.role) || node.role === "cell") return besideOf(node) === null;
   const label = called(node) || innerText(node);
   return isName(label) && namedBeside(label) === null && !saysYes(label);
 }
