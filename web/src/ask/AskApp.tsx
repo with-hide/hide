@@ -14,7 +14,7 @@
 // that moved in the last 30 minutes, else starts a new one with a line to go
 // back to it (Doop page `Hide & Peek 작은 창 · 이어지는 흐름`); the box is the
 // bot room's own, without files or mentions, with `앱 붙이기` and the room's
-// agent bar under it, and the keys under the box.
+// agent bar under it.
 
 import { ArrowLeftIcon, ArrowUpRightIcon, CrosshairIcon, HistoryIcon, MinusIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
@@ -27,7 +27,6 @@ import { stageDeskFiles } from "../attachments";
 import { browserClipboard } from "../clipboard";
 import { HideBotFace } from "../components/bot-mark";
 import { Button } from "../components/ui/button";
-import { Kbd } from "../components/ui/kbd";
 import { Hint } from "../components/ui/tooltip";
 import { DeskChat, PickedThumb, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
 import { DeskAgentBar, DeskComposer, WaitRing } from "../components/desk/desk-composer";
@@ -422,7 +421,6 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         }}
         onSettings={() => bridge?.openSettings()}
       />
-      <AskKeys chord={update?.chord ?? null} picked={picking && target !== null} />
     </AskCard>
   );
 }
@@ -450,24 +448,6 @@ export function AttachButton({ picking, onPress }: { picking: boolean; onPress: 
       <CrosshairIcon />
       {t(picking ? "ask.attach.picking" : "ask.attach.label")}
     </Button>
-  );
-}
-
-/** The keys under the box: Enter sends, the chord attaches an app, and what the next Esc does: drop the pick, else hide the window. */
-export function AskKeys({ chord, picked = false }: { chord: string | null; picked?: boolean }) {
-  const { t } = useInterfaceTranslation();
-  const key = (cap: string, words: string) => (
-    <span className="flex items-center gap-xs">
-      <Kbd className="text-micro">{cap}</Kbd>
-      {words}
-    </span>
-  );
-  return (
-    <div className="flex flex-wrap items-center gap-x-md gap-y-xxs px-xs text-micro text-muted-foreground" data-ask-keys="true">
-      {key("↵", t("ask.keys.send"))}
-      {chord ? key(chord, t("ask.attach.label")) : null}
-      {key("Esc", t(picked ? "ask.keys.unpick" : "ask.keys.hide"))}
-    </div>
   );
 }
 
