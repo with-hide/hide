@@ -119,6 +119,39 @@ hide agent profile reinstall <kind> <name> [--device <device id>]
 - A profile with both `--program` and `--account`: Hide sets the account's variable on the starts it makes, but the operator may also run the program by hand, and that start runs in whatever account the program picks. When you register or write such a wrapper, have it default the variable to the profile's folder (`: "${CLAUDE_CONFIG_DIR:=$HOME/.claude-gw}"` and `export CLAUDE_CONFIG_DIR` before it execs the agent), so a start by hand runs in that account and its row shows the profile; otherwise it reads as the default account.
 - A refusal names its code and what to do: `profile_refused` (a field and why, such as the agent's own folder or a reserved variable), `profile_in_use` (the agents running or starting with the profile, sleeping ones too, which have to end first), `profile_gone`, `profile_builtin`, `profile_busy` (another change is running) and `profiles_unsupported` (a device whose Hide has no profiles).
 
+## Adding an agent
+
+```
+hide agent catalog
+```
+
+- An agent Hide does not ship is added by a definition file of the operator's: `~/.hide/agents/<id>.toml`, one file per agent. Hide reads the folder when it starts, when Settings › Agents opens and on each `hide agent catalog`.
+- An agent added so talks in a Hide Bot thread once its test passed; Hide starts it in no pane and no mission.
+- The fields it needs:
+  - `schema = 1`.
+  - `id`: 1 to 32 lowercase letters, digits and dashes, not already an agent's; Hide names the agent by it.
+  - `name`: its name on the screen, 1 to 64 characters.
+  - `executables`: the names of the program that runs it, which Hide recognizes in a pane.
+  - `hooks = "none"`.
+  - `[acp] run`: how Hide Bot starts it to talk over ACP (Agent Client Protocol) on its standard input and output: the program by its plain name, found on the `PATH`, then its words. The program's `--help` says whether it has such a mode and its words (`hermes acp`, `--acp`). Leave the table out for an agent with none: Hide lists it, and Hide Bot cannot talk to it.
+  - `logo` (optional): a PNG or JPEG picture of at most 64 KiB, its path relative to the folder (`logo = "claw.png"`). One Hide cannot use is drawn as a neutral mark and logged; the agent stays.
+  - `[start]` (optional): the words a pane start adds after the program; Hide Bot does not read it.
+
+```toml
+schema = 1
+id = "claw"
+name = "Claw"
+executables = ["claw"]
+hooks = "none"
+logo = "claw.png"
+
+[acp]
+run = ["claw", "--acp"]
+```
+
+- Then run `hide agent catalog`: the agent's row has `source.kind` `user` and `acp.test`, `passed`, `failed` with its `reason`, `pending` while its test runs, or `untested` with why nothing was tried (its program is not on this machine, Hide Bot is off, it is switched off in Settings › Agents). The command waits for a test under way for a while and says `acp_tests_pending` when it is still running; run it again. A file Hide left out is in `definitions_rejected` with why, and changes nothing else.
+- The rest of the format (screen rules, a copy of a built-in agent with `based_on`) is ADR 0018, `docs/adr/0018-agent-definition-files.md`.
+
 ## Panes
 
 ```

@@ -6424,6 +6424,89 @@ mod tests {
         }
     }
 
+    /// Settings › Agents' 직접 추가 (mission-164): each of the operator's
+    /// files is a row with its path and its test, one with no `[acp]` has
+    /// no talk, a file left out keeps its path, and a built-in file whose
+    /// program is not here is no row. The switch is the kit record's, and a
+    /// switch off takes the agent off Hide Bot's bar and out of its test;
+    /// 다시 시험 forgets a failure and orders a look that retries.
+    #[test]
+    fn settings_lists_each_added_agent_with_its_test_and_its_switch_reads_the_kit_record() {
+        use hide_agent_adapter::definition::{Catalog, UserFile};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        no_added_program(&mut runtime);
+        let runtime = std::sync::Mutex::new(runtime);
+        let muse = UserFile::Text {
+            name: "muse.toml".into(),
+            text: "schema = 1\nid = \"muse\"\nname = \"Muse\"\nexecutables = [\"muse\"]\nhooks = \"none\"\n".into(),
+        };
+        let bad = UserFile::Text { name: "bad.toml".into(), text: "not a definition".into() };
+        assert!(crate::runtime::agent_definitions::settle_and_hand_off(
+            &runtime,
+            root.path().to_owned(),
+            Ok(Catalog::read(vec![bad, echo_file("Echo Agent", "acp"), muse])),
+        ));
+        let mut guard = runtime.lock().unwrap();
+        let runtime = &mut *guard;
+        let echo = AdapterId::named("echo").unwrap();
+        runtime.desk_report(Report::Availability(vec![(echo, DeskAgentState::Ready, None)]));
+        runtime.desk_report(Report::Unread {
+            adapter: echo,
+            why: crate::model::DeskCommandsUnread::NoList,
+            detail: None,
+        });
+        let shown = |runtime: &Runtime| runtime.snapshot.status.agent_definitions.clone().unwrap();
+        let folder = hide_kit::layout::agent_definitions(root.path());
+        let definitions = shown(runtime);
+        let rows: Vec<(&str, Option<&str>, Option<&str>, bool)> = definitions
+            .added
+            .iter()
+            .map(|row| (row.id.as_str(), row.file.as_deref(), row.talk.as_ref().map(|talk| talk.test), row.on))
+            .collect();
+        // Hermes ships with Hide and its program is not here: no row.
+        assert_eq!(
+            rows,
+            [("echo", Some("echo.toml"), Some("passed"), true), ("muse", Some("muse.toml"), None, true)]
+        );
+        assert_eq!(
+            definitions.added[0].path.as_deref(),
+            Some(folder.join("echo.toml").display().to_string().as_str())
+        );
+        assert_eq!(definitions.rejected[0].path, folder.join("bad.toml").display().to_string());
+
+        // A failure reads as one with its reason; 다시 시험 forgets it and
+        // orders a look that retries, so the row waits for the new test.
+        runtime.desk_report(Report::Unread {
+            adapter: echo,
+            why: crate::model::DeskCommandsUnread::Failed,
+            detail: Some("it did not answer initialize".into()),
+        });
+        let failed = shown(runtime).added[0].talk.clone().unwrap();
+        assert_eq!((failed.test, failed.reason.as_deref()), ("failed", Some("it did not answer initialize")));
+        while received.try_recv().is_ok() {}
+        assert!(runtime.request_added_agent_test("echo"));
+        assert_eq!(shown(runtime).added[0].talk.as_ref().unwrap().test, "pending");
+        assert!(received.try_iter().any(|order| matches!(order, Order::Check { retry: true, .. })));
+        assert!(runtime.request_added_agent_test("muse"), "refused");
+        assert_eq!(runtime.snapshot.status.last_error.as_ref().unwrap().kind, "agent_definitions.unknown_agent");
+
+        // Switched off, as the kit record keeps it: off the bar, untested,
+        // and its row says so.
+        let node = runtime.node.as_str().to_owned();
+        let mut kit = runtime.kit_state(&node);
+        kit.added_off = vec!["echo".to_owned()];
+        runtime.set_kit_state(&node, kit);
+        let row = shown(runtime).added[0].clone();
+        assert!(!row.on);
+        assert_eq!(row.talk.unwrap().reason.as_deref(), Some("it is switched off in Settings › Agents"));
+        let bar = runtime.snapshot.desk.as_ref().unwrap();
+        assert!(bar.agents.iter().all(|agent| agent.id != echo));
+        // Its switch on again goes through the kit, as a built-in agent's.
+        runtime.request_kit_agent_set(&node, "echo", true);
+        assert!(shown(runtime).added[0].on);
+    }
+
     /// What `hide agent catalog` answers of definition `id`'s test, and
     /// whether it says a test is still on its way.
     fn acp_answer(runtime: &mut Runtime, id: &str) -> (Value, bool) {

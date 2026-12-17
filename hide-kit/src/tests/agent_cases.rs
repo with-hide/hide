@@ -997,6 +997,27 @@ fn an_agent_on_only_by_default_with_no_program_reports_no_operator_choice() {
     assert!(agent(&report, "grok").chosen);
 }
 
+/// An agent a definition file adds has its switch alone in the record
+/// (mission-164): a switch off is kept and reported, a switch on forgets it,
+/// and neither answers the first-run question, which is about the agents
+/// Hide installs for.
+#[test]
+fn an_added_agent_s_switch_off_is_kept_and_reported_and_its_switch_on_forgets_it() {
+    let fixture = Fixture::new();
+    let held = apply(&fixture.target, &Scope::automatic());
+    assert!(held.held_for_onboarding);
+
+    let off = apply(&fixture.target, &Scope::agents([], ["claw"]));
+    assert_eq!(off.added_off, ["claw"]);
+    assert!(off.held_for_onboarding, "the first-run question stays asked");
+    assert_eq!(status(&fixture.target).added_off, ["claw"]);
+    assert!(off.agents.iter().all(|agent| agent.id != "claw"));
+
+    let on = apply(&fixture.target, &Scope::agents(["claw"], []));
+    assert!(on.added_off.is_empty());
+    assert!(status(&fixture.target).added_off.is_empty());
+}
+
 #[test]
 fn a_report_from_a_build_that_predates_chosen_reads_as_no_choice() {
     let fixture = Fixture::new();
