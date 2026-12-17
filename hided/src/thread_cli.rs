@@ -1110,9 +1110,11 @@ mod tests {
         let value = json!({"threads": [{"number": 3, "state": "done", "opener": operator(),
             "agent": "claude", "replies": 1, "sessions": 0, "last_at_unix_ms": 0, "title": "a"}],
             "more": true});
-        assert!(draw(&list, &value, Spelling::Bot, 0).ends_with(&format!(
-            "older threads left out; hide bot list hide --limit {} shows more\n",
-            hide_core::DESK_THREAD_LIST_MAX
-        )));
+        assert!(
+            draw(&list, &value, Spelling::Bot, 0, &jiff::tz::TimeZone::UTC).ends_with(&format!(
+                "older threads left out; hide bot list hide --limit {} shows more\n",
+                hide_core::DESK_THREAD_LIST_MAX
+            ))
+        );
     }
 }
