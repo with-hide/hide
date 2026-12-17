@@ -361,14 +361,14 @@ pub(crate) fn memory(
 ) -> Result<Value, Failure> {
     let deadline = Instant::now() + hide_core::memory_hook::WITHIN;
     let mine = |session: &str| (cap.pane_id.clone(), session.to_owned());
-    let (scope, give, brief) = core.hook_scope(
+    let (memory, give, brief) = core.hook_scope(
         &cap.context,
         &cap.pane_id,
         ask.prompt_session().map(mine),
         ask.start_session().map(mine),
         deadline,
     );
-    let scope = scope.map_err(|reason| {
+    let scope = memory.project.map_err(|reason| {
         hide_core::diagnostic!(json!({"component":"memory","kind":"hook.unavailable","pane":cap.pane_id,"device":cap.context.device_id,"reason":reason}));
     });
     // The session's open questions are read beside Memory and left out when
@@ -389,7 +389,15 @@ pub(crate) fn memory(
         deadline,
         brief.map(|brief| move || hide_core::links::session_brief::for_session_start(&brief)),
     );
-    memory_answer(core.state_dir(), scope, ask, deadline, asks, sessions)
+    memory_answer(
+        core.state_dir(),
+        scope,
+        memory.bot,
+        ask,
+        deadline,
+        asks,
+        sessions,
+    )
 }
 
 /// `read` on a thread of its own that ends with it, while Memory is read on
@@ -430,8 +438,9 @@ fn beside(
     }
 }
 
-/// A hook's answer: Memory's context when its scope was found, on a session
-/// start the Hide global instruction whatever Memory answers (off,
+/// A hook's answer: Memory's context when its scope was found, with a Hide
+/// Bot seat's bot's own Memory after its project's (`bot`, ADR 0068), on a
+/// session start the Hide global instruction whatever Memory answers (off,
 /// unresolved or unreachable; PRD memory-self-improve D-31) and the
 /// Project's other sessions `sessions` reads, and at a prompt the session's
 /// open questions `asks` reads, both whatever Memory answers too. The global
@@ -439,6 +448,7 @@ fn beside(
 fn memory_answer(
     state_dir: &std::path::Path,
     scope: Result<hide_core::memory_hook::Scope, ()>,
+    bot: Option<hide_core::memory_hook::Scope>,
     ask: &hide_core::memory_hook::Ask,
     deadline: Instant,
     asks: impl FnOnce() -> Option<String>,
@@ -448,9 +458,10 @@ fn memory_answer(
         .starts_session()
         .then(|| hide_core::global_instruction::for_session(state_dir))
         .flatten();
-    let memory = scope
-        .ok()
-        .map(|scope| hide_core::memory_hook::answer(&scope, ask, deadline));
+    let answer = |scope: hide_core::memory_hook::Scope| {
+        hide_core::memory_hook::answer(&scope, ask, deadline)
+    };
+    let memory = hide_core::memory_hook::joined(scope.ok().map(answer), bot.map(answer));
     let answer = match (memory, global, asks(), sessions()) {
         (Some(memory), global, asks, sessions) => hide_core::memory_hook::HookContext {
             global,
@@ -610,6 +621,7 @@ mod tests {
             memory_answer(
                 state.path(),
                 Err(()),
+                None,
                 &ask("SessionStart"),
                 deadline,
                 || None,
@@ -627,6 +639,7 @@ mod tests {
         let answer = memory_answer(
             state.path(),
             Err(()),
+            None,
             &ask("SessionStart"),
             deadline,
             || None,
@@ -651,6 +664,7 @@ mod tests {
             memory_answer(
                 state.path(),
                 Err(()),
+                None,
                 &ask("UserPromptSubmit"),
                 deadline,
                 || None,
@@ -671,6 +685,7 @@ mod tests {
         let answer = memory_answer(
             state.path(),
             Err(()),
+            None,
             &ask("UserPromptSubmit"),
             deadline,
             || Some("<hide-open-questions>".to_owned()),
@@ -690,6 +705,7 @@ mod tests {
         let answer = memory_answer(
             state.path(),
             Err(()),
+            None,
             &ask("SessionStart"),
             deadline,
             || None,

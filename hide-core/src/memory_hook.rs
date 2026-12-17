@@ -55,6 +55,10 @@ pub struct Scope {
     /// first prompt (`Runtime::briefs_in`): Hide's words, not the
     /// operator's, so a prompt that is one of them gets no card.
     pub(crate) briefs: Vec<String>,
+    /// The Hide Bot bot whose own Memory this is, read by its seat beside
+    /// its project's ([`joined`], ADR 0068), which names its cards
+    /// (`b3:m12`); none for a project's Memory.
+    pub(crate) owner: Option<String>,
 }
 
 /// What one hook asks, as the CLI sent it.
@@ -177,7 +181,7 @@ fn recorded(ask: &Ask, started: Instant, answer: HookContext) -> HookContext {
 
 /// [`answer`] bounded by `expired` alone, which a test that is not about the
 /// budget holds still.
-fn answer_until<E>(scope: &Scope, ask: &Ask, expired: E) -> HookContext
+pub(crate) fn answer_until<E>(scope: &Scope, ask: &Ask, expired: E) -> HookContext
 where
     E: Fn() -> bool + Clone + Send + 'static,
 {
@@ -220,10 +224,44 @@ where
             session_id: &ask.session,
             prompt: Some(prompt),
             task_context: scope.task_context.as_deref(),
-            card_owner: None,
+            card_owner: scope.owner.as_deref(),
         },
         expired,
     )
+}
+
+/// A Hide Bot seat's one Memory answer from its project's and its bot's own
+/// (ADR 0068): both contexts, the project's first, so every hook that gives
+/// the project's index or cards gives the bot's beside it, after a context
+/// compaction too. Provided when either gave cards, else the project's
+/// outcome while it was read, so a start whose project Memory missed its
+/// deadline still owes its index.
+pub fn joined(project: Option<HookContext>, bot: Option<HookContext>) -> Option<HookContext> {
+    let (project, bot) = match (project, bot) {
+        (Some(project), Some(bot)) => (project, bot),
+        (project, bot) => return project.or(bot),
+    };
+    let given = |outcome: &HookOutcome| match outcome {
+        HookOutcome::Provided { count } => Some(*count),
+        _ => None,
+    };
+    let outcome = match (given(&project.outcome), given(&bot.outcome)) {
+        (None, None) => project.outcome,
+        (project, bot) => HookOutcome::Provided {
+            count: project.unwrap_or(0) + bot.unwrap_or(0),
+        },
+    };
+    let context = match (project.context, bot.context) {
+        (Some(project), Some(bot)) => Some(project + &bot),
+        (project, bot) => project.or(bot),
+    };
+    Some(HookContext {
+        context,
+        outcome,
+        global: None,
+        asks: None,
+        sessions: None,
+    })
 }
 
 /// The Project that holds `checkout_path`, as the node that holds it reads
@@ -308,6 +346,7 @@ mod tests {
             project,
             task_context: None,
             briefs: Vec::new(),
+            owner: None,
         }
     }
 
@@ -500,6 +539,7 @@ mod tests {
             project: scope.project.clone(),
             task_context: None,
             briefs: Vec::new(),
+            owner: None,
         };
         let start = Ask::from_wire(&json!({
             "event": "SessionStart", "runtime": "claude", "session": "starting",

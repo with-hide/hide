@@ -314,6 +314,14 @@ impl AdapterId {
         }
     }
 
+    /// Whether its own hooks give its session Memory at each start,
+    /// compaction and prompt: one of the catalog's agents that declares
+    /// Memory. A seat of any other is given its bot's Memory in its first
+    /// message instead (ADR 0068).
+    pub fn memory_by_hooks(self) -> bool {
+        self.catalog().is_some_and(|row| row.memory.is_some())
+    }
+
     /// Whether Desk speaks ACP with it now: one of the catalog's agents, or
     /// one a definition file adds as last read. A kind that is neither is an
     /// unknown agent, kept by its name alone.
