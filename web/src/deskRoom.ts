@@ -686,12 +686,17 @@ export const DESK_WIDTHS = { session: 500, panelMargin: 140, sessionMin: 360, vi
  * fits beside it, over the sidebar too (operator decision 2026-12-09); with no room for both floors the desk
  * covers Desk's place whole, and a side that has a strip (`strip`, a thread's) shrinks to it (`stripped`). A session panel that would leave Desk's chat
  * under its floor floats over the chat.
+ * In a room whose 개요 is folded (`measure`, the conversation's line width) the conversation keeps that width: the side
+ * takes only what it leaves, and floats over the conversation at its own width when that is under the side's floor
+ * (operator decision 2026-12-17, option B).
  */
-export function roomWidths(available: number, reach: number, stored: { view_width: number | null; session_width: number | null }, session: boolean, desk = false, strip: number | null = null): { session: number; view: number; viewMax: number; panelCovers: boolean; sessionFloats: boolean; stripped: boolean } {
-  const sessionWant = Math.max(DESK_WIDTHS.sessionMin, stored.session_width ?? DESK_WIDTHS.session);
+export function roomWidths(available: number, reach: number, stored: { view_width: number | null; session_width: number | null }, session: boolean, desk = false, strip: number | null = null, measure: number | null = null): { session: number; view: number; viewMax: number; panelCovers: boolean; sessionFloats: boolean; stripped: boolean } {
+  const kept = Math.max(DESK_WIDTHS.sessionMin, stored.session_width ?? DESK_WIDTHS.session);
+  const spare = measure === null ? null : available - measure;
+  const sessionWant = spare !== null && spare >= DESK_WIDTHS.sessionMin ? Math.min(kept, spare) : kept;
   const yields = desk ? available + reach - DESK_WIDTHS.viewMin : available;
   const sessionWidth = session ? Math.min(sessionWant, Math.max(DESK_WIDTHS.sessionMin, Math.min(available, yields))) : 0;
-  const sessionFloats = session && available - sessionWidth < DESK_WIDTHS.chatMin;
+  const sessionFloats = session && (spare !== null ? spare < DESK_WIDTHS.sessionMin : available - sessionWidth < DESK_WIDTHS.chatMin);
   const left = available - sessionWidth;
   const viewMax = Math.max(0, left + reach);
   const viewWant = Math.max(DESK_WIDTHS.viewMin, stored.view_width ?? viewMax - DESK_WIDTHS.panelMargin);

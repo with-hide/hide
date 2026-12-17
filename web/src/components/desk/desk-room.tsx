@@ -4,6 +4,7 @@ import { DividerGrip } from "../../LaneDivider";
 import { holdShellDrag } from "../../shellDrag";
 import { noteShellLayer } from "../../browserViews";
 import { DESK_WIDTHS, roomWidths } from "../../deskRoom";
+import { tokenPx } from "../../tokenPx";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -203,8 +204,13 @@ function useRoomWidth() {
  * Desk's room (PRD desk-2-ui D-01, D-05, D-06, D-12, B1, B2, B17, B22-B24;
  * PRD desk-own-desk D-05, B16; operator decision 2026-12-09, thread #66):
  * Desk's chat in the middle, its right side (a thread, 한눈에, the bot
- * settings or an automation) docked at the right (the chat narrows by its
- * width, keeping its own floor, under which the side floats over it), and the
+ * settings or an automation) docked at the right: with 개요 unfolded the side
+ * stands in its place at its width, and the chat narrows by it, keeping its
+ * own floor, under which the side floats over it; with 개요 folded the chat
+ * keeps its line width (`--size-editor-measure`) and the side takes only what
+ * is left, floating over the chat at its own width when that is under the
+ * side's floor, a drag of its edge wider holding while the side stays open
+ * (operator decision 2026-12-17, option B); and the
  * left (`panel`: the desk's tabs or one session, with a tree column or not)
  * floating at the right side's left edge, or at the window's right edge with
  * nothing at the right, with its shadow; while it shows, the chat and the
@@ -214,11 +220,13 @@ function useRoomWidth() {
  * thread's) shrinks to it and the left takes the rest (operator decision
  * 2026-12-09, thread #66, frame 2 좁은 창).
  */
-export function DeskRoom({ chat, side = null, glance = false, panel = null, strip = null, expanded = false, widths, onDim, onWidth, onNarrow }: {
+export function DeskRoom({ chat, side = null, glance = false, folded = false, panel = null, strip = null, expanded = false, widths, onDim, onWidth, onNarrow }: {
   chat: ReactNode;
   /** What stands at the right: a thread, the bot settings or an automation, or 한눈에 (`glance`), at `session_width`. */
   side?: ReactNode;
   glance?: boolean;
+  /** 개요 is folded in this room, as the core keeps it: the chat keeps its line width beside whatever opens at the right. */
+  folded?: boolean;
   panel?: ReactNode;
   /** What the side shrinks to while the left takes a narrow room, `‹` bringing it back; none for a side that does not shrink. */
   strip?: ReactNode;
@@ -234,8 +242,16 @@ export function DeskRoom({ chat, side = null, glance = false, panel = null, stri
   const { t } = useInterfaceTranslation();
   const [room, available, reach] = useRoomWidth();
   const [guide, setGuide] = useState<number | null>(null);
-  const placed = roomWidths(available, reach, widths, side !== null, panel !== null, strip !== null ? DESK_WIDTHS.strip : null);
-  const narrow = available > 0 && roomWidths(available, reach, widths, true).sessionFloats;
+  // A drag of the side's edge wider than the chat's line width leaves it, which the operator chose for as long as the side
+  // stays open (option B: the chat then narrows by what the drag took).
+  const [grown, setGrown] = useState(false);
+  const open = side !== null;
+  useLayoutEffect(() => {
+    if (!open) setGrown(false);
+  }, [open]);
+  const measure = folded && !grown && available > 0 ? tokenPx("--size-editor-measure") : null;
+  const placed = roomWidths(available, reach, widths, side !== null, panel !== null, strip !== null ? DESK_WIDTHS.strip : null, measure);
+  const narrow = available > 0 && roomWidths(available, reach, widths, true, false, null, measure).sessionFloats;
   useLayoutEffect(() => {
     if (available > 0) onNarrow?.(narrow);
   }, [narrow, available > 0]);
@@ -285,7 +301,7 @@ export function DeskRoom({ chat, side = null, glance = false, panel = null, stri
           {placed.panelCovers || expanded ? null : <DeskEdge kind="view" label={t("desk.room.viewWidth")} right={placed.session} width={placed.view} min={DESK_WIDTHS.viewMin} max={Math.max(DESK_WIDTHS.viewMin, placed.viewMax)} onGuide={setGuide} onLand={(width) => onWidth("view_width", width)} />}
         </>
       ) : null}
-      {side !== null && !placed.stripped ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => onWidth("session_width", width)} /> : null}
+      {side !== null && !placed.stripped ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => { if (measure !== null && width > placed.session) setGrown(true); onWidth("session_width", width); }} /> : null}
       {guide !== null ? (
         <div className="pointer-events-none absolute inset-y-0 z-40 flex w-sm justify-center" style={{ right: guide - EDGE_HALF }} data-desk-guide="true">
           <DividerGrip />
