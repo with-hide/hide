@@ -3,6 +3,7 @@ import { useContext, useEffect, useRef, useState, type ClipboardEvent, type Keyb
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskSelection } from "../../desk";
 import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
+import { PROVIDER_KINDS, type ProviderKind } from "../../agentPicker";
 import { itemName } from "../../agentProfiles";
 import type { AgentUsage } from "../../generated/hided-ws";
 import type { DeskProfileRefusal, ThreadChoice, ThreadChoiceValue } from "../../snapshot";
@@ -608,7 +609,7 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
             const word = deskAgentWord(one);
             const item = (
               <DropdownMenuRadioItem key={key} value={key} disabled={!pickable} indicator="check" trailing={showLeft ? itemLeftWord(t, line.left) : undefined} data-desk-agent={one.id} data-desk-agent-line={key} data-desk-agent-line-left={showLeft ? String(line.left ?? "") : undefined} data-desk-agent-line-refused={line.refused ?? undefined} data-desk-agent-state={one.state} data-desk-agent-word={word ?? "none"}>
-                <AgentItemLabel kind={one.id} label={agentItemName(one.id, showLeft)} profile={line.name} className="truncate" />
+                <AgentItemLabel kind={one.id} label={PROVIDER_KINDS.includes(one.id as ProviderKind) ? agentItemName(one.id as ProviderKind, showLeft) : one.label} profile={line.name} className="truncate" />
               </DropdownMenuRadioItem>
             );
             const hint = line.refused ? PROFILE_REFUSED[line.refused].hint : word ? UNPICKABLE_HINT[word] : undefined;

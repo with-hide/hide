@@ -26,8 +26,8 @@ use crate::desk::bots::{
 use crate::latest_file::{After, Written};
 use crate::model::{
     DESK_BOT_NAME_CHARS, DESK_BOT_PHOTO_BYTES, DESK_BOT_VALUE_BYTES, DESK_BOT_WORDS_BYTES,
-    DESK_BOTS_MAX, DeskAgentState, DeskBotDelete, DeskBotEdit, DeskBotProject, DeskBotSaved,
-    DeskBotSnapshot, DeskBotThreads, DeskSelection,
+    DESK_BOTS_MAX, DeskBotDelete, DeskBotEdit, DeskBotProject, DeskBotSaved, DeskBotSnapshot,
+    DeskBotThreads, DeskSelection,
 };
 
 /// The bots as the runtime holds them.
@@ -676,7 +676,7 @@ impl Runtime {
             self.machine_profiles(node)?
                 .profiles
                 .iter()
-                .find(|profile| profile.kind == agent.catalog().id && profile.id == id)
+                .find(|profile| profile.kind == agent.definition_id() && profile.id == id)
                 .and_then(|profile| {
                     Some(crate::launch::LaunchProfile {
                         id: hide_agent_adapter::ProfileId(profile.id.clone()),
@@ -998,7 +998,7 @@ impl Runtime {
     fn desk_bot_apply(&self, bot: &mut Bot, edit: &DeskBotEdit) -> Result<(), &'static str> {
         if let Some(Some(agent)) = edit.agent
             && bot.agent != Some(agent)
-            && self.desk_agent_state(agent) == DeskAgentState::Off
+            && !self.desk_agent_offered(agent)
         {
             return Err("agent_not_offered");
         }

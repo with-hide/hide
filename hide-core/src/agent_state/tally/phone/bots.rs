@@ -44,8 +44,18 @@ pub struct PhoneBots {
     /// bar (operator 2026-12-07, mission-135). An addition sent always,
     /// empty while no agent is switched on, so a phone tells that box, which
     /// asks for an agent, from a Mac before it, which sends none and whose
-    /// bar only names the bot's.
+    /// bar only names the bot's. Only the catalog's own agents: a page
+    /// shipped before [`Self::added_agents`] looks each row's kind up among
+    /// the kinds it was built with as it draws a room's bar, and stops at
+    /// one it does not have (1.4.3, `providerLabel`).
     pub agents: Vec<DeskAgentSnapshot>,
+    /// The agents a definition file adds to those (`[acp]`), which follow
+    /// them in a box's list. An addition under a key of its own, so a page
+    /// before it passes them by and offers the catalog's agents alone; the
+    /// name of one such agent on a bot, a thread or a reply it draws as
+    /// written, as it draws any kind it has no mark for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added_agents: Vec<DeskAgentSnapshot>,
     /// The threads the core's section lists, its newest and the live ones
     /// older than them, oldest first; a room loads a bot's older ones by
     /// `list`.
@@ -407,15 +417,19 @@ impl PhoneBots {
         let (asks, resting) = (lines(&threads.asks), lines(&threads.resting));
         // What an agent's state names (an install's last line, a Node
         // version) stays on the Mac with every other path and log line.
-        let agents: Vec<DeskAgentSnapshot> = desk
+        let (agents, added_agents): (Vec<DeskAgentSnapshot>, Vec<DeskAgentSnapshot>) = desk
             .agents
             .iter()
             .map(|agent| DeskAgentSnapshot {
                 detail: None,
                 ..agent.clone()
             })
-            .collect();
-        let beside = wire_len(&bots) + wire_len(&agents) + wire_len(&asks) + wire_len(&resting);
+            .partition(|agent| agent.id.key().is_some());
+        let beside = wire_len(&bots)
+            + wire_len(&agents)
+            + wire_len(&added_agents)
+            + wire_len(&asks)
+            + wire_len(&resting);
         let budget = LIST_BUDGET.saturating_sub(beside);
         let dropped_sources = fit(&mut sources, budget);
         if dropped_sources > 0 {
@@ -438,6 +452,7 @@ impl PhoneBots {
         Self {
             bots,
             agents,
+            added_agents,
             rows,
             omitted,
             asks,
@@ -689,11 +704,11 @@ mod tests {
             selection: DeskSelection::default(),
             agents: vec![DeskAgentSnapshot {
                 id: AdapterId::CLAUDE,
-                label: "Claude Code",
+                label: "Claude Code".into(),
                 state: DeskAgentState::Ready,
                 detail: None,
                 signed_in: Some(true),
-                login_command: "claude login",
+                login_command: "claude login".into(),
                 models: vec![DeskChoiceSnapshot {
                     id: "opus".into(),
                     label: "Opus 5.5".into(),
@@ -1283,5 +1298,80 @@ mod tests {
                 card: DeskCardKind::Command
             }
         );
+    }
+
+    /// The page 1.4.3 shipped looks the kind of every row of `agents` up
+    /// among the six it was built with as it draws a room's bar
+    /// (`providerLabel`, which stops the page on any other), and passes by
+    /// a key it does not know. So an agent a definition file adds goes
+    /// under a key of its own: what that page reads of the frame's agents
+    /// is the catalog's alone, and a kind it only names (a bot's, a
+    /// thread's) reaches it as written.
+    #[test]
+    fn an_added_agent_reaches_the_phone_beside_the_agents_a_shipped_page_reads() {
+        /// `DeskAgentId` as the page of 1.4.3 has it (`web/src/snapshot.ts`).
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Shipped {
+            Claude,
+            Codex,
+            Grok,
+            Pi,
+            Omp,
+            Agy,
+        }
+        #[derive(serde::Deserialize)]
+        struct ShippedAgent {
+            id: Shipped,
+        }
+        #[derive(serde::Deserialize)]
+        struct ShippedFrame {
+            agents: Vec<ShippedAgent>,
+        }
+
+        let hermes = AdapterId::parse("hermes").expect("hermes.toml names [acp]");
+        let mut on = bot("hide", true);
+        on.agent = Some(hermes);
+        on.selection.agent = Some(hermes);
+        let mut desk = desk(true, vec![on]);
+        let claude = desk.agents[0].clone();
+        desk.agents.push(DeskAgentSnapshot {
+            id: hermes,
+            label: "Hermes".into(),
+            login_command: "hermes".into(),
+            detail: Some("a path of this Mac".into()),
+            ..claude
+        });
+        let mut thread = row(1, "hide");
+        thread.agent = Some(hermes);
+        let threads = DeskThreadsSection {
+            rows: vec![thread],
+            ..DeskThreadsSection::default()
+        };
+
+        let wire = serde_json::to_value(PhoneBots::project(Some(&desk), Some(&threads))).unwrap();
+
+        let shipped: ShippedFrame = serde_json::from_value(wire.clone()).unwrap();
+        let read: Vec<Shipped> = shipped.agents.into_iter().map(|agent| agent.id).collect();
+        assert_eq!(read, [Shipped::Claude]);
+        assert_eq!(
+            wire["added_agents"],
+            serde_json::json!([{
+                "id": "hermes", "label": "Hermes", "state": "ready", "detail": null,
+                "signed_in": true, "login_command": "hermes",
+                "models": [{"id": "opus", "label": "Opus 5.5"}],
+                "efforts": [{"id": "high", "label": "High"}],
+                "profiles": [],
+            }])
+        );
+        assert_eq!(wire["bots"][0]["agent"], "hermes");
+        assert_eq!(wire["bots"][0]["selection"]["agent"], "hermes");
+        assert_eq!(wire["rows"][0]["agent"], "hermes");
+
+        // With none added the key is absent, as from a Mac before it.
+        let plain = PhoneBots::project(Some(&self::desk(true, vec![bot("hide", true)])), None);
+        let plain = serde_json::to_value(plain).unwrap();
+        assert!(plain.get("added_agents").is_none());
+        assert_eq!(plain["agents"][0]["id"], "claude");
     }
 }

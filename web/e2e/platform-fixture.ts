@@ -76,6 +76,31 @@ export function fixtureProgram(dir: string, name: string, script: string): strin
   return executable;
 }
 
+/**
+ * A command `name` in `dir` that runs the Node `script`, as npm installs a
+ * package's command on each system: Unix gets the script itself behind its
+ * interpreter line, and Windows npm's own `.cmd` launcher (the platform
+ * layer's fixture, `hide-platform/tests/fixtures/launchers/npm-script.cmd`)
+ * over the script in the package's folder, with Node beside it. Returns the
+ * file a search of the `PATH` finds.
+ */
+export function fixtureNpmCommand(dir: string, name: string, script: string): string {
+  if (process.platform !== "win32") return fixtureProgram(dir, name, script);
+  const folder = path.join(dir, "node_modules", name);
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, "cli.js"), script);
+  fs.writeFileSync(path.join(folder, "package.json"), JSON.stringify({ name, bin: { [name]: "cli.js" } }));
+  const node = path.join(dir, "node.exe");
+  if (!fs.existsSync(node)) fs.copyFileSync(process.execPath, node);
+  const template = fs.readFileSync(path.resolve("..", "hide-platform", "tests", "fixtures", "launchers", "npm-script.cmd"), "utf8");
+  const target = "..\\@openai\\codex\\bin\\codex.js";
+  if (!template.includes(target)) throw new Error("npm's launcher fixture no longer names the script this helper replaces");
+  const launcher = path.join(dir, `${name}.cmd`);
+  // The checkout decides the fixture's line ends; npm writes CRLF, and the reader matches the template whole.
+  fs.writeFileSync(launcher, template.replace(target, `node_modules\\${name}\\cli.js`).replace(/\r?\n/g, "\r\n"));
+  return launcher;
+}
+
 /** What the system says a running process has used: cumulative CPU seconds and resident memory. */
 export function processUsage(pid: number): { cpuSeconds: number; rssKiB: number } {
   if (process.platform === "win32") {

@@ -659,6 +659,38 @@ fn a_bot_automation_takes_no_agent_or_folder_of_its_own() {
     );
 }
 
+/// mission-164: a bot automation's posts take any agent Hide Bot talks to,
+/// one a definition file adds among them (`hide automation add --bot
+/// <bot> --kind <id>`, and the form), and no kind it does not: which those
+/// are is the core's to say, since the command line knows only a kind's
+/// shape.
+#[test]
+fn a_bot_automation_takes_an_agent_a_definition_file_adds_and_no_kind_hide_bot_does_not_talk_to() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = core(root.path());
+    let pick =
+        |kind: &str| json!({"id": "hide", "agent": {"agent": kind, "model": null, "effort": null}});
+    // The built-in `hermes.toml` names `[acp]`.
+    let (id, _) = add_bot(&mut runtime, pick("hermes"));
+    assert_eq!(show(&mut runtime, &id)["bot"]["agent"]["agent"], "hermes");
+    let unknown = automations(
+        &mut runtime,
+        json!({
+            "call": "add", "name": "Elsewhere", "task": TASK, "schedule": {"kind": "daily", "time": later()},
+            "bot": pick("no-such-agent"),
+        }),
+    );
+    assert_eq!(unknown, Err("automation_agent_unknown".to_owned()));
+    assert_eq!(
+        automations(
+            &mut runtime,
+            json!({"call": "edit", "id": id, "bot": pick("opencode")})
+        ),
+        Err("automation_agent_unknown".to_owned())
+    );
+    assert_eq!(show(&mut runtime, &id)["bot"]["agent"]["agent"], "hermes");
+}
+
 /// B7: a bot automation's project is kept by its id and shown as its
 /// folder, as `hide automation show` prints an agent automation's folder,
 /// whether `--repo` named the folder or the form named the id; once no

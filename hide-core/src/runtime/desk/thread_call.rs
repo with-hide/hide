@@ -4089,7 +4089,7 @@ pub(super) mod tests {
             orders(received)
                 .into_iter()
                 .filter_map(|(seat, order)| match order {
-                    SeatOrder::Send(send) => Some((seat, send)),
+                    SeatOrder::Send(send) => Some((seat, *send)),
                     _ => None,
                 })
                 .collect()
