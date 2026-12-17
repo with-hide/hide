@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, PILL_CLOSE_CHANNEL, PILL_PRESS_CHANNEL, PILL_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_FOLD_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, PILL_CLOSE_CHANNEL, PILL_PRESS_CHANNEL, PILL_STATE_CHANNEL, ASK_GET_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_CARD_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -167,6 +167,7 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
   const askEvent = () => ({ sender: ask().webContents, senderFrame: { parent: null, url: "http://127.0.0.1:4100/?ask=1" } });
   const endPicking = () => world.ipc.get(ASK_END_PICKING_CHANNEL)!(askEvent());
   const closePick = () => world.ipc.get(ASK_CLOSE_CHANNEL)!(askEvent());
+  const attach = () => world.ipc.get(ASK_PICK_CHANNEL)!(askEvent());
   const fold = () => world.ipc.get(ASK_FOLD_CHANNEL)!(askEvent());
   const openSettings = () => world.ipc.get(ASK_OPEN_SETTINGS_CHANNEL)!(askEvent());
   const card = (box: unknown) => world.ipc.get(ASK_CARD_CHANNEL)!(askEvent(), box);
@@ -176,7 +177,7 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
   const openHide = () => world.ipc.get(ASK_OPEN_HIDE_CHANNEL)!(askEvent());
   // The overlay tells the window under the pointer, as the page sends it.
   const outline = (window: string | null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "outline", 300, 300, window);
-  return { move, activity, openHide, fold, host, reads, order, frames, updates, drawn, click, drag, outline, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
+  return { move, activity, openHide, fold, attach, host, reads, order, frames, updates, drawn, click, drag, outline, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
 }
 
 const machine = process.platform;
@@ -1029,8 +1030,8 @@ describe("folding the small window into its pill, and closing it", () => {
     expect([pill()!.visible, said()]).toEqual([true, expect.objectContaining({ state: "idle", words: "" })]);
     quiet.host.cool();
 
-    // × on the window (the page's close) and Esc over a pick close it: no pill, while the conversation works too.
-    for (const how of ["page", "escape"] as const) {
+    // × on the window (the page's close) closes it: no pill, while the conversation works too.
+    for (const how of ["page"] as const) {
       world.windows.length = 0;
       world.ipc.clear();
       const closed = setup();
@@ -1038,13 +1039,38 @@ describe("folding the small window into its pill, and closing it", () => {
       closed.click(300, 300, "w-1");
       closed.activity(true);
       if (how === "page") closed.closePick();
-      else world.shortcuts.get("Escape")!();
       expect([closed.ask().visible, pill()]).toEqual([false, undefined]);
       // Nothing brings a closed window back, a question included.
       closed.activity(true, "desk:4:9");
       expect(closed.ask().visible).toBe(false);
       closed.host.cool();
     }
+  });
+
+  // Doop `Hide & Peek 최종 UI` (12-17): Esc and 앱 붙이기 end picking alone, and the chord or 앱 붙이기 turns it on again in
+  // the window where it stands.
+  it("ends picking alone on Esc, keeping the window and a read under way, and picks again where the window stands", async () => {
+    const { host, click, attach, reads, frames, updates, ask, pageDrew } = setup();
+    await host.press();
+    pageDrew(updates().at(-1)!.session);
+    click(300, 300, "w-1");
+    await flush();
+    world.shortcuts.get("Escape")!();
+    expect([ask().visible, world.shortcuts.has("Escape"), updates().at(-1)]).toEqual([true, false, expect.objectContaining({ picking: false, state: "reading" })]);
+    // The read of what was picked still ends in the chip.
+    reads.get("w-1")!.resolve(tree("hello"));
+    frames.resolve(new Map());
+    await flush();
+    await flush();
+    expect(updates().at(-1)).toMatchObject({ picking: false, state: "ready", target: { app: "Chat" } });
+    // 앱 붙이기 picks again with the window where it stands, unhidden, and pressed again ends that picking.
+    const at = { ...ask().bounds };
+    attach();
+    await flush();
+    expect([ask().bounds, ask().opacity, ask().visible, updates().at(-1)]).toEqual([at, 1, true, expect.objectContaining({ picking: true, state: "choosing", folded: false })]);
+    attach();
+    expect([ask().visible, updates().at(-1)!.picking]).toEqual([true, false]);
+    host.cool();
   });
 
   // Review round 1, S2: ↗ with the pick still up ends it, and the window it opens keeps the keyboard when the small one goes.

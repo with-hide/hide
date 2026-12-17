@@ -189,12 +189,15 @@ it("sends and opens the conversation in Hide on ⌘Enter, Ctrl+Enter off macOS, 
   expect([bridge.close, bridge.fold].map((call) => call.mock.calls.length)).toEqual([0, 0]);
 });
 
-it("closes on Esc, folds into the pill on – and keeps the words for the next press", async () => {
+it("ends picking on Esc, closes on the next one and keeps the words for the next press", async () => {
   await render();
   await act(async () => push(ready("p1")));
   await type("쓰던 글");
   await press("Escape");
-  expect([bridge.close.mock.calls.length, bridge.fold.mock.calls.length]).toEqual([1, 0]);
+  expect([bridge.pick.mock.calls.length, bridge.close.mock.calls.length]).toEqual([1, 0]);
+  await act(async () => push({ ...ready("p1"), picking: false }));
+  await press("Escape");
+  expect([bridge.pick.mock.calls.length, bridge.close.mock.calls.length, bridge.fold.mock.calls.length]).toEqual([1, 1, 0]);
   expect(bridge.openHide).not.toHaveBeenCalled();
   expect(calls.sends).toEqual([]);
   await act(async () => push(ready("p2", "KakaoTalk")));
@@ -286,12 +289,11 @@ it("sends a message pressed while the pick is read once the read ends", async ()
 });
 
 // Review S1: a send waits on the pick it was pressed with; Esc, a new press or another target drops it.
-it("drops a send that waited on a pick once Esc, a new press or another target took its place", async () => {
+it("drops a send that waited on a pick once a new press or another target took its place", async () => {
   await render();
   await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
   await type("뭐야");
   await press("Enter");
-  await press("Escape");
   await act(async () => push(ready("p2")));
   expect(calls.sends).toEqual([]);
   await act(async () => push({ ...ready("p3"), state: "reading", bundle: null }));
@@ -364,7 +366,6 @@ it("leaves the next press's words, pick and window alone when an earlier send's 
   await act(async () => push(ready("p1")));
   await type("같은 글");
   await press("Enter", { metaKey: true });
-  await press("Escape");
   await act(async () => push(ready("p2", "KakaoTalk")));
   // Written anew for this press, with the same words.
   await type("");
@@ -374,7 +375,6 @@ it("leaves the next press's words, pick and window alone when an earlier send's 
   expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("KakaoTalk · whole app");
   expect(bridge.endPicking).not.toHaveBeenCalled();
   expect(bridge.openHide).not.toHaveBeenCalled();
-  expect(bridge.close).toHaveBeenCalledOnce();
 });
 
 // Verify round 1, finding 4: ⌘Enter on an empty box sends nothing, and opens the conversation drawn here in Hide.
@@ -387,17 +387,15 @@ function withConversation() {
   };
 }
 
-it("opens the conversation in Hide on ⌘Enter with an empty box once one is drawn, and does nothing before", async () => {
-  withConversation();
-  calls.answers.push({ ok: true, value: { thread: 4, item: 1 } });
+it("opens the conversation in Hide on ⌘Enter with an empty box once there is one, and does nothing before", async () => {
   await render();
   await act(async () => push(ready("p1")));
   await press("Enter", { metaKey: true });
   expect(bridge.openHide).not.toHaveBeenCalled();
-  await type("질문");
-  await press("Enter");
+  withConversation();
+  await settle();
   await press("Enter", { metaKey: true });
-  expect(calls.sends).toHaveLength(1);
+  expect(calls.sends).toHaveLength(0);
   // The windows come to that conversation by its number, whatever thread one shows now.
   expect(calls.opens).toEqual([{ thread: 4 }]);
   expect(bridge.openHide).toHaveBeenCalledOnce();
@@ -501,14 +499,16 @@ it("leaves a new pick of the same press alone when an earlier send's answer come
 
 // Review round 2, S1: the host ending the pick on its own (its Escape over the overlay) drops a waiting send and
 // leaves the next press alone, before the page hears its window hide.
-it("drops a waiting send when the host ends the pick on its own", async () => {
+it("keeps a waiting send when picking ends with its pick still read, and sends it once the read ends", async () => {
   await render();
   await act(async () => push({ ...ready("p1"), state: "reading", bundle: null }));
   await type("뭐야");
   await press("Enter");
-  await act(async () => push({ ...ready("p1"), picking: false }));
+  await act(async () => push({ ...ready("p1"), state: "reading", bundle: null, picking: false }));
   expect(calls.sends).toEqual([]);
   expect(box().value).toBe("뭐야");
+  await act(async () => push({ ...ready("p1"), picking: false }));
+  expect(calls.sends[0]).toMatchObject({ text: "뭐야" });
 });
 
 // Verify round 2, finding 5: the page asks the host for a height only when it changes, since each ask moves the window.
@@ -559,22 +559,18 @@ const OLD = [
 ];
 const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
 
-it("starts each press with its pick and no talk, and goes on from the bot's last answer once the chip's × was pressed", async () => {
-  conversationOf(OLD);
+it("draws the conversation's last exchange from the press, folded or not, and keeps it on the next press", async () => {
+  conversationOf([{ kind: "user", id: 1, text: "더 지난 질문", at_ms: 1, mentions: [], attachments: [] }, { ...OLD[1], id: 5 }, ...OLD]);
   await render();
-  await act(async () => push(ready("p1")));
-  await settle();
-  expect(document.querySelector("[data-ask-conversation]")).toBeNull();
-  expect(box().placeholder).toBe("Ask about it");
-  await act(async () => document.querySelector<HTMLElement>("[data-ask-target-remove]")!.click());
+  await act(async () => push({ ...ready("p1"), state: "choosing", target: null, bundle: null, folded: true }));
   await settle();
   const talk = () => document.querySelector("[data-ask-conversation]");
-  expect(talk()!.querySelector("[data-desk-reply]")).not.toBeNull();
-  expect(talk()!.textContent).not.toContain("지난 질문");
+  expect(talk()!.textContent).toContain("지난 질문");
+  expect(talk()!.textContent).toContain("지난 답");
+  expect(talk()!.textContent).not.toContain("더 지난 질문");
   expect(box().placeholder).toBe("Continue the conversation");
-  // The next press is its own again.
   await act(async () => push(ready("p2")));
-  expect(talk()).toBeNull();
+  expect(talk()!.textContent).toContain("지난 답");
 });
 
 it("draws the sent message as a bubble under its pick, its answer under the bot's one line, with the steps the room draws", async () => {
@@ -593,14 +589,17 @@ it("draws the sent message as a bubble under its pick, its answer under the bot'
   const mine = talk.querySelector('[data-desk-message="me"]')!;
   expect(mine.querySelector("[data-ask-picked]")!.textContent).toBe("Slack · whole app");
   expect(mine.querySelector("[data-my-face], time")).toBeNull();
-  expect(talk.querySelector('[data-desk-message="bot"] [data-desk-message-head]')!.textContent).toBe("Hide2:14 PM");
+  // The answer is the bot's small face beside its words, with no name or time.
+  const answer = talk.querySelector('[data-desk-message="bot"]')!;
+  expect(answer.querySelector("[data-message-face] [data-bot-face]")).not.toBeNull();
+  expect(answer.querySelector("[data-desk-message-head]")).toBeNull();
   // The call it made stands as the room's gray line.
   expect(talk.querySelector("[data-conversation-run]")).not.toBeNull();
 });
 
 /** The conversation's row as the core says it. */
 const rowSays = (over: object) => act(async () => useShellStore.setState(({ deskThreads }) => ({ deskThreads: { ...deskThreads, sources: deskThreads!.sources!.map((row) => ({ ...row, ...over })) } as never })));
-/** × on the press's chip, which goes on from the bot's last answer. */
+/** A press over the conversation, its chip taken off. */
 async function goOn() {
   await render();
   await act(async () => push(ready("p1")));
@@ -638,7 +637,7 @@ it("goes on from an answer with the question it asked, or the approval, still to
   const talk = await goOn();
   expect(talk.textContent).toContain("일정이 보여요.");
   expect(talk.textContent).toContain("send-mail");
-  expect(talk.textContent).not.toContain("지난 질문");
+  expect(talk.textContent).toContain("지난 질문");
   await act(async () => talk.querySelector<HTMLElement>('[data-desk-ask-choice="0"]')!.click());
   expect(calls.sends.at(-1)).toMatchObject({ thread: 4, text: "넣어 줘", ask: 3 });
 });
@@ -657,11 +656,11 @@ it("keeps a message that waited, and the one sent after it, after the answer it 
   conversationOf([user(2, "지난 질문"), { ...OLD[1], id: 4 }, user(3, "기다리던 말"), user(5, "이어서")]);
   await rowSays({ rev: 2 });
   await settle();
-  expect([...talk.querySelectorAll('[data-desk-message="me"]')].map((one) => one.textContent)).toEqual([expect.stringContaining("기다리던 말"), expect.stringContaining("이어서")]);
+  expect([...talk.querySelectorAll('[data-desk-message="me"]')].map((one) => one.textContent)).toEqual([expect.stringContaining("지난 질문"), expect.stringContaining("기다리던 말"), expect.stringContaining("이어서")]);
 });
 
 // The page read before the send has not the message yet; one it outgrew has no such item any more.
-it("draws nothing from a page read before its message, and all of a page its message has left", async () => {
+it("draws on from the exchange it started at, and all of a page that exchange has left", async () => {
   conversationOf(OLD);
   calls.answers.push({ ok: true, value: { thread: 4, item: 7 } });
   await render();
@@ -670,7 +669,7 @@ it("draws nothing from a page read before its message, and all of a page its mes
   await press("Enter");
   await settle();
   const talk = () => document.querySelector("[data-ask-conversation]")!;
-  expect(talk().textContent).toBe("");
+  expect(talk().textContent).toContain("지난 질문");
   conversationOf([{ kind: "user", id: 40, text: "한참 뒤의 말", at_ms: 40, mentions: [], attachments: [] }, { ...OLD[1], id: 41, text: "한참 뒤의 답" }]);
   await rowSays({ rev: 2 });
   await settle();
@@ -679,11 +678,10 @@ it("draws nothing from a page read before its message, and all of a page its mes
 });
 
 // Review round 1, M2 and M4: a row with no time of its own is not `방금`, and the card ends where the host says the display does.
-it("gives a notice no time, and takes no more height than the host allows", async () => {
+it("draws a notice with no head, and takes no more height than the host allows", async () => {
   conversationOf([OLD[0], { kind: "notice", id: 4, notice: "turn_failed", agent: "claude", detail: "x" }]);
   const talk = await goOn();
-  const heads = [...talk.querySelectorAll("[data-desk-message-head]")].map((head) => head.textContent);
-  expect(heads).toEqual(["Hide"]);
+  expect(talk.querySelectorAll("[data-desk-message-head]")).toHaveLength(0);
   await act(async () => push({ ...ready("p2"), maxHeight: 300 }));
   expect(Number.parseFloat(document.querySelector<HTMLElement>("[data-window-card]")!.style.maxHeight)).toBe(300);
 });
@@ -719,29 +717,15 @@ it("names a pick that had no picture, in the box and over the message it went wi
   await render();
   await act(async () => push({ ...ready("p1"), bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, image: "failed" } } }));
   expect(document.querySelector("[data-ask-picture]")).toBeNull();
-  expect(document.querySelector("[data-ask-target]")!.textContent).toBe("Slack · whole app1 line");
+  expect(document.querySelector("[data-ask-target]")!.textContent).toBe("Slack · whole app");
   await type("요약해 줘");
   await press("Enter");
   await settle();
   expect(document.querySelector('[data-desk-message="me"] [data-ask-picked]')!.textContent).toBe("Slack · whole app");
 });
 
-it("keeps the next press's talk empty when an earlier press's send is answered late", async () => {
-  conversationOf(OLD);
-  let release: () => void = () => undefined;
-  calls.answers.push(() => new Promise((resolve) => (release = () => resolve({ ok: true, value: { thread: 4, item: 2 } }))));
-  await render();
-  await act(async () => push(ready("p1")));
-  await type("지난 질문");
-  await press("Enter");
-  await act(async () => push(ready("p2")));
-  await act(async () => release());
-  await settle();
-  expect(document.querySelector("[data-ask-conversation]")).toBeNull();
-});
-
-// The card's thin head moves the window by its handle, ↗ opens as ⌘Enter does and leaves the window, – folds it into its
-// pill and × closes it as Esc does; the box is the bot room's own with its agent bar, and no keys stand under it.
+// The card's head moves the window by its handle, ↗ opens as ⌘Enter does and leaves the window, – folds it into its
+// pill and × closes it; the box is the bot room's own with its agent bar, and the keys stand under it.
 it("moves the window by its handle alone, opens with ↗ as ⌘Enter does, folds with – and closes with ×", async () => {
   withConversation();
   calls.answers.push({ ok: true, value: { thread: 4, item: 1 } });
@@ -755,8 +739,7 @@ it("moves the window by its handle alone, opens with ↗ as ⌘Enter does, folds
     open.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
   });
   expect(bridge.move.mock.calls).toEqual([["start"], ["end"]]);
-  // Nothing to send and nothing drawn: ↗ opens nothing.
-  expect(open.disabled).toBe(true);
+  expect(document.querySelector("[data-ask-title]")!.textContent).toBe("HideHide & Peek");
   await type("질문");
   expect(open.disabled).toBe(false);
   await act(async () => open.click());
@@ -772,7 +755,7 @@ it("moves the window by its handle alone, opens with ↗ as ⌘Enter does, folds
   expect([...document.querySelectorAll("[data-ask-handle] button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Open in Hide", "Fold", "Close"]);
 });
 
-it("is the bot room's box with its agent bar over the default bot's own settings, with no files, no mentions and no keys under it", async () => {
+it("is the bot room's box with 앱 붙이기 and its agent bar over the default bot's own settings, with no files, no mentions and the keys under it", async () => {
   const claude = { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "", models: [], efforts: [] };
   const codex = { ...claude, id: "codex", label: "Codex" };
   useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", selection: { agent: "codex", model: null, effort: null } }] } as never });
@@ -783,7 +766,16 @@ it("is the bot room's box with its agent bar over the default bot's own settings
   await act(async () => useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", agent: "claude", model: null, effort: null, selection: { agent: "codex", model: null, effort: null } }] } as never }));
   expect(document.querySelector("[data-desk-agent-bar] [data-desk-bar='agent']")?.textContent).toContain("Claude Code");
   expect(document.querySelector("[data-desk-composer-attach]")).toBeNull();
-  expect(document.querySelector("[data-ask-keys]")).toBeNull();
+  // Picking is on: 앱 붙이기 says so and turns it off as Esc does, and the keys name the chord.
+  const attach = document.querySelector<HTMLButtonElement>("[data-ask-attach]")!;
+  expect(attach.getAttribute("data-ask-attach")).toBe("picking");
+  expect(document.querySelector("[data-window-card] > div")!.className).toContain("border-primary");
+  await act(async () => attach.click());
+  expect(bridge.pick).toHaveBeenCalledOnce();
+  expect(document.querySelector("[data-ask-keys]")!.textContent).toBe("↵Send⇧⌘SpaceAttach appEscStop picking");
+  await act(async () => push({ ...ready("p1"), picking: false }));
+  expect(document.querySelector("[data-ask-attach]")!.getAttribute("data-ask-attach")).toBe("true");
+  expect(document.querySelector("[data-ask-keys]")!.textContent).toContain("EscHide");
   expect(document.querySelector("[data-desk-composer-send]")).not.toBeNull();
 });
 
@@ -792,7 +784,7 @@ it("tells the host whether the hotkey conversation works, asks or holds an unrea
   await render();
   await act(async () => push(ready("p1")));
   expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, asking: null, unread: false });
-  await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [] } } } as never }));
+  await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [], lines_cut: 0, mentions: [], missions: [] } } } as never }));
   expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, asking: null, unread: false });
   const section = useShellStore.getState().deskThreads!;
   await act(async () => useShellStore.setState({ deskThreads: { ...section, asks: [{ id: "desk:4:9", thread: 4, title: "t", since_unix_ms: 1, ask: { kind: "bot", line: "" } }] } as never }));
@@ -818,7 +810,7 @@ it("takes what went out of the box wherever the window is when the answer comes,
   await act(async () => push(ready("p1")));
   await type("질문");
   await press("Enter");
-  await press("Escape");
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-fold]")!.click());
   // Back from the pill before the core took it.
   await act(async () => push(cameBack("p1")));
   expect(box().value).toBe("질문");
@@ -833,7 +825,7 @@ it("takes what went out of the box wherever the window is when the answer comes,
   await act(async () => push(ready("p2")));
   await type("둘째");
   await press("Enter");
-  await press("Escape");
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-fold]")!.click());
   await act(async () => push(cameBack("p2")));
   await type("셋째");
   await act(async () => answers[1]!(taken));
@@ -841,23 +833,12 @@ it("takes what went out of the box wherever the window is when the answer comes,
   expect(box().value).toBe("셋째");
   // Refused after it came back: the words stay, and the box says why.
   await press("Enter");
-  await press("Escape");
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-fold]")!.click());
   await act(async () => push(cameBack("p2")));
   await act(async () => answers[2]!({ ok: false, code: "queue_full" }));
   await settle();
   expect(box().value).toBe("셋째");
   expect(document.querySelector("[data-desk-composer-notice]")?.textContent).toBeTruthy();
-});
-
-it("draws the conversation in a window brought back with no pick, its press cancelled before it picked", async () => {
-  conversationOf(OLD);
-  await render();
-  await act(async () => push({ ...ready("p1"), state: "choosing", target: null, bundle: null, folded: true }));
-  await act(async () => push({ ...ready("p1"), state: "choosing", target: null, bundle: null, folded: true, picking: false }));
-  expect(document.querySelector("[data-ask-conversation]")).toBeNull();
-  await act(async () => push({ ...ready("p1"), state: "choosing", target: null, bundle: null, folded: false, picking: false }));
-  await settle();
-  expect(document.querySelector("[data-ask-conversation] [data-desk-reply]")).not.toBeNull();
 });
 
 it("opens the hotkey conversation's agent ahead once words are typed, and lets it go when the box empties or the window hides", async () => {

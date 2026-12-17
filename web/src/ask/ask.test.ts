@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ASK_CONTEXT_BYTES, type AskBundle, type AskPicked } from "../hostAsk";
 import { safeName } from "../attachments";
-import { askCall, askKey, bundleFiles, hotkeyActivity, talkFrom, targetWords } from "./ask";
+import { askCall, askKey, bundleFiles, hotkeyActivity, lastExchangeStart, talkFrom, targetWords } from "./ask";
 import type { DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 
 // Mission-156, E1 and E2 (the brief's decisions): ⌘Enter on macOS and Ctrl+Enter elsewhere opens Hide, Esc closes, the
@@ -128,4 +128,15 @@ it("starts the talk drawn in the window at the line saying the conversation move
   const profileOnly = { kind: "profile", id: 3, name: "work" } as DeskItem;
   expect(talkFrom([user(1), moved, user(5)], null, 5)!.items.map((item) => item.id)).toEqual([9, 5]);
   expect(talkFrom([user(1), profileOnly, user(5)], null, 5)!.items.map((item) => item.id)).toEqual([5]);
+});
+
+it("starts the small window's talk at the question the last answer came to", () => {
+  const said = (kind: "user" | "reply", id: number) => ({ kind, id }) as DeskItem;
+  // The question before the last answer, past a card the answer asked with.
+  expect(lastExchangeStart([said("user", 2), said("reply", 3), said("user", 4), { kind: "ask", id: 6 } as DeskItem, said("reply", 5)], 1)).toBe(4);
+  // The thread's first message, which the page holds as its head.
+  expect(lastExchangeStart([said("reply", 3)], 1)).toBe(1);
+  // No answer yet: the newest question, else the head.
+  expect(lastExchangeStart([said("user", 7)], 1)).toBe(7);
+  expect(lastExchangeStart([], 1)).toBe(1);
 });
