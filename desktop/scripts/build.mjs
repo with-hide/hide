@@ -50,7 +50,7 @@ await build({ ...common, entryPoints: [path.join(root, "src/preload/remote.ts")]
 // Ask with a hotkey: the small window's bridge and the pick overlay's, each carrying only its own channels.
 await build({ ...common, entryPoints: [path.join(root, "src/preload/ask.ts")], outfile: path.join(dist, "ask-preload.js") });
 await build({ ...common, entryPoints: [path.join(root, "src/preload/pick.ts")], outfile: path.join(dist, "pick-preload.js") });
-await build({ ...common, entryPoints: [path.join(root, "src/preload/pill.ts")], outfile: path.join(dist, "pill-preload.js") });
+await build({ ...common, entryPoints: [path.join(root, "src/preload/deskHide.ts")], outfile: path.join(dist, "desk-hide-preload.js") });
 // The screen mini (mission-156 takeover): its own bridge, nothing else.
 await build({ ...common, entryPoints: [path.join(root, "src/preload/mini.ts")], outfile: path.join(dist, "mini-preload.js") });
 
@@ -72,6 +72,12 @@ fs.rmSync(path.join(dist, "static/owl-motion.js"));
 for (const file of ["owl-blink.svg", "owl-blink-still.svg"]) fs.copyFileSync(path.join(root, "../site/public/assets/owls", file), path.join(dist, "static", file));
 // The pick overlay's face is the site's own mark, copied as the owl is.
 fs.copyFileSync(path.join(root, "../site/public/assets/hide-icon.svg"), path.join(dist, "static", "hide-icon.svg"));
+// The desk Hide draws the same mark inline, so its eyes (the mark's `#i7` and `#i8`) can blink and look about.
+const deskHide = path.join(dist, "static", "desk-hide.html");
+const owlMark = fs.readFileSync(path.join(root, "../site/public/assets/hide-icon.svg"), "utf8").replace("<svg ", '<svg id="owl" aria-hidden="true" ');
+const deskPage = fs.readFileSync(deskHide, "utf8");
+if (!deskPage.includes("<!-- hide-owl -->")) throw new Error("desk-hide.html has no place for the owl");
+fs.writeFileSync(deskHide, deskPage.replace("<!-- hide-owl -->", owlMark));
 // The tray icon on Windows and Linux (`src/main/tray.ts`) is the app's own picture.
 fs.copyFileSync(path.join(root, "resources", "hide-icon-1024.png"), path.join(dist, "static", "tray.png"));
 fs.writeFileSync(path.join(dist, "static", "tokens.css"), tokenCss.replace(themeBlocks, ":root {"));

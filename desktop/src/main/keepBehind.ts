@@ -1,4 +1,4 @@
-// Keeps a press on one of Hide's small windows (the hotkey's small window, its pill, the pick's overlay, the screen
+// Keeps a press on one of Hide's small windows (the hotkey's small window, the desk Hide, the pick's overlay, the screen
 // mini) from bringing Hide in front, on macOS.
 //
 // Electron's `panel` window is an NSWindow that only asks for the non-activating style, which macOS refuses for a window

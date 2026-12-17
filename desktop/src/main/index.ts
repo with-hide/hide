@@ -196,7 +196,7 @@ if (!app.requestSingleInstanceLock()) {
         const appendFailed = (fields: { code: number | null; timed_out: boolean }) => log.event("ask.act_append_failed", fields);
         // The reader's id of one of Hide's own windows: its window number on macOS, its handle on Windows.
         const readerId = (window: BrowserWindow): string => `w-${process.platform === "win32" ? window.getNativeWindowHandle().readBigUInt64LE() : window.getMediaSourceId().split(":")[1]}`;
-        // Hide's small windows a background press goes through: the idle pick overlay, the small window, its pill and the mini; its main window covers as any window does.
+        // Hide's small windows a background press goes through: the idle pick overlay, the small window, the desk Hide and the mini; its main window covers as any window does.
         const seeThrough = (window: AdWindow) => passThrough(window) || BrowserWindow.getAllWindows().some((own) => !own.isDestroyed() && (ask?.isSmall(own) || mini?.owns(own)) && readerId(own) === window.id);
         act = new ActHost({
           passThrough,
@@ -227,7 +227,7 @@ if (!app.requestSingleInstanceLock()) {
         headed = tool;
         const actHost = act;
         let takeover: Takeover | null = null;
-        // A press on the mini, the small window, its pill or the overlay never brings Hide in front (macOS).
+        // A press on the mini, the small window, the desk Hide or the overlay never brings Hide in front (macOS).
         const behind = keepBehind(process.platform, __dirname, log);
         mini = new MiniWindow({
           daemonUrl: () => host.daemonUrl(),
@@ -238,9 +238,9 @@ if (!app.requestSingleInstanceLock()) {
           settle: (id, allow) => takeover?.settleFromMini(id, allow),
           stop: () => takeover?.stop(),
           expand: () => host.openHideBot(),
-          // While the small window is folded, the mini unfolds from its pill, in its place (Doop `Hide & Peek 최종 UI`, 03).
-          pill: () => ask?.pillSpot() ?? null,
-          small: () => ask?.unfoldFromPill(),
+          // While the desk Hide sits on the screen, the mini pops out over it (Doop `Hide & Peek 책상 위 Hide · 시나리오`).
+          anchor: () => ask?.miniAnchor() ?? null,
+          small: () => ask?.unfoldBesideHide(),
           // A mini gone while a step runs takes its 멈추기 with it: the step stops (review S8).
           gone: () => takeover?.stop(),
           toDip: (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point),
@@ -273,7 +273,7 @@ if (!app.requestSingleInstanceLock()) {
           ended: (ids) => host.endScreenAsks(ids),
           show: (view) => {
             shownMini.show(view);
-            ask?.pillCovered(view.kind !== "idle");
+            ask?.screenShown(view.kind);
           },
           log,
         });

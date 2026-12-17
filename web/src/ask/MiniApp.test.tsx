@@ -206,7 +206,7 @@ it("says what could not be read, in the card itself", async () => {
 // corner and offers the small window and Hide's window where the expand arrow stood.
 it("offers the small window and Hide's window on a card unfolded from the pill", async () => {
   threadPage();
-  await render({ ...asking, asked: "mini", threadId: null, line, confirm: { text: "안녕하세요", note: "", yes: "보내기" }, at: "pill" });
+  await render({ ...asking, asked: "mini", threadId: null, line, confirm: { text: "안녕하세요", note: "", yes: "보내기" }, at: "hide" });
   expect(document.querySelector("[data-mini-expand]")).toBeNull();
   expect(document.querySelector("[data-mini] ")!.closest(".items-end")).not.toBeNull();
   await press("[data-mini-small]");

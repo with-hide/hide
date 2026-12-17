@@ -16,7 +16,7 @@ import type { HostMiniView } from "../physical/takeover";
 import type { MiniView } from "../../../../../web/src/ask/hostMini";
 import { readCardBox } from "../../../../../web/src/hostAsk";
 import { CardPointer } from "../cardPointer";
-import { miniAtPill, miniBounds, miniOtherEdge, miniUnder, miniUrl } from "./placement";
+import { miniAbove, miniBounds, miniOtherEdge, miniUnder, miniUrl } from "./placement";
 import type { KeepBehind } from "../../keepBehind";
 import { loadFailureFields, type LogFields } from "../../log";
 
@@ -32,9 +32,9 @@ export type MiniDeps = {
   settle: (id: string, allow: boolean) => void;
   stop: () => void;
   expand: () => void;
-  /** Where the folded small window's pill stands (its card), which the mini unfolds from instead of the system's corner; null while it is not folded. */
-  pill: () => Rectangle | null;
-  /** `작은 창에서 보기`: the folded small window comes back. */
+  /** What the mini pops out over instead of the system's corner: the desk Hide, or the small window beside it; null with neither. */
+  anchor: () => Rectangle | null;
+  /** `작은 창에서 보기`: the small window unfolds beside the desk Hide. */
   small: () => void;
   /** The window or its page went while a request showed: the running step stops (review S8). */
   gone: () => void;
@@ -146,12 +146,13 @@ export class MiniWindow {
     }
     if (this.window && (this.window.isDestroyed() || this.url !== url)) this.drop();
     if (this.placed?.id !== view.id) this.placed = { id: view.id, workArea: screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, flipped: false };
-    // While the operator folded the small window, the mini unfolds from its pill, in its place, so one thing floats.
-    const pill = this.placed.flipped ? null : this.deps.pill();
+    // While the desk Hide sits on the screen, the mini pops out over it (or the small window beside it), so all of
+    // Hide & Peek stands in one place.
+    const anchor = this.placed.flipped ? null : this.deps.anchor();
     const tall = view.kind === "asking" && view.confirm !== undefined;
-    const bounds = pill ? miniAtPill(pill, screen.getDisplayMatching(pill).workArea, tall) : tall ? miniBounds(process.platform, this.placed.workArea, true) : miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
-    if (pill) {
-      view = { ...view, at: "pill" };
+    const bounds = anchor ? miniAbove(anchor, screen.getDisplayMatching(anchor).workArea, tall) : tall ? miniBounds(process.platform, this.placed.workArea, true) : miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
+    if (anchor) {
+      view = { ...view, at: "hide" };
       this.view = view;
     }
     if (!this.window) {

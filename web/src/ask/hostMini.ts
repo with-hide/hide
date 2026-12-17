@@ -54,10 +54,10 @@ export type MiniView =
   | ({ kind: "done"; id: string; threadId: number | null; line: string; outcome: MiniOutcome; action: MiniActionKind | MiniFinalKind; label: string; why?: MiniWhy } & MiniAt);
 
 /**
- * Where the mini stands: `pill` when the operator folded the small window, whose pill it unfolds from in its place and
- * folds back into (Doop page `Hide & Peek 최종 UI (12-17)`, 03); absent where the system's notices appear.
+ * Where the mini stands: `hide` when it pops out over the desk Hide (or the small window beside it) and folds back into
+ * it (Doop page `Hide & Peek 책상 위 Hide · 시나리오 (12-17)`); absent where the system's notices appear.
  */
-export type MiniAt = { at?: "pill" };
+export type MiniAt = { at?: "hide" };
 
 export type MiniOutcome = "done" | "unconfirmed" | "stopped" | "failed";
 
@@ -73,7 +73,7 @@ export type HideMiniBridge = {
   stop(): void;
   /** The expand arrow, or `Hide에서 열기`: Hide's window comes forward on the conversation. */
   expand(): void;
-  /** `작은 창에서 보기`, on a mini that unfolded from the folded small window's pill: the small window comes back. */
+  /** `작은 창에서 보기`, on a mini that popped out over the desk Hide: the small window unfolds beside it. */
   small(): void;
   /** Where the page's card stands in its window, and whether a press on it is still held; the rest of the window lets the mouse through to what lies under it. */
   card(box: CardBox): void;
@@ -104,7 +104,7 @@ export function readMiniView(value: unknown): MiniView | null {
   if (!isRecord(value)) return null;
   if (value.kind === "idle") return { kind: "idle" };
   if (!isLine(value.id, SCREEN_ID_MAX) || value.id === "" || !isThread(value.threadId) || !isLine(value.line, SCREEN_LINE_MAX)) return null;
-  const base = { id: value.id, threadId: value.threadId, line: value.line, ...(value.at === "pill" ? { at: "pill" as const } : {}) };
+  const base = { id: value.id, threadId: value.threadId, line: value.line, ...(value.at === "hide" ? { at: "hide" as const } : {}) };
   if (value.kind === "asking") {
     const confirm = value.confirm === undefined ? undefined : readConfirm(value.confirm);
     if (confirm === null || (value.asked !== "pending" && value.asked !== "thread" && value.asked !== "mini")) return null;

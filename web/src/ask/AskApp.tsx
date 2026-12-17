@@ -27,6 +27,7 @@ import { Kbd } from "../components/ui/kbd";
 import { Hint } from "../components/ui/tooltip";
 import { DeskChat, PickedThumb, type DeskChatActions, type DeskLiveAnswer } from "../components/desk/desk-chat";
 import { DeskAgentBar, DeskComposer, WaitRing } from "../components/desk/desk-composer";
+import { workingWords } from "../components/desk/working-line";
 import { useDeskThreadPage } from "../components/desk/desk-thread-panel";
 import { laneCards, threadTurnLine } from "../desk";
 import { rowBotFace } from "../deskBots";
@@ -35,7 +36,7 @@ import { callDeskThreads, configureDeskThreadCalls } from "../deskThreadCall";
 import { configureFileBytes } from "../fileBytes";
 import { resendKey, STAGE_LOST } from "../resendKey";
 import { sourceRow } from "../deskThreads";
-import { ASK_WINDOW, type AskPicked, type AskUpdate, type CardBox, type HideAskBridge } from "../hostAsk";
+import { ASK_DOING_MAX, ASK_WINDOW, type AskPicked, type AskTail, type AskUpdate, type CardBox, type HideAskBridge } from "../hostAsk";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { deskSendRefusal } from "../deskBox";
@@ -204,7 +205,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const untouched = edits.current === pressed.edits;
     if (!answer.ok) return same || (untouched && now.current.press === from.press) ? setNotice(deskSendRefusal(answer.code, pressed.agent?.agent ?? row?.agent ?? null, t)) : undefined;
     key.current.taken();
-    // What went leaves the box wherever the window is now (hidden, back from its pill with no pick, on another pick), so
+    // What went leaves the box wherever the window is now (hidden, back beside the desk Hide with no pick, on another pick), so
     // nothing sends it a second time; words written since stay, and under the same pick only when they differ.
     if (untouched) setDraft("");
     else if (same) setDraft((words) => (words.trim() === pressed.text ? "" : words));
@@ -272,7 +273,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (!folded) textRef.current?.focus();
   }, [folded, pickKey]);
 
-  // The window goes, folded into its pill (`–`) or closed (`×`, Esc): it shows the conversation no more.
+  // The window goes, folded into the desk Hide (`–`, `×`, Esc): it shows the conversation no more.
   const away = (how: "fold" | "close") => {
     now.current.hid += 1;
     setPending(null);
@@ -323,22 +324,24 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // another agent or profile opens at its message's own turn.
   const typed = useDeskTyping({ thread: row?.number ?? 0 }, draft, actions.deskTyping, visible && row !== null && live && hotkeyPick.runs);
 
-  // Whether the conversation works, asks or holds an answer not read yet, which the host follows while the window is
-  // folded (what the pill says, a question that brings the window back).
+  // Whether the conversation works and what it does in a few words, asks or holds an answer not read yet, which the desk
+  // Hide shows by its pose and the bubble over it.
   const liveTurn = useShellStore((s) => (row ? (s.deskLive?.threads?.[String(row.number)] ?? null) : null));
   const asks = section?.asks ?? NO_ASKS;
   const { working, asking, unread } = hotkeyActivity(row, liveTurn !== null, asks);
+  const turn = row ? threadTurnLine(liveTurn, row, asking !== null, null) : null;
+  const doing = working && turn ? workingWords(t, turn.phase, turn.place, turn.line).slice(0, ASK_DOING_MAX) : null;
   // A conversation whose agent cannot take its messages now (signed out, off, not installed) says so under the box, as
   // the room's box does, with Hide's window, where the room offers the fix, a press away: a message that waits there
   // never waits unseen (engineering principle 10).
   const agents = useShellStore((s) => s.desk?.agents);
   const held = row?.blocked ? { blocked: row.blocked, agent: agents?.find((one) => one.id === row.agent)?.label ?? agentProductName(row.agent) ?? "" } : null;
   useEffect(() => {
-    bridge?.activity({ working, asking, unread });
-  }, [bridge, working, asking, unread]);
+    bridge?.activity({ working, doing, asking, unread });
+  }, [bridge, working, doing, asking, unread]);
 
   return (
-    <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
+    <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} tail={update?.tail ?? null} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
       <AskHead platform={platform} canOpen={!sending && (draft.trim() !== "" || drawn !== null)} onMove={(phase) => bridge?.move(phase)} onOpen={() => send(true)} onFold={() => away("fold")} onClose={() => away("close")} />
       {row ? <AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} /> : null}
       <AskBox
@@ -375,8 +378,9 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
  * stood each time it stops being folded; its box keeps the keyboard all along. While picking is on its edge is lime,
  * as `앱 붙이기` is (Doop `Hide & Peek 최종 UI`, 02 ①②). Drawn alone by the gallery.
  */
-export function AskCard({ platform, known = true, folded = false, picking = false, cardRef, maxHeight = ASK_WINDOW.maxHeight, onCard, children }: { platform: string; known?: boolean; folded?: boolean; picking?: boolean; cardRef?: RefObject<HTMLDivElement | null>; /** The host's, for the display the card stands on. */ maxHeight?: number; onCard?: (box: CardBox) => void; children: ReactNode }) {
-  return <WindowCard platform={platform} className={!known || folded ? "opacity-0" : "origin-top-left motion-safe:animate-ask-unfold"} cardRef={cardRef} cardClass="flex-col gap-xs px-sm pt-xs pb-sm" edge={picking ? "border-primary" : undefined} maxHeight={maxHeight} onCard={onCard}>{children}</WindowCard>;
+export function AskCard({ platform, known = true, folded = false, picking = false, tail = null, cardRef, maxHeight = ASK_WINDOW.maxHeight, onCard, children }: { platform: string; known?: boolean; folded?: boolean; picking?: boolean; /** Toward the desk Hide it unfolds from, which it unfolds out of. */ tail?: AskTail | null; cardRef?: RefObject<HTMLDivElement | null>; /** The host's, for the display the card stands on. */ maxHeight?: number; onCard?: (box: CardBox) => void; children: ReactNode }) {
+  const from = tail ? (tail.side === "down" ? "origin-bottom-right" : "origin-top-right") : "origin-top-left";
+  return <WindowCard platform={platform} className={!known || folded ? "opacity-0" : cn(from, "motion-safe:animate-ask-unfold")} cardRef={cardRef} cardClass="flex-col gap-xs px-sm pt-xs pb-sm" edge={picking ? "border-primary" : undefined} tail={tail} maxHeight={maxHeight} onCard={onCard}>{children}</WindowCard>;
 }
 
 /**
@@ -467,7 +471,7 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
 
 /**
  * The card's head (Doop `Hide & Peek 최종 UI`, 02): Hide's face, `Hide` and a muted `Hide & Peek`, then ↗, which opens
- * the conversation in Hide beside the window as ⌘Enter does, –, which folds the window into its pill, and ×, which
+ * the conversation in Hide beside the window as ⌘Enter does, –, which folds the window into the desk Hide, and ×, which
  * closes it as Esc does when nothing is picked. Held anywhere but its buttons, the window moves with the pointer, the
  * host following it and keeping where it was let go. Drawn alone by the gallery.
  */

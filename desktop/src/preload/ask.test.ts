@@ -33,8 +33,8 @@ describe("the small window's preload", () => {
     api.setHeight(Number.NaN);
     api.move("start");
     api.move("end");
-    api.activity({ working: true, asking: "desk:4:9", unread: false });
-    expect(world.sent).toEqual([[ASK_DRAWN_CHANNEL, "p1"], [ASK_END_PICKING_CHANNEL], [ASK_PICK_CHANNEL], [ASK_CLOSE_CHANNEL], [ASK_FOLD_CHANNEL], [ASK_OPEN_HIDE_CHANNEL], [ASK_OPEN_SETTINGS_CHANNEL], [ASK_CARD_CHANNEL, box], [ASK_HEIGHT_CHANNEL, 300], [ASK_MOVE_CHANNEL, "start"], [ASK_MOVE_CHANNEL, "end"], [ASK_ACTIVITY_CHANNEL, { working: true, asking: "desk:4:9", unread: false }]]);
+    api.activity({ working: true, doing: null, asking: "desk:4:9", unread: false });
+    expect(world.sent).toEqual([[ASK_DRAWN_CHANNEL, "p1"], [ASK_END_PICKING_CHANNEL], [ASK_PICK_CHANNEL], [ASK_CLOSE_CHANNEL], [ASK_FOLD_CHANNEL], [ASK_OPEN_HIDE_CHANNEL], [ASK_OPEN_SETTINGS_CHANNEL], [ASK_CARD_CHANNEL, box], [ASK_HEIGHT_CHANNEL, 300], [ASK_MOVE_CHANNEL, "start"], [ASK_MOVE_CHANNEL, "end"], [ASK_ACTIVITY_CHANNEL, { working: true, doing: null, asking: "desk:4:9", unread: false }]]);
   });
 
   it("asks for the current state once it listens, and hands on only updates the contract reads", async () => {
@@ -45,7 +45,7 @@ describe("the small window's preload", () => {
     const stop = api.onUpdate((update) => heard.push(update));
     expect(world.sent).toEqual([[ASK_GET_CHANNEL]]);
     const tell = (value: unknown) => world.channels.get(ASK_UPDATE_CHANNEL)?.forEach((listener) => listener({}, value));
-    const reading = { session: "p1", pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", picking: true, folded: false, state: "reading", target: { kind: "window", app: "Chat", title: "Chat" }, bundle: null, failure: null };
+    const reading = { session: "p1", pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, picking: true, folded: false, state: "reading", target: { kind: "window", app: "Chat", title: "Chat" }, bundle: null, failure: null };
     tell(reading);
     tell({ ...reading, state: "ready" });
     // A press starts with nothing picked: a target beside that says two things at once.

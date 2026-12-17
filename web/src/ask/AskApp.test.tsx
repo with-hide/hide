@@ -59,7 +59,7 @@ const bundle: AskBundle = {
   image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1, source: "window", takenAt: 0, complete: true },
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
-const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
+const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
 let push: (update: AskUpdate) => void = () => undefined;
 let bridge: HideAskBridge & { move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn>; pick: ReturnType<typeof vi.fn> };
@@ -143,7 +143,7 @@ it("sends a text-only pick (no image) without staging an empty file list (d2)", 
   };
   await act(async () =>
     push({
-      session: "p-no-img", pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space",
+      session: "p-no-img", pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null,
       picking: true,
       folded: false,
       state: "ready",
@@ -215,7 +215,7 @@ it("sends with no attachment once the chip's × was pressed, until the next pres
 });
 
 /** A card folded while a drag is under way, nothing picked. */
-const folded = (session: string): AskUpdate => ({ session, pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", picking: true, folded: true, state: "choosing", target: null, bundle: null, failure: null });
+const folded = (session: string): AskUpdate => ({ session, pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, picking: true, folded: true, state: "choosing", target: null, bundle: null, failure: null });
 const cardShown = () => document.querySelector("[data-window-card]")!.parentElement!.classList.contains("opacity-0") === false;
 
 // A drag under way folds the card until what it picks shows; the box keeps the keyboard and its words all along.
@@ -776,19 +776,19 @@ it("is the bot room's box with 앱 붙이기 and its agent bar over the default 
   expect(document.querySelector("[data-desk-composer-send]")).not.toBeNull();
 });
 
-it("tells the host whether the hotkey conversation works, asks or holds an unread answer, on each change", async () => {
+it("tells the host whether the hotkey conversation works and what it does, asks or holds an unread answer, on each change", async () => {
   withConversation();
   await render();
   await act(async () => push(ready("p1")));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, asking: null, unread: false });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: false });
   await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [], lines_cut: 0, mentions: [], missions: [] } } } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, asking: null, unread: false });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: "Thinking", asking: null, unread: false });
   const section = useShellStore.getState().deskThreads!;
   await act(async () => useShellStore.setState({ deskThreads: { ...section, asks: [{ id: "desk:4:9", thread: 4, title: "t", since_unix_ms: 1, ask: { kind: "bot", line: "" } }] } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, asking: "desk:4:9", unread: false });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: null, asking: "desk:4:9", unread: false });
   // The answer ended unread: the pill says so until it is read.
   await act(async () => useShellStore.setState({ deskLive: { threads: {} } as never, deskThreads: { ...section, asks: [], sources: (section.sources ?? []).map((row) => ({ ...row, unread: true })) } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, asking: null, unread: true });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true });
   const told = bridge.activity.mock.calls.length;
   await act(async () => useShellStore.setState({ connection: "live" }));
   expect(bridge.activity.mock.calls.length).toBe(told);

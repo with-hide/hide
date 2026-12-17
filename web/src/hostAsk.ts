@@ -281,10 +281,17 @@ export type AskUpdate = {
   maxHeight: number;
   /** The chord that opens the window and turns picking on, as the operator reads it (`⇧⌘Space`), for the window's key hints. */
   chord: string;
+  /**
+   * Where the desk Hide stands from the card, which a tail on the card's edge points at: `down` under the card or `up`
+   * over it, `x` its middle from the card's left; null while no desk Hide stands beside it.
+   */
+  tail: AskTail | null;
   bundle: AskBundle | null;
   /** Why the read failed: `permission` (macOS Accessibility missing), `read` (the reader answered with an error or nothing). */
   failure: "permission" | "read" | null;
 };
+
+export type AskTail = { side: "down" | "up"; x: number };
 
 /** An update whose pick stands: what the box's chip draws. */
 export type AskPicked = AskUpdate & { target: AskTarget };
@@ -293,16 +300,20 @@ export type AskPicked = AskUpdate & { target: AskTarget };
 export type CardBox = { x: number; y: number; width: number; height: number; held: boolean };
 
 /**
- * Whether the hotkey conversation works now, the question it waits on the operator for (`DeskThreadAsk.id`, a card of
- * its own: a step hard to undo, the screen, its agent's question) or null, and whether an answer waits unread: while the
- * operator folded the small window, its pill says them, and a new question brings the window back.
+ * Whether the hotkey conversation works now and what it does in a few words (`doing`, the working line's), the question
+ * it waits on the operator for (`DeskThreadAsk.id`, a card of its own: a step hard to undo, the screen, its agent's
+ * question) or null, and whether an answer waits unread: the desk Hide shows them by its pose and the bubble over it.
  */
-export type AskActivity = { working: boolean; asking: string | null; unread: boolean };
+export type AskActivity = { working: boolean; doing: string | null; asking: string | null; unread: boolean };
+
+/** The most of `doing` the host takes, a bubble's one line. */
+export const ASK_DOING_MAX = 120;
 
 /** The activity the host may trust, or null. */
 export function readAskActivity(value: unknown): AskActivity | null {
   if (!isRecord(value) || typeof value.working !== "boolean" || typeof value.unread !== "boolean" || !(value.asking === null || typeof value.asking === "string")) return null;
-  return { working: value.working, asking: value.asking, unread: value.unread };
+  if (!(value.doing === null || (typeof value.doing === "string" && value.doing.length <= ASK_DOING_MAX))) return null;
+  return { working: value.working, doing: value.doing, asking: value.asking, unread: value.unread };
 }
 
 /** What the small window's preload exposes; nothing else of the host reaches that page. */
@@ -318,9 +329,9 @@ export type HideAskBridge = {
    * it is on, goes off as Esc turns it off.
    */
   pick(): void;
-  /** Close the small window and the overlay, leaving no pill (`×`, Esc); the page keeps its draft for the next press. */
+  /** Fold the small window into the desk Hide with the overlay (`×`, Esc); the page keeps its draft for the next press. */
   close(): void;
-  /** Fold the small window into its pill (`–`), which stays until the operator presses its `×`; the overlay goes. */
+  /** Fold the small window into the desk Hide (`–`); the overlay goes. */
   fold(): void;
   /**
    * Hide's own window, brought forward (made again when the operator closed it, as the Dock's or the tray's Open Hide
@@ -374,8 +385,9 @@ export function readCardBox(value: unknown): CardBox | null {
  */
 export function readAskUpdate(value: unknown): AskUpdate | null {
   if (!isRecord(value)) return null;
-  const { session, pick, picking, folded, state, target, icon, preview, maxHeight, chord, bundle, failure } = value;
+  const { session, pick, picking, folded, state, target, icon, preview, maxHeight, chord, tail, bundle, failure } = value;
   if (typeof session !== "string" || typeof picking !== "boolean" || typeof folded !== "boolean" || !isCount(pick) || typeof chord !== "string") return null;
+  if (!(tail === null || (isRecord(tail) && (tail.side === "down" || tail.side === "up") && typeof tail.x === "number" && Number.isFinite(tail.x)))) return null;
   if (!(icon === null || (typeof icon === "string" && icon.startsWith("data:image/png;base64,"))) || !isImage(preview) || (preview !== null && state !== "reading")) return null;
   if (typeof maxHeight !== "number" || !(maxHeight > 0)) return null;
   if (state === "choosing") return target === null && bundle === null && failure === null ? (value as AskUpdate) : null;

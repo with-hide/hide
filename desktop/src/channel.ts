@@ -232,7 +232,7 @@ export const REMOTE_PAIRED_CHANNEL = "hide:remote-paired";
 /**
  * Ask with a hotkey's small window (`web/src/hostAsk.ts`): the pick's state,
  * main -> renderer on every change and once more when the page asks
- * (`ASK_GET_CHANNEL`); that it drew a press, the page's end of the pick after it sent, its close, its fold into the pill,
+ * (`ASK_GET_CHANNEL`); that it drew a press, the page's end of the pick after it sent, its close, its fold into the desk Hide,
  * the height its content needs, `앱 붙이기` turning picking on or off, its ask for Hide's own window, a press on its handle beginning and ending, and whether its
  * conversation works or asks now, renderer -> main. The main process hears
  * them only from the small window's own top frame on the daemon origin.
@@ -252,13 +252,13 @@ export const ASK_MOVE_CHANNEL = "hide-ask:move";
 export const ASK_ACTIVITY_CHANNEL = "hide-ask:activity";
 
 /**
- * The pill a folded small window stands as (`desktop/static/pill.html`): what it says, main -> renderer; where it stands
- * in its window, a press on it beginning and ending, and its `×`, renderer -> main.
+ * The desk Hide (`desktop/static/desk-hide.html`): its pose, its bubble and where its eyes look, main -> renderer; where
+ * its body and bubble stand in its window, a press on it beginning and ending, and its bubble's action, renderer -> main.
  */
-export const PILL_STATE_CHANNEL = "hide-pill:state";
-export const PILL_CARD_CHANNEL = "hide-pill:card";
-export const PILL_PRESS_CHANNEL = "hide-pill:press";
-export const PILL_CLOSE_CHANNEL = "hide-pill:close";
+export const DESK_HIDE_STATE_CHANNEL = "hide-desk-hide:state";
+export const DESK_HIDE_CARD_CHANNEL = "hide-desk-hide:card";
+export const DESK_HIDE_PRESS_CHANNEL = "hide-desk-hide:press";
+export const DESK_HIDE_BUBBLE_CHANNEL = "hide-desk-hide:bubble";
 
 /**
  * The screen mini (`web/src/ask/hostMini.ts`, mission-156 takeover): what it

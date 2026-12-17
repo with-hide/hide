@@ -1,6 +1,6 @@
 // The small window's whole view of the host (Ask with a hotkey,
 // `web/src/hostAsk.ts`): the pick's state in, that a press is drawn, the end of the pick, `앱 붙이기`, the close, the
-// fold into the pill, Hide's own window, macOS's Accessibility settings, where its card stands, the height that needs, a press on its handle and
+// fold into the desk Hide, Hide's own window, macOS's Accessibility settings, where its card stands, the height that needs, a press on its handle and
 // whether its conversation works or asks out. No Node API, no other channel; the
 // main process hears these only from that window's top frame on the daemon
 // origin (`ask/askHost.ts`).

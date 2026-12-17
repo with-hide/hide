@@ -15,15 +15,20 @@ export function miniBounds(platform: NodeJS.Platform, workArea: Rectangle, tall 
   return windowOf({ x: Math.round(Math.max(workArea.x, x)), y: Math.round(Math.max(workArea.y, y)), width, height });
 }
 
+/** The room between the mini's card and what it pops out of. */
+const OVER = 10;
+
 /**
- * The mini unfolded from the folded small window's pill (Doop page `Hide & Peek 최종 UI (12-17)`, 03): its card's bottom
- * right at the pill's, growing up and left from there, kept on `workArea`; the room for its shadow may reach past it.
+ * The mini popping out over the desk Hide, or over the small window beside it (`anchor`; Doop page `Hide & Peek 책상 위
+ * Hide · 시나리오 (12-17)` ④⑤⑥): its card's bottom right over the anchor's top right, growing up and left from there, or
+ * under it where the work area has no room above, kept on `workArea`; the room for its shadow may reach past it.
  */
-export function miniAtPill(pill: Rectangle, workArea: Rectangle, tall = false): Rectangle {
+export function miniAbove(anchor: Rectangle, workArea: Rectangle, tall = false): Rectangle {
   const width = Math.min(MINI_WINDOW.width, workArea.width);
   const height = Math.min(tall ? MINI_WINDOW.confirmHeight : MINI_WINDOW.height, workArea.height);
-  const x = Math.min(Math.max(pill.x + pill.width - width, workArea.x), workArea.x + workArea.width - width);
-  const y = Math.min(Math.max(pill.y + pill.height - height, workArea.y), workArea.y + workArea.height - height);
+  const x = Math.min(Math.max(anchor.x + anchor.width - width, workArea.x), workArea.x + workArea.width - width);
+  const over = anchor.y - OVER - height;
+  const y = over >= workArea.y ? over : Math.min(anchor.y + anchor.height + OVER, workArea.y + workArea.height - height);
   return windowOf({ x: Math.round(x), y: Math.round(y), width, height });
 }
 

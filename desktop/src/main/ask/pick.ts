@@ -34,7 +34,7 @@ const MIN_SIDE = 40;
 /**
  * The windows a pick sees: on the screen, not minimized and of a size. Of Hide's own (`ownPid`, the app's process, which
  * owns every window it shows), those a person sees as Hide (`shown`: the main window, not the overlay, the small window
- * or its pill) stay, marked `own`, so the window behind one is never taken for what the pointer is over; they are never
+ * or the desk Hide) stay, marked `own`, so the window behind one is never taken for what the pointer is over; they are never
  * picked themselves.
  */
 export function pickable(windows: readonly AdWindow[], ownPid: number, shown: ReadonlySet<string> = new Set()): PickWindow[] {

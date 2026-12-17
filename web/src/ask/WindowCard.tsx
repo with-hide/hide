@@ -4,7 +4,7 @@
 // shadow in both themes, in the room the host keeps around it.
 
 import { useEffect, useRef, type ReactNode, type RefObject } from "react";
-import { CARD_SHADOW, type CardBox } from "../hostAsk";
+import { CARD_SHADOW, type AskTail, type CardBox } from "../hostAsk";
 import { cn } from "../lib/utils";
 import { layoutBox } from "./layoutBox";
 
@@ -47,7 +47,10 @@ function useCardBox(card: RefObject<HTMLDivElement | null>, onCard?: (box: CardB
   }, [card]);
 }
 
-export function WindowCard({ platform, className, cardRef, cardClass, edge: lit, maxHeight, onCard, children }: {
+/** The tail's side, and how far in from the card's corners it may stand, so it stays on the straight of the edge. */
+const TAIL = "absolute size-[calc(var(--spacing-sm)+var(--spacing-xxs))] rotate-45 bg-popover";
+
+export function WindowCard({ platform, className, cardRef, cardClass, edge: lit, tail = null, maxHeight, onCard, children }: {
   platform: string;
   /** The card with its shadow's room. */
   className?: string;
@@ -56,6 +59,8 @@ export function WindowCard({ platform, className, cardRef, cardClass, edge: lit,
   cardClass: string;
   /** The edge's colour in place of the system's own (the small window's lime while it picks). */
   edge?: string;
+  /** A tail on the card's bottom or top edge, pointing at the desk Hide the card unfolded from. */
+  tail?: AskTail | null;
   maxHeight?: number;
   /** Where the card stands (`HideAskBridge.card`, `HideMiniBridge.card`). */
   onCard?: (box: CardBox) => void;
@@ -70,6 +75,14 @@ export function WindowCard({ platform, className, cardRef, cardClass, edge: lit,
       <div ref={cardRef} className="relative isolate flex flex-col" style={{ maxHeight }} data-window-card="true">
         {/* Light's values in both themes (`window-card-shadow`); its own hairline stays under the card's edge. */}
         <span aria-hidden="true" className={cn("light absolute inset-(--size-hairline) -z-10 window-card-shadow", corners)} />
+        {tail ? (
+          <span
+            aria-hidden="true"
+            className={cn(TAIL, tail.side === "down" ? "-bottom-[calc((var(--spacing-sm)+var(--spacing-xxs))/2)] border-r border-b" : "-top-[calc((var(--spacing-sm)+var(--spacing-xxs))/2)] border-t border-l", lit ?? (platform === "win32" ? "border-input" : "border-border"))}
+            style={{ left: `clamp(var(--spacing-lg), calc(${Math.round(tail.x)}px - (var(--spacing-sm) + var(--spacing-xxs)) / 2), calc(100% - var(--spacing-xl)))` }}
+            data-window-tail={tail.side}
+          />
+        ) : null}
         <div ref={edge} className={cn("flex min-h-0 border bg-popover text-popover-foreground", corners, lit ?? (platform === "win32" ? "border-input" : "border-border"), cardClass)}>{children}</div>
       </div>
     </div>

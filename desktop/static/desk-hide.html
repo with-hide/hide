@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" class="palette-hide">
+  <head>
+    <meta charset="utf-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'" />
+    <title>hide on the desk</title>
+    <link rel="stylesheet" href="tokens.css" />
+    <link rel="stylesheet" href="desk-hide.css" />
+  </head>
+  <body>
+    <div id="bubble" hidden><i id="bubble-dot"></i><span id="bubble-text"></span><button id="bubble-action" type="button" hidden></button></div>
+    <div id="hide" hidden>
+      <div id="body"><!-- hide-owl --></div>
+      <span id="badge" hidden>
+        <svg data-badge="picking" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4" /></svg>
+        <svg data-badge="working" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="2" /><circle cx="12" cy="12" r="2" /><circle cx="18" cy="12" r="2" /></svg>
+        <svg data-badge="asking" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 9a3 3 0 1 1 4 2.8c-.8.4-1 .9-1 1.7V14M12 17.5v.5" /></svg>
+        <svg data-badge="using" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l11 7-5 1.2L10.5 17z" /></svg>
+        <svg data-badge="done" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 12.5l4 4 8-9" /></svg>
+      </span>
+    </div>
+    <script src="desk-hide.js"></script>
+  </body>
+</html>

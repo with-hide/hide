@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { MINI_WINDOW } from "../../../../../web/src/ask/hostMini";
 import { CardPointer } from "../cardPointer";
-import { miniAtPill, miniBounds, miniUnder, miniUrl } from "./placement";
+import { miniAbove, miniBounds, miniUnder, miniUrl } from "./placement";
 
 const area = { x: 0, y: 25, width: 1512, height: 920 };
 
@@ -45,10 +45,10 @@ it("loads the shell's page with mini=1, keeping the token in the hash, for one o
   expect(miniUrl("http://127.0.0.1:4000/", "tlh", "darwin")).toBeNull();
 });
 
-it("unfolds from the folded small window's pill, its card's bottom right at the pill's, kept on the work area", () => {
-  const pill = { x: 1236, y: 897, width: 264, height: 36 };
-  expect(card(miniAtPill(pill, area))).toEqual({ x: 1500 - MINI_WINDOW.width, y: 933 - MINI_WINDOW.height, width: MINI_WINDOW.width, height: MINI_WINDOW.height });
-  expect(card(miniAtPill(pill, area, true))).toEqual({ x: 1500 - MINI_WINDOW.width, y: 933 - MINI_WINDOW.confirmHeight, width: MINI_WINDOW.width, height: MINI_WINDOW.confirmHeight });
-  // A pill dragged to the top left keeps the card on the screen.
-  expect(card(miniAtPill({ x: 0, y: 25, width: 264, height: 36 }, area))).toMatchObject({ x: 0, y: 25 });
+it("pops out over the desk Hide, its card's bottom right over Hide's top right, or under it with no room above", () => {
+  const body = { x: 1420, y: 840, width: 56, height: 56 };
+  expect(card(miniAbove(body, area))).toEqual({ x: 1476 - MINI_WINDOW.width, y: 830 - MINI_WINDOW.height, width: MINI_WINDOW.width, height: MINI_WINDOW.height });
+  expect(card(miniAbove(body, area, true))).toEqual({ x: 1476 - MINI_WINDOW.width, y: 830 - MINI_WINDOW.confirmHeight, width: MINI_WINDOW.width, height: MINI_WINDOW.confirmHeight });
+  // Hide put at the top left: the card goes under it, kept on the screen.
+  expect(card(miniAbove({ x: 0, y: 25, width: 56, height: 56 }, area))).toMatchObject({ x: 0, y: 25 + 56 + 10 });
 });
