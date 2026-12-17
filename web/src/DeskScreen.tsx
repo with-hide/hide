@@ -180,6 +180,7 @@ export function DeskScreen({ actions }: { actions: Actions }) {
   const goesOn = useUiStore(useShallow((s) => ({ centre: (s.deskBoxes[botBox(botId)]?.next ?? null) !== null, side: place.thread !== null && (s.deskBoxes[threadBox(place.thread)]?.next ?? null) !== null })));
   const blocked = useShellStore((s) => `${conversationRow(s.deskThreads, botId)?.blocked && !goesOn.centre ? "centre" : ""}${place.thread !== null && threadRow(place.thread, s.deskThreads)?.blocked && !goesOn.side ? "side" : ""}`);
   const unfolded = openBox(place, narrow, { centre: blocked.startsWith("centre"), side: blocked.endsWith("side") });
+  const hasConversation = useShellStore((s) => conversationRow(s.deskThreads, botId) !== null);
 
   if (!desk) return null;
   const head = (
@@ -188,6 +189,8 @@ export function DeskScreen({ actions }: { actions: Actions }) {
       now={now}
       // `⚙` stands in the head whatever the right shows, and pressed while the settings stand there closes them (operator 2026-12-13).
       settings={bot ? { open: place.settings !== null, onToggle: () => (place.settings ? actions.closeBotSettings(place.settings) : actions.openBotSettings({ id: botId })) } : null}
+      // `⋯ › 새 주제로 시작` once the room holds a conversation (mission-163).
+      onTopic={hasConversation ? () => actions.deskNewTopic(botId) : null}
       onNow={() => actions.deskGlanceTop()}
       onGlance={folded ? () => actions.deskGlanceFold(false) : null}
     />

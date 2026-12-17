@@ -53,6 +53,7 @@ An older phone sees posts, including those it sends, and no standalone conversat
 Outside posts carry optional `outside` so older phones that hide every `source` keep listing them.
 A page can also carry the starting message and the threads under retained items, subject to its existing file and byte limits.
 New sends may specify `source: "conversation"`, `start` or `continue_with` as in [ADR 0066](../0066-hide-bot-threads.md#the-room-conversation).
+A computer whose `hello` carries `switch: true` (mission-163) also takes `bot_thread` `topic {bot}`, the desktop's `새 주제로 시작`, and a `bot_select` naming a `thread` and an `agent`, that thread's next turn on another agent; its thread page carries the waiting choice as `switch` and the divider as a `topic` item, which an older phone passes by as any kind it does not know, and a phone keeps a thread's agent fixed and offers no menu on a computer without the flag.
 Each bot's `rows_rev` includes revisions of threads outside the frame's row budget.
 An open room refreshes its already loaded rows on the same bot revision, paging through the changed rows with the existing list limits, and only list replies update those cached rows.
 When that revision moves, the phone refreshes its open thread outside the frame, coalesces changes while a read is in flight, and applies the returned row to the open page.

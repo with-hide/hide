@@ -1,4 +1,4 @@
-//! `hide thread list|search|read|open|stop|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
+//! `hide thread list|search|read|open|stop|topic|ask` (PRD hide-bot-threads D-05, B40-B42; PRD
 //! Hide Bot 2 B18): Hide Bot's threads as the core answers them
 //! (`hide_core::DeskThreadCommand`), drawn as text for an agent to read or
 //! printed with `--json`. Both forms carry the same threads and items; a
@@ -20,6 +20,7 @@ pub const USAGE: &str = "hide thread list [--limit <n>] [--json]\n\
      hide thread read <n> [--before <item> | --after <item>] [--device <device id>] [--json]\n\
      hide thread open --brief <text> --intent <key> [--json]\n\
      hide thread stop <n> [--json]\n\
+     hide thread topic [--json]\n\
      hide thread ask <question> [--option <answer>]... [--pane <pane>] [--json]";
 
 #[derive(Debug, Eq, PartialEq)]
@@ -84,6 +85,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         ("stop", [number]) if allowed(&[]) => DeskThreadCommand::Stop {
             thread: thread_number(number).ok_or(USAGE)?,
         },
+        ("topic", []) if allowed(&[]) => DeskThreadCommand::Topic {},
         ("ask", [question]) if allowed(&["--option", "--pane"]) && !question.trim().is_empty() => {
             DeskThreadCommand::Ask {
                 question: (*question).to_owned(),
@@ -227,6 +229,10 @@ pub(crate) fn draw(
         DeskThreadCommand::Read { thread, .. } => draw_read(value, *thread, now, spelling),
         DeskThreadCommand::Open { .. } => format!("opened thread #{}\n", value["thread"]),
         DeskThreadCommand::Stop { .. } => format!("stopped thread #{}\n", value["thread"]),
+        DeskThreadCommand::Topic {} => format!(
+            "a new topic starts in thread #{} after this turn; answer this message and carry nothing of the earlier work\n",
+            value["thread"]
+        ),
         DeskThreadCommand::Ask { .. } => format!(
             "asked the operator in thread #{}; end your turn, their answer comes as your next message\n",
             value["thread"]

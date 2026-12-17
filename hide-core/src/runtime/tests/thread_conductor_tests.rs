@@ -761,6 +761,72 @@ fn a_thread_conductors_record_follows_the_session_its_seat_opens() {
     );
 }
 
+/// Mission-163, C1, C2: another agent chosen for a thread that conducts
+/// makes no new Conductor: the thread stays the one identity, its record
+/// keeps the session that runs while the choice waits, and follows the new
+/// agent's session only once that opened, when the thread moves to it.
+#[test]
+fn a_thread_conductor_follows_another_agent_only_once_its_session_opened() {
+    let fixture = conducting();
+    let mut runtime = fixture.runtime.lock().unwrap();
+    let thread = thread_seat(&mut runtime);
+    runtime.test_desk_seat_bound();
+    by_thread(
+        &mut runtime,
+        json!({"op": "create", "title": "Fix the bug"}),
+    )
+    .unwrap();
+    let record = |runtime: &Runtime| {
+        let conductor = &runtime.missions.book.get("mission-1").unwrap().conductor;
+        (
+            conductor.actor.clone(),
+            conductor
+                .session
+                .as_ref()
+                .map(|session| (session.agent.clone(), session.session_id.clone())),
+        )
+    };
+    runtime.test_desk_seat_opened("opened-session", false);
+    let (actor, _) = record(&runtime);
+    runtime.test_thread_switch(thread, crate::desk::AdapterId::PI);
+    assert_eq!(
+        record(&runtime),
+        (
+            actor.clone(),
+            Some(("claude".to_owned(), "opened-session".to_owned()))
+        ),
+        "a choice that waits moves nothing"
+    );
+    assert_eq!(
+        runtime.test_thread_agent(thread),
+        (Some(crate::desk::AdapterId::CLAUDE), true)
+    );
+    // An open of the chosen agent that failed moves nothing either.
+    runtime.test_switch_failed(thread, crate::desk::AdapterId::PI);
+    assert_eq!(
+        record(&runtime),
+        (
+            actor.clone(),
+            Some(("claude".to_owned(), "opened-session".to_owned()))
+        ),
+        "a failed open keeps the old Conductor session"
+    );
+    assert_eq!(
+        runtime.test_thread_agent(thread),
+        (Some(crate::desk::AdapterId::CLAUDE), false)
+    );
+    runtime.test_thread_switch(thread, crate::desk::AdapterId::PI);
+    runtime.test_desk_seat_opened_as(crate::desk::AdapterId::PI, "pi-session", false);
+    assert_eq!(
+        record(&runtime),
+        (actor, Some(("pi".to_owned(), "pi-session".to_owned())))
+    );
+    assert_eq!(
+        runtime.test_thread_agent(thread),
+        (Some(crate::desk::AdapterId::PI), false)
+    );
+}
+
 /// Review round 1, S2 (B23): a seat's thread commands only the mission it
 /// conducts, even where another mission bound its registration as a node's
 /// worker: that node's fields and lines stay that mission's Conductor's and

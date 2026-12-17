@@ -13626,6 +13626,28 @@
         },
         {
             "answers": [],
+            "arguments": [],
+            "command": "thread topic",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "desk_topic_operator_only",
+                "desk_conversation_unreadable",
+                "thread_not_found"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
             "arguments": [
                 {
                     "name": "question",
@@ -14352,7 +14374,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:fcda09226ab19bd62398b4bbbc53ff9ce4738fe10b140c96558ada95432ed606",
+    "digest": "sha256:ca9a3fe4be197c6f82680956a5372d6c6d7dd9c1193caac8a131f5ac586e370c",
     "envelopes": {
         "access": {
             "answer": "value",

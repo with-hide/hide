@@ -1878,6 +1878,14 @@ pub enum DeskNotice {
     /// The message starts with a command Desk keeps from this agent (its
     /// definition's `[desk] left_out`), so it was not sent.
     CommandLeftOut,
+    /// The message starts with a command its agent listed that starts the
+    /// session over (`[desk] restart`), in the room, so it was not sent: the
+    /// room starts over with `새 주제로 시작` (mission-163).
+    RestartInRoom,
+    /// The agent the operator picked for the thread could not open its
+    /// session (mission-163): the thread stays on its own agent, held, and
+    /// `다시 시작` goes on there while another pick tries again.
+    SwitchFailed,
     /// An older part of this conversation could not be read.
     HistoryGap,
     /// A notice this build no longer makes or does not know, read from a
@@ -3034,6 +3042,9 @@ pub enum DeskThreadCall {
     /// A thread deleted for good with its conversation; the sessions it
     /// started keep running as the operator's own.
     Delete(DeskThreadDelete),
+    /// `새 주제로 시작` from a bot room's more menu (mission-163): the room's
+    /// next message starts a new topic, its record and Memory kept.
+    Topic(DeskThreadTopic),
     /// A thread a window names to open with nothing sent (the small window's
     /// ⌘Enter on an empty box, mission-156): refused for a gone one, and its
     /// bot's kept side moves to it, so a window opened after this lands on
@@ -3417,6 +3428,14 @@ pub struct DeskThreadStop {
     pub thread: u64,
 }
 
+/// The bot whose room starts a new topic, the default bot's when none.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadTopic {
+    #[serde(default)]
+    pub bot: Option<String>,
+}
+
 /// What ■ gave back: the operator's message that began the turn when the
 /// agent had done nothing yet, its files held as a cancelled post's, while
 /// the message stays in the thread as sent; none otherwise, or when no
@@ -3538,6 +3557,15 @@ pub struct DeskThreadPage {
     /// (`ThreadLine::next`); none until chosen and on every other thread.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next: Option<DeskSelection>,
+    /// Another agent the operator chose for the thread, which its next turn
+    /// opens (`ThreadLine::switch`, mission-163); none while it runs on its
+    /// own. A window that does not know it draws the thread's agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch: Option<DeskSelection>,
+    /// The room's new topic asked for while its answer runs, which stands
+    /// once that answer ended (`ThreadLine::topic_due`, mission-163).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub topic_due: bool,
     /// The model and the effort its box's bar shows, each with where it came
     /// from: `model` and `effort` as picked, else what its session's records
     /// name ([`crate::model::ThreadChoice::of`], the rule a pane's session
@@ -3746,6 +3774,10 @@ pub enum DeskThreadCommand {
     Stop {
         thread: u64,
     },
+    /// The room's agent starts a new topic the operator asked for plainly
+    /// (`hide thread topic`, mission-163): only in a turn that carries the
+    /// operator's message, its divider standing once that turn ended.
+    Topic {},
     /// The caller's thread asks the operator (`DeskItem::Ask`): only a
     /// Hide Bot thread's agent, in its own thread, offering `options` as
     /// the card's choices, about one of its own sessions when it names its
@@ -3797,7 +3829,7 @@ impl DeskThreadCommand {
                     && crate::delivery::valid_key(intent)
             }
             Self::Stop { thread } => *thread > 0,
-            Self::Bots {} => true,
+            Self::Bots {} | Self::Topic {} => true,
             Self::Send {
                 text,
                 files,

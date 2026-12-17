@@ -106,6 +106,8 @@ pub struct Added {
     /// The line that signs the agent in (`[sign_in] run`), which a built-in
     /// file may name.
     pub sign_in: Option<String>,
+    /// The commands that start its session over (`[desk] restart`).
+    pub restart: Vec<String>,
 }
 
 /// The agents `definitions` add to Desk's, in their order: each definition
@@ -123,6 +125,7 @@ fn added_of(definitions: &[Definition]) -> Arc<[Added]> {
                 program: program.clone(),
                 args: args.to_vec(),
                 sign_in: definition.sign_in.clone(),
+                restart: definition.desk.restart.clone(),
             })
         })
         .collect()
@@ -365,6 +368,17 @@ impl AdapterId {
         self.catalog()
             .and_then(|row| definition::builtin(row.id))
             .map_or(&[], |definition| &definition.desk.left_out)
+    }
+
+    /// The commands that start the agent's session over, as its definition
+    /// file names them (`[desk] restart`, [`crate::commands::restarts`]).
+    pub fn restarts(self) -> Vec<String> {
+        match self.added() {
+            Some(added) => added.restart,
+            None => hide_agent_adapter::definition::builtin(self.definition_id())
+                .map(|definition| definition.desk.restart.clone())
+                .unwrap_or_default(),
+        }
     }
 
     /// How the adapter marks a turn that failed when it still answers the

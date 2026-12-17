@@ -92,6 +92,26 @@ impl Runtime {
         turn.message.ok_or("desk_conversation_only")
     }
 
+    // A new topic is the operator's to ask for: an automation's or an
+    // outside writer's post in the room never starts one (mission-163).
+    fn operator_message(&self, turn: &super::Turn) -> Result<(), &'static str> {
+        let message = Self::work_message(turn)?;
+        let body = self
+            .desk
+            .threads
+            .body(turn.thread)
+            .ok_or("desk_conversation_unreadable")?;
+        match body
+            .conversation
+            .items
+            .iter()
+            .find(|item| item.id() == message)
+        {
+            Some(DeskItem::User { author, .. }) if author.is_operator() => Ok(()),
+            _ => Err("desk_topic_operator_only"),
+        }
+    }
+
     pub(in crate::runtime) fn desk_check_work_request(
         &self,
         device: &str,
@@ -135,6 +155,10 @@ impl Runtime {
             }
             DeskThreadCommand::Stop { thread } => {
                 self.own_work(turn.thread, *thread)?;
+                None
+            }
+            DeskThreadCommand::Topic {} => {
+                self.operator_message(turn)?;
                 None
             }
             _ => return Err("invalid_request".into()),
@@ -263,6 +287,11 @@ impl Runtime {
                     self.desk_thread_cancel(*thread)?;
                 }
                 *thread
+            }
+            DeskThreadCommand::Topic {} => {
+                self.operator_message(turn)?;
+                self.desk_new_topic(room)?;
+                room
             }
             _ => return Err("invalid_request".into()),
         };
@@ -475,6 +504,128 @@ mod tests {
         } else {
             assert!(!runtime.desk_has_results(runtime.desk.threads.line(room.thread).unwrap()));
         }
+    }
+
+    /// Mission-163, N1, G5: the room's agent starts the new topic the
+    /// operator asked for in that turn; its divider stands after the answer
+    /// and before the message that waited, the room's next session opens on
+    /// the same agent carried nothing from before it, and a second ask with
+    /// nothing said since places no second divider. A pane, and a turn that
+    /// carries no operator's message, start none.
+    #[test]
+    fn the_room_s_agent_starts_a_new_topic_after_its_answer_and_the_next_session_carries_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"text":"pay by card, never send the invoice","source":"conversation"}}),
+        )
+        .unwrap();
+        let first = sent(&rx);
+        let room = first.thread;
+        let caller = crate::workspace_control::desk_caller_id(opened(&mut runtime, first.adapter));
+        let device = runtime.node.as_str().to_owned();
+        let run = |runtime: &mut Runtime, caller: &str| -> Result<u64, String> {
+            let command = DeskThreadCommand::Topic {};
+            let prepared = runtime.desk_prepare_work(&device, caller, &command)?()?;
+            let (answer, _) = runtime.desk_apply_work(&device, caller, &command, prepared)?;
+            Ok(answer["thread"].as_u64().unwrap())
+        };
+        assert!(run(&mut runtime, "pane").is_err());
+        assert_eq!(run(&mut runtime, &caller), Ok(room));
+        assert_eq!(
+            run(&mut runtime, &caller),
+            Ok(room),
+            "asked twice, one divider"
+        );
+        let topics = |runtime: &Runtime| {
+            runtime
+                .desk
+                .threads
+                .body(room)
+                .unwrap()
+                .conversation
+                .items
+                .iter()
+                .filter(|item| matches!(item, DeskItem::Topic { .. }))
+                .count()
+        };
+        assert_eq!(topics(&runtime), 0, "it waits for the answer to end");
+        call(
+            &mut runtime,
+            json!({"send":{"text":"plan a trip","source":"conversation","intent":"trip"}}),
+        )
+        .unwrap();
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let next = sent(&rx);
+        assert_eq!(
+            (next.adapter, next.text.as_str()),
+            (first.adapter, "plan a trip")
+        );
+        assert!(next.resume.is_none(), "a new session");
+        assert!(
+            next.fresh_words(&runtime)
+                .is_none_or(|words| !words.contains("pay by card")),
+            "nothing of the earlier topic is carried"
+        );
+        assert!(next.recent.threads.is_empty());
+        let items = &runtime.desk.threads.body(room).unwrap().conversation.items;
+        let at = |find: &dyn Fn(&DeskItem) -> bool| items.iter().position(find);
+        let paid = at(
+            &|item| matches!(item, DeskItem::User { text, .. } if text.starts_with("pay by card")),
+        );
+        let divider = at(&|item| matches!(item, DeskItem::Topic { .. }));
+        let trip = at(&|item| matches!(item, DeskItem::User { text, .. } if text == "plan a trip"));
+        let reply = at(&|item| matches!(item, DeskItem::Reply { .. }));
+        assert!(
+            paid < divider && divider < trip && reply.is_none_or(|reply| Some(reply) < divider),
+            "{paid:?} {reply:?} {divider:?} {trip:?}"
+        );
+        assert_eq!(topics(&runtime), 1);
+        assert!(!runtime.desk.threads.line(room).unwrap().topic_due);
+        // Pressed again with nothing said since: still one divider.
+        assert_eq!(
+            call(&mut runtime, json!({"topic":{}})).unwrap(),
+            json!({"thread": room})
+        );
+        assert_eq!(topics(&runtime), 1);
+        // An automation's post is no operator's ask.
+        let caller = crate::workspace_control::desk_caller_id(opened(&mut runtime, next.adapter));
+        let item = runtime
+            .desk
+            .threads
+            .body(room)
+            .unwrap()
+            .conversation
+            .items
+            .iter()
+            .rev()
+            .find(|item| matches!(item, DeskItem::User { .. }))
+            .map(DeskItem::id)
+            .unwrap();
+        if let Some(DeskItem::User { author, .. }) = runtime
+            .desk
+            .threads
+            .body_mut(room)
+            .unwrap()
+            .conversation
+            .items
+            .iter_mut()
+            .find(|found| found.id() == item)
+        {
+            *author = DeskThreadOpener::Automation {
+                id: "daily".into(),
+                name: "Daily".into(),
+                day: "2026-12-17".into(),
+            };
+        }
+        assert_eq!(
+            run(&mut runtime, &caller),
+            Err("desk_topic_operator_only".into())
+        );
     }
 
     #[test]

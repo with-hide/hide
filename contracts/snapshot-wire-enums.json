@@ -152,7 +152,7 @@
   "desk_card_kind": ["command", "edit", "read", "other"],
   "desk_approval_state": ["waiting", "allowed", "rejected", "closed"],
   "desk_option_kind": ["allow_once", "allow_always", "reject_once", "reject_always", "other"],
-  "desk_notice": ["preparing", "host_stopped", "resume_failed", "login_needed", "profile_login_needed", "install_failed", "turn_failed", "attachments_gone", "command_left_out", "history_gap"],
+  "desk_notice": ["preparing", "host_stopped", "resume_failed", "login_needed", "profile_login_needed", "install_failed", "turn_failed", "attachments_gone", "command_left_out", "restart_in_room", "switch_failed", "history_gap"],
   "session_end": ["done", "interrupted", "error", "limit", "exited"],
   "desk_answered": ["typed", "chose", "refused"],
   "desk_location": ["desk", "worktree", "checkout"],

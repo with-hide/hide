@@ -1867,19 +1867,23 @@ impl Runtime {
                 .or_else(|| body.queued.first().filter(|_| !line.paused))
         });
         next.and_then(|message| message.hotkey.as_ref()?.pick.as_ref()?.agent)
-            .or(line.agent)
+            .or(line.runs_next().0)
     }
 
     pub(super) fn desk_thread_blocked(&self, line: &ThreadLine) -> Option<DeskThreadBlocked> {
-        let agent = line.agent?;
+        // Another agent chosen for the next turn is read, not the stop the
+        // old one left (mission-163 switch).
+        let (agent, profile) = line.runs_next();
+        let agent = agent?;
+        let stopped = line.switch.is_none().then_some(line.stopped).flatten();
         match self.desk_agent_state(agent) {
             DeskAgentState::Off => Some(DeskThreadBlocked::AgentOff),
             DeskAgentState::CliMissing => Some(DeskThreadBlocked::NotInstalled),
             DeskAgentState::NodeMissing => Some(DeskThreadBlocked::NodeMissing),
             DeskAgentState::InstallFailed => Some(DeskThreadBlocked::InstallFailed),
             DeskAgentState::Ready
-                if line.stopped == Some(crate::desk::thread_store::ThreadStopped::SignIn)
-                    || self.desk_login_blocked(agent, line.profile.as_deref()) =>
+                if stopped == Some(crate::desk::thread_store::ThreadStopped::SignIn)
+                    || self.desk_login_blocked(agent, profile) =>
             {
                 Some(DeskThreadBlocked::SignedOut)
             }
@@ -2337,18 +2341,28 @@ impl Runtime {
             hide_desk::instructions_digest()
         };
         let (carried, resume, retell, known) = match line {
-            Some((line, body)) => (
-                // A branch alone brings a prefix from another thread. The
-                // seat reads its own words only after a fresh session opens.
-                if body.conversation.items.is_empty() && body.conversation.archive.empty() {
-                    body.conversation.initial.clone()
-                } else {
-                    None
-                },
-                line.session.clone(),
-                line.session.is_some() && line.guide.as_deref() != Some(guide.as_str()),
-                line.profile_name.clone(),
-            ),
+            Some((line, body)) => {
+                // Another agent chosen for the thread opens a new session of
+                // its own with the handover; the old session stays the
+                // line's until that one opened (mission-163 switch).
+                let switching = line
+                    .switch
+                    .as_ref()
+                    .is_some_and(|switch| switch.agent == Some(agent));
+                let resume = line.session.clone().filter(|_| !switching);
+                (
+                    // A branch alone brings a prefix from another thread. The
+                    // seat reads its own words only after a fresh session opens.
+                    if body.conversation.items.is_empty() && body.conversation.archive.empty() {
+                        body.conversation.initial.clone()
+                    } else {
+                        None
+                    },
+                    resume.clone(),
+                    resume.is_some() && line.guide.as_deref() != Some(guide.as_str()),
+                    line.profile_name.clone().filter(|_| !switching),
+                )
+            }
             None => (None, None, false, None),
         };
         Opening {
@@ -3045,6 +3059,9 @@ impl Runtime {
         if self.desk.seats.get(seat).is_none_or(Seat::busy) {
             return false;
         }
+        // A divider whose turn ended before a restart stands before the
+        // next message (mission-163).
+        self.desk_place_due_topic(number);
         let Some((line, body)) = self.desk.threads.parts(number) else {
             return false;
         };
@@ -3062,7 +3079,8 @@ impl Runtime {
         let Some((line, body)) = self.desk.threads.parts(number) else {
             return false;
         };
-        let Some(agent) = line.agent else {
+        // The agent the operator chose for it opens with this turn.
+        let Some(agent) = line.runs_next().0 else {
             return false;
         };
         // What its sessions owe it is read with the operator's message, or
@@ -3508,6 +3526,8 @@ mod tests {
             profile: None,
             profile_name: None,
             next: None,
+            switch: None,
+            topic_due: false,
             session: None,
             guide: None,
             text: "  \n첫 줄\u{7}이에요\n둘째 줄".into(),

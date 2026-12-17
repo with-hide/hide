@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { DeskChat, DeskEmpty, type DeskChatActions, type MessageLines } from "../components/desk/desk-chat";
 import { NowButton } from "../components/desk/glance-now";
+import { RoomMenu } from "../components/desk/desk-room";
 import { ThreadLineReads, ThreadLines, type ThreadLineActions, type ThreadLineSource } from "../components/desk/thread-lines";
 import type { RowPulls } from "../components/desk/thread-child-work";
 import { Button } from "../components/ui/button";
@@ -21,7 +22,7 @@ import { BotFace } from "./BotFace";
 import { BotTalk, useBotPage, useDimmed } from "./BotTalk";
 import { ThreadLooksPage } from "./BotThread";
 import { deskRowOf, postsOf } from "./botDesk";
-import { boxKey, clearStart, readOlderRows, sendBot, type BotBox } from "./botThreads";
+import { boxKey, clearStart, readOlderRows, sendBot, startTopic, type BotBox } from "./botThreads";
 import { goBack, openPrPage } from "./connection";
 import { PageHead } from "./layout";
 import { ConnectionLine } from "./OfflineText";
@@ -78,15 +79,25 @@ function Lines({ rows, draft, actions, onDraft }: { rows: readonly DeskThreadRow
   );
 }
 
-/** The room's head (drawing 14-1): the bot's face and name, and at the right the pill of its threads, the one way to them. */
+/**
+ * The room's head (drawing 14-1): the bot's face and name, and at the right the pill of its threads, the one way to them,
+ * then the desktop's `⋯` with `새 주제로 시작` once the room holds a conversation, to a computer that takes it (mission-163).
+ */
 function RoomHead({ bot }: { bot: PhoneBot }) {
   const { t } = useInterfaceTranslation();
+  const takes = usePhone((s) => s.switches && s.connected);
+  const topic = takes && (bot.conversation ?? null) !== null;
   return (
     <PageHead
       back={{ label: t("common.back"), onClick: () => goBack(closeBot), tag: "bots" }}
       lead={<BotFace bot={bot} size="head" />}
       title={bot.name}
-      action={<NowButton size="phone" parts={nowParts(bot.counts)} onOpen={() => openBotThreads(bot.id)} />}
+      action={(
+        <span className="flex items-center">
+          <NowButton size="phone" parts={nowParts(bot.counts)} onOpen={() => openBotThreads(bot.id)} />
+          {topic ? <RoomMenu size="phone" onTopic={() => startTopic(bot.id)} /> : null}
+        </span>
+      )}
     />
   );
 }
