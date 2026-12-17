@@ -69,9 +69,10 @@ test("에이전트 추가 shows the request with the name, copies it, and Hide �
     await dialog.locator("[data-agents-add-send]").click();
     // Settings closes on the thread the request started, its first message the request as shown.
     await expect(dialog).toHaveCount(0);
+    // The message goes into the bot's conversation and the thread opens from it, quoting it at its top.
     const thread = page.locator("[data-hide-bot-thread]");
-    await expect(thread.locator('[data-desk-item="user"]').first()).toContainText("Hide에 에이전트를 하나 추가해 줘: Hermes.", { timeout: 30_000 });
-    const first = thread.locator('[data-desk-item="user"]').first();
+    const first = thread.locator("[data-desk-origin-words]");
+    await expect(first).toContainText("Hide에 에이전트를 하나 추가해 줘: Hermes.", { timeout: 30_000 });
     for (const part of ["~/.hide/agents/<id>.toml", "hide guide adding-an-agent", "hide agent catalog", "시험 결과를 알려 줘."]) await expect(first).toContainText(part);
     await screenshot(page, "settings-add-thread");
   } finally {
@@ -129,7 +130,8 @@ test("직접 추가 lists each file's agent by its test with ⋯ and the ⓘ, �
     await expect(dimmed).toHaveCount(2);
     await expect(dimmed.nth(0)).toHaveAttribute("data-desk-agent-unable", "muser");
     await expect(dimmed.nth(0)).toHaveAttribute("data-disabled", "");
-    await dimmed.nth(0).hover();
+    // A disabled row takes no pointer; its reason is on the hint around it.
+    await page.locator('[data-slot="tooltip-trigger"]:has([data-desk-agent-unable="muser"])').hover();
     await expect(page.getByRole("tooltip").filter({ hasText: "대화는 못 해요" })).toBeVisible();
     await screenshot(page, "bot-menu-added");
   } finally {
