@@ -412,6 +412,44 @@ fn a_new_agent_names_its_program_and_reads_its_state_from_the_screen() {
     );
 }
 
+/// An operator's file may name its agent's picture (`logo`), kept as
+/// written for the folder's reader to read; a file for a built-in id
+/// changes `[screen]` only, so it names none.
+#[test]
+fn an_operator_s_file_names_its_picture_as_written_and_a_screen_only_file_names_none() {
+    let catalog = Catalog::read(vec![
+        text(
+            "claw.toml",
+            "schema = 1\nid = \"claw\"\nname = \"Claw\"\nexecutables = [\"claw\"]\nhooks = \"none\"\nlogo = \"pictures/claw.png\"\n",
+        ),
+        text(
+            "pi.toml",
+            &format!("schema = 1\nid = \"pi\"\nlogo = \"pi.png\"\n{RULES}"),
+        ),
+    ]);
+    let claw = catalog
+        .definitions
+        .iter()
+        .find(|definition| definition.id == "claw")
+        .unwrap();
+    assert_eq!(claw.logo.as_deref(), Some("pictures/claw.png"));
+    // The catalog alone reads no picture; the folder's reader does.
+    assert!(catalog.logos.is_empty());
+    assert_eq!(catalog.rejected.len(), 1);
+    assert!(
+        catalog.rejected[0]
+            .reason
+            .contains("may change [screen] only, not logo"),
+        "{:?}",
+        catalog.rejected
+    );
+    assert!(
+        builtins()
+            .iter()
+            .all(|definition| definition.logo.is_none())
+    );
+}
+
 /// `[acp] run` is the words that start an agent as an ACP agent on its
 /// standard streams, in the operator's file and a built-in one alike,
 /// checked as `[start]`'s words are. A copy keeps its base's way of being

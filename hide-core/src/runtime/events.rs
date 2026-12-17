@@ -1540,6 +1540,26 @@ pub(super) struct SshHostsListPayload {}
 #[derive(Debug, Deserialize)]
 pub(super) struct AgentDefinitionsReadPayload {}
 
+/// Settings › Agents' 빼기 on an operator's definition file (mission-164):
+/// `file` is its name in the agent folder.
+#[derive(Debug, Deserialize)]
+pub(super) struct AgentDefinitionRemovePayload {
+    pub(super) file: String,
+}
+
+/// 되돌리기 after 빼기: the file kept aside as `kept` goes back as `file`.
+#[derive(Debug, Deserialize)]
+pub(super) struct AgentDefinitionRestorePayload {
+    pub(super) file: String,
+    pub(super) kept: String,
+}
+
+/// 다시 시험 on an agent a definition file adds, by its kind.
+#[derive(Debug, Deserialize)]
+pub(super) struct AgentAddedTestPayload {
+    pub(super) agent: String,
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct MachineProfilesListPayload {}
 
@@ -2031,6 +2051,9 @@ pub(super) enum Event {
     KitCheck(KitCheckPayload),
     SshHostsList(SshHostsListPayload),
     AgentDefinitionsRead(AgentDefinitionsReadPayload),
+    AgentDefinitionRemove(AgentDefinitionRemovePayload),
+    AgentDefinitionRestore(AgentDefinitionRestorePayload),
+    AgentAddedTest(AgentAddedTestPayload),
     MachineProfilesList(MachineProfilesListPayload),
     MachineProfileConnect(MachineProfileConnectPayload),
     UiAttached(UiAttachedPayload),
@@ -2435,6 +2458,11 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "kit_check" => decode!(KitCheckPayload, KitCheck),
         "ssh_hosts_list" => decode!(SshHostsListPayload, SshHostsList),
         "agent_definitions_read" => decode!(AgentDefinitionsReadPayload, AgentDefinitionsRead),
+        "agent_definition_remove" => decode!(AgentDefinitionRemovePayload, AgentDefinitionRemove),
+        "agent_definition_restore" => {
+            decode!(AgentDefinitionRestorePayload, AgentDefinitionRestore)
+        }
+        "agent_added_test" => decode!(AgentAddedTestPayload, AgentAddedTest),
         // `herdr_profiles_list` is the name an earlier build sent; an open screen of that build still sends it.
         "machine_profiles_list" | "herdr_profiles_list" => {
             decode!(MachineProfilesListPayload, MachineProfilesList)
@@ -2901,6 +2929,13 @@ impl Runtime {
             Event::KitCheck(_) => self.request_kit_check(),
             Event::SshHostsList(_) => self.request_ssh_hosts(),
             Event::AgentDefinitionsRead(_) => self.request_agent_definitions(),
+            Event::AgentDefinitionRemove(payload) => {
+                self.request_agent_definition_remove(&payload.file)
+            }
+            Event::AgentDefinitionRestore(payload) => {
+                self.request_agent_definition_restore(&payload.file, &payload.kept)
+            }
+            Event::AgentAddedTest(payload) => self.request_added_agent_test(&payload.agent),
             Event::MachineProfilesList(_) => self.request_machine_profiles(),
             Event::MachineProfileConnect(payload) => {
                 self.connect_machine_profile(&payload.profile_id, payload.host_consent)

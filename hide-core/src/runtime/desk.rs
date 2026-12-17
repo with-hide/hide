@@ -4738,10 +4738,10 @@ impl Runtime {
             .flatten()
             .collect();
         // One of the catalog's is listed while it is switched on, whatever
-        // its state. One a definition file adds has no switch, and most
-        // machines have no program of a built-in file's (Hermes): it is
-        // listed once its program was found here, so the bar names no agent
-        // nobody put on this machine.
+        // its state. One a definition file adds is listed while it is
+        // switched on and its program was found here, since most machines
+        // have no program of a built-in file's (Hermes), so the bar names no
+        // agent nobody put on this machine.
         let in_place = |id: AdapterId| {
             id.key().is_some()
                 || desk
@@ -4965,6 +4965,9 @@ impl Runtime {
                     detail().unwrap_or_else(|| agent.as_str().to_owned())
                 ));
             }
+            DeskAgentState::Off if agent.listed() => {
+                return AcpTest::Untested("it is switched off in Settings › Agents".to_owned());
+            }
             DeskAgentState::Off => {
                 return AcpTest::Untested("its definition file names no [acp] any more".to_owned());
             }
@@ -4999,6 +5002,32 @@ impl Runtime {
         }
     }
 
+    /// Whether `agent`'s program was found on this machine by Hide Bot's
+    /// last look; never while Hide Bot is off, when it looks at none.
+    pub(in crate::runtime) fn desk_agent_found(&self, agent: AdapterId) -> bool {
+        self.desk
+            .agents
+            .get(&agent)
+            .is_some_and(|(state, _)| *state != DeskAgentState::CliMissing)
+    }
+
+    /// Settings › Agents' 다시 시험 on an agent a definition file adds: its
+    /// last failure is forgotten, every agent's program looked for again and
+    /// it read once more, as `다시 시작` and the `/` menu ask. False while
+    /// Hide Bot is off, which starts no agent.
+    pub(in crate::runtime) fn desk_agent_retest(&mut self, agent: AdapterId) -> bool {
+        if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
+            return false;
+        }
+        self.desk.unread.remove(&agent);
+        self.desk.unread_detail.remove(&agent);
+        self.desk.lists_asked.remove(&agent);
+        self.desk_read_asked(agent);
+        self.order(self.desk_check(true));
+        self.compose_agent_commands();
+        true
+    }
+
     /// Whether a thread on `agent` has a session open in its seat.
     fn desk_session_open(&self, agent: AdapterId) -> bool {
         self.desk.seats.iter().any(|(_, seat)| {
@@ -5028,15 +5057,16 @@ impl Runtime {
 
     /// Whether `agent` is switched on on the core's own machine: one of the
     /// catalog's by its row of this machine's kit (D-79); one a definition
-    /// file adds while that file names `[acp]`, which is what lists it and
-    /// has no switch of its own; and never a kind this Hide does not talk
-    /// to.
+    /// file adds while that file names `[acp]`, which is what lists it, and
+    /// the operator has not switched it off in Settings › Agents, which the
+    /// same kit record keeps (mission-164); and never a kind this Hide does
+    /// not talk to.
     fn desk_agent_on(&self, agent: AdapterId) -> bool {
         match agent.key() {
             Some(_) => self
                 .catalog_kit_agent(self.node.as_str(), agent.definition_id())
                 .is_some_and(|row| row.enabled),
-            None => agent.listed(),
+            None => agent.listed() && self.added_agent_on(agent.as_str()),
         }
     }
 

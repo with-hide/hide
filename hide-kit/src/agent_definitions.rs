@@ -11,18 +11,158 @@
 //! costs at most 64 reads of 256 KiB. A file whose name is not UTF-8 is
 //! named as unreadable, with the bytes it cannot spell replaced, rather than
 //! passed over in silence.
+//!
+//! The picture an operator's file names (`logo`) is read with it, held to a
+//! skill owner's picture's size and kind (`store::avatar`) and to
+//! [`LOGOS_TOTAL_BYTES`] together; one it cannot use keeps its reason and
+//! leaves the agent in, drawn with the neutral mark. Settings › Agents' 빼기
+//! moves a file aside into [`layout::agent_definitions_removed`](crate::layout::agent_definitions_removed)
+//! ([`remove`]) and its 되돌리기 moves it back ([`restore`]).
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Component, Path};
 
-use hide_agent_adapter::definition::{Catalog, MAX_FILE_BYTES, MAX_USER_FILES, UserFile};
+use hide_agent_adapter::definition::{
+    Catalog, Definition, MAX_FILE_BYTES, MAX_USER_FILES, Source, UserFile,
+};
+
+use crate::store::avatar;
+
+/// The most bytes the operator's agents' pictures take together, each at
+/// most `store::avatar::BYTES_LIMIT`: the snapshot carries them all. A
+/// picture past it, in the folder's name order, is not used.
+pub const LOGOS_TOTAL_BYTES: u64 = 512 * 1024;
+/// How many names [`remove`] tries for a file already kept aside.
+const REMOVED_NAMES: usize = 100;
 
 /// The built-in agents and the operator's files in `home`'s folder. A
 /// missing folder holds no files; a folder that cannot be listed is the
 /// error, which leaves the caller with the built-in agents and the reason.
 pub fn read(home: &Path) -> Result<Catalog, String> {
-    Ok(Catalog::read(files(&crate::layout::agent_definitions(
-        home,
-    ))?))
+    let folder = crate::layout::agent_definitions(home);
+    let mut catalog = Catalog::read(files(&folder)?);
+    catalog.logos = logos(&folder, &catalog.definitions);
+    Ok(catalog)
+}
+
+/// Each operator's definition's picture, in the folder's order, so the
+/// total cap leaves out the later ones.
+fn logos(folder: &Path, definitions: &[Definition]) -> BTreeMap<String, Result<String, String>> {
+    let mut total = 0;
+    definitions
+        .iter()
+        .filter_map(|definition| {
+            let Source::User(file) = &definition.source else {
+                return None;
+            };
+            let written = definition.logo.as_deref()?;
+            let picture = logo(folder, written, &mut total)
+                .map_err(|why| format!("{file}: logo {written:?} {why}"));
+            Some((definition.id.clone(), picture))
+        })
+        .collect()
+}
+
+/// One picture as a `data:` address, or why it is not used.
+fn logo(folder: &Path, written: &str, total: &mut u64) -> Result<String, String> {
+    let relative = Path::new(written);
+    if written.is_empty()
+        || !relative
+            .components()
+            .all(|part| matches!(part, Component::Normal(_)))
+    {
+        return Err("is not a path inside the definition's folder".to_owned());
+    }
+    let path = folder.join(relative);
+    let metadata =
+        std::fs::metadata(&path).map_err(|error| format!("could not be read: {error}"))?;
+    if !metadata.is_file() {
+        return Err("is not a file".to_owned());
+    }
+    if metadata.len() > avatar::BYTES_LIMIT {
+        return Err(format!(
+            "is {} bytes, more than the {} a picture may hold",
+            metadata.len(),
+            avatar::BYTES_LIMIT
+        ));
+    }
+    if *total + metadata.len() > LOGOS_TOTAL_BYTES {
+        return Err(format!(
+            "is past the {LOGOS_TOTAL_BYTES} bytes the agents' pictures take together"
+        ));
+    }
+    let bytes = std::fs::read(&path).map_err(|error| format!("could not be read: {error}"))?;
+    let address =
+        avatar::data_address(&bytes).ok_or_else(|| "is not a PNG or JPEG picture".to_owned())?;
+    *total += bytes.len() as u64;
+    Ok(address)
+}
+
+/// A definition file's name as the folder holds it: one `.toml` name, no
+/// folder.
+fn file_name(file: &str) -> Result<&str, String> {
+    let mut parts = Path::new(file).components();
+    let plain = matches!(
+        (parts.next(), parts.next()),
+        (Some(Component::Normal(_)), None)
+    );
+    if !plain || !file.ends_with(".toml") || file.contains(['/', '\\']) {
+        return Err(format!("{file:?} is not a definition file's name"));
+    }
+    Ok(file)
+}
+
+/// Moves the operator's definition file `file` out of the folder into
+/// [`layout::agent_definitions_removed`](crate::layout::agent_definitions_removed),
+/// so the next read no longer has its agent; the file is kept whole. Answers
+/// the name it is kept under there: its own, or with `-1`, `-2` … before
+/// `.toml` when one of that name was kept before.
+pub fn remove(home: &Path, file: &str) -> Result<String, String> {
+    let file = file_name(file)?;
+    let from = crate::layout::agent_definitions(home).join(file);
+    if !from.is_file() {
+        return Err(format!("{file} is not in the agent folder"));
+    }
+    let removed = crate::layout::agent_definitions_removed(home);
+    std::fs::create_dir_all(&removed).map_err(|error| format!("{}: {error}", removed.display()))?;
+    let stem = file.trim_end_matches(".toml");
+    let kept = (0..REMOVED_NAMES)
+        .map(|index| {
+            if index == 0 {
+                file.to_owned()
+            } else {
+                format!("{stem}-{index}.toml")
+            }
+        })
+        .find(|name| !removed.join(name).exists())
+        .ok_or_else(|| {
+            format!(
+                "{} already keeps {REMOVED_NAMES} files named {file}",
+                removed.display()
+            )
+        })?;
+    move_file(&from, &removed.join(&kept))?;
+    Ok(kept)
+}
+
+/// Moves a file [`remove`] kept as `kept` back into the folder as `file`;
+/// refused while the folder holds a file of that name again.
+pub fn restore(home: &Path, kept: &str, file: &str) -> Result<(), String> {
+    let (kept, file) = (file_name(kept)?, file_name(file)?);
+    let from = crate::layout::agent_definitions_removed(home).join(kept);
+    if !from.is_file() {
+        return Err(format!("{kept} is no longer kept aside"));
+    }
+    let to = crate::layout::agent_definitions(home).join(file);
+    if to.exists() {
+        return Err(format!("the agent folder holds a {file} again"));
+    }
+    move_file(&from, &to)
+}
+
+fn move_file(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::rename(from, to)
+        .map_err(|error| format!("{} -> {}: {error}", from.display(), to.display()))
 }
 
 fn files(folder: &Path) -> Result<Vec<UserFile>, String> {
@@ -152,5 +292,128 @@ mod tests {
             [UserFile::Unreadable { name, error }]
                 if name == "bad\u{fffd}.toml" && error == "its name is not UTF-8"
         ));
+    }
+
+    fn added(folder: &Path, id: &str, logo: Option<&str>) {
+        let logo = logo.map_or(String::new(), |logo| format!("logo = {logo:?}\n"));
+        std::fs::write(
+            folder.join(format!("{id}.toml")),
+            format!("schema = 1\nid = \"{id}\"\nname = \"{id}\"\nexecutables = [\"{id}\"]\nhooks = \"none\"\n{logo}"),
+        )
+        .unwrap();
+    }
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nrest of a picture";
+
+    #[test]
+    fn a_file_s_picture_is_read_as_a_data_address_and_one_it_cannot_use_keeps_the_agent_and_says_why()
+     {
+        let home = tempfile::tempdir().unwrap();
+        let folder = crate::layout::agent_definitions(home.path());
+        std::fs::create_dir_all(folder.join("pictures")).unwrap();
+        std::fs::write(folder.join("pictures/good.png"), PNG).unwrap();
+        std::fs::write(folder.join("words.png"), b"not a picture").unwrap();
+        std::fs::write(home.path().join("outside.png"), PNG).unwrap();
+        std::fs::write(
+            folder.join("large.png"),
+            [PNG, &vec![0; avatar::BYTES_LIMIT as usize]].concat(),
+        )
+        .unwrap();
+        added(&folder, "good", Some("pictures/good.png"));
+        added(&folder, "gone", Some("gone.png"));
+        added(&folder, "words", Some("words.png"));
+        added(&folder, "outside", Some("../../outside.png"));
+        added(&folder, "large", Some("large.png"));
+        added(&folder, "plain", None);
+        let catalog = read(home.path()).unwrap();
+        // Every file is read, its picture or not.
+        assert!(catalog.rejected.is_empty(), "{:?}", catalog.rejected);
+        let logos = &catalog.logos;
+        assert!(
+            logos["good"]
+                .as_ref()
+                .unwrap()
+                .starts_with("data:image/png;base64,")
+        );
+        assert!(
+            logos["gone"]
+                .as_ref()
+                .unwrap_err()
+                .starts_with("gone.toml: logo \"gone.png\" could not be read")
+        );
+        assert!(
+            logos["words"]
+                .as_ref()
+                .unwrap_err()
+                .ends_with("is not a PNG or JPEG picture")
+        );
+        assert!(
+            logos["outside"]
+                .as_ref()
+                .unwrap_err()
+                .ends_with("is not a path inside the definition's folder")
+        );
+        assert!(
+            logos["large"]
+                .as_ref()
+                .unwrap_err()
+                .contains("more than the 65536 a picture may hold")
+        );
+        assert!(!logos.contains_key("plain"));
+    }
+
+    #[test]
+    fn the_pictures_past_their_total_in_the_folder_s_order_are_not_used() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = crate::layout::agent_definitions(home.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        let picture = [PNG, &vec![0; avatar::BYTES_LIMIT as usize - PNG.len()]].concat();
+        std::fs::write(folder.join("p.png"), &picture).unwrap();
+        let fit = (LOGOS_TOTAL_BYTES / avatar::BYTES_LIMIT) as usize;
+        for index in 0..=fit {
+            added(&folder, &format!("a{index:02}"), Some("p.png"));
+        }
+        let logos = read(home.path()).unwrap().logos;
+        assert!((0..fit).all(|index| logos[&format!("a{index:02}")].is_ok()));
+        assert!(
+            logos[&format!("a{fit:02}")]
+                .as_ref()
+                .unwrap_err()
+                .contains("together")
+        );
+    }
+
+    #[test]
+    fn a_removed_file_is_kept_aside_unread_and_comes_back_by_its_kept_name() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = crate::layout::agent_definitions(home.path());
+        std::fs::create_dir_all(&folder).unwrap();
+        added(&folder, "muse", None);
+        let ids = |home: &Path| -> Vec<String> {
+            read(home)
+                .unwrap()
+                .definitions
+                .into_iter()
+                .filter(|definition| matches!(definition.source, Source::User(_)))
+                .map(|definition| definition.id)
+                .collect()
+        };
+        assert_eq!(remove(home.path(), "muse.toml").unwrap(), "muse.toml");
+        assert!(ids(home.path()).is_empty());
+        // A second file of the same name is kept beside the first, never over it.
+        added(&folder, "muse", None);
+        assert_eq!(remove(home.path(), "muse.toml").unwrap(), "muse-1.toml");
+        let removed = crate::layout::agent_definitions_removed(home.path());
+        assert!(removed.join("muse.toml").is_file() && removed.join("muse-1.toml").is_file());
+        restore(home.path(), "muse-1.toml", "muse.toml").unwrap();
+        assert_eq!(ids(home.path()), ["muse"]);
+        // The folder holds that name again, so the other one waits.
+        assert!(
+            restore(home.path(), "muse.toml", "muse.toml")
+                .unwrap_err()
+                .contains("again")
+        );
+        assert!(remove(home.path(), "../muse.toml").is_err());
+        assert!(remove(home.path(), "nothing.toml").is_err());
     }
 }

@@ -88,7 +88,9 @@ pub(crate) struct Record {
     /// The operator's explicit choice per agent (issue #517), by adapter id:
     /// `true` switched on, `false` switched off. An agent with no entry has
     /// made no choice and is on only when its adapter says it is by default.
-    /// A build that does not know the field ignores it.
+    /// An agent a definition file adds (no adapter's id) is kept only while
+    /// switched off, and is on with no entry (mission-164). A build that
+    /// does not know the field ignores it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     agents: BTreeMap<String, bool>,
     /// The machine's first-run agent choice has not been answered: the hold
@@ -211,6 +213,16 @@ impl Record {
     /// Records the operator's choice; true when it changed the record.
     pub(crate) fn set_agent_choice(&mut self, id: &str, on: bool) -> bool {
         self.agents.insert(id.to_owned(), on) != Some(on)
+    }
+
+    /// The ids no adapter has that the record keeps switched off: the agents
+    /// definition files add that the operator switched off (mission-164).
+    pub(crate) fn added_off(&self) -> Vec<String> {
+        self.agents
+            .iter()
+            .filter(|(id, on)| !**on && crate::agents::adapter(id).is_none())
+            .map(|(id, _)| id.clone())
+            .collect()
     }
 
     /// Drops the choice recorded for an agent Hide no longer knows; true when
