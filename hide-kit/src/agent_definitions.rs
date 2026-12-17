@@ -22,6 +22,7 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path};
 
+pub use hide_agent_adapter::definition::SetAside;
 use hide_agent_adapter::definition::{
     Catalog, Definition, MAX_FILE_BYTES, MAX_USER_FILES, Source, UserFile,
 };
@@ -32,8 +33,9 @@ use crate::store::avatar;
 /// most `store::avatar::BYTES_LIMIT`: the snapshot carries them all. A
 /// picture past it, in the folder's name order, is not used.
 pub const LOGOS_TOTAL_BYTES: u64 = 512 * 1024;
-/// How many names [`remove`] tries for a file already kept aside.
-const REMOVED_NAMES: usize = 100;
+/// The numbered subfolders [`remove`] keeps a file in when the removed
+/// folder already holds one of its name, `2` to this.
+const REMOVED_SLOTS: usize = 100;
 
 /// The built-in agents and the operator's files in `home`'s folder. A
 /// missing folder holds no files; a folder that cannot be listed is the
@@ -42,6 +44,7 @@ pub fn read(home: &Path) -> Result<Catalog, String> {
     let folder = crate::layout::agent_definitions(home);
     let mut catalog = Catalog::read(files(&folder)?);
     catalog.logos = logos(&folder, &catalog.definitions);
+    catalog.set_aside = set_aside(home);
     Ok(catalog)
 }
 
@@ -112,44 +115,66 @@ fn file_name(file: &str) -> Result<&str, String> {
     Ok(file)
 }
 
+/// The place `kept` names in the removed folder, and the file's own name:
+/// `<file>` or `<n>/<file>`, `n` a number from 2.
+fn kept_place(kept: &str) -> Result<(Vec<&str>, &str), String> {
+    let parts: Vec<&str> = kept.split('/').collect();
+    let file = match parts.as_slice() {
+        [file] => *file,
+        [slot, file]
+            if slot
+                .parse::<usize>()
+                .is_ok_and(|n| (2..=REMOVED_SLOTS).contains(&n)) =>
+        {
+            *file
+        }
+        _ => return Err(format!("{kept:?} is not a place in the removed folder")),
+    };
+    Ok((parts, file_name(file)?))
+}
+
 /// Moves the operator's definition file `file` out of the folder into
 /// [`layout::agent_definitions_removed`](crate::layout::agent_definitions_removed),
-/// so the next read no longer has its agent; the file is kept whole. Answers
-/// the name it is kept under there: its own, or with `-1`, `-2` … before
-/// `.toml` when one of that name was kept before.
-pub fn remove(home: &Path, file: &str) -> Result<String, String> {
+/// so the next read no longer has its agent; the file is kept whole, under
+/// its own name, in the removed folder or, when that holds one of the name
+/// already, in its first numbered subfolder that does not. Answers where it
+/// is kept.
+pub fn remove(home: &Path, file: &str) -> Result<SetAside, String> {
     let file = file_name(file)?;
     let from = crate::layout::agent_definitions(home).join(file);
     if !from.is_file() {
         return Err(format!("{file} is not in the agent folder"));
     }
     let removed = crate::layout::agent_definitions_removed(home);
-    std::fs::create_dir_all(&removed).map_err(|error| format!("{}: {error}", removed.display()))?;
-    let stem = file.trim_end_matches(".toml");
-    let kept = (0..REMOVED_NAMES)
-        .map(|index| {
-            if index == 0 {
-                file.to_owned()
-            } else {
-                format!("{stem}-{index}.toml")
-            }
-        })
-        .find(|name| !removed.join(name).exists())
+    let kept = std::iter::once(file.to_owned())
+        .chain((2..=REMOVED_SLOTS).map(|slot| format!("{slot}/{file}")))
+        .find(|kept| !removed.join(kept).exists())
         .ok_or_else(|| {
             format!(
-                "{} already keeps {REMOVED_NAMES} files named {file}",
+                "{} already keeps {REMOVED_SLOTS} files named {file}",
                 removed.display()
             )
         })?;
-    move_file(&from, &removed.join(&kept))?;
-    Ok(kept)
+    let to = removed.join(&kept);
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|error| format!("{}: {error}", parent.display()))?;
+    }
+    move_file(&from, &to)?;
+    Ok(SetAside {
+        kept,
+        file: file.to_owned(),
+    })
 }
 
-/// Moves a file [`remove`] kept as `kept` back into the folder as `file`;
-/// refused while the folder holds a file of that name again.
-pub fn restore(home: &Path, kept: &str, file: &str) -> Result<(), String> {
-    let (kept, file) = (file_name(kept)?, file_name(file)?);
-    let from = crate::layout::agent_definitions_removed(home).join(kept);
+/// Moves a file [`remove`] kept as `kept` back into the folder under its own
+/// name; refused while the folder holds a file of that name again.
+pub fn restore(home: &Path, kept: &str) -> Result<SetAside, String> {
+    let (parts, file) = kept_place(kept)?;
+    let from = parts.iter().fold(
+        crate::layout::agent_definitions_removed(home),
+        |path, part| path.join(part),
+    );
     if !from.is_file() {
         return Err(format!("{kept} is no longer kept aside"));
     }
@@ -157,7 +182,49 @@ pub fn restore(home: &Path, kept: &str, file: &str) -> Result<(), String> {
     if to.exists() {
         return Err(format!("the agent folder holds a {file} again"));
     }
-    move_file(&from, &to)
+    move_file(&from, &to)?;
+    Ok(SetAside {
+        kept: kept.to_owned(),
+        file: file.to_owned(),
+    })
+}
+
+/// The files kept aside, in name order, the first [`MAX_USER_FILES`] of
+/// them: a folder that cannot be read lists none.
+pub fn set_aside(home: &Path) -> Vec<SetAside> {
+    let removed = crate::layout::agent_definitions_removed(home);
+    let tomls = |folder: &Path| -> Vec<String> {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|entry| entry.path().is_file())
+            .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
+            .filter(|name| name.ends_with(".toml"))
+            .collect();
+        names.sort();
+        names
+    };
+    let mut kept: Vec<SetAside> = tomls(&removed)
+        .into_iter()
+        .map(|file| SetAside {
+            kept: file.clone(),
+            file,
+        })
+        .collect();
+    for slot in 2..=REMOVED_SLOTS {
+        let folder = removed.join(slot.to_string());
+        if !folder.is_dir() {
+            continue;
+        }
+        kept.extend(tomls(&folder).into_iter().map(|file| SetAside {
+            kept: format!("{slot}/{file}"),
+            file,
+        }));
+    }
+    kept.truncate(MAX_USER_FILES);
+    kept
 }
 
 fn move_file(from: &Path, to: &Path) -> Result<(), String> {
@@ -398,22 +465,44 @@ mod tests {
                 .map(|definition| definition.id)
                 .collect()
         };
-        assert_eq!(remove(home.path(), "claw.toml").unwrap(), "claw.toml");
+        let first = remove(home.path(), "claw.toml").unwrap();
+        assert_eq!(
+            first,
+            SetAside {
+                kept: "claw.toml".into(),
+                file: "claw.toml".into()
+            }
+        );
         assert!(ids(home.path()).is_empty());
-        // A second file of the same name is kept beside the first, never over it.
+        // A second file of the same name is kept beside the first, never over
+        // it, and keeps its own name.
         added(&folder, "claw", None);
-        assert_eq!(remove(home.path(), "claw.toml").unwrap(), "claw-1.toml");
-        let removed = crate::layout::agent_definitions_removed(home.path());
-        assert!(removed.join("claw.toml").is_file() && removed.join("claw-1.toml").is_file());
-        restore(home.path(), "claw-1.toml", "claw.toml").unwrap();
+        assert_eq!(
+            remove(home.path(), "claw.toml").unwrap().kept,
+            "2/claw.toml"
+        );
+        assert_eq!(
+            set_aside(home.path())
+                .iter()
+                .map(|one| one.kept.as_str())
+                .collect::<Vec<_>>(),
+            ["claw.toml", "2/claw.toml"]
+        );
+        assert_eq!(
+            restore(home.path(), "2/claw.toml").unwrap().file,
+            "claw.toml"
+        );
         assert_eq!(ids(home.path()), ["claw"]);
+        assert_eq!(set_aside(home.path()).len(), 1);
         // The folder holds that name again, so the other one waits.
         assert!(
-            restore(home.path(), "claw.toml", "claw.toml")
+            restore(home.path(), "claw.toml")
                 .unwrap_err()
                 .contains("again")
         );
         assert!(remove(home.path(), "../claw.toml").is_err());
         assert!(remove(home.path(), "nothing.toml").is_err());
+        assert!(restore(home.path(), "../claw.toml").is_err());
+        assert!(restore(home.path(), "1/claw.toml").is_err());
     }
 }

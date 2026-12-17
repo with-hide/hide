@@ -31,6 +31,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::ComponentId;
 
+/// The key prefix of an added agent's choice in [`Record::agents`]: no
+/// adapter id has a `:`, so the two never meet.
+const ADDED_PREFIX: &str = "added:";
+
 const FORMAT: u32 = 1;
 
 /// What one installation's kit put on the machine.
@@ -88,9 +92,11 @@ pub(crate) struct Record {
     /// The operator's explicit choice per agent (issue #517), by adapter id:
     /// `true` switched on, `false` switched off. An agent with no entry has
     /// made no choice and is on only when its adapter says it is by default.
-    /// An agent a definition file adds (no adapter's id) is kept only while
-    /// switched off, and is on with no entry (mission-164). A build that
-    /// does not know the field ignores it.
+    /// An agent a definition file adds is kept under its own key,
+    /// `added:<id>` ([`ADDED_PREFIX`]), only while switched off, and is on
+    /// with no entry (mission-164): a retired adapter's id is free for an
+    /// operator's file, and retiring it forgets the adapter's choice alone.
+    /// A build that does not know the field ignores it.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     agents: BTreeMap<String, bool>,
     /// The machine's first-run agent choice has not been answered: the hold
@@ -215,14 +221,25 @@ impl Record {
         self.agents.insert(id.to_owned(), on) != Some(on)
     }
 
-    /// The ids no adapter has that the record keeps switched off: the agents
-    /// definition files add that the operator switched off (mission-164).
+    /// The agents definition files add that the operator switched off, by
+    /// their ids (mission-164).
     pub(crate) fn added_off(&self) -> Vec<String> {
         self.agents
             .iter()
-            .filter(|(id, on)| !**on && crate::agents::adapter(id).is_none())
-            .map(|(id, _)| id.clone())
+            .filter(|(_, on)| !**on)
+            .filter_map(|(key, _)| key.strip_prefix(ADDED_PREFIX).map(str::to_owned))
             .collect()
+    }
+
+    /// Records an added agent `id` switched off, or forgets it switched on;
+    /// true when the record changed.
+    pub(crate) fn set_added_off(&mut self, id: &str, off: bool) -> bool {
+        let key = format!("{ADDED_PREFIX}{id}");
+        if off {
+            self.agents.insert(key, false) != Some(false)
+        } else {
+            self.agents.remove(&key).is_some()
+        }
     }
 
     /// Drops the choice recorded for an agent Hide no longer knows; true when
@@ -505,6 +522,25 @@ pub(crate) fn forget(home: &Path, install: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An earlier build's plain choice for an id an operator's file now adds
+    /// (a retired adapter's) is never read as that agent switched off.
+    #[test]
+    fn a_plain_choice_is_no_added_agent_s_switch() {
+        let mut record: Record =
+            serde_json::from_str(r#"{"format":1,"installed":[],"agents":{"opencode":false}}"#)
+                .expect("loads");
+        assert!(record.added_off().is_empty());
+        assert!(record.set_added_off("opencode", true));
+        assert_eq!(record.added_off(), ["opencode"]);
+        assert_eq!(
+            record.agent_choice("opencode"),
+            Some(false),
+            "the plain choice stays its own"
+        );
+        assert!(record.set_added_off("opencode", false));
+        assert!(record.added_off().is_empty());
+    }
 
     /// A record an earlier build wrote while it ran Herdr's integration: the
     /// `herdr_hooks` field and the `herdr:<agent>` piece. The record must

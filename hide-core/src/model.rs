@@ -9037,9 +9037,20 @@ pub struct AgentDefinitionsSnapshot {
     /// and is drawn with the neutral mark.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub logos: std::collections::BTreeMap<String, String>,
-    /// The file Settings › Agents' 빼기 last moved aside, which its
-    /// 되돌리기 puts back; none once it is back, and after a restart.
+    /// The file Settings › Agents' 빼기 last moved aside, for the notice
+    /// with 되돌리기 it leaves; none once it is back, and after a restart.
     pub removed: Option<RemovedDefinitionSnapshot>,
+    /// Every file 빼기 moved aside, as the last folder read found them,
+    /// each listed with 되돌리기, which outlasts the notice and a restart.
+    pub set_aside: Vec<SetAsideSnapshot>,
+}
+
+/// A file 빼기 moved aside: where it is kept in `~/.hide/agents/removed`,
+/// `<file>` or `<n>/<file>`, and the name it goes back under.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SetAsideSnapshot {
+    pub kept: String,
+    pub file: String,
 }
 
 /// One agent a definition file adds, as Settings › Agents lists it.
@@ -9057,7 +9068,8 @@ pub struct AddedAgentSnapshot {
     /// one that does not, which Hide Bot cannot talk to.
     pub talk: Option<AddedTalkSnapshot>,
     /// Hide Bot lists and starts it: on unless the operator switched it
-    /// off here (`desk.json`'s `added_off`); always on for one with no
+    /// off here, which the core's machine's kit record keeps
+    /// (`hide_kit::KitReport::added_off`); always on for one with no
     /// `talk`, which has no switch.
     pub on: bool,
 }

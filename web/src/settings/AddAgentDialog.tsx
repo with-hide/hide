@@ -5,6 +5,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { Input } from "../components/ui/input";
 import { deskSendRefusal } from "../deskBox";
 import { useInterfaceTranslation } from "../i18n/client";
+import { composingKey } from "../keys";
 import { addAgentPrompt } from "../addedAgents";
 
 /** The request's words with each `…` span drawn as code, as the mockup shows the commands it names. */
@@ -58,7 +59,8 @@ export function AddAgentDialog({ actions, onClose }: { actions: Actions; onClose
               spellCheck={false}
               autoComplete="off"
               onChange={(event) => { setName(event.target.value); setCopied(false); setRefusal(null); }}
-              onKeyDown={(event) => { if (event.key === "Enter") void send(); }}
+              // An Enter that confirms a Korean, Japanese or Chinese syllable is the input method's, not a send.
+              onKeyDown={(event) => { if (event.key === "Enter" && !composingKey(event)) void send(); }}
               data-agents-add-name="true"
             />
           </label>

@@ -22,7 +22,7 @@ use super::desk::AcpTest;
 use super::*;
 use crate::model::{
     AddedAgentSnapshot, AddedTalkSnapshot, AgentDefinitionsSnapshot, CopiedDefinitionSnapshot,
-    RejectedDefinitionSnapshot, RemovedDefinitionSnapshot,
+    RejectedDefinitionSnapshot, RemovedDefinitionSnapshot, SetAsideSnapshot,
 };
 use hide_agent_adapter::definition::{Catalog, Source};
 use hide_desk::AdapterId;
@@ -42,8 +42,8 @@ pub(super) struct AgentDefinitions {
 enum FolderChange {
     /// 빼기: the operator's file moved aside, named by its agent too.
     Remove { file: String, name: String },
-    /// 되돌리기: a file kept aside moved back.
-    Restore { file: String, kept: String },
+    /// 되돌리기: a file kept aside moved back under its own name.
+    Restore { kept: String },
 }
 
 /// Moves and reads of the definition folder take turns, so a read never
@@ -164,6 +164,15 @@ impl Runtime {
                 .filter_map(|(id, picture)| Some((id.clone(), picture.clone().ok()?)))
                 .collect(),
             removed: state.removed.clone(),
+            set_aside: state
+                .catalog
+                .set_aside
+                .iter()
+                .map(|one| SetAsideSnapshot {
+                    kept: one.kept.clone(),
+                    file: one.file.clone(),
+                })
+                .collect(),
         });
         self.agent_definitions = Some(state);
         if self.snapshot.status.agent_definitions == snapshot {
@@ -307,12 +316,11 @@ impl Runtime {
 
     /// 되돌리기 after 빼기: the file kept aside goes back and the folder is
     /// read again.
-    pub(super) fn request_agent_definition_restore(&mut self, file: &str, kept: &str) -> bool {
+    pub(super) fn request_agent_definition_restore(&mut self, kept: &str) -> bool {
         if self.agent_definitions.is_none() {
             return false;
         }
         self.read_definitions_after(Some(FolderChange::Restore {
-            file: file.to_owned(),
             kept: kept.to_owned(),
         }))
     }
@@ -394,45 +402,50 @@ impl Runtime {
 
     /// What a move did: the file kept aside offers 되돌리기, one put back
     /// offers nothing, and one that failed says why.
-    fn settle_folder_change(
-        &mut self,
-        changed: Result<Option<RemovedDefinitionSnapshot>, String>,
-    ) -> bool {
-        match changed {
-            Ok(removed) => {
-                if let Some(state) = self.agent_definitions.as_mut() {
-                    state.removed = removed.clone();
-                }
-                match self.snapshot.status.agent_definitions.as_mut() {
-                    Some(shown) if shown.removed != removed => {
-                        shown.removed = removed;
-                        true
-                    }
-                    _ => false,
-                }
-            }
+    fn settle_folder_change(&mut self, changed: Result<Moved, String>) -> bool {
+        let removed = match changed {
+            Ok(Moved::Aside(removed)) => Some(removed),
+            // Putting back the file the notice names ends the notice; another
+            // one put back from the list leaves it.
+            Ok(Moved::Back(kept)) => self
+                .agent_definitions
+                .as_ref()
+                .and_then(|state| state.removed.clone())
+                .filter(|removed| removed.kept != kept),
             Err(reason) => {
                 self.set_error("agent_definitions.move_failed", reason, false);
+                return true;
+            }
+        };
+        if let Some(state) = self.agent_definitions.as_mut() {
+            state.removed = removed.clone();
+        }
+        match self.snapshot.status.agent_definitions.as_mut() {
+            Some(shown) if shown.removed != removed => {
+                shown.removed = removed;
                 true
             }
+            _ => false,
         }
     }
 }
 
-/// Makes one change to the folder, off the lock: what 빼기 kept aside, or
-/// none after 되돌리기.
-fn move_file(
-    home: &std::path::Path,
-    change: FolderChange,
-) -> Result<Option<RemovedDefinitionSnapshot>, String> {
+/// What a move did: a file kept aside, or the kept place of one put back.
+enum Moved {
+    Aside(RemovedDefinitionSnapshot),
+    Back(String),
+}
+
+/// Makes one change to the folder, off the lock.
+fn move_file(home: &std::path::Path, change: FolderChange) -> Result<Moved, String> {
     match change {
         FolderChange::Remove { file, name } => {
-            let kept = hide_kit::agent_definitions::remove(home, &file)?;
-            Ok(Some(RemovedDefinitionSnapshot { file, kept, name }))
+            let kept = hide_kit::agent_definitions::remove(home, &file)?.kept;
+            Ok(Moved::Aside(RemovedDefinitionSnapshot { file, kept, name }))
         }
-        FolderChange::Restore { file, kept } => {
-            hide_kit::agent_definitions::restore(home, &kept, &file)?;
-            Ok(None)
+        FolderChange::Restore { kept } => {
+            hide_kit::agent_definitions::restore(home, &kept)?;
+            Ok(Moved::Back(kept))
         }
     }
 }

@@ -3,7 +3,7 @@ import { useEffect, useId, useState } from "react";
 import type { Actions } from "../actions";
 import { AgentLogo } from "../components/agent-logo";
 import { EntryDropdown, type MenuEntry } from "../components/entry-menu";
-import { Group, Note, Row, Status } from "../components/settings-rows";
+import { Disclosure, Group, Note, Row, Status } from "../components/settings-rows";
 import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
@@ -49,6 +49,7 @@ export function AddedAgentsGroup({ device, actions }: { device: Device; actions:
   }, [removed]);
   if (!definitions) return null;
   const rows = addedRows(definitions, t);
+  const setAside = definitions.set_aside ?? [];
   return (
     <>
       <Group
@@ -60,7 +61,7 @@ export function AddedAgentsGroup({ device, actions }: { device: Device; actions:
             {t("agents.added.add")}
           </Button>
         }
-        empty={rows.length === 0 && definitions.unreadable === null ? (
+        empty={rows.length === 0 && setAside.length === 0 && definitions.unreadable === null ? (
           <div className="rounded-md border border-border bg-card px-md py-sm">
             <Note data-agents-added-empty="true">{t("agents.added.empty")}</Note>
           </div>
@@ -72,8 +73,19 @@ export function AddedAgentsGroup({ device, actions }: { device: Device; actions:
           <Row label={<Note data-agents-definitions-unreadable="true">{t("agents.added.unreadable", { reason: definitions.unreadable })}</Note>} />
         ) : null}
         {rows.map((row) => <AddedAgentRow key={row.kind === "agent" ? `agent:${row.agent.id}` : `file:${row.file}`} row={row} device={device} actions={actions} onAct={act} />)}
+        {setAside.length > 0 ? (
+          <Disclosure title={t("agents.added.setAside", { count: setAside.length })} data-agents-set-aside="true">
+            {setAside.map((one) => (
+              <Row key={one.kept} label={<span className="font-mono">{one.file}</span>} data-agents-set-aside-row={one.kept}>
+                <Button variant="secondary" size="sm" onClick={() => { act(); actions.restoreAgentDefinition(one.kept); }} data-agents-restore={one.kept}>
+                  {t("agents.added.restore")}
+                </Button>
+              </Row>
+            ))}
+          </Disclosure>
+        ) : null}
       </Group>
-      {removed && shownRemoval !== removed.kept ? <RemovedToast removed={removed} onUndo={() => { act(); actions.restoreAgentDefinition(removed.file, removed.kept); }} onDone={() => setShownRemoval(removed.kept)} /> : null}
+      {removed && shownRemoval !== removed.kept ? <RemovedToast removed={removed} onUndo={() => { act(); actions.restoreAgentDefinition(removed.kept); }} onDone={() => setShownRemoval(removed.kept)} /> : null}
       {adding ? <AddAgentDialog actions={actions} onClose={() => setAdding(false)} /> : null}
     </>
   );
@@ -95,7 +107,7 @@ function RemovedToast({ removed, onUndo, onDone }: { removed: NonNullable<AgentD
         className="w-(--size-toast-w) max-w-full"
         data-agents-removed={removed.file}
         actions={
-          <Button variant="link" size="inline" onClick={onUndo} data-agents-restore={removed.kept}>
+          <Button variant="link" size="inline" onClick={onUndo} data-agents-undo={removed.kept}>
             {t("agents.added.restore")}
           </Button>
         }
@@ -119,7 +131,7 @@ function AddedAgentRow({ row, device, actions, onAct }: { row: AddedRow; device:
   // An agent Hide Bot talks to can be tested again; a file Hide could not read has nothing to test.
   const items: MenuEntry<RowAction>[] = [
     ...(path ? [{ id: "open" as const, label: t("agents.added.openFile"), unavailable: null }] : []),
-    ...(agent?.talk ? [{ id: "retest" as const, label: t("agents.added.retest"), unavailable: null }] : []),
+    ...(agent?.talk ? [{ id: "retest" as const, label: t("agents.added.retest"), unavailable: agent.talk.cause === "bot_off" ? t("agents.added.cause.bot_off") : null }] : []),
     ...(file ? [{ id: "remove" as const, label: t("agents.added.remove"), unavailable: null, destructive: true, separated: true }] : []),
   ];
   const select = (id: RowAction) => {
@@ -151,9 +163,11 @@ function AddedAgentRow({ row, device, actions, onAct }: { row: AddedRow; device:
           <div className="flex flex-col gap-xs">
             <div className="flex flex-wrap items-center gap-x-sm gap-y-xs">
               <Status tone="warn" data-agent-added-failed={agent!.id}>{t("agents.added.failed")}</Status>
-              <Button variant="secondary" size="sm" onClick={() => select("retest")} data-agent-added-retest={agent!.id}>
-                {t("agents.added.retest")}
-              </Button>
+              {state.retest ? (
+                <Button variant="secondary" size="sm" onClick={() => select("retest")} data-agent-added-retest={agent!.id}>
+                  {t("agents.added.retest")}
+                </Button>
+              ) : null}
             </div>
             {state.reason ? <Note>{state.reason}</Note> : null}
           </div>

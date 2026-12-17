@@ -15,10 +15,10 @@ export type AddedRow =
 
 /**
  * What an added agent's row says after its name: `talk` its 대화 badge (its test passed), `testing` while its test runs,
- * `failed` the failed line with 다시 시험 and the reason under it (a test that failed, or one Hide could not run, such as
+ * `failed` the failed line with 다시 시험 (none while Hide Bot is off, which tests nothing) and the reason under it (a test that failed, or one Hide could not run, such as
  * a program not on this machine), and `none` for an agent that talks to no bot (no `[acp]`) or is switched off.
  */
-export type AddedState = { kind: "talk" } | { kind: "testing" } | { kind: "failed"; reason: string } | { kind: "none" };
+export type AddedState = { kind: "talk" } | { kind: "testing" } | { kind: "failed"; reason: string; retest: boolean } | { kind: "none" };
 
 /** Why a test failed in the agent's own words, or why Hide could not run it in the operator's language. */
 function testReason(talk: NonNullable<AddedAgent["talk"]>, t: TFunction<"translation">): string {
@@ -37,7 +37,8 @@ export function addedState(agent: AddedAgent, t: TFunction<"translation">): Adde
       return { kind: "testing" };
     case "failed":
     case "untested":
-      return { kind: "failed", reason: testReason(talk, t) };
+      // While Hide Bot is off Hide starts no agent, so 다시 시험 would only be refused.
+      return { kind: "failed", reason: testReason(talk, t), retest: talk.cause !== "bot_off" };
   }
 }
 

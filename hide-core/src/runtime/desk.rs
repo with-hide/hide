@@ -6613,6 +6613,12 @@ mod tests {
         // Its switch on again goes through the kit, as a built-in agent's.
         runtime.request_kit_agent_set(&node, "echo", true);
         assert!(shown(runtime).added[0].on);
+        // Before this machine's kit has reported, nothing says it was not
+        // switched off: it reads off, as a catalog agent with no row does.
+        runtime.local_kit_pending = None;
+        runtime.kit_states.remove(&node);
+        runtime.compose_added_agents();
+        assert!(!shown(runtime).added[0].on);
     }
 
     /// What `hide agent catalog` answers of definition `id`'s test, and

@@ -1006,16 +1006,22 @@ fn an_added_agent_s_switch_off_is_kept_and_reported_and_its_switch_on_forgets_it
     let fixture = Fixture::new();
     let before = apply(&fixture.target, &Scope::automatic());
 
-    let off = apply(&fixture.target, &Scope::agents([], ["claw"]));
-    assert_eq!(off.added_off, ["claw"]);
+    // `opencode` is a retired adapter's id, which an operator's file may take
+    // again: retiring the adapter on every pass must not forget the switch.
+    let off = apply(&fixture.target, &Scope::agents([], ["claw", "opencode"]));
+    assert_eq!(off.added_off, ["claw", "opencode"]);
     assert_eq!(
         off.held_for_onboarding, before.held_for_onboarding,
         "the first-run question is not answered by it"
     );
-    assert_eq!(status(&fixture.target).added_off, ["claw"]);
+    assert_eq!(
+        apply(&fixture.target, &Scope::automatic()).added_off,
+        ["claw", "opencode"]
+    );
+    assert_eq!(status(&fixture.target).added_off, ["claw", "opencode"]);
     assert!(off.agents.iter().all(|agent| agent.id != "claw"));
 
-    let on = apply(&fixture.target, &Scope::agents(["claw"], []));
+    let on = apply(&fixture.target, &Scope::agents(["claw", "opencode"], []));
     assert!(on.added_off.is_empty());
     assert!(status(&fixture.target).added_off.is_empty());
 }

@@ -180,6 +180,18 @@ pub struct Catalog {
     /// none has no entry; [`Catalog::read`] reads no picture and leaves it
     /// empty.
     pub logos: BTreeMap<String, Result<String, String>>,
+    /// The operator's files Settings › Agents' 빼기 moved aside, as the
+    /// folder's reader found them; [`Catalog::read`] finds none.
+    pub set_aside: Vec<SetAside>,
+}
+
+/// A file 빼기 moved aside: where it is kept in the folder's `removed`,
+/// `<file>` or `<n>/<file>` with `/` on every system, and the name it goes
+/// back under.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SetAside {
+    pub kept: String,
+    pub file: String,
 }
 
 /// The built-in definitions, read and checked once. A built-in file that
@@ -387,6 +399,7 @@ impl Catalog {
             definitions,
             rejected,
             logos: BTreeMap::new(),
+            set_aside: Vec::new(),
         }
     }
 }

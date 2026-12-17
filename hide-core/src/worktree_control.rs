@@ -4917,6 +4917,7 @@ mod tests {
             definitions,
             rejected: Vec::new(),
             logos: Default::default(),
+            set_aside: Vec::new(),
         }));
         let outcome = launch_with_prompt(
             &*server,

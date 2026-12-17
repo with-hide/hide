@@ -1194,14 +1194,18 @@ impl Runtime {
 
     /// Whether an agent a definition file adds is switched on on the core's
     /// machine: what is queued for it, else its kit record, where only a
-    /// switch off is kept.
+    /// switch off is kept. Before the machine's kit has reported, or while
+    /// it cannot run, nothing says the operator did not switch it off, so it
+    /// reads off, as a catalog agent with no kit row does.
     pub(super) fn added_agent_on(&self, agent: &str) -> bool {
         let node = self.node.as_str();
         self.queued_agent_choice(node, agent).unwrap_or_else(|| {
-            !self
-                .kit_states
-                .get(node)
-                .is_some_and(|kit| kit.added_off.iter().any(|off| off == agent))
+            self.kit_states.get(node).is_some_and(|kit| {
+                kit.unavailable.is_none()
+                    && kit.refused.is_none()
+                    && !kit.agents.is_empty()
+                    && !kit.added_off.iter().any(|off| off == agent)
+            })
         })
     }
 

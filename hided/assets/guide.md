@@ -135,7 +135,6 @@ hide agent catalog
   - `hooks = "none"`.
   - `[acp] run`: how Hide Bot starts it to talk over ACP (Agent Client Protocol) on its standard input and output: the program by its plain name, found on the `PATH`, then its words. The program's `--help` says whether it has such a mode and its words (`hermes acp`, `--acp`). Leave the table out for an agent with none: Hide lists it, and Hide Bot cannot talk to it.
   - `logo` (optional): a PNG or JPEG picture of at most 64 KiB, its path relative to the folder (`logo = "claw.png"`). One Hide cannot use is drawn as a neutral mark and logged; the agent stays.
-  - `[start]` (optional): the words a pane start adds after the program; Hide Bot does not read it.
 
 ```toml
 schema = 1

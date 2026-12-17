@@ -118,19 +118,20 @@ const MAX_ADDED_OFF: usize = hide_agent_adapter::definition::MAX_USER_FILES;
 
 /// The operator's switch of an agent a definition file adds, by an id no
 /// adapter has (mission-164): the kit installs nothing for one, so only its
-/// choice is recorded, off as an entry and on as none, which is what the
+/// choice is recorded, off as an entry under its own key and on as none, which is what the
 /// core's Hide Bot reads (`KitReport::added_off`). True when the record
 /// changed.
 fn record_added_choices(scope: &Scope, record: &mut Record) -> bool {
     let mut changed = false;
     for id in scope.agent_on.iter().filter(|id| adapter(id).is_none()) {
-        changed |= record.forget_agent_choice(id);
+        changed |= record.set_added_off(id, false);
     }
     for id in scope.agent_off.iter().filter(|id| adapter(id).is_none()) {
-        if record.agent_choice(id) == Some(false) {
+        let off = record.added_off();
+        if off.contains(id) {
             continue;
         }
-        if record.added_off().len() >= MAX_ADDED_OFF {
+        if off.len() >= MAX_ADDED_OFF {
             hide_platform::diagnostic!(serde_json::json!({
                 "component": "kit",
                 "kind": "kit.added_off_full",
@@ -139,7 +140,7 @@ fn record_added_choices(scope: &Scope, record: &mut Record) -> bool {
             }));
             continue;
         }
-        changed |= record.set_agent_choice(id, false);
+        changed |= record.set_added_off(id, true);
     }
     changed
 }
