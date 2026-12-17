@@ -10,6 +10,7 @@ import { agentProductName } from "../agentAdapters";
 import { PhoneContextMeter } from "../components/desk/context-meter";
 import { agentContinues, ContinueWith } from "../components/desk/continue-with";
 import { DeskAgentBar } from "../components/desk/desk-composer";
+import { SwitchAgentBar } from "../components/desk/switch-bar";
 import { postHead, QuoteBand } from "../components/desk/post-menu";
 import type { DeskSelection } from "../desk";
 import { deskBoxSends, deskChosenAgent, deskSendRefusal } from "../deskBox";
@@ -95,16 +96,14 @@ export function useBotBar(target: { bot: PhoneBot } | { thread: number; agent: D
     // A thread whose agent the computer no longer offers draws no bar, as the desktop's does not.
     const chosen = deskChosenAgent(selection, agents);
     if (chosen === undefined) return { bar: null, pickFirst: false, sends: false };
-    // Another agent's model or effort is picked with it, so the wait keeps the whole pick.
-    const keep = waiting ? { agent: waiting.agent ?? undefined, model: waiting.model ?? undefined, effort: waiting.effort ?? undefined, profile: waiting.profile ?? undefined } : {};
     return {
       pickFirst: false,
       sends: deskBoxSends(chosen),
       bar: switches ? (
-        <span className="flex min-w-0 items-center gap-xs" data-desk-switch={waiting?.agent ?? undefined}>
-          {waiting ? <span className="min-w-0 truncate text-caption text-muted-foreground" data-desk-switch-next={waiting.agent ?? ""}>{t("desk.switch.next")}</span> : null}
-          <DeskAgentBar size="phone" agents={agents} selection={selection} choice={waiting ? undefined : choice} onAgent={(agent, profile) => selectBot({ thread, agent, profile })} onModel={(model) => selectBot({ thread, ...keep, model })} onEffort={(effort) => selectBot({ thread, ...keep, effort })} />
-        </span>
+        <SwitchAgentBar
+          size="phone" agents={agents} current={target.selection ?? selection} waiting={waiting} choice={choice}
+          onSwitch={(pick) => selectBot({ thread, ...pick })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })}
+        />
       ) : (
         <DeskAgentBar size="phone" fixed agents={agents} selection={selection} choice={choice} onAgent={(_, profile) => selectBot({ thread, profile })} onModel={(model) => selectBot({ thread, model })} onEffort={(effort) => selectBot({ thread, effort })} />
       ),

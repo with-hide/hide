@@ -738,9 +738,11 @@ impl Runtime {
             _ if let Some(on) = on.filter(|on| on.agent.is_some()) => {
                 (on.agent, super::profiles::kept(on.profile.clone()))
             }
+            // The agent the next turn runs on: one chosen for it waits
+            // there (mission-163 review S4).
             Some((line, _)) => (
-                line.agent.or(self.desk.stored.selection.agent),
-                line.profile.clone(),
+                line.runs_next().0.or(self.desk.stored.selection.agent),
+                line.runs_next().1.map(str::to_owned),
             ),
             None => {
                 let bot = &self.desk.bots.live(bot)?.id;
@@ -763,10 +765,13 @@ impl Runtime {
         )?;
         let left_out = hide_desk::commands::kind(agent, self.agent_commands_of(agent), text)
             == hide_desk::commands::Kind::LeftOut;
+        let restart = thread.is_some_and(|thread| self.desk_room_restart(thread, agent, text));
         // The reply's own rule ([`ThreadBody::reply_room`]), as it is
-        // admitted for real: a command kept from the agent never waits.
+        // admitted for real: a command kept from the agent, or a restart
+        // the room keeps, never waits.
         if let Some((line, body)) = parts
             && !left_out
+            && !restart
             && !body.reply_room(line)
         {
             return Err("desk_queued_full");
@@ -2860,6 +2865,101 @@ pub(super) mod tests {
         );
         assert!(page["queued"].as_array().unwrap().is_empty());
         assert_eq!(runtime.desk.stored.selection.agent, Some(AdapterId::CLAUDE));
+    }
+
+    /// Mission-163, review S3: a sign-in refusal of the agent chosen for the
+    /// next turn holds the message for that agent, never the line's own:
+    /// the line's agent stays signed in, the box reads the chosen agent's
+    /// hold, and going on with the line's own agent sends it once.
+    #[test]
+    fn a_waiting_choice_s_sign_in_hold_is_not_the_line_s() {
+        use crate::model::DeskThreadBlocked;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"first"}})).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert!(event(&mut runtime, "desk_select", json!({"thread": 1, "agent": "pi"})));
+        // Pi's account refused a sign-in elsewhere after it was chosen.
+        runtime.desk.sign_in.insert((AdapterId::PI, None), false);
+        let next = json!({"send":{"thread":1,"text":"next","intent":"next"}});
+        call(&mut runtime, next).unwrap();
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Send(_)))),
+            "held for Pi's sign-in"
+        );
+        let line = runtime.desk.threads.line(1).unwrap();
+        assert_eq!(line.stopped, None, "Claude's line is not stopped");
+        assert_eq!(runtime.desk_thread_blocked(line), Some(DeskThreadBlocked::SignedOut));
+        // Back to Claude: the waiting message goes once, on its session.
+        let back = json!({"send":{"thread":1,"continue_with":"claude","intent":"back","text":""}});
+        let answer = call(&mut runtime, back.clone()).unwrap();
+        assert_eq!(answer["thread"], 1);
+        let went = sent(&received);
+        assert_eq!(
+            (went.adapter, went.resume.as_deref(), went.text.as_str()),
+            (AdapterId::CLAUDE, Some("claude-session"), "next")
+        );
+        assert_eq!(call(&mut runtime, back).unwrap(), answer, "once by its intent");
+        let line = runtime.desk.threads.line(1).unwrap();
+        assert_eq!((line.agent, line.switch.is_none()), (Some(AdapterId::CLAUDE), true));
+    }
+
+    /// Mission-163, review S1: a choice dropped while its agent opened
+    /// leaves that agent running the turn under the line's old one; its
+    /// request is judged by its own 권한, never by the line's agent's Full.
+    #[test]
+    fn a_running_agent_s_request_is_judged_by_its_own_permission() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        assert!(event(
+            &mut runtime,
+            "agent_permission_set",
+            json!({"device_id": crate::node::TEST_NODE, "agent": "claude-code", "mode": "full"})
+        ));
+        call(&mut runtime, json!({"send":{"text":"first"}})).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert!(event(&mut runtime, "desk_select", json!({"thread": 1, "agent": "pi"})));
+        call(&mut runtime, json!({"send":{"thread":1,"text":"next","intent":"next"}})).unwrap();
+        assert_eq!(sent(&received).adapter, AdapterId::PI);
+        // Picked back while Pi opens: the line stays on Claude, the turn on Pi.
+        assert!(event(&mut runtime, "desk_select", json!({"thread": 1, "agent": "claude"})));
+        let grant = opened(&mut runtime, AdapterId::PI);
+        assert_eq!(runtime.desk.threads.line(1).unwrap().agent, Some(AdapterId::CLAUDE));
+        runtime.test_seat_report(super::super::tests::permission_with(
+            grant,
+            "touch notes.md",
+            super::super::tests::claude_options(),
+        ));
+        assert!(
+            received
+                .try_iter()
+                .all(|order| !matches!(order, Order::Seat(_, SeatOrder::Answer { .. }))),
+            "nothing answers Pi's request for it"
+        );
+        assert!(
+            runtime
+                .desk
+                .threads
+                .body(1)
+                .unwrap()
+                .conversation
+                .items
+                .iter()
+                .any(|item| matches!(item, crate::model::DeskItem::Approval { .. })),
+            "the operator is asked"
+        );
     }
 
     /// Mission-163, W7, G4: an agent picked whose session cannot open leaves

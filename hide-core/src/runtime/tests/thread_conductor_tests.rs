@@ -801,6 +801,21 @@ fn a_thread_conductor_follows_another_agent_only_once_its_session_opened() {
         runtime.test_thread_agent(thread),
         (Some(crate::desk::AdapterId::CLAUDE), true)
     );
+    // An open of the chosen agent that failed moves nothing either.
+    runtime.test_switch_failed(thread, crate::desk::AdapterId::PI);
+    assert_eq!(
+        record(&runtime),
+        (
+            actor.clone(),
+            Some(("claude".to_owned(), "opened-session".to_owned()))
+        ),
+        "a failed open keeps the old Conductor session"
+    );
+    assert_eq!(
+        runtime.test_thread_agent(thread),
+        (Some(crate::desk::AdapterId::CLAUDE), false)
+    );
+    runtime.test_thread_switch(thread, crate::desk::AdapterId::PI);
     runtime.test_desk_seat_opened_as(crate::desk::AdapterId::PI, "pi-session", false);
     assert_eq!(
         record(&runtime),

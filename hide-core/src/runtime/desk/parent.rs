@@ -1034,7 +1034,16 @@ impl Runtime {
     pub(super) fn desk_goes(&self, line: &ThreadLine) -> bool {
         // Keep unplaced messages and letters in their owners while a
         // stalled archive is full. A turn already admitted can finish.
+        // Another agent chosen for the next turn whose account refused its
+        // sign-in holds the line for it, as the line's own refusal does
+        // (mission-163 review S3).
+        let switch_held = line.switch.as_ref().is_some_and(|switch| {
+            switch
+                .agent
+                .is_some_and(|agent| self.desk_login_blocked(agent, switch.profile.as_deref()))
+        });
         !self.desk.threads.history_full(line.number)
+            && !switch_held
             && (line.can_go() || (self.desk_owes(line) && self.desk_thread_can_move(line)))
     }
 

@@ -15,7 +15,8 @@ import { useComposerMenus } from "./components/desk/composer-menus";
 import { contextShown } from "./components/desk/context-meter";
 import { agentContinues, ContinueWith } from "./components/desk/continue-with";
 import { DeskChat, DeskUserMessage, type DeskChatActions, type DeskNoticeAction, type MessageLines } from "./components/desk/desk-chat";
-import { DeskAgentBar, DeskComposer, type FoldedBox } from "./components/desk/desk-composer";
+import { DeskComposer, type FoldedBox } from "./components/desk/desk-composer";
+import { SwitchAgentBar } from "./components/desk/switch-bar";
 import { FileDropZone } from "./components/desk/file-drop";
 import type { MentionInputHandle } from "./components/desk/mention-input";
 import { QueueGroup } from "./components/desk/queue-group";
@@ -41,7 +42,7 @@ import { outsideReaches } from "./externalTools";
 import { useInterfaceTranslation } from "./i18n/client";
 import { withParticle } from "./i18n/particle";
 import { allAgents, agentsByPane } from "./paneAgents";
-import { localDeviceId, type DeskAgent, type DeskAgentId, type DeskBot, type DeskGlanceFile, type DeskThreadBlocked, type DeskThreadMade, type DeskThreadPage, type DeskThreadRow } from "./snapshot";
+import { localDeviceId, type DeskAgent, type DeskAgentId, type DeskBot, type DeskGlanceFile, type DeskThreadBlocked, type DeskThreadMade, type DeskThreadRow } from "./snapshot";
 import { startRequestId } from "./startAnswer";
 import { startTargets } from "./startTargets";
 import { FixCommand } from "./settings/FixCommand";
@@ -329,7 +330,10 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   // The agent opens ahead of the message being written (mission-132).
   const preparing = useShellStore((s) => (thread !== null && (s.deskLive?.opening?.threads.includes(thread) ?? false)) || (target.kind !== "thread" && (s.deskLive?.opening?.bots.includes(target.bot) ?? false)));
   const started = page?.agent ?? row?.agent ?? null;
-  const agent = row ? (desk?.agents.find((one) => one.id === started) ?? null) : sends;
+  // The agent the next turn runs on, one picked for it while it waits (mission-163): the box, its commands, its sends and
+  // what holds it up are that agent's.
+  const runsOn = page?.switch?.agent ?? started;
+  const agent = row ? (desk?.agents.find((one) => one.id === runsOn) ?? null) : sends;
   // The bot its replies are written as, and the agent a message that names none ran on.
   const writer = useMemo(() => ({ face, name: face.name || t("desk.name"), agent: started }), [face, started, t]);
   // An approval card says only Hide answers it while an outside connection can read this bot's threads (PRD external-connections B13).
@@ -423,7 +427,7 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const nextLabel = next === null ? null : (desk?.agents.find((one) => one.id === next)?.label ?? agentProductName(next) ?? next);
   // A refused send says why first, then the agent the next message goes with, then what holds the box up.
   const hint = nextLabel === null ? null : t("desk.talk.continuesNext", { agent: withParticle(nextLabel, "toward", i18n.language) });
-  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : send.notice ?? (blocked && !hint ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(started) ?? "" }) : null);
+  const lineNotice = unreadable ? t("desk.send.desk_conversation_unreadable") : send.notice ?? (blocked && !hint ? t(`desk.talk.blocked.${blocked}`, { agent: agent?.label ?? agentProductName(runsOn) ?? "" }) : null);
   // What it asks, read or not, stands over its box until answered or folded (final.html 4), as a session's does,
   // the one value its dot reads (with-hide/hide issue 3838); while a session's stands there, the box says the bot passes the
   // answer on (`desk.panel.replyAsk`).
@@ -572,11 +576,20 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
             >
               {blocked ? (
                 <span className="mr-auto flex min-w-0 flex-wrap items-center gap-md">
-                  <BlockedFix blocked={blocked} agent={started} profile={page?.profile ?? null} actions={actions} />
-                  {agentContinues(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={started} onPick={(id) => { send.goOn(id, queued.length > 0); unfold(); }} /> : null}
+                  <BlockedFix blocked={blocked} agent={runsOn} profile={page?.switch?.agent ? (page.switch.profile ?? null) : (page?.profile ?? null)} actions={actions} />
+                  {agentContinues(blocked) ? <ContinueWith agents={desk?.agents ?? NO_AGENTS} current={runsOn} onPick={(id) => { send.goOn(id, queued.length > 0); unfold(); }} /> : null}
                 </span>
               ) : !row ? bar : agent && desk && thread !== null ? (
-                <ThreadAgentBar thread={thread} agents={desk.agents} agent={agent.id} page={page} usage={usage} actions={actions} />
+                <SwitchAgentBar
+                  agents={desk.agents}
+                  current={{ agent: started, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null }}
+                  waiting={page?.switch ?? null}
+                  choice={page?.choice}
+                  usage={usage}
+                  onSwitch={(pick) => actions.deskThreadSwitch(thread, pick)}
+                  onModel={(model) => actions.deskThreadSelect(thread, model, null)}
+                  onEffort={(effort) => actions.deskThreadSelect(thread, null, effort)}
+                />
               ) : null}
             </DraftComposer>
           </div>
@@ -584,35 +597,6 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
       </div>
       )}
     </FileDropZone>
-  );
-}
-
-/**
- * A thread's and the room's agent bar (mission-163): the agent, its profile, model and effort the next turn runs on. Another
- * agent picked here waits for the next turn and the thread moves once its session opened (`page.switch`), so the bar shows
- * that pick with a hint that it answers from the next message; picking the thread's own agent again drops it.
- */
-function ThreadAgentBar({ thread, agents, agent, page, usage, actions }: { thread: number; agents: readonly DeskAgent[]; agent: DeskAgentId; page: DeskThreadPage | null | undefined; usage: Parameters<typeof DeskAgentBar>[0]["usage"]; actions: Actions }) {
-  const { t } = useInterfaceTranslation();
-  const switching = page?.switch?.agent ? page.switch : null;
-  const selection = switching
-    ? { agent: switching.agent, model: switching.model, effort: switching.effort, profile: switching.profile ?? null }
-    : { agent, model: page?.model ?? null, effort: page?.effort ?? null, profile: page?.profile ?? null };
-  const chosen = switching ? agents.find((one) => one.id === switching.agent) : undefined;
-  const pick = (next: { agent: DeskAgentId; model?: string | null; effort?: string | null; profile?: string }) => actions.deskThreadSwitch(thread, next);
-  return (
-    <span className="flex min-w-0 items-center gap-xs" data-desk-switch={switching?.agent ?? undefined}>
-      {chosen ? <span className="min-w-0 truncate text-micro text-muted-foreground" data-desk-switch-next={chosen.id}>{t("desk.switch.next")}</span> : null}
-      <DeskAgentBar
-        agents={agents}
-        selection={selection}
-        choice={switching ? undefined : page?.choice}
-        usage={usage}
-        onAgent={(id, profile) => pick({ agent: id, profile })}
-        onModel={(model) => (switching ? pick({ agent: selection.agent!, model, effort: selection.effort, profile: selection.profile ?? undefined }) : actions.deskThreadSelect(thread, model, null))}
-        onEffort={(effort) => (switching ? pick({ agent: selection.agent!, model: selection.model, effort, profile: selection.profile ?? undefined }) : actions.deskThreadSelect(thread, null, effort))}
-      />
-    </span>
   );
 }
 

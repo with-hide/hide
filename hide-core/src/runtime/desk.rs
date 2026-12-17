@@ -1871,16 +1871,7 @@ impl Runtime {
         // over never goes: the room starts over with `새 주제로 시작`, which
         // carry and the summary read (mission-163, G5). Anywhere else it goes
         // as any command does.
-        let restart = !answers
-            && kind == hide_desk::commands::Kind::Command
-            && self.desk.threads.line(thread).is_some_and(|line| {
-                line.source == Some(crate::model::DeskThreadSource::Conversation)
-            })
-            && hide_desk::commands::restarts(
-                self.desk_restarts(agent),
-                self.agent_commands_of(agent),
-                text,
-            );
+        let restart = !answers && self.desk_room_restart(thread, agent, text);
         let Some((line, body)) = self.desk.threads.parts_mut(thread) else {
             return Err("thread_not_found");
         };
@@ -1920,8 +1911,13 @@ impl Runtime {
             conversation::go_on_with(line, body, pick);
         }
         // A reply can release a process stop, but words alone cannot
-        // prove that the account signed in again.
-        if stopped.is_some() || line.held() && line.stopped != Some(ThreadStopped::SignIn) {
+        // prove that the account signed in again. A hold of the agent
+        // chosen for the next turn is that agent's, never the line's: the
+        // message waits, and a refusal there drops the choice
+        // (`desk_switch_failed`, mission-163 review S3).
+        if line.switch.is_none()
+            && (stopped.is_some() || line.held() && line.stopped != Some(ThreadStopped::SignIn))
+        {
             line.stopped = stopped;
         }
         // A command Hide Bot keeps from this agent never goes: the message
@@ -2014,6 +2010,21 @@ impl Runtime {
 
     /// The turn under way in `seat` ends as `outcome` says: requests the
     /// agent made in it end with it.
+    /// Whether `text` in thread `thread` is a command `agent` listed that
+    /// starts its session over, which only the room keeps (mission-163,
+    /// G5): admission and the reply itself read this one rule.
+    pub(super) fn desk_room_restart(&self, thread: u64, agent: AdapterId, text: &str) -> bool {
+        self.desk
+            .threads
+            .line(thread)
+            .is_some_and(|line| line.source == Some(crate::model::DeskThreadSource::Conversation))
+            && hide_desk::commands::restarts(
+                self.desk_restarts(agent),
+                self.agent_commands_of(agent),
+                text,
+            )
+    }
+
     /// The commands `agent`'s definition names as starting its session over
     /// (`[desk] restart`).
     fn desk_restarts(&self, agent: AdapterId) -> &[String] {
@@ -4434,12 +4445,18 @@ impl Runtime {
                 let Some(thread) = self.desk_seat_thread(seat) else {
                     return false;
                 };
+                // The agent that asks is the one the seat runs, which a
+                // switch can leave apart from the line's (mission-163): its
+                // own permission answers, never another agent's.
+                let running = self.desk.seats.get(seat).and_then(|held| {
+                    held.turn
+                        .as_ref()
+                        .map(|turn| turn.agent)
+                        .or_else(|| held.session.as_ref().map(|(agent, _)| *agent))
+                });
                 let answered = hide_line
-                    || self
-                        .desk
-                        .threads
-                        .line(thread)
-                        .and_then(|line| line.agent)
+                    || running
+                        .or_else(|| self.desk.threads.line(thread).and_then(|line| line.agent))
                         .is_some_and(|agent| {
                             self.agent_permission(self.node.as_str(), agent.catalog().id)
                                 == crate::agent_permission::AgentPermission::Full
@@ -5078,6 +5095,12 @@ impl Runtime {
     /// of the definitions (`[desk] restart`).
     pub(in crate::runtime) fn test_restarts(&mut self, restart: &[&str]) {
         self.desk.restarts = Some(restart.iter().map(|name| (*name).to_owned()).collect());
+    }
+
+    /// The open of the agent chosen for thread `thread` failed
+    /// (`desk_switch_failed`).
+    pub(in crate::runtime) fn test_switch_failed(&mut self, thread: u64, agent: AdapterId) {
+        assert!(self.desk_switch_failed(thread, agent));
     }
 
     /// Thread `thread`'s agent and whether another one waits for its next
@@ -8760,6 +8783,52 @@ mod tests {
                 outcome: TurnOutcome::Done,
             });
         }
+    }
+
+    /// Mission-163, review S5: a hotkey message whose picked agent cannot
+    /// open goes back first in line on the conversation's own agent, so
+    /// `다시 시작` resumes the old session rather than try that agent again.
+    #[test]
+    fn a_hotkey_pick_that_cannot_open_lets_a_restart_resume_the_old_session() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = super::thread_call::tests::started(root.path());
+        let pick = |agent: &str| json!({"agent": agent, "model": null, "effort": null, "profile": null});
+        let first = super::thread_call::tests::call(
+            &mut runtime,
+            json!({"send": {"text": "첫째", "source": "hotkey", "pick": pick("claude")}}),
+        )
+        .unwrap();
+        let thread = first["thread"].as_u64().unwrap();
+        let turn = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: turn.tag,
+            outcome: TurnOutcome::Done,
+        });
+        super::thread_call::tests::call(
+            &mut runtime,
+            json!({"send": {"text": "둘째", "source": "hotkey", "pick": pick("pi")}}),
+        )
+        .unwrap();
+        let second = sent(&received);
+        assert_eq!(second.adapter, AdapterId::PI);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: AdapterId::PI,
+            error: OpenError::Failed("pi could not start".into()),
+            turn: second.tag,
+        });
+        let line = runtime.desk.threads.line(thread).unwrap();
+        assert_eq!(
+            (line.agent, line.session.as_deref(), line.switch.is_none()),
+            (Some(AdapterId::CLAUDE), Some("claude-session"), true)
+        );
+        assert!(event(&mut runtime, "desk_restart", json!({"thread": thread})));
+        let again = sent(&received);
+        assert_eq!(
+            (again.adapter, again.resume.as_deref()),
+            (AdapterId::CLAUDE, Some("claude-session"))
+        );
+        assert!(again.text.starts_with("둘째"), "{}", again.text);
     }
 
     /// Mission-163, with-hide/hide#4085 review m3: a hotkey conversation
