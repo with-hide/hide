@@ -1,4 +1,5 @@
 import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, LoaderCircleIcon, PaperclipIcon, SquareIcon, XIcon } from "lucide-react";
+import { useUnableAgents } from "../../addedAgents";
 import { useContext, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskSelection } from "../../desk";
@@ -530,11 +531,12 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
  * its `size`, a finger's height, and a computer that takes no pick from the
  * phone shows each value with why it changes only there (`still`).
  */
-export function DeskAgentBar({ agents, unable = NO_UNABLE, selection, choice, usage = null, open = null, fixed = false, fixedHint, pickFirst = false, size = "desktop", still = null, onAgent, onModel, onEffort }: {
+export function DeskAgentBar({ agents, unable: given, selection, choice, usage = null, open = null, fixed = false, fixedHint, pickFirst = false, size = "desktop", still = null, onAgent, onModel, onEffort }: {
   agents: readonly DeskAgent[];
   /**
    * The agents definition files add that cannot talk here, each with why (mission-164, `unableAgents`): listed after
    * the others, dimmed, the reason on a rest, never picked; one of `agents` named here is drawn so and not as its line.
+   * Not given, the core's as the window's store holds them, so every bot box's menu dims the same agents.
    */
   unable?: readonly UnableAgent[];
   selection: DeskSelection;
@@ -559,6 +561,8 @@ export function DeskAgentBar({ agents, unable = NO_UNABLE, selection, choice, us
   onEffort: (effort: string) => void;
 }) {
   const { t } = useInterfaceTranslation();
+  const held = useUnableAgents();
+  const unable = given ?? held;
   // An agent Hide does not list, not yet (a page loaded before the agents are read) or no more, is named nowhere: the bar
   // asks for a pick as with none, and the choice it shows stays its owner's.
   const agent = selection.agent === null ? null : (agents.find((one) => one.id === selection.agent) ?? null);
@@ -650,7 +654,6 @@ export function DeskAgentBar({ agents, unable = NO_UNABLE, selection, choice, us
 
 /** An agent a definition file adds that a bot's agent menu lists dimmed, with why it cannot talk (mission-164). */
 export type UnableAgent = { id: string; label: string; reason: string };
-const NO_UNABLE: readonly UnableAgent[] = [];
 
 /** A slot of the bar that shows its value and cannot be changed here, with why on hover; no chevron, since it opens nothing. */
 function BarValue({ name, hint, touch = false, first = false, children, ...data }: { name: string; hint: string; touch?: boolean; /** Gives way before the others, as `BarMenu`'s. */ first?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {

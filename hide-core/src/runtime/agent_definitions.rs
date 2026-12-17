@@ -255,16 +255,10 @@ impl Runtime {
     }
 
     /// Settings › Agents opened: read the folder again on a worker. Nothing
-    /// is read while the definitions are off, or while a read runs. Each
-    /// added agent not tested yet is asked for, as `hide agent catalog`
-    /// asks, so its row says how its test went.
+    /// is read while the definitions are off, or while a read runs, which
+    /// does the same. After the read, each added agent not tested yet is
+    /// asked for (`ask_untested_added`).
     pub(super) fn request_agent_definitions(&mut self) -> bool {
-        let untested: Vec<AdapterId> = AdapterId::all()
-            .filter(|agent| agent.added().is_some() && self.acp_test(*agent) == AcpTest::Pending)
-            .collect();
-        for agent in untested {
-            self.desk_read_asked(agent);
-        }
         if self
             .agent_definitions
             .as_ref()
@@ -273,6 +267,25 @@ impl Runtime {
             return false;
         }
         self.read_definitions_after(None)
+    }
+
+    /// Asks the read of each agent a definition file adds that is not
+    /// tested yet, as `hide agent catalog` asks, so its row in Settings ›
+    /// Agents says how its test went. Called once a worker's read of the
+    /// folder settled (Settings opened, 빼기, 되돌리기), so an agent that
+    /// read just added or put back is among them; whether it asked any.
+    pub(super) fn ask_untested_added(&mut self) -> bool {
+        let untested: Vec<AdapterId> = AdapterId::all()
+            .filter(|agent| agent.added().is_some() && self.acp_test(*agent) == AcpTest::Pending)
+            .collect();
+        let mut asked = false;
+        for agent in untested {
+            asked |= self.desk_read_asked(agent);
+        }
+        if asked {
+            self.compose_added_agents();
+        }
+        asked
     }
 
     /// 빼기 on an operator's file in Settings › Agents: moved aside into
@@ -374,7 +387,11 @@ impl Runtime {
                 {
                     moved = guard.settle_folder_change(changed);
                 }
-                if settle_and_hand_off(&runtime, home, read) || moved {
+                let settled = settle_and_hand_off(&runtime, home, read);
+                let asked = runtime
+                    .lock()
+                    .is_ok_and(|mut guard| guard.ask_untested_added());
+                if settled || moved || asked {
                     context.notifier.notify();
                 }
             });

@@ -6621,6 +6621,58 @@ mod tests {
         assert!(!shown(runtime).added[0].on);
     }
 
+    /// An agent a later read of the folder adds, or puts back after 빼기,
+    /// is asked for its test once that read settled, so its row in Settings
+    /// leaves `시험 중` when the reader answers (review round 1: it waited
+    /// for good when the ask came before the read).
+    #[test]
+    fn an_added_agent_a_later_read_adds_or_puts_back_is_asked_for_its_test() {
+        use hide_agent_adapter::definition::Catalog;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        no_added_program(&mut runtime);
+        let runtime = std::sync::Mutex::new(runtime);
+        let settle = |files| {
+            crate::runtime::agent_definitions::settle_and_hand_off(
+                &runtime,
+                root.path().to_owned(),
+                Ok(Catalog::read(files)),
+            )
+        };
+        settle(Vec::new());
+        let echo = AdapterId::named("echo").unwrap();
+        // Added while Hide runs, then 빼기 and 되돌리기: the same each time.
+        for _ in 0..2 {
+            settle(vec![echo_file("Echo Agent", "acp")]);
+            let mut guard = runtime.lock().unwrap();
+            let runtime = &mut *guard;
+            while received.try_recv().is_ok() {}
+            assert!(runtime.ask_untested_added());
+            assert!(
+                received
+                    .try_iter()
+                    .any(|order| matches!(order, Order::Lists { on, .. } if on.contains(&echo))),
+                "the reader is handed echo"
+            );
+            runtime.desk_report(Report::Availability(vec![(
+                echo,
+                DeskAgentState::Ready,
+                None,
+            )]));
+            runtime.desk_report(Report::Unread {
+                adapter: echo,
+                why: crate::model::DeskCommandsUnread::NoList,
+                detail: None,
+            });
+            let shown = runtime.snapshot.status.agent_definitions.clone().unwrap();
+            assert_eq!(shown.added[0].talk.as_ref().unwrap().test, "passed");
+            // Asked once; a passed agent is not asked again.
+            assert!(!runtime.ask_untested_added());
+            drop(guard);
+            settle(Vec::new());
+        }
+    }
+
     /// What `hide agent catalog` answers of definition `id`'s test, and
     /// whether it says a test is still on its way.
     fn acp_answer(runtime: &mut Runtime, id: &str) -> (Value, bool) {

@@ -2,7 +2,6 @@ import type { DeskAgent, DeskAgentId, DeskSelection } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { ThreadChoice } from "../../snapshot";
-import { useUnableAgents } from "../../addedAgents";
 import { DeskAgentBar, type UnableAgent } from "./desk-composer";
 
 /** What a switching bar sends: the agent picked, and its profile, model and effort when they were picked with it. */
@@ -16,7 +15,7 @@ export type SwitchPick = { agent: DeskAgentId; model?: string; effort?: string; 
  */
 export function SwitchAgentBar({ agents, unable: given, current, waiting, choice, usage = null, size = "desktop", open = null, onSwitch, onModel, onEffort }: {
   agents: readonly DeskAgent[];
-  /** The added agents its menu lists dimmed (`DeskAgentBar`); the core's, as the window's store holds them, when not given. */
+  /** The added agents its menu lists dimmed (`DeskAgentBar`, which reads the core's when not given). */
   unable?: readonly UnableAgent[];
   /** The thread's own agent, profile, model and effort. */
   current: DeskSelection;
@@ -32,8 +31,6 @@ export function SwitchAgentBar({ agents, unable: given, current, waiting, choice
   onEffort: (effort: string) => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const held = useUnableAgents();
-  const unable = given ?? held;
   const shown = waiting?.agent ? waiting : null;
   const selection = shown ?? current;
   const keep = (over: Partial<SwitchPick>): SwitchPick => ({
@@ -49,7 +46,7 @@ export function SwitchAgentBar({ agents, unable: given, current, waiting, choice
       <DeskAgentBar
         size={size}
         agents={agents}
-        unable={unable}
+        unable={given}
         selection={selection}
         choice={shown ? undefined : choice}
         usage={usage}

@@ -9,7 +9,6 @@
 // and the room's window state (`deskRoom.ts`), which the core keeps only the
 // widths of.
 
-import { useUnableAgents } from "./addedAgents";
 import { ChevronDownIcon, ChevronLeftIcon, FolderOpenIcon, LoaderCircleIcon, PlayIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShallow } from "zustand/react/shallow";
@@ -674,7 +673,6 @@ function useSideOpens(actions: Actions, room: RoomActions) {
  * or files are in the box.
  */
 function DeskStartView({ start, botId, look, actions, room }: { start: ThreadStart; botId: string; look: BoxLook; actions: Actions; room: RoomActions }) {
-  const unable = useUnableAgents();
   const { t } = useInterfaceTranslation();
   const desk = useShellStore((s) => s.desk);
   const usage = useShellStore((s) => s.usage);
@@ -705,7 +703,7 @@ function DeskStartView({ start, botId, look, actions, room }: { start: ThreadSta
         box={box}
         actions={actions}
         room={opens}
-        bar={desk ? <DeskAgentBar agents={desk.agents} unable={unable} selection={selection} usage={usage} pickFirst={sends === null} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} /> : null}
+        bar={desk ? <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} pickFirst={sends === null} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} /> : null}
       />
     </div>
   );

@@ -46,7 +46,7 @@ test("에이전트 추가 shows the request with the name, copies it, and Hide �
     await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: daemon.origin });
     const group = await openAgents(page);
     // No file added: the group keeps its head and says how to add one.
-    await expect(group.locator("[data-agents-added-empty]")).toBeVisible({ timeout: 30_000 });
+    await expect(group.locator("[data-agents-added-empty]")).toBeVisible({ timeout: 30_000 }); // wait-ok: the core's first read of the agent folder after Settings opens
     await expect(group.locator("h3")).toHaveText("직접 추가 0");
     await screenshot(page, "settings-added-empty");
 
@@ -72,7 +72,7 @@ test("에이전트 추가 shows the request with the name, copies it, and Hide �
     // The message goes into the bot's conversation and the thread opens from it, quoting it at its top.
     const thread = page.locator("[data-hide-bot-thread]");
     const first = thread.locator("[data-desk-origin-words]");
-    await expect(first).toContainText("Hide에 에이전트를 하나 추가해 줘: Hermes.", { timeout: 30_000 });
+    await expect(first).toContainText("Hide에 에이전트를 하나 추가해 줘: Hermes.", { timeout: 30_000 }); // wait-ok: the core takes the message and opens its thread
     for (const part of ["~/.hide/agents/<id>.toml", "hide guide adding-an-agent", "hide agent catalog", "시험 결과를 알려 줘."]) await expect(first).toContainText(part);
     await screenshot(page, "settings-add-thread");
   } finally {
@@ -114,12 +114,12 @@ test("직접 추가 lists each file's agent by its test with ⋯ and the ⓘ, �
     await items.filter({ hasText: "빼기" }).click();
     // The file is kept aside and no longer read; 되돌리기 puts it back.
     const agents = path.join(daemon.home, ".hide", "agents");
-    await expect(row("muser")).toHaveCount(0, { timeout: 30_000 });
+    await expect(row("muser")).toHaveCount(0, { timeout: 30_000 }); // wait-ok: the core moves the file aside and reads the folder again
     expect(fs.existsSync(path.join(agents, "removed", "muser.toml"))).toBe(true);
     await expect(group.locator('[data-agents-set-aside-row="muser.toml"]')).toHaveCount(1);
     await group.locator("[data-agents-set-aside] summary").click();
     await group.locator('[data-agents-restore="muser.toml"]').click();
-    await expect(row("muser")).toHaveCount(1, { timeout: 30_000 });
+    await expect(row("muser")).toHaveCount(1, { timeout: 30_000 }); // wait-ok: the core moves the file back and reads the folder again
     expect(fs.existsSync(path.join(agents, "muser.toml"))).toBe(true);
     await page.keyboard.press("Escape");
 

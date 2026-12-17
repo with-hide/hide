@@ -2,7 +2,6 @@
 // `DeskTalk`'s, as a thread's are; what is the centre's own is the threads started from its messages, each a line under
 // the one it started from (`ThreadLines`), and a bot never talked to, which offers first tasks in its place.
 
-import { useUnableAgents } from "./addedAgents";
 import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { Actions } from "./actions";
 import { AnswerFolders } from "./components/desk/file-path-chip";
@@ -61,8 +60,7 @@ export function DeskConversation({ bot, botId, head, look, actions, room }: { bo
   // Before the first message the box picks what the conversation starts on: the bot's own choice.
   const selection = bot?.selection ?? desk?.selection ?? NO_SELECTION;
   const sends = unreadable ? null : (deskChosenAgent(selection, desk?.agents ?? NO_AGENTS) ?? null);
-  const unable = useUnableAgents();
-  const bar = desk ? <DeskAgentBar agents={desk.agents} unable={unable} selection={selection} usage={usage} pickFirst={sends === null} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} /> : null;
+  const bar = desk ? <DeskAgentBar agents={desk.agents} selection={selection} usage={usage} pickFirst={sends === null} onAgent={(id, profile) => actions.deskSelect(id, null, null, botId, profile)} onModel={(model) => actions.deskSelect(null, model, null, botId)} onEffort={(effort) => actions.deskSelect(null, null, effort, botId)} /> : null;
   // Which first tasks a bot never talked to offers: about a project once Hide lists one (`deskExamples.ts`).
   const hasProject = useShellStore((s) => catalogWorkspaces(s.rest).length > 0);
   const findPlace = useMemo(() => ({ bot: conversation === null ? { room: botId } : { thread: conversation } }), [botId, conversation]);
