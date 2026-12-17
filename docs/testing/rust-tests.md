@@ -1,6 +1,6 @@
 # Rust tests
 
-- Code: `.config/nextest.toml`, `hide-platform/tests/it/`, `hide-session/tests/it/`, `hide-ai/src/router.rs`, `scripts/release-gate.sh`, `scripts/release_state/`, `scripts/check-agent-screen-rules.py`
+- Code: `.config/nextest.toml`, `hide-core/src/test_tables.rs`, `hide-platform/tests/it/`, `hide-session/tests/it/`, `hide-ai/src/router.rs`, `scripts/release-gate.sh`, `scripts/release_state/`, `scripts/check-agent-screen-rules.py`
 - Index: [TESTING.md](../TESTING.md)
 
 ## Writing a Rust test
@@ -9,6 +9,10 @@ Pick the layer first with [the table above](strategy.md#choose-what-to-test-and-
 The crate's own `AGENTS.md` says where the file goes; this section says how the test is built.
 An integration test is a module of its crate's one test binary, `tests/it/main.rs`, never a `tests/*.rs` file of its own: each file was a binary that linked every crate again ([BUILD.md: One integration test binary per crate](../BUILD.md#one-integration-test-binary-per-crate)).
 Its tests share a process with the other modules' under `cargo test`, so a test that changes process-wide state, such as an environment variable its fake reads, holds the lock the binary's `main.rs` declares for it.
+A crate's unit tests share one the same way, and two tables of it are read by nearly every runtime test, so no lock keeps them: the copies of built-in agents and the agents definition files add to Hide Bot's (`hide_agent_adapter::replace_copies`, `hide_desk::replace_added`), which the core replaces whole with each read of the definition folder.
+A test that hands a read of the definitions to a runtime takes tables of its own thread's first, `let _tables = crate::test_tables::own();` in `hide-core` (over `hide_agent_adapter::own_copies` and `hide_desk::own_added`), and reads the process's again when that value drops; `settle_and_hand_off` refuses a unit test that did not.
+Only the thread that took them reads them: a test whose runtime resolves a kind on another thread needs the tables carried there first, which nothing does yet.
+Before it, one test's `echo` definition stayed in the process's table for the tests after it: under `cargo test -p hide-core --lib`, `an_added_agent_is_on_the_bar_and_the_catalog_says_how_its_test_went` read the name another test's edited file had left, while CI, where nextest starts each test in a process of its own, saw nothing.
 A test whose assertion requires a pipe to have no readers creates and closes that pipe inside its own exact-test subprocess, owned and bounded with `OwnedChild`, so another test's concurrent spawn cannot inherit a reader (`hide-platform/tests/it/stdio.rs`).
 
 1. **Unit test the decision, runtime-test the rule that crosses components.**

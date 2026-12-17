@@ -438,6 +438,10 @@ pub(crate) fn settle_and_hand_off(
     home: PathBuf,
     read: Result<Catalog, String>,
 ) -> bool {
+    // The tables below are one per process, which a test shares with every
+    // other test of its binary.
+    #[cfg(test)]
+    crate::test_tables::settling();
     let Ok(mut guard) = runtime.lock() else {
         return false;
     };

@@ -6703,7 +6703,8 @@ mod tests {
     }
 
     /// A runtime whose definition folder holds `echo` (`echo_file`), with
-    /// its program found on this machine.
+    /// its program found on this machine, read into the caller's own tables
+    /// (`crate::test_tables::own`).
     fn with_echo(root: &std::path::Path) -> (std::sync::Mutex<Runtime>, Receiver<Order>) {
         let (mut runtime, received) = runtime(root);
         no_added_program(&mut runtime);
@@ -6730,6 +6731,7 @@ mod tests {
     /// then would never come back.
     #[test]
     fn a_definition_file_edited_in_place_is_tested_and_named_afresh() {
+        let _tables = crate::test_tables::own();
         let root = tempfile::tempdir().unwrap();
         let (runtime, received) = with_echo(root.path());
         let echo = AdapterId::named("echo").expect("a well-formed kind");
@@ -6813,6 +6815,7 @@ mod tests {
     /// session that opens with no list kept says so, over an older failure.
     #[test]
     fn an_agent_whose_session_opened_with_no_list_has_passed_after_it_closes() {
+        let _tables = crate::test_tables::own();
         let root = tempfile::tempdir().unwrap();
         let (runtime, _received) = with_echo(root.path());
         let echo = AdapterId::named("echo").expect("a well-formed kind");
@@ -6857,6 +6860,7 @@ mod tests {
     #[test]
     fn an_added_agent_is_on_the_bar_and_the_catalog_says_how_its_test_went() {
         use hide_agent_adapter::definition::{Catalog, UserFile};
+        let _tables = crate::test_tables::own();
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         // Hermes, which a built-in file adds, is not on this machine.
