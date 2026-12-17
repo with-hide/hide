@@ -497,7 +497,7 @@ export function AskHead({ platform, canOpen, onMove, onOpen, onFold, onClose }: 
       <HideBotFace className="size-(--size-icon-lg) rounded-sm" />
       <span className="flex min-w-0 flex-1 items-baseline gap-sm" data-ask-title="true">
         <b className="shrink-0 text-body font-semibold text-foreground">Hide</b>
-        <span className="truncate text-caption text-muted-foreground">Hide &amp; Peek</span>
+        <span className="truncate text-caption text-muted-foreground">{t("ask.source.hotkey")}</span>
       </span>
       <span className="flex shrink-0 gap-xxs">
         <Hint label={t("ask.keys.open")} shortcut={`${modKey(platform)}↵`}>
