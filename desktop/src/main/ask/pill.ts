@@ -19,6 +19,7 @@ import { CardPointer } from "./cardPointer";
 import { follow, type Held } from "./follow";
 import { onScreen, type AskPlaces, type Place } from "./places";
 import { holds } from "./rect";
+import type { KeepBehind } from "../keepBehind";
 
 /** The pill's room in its window (the pill stands at its right, as wide as its words) and its gap from the work area's corner, in DIPs. */
 export const PILL = { width: 264, height: 36, margin: 12 } as const;
@@ -56,10 +57,8 @@ export type AskPillDeps = {
   back: () => void;
   /** The pill's `×` was pressed: it goes, and the small window stays closed. */
   close: () => void;
-  /** A press on the pill began, which on macOS brings Hide in front (`keyboardHome.ts`). */
-  pressed: () => void;
-  /** The pill was dragged elsewhere: the keyboard, which a press on it may have taken, goes back. */
-  moved: () => void;
+  /** On macOS a press on the pill never brings Hide in front (`keepBehind.ts`). */
+  keepBehind: KeepBehind;
 };
 
 const displays = () => screen.getAllDisplays().map(({ bounds, scaleFactor }) => ({ bounds, scaleFactor }));
@@ -77,16 +76,11 @@ export class AskPill {
     });
     ipcMain.on(PILL_PRESS_CHANNEL, (event, phase: unknown) => {
       if (!this.fromPill(event)) return;
-      if (phase === "start") {
-        this.deps.pressed();
-        this.press();
-      }
+      if (phase === "start") this.press();
       else if (phase === "end") this.release();
     });
     ipcMain.on(PILL_CLOSE_CHANNEL, (event) => {
       if (!this.fromPill(event) || this.state === null) return;
-      // The press on the `×` brought Hide in front on macOS as any press on the pill does.
-      this.deps.pressed();
       this.deps.close();
     });
   }
@@ -170,7 +164,6 @@ export class AskPill {
     if (!moved) return this.deps.back();
     const card = cardOf(bounds);
     this.deps.places.keep("pill", { x: card.x, y: card.y }, displays());
-    this.deps.moved();
   }
 
   /** The window, made at the first pill and kept; null when it cannot be made, which the log says. */
@@ -191,11 +184,9 @@ export class AskPill {
         maximizable: false,
         fullscreenable: false,
         skipTaskbar: true,
-        // Shown without the keyboard, which stays where the operator was typing. On Windows a window that cannot be focused
-        // is never activated by a press either. On macOS a press activates Hide whatever the panel says (`keyboardHome.ts`),
-        // and a pill that cannot take the keyboard then hands it to Hide's main window, which comes forward (measured
-        // 2026-12-17): there the pill takes it, until the small window does or `KeyboardHome` gives it back.
-        focusable: process.platform === "darwin",
+        // Shown without the keyboard, which stays where the operator was typing, a press on it included: on Windows a
+        // window that cannot be focused is never activated by a press, and on macOS it never brings Hide in front (`keepBehind.ts`).
+        focusable: false,
         acceptFirstMouse: true,
         ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
         webPreferences: { preload: path.join(this.deps.distDir, "pill-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },
@@ -204,6 +195,7 @@ export class AskPill {
       this.deps.log.event("ask.pill_failed", { code: error instanceof Error ? error.name : "other" });
       return null;
     }
+    this.deps.keepBehind(window);
     // A pick's capture never shows it.
     window.setContentProtection(true);
     if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });

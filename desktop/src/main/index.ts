@@ -5,6 +5,7 @@ import path from "node:path";
 import { app, BrowserWindow, globalShortcut, Menu, screen } from "electron";
 import { loadEnv } from "./env";
 import { DesktopHost } from "./host";
+import { keepBehind } from "./keepBehind";
 import { HostLog } from "./log";
 import { ASK_PRESS_SWITCH, SHOW_INACTIVE_SWITCH } from "./launchSwitches";
 import { keySystemOf, systemRegistry, type Command } from "../../../web/src/shortcuts";
@@ -226,11 +227,14 @@ if (!app.requestSingleInstanceLock()) {
         headed = tool;
         const actHost = act;
         let takeover: Takeover | null = null;
+        // A press on the mini, the small window, its pill or the overlay never brings Hide in front (macOS).
+        const behind = keepBehind(process.platform, __dirname, log);
         mini = new MiniWindow({
           daemonUrl: () => host.daemonUrl(),
           language: () => language.language,
           distDir: __dirname,
           log,
+          keepBehind: behind,
           settle: (id, allow) => takeover?.settleFromMini(id, allow),
           stop: () => takeover?.stop(),
           expand: () => host.openHideBot(),
@@ -292,6 +296,7 @@ if (!app.requestSingleInstanceLock()) {
             return askSwitch.chord;
           },
           showInactive,
+          keepBehind: behind,
         });
         hotkey = new AskHotkey(globalShortcut, system, askHotkeyFile(app.getPath("userData")), log, () => void ask?.press());
         // The small window's page is loaded from the core before a press needs it.

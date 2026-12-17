@@ -17,6 +17,7 @@ import type { MiniView } from "../../../../../web/src/ask/hostMini";
 import { readCardBox } from "../../../../../web/src/hostAsk";
 import { CardPointer } from "../cardPointer";
 import { miniBounds, miniOtherEdge, miniUnder, miniUrl } from "./placement";
+import type { KeepBehind } from "../../keepBehind";
 import { loadFailureFields, type LogFields } from "../../log";
 
 type Log = { event(name: string, fields: LogFields): void };
@@ -26,6 +27,8 @@ export type MiniDeps = {
   language: () => string;
   distDir: string;
   log: Log;
+  /** On macOS a press on the mini (멈추기, 허락) never brings Hide in front (`keepBehind.ts`). */
+  keepBehind: KeepBehind;
   settle: (id: string, allow: boolean) => void;
   stop: () => void;
   expand: () => void;
@@ -173,6 +176,7 @@ export class MiniWindow {
       ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
       webPreferences: { preload: path.join(this.deps.distDir, "mini-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false, backgroundThrottling: false },
     });
+    this.deps.keepBehind(window);
     // A pick's capture never shows it.
     window.setContentProtection(true);
     if (process.platform === "darwin") window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });

@@ -6,6 +6,7 @@
 // shell's default theme) and the taskbar overlay's dot its `--warning`, read
 // here so no color is written into the host.
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,6 +53,16 @@ await build({ ...common, entryPoints: [path.join(root, "src/preload/pick.ts")], 
 await build({ ...common, entryPoints: [path.join(root, "src/preload/pill.ts")], outfile: path.join(dist, "pill-preload.js") });
 // The screen mini (mission-156 takeover): its own bridge, nothing else.
 await build({ ...common, entryPoints: [path.join(root, "src/preload/mini.ts")], outfile: path.join(dist, "mini-preload.js") });
+
+// macOS: what keeps a press on Hide's small windows from bringing Hide in front (`src/main/keepBehind.ts`), a Node-API
+// module compiled against the headers of the Node that runs this build, which Electron's Node-API matches. A failed
+// compile stops the build; nothing is shipped in its place.
+if (process.platform === "darwin") {
+  const headers = path.join(path.dirname(process.execPath), "..", "include", "node");
+  if (!fs.existsSync(path.join(headers, "node_api.h"))) throw new Error(`no Node-API headers at ${headers}: build with a Node that ships its headers`);
+  const target = `${process.arch === "arm64" ? "arm64" : "x86_64"}-apple-macosx11.0`;
+  execFileSync("/usr/bin/xcrun", ["clang", "-bundle", "-undefined", "dynamic_lookup", "-fobjc-arc", "-O2", "-Wall", "-Werror", "-framework", "AppKit", "-I", headers, "-target", target, path.join(root, "native", "window-activation", "window.m"), "-o", path.join(dist, "hide-window.node")], { stdio: "inherit" });
+}
 
 copyTree(path.join(root, "static"), path.join(dist, "static"));
 // JSON is embedded in the local script: file: needs neither fetch nor a relaxed CSP.

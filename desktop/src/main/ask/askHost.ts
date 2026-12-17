@@ -25,7 +25,7 @@
 // window that cannot be focused on Windows).
 
 import path from "node:path";
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type NativeImage, type Rectangle } from "electron";
+import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type NativeImage, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
 import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import { ASK_WINDOW, readAskActivity, readCardBox, type AskActivity, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
@@ -41,12 +41,11 @@ import { follow, type Held } from "./follow";
 import { dragRegion, inFrontOf, NO_WINDOW, pickable, regionWindow, targetRect, windowAt, type PickTargetState, type PickWindow, type Point } from "./pick";
 import { buildOverlayState } from "./pickPage";
 import type { AppNotes } from "./notes/appNotes";
-import { KeyboardHome } from "./keyboardHome";
 import { AskPill, pillState } from "./pill";
 import { onScreen, type AskPlaces } from "./places";
-import { holds } from "./rect";
 import type { MacStack } from "./stack";
 import type { WindowFrames } from "./winFrames";
+import type { KeepBehind } from "../keepBehind";
 
 type Log = { event(name: string, fields: LogFields): void };
 
@@ -78,6 +77,8 @@ export type AskHostDeps = {
   chord: () => string;
   /** Under the e2e switch nothing takes the keyboard. */
   showInactive: boolean;
+  /** On macOS a press on the small window, its pill or the overlay never brings Hide in front (`keepBehind.ts`). */
+  keepBehind: KeepBehind;
 };
 
 /** One display's overlay: loaded once (`ready`), and between picks drawn empty and put away (`parked`), then used again. */
@@ -234,28 +235,12 @@ export class AskHost {
   private activity: AskActivity = { working: false, asking: null, unread: false };
   /** The operator folded the small window (`–`): the pill stands for it until its `×`, and a question brings it back. */
   private folded = false;
-  /** Where the keyboard goes when a small window goes away: never to Hide's main window, which never comes forward for it. */
-  private readonly keyboard: KeyboardHome;
 
   constructor(private readonly deps: AskHostDeps) {
-    this.pill = new AskPill({ distDir: deps.distDir, places: deps.places, log: deps.log, t: () => deps.language().t, back: () => this.back(true), close: () => this.closePill(), pressed: () => this.keyboard.pressed(), moved: () => this.keyboard.away(() => undefined) });
-    this.keyboard = new KeyboardHome({
-      platform: process.platform,
-      app,
-      windows: () => BrowserWindow.getAllWindows(),
-      focused: () => BrowserWindow.getFocusedWindow(),
-      ours: (window) => this.isSmall(window) || this.overlays.some((overlay) => overlay.window === window),
-      pointerOnOurs: () => this.pointerOnOurs(),
-      unhide: () => Menu.sendActionToFirstResponder("unhideWithoutActivation"),
-      later: (run) => void setImmediate(run),
-      log: deps.log,
-    });
+    this.pill = new AskPill({ distDir: deps.distDir, places: deps.places, log: deps.log, t: () => deps.language().t, back: () => this.back(true), close: () => this.closePill(), keepBehind: deps.keepBehind });
     ipcMain.on(ASK_MOVE_CHANNEL, (event, phase: unknown) => {
       if (!this.fromAsk(event)) return;
-      if (phase === "start") {
-        this.keyboard.pressed();
-        this.hold();
-      }
+      if (phase === "start") this.hold();
       else if (phase === "end") this.letGo();
     });
     ipcMain.on(ASK_ACTIVITY_CHANNEL, (event, value: unknown) => {
@@ -286,7 +271,6 @@ export class AskHost {
     ipcMain.on(ASK_OPEN_HIDE_CHANNEL, (event) => {
       if (!this.fromAsk(event)) return;
       this.endPicking("open");
-      this.keyboard.openedHide();
       this.deps.openHide();
     });
     ipcMain.on(ASK_OPEN_SETTINGS_CHANNEL, (event) => {
@@ -298,8 +282,6 @@ export class AskHost {
     ipcMain.on(ASK_CARD_CHANNEL, (event, value: unknown) => {
       const card = readCardBox(value);
       if (!this.fromAsk(event) || !card) return;
-      // A press on the card, which on macOS brings Hide in front (`keyboardHome.ts`).
-      if (card.held) this.keyboard.pressed();
       this.pointer?.card(card);
     });
     ipcMain.on(ASK_HEIGHT_CHANNEL, (event, height: unknown) => {
@@ -316,7 +298,6 @@ export class AskHost {
       if (from && kind === "cleared") return void this.cleared.get(from)?.();
       if (!from || !this.session) return;
       if (![x, y].every((n) => typeof n === "number" && Number.isFinite(n))) return;
-      if (kind === "click" || kind === "drag") this.keyboard.pressed();
       const at = { x: x as number, y: y as number };
       // A click names the window the overlay outlined there, or null.
       const id = (value: unknown) => (typeof value === "string" ? value : null);
@@ -330,13 +311,6 @@ export class AskHost {
   owns(window: BrowserWindow): boolean {
     if (this.overlays.some((overlay) => overlay.window === window) || this.pill.owns(window)) return true;
     return window === this.ask && !this.askOut();
-  }
-
-  /** Whether the pointer stands where a press is one of the hotkey's own: anywhere while a pick's overlay is up, else on the small window or the pill shown. */
-  private pointerOnOurs(): boolean {
-    if (this.session) return true;
-    const at = screen.getCursorScreenPoint();
-    return this.pill.under(at) || (this.askOut() && holds(this.ask!.getBounds(), at));
   }
 
   /** Whether `window` is the small window or the pill it leaves, which stand beside what was asked over and a background press goes through (`ActHostDeps.seeThrough`). */
@@ -976,12 +950,9 @@ export class AskHost {
    */
   private close(why: "escape" | "page" | "load_failed" | "page_gone" | "displays"): void {
     this.closePill();
-    // The pick ends inside: Hide's main window must not take the keyboard while its overlay and the window go.
-    this.keyboard.away(() => {
-      this.endPicking(why);
-      this.letGo();
-      if (this.askOut()) this.hideAsk(this.ask!);
-    }, () => this.overlaysParked());
+    this.endPicking(why);
+    this.letGo();
+    if (this.askOut()) this.hideAsk(this.ask!);
   }
 
   /** The operator folded the small window (`–`): the pill stands for it, saying what its conversation does, until its `×`. */
@@ -993,13 +964,10 @@ export class AskHost {
     const ask = this.ask!;
     const where = screen.getDisplayMatching(ask.getBounds()).workArea;
     this.folded = true;
-    // The pick ends inside: Hide's main window must not take the keyboard while its overlay and the window go.
-    this.keyboard.away(() => {
-      this.endPicking("fold");
-      this.letGo();
-      this.hideAsk(ask);
-      this.pill.show(pillState(this.activity), where);
-    }, () => this.overlaysParked());
+    this.endPicking("fold");
+    this.letGo();
+    this.hideAsk(ask);
+    this.pill.show(pillState(this.activity), where);
     this.deps.log.event("ask.window_folded", {});
   }
 
@@ -1007,7 +975,7 @@ export class AskHost {
   private closePill(): void {
     if (!this.folded) return;
     this.folded = false;
-    this.keyboard.away(() => this.pill.hide());
+    this.pill.hide();
     this.deps.log.event("ask.pill_closed", {});
   }
 
@@ -1027,7 +995,7 @@ export class AskHost {
   private back(focus: boolean): void {
     this.folded = false;
     const ask = this.ask;
-    if (!ask || ask.isDestroyed() || this.session) return this.keyboard.away(() => this.pill.hide());
+    if (!ask || ask.isDestroyed() || this.session) return this.pill.hide();
     this.deps.log.event("ask.window_back", { focus });
     // It comes back with its conversation and no pick: a pick cancelled with it, read or not, is not brought back, while
     // the words typed stay in its box.
@@ -1045,9 +1013,7 @@ export class AskHost {
       ask.focus();
     } else ask.showInactive();
     ask.moveTop();
-    // Once the window has the keyboard, or not: the pill going first would hand it to Hide's main window.
-    if (focus) this.pill.hide();
-    else this.keyboard.away(() => this.pill.hide());
+    this.pill.hide();
     this.pointer?.follow();
     this.deps.windowsChanged();
   }
@@ -1114,16 +1080,12 @@ export class AskHost {
     return this.ask !== null && !this.ask.isDestroyed() && this.ask.isVisible() && !this.ask.isMinimized();
   }
 
-  /** Once every overlay a pick that ended is putting away is away, so Hide's hide and its return (`KeyboardHome`) bring none of them back. */
-  private overlaysParked(): Promise<unknown> {
-    return Promise.all(this.overlays.map((overlay) => overlay.parked));
-  }
-
   /**
    * Put away, not closed: the page keeps what was typed for the next press. The keyboard goes back to the app that had
-   * it: on macOS the small window is a panel that takes the keyboard without making Hide the active app, and after a press
-   * on it `KeyboardHome` gives it back; on Windows only minimizing gives the foreground back to that app (hiding leaves it
-   * with the unseen window, and letting go of it hands it to whatever stands topmost, measured 2026-12-15).
+   * it: on macOS the small window takes the keyboard without making Hide the active app, a press on it included
+   * (`keepBehind.ts`), so that app is still the active one; on Windows only minimizing gives the foreground back to that
+   * app (hiding leaves it with the unseen window, and letting go of it hands it to whatever stands topmost, measured
+   * 2026-12-15).
    */
   private hideAsk(ask: BrowserWindow): void {
     ask.setOpacity(0);
@@ -1179,6 +1141,8 @@ export class AskHost {
       webPreferences: { preload: path.join(this.deps.distDir, "pick-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, backgroundThrottling: false },
     });
     try {
+      // A click or a drag on it never brings Hide in front (macOS).
+      this.deps.keepBehind(window);
       // Windows makes a new window no larger than the work area, which would leave the taskbar undimmed; set after, the bounds hold.
       if (process.platform === "win32") window.setBounds(display);
       window.setAlwaysOnTop(true, "pop-up-menu");
@@ -1305,13 +1269,14 @@ export class AskHost {
       skipTaskbar: true,
       // The first press on the card after another window took the keyboard is the card's, as on the mini.
       acceptFirstMouse: true,
-      // On macOS a panel takes the keyboard without making the app active, so the app the operator was in is still
-      // active and gets the keyboard back when the panel hides.
+      // On macOS a panel takes the keyboard without making the app active, a press on it included (`keepBehind.ts`), so
+      // the app the operator was in is still active and gets the keyboard back when the panel hides.
       ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
       // Throttled when hidden, as a page is: only such a page hears that its window hid. It still follows the conversation
       // over its connection, which the pill and a question that brings it back go by.
       webPreferences: { preload: path.join(this.deps.distDir, "ask-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true, spellcheck: false },
     });
+    this.deps.keepBehind(window);
     const origin = new URL(url).origin;
     window.webContents.on("will-navigate", (event, next) => {
       if (new URL(next).origin === origin) return;

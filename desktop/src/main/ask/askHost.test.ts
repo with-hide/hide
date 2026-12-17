@@ -6,7 +6,7 @@ import path from "node:path";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], openedHide: 0, shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], openedHide: 0, keptBehind: [] as string[], shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
 type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; level: string | undefined; focused: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
@@ -151,6 +151,7 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
     distDir: "/app/dist",
     chord: () => "⇧⌘Space",
     showInactive: !stops.focus,
+    keepBehind: (window) => void world.keptBehind.push(String(((window as unknown as FakeWindow).options.webPreferences as { preload?: string }).preload).replace("/app/dist/", "")),
   });
   const ask = () => world.windows.find((window) => String(window.options.webPreferences && (window.options.webPreferences as { preload: string }).preload).endsWith("ask-preload.js"))!;
   const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { state: string; pick: number; folded: boolean; picking: boolean; target: { app: string; kind: string } | null; bundle: { pieces: { text: string }[] } | null });
@@ -191,6 +192,7 @@ beforeEach(() => {
   world.notified = [];
   world.opened = [];
   world.openedHide = 0;
+  world.keptBehind = [];
   world.shortcuts.clear();
   world.cursor = { x: 0, y: 0 };
   world.windows.length = 0;
@@ -1082,31 +1084,20 @@ describe("folding the small window into its pill, and closing it", () => {
     });
   });
 
-  // macOS (measured 2026-12-17): a press on the pill makes Hide active; the pill going would hand the keyboard to Hide's
-  // main window, which would come forward. It goes back to the app the operator was in instead.
-  it("gives the keyboard back to the app the operator was in when the pill a press activated Hide with goes, and leaves Hide's main window where it stands", async () => {
+  // macOS (measured 2026-12-17): a press on a panel made Hide active, and the panel going handed the keyboard to Hide's
+  // main window, which came forward. No window a press lands on brings Hide in front, so folding and closing hide no app.
+  it("keeps Hide behind for every window a press lands on, and folds and closes without hiding Hide", async () => {
     const { host, click, activity, fold } = setup();
-    const main = new (await import("electron")).BrowserWindow({ webPreferences: { preload: "/app/dist/preload.js" } }) as unknown as FakeWindow & { focusable: boolean };
     await host.press();
     click(300, 300, "w-1");
     activity(true);
-    // The click on the overlay brought Hide in front: folding gives the keyboard back.
     world.steps = [];
     fold();
-    // The pill shows (`window`) at once; Hide hides once the pick's overlay is put away, and comes back without being in front.
-    expect(world.steps).toEqual(["focusable:false", "window"]);
-    for (const overlay of world.windows.filter((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pick-preload.js"))) world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay.webContents }, "cleared", 0, 0);
-    await new Promise((resolve) => setImmediate(resolve));
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(world.steps.slice(2)).toEqual(["app-hide", "focusable:true", "unhideWithoutActivation"]);
-    // The press on the pill's × brought Hide in front itself, as the page sends it: the close alone, no press on the pill.
-    world.steps = [];
     world.ipc.get(PILL_CLOSE_CHANNEL)!(pillEvent());
     await new Promise((resolve) => setImmediate(resolve));
-    expect(world.steps.slice(0, 2)).toEqual(["focusable:false", "app-hide"]);
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(world.steps.slice(2)).toEqual(["focusable:true", "unhideWithoutActivation"]);
-    expect([main.focusable, pill()!.visible]).toEqual([true, false]);
+    expect([...new Set(world.keptBehind)].sort()).toEqual(["ask-preload.js", "pick-preload.js", "pill-preload.js"]);
+    expect(world.steps.filter((step) => step === "app-hide" || step.startsWith("focusable") || step === "unhideWithoutActivation")).toEqual([]);
+    expect(pill()!.visible).toBe(false);
     host.cool();
   });
 
