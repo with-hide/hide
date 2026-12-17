@@ -575,4 +575,20 @@ describe("a thread's left with its list", () => {
     expect(roomWidths(1400, 0, fresh, true, true, 48), "a wide room keeps the thread").toMatchObject({ stripped: false, panelCovers: false });
     expect(roomWidths(600, 0, fresh, true, false, 48), "no left, no strip").toMatchObject({ stripped: false });
   });
+
+  it("keeps the conversation's measure in a room with 개요 folded, the side taking what is left or floating over it (operator 2026-12-17, option B)", () => {
+    // The operator's room: a 1440 window less the sidebar, a 714 right side kept from 개요 (bot-room-flicker).
+    const kept = { view_width: null, session_width: 714 };
+    const measure = 680;
+    const wide = roomWidths(1148, 0, kept, true, false, 48, measure);
+    expect(wide, "the side takes only what the measure leaves").toMatchObject({ session: 468, sessionFloats: false });
+    expect(1148 - wide.session).toBeGreaterThanOrEqual(measure);
+    expect(roomWidths(1600, 0, kept, true, false, 48, measure), "a room with space to spare keeps the stored width").toMatchObject({ session: 714, sessionFloats: false });
+    // Too little left for the side's floor: the side floats over the conversation at its own width (option A's form).
+    expect(roomWidths(1000, 0, kept, true, false, 48, measure)).toMatchObject({ session: 714, sessionFloats: true });
+    // The desk opening at the left moves no edge of the side.
+    expect(roomWidths(1148, 340, kept, true, true, 48, measure).session).toBe(wide.session);
+    // 개요 unfolded: the side opens in 개요's place at its width, as before.
+    expect(roomWidths(1148, 0, kept, true, false, 48)).toMatchObject({ session: 714, sessionFloats: false });
+  });
 });
