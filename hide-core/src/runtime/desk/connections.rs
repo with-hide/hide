@@ -711,7 +711,8 @@ mod tests {
             statistics
                 .take()
                 .into_iter()
-                .filter(|event| !matches!(event, Event::Active { .. }))
+                // Only the feature notes: a thread's own events can land a moment later.
+                .filter(|event| matches!(event, Event::FeatureUsed { .. }))
                 .collect()
         };
         counted();
