@@ -11,7 +11,6 @@
 
 import { CheckIcon, PlugIcon, SparklesIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { agentProductName } from "../../agentAdapters";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
 import { AgentLogo } from "../agent-logo";
@@ -80,7 +79,7 @@ export function SkillsScene({ at }: SceneProps) {
       <div className="relative flex min-h-0 flex-1 flex-col rounded-md border border-border">
         <div className="flex items-center gap-sm border-b border-border px-sm py-xs">
           <span className="min-w-0 flex-1" />
-          {AGENTS.map((kind) => <span key={kind} className="flex w-(--size-control) justify-center"><AgentLogo agent={kind} label={agentProductName(kind)} size="sm" /></span>)}
+          {AGENTS.map((kind) => <span key={kind} className="flex w-(--size-control) justify-center"><AgentLogo agent={kind} size="sm" /></span>)}
           <span className="w-(--size-control)" />
         </div>
         {at >= SKILL_ROW ? (

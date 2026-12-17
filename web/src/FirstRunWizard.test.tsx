@@ -277,8 +277,8 @@ it("shows every agent as a tile, the set-up ones on and the others dimmed with a
   expect(tile("antigravity", "unavailable")?.getAttribute("role")).toBeNull();
   // B9: the official install page of an agent that is not installed.
   expect(document.querySelector('[data-onboarding-install="antigravity"]')?.getAttribute("href")).toMatch(/^https:\/\//);
-  // A logo or a monogram, never nothing: Antigravity has a bundled mark, an agent without one a monogram.
-  expect(document.querySelectorAll("[data-agent-logo], [data-agent-monogram]").length).toBe(3);
+  // Every built-in agent's tile draws its bundled logo.
+  expect(document.querySelectorAll("[data-agent-logo]").length).toBe(3);
 
   await act(async () => { tile("codex", "on")!.click(); });
   expect(tile("codex", "off")?.getAttribute("aria-checked")).toBe("false");

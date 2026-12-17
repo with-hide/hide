@@ -38,7 +38,7 @@ function OutLink({ href, label, aria, className = "", ...data }: { href: string;
 function Name({ agent }: { agent: KitAgent }) {
   return (
     <span className="flex min-w-0 items-center gap-sm">
-      <AgentLogo agent={agent.id} label={agent.label} />
+      <AgentLogo agent={agent.id} />
       <span className="min-w-0 truncate font-semibold">{agent.label}</span>
     </span>
   );

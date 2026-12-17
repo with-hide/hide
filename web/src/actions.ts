@@ -2039,9 +2039,9 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     removeAgentDefinition(file: string) {
       dispatch({ schema_version: 2, kind: "agent_definition_remove", payload: { file } });
     },
-    /** 되돌리기 on a file 빼기 kept aside as `kept`: it goes back into `~/.hide/agents` under its own name. */
-    restoreAgentDefinition(kept: string) {
-      dispatch({ schema_version: 2, kind: "agent_definition_restore", payload: { kept } });
+    /** 되돌리기 on the file 빼기 kept aside under the name `file`: it goes back into `~/.hide/agents`. */
+    restoreAgentDefinition(file: string) {
+      dispatch({ schema_version: 2, kind: "agent_definition_restore", payload: { file } });
     },
     /** 다시 시험 on an agent a definition file adds: its last failure is forgotten and it is read once more. */
     testAddedAgent(agent: string) {

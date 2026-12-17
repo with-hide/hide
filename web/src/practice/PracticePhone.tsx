@@ -7,7 +7,6 @@
 // leaves the page, and there is no relay or phone behind it.
 
 import { useMemo } from "react";
-import { agentProductName } from "../agentAdapters";
 import { AgentLogo } from "../components/agent-logo";
 import { useElapsed } from "../components/elapsed";
 import { useInterfaceTranslation } from "../i18n/translator";
@@ -28,7 +27,7 @@ export function PracticePhone({ screen, send }: { screen: PracticePhoneScreen; s
       data-practice-phone={screen.pane}
     >
       <div className="flex items-center gap-xs border-b border-border px-lg py-sm text-body">
-        <AgentLogo agent={screen.kind} label={agentProductName(screen.kind)} size="sm" />
+        <AgentLogo agent={screen.kind} size="sm" />
         <span className="min-w-0 flex-1 truncate font-semibold">{screen.title}</span>
         <span className="rounded-full bg-secondary px-sm text-caption">{t("mobile.tab.conversation")}</span>
       </div>
