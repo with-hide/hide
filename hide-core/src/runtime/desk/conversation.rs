@@ -376,13 +376,12 @@ impl Runtime {
         let due = std::mem::take(&mut line.topic_due);
         // Nothing said since the last divider, a model line or a notice
         // aside, is the topic already begun.
-        let begun = match body
-            .conversation
-            .items
-            .iter()
-            .rev()
-            .find(|item| matches!(item, DeskItem::Topic { .. } | DeskItem::User { .. } | DeskItem::Reply { .. }))
-        {
+        let begun = match body.conversation.items.iter().rev().find(|item| {
+            matches!(
+                item,
+                DeskItem::Topic { .. } | DeskItem::User { .. } | DeskItem::Reply { .. }
+            )
+        }) {
             Some(DeskItem::Topic { .. }) => true,
             Some(_) => false,
             None => body.conversation.archive.empty(),

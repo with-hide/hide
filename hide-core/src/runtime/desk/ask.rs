@@ -563,7 +563,13 @@ mod tests {
         ));
         let (tag, _) = bot.sends().pop().expect("the turn went");
         let caller = desk_caller_id(bot.grant);
-        ask_as(&mut bot.runtime, &caller, &["Merge", "Not yet"], Some(CHILD_PANE)).unwrap();
+        ask_as(
+            &mut bot.runtime,
+            &caller,
+            &["Merge", "Not yet"],
+            Some(CHILD_PANE),
+        )
+        .unwrap();
         ended(&mut bot.runtime, 0, tag);
         let before = bot.asks();
         assert!(!before.is_empty());

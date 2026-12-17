@@ -2884,7 +2884,11 @@ pub(super) mod tests {
             tag: first.tag,
             outcome: TurnOutcome::Done,
         });
-        assert!(event(&mut runtime, "desk_select", json!({"thread": 1, "agent": "pi"})));
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": 1, "agent": "pi"})
+        ));
         // Pi's account refused a sign-in elsewhere after it was chosen.
         runtime.desk.sign_in.insert((AdapterId::PI, None), false);
         let next = json!({"send":{"thread":1,"text":"next","intent":"next"}});
@@ -2897,7 +2901,10 @@ pub(super) mod tests {
         );
         let line = runtime.desk.threads.line(1).unwrap();
         assert_eq!(line.stopped, None, "Claude's line is not stopped");
-        assert_eq!(runtime.desk_thread_blocked(line), Some(DeskThreadBlocked::SignedOut));
+        assert_eq!(
+            runtime.desk_thread_blocked(line),
+            Some(DeskThreadBlocked::SignedOut)
+        );
         // Back to Claude: the waiting message goes once, on its session.
         let back = json!({"send":{"thread":1,"continue_with":"claude","intent":"back","text":""}});
         let answer = call(&mut runtime, back.clone()).unwrap();
@@ -2907,9 +2914,16 @@ pub(super) mod tests {
             (went.adapter, went.resume.as_deref(), went.text.as_str()),
             (AdapterId::CLAUDE, Some("claude-session"), "next")
         );
-        assert_eq!(call(&mut runtime, back).unwrap(), answer, "once by its intent");
+        assert_eq!(
+            call(&mut runtime, back).unwrap(),
+            answer,
+            "once by its intent"
+        );
         let line = runtime.desk.threads.line(1).unwrap();
-        assert_eq!((line.agent, line.switch.is_none()), (Some(AdapterId::CLAUDE), true));
+        assert_eq!(
+            (line.agent, line.switch.is_none()),
+            (Some(AdapterId::CLAUDE), true)
+        );
     }
 
     /// Mission-163, review S1: a choice dropped while its agent opened
@@ -2938,13 +2952,28 @@ pub(super) mod tests {
             tag: first.tag,
             outcome: TurnOutcome::Done,
         });
-        assert!(event(&mut runtime, "desk_select", json!({"thread": 1, "agent": "pi"})));
-        call(&mut runtime, json!({"send":{"thread":1,"text":"next","intent":"next"}})).unwrap();
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": 1, "agent": "pi"})
+        ));
+        call(
+            &mut runtime,
+            json!({"send":{"thread":1,"text":"next","intent":"next"}}),
+        )
+        .unwrap();
         assert_eq!(sent(&received).adapter, AdapterId::PI);
         // Picked back while Pi opens: the line stays on Claude, the turn on Pi.
-        assert!(event(&mut runtime, "desk_select", json!({"thread": 1, "agent": "claude"})));
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": 1, "agent": "claude"})
+        ));
         let grant = opened(&mut runtime, AdapterId::PI);
-        assert_eq!(runtime.desk.threads.line(1).unwrap().agent, Some(AdapterId::CLAUDE));
+        assert_eq!(
+            runtime.desk.threads.line(1).unwrap().agent,
+            Some(AdapterId::CLAUDE)
+        );
         runtime.test_seat_report(super::super::tests::permission_with(
             grant,
             "touch notes.md",

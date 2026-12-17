@@ -8808,7 +8808,8 @@ mod tests {
     fn a_hotkey_pick_that_cannot_open_lets_a_restart_resume_the_old_session() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = super::thread_call::tests::started(root.path());
-        let pick = |agent: &str| json!({"agent": agent, "model": null, "effort": null, "profile": null});
+        let pick =
+            |agent: &str| json!({"agent": agent, "model": null, "effort": null, "profile": null});
         let first = super::thread_call::tests::call(
             &mut runtime,
             json!({"send": {"text": "첫째", "source": "hotkey", "pick": pick("claude")}}),
@@ -8838,7 +8839,11 @@ mod tests {
             (line.agent, line.session.as_deref(), line.switch.is_none()),
             (Some(AdapterId::CLAUDE), Some("claude-session"), true)
         );
-        assert!(event(&mut runtime, "desk_restart", json!({"thread": thread})));
+        assert!(event(
+            &mut runtime,
+            "desk_restart",
+            json!({"thread": thread})
+        ));
         let again = sent(&received);
         assert_eq!(
             (again.adapter, again.resume.as_deref()),
