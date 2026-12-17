@@ -1253,10 +1253,23 @@ export class AskHost {
 
   private holdEscape(): void {
     if (this.escape) return;
-    // One Escape hides the small window and ends the pick with it (operator, 2026-12-17: two presses to go was one too many);
-    // `고르는 중` turns picking off with the window kept.
-    this.escape = globalShortcut.register("Escape", () => this.close("escape"));
+    this.escape = globalShortcut.register("Escape", () => this.escaped());
     if (!this.escape) this.deps.log.event("ask.escape_taken", {});
+  }
+
+  /**
+   * Escape over a pick (operator, 2026-12-17): with a window or a region picked, it drops that pick alone and picking goes
+   * on, so the pointer picks again at once; with nothing picked, it hides the small window and ends the pick with it.
+   * `고르는 중` turns picking off with the window kept.
+   */
+  private escaped(): void {
+    const session = this.session;
+    if (!session || !(session.target || session.early)) return this.close("escape");
+    this.nextPick(session);
+    session.target = null;
+    this.sendChoosing(session);
+    this.drawOverlays(session);
+    this.deps.log.event("ask.pick_dropped", {});
   }
 
   private releaseEscape(): void {

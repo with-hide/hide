@@ -4,7 +4,8 @@
 // the keyboard from the press, over the hotkey conversation as it stands; a
 // pick stands in it as its chip, which looks as the pointer's label did; Enter
 // sends to the default bot's hotkey conversation and the answer reads here,
-// ⌘Enter sends and opens that conversation in Hide, Esc hides the window. The host (`window.hideAsk`) owns the pick and the window;
+// ⌘Enter sends and opens that conversation in Hide, Esc drops a pick and then
+// hides the window. The host (`window.hideAsk`) owns the pick and the window;
 // the core owns the conversation, which this page only reads. The system window
 // is see-through: its card, corners, edge and shadow are drawn here. Its head is
 // Hide's face and name and a handle the window moves by, with ↗ (⌘Enter's
@@ -285,8 +286,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const meaning = askKey(event.nativeEvent, platform);
     if (meaning === null) return;
     event.preventDefault();
-    // One Esc hides the window, ending a pick with it, as the host's own Escape over the pick does.
-    if (meaning === "close") return away("close");
+    // Esc drops what is picked and picking goes on, else it hides the window, as the host's own Escape over the pick does.
+    if (meaning === "close") return picking && target ? setSpent({ press: target.session, pick: target.pick }) : away("close");
     send(true);
   };
 
@@ -368,7 +369,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         }}
         onSettings={() => bridge?.openSettings()}
       />
-      <AskKeys chord={update?.chord ?? null} />
+      <AskKeys chord={update?.chord ?? null} picked={picking && target !== null} />
     </AskCard>
   );
 }
@@ -397,8 +398,8 @@ export function AttachButton({ picking, onPress }: { picking: boolean; onPress: 
   );
 }
 
-/** The keys under the box: Enter sends, the chord attaches an app, Esc hides the window. */
-export function AskKeys({ chord }: { chord: string | null }) {
+/** The keys under the box: Enter sends, the chord attaches an app, and what the next Esc does: drop the pick, else hide the window. */
+export function AskKeys({ chord, picked = false }: { chord: string | null; picked?: boolean }) {
   const { t } = useInterfaceTranslation();
   const key = (cap: string, words: string) => (
     <span className="flex items-center gap-xs">
@@ -410,7 +411,7 @@ export function AskKeys({ chord }: { chord: string | null }) {
     <div className="flex flex-wrap items-center gap-x-md gap-y-xxs px-xs text-micro text-muted-foreground" data-ask-keys="true">
       {key("↵", t("ask.keys.send"))}
       {chord ? key(chord, t("ask.attach.label")) : null}
-      {key("Esc", t("ask.keys.hide"))}
+      {key("Esc", t(picked ? "ask.keys.unpick" : "ask.keys.hide"))}
     </div>
   );
 }

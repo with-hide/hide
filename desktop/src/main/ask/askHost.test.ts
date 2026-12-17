@@ -1140,6 +1140,24 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     host.cool();
   });
 
+  // Operator, 2026-12-17: picked -> Esc -> nothing picked, still picking -> Esc -> hidden.
+  it("drops the pick alone on Escape, picking on, and hides the window on the next", async () => {
+    const { host, click, ask, updates, drag } = setup();
+    host.warm();
+    await host.press();
+    for (const pick of [() => click(300, 300, "w-1"), () => drag(400, 300, 600, 500)]) {
+      pick();
+      await flush();
+      const before = updates().at(-1)!.pick;
+      world.shortcuts.get("Escape")!();
+      expect([ask().visible, world.shortcuts.has("Escape"), updates().at(-1)]).toEqual([true, true, expect.objectContaining({ picking: true, state: "choosing", target: null, folded: false })]);
+      expect(updates().at(-1)!.pick).toBeGreaterThan(before);
+    }
+    world.shortcuts.get("Escape")!();
+    expect([ask().visible, world.shortcuts.has("Escape")]).toEqual([false, false]);
+    host.cool();
+  });
+
   it("opens Hide's question from its bubble", async () => {
     const { host, activity, ask, pageDrew, updates } = setup({ focus: true });
     host.warm();

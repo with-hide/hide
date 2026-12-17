@@ -189,11 +189,15 @@ it("sends and opens the conversation in Hide on ⌘Enter, Ctrl+Enter off macOS, 
   expect([bridge.close, bridge.fold].map((call) => call.mock.calls.length)).toEqual([0, 0]);
 });
 
-// Operator, 2026-12-17: one Esc closes, picking or not.
-it("closes on one Esc while picking, and keeps the words for the next press", async () => {
+// Operator, 2026-12-17: with something picked Esc drops it and picking goes on; with nothing picked it hides the window.
+it("drops the pick on Esc while picking, hides the window on the next, and keeps the words for the next press", async () => {
   await render();
   await act(async () => push(ready("p1")));
   await type("쓰던 글");
+  expect(document.querySelector("[data-ask-keys]")!.textContent).toContain("EscDrop the pick");
+  await press("Escape");
+  expect([document.querySelector("[data-ask-target]"), bridge.close.mock.calls.length]).toEqual([null, 0]);
+  expect(document.querySelector("[data-ask-keys]")!.textContent).toContain("EscHide");
   await press("Escape");
   expect([bridge.pick.mock.calls.length, bridge.close.mock.calls.length, bridge.fold.mock.calls.length]).toEqual([0, 1, 0]);
   expect(bridge.openHide).not.toHaveBeenCalled();
@@ -770,8 +774,10 @@ it("is the bot room's box with 앱 붙이기 and its agent bar over the default 
   expect(document.querySelector("[data-window-card] > div")!.className).toContain("border-primary");
   await act(async () => attach.click());
   expect(bridge.pick).toHaveBeenCalledOnce();
-  expect(document.querySelector("[data-ask-keys]")!.textContent).toBe("↵Send⇧⌘SpaceAttach appEscHide");
+  // A window picked while picking: the next Esc drops it; picking off, it hides the window.
+  expect(document.querySelector("[data-ask-keys]")!.textContent).toBe("↵Send⇧⌘SpaceAttach appEscDrop the pick");
   await act(async () => push({ ...ready("p1"), picking: false }));
+  expect(document.querySelector("[data-ask-keys]")!.textContent).toBe("↵Send⇧⌘SpaceAttach appEscHide");
   expect(document.querySelector("[data-ask-attach]")!.getAttribute("data-ask-attach")).toBe("true");
   expect(document.querySelector("[data-desk-composer-send]")).not.toBeNull();
 });
