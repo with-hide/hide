@@ -693,18 +693,15 @@ pub fn launch(adapter: AdapterId, paths: &Paths<'_>) -> Result<Launch, OpenError
                 None if adapter.key().is_some() => (own_cli()?.to_path_buf(), args.collect()),
                 // An added agent's program is whatever its file names, and
                 // npm puts a Windows batch file on the `PATH` for one: read
-                // as the program it runs, so each word reaches it whole,
-                // and started as the batch file it is when Hide cannot read
-                // it (`programs::Start`).
-                None => {
-                    let file = own_cli()?;
-                    match programs::start(file, &search) {
-                        Start::Direct { program, leading } => {
-                            (program, leading.into_iter().chain(args).collect())
-                        }
-                        Start::Batch => (file.to_path_buf(), args.collect()),
+                // as the program it runs, so each word reaches it whole. A
+                // batch file Hide cannot read (pnpm's and Yarn's launchers)
+                // is refused as it is for every agent ([`launcher_refused`]).
+                None => match programs::start(own_cli()?, &search) {
+                    Start::Direct { program, leading } => {
+                        (program, leading.into_iter().chain(args).collect())
                     }
-                }
+                    Start::Batch => return Err(launcher_refused(adapter, None)),
+                },
             }
         }
     };
@@ -727,19 +724,28 @@ fn program_of(
     start: Start,
     profile: Option<&str>,
 ) -> Result<PathBuf, OpenError> {
-    match (start, profile) {
-        (Start::Direct { program, leading }, _) if leading.is_empty() => Ok(program),
-        (_, None) => Err(OpenError::Refused(format!(
+    match start {
+        Start::Direct { program, leading } if leading.is_empty() => Ok(program),
+        _ => Err(launcher_refused(adapter, profile)),
+    }
+}
+
+/// The refusal of a program Hide Bot cannot start `adapter` through, its own
+/// or the profile `profile`'s: the one answer for every agent, the catalog's
+/// and an added one alike.
+fn launcher_refused(adapter: AdapterId, profile: Option<&str>) -> OpenError {
+    OpenError::Refused(match profile {
+        None => format!(
             "{} was found, but it was installed in a way Hide Bot cannot start (such as a \
              pnpm or Yarn launcher). Install it with its official installer.",
             adapter.label(),
-        ))),
-        (_, Some(profile)) => Err(OpenError::Refused(format!(
+        ),
+        Some(profile) => format!(
             "The profile {profile}'s program is a launcher Hide Bot cannot start {} through \
              (such as a pnpm or Yarn launcher). Give the profile a program that is not a launcher.",
             adapter.label(),
-        ))),
-    }
+        ),
+    })
 }
 
 #[cfg(test)]
@@ -906,8 +912,8 @@ pub(crate) mod tests {
 
     /// npm puts a Windows batch file on the `PATH` for a CLI it installs:
     /// an added agent's is read as the program it runs, so each word reaches
-    /// that program whole, and a batch file Hide cannot read is still the
-    /// program started. The launcher is the platform layer's own fixture
+    /// that program whole, and a batch file Hide cannot read is refused in
+    /// the words every agent's is. The launcher is the platform layer's own fixture
     /// (`hide-platform/tests/it/launchers.rs`), whose reading that test owns.
     #[test]
     fn an_added_agent_s_npm_launcher_on_windows_starts_the_program_it_runs() {
@@ -945,9 +951,8 @@ pub(crate) mod tests {
                     ..paths(root.path(), Some(&search))
                 },
             )
-            .unwrap()
         };
-        let read = started(&launcher);
+        let read = started(&launcher).unwrap();
         if cfg!(windows) {
             // Node with the launcher's script, before the agent's own words.
             assert_eq!(read.program, nodes.join("node.exe"));
@@ -963,9 +968,20 @@ pub(crate) mod tests {
             assert_eq!(read.program, launcher);
             assert_eq!(read.args, ["--acp", "stdio"]);
         }
-        let kept = started(&unread);
-        assert_eq!(kept.program, unread);
-        assert_eq!(kept.args, ["--acp", "stdio"]);
+        if cfg!(windows) {
+            let Err(OpenError::Refused(why)) = started(&unread) else {
+                panic!("a launcher Hide cannot read was started");
+            };
+            assert!(
+                why.starts_with("Echo Agent was found, but it was installed in a way"),
+                "{why}"
+            );
+        } else {
+            // Off Windows a `.cmd` name is a program like any other.
+            let kept = started(&unread).unwrap();
+            assert_eq!(kept.program, unread);
+            assert_eq!(kept.args, ["--acp", "stdio"]);
+        }
     }
 
     #[test]
