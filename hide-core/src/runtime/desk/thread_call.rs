@@ -2921,7 +2921,12 @@ pub(super) mod tests {
         let (mut runtime, received) = started(root.path());
         let full = json!({"schema_version": crate::SCHEMA_VERSION, "kind": "agent_permission_set",
             "payload": {"device_id": crate::node::TEST_NODE, "agent": "claude-code", "mode": "full"}});
-        assert!(runtime.dispatch_json(full.to_string().as_bytes()));
+        runtime.dispatch_json(full.to_string().as_bytes());
+        assert_eq!(
+            runtime.agent_permission(crate::node::TEST_NODE, "claude-code"),
+            crate::agent_permission::AgentPermission::Full,
+            "Claude Code runs with full 권한"
+        );
         call(&mut runtime, json!({"send":{"text":"first"}})).unwrap();
         let first = sent(&received);
         opened(&mut runtime, AdapterId::CLAUDE);
