@@ -2947,9 +2947,17 @@ pub(super) mod tests {
             .desk
             .agents
             .insert(AdapterId::CLAUDE, (DeskAgentState::NodeMissing, None));
-        let staged = json!({"send": {"thread": 1, "text": "see the file", "staged": 1, "check": true}});
-        assert_eq!(call(&mut runtime, staged.clone()), Err("agent_not_ready".into()));
-        assert!(event(&mut runtime, "desk_select", json!({"thread": 1, "agent": "pi"})));
+        let staged =
+            json!({"send": {"thread": 1, "text": "see the file", "staged": 1, "check": true}});
+        assert_eq!(
+            call(&mut runtime, staged.clone()),
+            Err("agent_not_ready".into())
+        );
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": 1, "agent": "pi"})
+        ));
         assert_eq!(call(&mut runtime, staged), Ok(json!({"thread": 1})));
     }
 
@@ -3118,7 +3126,10 @@ pub(super) mod tests {
             .find(|item| item["notice"] == "switch_failed")
             .unwrap()["id"]
             .as_u64();
-        assert_eq!(runtime.desk.threads.line(1).unwrap().last_reply_to_read, notice_item);
+        assert_eq!(
+            runtime.desk.threads.line(1).unwrap().last_reply_to_read,
+            notice_item
+        );
         assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         let after = call(&mut runtime, json!({"read":{"thread":1}})).unwrap();
         assert!(

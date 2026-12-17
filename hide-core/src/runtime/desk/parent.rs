@@ -2165,15 +2165,22 @@ pub(super) mod tests {
 
         /// The texts sent to seats since the last read, each with its tag.
         pub(in crate::runtime::desk) fn sends(&self) -> Vec<(u64, String)> {
-            self.sent_to().into_iter().map(|(tag, _, text)| (tag, text)).collect()
+            self.sent_to()
+                .into_iter()
+                .map(|(tag, _, text)| (tag, text))
+                .collect()
         }
 
         /// [`Bot::sends`] with the agent each went to.
-        pub(in crate::runtime::desk) fn sent_to(&self) -> Vec<(u64, crate::desk::AdapterId, String)> {
+        pub(in crate::runtime::desk) fn sent_to(
+            &self,
+        ) -> Vec<(u64, crate::desk::AdapterId, String)> {
             self.received
                 .try_iter()
                 .filter_map(|order| match order {
-                    Order::Seat(_, SeatOrder::Send(send)) => Some((send.tag, send.adapter, send.text)),
+                    Order::Seat(_, SeatOrder::Send(send)) => {
+                        Some((send.tag, send.adapter, send.text))
+                    }
                     _ => None,
                 })
                 .collect()
@@ -2658,7 +2665,16 @@ pub(super) mod tests {
             pane: "w1:p4",
             session: "remote",
         };
-        spawn(&mut bot.ledger, &bot.thread, &origin, true, None, "port", child).unwrap();
+        spawn(
+            &mut bot.ledger,
+            &bot.thread,
+            &origin,
+            true,
+            None,
+            "port",
+            child,
+        )
+        .unwrap();
         bot.child = pane_on("mini", "w1:p4", "remote");
         bot.child.name = "child-port".into();
         crate::runtime::delivery::tests::show_rows(&mut bot.runtime, Some("mini"), Vec::new());
@@ -2671,9 +2687,13 @@ pub(super) mod tests {
         assert_eq!(*agent, crate::desk::AdapterId::CLAUDE);
         assert!(text.contains("first report from the device"));
         ended(&mut bot.runtime, 0, *tag);
-        bot.runtime.test_thread_switch(1, crate::desk::AdapterId::PI);
+        bot.runtime
+            .test_thread_switch(1, crate::desk::AdapterId::PI);
         bot.install();
-        assert!(bot.sends().is_empty(), "nothing is read again for the switch");
+        assert!(
+            bot.sends().is_empty(),
+            "nothing is read again for the switch"
+        );
         bot.letter("report", "second report from the device");
         let sent = bot.sent_to();
         assert_eq!(sent.len(), 1);
@@ -2685,7 +2705,8 @@ pub(super) mod tests {
             bot.ledger
                 .agents
                 .iter()
-                .any(|agent| agent.machine == "mini" && agent.parent.as_deref() == Some(origin.as_str())),
+                .any(|agent| agent.machine == "mini"
+                    && agent.parent.as_deref() == Some(origin.as_str())),
             "the device session stays the thread's child"
         );
     }
