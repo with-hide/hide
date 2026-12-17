@@ -180,6 +180,12 @@ export type BoxRead = {
   asks?: true;
   /** A password box, which shows nothing of what it holds: written on what is written alone, and never read back. */
   secret?: true;
+  /**
+   * The box does not tell what it holds, asked itself too: it is written
+   * only by adding at its end (`append.ts`), never over it, so whatever a
+   * person wrote there stays.
+   */
+  adds?: true;
 };
 
 export const withoutMarks = (text: string): string => text.replace(/[\u200b\ufeff]/g, "");

@@ -577,8 +577,9 @@ export function DeskAgentBar({ agents, unable = NO_UNABLE, selection, choice, us
   // machine's list is read nothing is named yet.
   const chosenListed = chosenProfile === null ? undefined : agent?.profiles?.find((one) => one.id === chosenProfile);
   const chosenName = chosenProfile === null ? null : agent?.profiles === undefined ? "…" : (chosenListed?.name ?? t("agentProfiles.itemGone"));
-  // The chosen profile a bot cannot take says why beside the bar, as its line does (mission-132).
-  const chosenRefused = chosenProfile === null || agent?.profiles === undefined ? null : (chosenListed?.refused ?? (chosenListed ? null : "gone"));
+  // The chosen profile a bot cannot take says why beside the bar, as its line does (mission-132), and so does one
+  // whose agent refused it for its sign-in, which stays pickable.
+  const chosenRefused = chosenProfile === null || agent?.profiles === undefined ? null : !chosenListed ? "gone" : (chosenListed.refused ?? (chosenListed.login_blocked ? "signed_out" : null));
   const label = (one: DeskAgent, name: string | null) => <AgentItemLabel kind={one.id} label={one.label} profile={name} className="truncate" />;
   const fixedOnly = fixed && agent && lines.length === 1;
   const touch = size === "phone";

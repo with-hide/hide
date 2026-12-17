@@ -289,10 +289,11 @@ pub(super) struct Desk {
     /// account, mission-132): false once it refused Desk for its sign-in,
     /// true once a message turn in it was answered or the operator restarted
     /// a thread in it (`desk_signed_in`). Only a refusal holds messages
-    /// (`desk_login_blocked`); the bar's word for the built-in account is
-    /// this, else Hide AI's read, which can be wrong either way: a login file
-    /// can outlive its sign-in, and Hide AI asks in hided's own environment,
-    /// not the account's one the agent runs in. Kept for the run only.
+    /// (`desk_login_blocked`). The bar's word for the built-in account is
+    /// this alone: a sign-in Hide AI checked sets it true
+    /// (`desk_resume_accounts`), and its signed-out read never sets it false,
+    /// since it asks in hided's own environment, not the account's one the
+    /// agent runs in. Kept for the run only.
     sign_in: BTreeMap<(AdapterId, Option<String>), bool>,
     /// Why a read ahead of the operator brought no list, by agent, until a
     /// list comes; never stored, since the next start reads it again.
@@ -840,7 +841,7 @@ pub(super) fn with_context(text: &str, context: &str) -> String {
         text
     };
     format!(
-        "{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n\nTo read again or act inside this app (or another app the operator names, with `--app <name>`), run `hide app` in your shell—never call `agent-desktop` or OS automation tools directly:\n- `hide app read [--app <name>]` — read the window now and get fresh `@ref`s (refs are valid only for the latest read).\n- `hide app fill <ref> <text> [--replace]` — put text in an input field and stop there.\n- `hide app click <ref> [--final]` — press a button or element.\n- `hide app screenshot [--app <name>]`, then `hide app click --xy <x> <y> --screenshot <id> [--why <what it is for>]` — when what you need is not in the read: save a fresh picture of the window, open it, and press what stands at that place of it (its pixels from its top left), without moving the operator's mouse.\n- `hide app scroll (up|down|left|right|<ref>) [--amount <n>]` — scroll a list or bring an element into view; to reach a row, pass the ref of something in it.\n- `hide app type <text> [--ref <ref>]` / `hide app press <key> [--ref <ref>] [--final]` — type one line of text or press a key; text with line breaks goes with `fill`.\nRules:\n- Use refs first; only when what you need is not in the read, take a `hide app screenshot` and `hide app click --xy` in it.\n- Run `hide app read` before acting by ref, and check the re-read result (`changed`, new text, fresh refs) after every step instead of assuming an action worked.\n- When the operator asks to write or draft (e.g. \"써줘\"), use `hide app fill` and stop at the input box. When what they asked needs the last press too (e.g. \"보내줘\", submit, delete, pay), simply press its button (a key such as Return may not reach a window behind others): Hide shows the operator what will happen and where, and does it once after they say yes (`needs_confirm`; its `confirm:` line says how their answer comes). Do not ask them yourself first, and never run that step again. Everything else runs without asking.\n- Add `--final` when a press would reach other people or is hard to undo and its name does not say so (such as a link that posts the form); it only adds that question.\n- A step Hide confirmed ends with its `screen step` line saying `done` once Hide pressed it, which is not yet that it went: look at the window in that read (or a `hide app screenshot`) and tell the operator what you see, such as the new message at the bottom; when it does not show, or the line says `unconfirmed`, ask them to look. Never press it again.\n- A step refused `send_by_user` is the operator's: ask them to press it themselves.\n- If an action returns `needs_physical`, Hide itself asks the operator to let it click or scroll with the real mouse for that step; its `screen:` line says how their answer reaches you. Never retry the step on your own: if they allow, Hide does it, and `hide app read` shows the result and its `screen step` line. Hide does not type or press keys with the real keyboard: for those, its `screen:` line says to ask the operator.\n- If an action is refused `unconfirmed`, it may have taken effect: run `hide app read` and check before anything else.\n- `--app` takes an app's exact name; a refusal lists the open apps' names to pick from.\n- `fill` over words Hide did not write is refused `replaces_text`: add `--replace` when what the operator asked already means replacing them, else ask them once.\n- If you are unsure which window, chat, or element is meant, ask the operator once instead of guessing, with the names they can tell apart as choices (`hide thread ask \"<question>\" --option <answer> ...`); never ask the same thing again.\n- When you already have a command or a connection for this app or tab, read and handle many items there; what is done on the screen itself goes through `hide app`. Hide cannot hold a press there, so through a command or a connection ask the operator once in this conversation before anything hard to undo (sending, submitting, deleting, paying), saying exactly what and where; a step that may have run is never made again another way.\n</asked-over>"
+        "{words}\n\n<asked-over>\nThe operator asked this with the hotkey over another app. What was on the screen when they asked, as accessibility read it (a picture of it is among the attached files when one was taken):\n{context}\n\nTo read again or act inside this app (or another app the operator names, with `--app <name>`), run `hide app` in your shell—never call `agent-desktop` or OS automation tools directly:\n- `hide app read [--app <name>]` — read the window now and get fresh `@ref`s (refs are valid only for the latest read).\n- `hide app fill <ref> <text> [--replace | --append]` — put text in an input field and stop there.\n- `hide app click <ref> [--final]` — press a button or element.\n- `hide app screenshot [--app <name>]`, then `hide app click --xy <x> <y> --screenshot <id> [--why <what it is for>]` — when what you need is not in the read: save a fresh picture of the window, open it, and press what stands at that place of it (its pixels from its top left), without moving the operator's mouse.\n- `hide app scroll (up|down|left|right|<ref>) [--amount <n>]` — scroll a list or bring an element into view; to reach a row, pass the ref of something in it.\n- `hide app type <text> [--ref <ref>]` / `hide app press <key> [--ref <ref>] [--final]` — type one line of text or press a key; text with line breaks goes with `fill`; `type` writes only an empty field or after words Hide wrote, and is refused `replaces_text` over a person's words, like `fill`.\nRules:\n- Use refs first; only when what you need is not in the read, take a `hide app screenshot` and `hide app click --xy` in it.\n- Run `hide app read` before acting by ref, and check the re-read result (`changed`, new text, fresh refs) after every step instead of assuming an action worked.\n- When the operator asks to write or draft (e.g. \"써줘\"), use `hide app fill` and stop at the input box. When what they asked needs the last press too (e.g. \"보내줘\", submit, delete, pay), simply press its button (a key such as Return may not reach a window behind others): Hide shows the operator what will happen and where, and does it once after they say yes (`needs_confirm`; its `confirm:` line says how their answer comes). Do not ask them yourself first, and never run that step again. Everything else runs without asking.\n- Add `--final` when a press would reach other people or is hard to undo and its name does not say so (such as a link that posts the form); it only adds that question.\n- A step Hide confirmed ends with its `screen step` line saying `done` once Hide pressed it, which is not yet that it went: look at the window in that read (or a `hide app screenshot`) and tell the operator what you see, such as the new message at the bottom; when it does not show, or the line says `unconfirmed`, ask them to look. Never press it again.\n- A step refused `send_by_user` is the operator's: ask them to press it themselves.\n- If an action returns `needs_physical`, Hide itself asks the operator to let it click or scroll with the real mouse for that step; its `screen:` line says how their answer reaches you. Never retry the step on your own: if they allow, Hide does it, and `hide app read` shows the result and its `screen step` line. Hide does not type or press keys with the real keyboard: for those, its `screen:` line says to ask the operator.\n- If an action is refused `unconfirmed`, it may have taken effect: run `hide app read` and check before anything else.\n- `--app` takes an app's exact name; a refusal lists the open apps' names to pick from.\n- `fill` writes only an empty field; over words Hide did not write it is refused `replaces_text`, saying what is there: add `--append` (after them) or `--replace` (instead of them) when what the operator asked already says which, else ask them once and run it again as they chose.\n- If you are unsure which window, chat, or element is meant, ask the operator once instead of guessing, with the names they can tell apart as choices (`hide thread ask \"<question>\" --option <answer> ...`); never ask the same thing again.\n- When you already have a command or a connection for this app or tab, read and handle many items there; what is done on the screen itself goes through `hide app`. Hide cannot hold a press there, so through a command or a connection ask the operator once in this conversation before anything hard to undo (sending, submitting, deleting, paying), saying exactly what and where; a step that may have run is never made again another way.\n</asked-over>"
     )
 }
 
@@ -4821,7 +4822,7 @@ impl Runtime {
                     label: id.label().into_owned(),
                     state,
                     detail,
-                    signed_in: desk.sign_in.get(&(id, None)).copied().or(agent.signed_in),
+                    signed_in: self.desk_sign_in_word(id, None),
                     login_command: id.login_command(),
                     models: known
                         .models
@@ -4832,7 +4833,15 @@ impl Runtime {
                         })
                         .collect(),
                     efforts: known.efforts,
-                    profiles: agent.profiles,
+                    profiles: agent.profiles.map(|profiles| {
+                        profiles
+                            .into_iter()
+                            .map(|profile| crate::model::DeskAgentProfileSnapshot {
+                                login_blocked: self.desk_login_blocked(id, Some(&profile.id)),
+                                ..profile
+                            })
+                            .collect()
+                    }),
                 }
             })
             .collect();
@@ -8447,8 +8456,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_lists_every_agent_switched_on_in_the_catalog_with_its_sign_in_as_settings_reads_it()
-    {
+    fn the_bar_lists_every_agent_switched_on_and_hide_ai_never_reads_one_signed_out() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = runtime(root.path());
         // Switched off in Settings › Agents: Grok is left out.
@@ -8471,20 +8479,19 @@ mod tests {
         assert_eq!(
             bar,
             [
+                // A sign-in Hide AI checked releases that account's holds.
                 ("claude", "Claude Code", Some(true)),
                 ("codex", "Codex", Some(true)),
-                // Not read yet: nothing is claimed.
                 ("pi", "Pi", None),
-                // A read that could not check the sign-in claims none.
                 ("omp", "omp", None),
-                ("agy", "Antigravity", Some(false)),
+                // Hide AI reading it signed out is not its refusal.
+                ("agy", "Antigravity", None),
                 // One a built-in definition file adds, its program in
-                // place: after the catalog's, with no sign-in Hide reads.
+                // place: after the catalog's.
                 ("hermes", "Hermes", None),
             ]
         );
-        // An adapter in place is not a sign-in: Pi is ready and its sign-in
-        // still unknown.
+        // An adapter in place is not a sign-in: Pi is ready.
         let pi = desk
             .agents
             .iter()

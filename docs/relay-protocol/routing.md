@@ -1,6 +1,6 @@
 # Device admission, routing and the server's limits
 
-- Code: `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs`
+- Code: `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs`, `hided/src/mobile/pace.rs`, `web/src/mobile/acks.ts`
 - Index: [RELAY_PROTOCOL.md](../RELAY_PROTOCOL.md)
 
 ## Device admission and routing
@@ -55,7 +55,7 @@ Knowing a room hash grants no phone credential: the endpoint must still complete
 | Control message | Protocol `MAX_CONTROL`, 2,048 bytes | `frame_limit` | `control_size` |
 | Forwarded bytes per room, both directions including binary headers and handshakes | 1 GiB in a 24-hour window | `daily_limit` | `bytes_per_room_per_day` |
 | Unexpired IP / room accounting entries | 4,096 each | `rate_limit` / `connection_limit` | `ip_records` / `room_records` |
-| Data output per socket, including an in-progress write | 8 frames (`hide_relay_protocol::frame::MAX_QUEUED_FRAMES`, which a device paces its sends to a phone by) | `connection_limit` | `outbound_queue` |
+| Data output per socket, including an in-progress write | 8 frames (`hide_relay_protocol::frame::MAX_QUEUED_FRAMES`; the sender keeps within it, [Who paces what](#who-paces-what)) | `connection_limit` | `outbound_queue` |
 | Data output of every socket together, including in-progress writes | 256 MiB | `connection_limit` | `queued_bytes` |
 | Control output per socket, including reserved phone departures | 16 messages | `connection_limit` | `control_queue` |
 
@@ -84,6 +84,29 @@ Sixteen protocol-bounded control messages per socket add at most 48 MiB across 1
 The device relay runs beside it on the same e2-small (2 GiB): Caddy proxies both, holding two descriptors and two copy buffers per WebSocket, so its `LimitNOFILE` is 6,144 (2 × 1,024 device and 2 × 1,536 phone connections, with 1,024 left for listeners and pools) and its `MemoryMax` 320 MiB at about 100 KiB per proxied connection, an estimate from its copy buffers that no load run has measured; the services' `MemoryMax` values add up to 1,472 MiB, leaving the rest of the machine's 2 GiB to the system.
 Every binary forward parses one bounded envelope, charges one room counter, and queues it for one recipient; there is no room broadcast or background sweep.
 Admission alone prunes the bounded accounting tables; there is no per-frame full-table scan.
+
+### Who paces what
+
+The relay paces nothing: it forwards each envelope as it arrives and refuses a phone whose eight data frames are full (`outbound_queue`), so every sender keeps what it has out within them.
+hided hands the relay a phone's messages far faster than a phone's link takes them: its first lists alone are ten messages and a message past about 64 KiB is two to five envelopes, so a burst sent back to back filled a phone's eight in the moment after it authenticated, and the relay refused it.
+Every application message hided sends one phone connection therefore passes one ledger of that connection (`hided/src/mobile/pace.rs`), counted in relay envelopes, on the relay and on the direct door alike.
+
+| Phone | What it confirms | What waits in hided |
+| --- | --- | --- |
+| A bundle whose first frame says `acks: true` | Every message: after each, `{type: "ack", received}`, the count of messages it has received on the session, `paired` and `hello` included | Every message, until at most seven envelopes are out unconfirmed (`pace::WINDOW`) |
+| An older bundle, which says nothing | A View's chunks, by `look_ack` | Only a View's frames, at most three (`pace::LOOK_FRAMES`); everything else goes at once, as before |
+
+The window is the relay's eight less one, kept for the `refused` that ends a connection, the one message that leaves without waiting, and the largest message (`FRAME_LIMIT`, five envelopes) fits in it once what is out drains.
+While a message waits, the first lists wait in order behind it, an answer to the phone's request waits in order, a list that changes is read only once nothing waits, as its newest value, and the open detail's frames and a View's chunks wait in the connection's bounded frame queue, which holds back the tasks that make them; no timer releases anything.
+A phone that keeps asking without reading is the one case where nothing can be dropped: past 64 waiting messages hided ends the connection (`phone.behind`) and the phone reconnects to fresh lists.
+hided's own queue to the carrier (32 envelopes per relay link or direct socket) waits for room rather than failing, within the ten-second send limit that records `phone.stalled`.
+
+The two sides agree in the first exchange, with no change to `PHONE_PROTOCOL`: a phone asks with `acks: true` in its first frame, and a computer that paces by it says `acks: true` in its `hello`, after which the phone sends `ack` and no longer `look_ack`.
+Every socket a phone opens to a computer asks the same way and counts its own messages (`web/src/mobile/acks.ts`): its session, and each computer's list observer while the gathered view is on screen, which is sent the same first lists.
+An older computer ignores the field, says nothing, and the phone keeps sending `look_ack` alone; an older phone never asks, so a computer never waits for an `ack` that will not come.
+An older phone is still sent its first lists and list changes back to back and can still be refused over a large burst until its bundle updates; that transition path, and `look_ack` with it, is removed when `PHONE_PROTOCOL` is next raised.
+An `ack` past what was sent, or from a phone that did not ask, is refused and recorded as `scope.refused`.
+A bot connection from another computer (`hided/src/mobile/bot_relay.rs`) answers one command with one message of at most five envelopes, so it stays within the eight without a ledger.
 
 ### Socket lifetime and client recovery
 

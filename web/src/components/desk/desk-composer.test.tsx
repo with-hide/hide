@@ -345,3 +345,16 @@ it("asks for a pick while the chosen agent is not listed yet, and names it once 
   expect(bar()?.getAttribute("data-desk-bar-pick")).toBeNull();
   expect(bar()?.getAttribute("data-desk-bar-item")).toBe("claude/default");
 });
+
+it("says a chosen profile needs a sign-in only once the core holds it, the profile still pickable", async () => {
+  const agent = (login_blocked?: boolean): DeskAgent => ({ ...CLAUDE, profiles: [{ id: "p-work", name: "work", refused: null, ...(login_blocked ? { login_blocked } : {}) }] });
+  const said = () => document.body.querySelector("[data-desk-agent-bar-refused]")?.getAttribute("data-desk-agent-bar-refused") ?? null;
+  const chosen = { agent: "claude" as const, model: null, effort: null, profile: "p-work" };
+  let unmount = await threadBar({ agents: [agent()], selection: chosen });
+  expect(said()).toBeNull();
+  await unmount();
+  unmount = await threadBar({ agents: [agent(true)], selection: chosen, open: "agent" });
+  expect(said()).toBe("signed_out");
+  expect(document.body.querySelector('[data-desk-agent-line="claude/p-work"]')?.hasAttribute("data-desk-agent-line-refused")).toBe(false);
+  await unmount();
+});

@@ -3540,6 +3540,7 @@ pub(super) mod tests {
             "a command or a connection for this app or tab",
             "never made again another way",
             "--replace",
+            "--append",
         ] {
             assert!(prompt.contains(phrase), "missing {phrase:?} in:\n{prompt}");
         }

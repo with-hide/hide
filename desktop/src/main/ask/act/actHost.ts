@@ -69,6 +69,7 @@ import { inSight, type PressMarker } from "./arrow";
 import type { AppNotes } from "../notes/appNotes";
 import { WIN_ACT_DEADLINE_MS, type MsaaOutcome, type WinBackgroundFallback } from "./winMsaa";
 import { aimAt, sameWindow, type HitTester } from "./hit";
+import { addedWhole, type Appended, type AppendWay, type BoxAppender } from "./append";
 import { heldParts, pixelsOf, samePixels } from "./held";
 import { pointOnScreen, type Picture, type Shot, type ShotRefusal, type ShotWay, type Shots } from "./shots";
 
@@ -120,6 +121,8 @@ export type ActHostDeps = {
   } | null;
   /** What stands at a place of a window, by its app's accessibility (`hit.ts`); none: `click --xy` does not run. */
   hits?: HitTester | null;
+  /** Adds words at the end of a box that does not tell what it holds (`append.ts`); none: the operator writes there. */
+  appender?: BoxAppender | null;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 };
@@ -239,6 +242,22 @@ const writesKey = (key: string): boolean => {
   return !(parts.filter((part) => part !== "shift").length === 1 && MOVING_KEYS.has(parts[parts.length - 1]!));
 };
 
+/** What a write into a box that does not tell what it holds answers, by way, once the box's own count shows exactly the words. */
+const SILENT_WRITTEN: Record<AppendWay, string> = {
+  empty: "written into the box, which was empty by its own count; it does not tell what it holds, so it counts exactly the written characters",
+  end: "added at the end of the box, which does not tell what it holds, so whatever was in it stays; the box counts exactly the added characters more",
+  all: "written over all the box held, as asked; it does not tell what it holds, so it counts exactly the written characters",
+};
+const SILENT_STEP: Record<AppendWay, string> = { empty: "write_empty", end: "append_end", all: "replace_all" };
+
+/** A write into a box that does not tell what it holds that may have run: no read shows it, so it is looked for in a picture, never written again blind. */
+const addUnknown = (): ActResult =>
+  refused("unconfirmed", "The words may have been written into the box, and the box does not tell what it holds, so no read shows whether they are there", "Look at the box in `hide app screenshot`; write the words again only if they are not there, else ask the operator");
+
+/** A key that may take from a box that does not tell what it holds is never pressed there: what it would take is not known. */
+const keyIntoUnread = (): ActResult =>
+  refused("read_failed", "The box does not tell what it holds, so a key that may write or erase there is not pressed", "Put text in with `hide app fill` (with `--append` or `--replace` when it holds words); leave any other edit there to the operator");
+
 /** What a write into a password box answers: it ran, and is not read back, since such a box shows nothing of what it holds. */
 const SECRET_WRITTEN = "written into a password box, which shows nothing of what it holds, so it was not read back";
 
@@ -306,13 +325,26 @@ function askWhich(names: readonly string[], what: string, instead: string): stri
   return `Use the ${what} the operator's words already name; if they name none, ask them once which, ${how}, and never ask the same again.`;
 }
 
-/** The box holds words Hide did not write: replacing them is the operator's to say, once. */
-const replacesText = (): ActResult =>
-  refused(
+/** The most of a box's words a refusal says back. */
+const HELD_SHOWN = 300;
+
+/**
+ * The box holds words Hide did not write: whether to add after them or
+ * replace them is the operator's to say, once. The refusal says what is
+ * there, its words or, for a box that does not show them, how many
+ * characters, so the agent can ask about it.
+ */
+const replacesText = (held: { words: string } | { count: number }): ActResult => {
+  const what =
+    "words" in held
+      ? `: ${JSON.stringify(held.words.slice(0, HELD_SHOWN))}${held.words.length > HELD_SHOWN ? `, and ${held.words.length - HELD_SHOWN} more characters` : ""}`
+      : `: ${held.count} characters, which the box does not show`;
+  return refused(
     "replaces_text",
-    "The box already holds words that Hide did not write, and this would replace them",
-    "If what the operator asked already means replacing what is there (a new search, an address, \"change it to\"), run the same fill with `--replace`; otherwise ask them once whether to replace it (`hide thread ask` with `--option` answers in a Hide Bot thread) and add `--replace` only when they agree; `hide app type` adds after the words instead",
+    `The box already holds words that Hide did not write${what}; Hide writes only into an empty box unless told to add after them or replace them`,
+    "If what the operator asked already says to add after what is there or to replace it (a new search, an address, \"change it to\"), run `hide app fill` on that box with `--append` or `--replace`; otherwise ask them once which (`hide thread ask` with `--option` answers in a Hide Bot thread) and run the fill the way they chose",
   );
+};
 
 const notOneBox = (): ActResult =>
   refused("element_not_found", "The box is gone, or another of the same name stands where it is, so which one to write is not certain", "Run `hide app read` and pass the ref of the one box");
@@ -513,7 +545,7 @@ export class ActHost {
     this.latestRead = null;
     if (held && this.deps.reader) this.deps.reader.releaseActFolder(held.homeDir);
     this.deps.shots?.store.clear();
-    await Promise.all([this.deps.winFallback?.stop(), this.deps.hits?.stop(), this.deps.shots?.stop?.()]);
+    await Promise.all([this.deps.winFallback?.stop(), this.deps.hits?.stop(), this.deps.appender?.stop(), this.deps.shots?.stop?.()]);
   }
 
   /**
@@ -1012,7 +1044,7 @@ export class ActHost {
     const box = this.boxAt(after, node);
     if ("refusal" in box) return box;
     const held = await this.heldIn(after, box.node);
-    return held.exact ? { node: box.node, held } : { refusal: this.acted ? this.unreadAfter() : unreadBox() };
+    return held.exact || held.adds ? { node: box.node, held } : { refusal: this.acted ? this.unreadAfter() : unreadBox() };
   }
 
   /** What a check right before a write that stopped it answers: nothing was written by that step. */
@@ -1482,7 +1514,7 @@ export class ActHost {
       case "read":
         return this.runRead(request);
       case "fill":
-        return this.runFill(action.ref, action.text, action.replace === true, request);
+        return this.runFill(action.ref, action.text, action.replace === true ? "replace" : action.append === true ? "append" : null, request);
       case "click":
         return "ref" in action ? this.runClick(action.ref, action.final === true, request) : this.runPointed(action, request);
       case "screenshot":
@@ -1539,12 +1571,18 @@ export class ActHost {
     return focused.observed ? focused : { ...tried, after: focused.after };
   }
 
-  private async runFill(given: string, text: string, replace: boolean, request: ActRequest): Promise<ActResult> {
+  private async runFill(given: string, asked: string, how: "replace" | "append" | null, request: ActRequest): Promise<ActResult> {
     const named = await this.requireLatestRef(given, request);
     if ("refusal" in named) return named.refusal;
     const found = await this.freshBox(named, request);
     if ("refusal" in found) return found.refusal;
     const { session, node, held: first0 } = found;
+    // A box that does not tell what it holds is written by its own count: only empty, unless the operator said to add after or replace what is there.
+    if (first0.adds) return this.writeSilent("fill", session, node, first0, asked, how === "replace" ? "all" : how === "append" ? "end" : "empty", request);
+    // A password box shows nothing of what it holds, so nothing is added after it.
+    if (how === "append" && first0.secret) return refused("read_failed", "A password box shows nothing of what it holds, so nothing is added after its words", "Run the fill without `--append`, which writes the box whole, if that is what the operator asked");
+    // Added after the words there: the whole box is then those words and the new ones.
+    const text = how === "append" ? `${first0.text}${asked}` : asked;
     const { window } = session;
     const ref = node.ref_id!;
     const id = request.conversationId;
@@ -1561,7 +1599,7 @@ export class ActHost {
       return exact ? "field value verified" : "field value verified on one line: the field keeps no line breaks";
     };
     // Words someone else put there go only when the operator means them to: asked once, unless what they asked already says so.
-    if (changed && !replace && normalizeFieldValue(first0.text) !== "" && !ours) return replacesText();
+    if (changed && how === null && normalizeFieldValue(first0.text) !== "" && !ours) return replacesText({ words: first0.text });
     if (first0.secret) {
       return this.secretWrite(session, node, request, [
         { step: text === "" ? "clear" : "set_value", fits: () => true, run: (at, box) => this.written(at, box.node, box.held, (run, ms) => run(text === "" ? timed(["clear"], [box.node.ref_id!], ms) : timed(["set-value"], [box.node.ref_id!, text], ms))) },
@@ -2055,6 +2093,8 @@ export class ActHost {
       ({ node, held } = box);
       this.about = node;
     }
+    // Typed words go into such a box only while it is empty by its own count: what a person wrote there is theirs to have added to.
+    if (held.adds) return this.writeSilent("type", session, node, held, text, "empty", request);
     const targetRef = node.ref_id!;
     if (held.secret) {
       // What a password box holds is never rebuilt, so typed text goes by typing alone.
@@ -2066,6 +2106,8 @@ export class ActHost {
     const typed = normalizeFieldValue(text);
     // Typed words are Hide's alone only where the box was empty or held Hide's own words.
     const owned = beforeText === "" || this.mine(request, session, node, held.text);
+    // Words a person wrote there are theirs: typed words go after them only as `fill --append`, once the operator said so.
+    if (!owned) return replacesText({ words: held.text });
     const attempts: ActStepAttempt[] = [];
     const typedJudge = async (after: ReadSession): Promise<string | null> => {
       const now = await this.wordsNow(after, node);
@@ -2155,8 +2197,11 @@ export class ActHost {
     if (inSecure(at.snapshot.tree, box)) return this.acted ? { text: "", read: false, exact: false } : { text: "", read: true, exact: true, secret: true };
     const words = this.wordsOf(at, box);
     if (words.exact || !at.snapshot.complete || !saysNothing(box)) return words;
-    // Before any write it is asked with the write itself, in one turn of the reader's line (`checked`); after one it is asked now, and one that does not answer an empty text may hold what was written.
-    if (this.acted && (await this.wordsNow(at, box)) !== "") return words;
+    // The box itself is asked now. One that does not tell is only added to at its end, before any write; once one ran it may hold what was written.
+    const said = await this.wordsNow(at, box);
+    if (said === null) return this.acted ? words : { text: "", read: false, exact: false, adds: true };
+    // One that answers words the read did not have has changed since; an empty one is asked again with the write itself, in one turn of the reader's line (`checked`).
+    if (said !== "") return words;
     return { text: "", read: true, exact: true, asks: true };
   }
 
@@ -2257,6 +2302,40 @@ export class ActHost {
   }
 
   /**
+   * Writes `text` into a box that does not tell what it holds
+   * (`BoxRead.adds`), by what the box itself counts (`append.ts`): only when
+   * it is empty (`empty`), after its last character (`end`), or over all of
+   * it (`all`), never with a key. A box that holds characters and was to be
+   * written only empty is refused with their count, for the operator to say
+   * which. One way, tried once, through the same check as any write and its
+   * lock; only the box's own count, grown by exactly the words, says it took;
+   * one that may have run is never tried again; with no way, the operator
+   * writes there.
+   */
+  private async writeSilent(kind: "fill" | "type", session: ReadSession, node: AdNode, held: BoxRead, text: string, way: AppendWay, request: ActRequest): Promise<ActResult> {
+    if (text === "" && way !== "all") return refused("read_failed", "The box does not tell what it holds, so Hide empties nothing there unless told to replace what it holds", "Run the same fill with `--replace` if the operator asked for the box to be emptied");
+    const appender = this.deps.appender;
+    const attempts: ActStepAttempt[] = [];
+    if (!appender || !node.bounds) return this.physicalWrite(kind, "The box does not tell what it holds, and no background way writes into it here; the operator writes there", attempts, session, node, text);
+    const { window } = session;
+    let added: Appended | null = null;
+    const run = this.written(session, node, held, async (_run, ms) => {
+      added = await appender.append(window, node.bounds!, text, way, ms);
+      if (added.outcome === "not_run" || added.outcome === "filled") throw new StepFailure({ outcome: "unsupported", detail: added.outcome === "filled" ? "filled" : added.why });
+      if (added.outcome === "unknown") throw new StepFailure({ outcome: "failed", detail: added.why });
+    });
+    // Judged by the box's own count, which one read after it does not change: it is read once, for what the answer shows.
+    const tried = await this.attempt(run, window, request.conversationId, async () => (added && addedWhole(added, way) ? SILENT_WRITTEN[way] : null), () => [0]);
+    const done = added as Appended | null;
+    if (done?.outcome === "filled") return replacesText({ count: done.count });
+    const step = SILENT_STEP[way];
+    attempts.push(attemptOf(step, tried, "written, and the box's count does not show the words whole"));
+    if (tried.observed) return this.ok(step, true, tried.observed, attempts, tried.after);
+    if (tried.error?.outcome === "unsupported") return this.physicalWrite(kind, "The box does not tell what it holds, and writing into it did not run; the operator writes there", attempts, tried.after, node, text);
+    return addUnknown();
+  }
+
+  /**
    * A write into a password box, which shows nothing of what it holds: each
    * way runs only while the one before it did not run at all (the app
    * refused it); one that ran ends the act, written but not read back, and
@@ -2318,6 +2397,7 @@ export class ActHost {
     if (into) {
       const fresh = await this.boxNow(session, into);
       if ("refusal" in fresh) return fresh.refusal;
+      if (fresh.held.adds) return keyIntoUnread();
       box = fresh;
     }
     // A key that may write goes to what has the focus as one checked turn too: refused once the focus moved, or went into a password box.

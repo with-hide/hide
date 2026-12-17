@@ -41,6 +41,10 @@ type FakeWorld = {
   /** What a box the read says nothing of answers when it is asked itself: its words, nothing (null), or it fails. */
   ownValue: "words" | "nothing" | "fails";
   asked: string[];
+  /** What an add at the end of a box does (`append.ts`): it adds, it does not run, or it may have run and is not told. */
+  appendMode: "added" | "not_run" | "unknown";
+  /** The words each add was given. */
+  appended: string[];
   scrolls: string[];
   /** Where each background wheel went. */
   wheelPoints: { x: number; y: number }[];
@@ -216,6 +220,8 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     writes: [],
     clears: [],
     ownValue: "nothing",
+    appendMode: "added",
+    appended: [],
     liveStates: ["focused"],
     getCost: 0,
     postMode: "kind",
@@ -544,6 +550,17 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     reader,
     stack: { read: async () => world.stack },
     winFallback,
+    appender: {
+      append: async (_window, _bounds, text, way) => {
+        world.appended.push(text);
+        if (world.appendMode === "not_run") return { outcome: "not_run", why: "kind" };
+        const before = world.fieldValue.length;
+        if (way === "empty" && before > 0) return { outcome: "filled", count: before };
+        world.fieldValue = way === "all" ? text : world.fieldValue + text;
+        return world.appendMode === "unknown" ? { outcome: "unknown", why: "write" } : { outcome: "added", before, after: world.fieldValue.length, units: text.length };
+      },
+      stop: async () => undefined,
+    },
     displays: () => [{ x: 0, y: 0, width: 1440, height: 900 }],
     log: { event: (name, fields) => events.push({ name, fields }) },
     sleep: async (ms) => void world.naps.push(ms),
@@ -565,6 +582,19 @@ const ok = (result: ActResult): Extract<ActResult, { status: "ok" }> => {
 };
 
 const refOf = (view: ActReadView, name: string): string => view.elements.find((element) => element.name === name)!.ref;
+
+/**
+ * The message box holding `words` Hide wrote itself for `conversationId`
+ * (which `type` adds after; a person's it does not), then the app as `world`
+ * says, with the counters of that first write cleared.
+ */
+const wroteFirst = async (harness: Harness, words: string, world: Partial<FakeWorld> = {}, conversationId = "thread:1"): Promise<Harness> => {
+  const read = ok(await harness.act({ conversationId, action: { kind: "read" } }));
+  ok(await harness.act({ conversationId, action: { kind: "fill", ref: refOf(read.read, "Message"), text: words } }));
+  harness.world.writes.length = 0;
+  Object.assign(harness.world, world);
+  return harness;
+};
 
 describe("ActHost", () => {
   // Review O6: an allowed screen step holds the one queue; a read sent meanwhile answers once it ended.
@@ -689,9 +719,9 @@ describe("ActHost", () => {
       ok(await typed.act({ conversationId: "thread:1", turn: 2, action: { kind: "type", text: "라" } }));
       expect((await filling(typed, "새 글", {}, 3)).status).toBe(code);
     }
-    // Words Hide typed after the operator's own leave the box theirs.
+    // Hide types nothing after the operator's own words, and the box stays theirs.
     const mixed = makeHarness({ fieldValue: "사람 글 " });
-    ok(await mixed.act({ conversationId: "thread:1", turn: 1, action: { kind: "type", text: "덧붙임" } }));
+    expect(await mixed.act({ conversationId: "thread:1", turn: 1, action: { kind: "type", text: "덧붙임" } })).toMatchObject({ code: "replaces_text" });
     expect(await filling(mixed, "새 글")).toMatchObject({ code: "replaces_text" });
   });
 
@@ -1089,7 +1119,8 @@ describe("ActHost", () => {
 
   it("builds a write over the whole box on its runs joined as written, spaces kept", async () => {
     const { act, world } = makeHarness({ fieldRuns: true, fieldValue: "앞 뒤", typeMode: "unsupported" });
-    expect(ok(await act({ conversationId: "thread:11", action: { kind: "type", text: "!" } }))).toMatchObject({ via: "set_value" });
+    const read = ok(await act({ conversationId: "thread:11", action: { kind: "read" } }));
+    expect(ok(await act({ conversationId: "thread:11", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "!", append: true } }))).toMatchObject({ via: "set_value" });
     expect(world.fieldValue).toBe("앞 뒤!");
   });
 
@@ -1195,7 +1226,8 @@ describe("ActHost", () => {
 
   it("stops a background write over the whole field when the operator changed the field meanwhile", async () => {
     const { act, world } = makeHarness({ fieldValue: "앞", typeMode: "unsupported", setValueMode: "silent_noop", editDuringSetValue: "사람이 고친 글" }, "win32");
-    expect(await act({ conversationId: "thread:11", action: { kind: "type", text: "뒤" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+    const read = ok(await act({ conversationId: "thread:11", action: { kind: "read" } }));
+    expect(await act({ conversationId: "thread:11", action: { kind: "fill", ref: refOf(read.read, "Message"), text: "뒤", append: true } })).toMatchObject({ status: "refused", code: "unconfirmed" });
     expect(world.msaaBounds).toEqual([]);
     expect(world.fieldValue).toBe("사람이 고친 글");
   });
@@ -1211,15 +1243,17 @@ describe("ActHost", () => {
     const { act, world } = makeHarness();
     ok(await act({ conversationId: "thread:11", action: { kind: "read" } }));
     world.fieldValue = "typed by the operator meanwhile";
-    expect(await act({ conversationId: "thread:11", action: { kind: "type", text: "!" } })).toMatchObject({ status: "ok", changed: true, via: "type_text" });
-    expect(world.typeRefs).toEqual(["@s2:e2"]);
-    expect(world.fieldValue).toBe("typed by the operator meanwhile!");
+    // The read now shows the operator's words, which Hide types nothing after.
+    const typed = await act({ conversationId: "thread:11", action: { kind: "type", text: "!" } });
+    expect(typed).toMatchObject({ status: "refused", code: "replaces_text" });
+    expect((typed as { message: string }).message).toContain("typed by the operator meanwhile");
+    expect([world.typeRefs, world.fieldValue]).toEqual([[], "typed by the operator meanwhile"]);
   });
 
   it("never writes over a field that changed while typing", async () => {
-    const { act, world } = makeHarness({ fieldValue: "앞", typeMode: "partial" });
+    const { act, world } = makeHarness({ typeMode: "partial" });
     expect(await act({ conversationId: "thread:11", action: { kind: "type", text: "뒤에 붙일 글" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
-    expect(world.fieldValue).toBe("앞뒤");
+    expect(world.fieldValue).toBe("뒤");
   });
 
   it("answers the host call on a system without an act host with unsupported_os", async () => {
@@ -1456,8 +1490,9 @@ describe("ActHost", () => {
         return [result.status === "refused" ? result.code : result.status, harness.world.typeRefs];
       };
       expect(await typing([{ states: ["selected"] }])).toEqual(["element_not_found", []]);
-      expect((await typing([{ states: ["focused"] }]))[1]).toEqual(["@x:name0"]);
-      expect((await typing([{}], "@x:name0"))[1]).toEqual(["@x:name0"]);
+      // A row's own box being edited, or named, is the box: its name is a person's words, which Hide types nothing after.
+      expect(await typing([{ states: ["focused"] }])).toEqual(["replaces_text", []]);
+      expect(await typing([{}], "@x:name0")).toEqual(["replaces_text", []]);
     });
 
     it("counts a box a page's row holds beside another, and takes a row's words alone for no message box", async () => {
@@ -1659,7 +1694,7 @@ describe("ActHost", () => {
     });
 
     it("writes nothing more once a read after a step failed, since the operator may have written there meanwhile", async () => {
-      const harness = makeHarness({ fieldValue: "ab", typeMode: "unsupported" });
+      const harness = await wroteFirst(makeHarness(), "ab", { typeMode: "unsupported" }, "thread:6");
       const read = ok(await harness.act({ conversationId: "thread:6", action: { kind: "read" } }));
       const typed = harness.world.snapshotSeq + 3;
       harness.world.change = () => {
@@ -1992,15 +2027,19 @@ describe("ActHost after a write and around drafts", () => {
     for (const window of windows) {
       harness.world.windows = [window];
       const picked: ActPicked = { app: "Slack", pid: window.pid, windowId: window.id, title: window.title };
+      // Each window's box starts empty: the fake world has one box for all of them.
+      harness.world.fieldValue = "";
       expect(await harness.act({ conversationId: "pane:h1:p1", picked, action: { kind: "type", text: "x" } })).toMatchObject({ status: "ok" });
     }
     const extra = { ...WINDOW_SLACK, id: "w-3000", pid: 4000 };
     harness.world.windows = [...windows, extra];
     const fresh: ActPicked = { app: "Slack", pid: extra.pid, windowId: extra.id, title: extra.title };
+    harness.world.fieldValue = "";
     expect(await harness.act({ conversationId: "pane:h1:p2", picked: fresh, action: { kind: "type", text: "x" } })).toMatchObject({ status: "refused", code: "busy" });
     expect(harness.events.some((event) => event.name === "ask.act.locks_full")).toBe(true);
     // One locked window closed: its lock goes, and the write finds room.
     harness.world.windows = [...windows.slice(1), extra];
+    harness.world.fieldValue = "";
     expect(await harness.act({ conversationId: "pane:h1:p2", picked: fresh, action: { kind: "type", text: "x" } })).toMatchObject({ status: "ok" });
   });
 
@@ -2022,7 +2061,7 @@ describe("ActHost after a write and around drafts", () => {
     expect([harness.world.typeRefs.length, harness.world.writes.length, harness.world.clickCalls.length]).toEqual([0, 0, 0]);
   });
 
-  it("writes typed text over the whole box only when it can rebuild the box's words", async () => {
+  it("writes added text over the whole box only when it can rebuild the box's words", async () => {
     const nested = makeHarness({
       browser: true,
       fieldValue: "x",
@@ -2034,7 +2073,7 @@ describe("ActHost after a write and around drafts", () => {
       },
     });
     await readNow(nested);
-    await nested.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "y" } });
+    await nested.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "y", append: true } });
     expect(nested.world.fieldValue).toBe("xy");
     const linked = makeHarness({
       browser: true,
@@ -2047,7 +2086,7 @@ describe("ActHost after a write and around drafts", () => {
       },
     });
     await readNow(linked);
-    expect(await linked.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "y" } })).toMatchObject({ status: "refused", code: "read_failed" });
+    expect(await linked.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "y", append: true } })).toMatchObject({ status: "refused", code: "read_failed" });
     expect([linked.world.fieldValue, linked.world.writes, linked.world.typeRefs]).toEqual(["x", [], []]);
   });
 
@@ -2181,16 +2220,10 @@ describe("ActHost after a write and around drafts", () => {
     }
     // Nor one in a read that stopped short, its own words given or not, at the first write over it or at the next.
     for (const from of ["typeRefs", "writes"] as const) {
-      const harness = makeHarness(
-        {
-          ...typesUnsupported,
-          setValueMode: "unsupported",
-          change: (snapshot) => {
-            snapshot.complete = harness.world[from].length === 0;
-          },
-        },
-        "win32",
-      );
+      const harness = await wroteFirst(makeHarness({}, "win32"), "ab", { typeMode: "unsupported", setValueMode: "unsupported" });
+      harness.world.change = (snapshot) => {
+        snapshot.complete = harness.world[from].length === 0;
+      };
       expect(await typeInto(harness)).toMatchObject({ status: "refused", code: "unconfirmed" });
       expect([harness.world.writes.length, harness.world.msaaBounds.length, harness.world.fieldValue]).toEqual([from === "writes" ? 1 : 0, 0, "ab"]);
     }
@@ -2199,25 +2232,17 @@ describe("ActHost after a write and around drafts", () => {
   });
 
   it("checks the box again before each later write: one turned read-only, or whose words became a link, is not written over", async () => {
-    const readonly = makeHarness({
-      ...typesUnsupported,
-      change: (snapshot) => {
-        if (readonly.world.typeRefs.length > 0) composer(snapshot).states = ["readonly"];
-      },
-    });
+    const readonly = await wroteFirst(makeHarness(), "ab", { typeMode: "unsupported" });
+    readonly.world.change = (snapshot) => {
+      if (readonly.world.typeRefs.length > 0) composer(snapshot).states = ["readonly"];
+    };
     expect(await typeInto(readonly)).toMatchObject({ status: "refused", code: "element_not_found" });
     expect([readonly.world.writes, readonly.world.fieldValue]).toEqual([[], "ab"]);
-    const linked = makeHarness(
-      {
-        ...typesUnsupported,
-        setValueMode: "unsupported",
-        change: (snapshot) => {
-          const box = composer(snapshot);
-          if (linked.world.writes.length > 0) Object.assign(box, { children: [{ role: "link", name: box.value }], value: "\n" });
-        },
-      },
-      "win32",
-    );
+    const linked = await wroteFirst(makeHarness({}, "win32"), "ab", { typeMode: "unsupported", setValueMode: "unsupported" });
+    linked.world.change = (snapshot) => {
+      const box = composer(snapshot);
+      if (linked.world.writes.length > 0) Object.assign(box, { children: [{ role: "link", name: box.value }], value: "\n" });
+    };
     expect(await typeInto(linked)).toMatchObject({ status: "refused", code: "unconfirmed" });
     expect(linked.world.msaaBounds).toEqual([]);
     // A fill's fallback too.
@@ -2235,10 +2260,10 @@ describe("ActHost after a write and around drafts", () => {
     expect(filled.world.msaaBounds).toEqual([]);
   });
 
-  it("adds typed text to the box's own words, hidden characters and all, and to a page's empty box", async () => {
+  it("types into an empty box, and never after words a person wrote, which it names back for `fill --append`", async () => {
     const hidden = makeHarness({ fieldValue: "a\u200bb", typeMode: "unsupported" });
-    expect(await typeInto(hidden)).toMatchObject({ status: "ok", via: "set_value" });
-    expect(hidden.world.fieldValue).toBe("a\u200bbz");
+    expect(await typeInto(hidden)).toMatchObject({ status: "refused", code: "replaces_text", nextAction: expect.stringContaining("--append") });
+    expect([hidden.world.fieldValue, hidden.world.writes, hidden.world.typeRefs]).toEqual(["a\u200bb", [], []]);
     const empty = makeHarness({ browser: true, typeMode: "unsupported" });
     expect(await typeInto(empty)).toMatchObject({ status: "ok", via: "set_value" });
     expect(empty.world.fieldValue).toBe("z");
@@ -2248,7 +2273,6 @@ describe("ActHost after a write and around drafts", () => {
     /** The composer as a box whose words are not read whole, from the `from`th read on. */
     const unread: Record<string, (box: AdNode) => void> = {
       "a box with a part cut": (box) => Object.assign(box, { children: [{ role: "statictext", value: "a" }], subtree_truncated: true }),
-      "a box that says nothing of what it holds": (box) => void delete box.value,
       "a box that holds a link": (box) => Object.assign(box, { value: "\n", children: [{ role: "link", name: "a" }] }),
     };
     /** The composer as a password box, as readers hand one. */
@@ -2260,8 +2284,8 @@ describe("ActHost after a write and around drafts", () => {
       "a box the system protects": (box) => Object.assign(box, { states: ["focused", "protected"] }),
     };
     /** Every way Hide writes, points a real step at a box or takes a key there. */
-    const tries = ({ world, events }: Harness) => [world.typeRefs, world.writes, world.clears, world.msaaBounds, world.focusCalls, world.pressCalls, events.filter((event) => event.fields.status === "needs_physical")];
-    const none = [[], [], [], [], [], [], []];
+    const tries = ({ world, events }: Harness) => [world.typeRefs, world.writes, world.clears, world.msaaBounds, world.focusCalls, world.pressCalls, world.appended, events.filter((event) => event.fields.status === "needs_physical")];
+    const none = [[], [], [], [], [], [], [], []];
     const writes = (world: FakeWorld) => world.typeRefs.length + world.writes.length + world.clears.length + world.msaaBounds.length;
 
     for (const [what, shape] of Object.entries(unread)) {
@@ -2342,12 +2366,47 @@ describe("ActHost after a write and around drafts", () => {
             const result = await harness.act({ ...conversation, action: action("@s1:e2") });
             return [result.status === "refused" ? result.code : result.status, harness.world.fieldValue, harness.world.writes.length + harness.world.typeRefs.length, harness.world.asked.length];
           };
-          expect(await say({ ownValue: "words" })).toEqual(["ok", "x", 1, 1]);
-          // It says nothing of itself, fails, or holds words the read did not give.
-          expect(await say({ ownValue: "nothing" })).toEqual(["read_failed", "", 0, 1]);
-          expect(await say({ ownValue: "fails" })).toEqual(["read_failed", "", 0, 1]);
+          // Asked before the write, and again with the write itself, in one turn of the reader's line.
+          expect(await say({ ownValue: "words" })).toEqual(["ok", "x", 1, 2]);
+          // It says nothing of itself, or fails: added at its end, never written over (the next test). It holds words the read did not give: it changed since.
+          expect(await say({ ownValue: "nothing" })).toEqual(["ok", "x", 0, 1]);
+          expect(await say({ ownValue: "fails" })).toEqual(["ok", "x", 0, 1]);
           expect(await say({ ownValue: "words", fieldValue: "초안" })).toEqual(["read_failed", "초안", 0, 1]);
         }
+      }
+    });
+
+    it("writes an empty box, refuses one that holds words saying what is there, and adds after or replaces them only as told, a box that does not tell what it holds included", async () => {
+      for (const platform of ["darwin", "win32"] as const) {
+        for (const silentBox of [true, false]) {
+          const box = (fieldValue: string): Harness => makeHarness({ fieldValue, typeMode: "unsupported", msaaMode: "ok", ...(silentBox ? { setValueMode: "unsupported", change: (snapshot) => void delete composer(snapshot).value } : {}) }, platform);
+          const fill = async (fieldValue: string, more: object = {}) => {
+            const harness = box(fieldValue);
+            await readNow(harness);
+            const result = await harness.act({ ...conversation, action: { kind: "fill", ref: "@s1:e2", text: "시험", ...more } });
+            return { result, value: harness.world.fieldValue };
+          };
+          const at = `${platform} ${silentBox ? "silent" : "read"}`;
+          // An empty box is written.
+          expect(await fill(""), at).toMatchObject({ result: { status: "ok" }, value: "시험" });
+          // One that holds words is refused, saying what is there (its words, or how many for a box that does not show them), and nothing is written.
+          const held = await fill("쓰던 글");
+          expect(held, at).toMatchObject({ result: { status: "refused", code: "replaces_text" }, value: "쓰던 글" });
+          expect((held.result as { message: string }).message, at).toContain(silentBox ? "4 characters" : JSON.stringify("쓰던 글"));
+          // Told how, it adds after them or replaces them.
+          expect(await fill("쓰던 글", { append: true }), at).toMatchObject({ result: { status: "ok" }, value: "쓰던 글시험" });
+          expect(await fill("쓰던 글", { replace: true }), at).toMatchObject({ result: { status: "ok" }, value: "시험" });
+        }
+        // A box that does not tell what it holds takes no key that may write or erase, and one whose write may have run is never written again blind.
+        const silent = (world: Partial<FakeWorld> = {}): Harness => makeHarness({ fieldValue: "", typeMode: "unsupported", setValueMode: "unsupported", focus: "field", ...world, change: (snapshot) => void delete composer(snapshot).value }, platform);
+        const keyed = silent({ fieldValue: "쓰던 글" });
+        await readNow(keyed);
+        expect(await keyed.act({ ...conversation, action: { kind: "press", key: "backspace" } })).toMatchObject({ status: "refused", code: "read_failed" });
+        expect([keyed.world.fieldValue, keyed.world.pressCalls]).toEqual(["쓰던 글", []]);
+        const unknown = silent({ appendMode: "unknown" });
+        await readNow(unknown);
+        expect(await unknown.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "시험" } })).toMatchObject({ status: "refused", code: "unconfirmed", nextAction: expect.stringContaining("screenshot") });
+        expect(unknown.world.appended).toEqual(["시험"]);
       }
     });
 
@@ -2719,22 +2778,21 @@ describe("ActHost after a write and around drafts", () => {
       ["   ", (box) => Object.assign(box, { children: [{ role: "statictext", value: box.value }], value: "\n" }), "   z", 1],
     ];
     for (const [fieldValue, shape, after, writes] of shapes) {
-      const harness = makeHarness({ fieldValue, typeMode: "unsupported", change: (snapshot) => shape(composer(snapshot)) });
-      // A password box goes by no name in a read: its ref is the read's own.
-      await typeInto(harness, "@s1:e2");
+      const harness = await wroteFirst(makeHarness(), fieldValue, { typeMode: "unsupported", change: (snapshot) => shape(composer(snapshot)) });
+      // A password box goes by no name in a read: its ref is the read's own, the second element of the latest read.
+      const view = await readNow(harness);
+      await harness.act({ ...conversation, action: { kind: "type", ref: view.elements.find((element) => element.ref.endsWith(":e2"))!.ref, text: "z" } });
       expect([harness.world.fieldValue, harness.world.writes.length]).toEqual([after, writes]);
     }
   });
 
   it("writes over no box whose insides show spaces its value does not have yet", async () => {
-    const harness = makeHarness({
-      ...typesUnsupported,
-      change: (snapshot) => {
-        // The operator adds two spaces once the typing failed: the page's runs show them, its value still the old words.
-        if (harness.world.typeRefs.length > 0 && harness.world.writes.length === 0) harness.world.fieldValue = "a  b";
-        Object.assign(composer(snapshot), { value: "ab", children: [{ role: "statictext", value: harness.world.fieldValue }] });
-      },
-    });
+    const harness = await wroteFirst(makeHarness(), "ab", { typeMode: "unsupported" });
+    harness.world.change = (snapshot) => {
+      // The operator adds two spaces once the typing failed: the page's runs show them, its value still the old words.
+      if (harness.world.typeRefs.length > 0 && harness.world.writes.length === 0) harness.world.fieldValue = "a  b";
+      Object.assign(composer(snapshot), { value: "ab", children: [{ role: "statictext", value: harness.world.fieldValue }] });
+    };
     await typeInto(harness);
     expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], "a  b"]);
   });
@@ -2742,14 +2800,11 @@ describe("ActHost after a write and around drafts", () => {
   // The recheck of 2026-12-15: the operator's edit showed in the value first, its runs still the old words.
   for (const [before, after] of [[" ", "   "], ["ab", "  "], ["ab", ""], ["ab", "a  b"], ["ab", "ab\n"]] as const) {
     it(`writes over no box whose value went from ${JSON.stringify(before)} to ${JSON.stringify(after)} while its insides still show the first`, async () => {
-      const harness = makeHarness({
-        typeMode: "unsupported",
-        fieldValue: before,
-        change: (snapshot) => {
-          if (harness.world.typeRefs.length > 0 && harness.world.writes.length === 0) harness.world.fieldValue = after;
-          Object.assign(composer(snapshot), { value: harness.world.fieldValue, children: [{ role: "statictext", value: before }] });
-        },
-      });
+      const harness = await wroteFirst(makeHarness(), before, { typeMode: "unsupported" });
+      harness.world.change = (snapshot) => {
+        if (harness.world.typeRefs.length > 0 && harness.world.writes.length === 0) harness.world.fieldValue = after;
+        Object.assign(composer(snapshot), { value: harness.world.fieldValue, children: [{ role: "statictext", value: before }] });
+      };
       await typeInto(harness);
       expect([harness.world.writes, harness.world.fieldValue]).toEqual([[], after]);
     });

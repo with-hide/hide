@@ -14026,7 +14026,19 @@
             "command": "app fill",
             "options": [
                 {
+                    "conflicts": [
+                        "--append"
+                    ],
                     "name": "--replace",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--replace"
+                    ],
+                    "name": "--append",
                     "required": false,
                     "requires": [],
                     "value": null
@@ -14374,7 +14386,7 @@
             "rest": null
         }
     ],
-    "digest": "sha256:ca9a3fe4be197c6f82680956a5372d6c6d7dd9c1193caac8a131f5ac586e370c",
+    "digest": "sha256:db06b95a80f5e87e2f3089a451ce96faeb381ac9c5781cb764a56b7d9a1d5a41",
     "envelopes": {
         "access": {
             "answer": "value",

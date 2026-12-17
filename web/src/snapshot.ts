@@ -3658,7 +3658,7 @@ export type DeskAgent = {
 export type DeskProfileRefusal = "gone" | "removing" | "signed_out" | "program";
 
 /** One profile of a Desk agent as a bot's box lists it (mission-132). */
-export type DeskAgentProfile = { id: string; name: string; refused: DeskProfileRefusal | null };
+export type DeskAgentProfile = { id: string; name: string; refused: DeskProfileRefusal | null; /** A message in it waits for its sign-in (the core's `desk_login_blocked`); absent while none does. */ login_blocked?: boolean };
 
 /** A file the operator sent to Desk's agent with a message (PRD desk-2-ui B41). */
 export type DeskAttachment = { name: string; bytes: number; path: string };

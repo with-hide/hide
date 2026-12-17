@@ -101,8 +101,8 @@ export type ActTargetSelector = {
 
 export type ActAction =
   | { kind: "read" }
-  /** `replace`: the operator asked for the words in the box to be replaced, or agreed to it. */
-  | { kind: "fill"; ref: string; text: string; replace?: true }
+  /** `replace`: the operator asked for the words in the box to be replaced, or agreed to it; `append`: added after them. With neither, only an empty box is written. */
+  | { kind: "fill"; ref: string; text: string; replace?: true; append?: true }
   /** `final`: the agent says the step is hard to undo, which can only add the question (`final.ts`). */
   | { kind: "click"; ref: string; final?: true }
   /**
@@ -494,8 +494,8 @@ function parseAction(value: unknown): ActAction | null {
       return { kind: "read" };
     case "fill":
       if (!isActRef(value.ref) || typeof value.text !== "string" || utf8Bytes(value.text) > ACT_MAX_TEXT_BYTES || hasStrayControl(value.text)) return null;
-      if (value.replace !== undefined && typeof value.replace !== "boolean") return null;
-      return { kind: "fill", ref: value.ref, text: value.text, ...(value.replace === true ? { replace: true as const } : {}) };
+      if (!isFlag(value.replace) || !isFlag(value.append) || (value.replace === true && value.append === true)) return null;
+      return { kind: "fill", ref: value.ref, text: value.text, ...(value.replace === true ? { replace: true as const } : {}), ...(value.append === true ? { append: true as const } : {}) };
     case "click": {
       if (!isFlag(value.final)) return null;
       const final = value.final ? { final: true as const } : {};

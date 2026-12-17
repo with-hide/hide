@@ -12,7 +12,7 @@ The headings after the table keep every section name and anchor this file had, s
 
 | Piece | Code |
 | --- | --- |
-| [Device admission, routing and the server's limits](relay-protocol/routing.md) | `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs` |
+| [Device admission, routing and the server's limits](relay-protocol/routing.md) | `hide-relay-protocol/src/admission.rs`, `hide-relay/src/server.rs`, `hide-relay/src/state.rs`, `hide-relay/src/limits.rs`, `hide-relay/src/event.rs`, `hided/src/mobile/pace.rs`, `web/src/mobile/acks.ts` |
 | [The push relay](relay-protocol/push.md) | `hide-relay/src/apns.rs`, `hide-relay/src/fcm.rs`, `hide-relay/src/limits.rs` |
 | [Encrypted sessions, files and the pairing QR](relay-protocol/sessions.md) | `hide-relay-protocol/src/noise.rs`, `hide-relay-protocol/src/frame.rs`, `hide-relay-protocol/src/qr.rs`, `hided/src/mobile/phone.rs` |
 | [Bot connections from another computer](relay-protocol/bot-connections.md) | `hide-relay-protocol/src/bot.rs`, `hided/src/mobile/bot_relay.rs`, `hided/src/bot_relay_cli.rs`, `hided/src/access_cli.rs`, `hided/src/desk_talk.rs`, `hide-core/src/agent_state/tally/phone/bot_thread.rs` |

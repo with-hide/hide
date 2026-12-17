@@ -46,6 +46,7 @@ impl Runtime {
                 id: profile.id.clone(),
                 name: profile.name.clone(),
                 refused: refusal(agent, profile),
+                login_blocked: false,
             })
             .collect();
         Some(listed)
@@ -594,6 +595,21 @@ pub(in crate::runtime::desk) mod tests {
             Some(false),
             "the built-in account reads as it did"
         );
+        // The bar says it of the refused profile, which its list reads signed in.
+        let bar_profile = |runtime: &Runtime| {
+            runtime
+                .snapshot
+                .desk
+                .as_ref()
+                .unwrap()
+                .agents
+                .iter()
+                .find(|agent| agent.id == AdapterId::CLAUDE)
+                .and_then(|agent| agent.profiles.as_ref())
+                .and_then(|profiles| profiles.iter().find(|one| one.id == "p-work"))
+                .map(|one| (one.refused, one.login_blocked))
+        };
+        assert_eq!(bar_profile(&runtime), Some((None, true)));
 
         // A thread in the built-in account is not held by the profile's sign-in.
         assert!(event(
@@ -607,6 +623,7 @@ pub(in crate::runtime::desk) mod tests {
 
         assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         assert_eq!(blocked(&runtime, 1), None);
+        assert_eq!(bar_profile(&runtime), Some((None, false)));
     }
 
     /// A reply can wait for its account. A signed-out profile still
