@@ -430,8 +430,7 @@ impl Runtime {
                     if !hotkey
                         || !self.desk.threads.line(thread).is_some_and(|line| {
                             line.source == Some(source)
-                                && self.desk.threads.recorded_bot(thread)
-                                    == Some(bot.as_str())
+                                && self.desk.threads.recorded_bot(thread) == Some(bot.as_str())
                         })
                     {
                         return Err("invalid_request");
@@ -3422,7 +3421,10 @@ pub(super) mod tests {
         );
         let fresh = json!({"send": {"text": "새 대화", "source": "hotkey", "new_conversation": true, "intent": "k4"}});
         let made = call(&mut runtime, fresh.clone()).unwrap();
-        assert_eq!(made["thread"], 2, "a new conversation is a thread of its own");
+        assert_eq!(
+            made["thread"], 2,
+            "a new conversation is a thread of its own"
+        );
         assert_eq!(
             call(&mut runtime, fresh).unwrap(),
             made,
