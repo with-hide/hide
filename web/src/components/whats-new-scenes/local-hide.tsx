@@ -90,9 +90,9 @@ export function LocalHideScene({ at }: SceneProps) {
     <div ref={scene} className={cn("relative flex gap-lg overflow-hidden bg-background p-lg text-foreground", STAGE_SHAPE)} data-whats-new-scene="local-hide" data-scene-beat={beatOf(at)} aria-hidden inert>
       <style>{SCENE_CSS}</style>
       {/* This computer: its AI tools and Hide, one boundary around them. */}
-      <section className="flex min-w-0 flex-1 flex-col gap-md rounded-xl border border-dashed border-muted-foreground p-lg" data-scene-side="local">
+      <section className="flex min-w-0 flex-1 flex-col gap-md rounded-xl border border-dashed border-muted-foreground p-md" data-scene-side="local">
         <SideHead name={t("whatsNewScene.localHide.thisComputer")} note={t("whatsNewScene.localHide.whole")} />
-        <div className="flex justify-around">
+        <div className="grid grid-cols-4 gap-xs">
           {told.tools.map((tool) => <ToolTile key={tool.name} tool={tool} at={at} />)}
         </div>
         <div className="flex min-h-0 flex-1 items-end justify-center pt-xl">
@@ -117,19 +117,22 @@ export function LocalHideScene({ at }: SceneProps) {
         </div>
       </section>
       {/* Outside this computer: the assistants on a bot connection, to one bot alone. */}
-      <section className="flex w-max shrink-0 flex-col justify-end gap-lg pb-xxl" data-scene-side="outside">
+      <section className="flex w-max shrink-0 flex-col justify-end gap-lg px-lg pb-xxl" data-scene-side="outside">
         <SideHead name={t("externalTools.dialog.outside")} note={`${t("externalTools.mode.bot")} · ${t("whatsNewScene.connections.onlyBot")}`} />
         <div className="flex items-center gap-sm" data-scene-assistant="pickle" data-scene-assistant-lit={reached ? "true" : "false"}>
           <Icon src={pickleIcon} lit={reached} data-scene-link-from="true" />
           <span className="text-body font-semibold">{told.pickle}</span>
           {reached ? <StatusMark mark="going" /> : null}
         </div>
-        {told.others.map((other) => (
-          <div key={other.name} className="flex items-center gap-sm opacity-(--opacity-dimmed)" data-scene-assistant={other.name}>
-            <Icon src={other.icon} lit={false} />
-            <span className="text-body text-muted-foreground">{other.name}</span>
-          </div>
-        ))}
+        {/* Room under Pickle for its line's 봇 연결, set under Pickle where the line starts, clear of the others' icons. */}
+        <div className="mt-xxl flex flex-col gap-lg">
+          {told.others.map((other) => (
+            <div key={other.name} className="flex items-center gap-sm opacity-(--opacity-dimmed)" data-scene-assistant={other.name}>
+              <Icon src={other.icon} lit={false} />
+              <span className="text-body text-muted-foreground">{other.name}</span>
+            </div>
+          ))}
+        </div>
       </section>
       {/* The lines: each tool to the whole square; Pickle across the boundary to the 봇 part alone. */}
       {lines.length > 0 ? (
@@ -141,7 +144,7 @@ export function LocalHideScene({ at }: SceneProps) {
         </svg>
       ) : null}
       {pickleLine ? (
-        <span className={cn("pointer-events-none absolute whitespace-nowrap rounded-sm bg-background px-xs pt-xs text-caption font-semibold", reached ? "text-foreground" : "text-muted-foreground")} style={{ left: `${pickleLine.x2}%`, top: `${pickleLine.y2}%` }} data-scene-link-label="true">{t("externalTools.mode.bot")}</span>
+        <span className={cn("pointer-events-none absolute whitespace-nowrap pt-xl text-caption font-semibold", reached ? "text-foreground" : "text-muted-foreground")} style={{ left: `${pickleLine.x1}%`, top: `${pickleLine.y1}%` }} data-scene-link-label="true">{t("externalTools.mode.bot")}</span>
       ) : null}
     </div>
   );
@@ -186,10 +189,10 @@ function SideHead({ name, note }: { name: string; note: string }) {
 function ToolTile({ tool, at }: { tool: Tool; at: number }) {
   const landed = at >= tool.lands;
   return (
-    <div className="flex flex-col items-center gap-xxs" data-scene-tool={tool.name} data-scene-tool-landed={landed ? "true" : "false"}>
+    <div className="flex min-w-0 flex-col items-center gap-xxs text-center" data-scene-tool={tool.name} data-scene-tool-landed={landed ? "true" : "false"}>
       <Icon src={tool.icon} lit={litAt(at, tool.lands)} />
       <span className="text-caption text-subtle-foreground">{tool.name}</span>
-      <span className={cn("text-body font-semibold", landed ? "wns-fade text-foreground" : "invisible")} data-scene-result={tool.name}>{tool.result}</span>
+      <span className={cn("break-keep text-body font-semibold leading-tight", landed ? "wns-fade text-foreground" : "invisible")} data-scene-result={tool.name}>{tool.result}</span>
     </div>
   );
 }
