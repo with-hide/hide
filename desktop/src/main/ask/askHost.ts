@@ -1236,8 +1236,7 @@ export class AskHost {
         platform: process.platform,
         coords: session.coords,
         pointer: session.pointer,
-        choosing: session.place === null && session.face,
-        // The pick shows (the dim) from the press: on macOS once the screen's picture has begun, as the face did.
+        // The pick shows (the face and the dim) from the press: on macOS once the screen's picture has begun.
         shown: session.face || session.target !== null,
         windows: session.windows ?? [],
         // An early click has no window to clear yet, so nothing dims for it.

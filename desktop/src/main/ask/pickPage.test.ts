@@ -48,15 +48,14 @@ const state = (session: string, target = [100, 100, 400, 300], extra: Record<str
   dark: false,
   platform: "darwin",
   pointer: null as { x: number; y: number } | null,
-  choosing: false,
   shown: true,
   windows: [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat" }],
   target: { kind: "window", windowId: "w-1", rect: { x: target[0], y: target[1], width: target[2], height: target[3] }, tag: "Chat · 앱 전체 · 고름" } as { kind: string; windowId: string; rect: object; tag: string } | null,
-  words: { window: "누르면 앱 전체", face: "무엇을 볼까요?" },
+  words: { window: "누르면 앱 전체" },
   ...extra,
 });
 /** The press as the host first draws it: the pointer still, nothing listed and nothing picked. */
-const pressed = (extra: Record<string, unknown> = {}) => state("p1", undefined, { pointer: { x: 300, y: 200 }, choosing: true, windows: [], target: null, ...extra });
+const pressed = (extra: Record<string, unknown> = {}) => state("p1", undefined, { pointer: { x: 300, y: 200 }, windows: [], target: null, ...extra });
 
 describe("the pick overlay page", () => {
   // Round 2: a window's frame arriving redrew the pick while the operator dragged, and the drag was lost.
@@ -169,13 +168,6 @@ describe("the pick overlay page", () => {
     }
   });
 
-  it("says only its question beside Hide's face", () => {
-    const page = loadPage();
-    page.state(pressed());
-    expect(page.elements.get("face-words")!.textContent).toBe("무엇을 볼까요?");
-    expect(page.elements.has("face-whole")).toBe(false);
-  });
-
   // Review S5: the pointer moved to another display or over the small window, and the outline stayed, or came back with a late tree.
   it("drops its outline when the pointer leaves this display's overlay, and a later redraw does not bring it back", () => {
     const page = loadPage();
@@ -200,19 +192,19 @@ describe("the pick overlay page", () => {
     expect(page.sent).toEqual([["outline", 700, 200, "w-2"], ["outline", 300, 200, "w-1"], ["outline", 0, 0, null]]);
   });
 
-  // The face first (operator, 2026-12-15).
-  it("stands Hide's face beside a still pointer and outlines what is under it once listed", () => {
+  // The face first (operator, 2026-12-15); with the card open at the press it stands for as long as a press here picks,
+  // a pick standing or not, and says nothing (operator, 2026-12-17: it had gone).
+  it("stands Hide's face beside a still pointer while the pick shows, picked or not, and outlines what is under it once listed", () => {
     const page = loadPage();
     page.state(pressed());
     const face = page.elements.get("face")!;
-    expect([face.hidden, face.style.translate, page.elements.get("face-words")!.textContent]).toEqual([false, "316px 218px", "무엇을 볼까요?"]);
+    expect([face.hidden, face.style.translate]).toEqual([false, "316px 218px"]);
     expect(page.sent).toEqual([["outline", 300, 200, null]]);
     page.state(pressed({ windows: state("p1").windows }));
     expect(page.elements.get("hover")!.hidden).toBe(false);
     expect(page.sent.at(-1)).toEqual(["outline", 300, 200, "w-1"]);
-    // Picked, the face is gone.
     page.state(state("p1", undefined, { pointer: { x: 300, y: 200 } }));
-    expect(face.hidden).toBe(true);
+    expect(face.hidden).toBe(false);
   });
 
   // The pick seen at once, and the pick told apart from what a click would narrow to (operator, 2026-12-17).
@@ -248,13 +240,13 @@ describe("the pick overlay page", () => {
 
     it("before the face may show (macOS, while the screen's picture begins) draws no dim, since it would be in the picture", () => {
       const page = loadPage();
-      page.state(pressed({ choosing: false, shown: false }));
-      expect([dims(page), page.elements.get("face")!.hidden]).toEqual([[], true]);
+      page.state(pressed({ shown: false }));
+      expect([dims(page), page.elements.get("face")!.hidden, page.rootDataset.dimmed]).toEqual([[], true, "false"]);
       page.state(pressed());
-      expect(dims(page)).toEqual([[0, 0, 1280, 800]]);
-      // An early click unfolds the small window before the list is in: the press stays dimmed until its pick is drawn.
-      page.state(pressed({ choosing: false }));
-      expect(dims(page)).toEqual([[0, 0, 1280, 800]]);
+      // The dim fades in from here (pick.css, `data-dimmed`), and goes with the pick.
+      expect([dims(page), page.rootDataset.dimmed]).toEqual([[[0, 0, 1280, 800]], "true"]);
+      page.state(null);
+      expect([dims(page), page.rootDataset.dimmed]).toEqual([[], "false"]);
     });
 
     it("a full-screen window: nothing outside it to dim, so it is outlined at the screen's edge and tagged inside", () => {
@@ -316,7 +308,7 @@ describe("the pick overlay page", () => {
     page.state(pressed());
     page.mouse("mousedown", 300, 200);
     page.mouse("mousemove", 400, 260);
-    expect(page.elements.get("face")!.dataset.dragging).toBe("true");
+    expect(page.elements.get("face")!.hidden).toBe(false);
     page.mouse("mouseup", 400, 260);
     page.mouse("mousedown", 50, 50);
     page.mouse("mouseup", 50, 50);
@@ -366,7 +358,6 @@ describe("the pick overlay page", () => {
     const t = ((key: string, values?: Record<string, string>) => {
       const map: Record<string, string> = {
         "native.pick.window": "누르면 앱 전체",
-        "native.pick.face": "무엇을 볼까요?",
       };
       if (key === "native.pick.windowPicked") return `${values!.app} · 앱 전체 · 고름`;
       return map[key] ?? key;
@@ -380,14 +371,13 @@ describe("the pick overlay page", () => {
       coords: scale150,
       pointer: { x: 2000, y: 10 },
       shown: true,
-      choosing: false,
       windows: [win],
       target: { kind: "window", window: win },
       cardAbove: false,
       t,
     });
     expect(overlay.target!.tag).toBe("Aside · 앱 전체 · 고름");
-    expect(overlay.words).toEqual({ window: "누르면 앱 전체", face: "무엇을 볼까요?" });
+    expect(overlay.words).toEqual({ window: "누르면 앱 전체" });
     // The pointer stood on another display.
     expect(overlay.pointer).toBeNull();
     // The window alone, in DIPs: no element of it goes to the page.

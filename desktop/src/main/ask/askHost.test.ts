@@ -156,7 +156,7 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
   const ask = () => world.windows.find((window) => String(window.options.webPreferences && (window.options.webPreferences as { preload: string }).preload).endsWith("ask-preload.js"))!;
   const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { state: string; pick: number; folded: boolean; picking: boolean; target: { app: string; kind: string } | null; bundle: { pieces: { text: string }[] } | null });
   const overlay = () => world.windows.filter((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pick-preload.js") && !window.destroyed).at(-1)!;
-  const drawn = () => overlay().sent.filter(([channel]) => channel === PICK_STATE_CHANNEL).map(([, state]) => state as { choosing: boolean; windows: unknown[]; target: { kind: string; windowId: string } | null; pointer: unknown });
+  const drawn = () => overlay().sent.filter(([channel]) => channel === PICK_STATE_CHANNEL).map(([, state]) => state as { windows: unknown[]; target: { kind: string; windowId: string } | null; pointer: unknown });
   // A click names the window the overlay outlined there, as the page sends it.
   const click = (x: number, y: number, window: string | null = null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "click", x, y, window);
   const drag = (x: number, y: number, x2: number, y2: number) => {
@@ -227,7 +227,7 @@ describe("a press", () => {
     await flush();
     // The list names the app in front, and nothing is picked or read for it: a click or a drag picks.
     expect(updates().at(-1)).toMatchObject({ state: "choosing", pick: 0, target: null });
-    expect(drawn().at(-1)).toMatchObject({ choosing: false, target: null, pointer: { x: 300, y: 250 } });
+    expect(drawn().at(-1)).toMatchObject({ shown: true, target: null, pointer: { x: 300, y: 250 } });
     expect(order).toEqual([]);
     pageDrew("an earlier press");
     expect(ask().opacity).toBe(0);
@@ -439,7 +439,7 @@ describe("a press", () => {
       expect([before, ask().focused, drawn().at(-1)!.target?.windowId ?? null]).toEqual([before, false, { nothing: null, region: "w-2", behind: "w-3" }[before]]);
       if (before === "region") expect(ask().bounds).toEqual(place);
       // The card stays open where the press opened it.
-      expect([before, last.folded, drawn().at(-1)!.choosing]).toEqual([before, false, false]);
+      expect([before, last.folded]).toEqual([before, false]);
       host.cool();
     }
   });

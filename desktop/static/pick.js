@@ -1,20 +1,20 @@
 // The pick overlay's page, one per display (Ask with a hotkey, Doop redesign ①).
 // The host sends what to draw: this display's bounds, theme and OS, where the
-// pointer was at the press, whether the operator still chooses (Hide's face
-// stands beside the pointer then), the windows front to back, and the picked
-// target, all in screen DIPs. The windows and the target come after the press: until then the page
+// pointer was at the press, whether the pick shows yet, the windows front to
+// back, and the picked target, all in screen DIPs. The windows and the target come after the press: until then the page
 // draws the face alone and takes a press or a drag all the same. A null state
 // ends the pick: the page draws nothing and says so (`cleared`), and the same
-// page draws the next one. From the first state that shows the face or a pick,
-// every display dims but what is outlined at the pointer, so the person sees at
-// once that the pick is on; the state before that (macOS, until the screen's
+// page draws the next one. From the first state that shows the pick, Hide's
+// face stands beside the pointer and every display dims a little, fading in,
+// but what is outlined at the pointer, so the person sees that a press here
+// picks without the screen going dark; the state before that (macOS, until the screen's
 // picture has begun) draws nothing, since anything drawn then is in the picture. The page
 // draws the face, the hover, the dim and the live drag cutout locally at 60fps with zero OS calls, and tells the host
 // each change of the window it outlines, the start of a drag, a click, with the id of the window it outlined there,
 // or a finished drag, in screen DIPs. The keyboard never comes here: the window cannot be focused, and Escape is the
 // host's.
 // A pick is a whole window or a dragged region, nothing inside a window: the pointer outlines, and a click picks, the
-// window under it, lightly tinted with the rest of the screen dimmed, while nothing is picked and while a pick stands
+// window under it, lightly tinted with the rest of the screen lightly dimmed, while nothing is picked and while a pick stands
 // alike, so another window replaces the pick in one click. A drag picks a region at any time. The overlay takes every
 // click while it is up, so the app under it never sees one.
 "use strict";
@@ -31,7 +31,7 @@ let press = null;
 let lastPoint = null;
 /** The window id last told to the host as outlined (null for none), "" before the first. */
 let told = "";
-/** This press has shown the face or a pick, so the screen dims from here until the pick ends. */
+/** This press has shown the pick, so the face stands at the pointer and the screen dims from here until the pick ends. */
 let pickShown = false;
 /** The window outlined whole at the pointer, which stays clear of the dim while nothing is picked. */
 let hovered = null;
@@ -43,7 +43,6 @@ const hoverLabel = document.getElementById("hover-label");
 const drag = document.getElementById("drag");
 const dragLabel = document.getElementById("drag-label");
 const face = document.getElementById("face");
-const faceWords = document.getElementById("face-words");
 const dims = ["top", "bottom", "left", "right"].map((side) => document.getElementById(`dim-${side}`));
 
 /**
@@ -84,6 +83,12 @@ function dimAround(clear) {
 
 function undim() {
   for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
+}
+
+/** Whether this press shows the pick: the dim fades in from the first state that does (`pick.css`), and goes at once at its end. */
+function setShown(on) {
+  pickShown = on;
+  if (document.documentElement && document.documentElement.dataset) document.documentElement.dataset.dimmed = on ? "true" : "false";
 }
 
 function setDims(clear) {
@@ -186,11 +191,9 @@ function region(from, to) {
   return { x: Math.min(from.x, to.x), y: Math.min(from.y, to.y), width: Math.abs(to.x - from.x), height: Math.abs(to.y - from.y) };
 }
 
-/** Draws Hide's face beside the pointer while the operator chooses, and alone while they drag; with the pointer on another display it is drawn there. */
+/** Draws Hide's face beside the pointer while the pick shows, a pick standing or not; with the pointer on another display it is drawn there. */
 function drawFace() {
-  const dragging = Boolean(press && press.dragging);
-  const shown = Boolean(lastPoint) && (dragging || state.choosing);
-  face.dataset.dragging = dragging ? "true" : "false";
+  const shown = Boolean(lastPoint) && pickShown;
   face.hidden = !shown;
   if (!shown) return;
   const x = lastPoint.x - state.display.x;
@@ -244,7 +247,7 @@ function clear() {
   press = null;
   lastPoint = null;
   told = "";
-  pickShown = false;
+  setShown(false);
   hovered = null;
   for (const element of [target, targetTag, hover, hoverLabel, drag, dragLabel, face]) element.hidden = true;
   undim();
@@ -260,12 +263,11 @@ window.hidePick.onState((next) => {
     press = null;
     lastPoint = next.pointer;
     told = "";
-    pickShown = false;
+    setShown(false);
     hideHover();
   }
   state = next;
-  if (next.shown) pickShown = true;
-  faceWords.textContent = next.words.face;
+  if (next.shown && !pickShown) setShown(true);
   if (document.documentElement) {
     if (document.documentElement.classList) document.documentElement.classList.toggle("dark", Boolean(next.dark));
     if (document.documentElement.dataset) document.documentElement.dataset.platform = next.platform || "";

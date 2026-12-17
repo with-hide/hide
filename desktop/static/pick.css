@@ -1,7 +1,7 @@
 /* The pick overlay (Ask with a hotkey, Doop redesign ①, the face first: approved prototype 2026-12-15; the pick seen
    at once, and a pick only ever a whole window or a dragged region: operator 2026-12-17):
-   - OS theme matching via `.dark` on `<html>` (Light scrim 0.32, Dark scrim 0.6), which dims all but the window under
-     the pointer from the face's first frame, and all but the pick once there is one
+   - OS theme matching via `.dark` on `<html>`; a light dim (the scrim at `--pick-dim`) fades in with the card's unfold
+     over all but the window under the pointer from the face's first frame, and all but the pick once there is one
    - Hovered window: --primary --pick-hover-edge border + --primary at --opacity-subtle-fill + quiet PickTag; a window
      that fills its display is tinted whole, its edge just inside the screen's
    - Picked window: 2px --primary border around it, drawn inside the screen's edge where it reaches one (--radius-lg on macOS, --radius-md on Windows) + primary PickTag inside its bottom left
@@ -12,7 +12,10 @@
   --pick-hover-edge: 1.5px;
   --pick-tag-height: 20px;
   /* Hide's face beside the pointer. */
-  --pick-face: 26px;
+  --pick-face: 22px;
+  /* How much of the scrim the overlay dims with: about 10% black in dark, 5% in light. The press no longer asks for a
+     pick, so the screen only darkens a little (operator 2026-12-17: the full scrim covered the screen too darkly). */
+  --pick-dim: 0.17;
 }
 
 html,
@@ -33,7 +36,13 @@ body {
 .dim {
   position: fixed;
   background: var(--scrim);
+  opacity: 0;
+  transition: opacity calc(var(--motion-ask-unfold) * 1s) ease-out;
   pointer-events: none;
+}
+
+html[data-dimmed="true"] .dim {
+  opacity: var(--pick-dim);
 }
 
 #target {
@@ -113,17 +122,15 @@ html[data-platform="win32"] #hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* Hide's face beside the pointer, over everything else the overlay draws; with the words while the operator chooses,
-   alone while they drag. `translate` moves it and `scale` pops it, so the one never restarts the other. */
+/* Hide's face beside the pointer while the overlay is up, over everything else it draws: a press here picks. `translate`
+   moves it and `scale` pops it, so the one never restarts the other. */
 #face {
   position: fixed;
   top: 0;
   left: 0;
   box-sizing: border-box;
   display: flex;
-  align-items: center;
-  gap: var(--spacing-sm);
-  padding: var(--spacing-xs) var(--spacing-md) var(--spacing-xs) var(--spacing-xs);
+  padding: var(--spacing-xs);
   border-radius: 999px;
   background: var(--popover);
   color: var(--foreground);
@@ -145,15 +152,6 @@ html[data-platform="win32"] #hover {
   border-radius: 999px;
 }
 
-#face[data-dragging="true"] {
-  padding: var(--spacing-xs);
-  animation: none;
-}
-
-#face[data-dragging="true"] span {
-  display: none;
-}
-
 @keyframes face-pop {
   from {
     scale: 0.3;
@@ -164,5 +162,9 @@ html[data-platform="win32"] #hover {
 @media (prefers-reduced-motion: reduce) {
   #face {
     animation: none;
+  }
+
+  .dim {
+    transition: none;
   }
 }

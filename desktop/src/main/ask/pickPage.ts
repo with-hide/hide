@@ -36,14 +36,12 @@ export type OverlayState = {
   platform: NodeJS.Platform;
   /** Where the pointer was at the press, when that was on this display: no move tells the page of a pointer that stands still. */
   pointer: Point | null;
-  /** Nothing is picked and the small window is folded: Hide's face stands beside the pointer. */
-  choosing: boolean;
-  /** The pick shows: the screen dims from the press (on macOS once the screen's picture has begun), the windows outlined. */
+  /** The pick shows: Hide's face stands at the pointer and the screen dims a little from the press (on macOS once the screen's picture has begun), the windows outlined. */
   shown: boolean;
   windows: OverlayWindow[];
   target: OverlayTarget | null;
   /** A window's outline's words after its app (`native.pick.window`) and the face's question. */
-  words: { window: string; face: string };
+  words: { window: string };
 };
 
 function overlayTarget(target: PickTargetState, tagBelow: boolean, coords: Coords, t: TFunction<"translation">): OverlayTarget {
@@ -63,7 +61,6 @@ export function buildOverlayState(input: {
   coords: Coords;
   /** The pointer at the press, in screen DIPs. */
   pointer: Point;
-  choosing: boolean;
   shown: boolean;
   windows: readonly PickWindow[];
   target: PickTargetState | null;
@@ -71,17 +68,16 @@ export function buildOverlayState(input: {
   cardAbove: boolean;
   t: TFunction<"translation">;
 }): OverlayState {
-  const { session, display, dark, platform, coords, pointer, choosing, shown, windows, target, cardAbove, t } = input;
+  const { session, display, dark, platform, coords, pointer, shown, windows, target, cardAbove, t } = input;
   return {
     session,
     display,
     dark,
     platform,
     pointer: holds(display, pointer) ? pointer : null,
-    choosing,
     shown,
     windows: windows.map((window) => ({ id: window.id, rect: coords.toDip(window.bounds), app: window.app_name })),
     target: target && overlayTarget(target, cardAbove, coords, t),
-    words: { window: t("native.pick.window"), face: t("native.pick.face") },
+    words: { window: t("native.pick.window") },
   };
 }
