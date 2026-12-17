@@ -3193,8 +3193,8 @@ pub(super) mod tests {
             "desk_select",
             json!({"thread": 1, "agent": "hermes"})
         ));
-        // The held message goes with the new pick, at once or on `다시 시작`.
-        event(&mut runtime, "desk_restart", json!({"thread": 1}));
+        // The held message goes with the new pick at once: a stop of the
+        // old agent does not hold a line another agent is chosen for.
         let again = sent(&received);
         assert_eq!((again.adapter, again.text.as_str()), (hermes, "next"));
         let seat = runtime.desk.seats.of(1).expect("the thread's seat");
