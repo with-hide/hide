@@ -53,7 +53,7 @@ export function AddedAgentsGroup({ device, actions }: { device: Device; actions:
             {t("agents.added.add")}
           </Button>
         }
-        empty={rows.length === 0 && definitions.unreadable === null ? (
+        empty={rows.length === 0 && definitions.unreadable === null && removed === null ? (
           <div className="rounded-md border border-border bg-card px-md py-sm">
             <Note data-agents-added-empty="true">{t("agents.added.empty")}</Note>
           </div>

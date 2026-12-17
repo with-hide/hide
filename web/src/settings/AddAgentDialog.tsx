@@ -31,7 +31,7 @@ export function AddAgentDialog({ actions, onClose }: { actions: Actions; onClose
   const ready = name.trim() !== "";
   const prompt = addAgentPrompt(ready ? name : t("agents.add.name"), t);
   // One press's retry key: the same words asked again converge on the thread the first ask made.
-  const intent = useMemo(() => crypto.randomUUID(), [prompt]); // eslint-disable-line react-hooks/exhaustive-deps
+  const intent = useMemo(() => (prompt ? crypto.randomUUID() : ""), [prompt]);
   const send = async () => {
     if (!ready || busy) return;
     setBusy(true);
