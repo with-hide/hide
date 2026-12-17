@@ -1181,6 +1181,20 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     host.cool();
   });
 
+  // Operator, 2026-12-18: the small window came up and went with Hide's main window.
+  it("folds the small window into the desk Hide when another window of Hide's takes the keyboard, the desk Hide staying", async () => {
+    const { host, updates, ask, pageDrew } = setup({ focus: true });
+    host.warm();
+    host.otherWindowFocused();
+    pressDesk();
+    await flush();
+    pageDrew(updates().at(-1)!.session);
+    expect(ask().visible).toBe(true);
+    host.otherWindowFocused();
+    expect([ask().visible, desk()!.visible, said()!.pose]).toEqual([false, true, "rest"]);
+    host.cool();
+  });
+
   // Operator, 2026-12-18: checked again, the desk Hide stood as an empty window, its page told nothing after the null.
   it("draws Hide again when it is put back on the screen", () => {
     const { host } = setup();

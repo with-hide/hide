@@ -92,6 +92,10 @@ if (!app.requestSingleInstanceLock()) {
   // Settings › Labs' switch, and the app menu's and the tray's while it is on; null on a system without the feature. Every part of the feature asks this one whether it is on.
   let askSwitch: AskSwitch | null = null;
   const askOn = () => askSwitch?.on ?? false;
+  // A window of Hide's own that is none of Hide & Peek's took the keyboard: the small window folds into the desk Hide.
+  app.on("browser-window-focus", (_event, window) => {
+    if (ask && !ask.owns(window) && !ask.isSmall(window) && !(mini?.owns(window) ?? false) && !(arrow?.owns(window) ?? false)) ask.otherWindowFocused();
+  });
   const lastWindowCheck = watchLastWindow(app, () => BrowserWindow.getAllWindows(), (window) => (ask?.owns(window) ?? false) || (mini?.owns(window) ?? false) || (arrow?.owns(window) ?? false), () => staysWithoutWindow(process.platform, askOn()), () => host.installOnWindowClose(), () => app.quit());
 
   // Ask with a hotkey (D1, D5): the reader the app ships, the switch, and the session they drive; none on a system without the feature.

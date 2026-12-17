@@ -9,7 +9,7 @@ describe("keeping Hide behind a pressed window", () => {
     for (const platform of ["darwin", "win32", "linux"] as const) {
       const loads: string[] = [];
       const told: number[] = [];
-      const keep = keepBehind(platform, "/app/dist", { event: () => undefined }, (file) => (loads.push(file), { preventActivation: (handle: Buffer) => (told.push(handle[0]!), true) }));
+      const keep = keepBehind(platform, "/app/dist", { event: () => undefined }, (file) => (loads.push(file), { standApart: (handle: Buffer) => (told.push(handle[0]!), true) }));
       keep(window(1));
       keep(window(2));
       expect([platform, loads, told]).toEqual(platform === "darwin" ? [platform, ["/app/dist/hide-window.node"], [1, 2]] : [platform, [], []]);
@@ -25,7 +25,7 @@ describe("keeping Hide behind a pressed window", () => {
     });
     missing(window(1));
     missing(window(2));
-    const refused = keepBehind("darwin", "/app/dist", log, () => ({ preventActivation: () => false }));
+    const refused = keepBehind("darwin", "/app/dist", log, () => ({ standApart: () => false }));
     refused(window(3));
     expect(logged).toEqual(["load", "window"]);
   });
