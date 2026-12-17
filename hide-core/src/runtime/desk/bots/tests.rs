@@ -2186,6 +2186,67 @@ fn a_bot_keeps_an_agent_that_is_off_and_is_never_moved_to_one() {
     );
 }
 
+/// Verify round 1 of mission-164: a kind is any well-formed text now, so a
+/// new bot, an edit or a box's pick could name one no agent is listed for,
+/// also while this machine's agent check is still out, when every agent
+/// reads as being checked. None sets it, and a bot that names one already
+/// (its definition file went) keeps it through an edit of anything else.
+#[test]
+fn a_bot_is_never_moved_to_a_kind_no_agent_is_listed_for() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    assert_eq!(
+        make(&mut runtime, json!({"name": "Release", "agent": "codex"})),
+        Ok(json!({"bot": "b1"}))
+    );
+    let refused = |runtime: &mut Runtime| {
+        assert_eq!(
+            call(
+                runtime,
+                json!({"bot_edit": {"id": "b1", "agent": "no-such-agent"}})
+            ),
+            Err("agent_not_offered".to_owned())
+        );
+        assert_eq!(
+            make(runtime, json!({"name": "Other", "agent": "no-such-agent"})),
+            Err("agent_not_offered".to_owned())
+        );
+        assert_eq!(bots(runtime).len(), 2, "no bot is made");
+        assert_eq!(bots(runtime)[1]["agent"], "codex");
+        let picked = runtime.desk.stored.selection.agent;
+        assert!(!event(
+            runtime,
+            "desk_select",
+            json!({"agent": "no-such-agent"})
+        ));
+        assert_eq!(runtime.desk.stored.selection.agent, picked);
+    };
+    refused(&mut runtime);
+    let node = runtime.node.to_string();
+    let found = runtime.kit_state(&node);
+    let mut checking = found.clone();
+    checking.busy = true;
+    checking.agents.clear();
+    runtime.kit_states.insert(node.clone(), checking);
+    refused(&mut runtime);
+    runtime.kit_states.insert(node, found);
+
+    let gone = AdapterId::named("gone-agent");
+    runtime.desk.bots.list.get_mut("b1").unwrap().agent = gone;
+    assert_eq!(
+        call(
+            &mut runtime,
+            json!({"bot_edit": {"id": "b1", "agent": "gone-agent", "name": "Shipping"}})
+        ),
+        Ok(json!({"bot": "b1"}))
+    );
+    let kept = &bots(&runtime)[1];
+    assert_eq!(
+        (&kept["name"], &kept["agent"]),
+        (&json!("Shipping"), &json!("gone-agent"))
+    );
+}
+
 /// The projects each of bot `bot`'s threads records, by number.
 fn thread_projects(runtime: &Runtime) -> Vec<(u64, Vec<String>)> {
     runtime
