@@ -8,11 +8,12 @@ import { Badge } from "../components/ui/badge";
 import { Button } from "../components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover";
 import { Switch } from "../components/ui/switch";
+import { Toast } from "../components/ui/toast";
 import { Hint } from "../components/ui/tooltip";
 import { coreErrorText } from "../coreError";
 import { useErrorSince } from "../errorSince";
 import { useInterfaceTranslation } from "../i18n/client";
-import type { Device } from "../snapshot";
+import type { AgentDefinitions, Device } from "../snapshot";
 import { useShellStore } from "../store";
 import { AddAgentDialog } from "./AddAgentDialog";
 import { addedRows, type AddedRow } from "../addedAgents";
@@ -29,6 +30,8 @@ export function AddedAgentsGroup({ device, actions }: { device: Device; actions:
   const { t } = useInterfaceTranslation();
   const definitions = useShellStore((s) => s.rest?.status?.agent_definitions);
   const [adding, setAdding] = useState(false);
+  // The removal whose notice the operator closed or that timed out; a later 빼기 shows its own.
+  const [shownRemoval, setShownRemoval] = useState<string | null>(null);
   const [actedAt, setActedAt] = useState<number | null>(null);
   // A refused 빼기, 되돌리기, 다시 시험 or switch: the core's error after the press.
   const failure = useErrorSince(actedAt, ["agent_definitions.", "kit."]);
@@ -39,9 +42,13 @@ export function AddedAgentsGroup({ device, actions }: { device: Device; actions:
   useEffect(() => {
     if (enabled) actions.readAgentDefinitions();
   }, [actions, enabled]);
+  const removed = definitions?.removed ?? null;
+  // Put back, the file may be moved aside again under the same kept name, which then shows its notice again.
+  useEffect(() => {
+    if (removed === null) setShownRemoval(null);
+  }, [removed]);
   if (!definitions) return null;
   const rows = addedRows(definitions, t);
-  const removed = definitions.removed ?? null;
   return (
     <>
       <Group
@@ -53,7 +60,7 @@ export function AddedAgentsGroup({ device, actions }: { device: Device; actions:
             {t("agents.added.add")}
           </Button>
         }
-        empty={rows.length === 0 && definitions.unreadable === null && removed === null ? (
+        empty={rows.length === 0 && definitions.unreadable === null ? (
           <div className="rounded-md border border-border bg-card px-md py-sm">
             <Note data-agents-added-empty="true">{t("agents.added.empty")}</Note>
           </div>
@@ -65,16 +72,37 @@ export function AddedAgentsGroup({ device, actions }: { device: Device; actions:
           <Row label={<Note data-agents-definitions-unreadable="true">{t("agents.added.unreadable", { reason: definitions.unreadable })}</Note>} />
         ) : null}
         {rows.map((row) => <AddedAgentRow key={row.kind === "agent" ? `agent:${row.agent.id}` : `file:${row.file}`} row={row} device={device} actions={actions} onAct={act} />)}
-        {removed ? (
-          <Row label={<Note data-agents-removed={removed.file}>{t("agents.added.removed", { name: removed.name })}</Note>}>
-            <Button variant="secondary" size="sm" onClick={() => { act(); actions.restoreAgentDefinition(removed.file, removed.kept); }} data-agents-restore={removed.kept}>
-              {t("agents.added.restore")}
-            </Button>
-          </Row>
-        ) : null}
       </Group>
+      {removed && shownRemoval !== removed.kept ? <RemovedToast removed={removed} onUndo={() => { act(); actions.restoreAgentDefinition(removed.file, removed.kept); }} onDone={() => setShownRemoval(removed.kept)} /> : null}
       {adding ? <AddAgentDialog actions={actions} onClose={() => setAdding(false)} /> : null}
     </>
+  );
+}
+
+/**
+ * The notice 빼기 leaves on the page, with 되돌리기 while it stands: the same notice Settings › Skills leaves for a
+ * deleted item (`UndoToast` in `SkillsTab.tsx`), at the page's foot, leaving on its own after a while.
+ */
+function RemovedToast({ removed, onUndo, onDone }: { removed: NonNullable<AgentDefinitions["removed"]>; onUndo: () => void; onDone: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className="pointer-events-none sticky bottom-md z-10 mt-md flex justify-end">
+      <Toast
+        level="info"
+        timeout={10_000}
+        onDismiss={onDone}
+        dismissLabel={t("common.close")}
+        className="w-(--size-toast-w) max-w-full"
+        data-agents-removed={removed.file}
+        actions={
+          <Button variant="link" size="inline" onClick={onUndo} data-agents-restore={removed.kept}>
+            {t("agents.added.restore")}
+          </Button>
+        }
+      >
+        {t("agents.added.removed", { name: removed.name })}
+      </Toast>
+    </div>
   );
 }
 

@@ -509,7 +509,8 @@ it("opens ⋯ on an added agent with 파일 열기, 다시 시험 and 빼기 in 
   expect(items[2]!.outerHTML).toMatch(/destructive/);
   await click(items[2]!);
   expect(sent(events, "agent_definition_remove").map((event) => event.payload)).toEqual([{ file: "claw.toml" }]);
-  expect(q("[data-agents-removed]")?.textContent).toBe("Removed Muser. Its file is kept in ~/.hide/agents/removed.");
+  // The notice is the one Settings › Skills leaves for a deleted item, with 되돌리기 while it stands.
+  expect(q("[data-agents-removed]")?.textContent).toContain("Removed Muser. Its file is kept in ~/.hide/agents/removed.");
   await click(q('[data-agents-restore="muser-1.toml"]'));
   expect(sent(events, "agent_definition_restore").map((event) => event.payload)).toEqual([{ file: "muser.toml", kept: "muser-1.toml" }]);
   await unmount();
