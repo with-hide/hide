@@ -3197,7 +3197,8 @@ pub(super) mod tests {
         event(&mut runtime, "desk_restart", json!({"thread": 1}));
         let again = sent(&received);
         assert_eq!((again.adapter, again.text.as_str()), (hermes, "next"));
-        opened(&mut runtime, hermes);
+        let seat = runtime.desk.seats.of(1).expect("the thread's seat");
+        super::super::tests::opened_in(&mut runtime, seat, hermes);
         let line = runtime.desk.threads.line(1).unwrap();
         assert_eq!(
             (line.agent, line.session.as_deref(), line.switch.is_none()),
