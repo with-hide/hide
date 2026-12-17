@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
 import { cardOf, changedFact, finalOf, openedOver, sameRoom, type Final, type FinalPress } from "./final";
+import { nodesWhere } from "./find";
 import { reachOf } from "./reach";
 import { confirmWords } from "../physical";
 import { MINI_TEXT_MAX } from "../../../../../web/src/ask/hostMini";
@@ -127,6 +128,55 @@ describe("which steps are hard to undo", () => {
     expect(await kindOf(form("안녕", node("link", "글 남기기")), "글 남기기")).toBeNull();
     expect(await kindOf(form("안녕", node("link", "글 남기기")), "글 남기기", undefined, true)).toBe("submit");
     expect(await kindOf(page(button("켜기")), "켜기", undefined, true)).toBe("step");
+  });
+
+  it("opens a row of a list without asking, whatever words it holds, and still asks for a real send and a delete button in it", async () => {
+    // A chat list as an app's own window reads it (macOS KakaoTalk): a row, its cell, and boxes that only show the chat's name and its latest line.
+    const shows = (value: string): AdNode => node("textfield", "", [], { value, states: ["readonly"], available_actions: ["RightClick", "SetFocus"] });
+    const chat = (title: string, preview: string, more: AdNode[] = []): AdNode => ({
+      role: "window",
+      name: "",
+      bounds: WINDOW.bounds,
+      children: [
+        node("table", "", [node("row", title, [node("cell", title, [shows(title), shows(preview), text("오후 3:12"), ...more], { available_actions: ["Click"] })], { available_actions: ["Click"] })]),
+        box("", "쓰던 글", { role: "textarea", states: ["focused"] }),
+        button("전송"),
+      ],
+    });
+    const nodesOf = (tree: AdNode, role: string): AdNode[] => nodesWhere(tree, (one) => one.role === role);
+    for (const [title, preview] of [["나와의 채팅", "삭제했어요"], ["나와의 채팅", "보내기"], ["확인", "결제 완료"], ["삭제", "제출"], ["답장", "OK"], ["모임", "Send"]] as const) {
+      const tree = chat(title, preview);
+      const parts = [...nodesOf(tree, "row"), ...nodesOf(tree, "cell"), ...nodesOf(tree, "textfield").filter((one) => one.states?.includes("readonly")), ...nodesOf(tree, "statictext")];
+      for (const part of parts) {
+        const found = await finalOf(tree, { kind: "click" }, part, false, (target, sending) => reachOf(snapshot(tree), target, [], undefined, sending));
+        expect(found?.kind ?? null, `${part.role} in ${title}/${preview}`).toBeNull();
+      }
+      expect(await kindOf(tree, "전송"), title).toBe("send");
+    }
+    // A row the list has not filled in yet says nothing, and opening it is still no step to ask about.
+    const empty = chat("모임", "안녕");
+    const blank = node("row", "", [node("cell", "", [], { available_actions: ["Click"] })], { available_actions: ["Click"] });
+    empty.children![0]!.children!.push(blank);
+    for (const part of [blank, blank.children![0]!]) expect((await finalOf(empty, { kind: "click" }, part, false, (target, sending) => reachOf(snapshot(empty), target, [], undefined, sending)))?.kind ?? null, `blank ${part.role}`).toBeNull();
+    // An entry that holds only its own name is called by it, pressed on itself or on its words: asked once, as a menu item is.
+    for (const role of ["option", "listitem", "row", "treeitem"]) {
+      for (const [name, kind] of [["Delete issue", "delete"], ["결제하기", "pay"], ["Send", "send"]] as const) {
+        const entry = node(role, name, [text(name)], { available_actions: ["Click"] });
+        const tree = page(node("listbox", "", [entry]), box("카드 번호", "1234"));
+        for (const part of [entry, entry.children![0]!]) {
+          const found = await finalOf(tree, { kind: "click" }, part, false, (target, sending) => reachOf(snapshot(tree), target, [], undefined, sending));
+          expect(found?.kind ?? null, `${role} ${name} ${part.role}`).toBe(kind);
+        }
+        // The shortcut a command list shows beside the name is no more words of it.
+        const keyed = node(role, name, [text(name), text("Ctrl+D")], { available_actions: ["Click"] });
+        const withKey = page(node("listbox", "", [keyed]));
+        expect(await kindOf(withKey, name), `${role} ${name} with a shortcut`).toBe(kind);
+      }
+    }
+    // A control in the row is told by its own label and role: a delete is asked, a part with no name beside a draft may send.
+    expect(await kindOf(chat("모임", "안녕", [button("나가기 및 삭제")]), "나가기 및 삭제")).toBe("delete");
+    const sign = chat("모임", "안녕", [node("group", "", [], { available_actions: ["Click"] })]);
+    expect((await finalOf(sign, { kind: "click" }, nodesOf(sign, "group")[0]!, false, (target, sending) => reachOf(snapshot(sign), target, [], undefined, sending)))?.kind).toBe("submit");
   });
 
   it("asks for a button whose name says nothing, or could mean anything, only beside something written", async () => {

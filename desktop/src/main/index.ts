@@ -27,6 +27,7 @@ import { staysWithoutWindow, watchLastWindow } from "./resident";
 import { WindowFrames } from "./ask/winFrames";
 import { MacStack } from "./ask/stack";
 import { MacWindowCapture, macAppIcon, readerPicture, windowPicture } from "./ask/capture";
+import { MacAppender, WinAppender } from "./ask/act/append";
 import { MacHitTester, WinHitTester } from "./ask/act/hit";
 import { Shots } from "./ask/act/shots";
 import { ProcessInstances } from "./ask/physical/instance";
@@ -191,6 +192,7 @@ if (!app.requestSingleInstanceLock()) {
         // A window's own pixels per unit: 1 on Windows, whose unit is the pixel; its display's scale on macOS, whose unit is the point.
         const pixelsOf = (frame: AdRect) => (process.platform === "win32" ? 1 : screen.getDisplayMatching(frame).scaleFactor);
         const hitFailed = (fields: { code: number | null; timed_out: boolean }) => log.event("ask.act_hit_failed", fields);
+        const appendFailed = (fields: { code: number | null; timed_out: boolean }) => log.event("ask.act_append_failed", fields);
         // The reader's id of one of Hide's own windows: its window number on macOS, its handle on Windows.
         const readerId = (window: BrowserWindow): string => `w-${process.platform === "win32" ? window.getNativeWindowHandle().readBigUInt64LE() : window.getMediaSourceId().split(":")[1]}`;
         // Hide's small windows a background press goes through: the idle pick overlay, the small window, its pill and the mini; its main window covers as any window does.
@@ -217,6 +219,7 @@ if (!app.requestSingleInstanceLock()) {
                 fromFile: (file, window) => readerPicture(file, window.bounds, pixelsOf(window.bounds)),
               },
           hits: process.platform === "darwin" ? new MacHitTester(hitFailed) : process.platform === "win32" ? new WinHitTester(path.join(app.getPath("userData"), "ask-helpers"), () => readerEnvironment(env.inherited), hitFailed) : null,
+          appender: process.platform === "darwin" ? new MacAppender(appendFailed) : process.platform === "win32" ? new WinAppender(() => readerEnvironment(env.inherited), appendFailed) : null,
         });
         // Screen control (mission-156 takeover): a click or a scroll that needs the real mouse asks first, in the mini and as the thread's question.
         const tool = new HeadedAgentDesktop(readerFile, () => readerEnvironment(env.inherited), `${readerHome(app.getPath("userData"))}-headed`, process.platform === "darwin" ? new MacStack() : null, displays, passThrough);

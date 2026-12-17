@@ -728,7 +728,8 @@ const APP_PRESS_OPTIONS: &[Opt] = &[
     switch("--json"),
 ];
 const APP_FILL_OPTIONS: &[Opt] = &[
-    switch("--replace"),
+    exclusive("--replace", &["--append"]),
+    exclusive("--append", &["--replace"]),
     optional("--app", Text),
     optional("--window", Key),
     switch("--json"),

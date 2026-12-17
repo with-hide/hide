@@ -14,7 +14,7 @@ use crate::browser_control::{BrowserControl, Failure, HostCallError};
 use crate::env::Env;
 
 pub const USAGE: &str = "hide app read [--app <name>] [--window <id>] [--json]\n\
-     hide app fill <ref> <text> [--replace] [--app <name>] [--window <id>] [--json]\n\
+     hide app fill <ref> <text> [--replace | --append] [--app <name>] [--window <id>] [--json]\n\
      hide app click (<ref> | --xy <x> <y> --screenshot <id> [--why <words>]) [--final] [--app <name>] [--window <id>] [--json]\n\
      hide app scroll (up|down|left|right|<ref>) [--amount <n>] [--app <name>] [--window <id>] [--json]\n\
      hide app type <text> [--ref <ref>] [--app <name>] [--window <id>] [--json]\n\
@@ -22,7 +22,7 @@ pub const USAGE: &str = "hide app read [--app <name>] [--window <id>] [--json]\n
      hide app note <line> [--app <name>] [--window <id>] [--json]\n\
      hide app screenshot [--app <name>] [--window <id>] [--json]";
 
-pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action but `note` and `screenshot` re-reads the window. Use refs first; when what you need is not in the read, `screenshot` saves a picture of the window, and `click --xy <x> <y> --screenshot <id>` presses what stands at that place of it, in its pixels from its top left, without moving the operator's mouse, or asks the operator for the real mouse once per app in the conversation when nothing there can be pressed in the background. Use `fill` to put text in a box and stop there; over words Hide did not write it is refused (`replaces_text`) unless `--replace` says the operator means them replaced. A step that is hard to undo (sending, submitting, deleting, paying) is confirmed by the operator once before Hide makes it: run it as any other, and it answers `needs_confirm`. Add `--final` to a click or a key that reaches other people or is hard to undo when its name does not say so; it only adds that question. `note` reads and does nothing in the window: it leaves one short line about how an app works, which the next hotkey conversation over that app starts with: never what the app shows or holds, names of people or rooms, titles or addresses.";
+pub const NOTE: &str = "These commands act on another desktop app's window through Hide's desktop host (macOS and Windows): by default the window picked with the hotkey, or the frontmost window of `--app <name>`. Element refs are valid only for the latest read; every action but `note` and `screenshot` re-reads the window. Use refs first; when what you need is not in the read, `screenshot` saves a picture of the window, and `click --xy <x> <y> --screenshot <id>` presses what stands at that place of it, in its pixels from its top left, without moving the operator's mouse, or asks the operator for the real mouse once per app in the conversation when nothing there can be pressed in the background. Use `fill` to put text in a box and stop there; it writes only an empty box, and over words Hide did not write it is refused (`replaces_text`, saying what is there) unless `--append` (add after them) or `--replace` (replace them) says what the operator chose. A step that is hard to undo (sending, submitting, deleting, paying) is confirmed by the operator once before Hide makes it: run it as any other, and it answers `needs_confirm`. Add `--final` to a click or a key that reaches other people or is hard to undo when its name does not say so; it only adds that question. `note` reads and does nothing in the window: it leaves one short line about how an app works, which the next hotkey conversation over that app starts with: never what the app shows or holds, names of people or rooms, titles or addresses.";
 
 /// The desktop host's call for `hide app` (`ACT_PATH`, `desktop/src/main/ask/act/contract.ts`).
 const HOST_PATH: &str = "/app-act";
@@ -72,6 +72,10 @@ pub enum AppActAction {
         /// agreed to it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         replace: bool,
+        /// The operator asked for the text to be added after the words in
+        /// the box, or agreed to it.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        append: bool,
     },
     /// A click on a ref, or at a place in a picture `screenshot` took
     /// (`xy` in its pixels, `shot` its id, `why` what the press is for).
@@ -383,6 +387,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
     let verb = args.next().map(String::as_str).ok_or(USAGE)?;
     let mut json_flag = false;
     let mut replace = false;
+    let mut append = false;
     let mut is_final = false;
     let mut app: Option<String> = None;
     let mut window_id: Option<String> = None;
@@ -402,7 +407,8 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
         match arg.as_str() {
             "--" => after_dash = true,
             "--json" if !json_flag => json_flag = true,
-            "--replace" if !replace && verb == "fill" => replace = true,
+            "--replace" if !replace && !append && verb == "fill" => replace = true,
+            "--append" if !append && !replace && verb == "fill" => append = true,
             "--final" if !is_final && matches!(verb, "click" | "press") => is_final = true,
             "--app" if app.is_none() => {
                 let value = args
@@ -473,6 +479,7 @@ pub fn parse<'a>(mut args: impl Iterator<Item = &'a String>) -> Result<Cli, Stri
                 r#ref: words[0].to_owned(),
                 text: words[1].to_owned(),
                 replace,
+                append,
             }
         }
         "click"
@@ -976,6 +983,7 @@ mod tests {
                 r#ref: "@s1:e2".to_owned(),
                 text: "--leading-dash".to_owned(),
                 replace: false,
+                append: false,
             }
         );
         // `--replace` reaches the desktop host only when it was given, and only on `fill`.
@@ -989,6 +997,16 @@ mod tests {
             json!({"kind": "fill", "ref": "@s1:e2", "text": "--leading-dash"})
         );
         assert!(parse(words(&["type", "새 글", "--replace"]).iter()).is_err());
+        // `--append` likewise, and never beside `--replace`.
+        let append = parse(words(&["fill", "@s1:e2", "새 글", "--append"]).iter()).unwrap();
+        assert_eq!(
+            append.command.host_frame("pane:1", None)["action"],
+            json!({"kind": "fill", "ref": "@s1:e2", "text": "새 글", "append": true})
+        );
+        assert!(
+            parse(words(&["fill", "@s1:e2", "새 글", "--append", "--replace"]).iter()).is_err()
+        );
+        assert!(parse(words(&["type", "새 글", "--append"]).iter()).is_err());
 
         let note = parse(words(&["note", "the + button opens a box", "--app", "Calendar"]).iter())
             .unwrap();
@@ -1092,6 +1110,7 @@ mod tests {
                 r#ref: "@s1:e2".to_owned(),
                 text: long,
                 replace: false,
+                append: false,
             },
         };
         assert!(!command.valid());
@@ -1101,6 +1120,7 @@ mod tests {
                 r#ref: "@s1:e2".to_owned(),
                 text: "a\u{7}b".to_owned(),
                 replace: false,
+                append: false,
             },
         };
         assert!(!bell.valid());

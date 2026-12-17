@@ -7,8 +7,8 @@
 // (`namedFinal`); Return in a box with a draft; beside words that are still to be sent
 // (`reachOf`), a control with no name, or one whose name could mean anything
 // ("확인", "OK", a link called "등록"); the yes of a dialog that asks about
-// one. What only opens something (a menu, a dialog, a compose box), a box, a
-// setting and a search are none, and neither is a control whose name says
+// one. What only opens something (a menu, a dialog, a compose box, an entry
+// of a list), a box, a setting and a search are none, and neither is a control whose name says
 // something else (bold, attach, cancel, save as a draft), whatever is written
 // beside it. No reader tells which button a form or a dialog takes as its
 // default one. The agent may say a step is final too, which only ever adds
@@ -23,7 +23,7 @@ import { hasWords, isEditable, isSecure, isSetting, normalizeFieldValue, pageAdd
 import { isSendKey, normalizeKeyCombo, type ElementIdentity } from "./contract";
 import { alike, calledAs, ENTRY_ROLES, entriesIn, entryAround, nodesWhere, PAGE_ROLES, pathTo, ROWS_ROLES } from "./find";
 import { namedIn, namesOne, onlyReasks, saysAmount, saysNo, saysYes, type FinalKind } from "./finalWords";
-import { actOf, besideOf, called, namedFinal, opens, takesPress, tellsItself } from "./press";
+import { actOf, besideOf, called, entryPressed, namedFinal, opens, takesPress, tellsItself } from "./press";
 import { apart, sharedParts, type Reached, type ReachedBox } from "./reach";
 import { digest, shownIn } from "./scene";
 
@@ -125,19 +125,21 @@ export const dialogFact = (window: PickWindow, dialog: AdNode): string => digest
 async function ofControl(tree: AdNode, control: AdNode, reaching: Reaching): Promise<Omit<Final, "press"> | null> {
   if (isEditable(control) || isSetting(control) || opens(control)) return null;
   const line = pathTo(tree, control) ?? [control];
-  const label = called(control);
+  // A press on an entry's words or cells is the entry's own: told by its own label and role, never by the words it holds.
+  const judged = entryPressed(line) ?? control;
+  const label = called(judged);
   const named = namedFinal(line);
   // Beside a search a "clear" or a "go" works on the words looked up.
   if (named && !line.some((node) => node.role === "search" || isEditable(node))) {
     const { boxes, more } = await reaching(control, true);
     return { kind: named.kind, control, label: called(named.node) || label, boxes, more };
   }
-  const beside = besideOf(control);
-  if (beside || !tellsItself(control)) {
+  const beside = besideOf(judged);
+  if (beside || !tellsItself(judged)) {
     const { reach, boxes, more } = await reaching(control, false);
     if (reach !== "clear") return { kind: beside ?? "submit", control, label, boxes, more };
   }
-  const asked = saysYes(control.name) ? askedAbout(line) : null;
+  const asked = saysYes(judged.name) ? askedAbout(line) : null;
   return asked ? { kind: asked, control, label, boxes: [], more: false } : null;
 }
 
