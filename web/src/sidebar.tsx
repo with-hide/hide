@@ -734,13 +734,13 @@ function openRowPullRequest(actions: Actions, pane: string, pull: SessionPull, e
 
 /**
  * The sessions the operator pinned in a project (issue 3587), right under its row and ahead of its checkouts, open or folded: each
- * drawn as its checkout's tree would, its opened children under it, with the branch it works on, since no checkout's row is above it.
+ * drawn as its checkout's tree would, its opened children under it.
  */
 function PinnedSessionRows({ workspace, rows, inset, context }: { workspace: Workspace; rows: BoardRow[]; inset: string; context: ListContext }) {
   if (rows.length === 0) return null;
   return (
     <div data-pinned-sessions={workspace.id} className="isolate mb-xxs">
-      <AgentTreeRows checkoutId={pinnedPlace(workspace)} deviceId={workspace.device_id} agentRows={rows} inset={inset} fold={guideCenter(PROJECT_COLUMN, "var(--size-checkout-icon)")} branches context={context} />
+      <AgentTreeRows checkoutId={pinnedPlace(workspace)} deviceId={workspace.device_id} agentRows={rows} inset={inset} fold={guideCenter(PROJECT_COLUMN, "var(--size-checkout-icon)")} context={context} />
     </div>
   );
 }
@@ -1776,8 +1776,8 @@ function TabSegmentHead({ group, checkout, deviceId, inset, glyphColumn, glyphSi
   );
 }
 
-/** `fold` is the center of the column a root's chevron stands on: its tab's guide. `branches`: a root names its branch, where no checkout's row above does. */
-function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, branches = false, context }: { checkoutId: string; deviceId: string; agentRows: BoardRow[]; inset: string; fold: string; branches?: boolean; context: TreeContext }) {
+/** `fold` is the center of the column a root's chevron stands on: its tab's guide. */
+function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, context }: { checkoutId: string; deviceId: string; agentRows: BoardRow[]; inset: string; fold: string; context: TreeContext }) {
   const { t } = useInterfaceTranslation();
   const [shownAll, setShownAll] = useState<ReadonlySet<string>>(NO_PANES);
   const siblings = useShellStore((s) => siblingsShown(s.rest));
@@ -1838,7 +1838,7 @@ function AgentTreeRows({ checkoutId, deviceId, agentRows, inset, fold, branches 
             onOpenPullRequest={(pull, external) => openRowPullRequest(context.actions, agent.pane_id, pull, external)}
             inset={inset}
             // A tree row is one line with no branch (B14); the popover names a differing branch.
-            branchShown={branches && depth === 0}
+            branchShown={false}
             number={depth === 0 ? context.numberOf?.(agent.pane_id, checkoutId) ?? null : null}
             menu={context.agentRowMenu}
             pulls={context.familyOf(agent)}

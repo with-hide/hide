@@ -1006,7 +1006,8 @@ mod tests {
         let mut wire = serde_json::to_value(rows(true).wire(false).groups).unwrap();
         for group in wire.as_array_mut().unwrap() {
             for part in ["rows", "more"] {
-                for row in group[part].as_array_mut().into_iter().flatten() {
+                let rows = group.get_mut(part).and_then(Value::as_array_mut);
+                for row in rows.into_iter().flatten() {
                     row.as_object_mut().unwrap().remove("pinned_at_unix_ms");
                 }
             }
