@@ -691,6 +691,25 @@ describe("a press", () => {
     host.cool();
   });
 
+  // A drag begun beside the card and let go over it is the overlay's: the card lets the mouse through from the drag's start.
+  it("lets every mouse event through from a drag's start, over its card too, until the region is picked", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const { host, ask, drag, updates } = setup();
+    await host.press();
+    const { x, y } = ask().bounds;
+    world.cursor = { x: x + 40, y: y + 30 };
+    vi.advanceTimersByTime(50);
+    expect(ask().ignoring).toEqual([false]);
+    // The overlay names the drag at its threshold; the pointer then goes over the card, where the release lands.
+    world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: world.windows.filter((window) => window.options.focusable === false).at(-1)!.webContents }, "drag", x + 40, y + 30);
+    vi.advanceTimersByTime(200);
+    expect([ask().ignoring, updates().at(-1)!.folded]).toEqual([[true, { forward: true }], true]);
+    drag(100, 100, x + 40, y + 30);
+    expect(updates().at(-1)).toMatchObject({ folded: false, target: { kind: "region" } });
+    vi.useRealTimers();
+    host.cool();
+  });
+
   // Review round 1, S1: the window is larger than its card by the shadow's room, and stands over the picked window's edge.
   it("leaves every click beside its card to the window below once it unfolds, and takes those on it", async () => {
     vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
