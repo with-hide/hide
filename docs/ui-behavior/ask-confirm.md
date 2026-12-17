@@ -76,9 +76,9 @@ A question that names nothing, another thing or more than the one, one with anyt
 
 ## After the press
 
-Rule: once the press went, Hide reads the window once, waits for no proof of its effect and ends the step at once: `done` (`보내기를 눌렀어요`) when the press's answer came back, `unconfirmed` (`보냈는지 확인해 주세요`) when it may have run (its answer was lost, or the window could not be read after it); nothing is pressed again either way.
+Rule: once the press went, Hide lets the window settle for 400 ms, so a question the app draws for it a moment later has finished drawing, reads it once, waits for no proof of its effect and ends the step: `done` (`보내기를 눌렀어요`) when the press's answer came back, `unconfirmed` (`보냈는지 확인해 주세요`) when it may have run (its answer was lost, or the window could not be read after it); nothing is pressed again either way.
 That one read only tells whether the app put up a question of its own (above), and whether nothing around the control changed, which the app's notes count as a press that showed no effect.
-The agent gets the outcome in the `screen step` line of its next `hide app` answer, whose read is the window as it is then (`hide app screenshot` adds a picture), and is told that `done` means pressed once, not that it went: it tells the operator what it sees there, such as the new message at the bottom, and asks them to look when it does not show or the line says `unconfirmed`.
+The agent gets the outcome in the `screen step` line of its next `hide app` answer, whose read is the window as it is then (`hide app screenshot` adds a picture), and is told that `done` means pressed once, not that it went: it tells the operator what it sees there, such as the new message at the bottom, and asks them to look when it does not show or the line says `unconfirmed`; a question the app asks about it later is answered by its yes with `--final`, a card of its own.
 
 Through an app's own command or a connection Hide holds no press, so the hotkey prompt tells every agent to ask the operator once in the conversation before anything hard to undo there (`with_context` in `hide-core/src/runtime/desk.rs`, `hide-desk/src/instructions.md`).
 
