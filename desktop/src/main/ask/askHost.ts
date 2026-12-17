@@ -81,6 +81,11 @@ export type AskHostDeps = {
   showInactive: boolean;
 };
 
+/** The app in front at the press among the windows a pick can take, front to back: the one the list says had the keyboard, else the first not always on top, else the first. */
+export function frontWindow(windows: readonly PickWindow[], topmost: ReadonlySet<string>): PickWindow | undefined {
+  return windows.find((window) => window.is_focused) ?? windows.find((window) => !topmost.has(window.id)) ?? windows[0];
+}
+
 /** One display's overlay: loaded once (`ready`), and between picks drawn empty and put away (`parked`), then used again. */
 type Overlay = { window: BrowserWindow; display: Rectangle; ready: Promise<boolean>; parked: Promise<void> };
 
@@ -118,10 +123,11 @@ type Session = {
   icons: Map<number, NativeImage | string | null>;
   /** Windows' visible frames, asked for once the list is in; macOS's bounds are the frames. */
   frames: Promise<Map<string, AdRect>> | null;
+  /** Windows' windows that stand always on top, which the list puts before the app in front (`winFrames.ts`); none on macOS, whose list is the apps' layer alone. */
+  topmost: Set<string>;
   displays: AdRect[];
   /** What is picked; null while the operator still chooses. */
   target: Target | null;
-  /** What the overlay outlines under the pointer now, which typing without a pick asks about. */
   /** Hide's face may show: on macOS once the screen's picture has begun (`FACE_AFTER_CAPTURE_MS`), at once on Windows. */
   face: boolean;
   /** A drag is under way: the card folds so nothing of it covers what is dragged over. */
@@ -283,9 +289,13 @@ export class AskHost {
     ipcMain.on(ASK_FOLD_CHANNEL, (event) => {
       if (this.fromAsk(event)) this.fold();
     });
-    // Hide's own window opens beside the small one, which stays as the operator left it.
+    // Hide's own window opens beside the small one, which stays as the operator left it: a pick still up ends, since its
+    // overlay would take every press on that window, and the keyboard is Hide's own window's from now on.
     ipcMain.on(ASK_OPEN_HIDE_CHANNEL, (event) => {
-      if (this.fromAsk(event)) this.deps.openHide();
+      if (!this.fromAsk(event)) return;
+      this.endPicking("open");
+      this.keyboard.openedHide();
+      this.deps.openHide();
     });
     ipcMain.on(ASK_OPEN_SETTINGS_CHANNEL, (event) => {
       if (!this.fromAsk(event) || process.platform !== "darwin") return;
@@ -372,7 +382,7 @@ export class AskHost {
     const none = coming<null>(Promise.resolve(null));
     const session: Session = {
       id: `ask-${capturedAt}-${(sessions += 1)}`, generation: this.generation, capturedAt, coords, pointer: screen.getCursorScreenPoint(),
-      windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, displays: displays.map((display) => coords.toNative(display.bounds)),
+      windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, topmost: new Set(), displays: displays.map((display) => coords.toNative(display.bounds)),
       target: null, face: false, dragging: false, place: null, above: false, pick: 0, turn: 0, seen: false, early: null, unseen: null, awaiting: new Set(["overlay", "page"]), reads: new Map(),
     };
     this.session = session;
@@ -462,7 +472,10 @@ export class AskHost {
     session.listed = new Map(windows.map((window) => [window.id, window.bounds]));
     this.deps.log.event("ask.windows", { windows: windows.length, left_out: all.length - windows.length, listed: listed.length, after_ms: Date.now() - session.capturedAt });
     if (this.deps.frames) {
-      session.frames = this.deps.frames.read(windows.map((window) => window.id));
+      session.frames = this.deps.frames.read(windows.map((window) => window.id)).then((read) => {
+        session.topmost = read.topmost;
+        return read.frames;
+      });
       // Windows' frames come later than the list; the outline and the hits follow them once they are in.
       void session.frames.then((map) => {
         if (this.session === session) this.deps.log.event("ask.frames", { frames: map.size, after_ms: Date.now() - session.capturedAt });
@@ -513,8 +526,10 @@ export class AskHost {
     }
     const { target } = session;
     if (target?.kind === "region") session.target = { ...target, window: regionWindow(session.windows, target.from, target.region) };
-    // Nothing picked yet: the app in front when the key was pressed is, its frontmost window standing for it.
-    const front = !early && !target && !session.dragging ? session.windows[0] : undefined;
+    // Nothing picked yet: the app in front when the key was pressed is. Electron cannot ask which window has the foreground;
+    // the list says it of the window that had it when it was read (Windows, while the small window has not taken it),
+    // else the first window not standing always on top, which Windows lists first, stands for it.
+    const front = !early && !target && !session.dragging ? frontWindow(session.windows, session.topmost) : undefined;
     if (front) {
       session.target = { kind: "window", window: front };
       this.deps.log.event("ask.target", { kind: "front", after_ms: Date.now() - session.capturedAt });
@@ -929,7 +944,7 @@ export class AskHost {
    * pick (`park`), Escape is released, and the small window stays for the
    * answer (`sent`) or goes too (`close`).
    */
-  private endPicking(why: "sent" | "escape" | "page" | "fold" | "settings" | "closed" | "failed" | "load_failed" | "page_gone" | "displays"): void {
+  private endPicking(why: "sent" | "escape" | "page" | "fold" | "open" | "settings" | "closed" | "failed" | "load_failed" | "page_gone" | "displays"): void {
     const session = this.session;
     this.session = null;
     clearTimeout(this.late);
@@ -1121,19 +1136,17 @@ export class AskHost {
     return this.ask !== null && !this.ask.isDestroyed() && this.ask.isVisible() && !this.ask.isMinimized();
   }
 
-  /**
-   * Put away, not closed: the page keeps what was typed for the next press. The keyboard goes back to the app that had
-   * it: on macOS the small window is a panel that never made Hide the active app; on Windows only minimizing gives the
-   * foreground back to that app (hiding leaves it with the unseen window, and letting go of it hands it to whatever
-   * stands topmost, measured 2026-12-15).
-   */
-
-  /** Once every overlay a pick that ended is putting away is away: Hide hiding before then brought its main window forward (measured 2026-12-17). */
+  /** Once every overlay a pick that ended is putting away is away, so Hide's hide and its return (`KeyboardHome`) bring none of them back. */
   private overlaysParked(): Promise<unknown> {
     return Promise.all(this.overlays.map((overlay) => overlay.parked));
   }
 
-  /** The small window out of sight, the keyboard where `close` or `fold` sends it. */
+  /**
+   * Put away, not closed: the page keeps what was typed for the next press. The keyboard goes back to the app that had
+   * it: on macOS the small window is a panel that takes the keyboard without making Hide the active app, and after a press
+   * on it `KeyboardHome` gives it back; on Windows only minimizing gives the foreground back to that app (hiding leaves it
+   * with the unseen window, and letting go of it hands it to whatever stands topmost, measured 2026-12-15).
+   */
   private hideAsk(ask: BrowserWindow): void {
     ask.setOpacity(0);
     if (process.platform === "win32") ask.minimize();

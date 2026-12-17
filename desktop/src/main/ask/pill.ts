@@ -84,7 +84,10 @@ export class AskPill {
       else if (phase === "end") this.release();
     });
     ipcMain.on(PILL_CLOSE_CHANNEL, (event) => {
-      if (this.fromPill(event) && this.state !== null) this.deps.close();
+      if (!this.fromPill(event) || this.state === null) return;
+      // The press on the `×` brought Hide in front on macOS as any press on the pill does.
+      this.deps.pressed();
+      this.deps.close();
     });
   }
 

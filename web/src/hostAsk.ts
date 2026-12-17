@@ -324,9 +324,9 @@ export type AskPicked = AskUpdate & { target: AskTarget };
 export type CardBox = { x: number; y: number; width: number; height: number; held: boolean };
 
 /**
- * Whether the hotkey conversation works now, and the question it waits on the operator for (`DeskThreadAsk.id`, a card
- * of its own: a step hard to undo, the screen, its agent's question), or null: while the operator hid the small window,
- * the pill follows the work, and a new question brings the window back.
+ * Whether the hotkey conversation works now, the question it waits on the operator for (`DeskThreadAsk.id`, a card of
+ * its own: a step hard to undo, the screen, its agent's question) or null, and whether an answer waits unread: while the
+ * operator folded the small window, its pill says them, and a new question brings the window back.
  */
 export type AskActivity = { working: boolean; asking: string | null; unread: boolean };
 

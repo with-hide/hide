@@ -63,6 +63,12 @@ export class KeyboardHome {
     if (this.deps.platform === "darwin") this.pressedOurs = true;
   }
 
+  /** Hide's own window was opened (`↗`): the operator is in Hide now, and a small window going leaves the keyboard there. */
+  openedHide(): void {
+    this.pressedOurs = false;
+    this.inHide = true;
+  }
+
   /** Whether taking a small window away now would hand the keyboard to Hide's own window. */
   get handsToHide(): boolean {
     return this.pressedOurs && !this.inHide;

@@ -180,7 +180,9 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // Nothing is picked yet: a question waits for the operator to point at what it is about.
   const choosing = update?.picking === true && update.state === "choosing";
   const folded = update?.folded === true;
-  const pickKey = target ? `${target.session}:${target.pick}` : null;
+  // While nothing is picked yet the press's own pick number stands for it: the app in front is picked under it a moment
+  // later (on Windows once the windows' frames are in), and a send pressed meanwhile waits for that one alone.
+  const pickKey = target ? `${target.session}:${target.pick}` : choosing && !folded && update ? `${update.session}:${update.pick}` : null;
   // The press and the pick the window shows now and how many times it hid, read when a send's answer comes: an answer
   // to a send from before any of them moved touches nothing of what is in front (review S1).
   const now = useRef<{ press: string | null; pick: string | null; hid: number }>({ press: null, pick: null, hid: 0 });
@@ -267,14 +269,13 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const send = (open: boolean) => {
     // A drag under way folds the card: nothing goes before what it picks shows.
     if (folded) return;
-    if (choosing) return;
     const text = draft.trim();
     // ⌘Enter on an empty box sends nothing; with a conversation drawn here it opens that conversation in Hide (verify
     // round 1, finding 4), as Enter on an empty box does nothing at all.
     if (text === "" && open && drawn !== null && !sending) return void openHide();
     if (text === "" || sending) return;
     const pressed = { text, pick: pickKey, open, agent: hotkeyPick.pick, edits: edits.current };
-    if (target?.state === "reading") return setPending(pressed);
+    if (choosing || target?.state === "reading") return setPending(pressed);
     void go(pressed);
   };
   // Pressed before the conversation was first read, it goes on what that read shows, never on a choice made after it.
@@ -283,7 +284,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   }, [pending, hotkeyPick.kept]);
   // A send pressed while its pick was read goes as soon as that read ends, read or failed.
   useEffect(() => {
-    if (pending && !sending && pending.pick === pickKey && target?.state !== "reading") void go({ ...pending, agent: pending.agent ?? hotkeyPick.kept });
+    if (pending && !sending && pending.pick === pickKey && target !== null && target.state !== "reading") void go({ ...pending, agent: pending.agent ?? hotkeyPick.kept });
   });
 
   // A press is drawn once its folded card is on the screen: the window, kept unseen until then, may show.
@@ -385,7 +386,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         offline={!live}
         notice={notice}
         held={held ? { words: t(`desk.talk.blocked.${held.blocked}`, { agent: held.agent }), onOpen: () => void openHide(row?.number ?? null) } : null}
-        hint={pending ? t("ask.waiting") : choosing ? t("ask.pickFirst") : !live ? t("ask.connecting") : null}
+        hint={choosing ? t("ask.pickFirst") : pending ? t("ask.waiting") : !live ? t("ask.connecting") : null}
         bar={<AskAgentBar shown={hotkeyPick.shown} onChoose={hotkeyPick.choose} />}
         onChange={(words) => {
           edits.current += 1;
