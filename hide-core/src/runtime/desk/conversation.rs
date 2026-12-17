@@ -969,10 +969,13 @@ mod tests {
         );
         let seat = runtime.desk.seats.of(post).expect("the post's seat");
         super::super::tests::opened_in(&mut runtime, seat, posted.adapter);
-        runtime.test_seat_report(SeatReport::TurnEnded {
-            tag: posted.tag,
-            outcome: TurnOutcome::Done,
-        });
+        runtime.desk_report(super::super::Report::Seat(
+            seat,
+            SeatReport::TurnEnded {
+                tag: posted.tag,
+                outcome: TurnOutcome::Done,
+            },
+        ));
         runtime.desk.threads.test_saved();
         drop(runtime);
         let (mut runtime, received) = started(root.path());
