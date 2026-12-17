@@ -43,11 +43,15 @@ test("an agent a definition file adds is picked in a bot's box under its file's 
     // messages takes what its box picks.
     await page.locator('[data-sidebar-bot="hide"]').click();
     const room = page.locator('[data-desk-find-scope="room"]');
+    const asked = "오늘 할 일을 정리해 줘";
     await room.locator("[data-desk-composer-input]").click();
-    await page.keyboard.type("오늘 할 일을 정리해 줘");
+    await page.keyboard.type(asked);
     await page.keyboard.press("Enter");
-    await expect(room.locator('[data-desk-item="reply"]').last()).toContainText("Done", { timeout: 60_000 }); // wait-ok: the seat's process starts and answers one turn
-    const message = room.locator("[data-scroll-anchor]").last();
+    // The reply as the conversation keeps it, not the turn's running line: between the two the operator's message is
+    // for a moment the only one, so "the last message" hovered then is not the one whose tool is pressed after.
+    await expect(room.locator('[data-desk-item="reply"][data-desk-reply="done"]').last()).toContainText("Done", { timeout: 60_000 }); // wait-ok: the seat's process starts and answers one turn
+    const message = room.locator("[data-scroll-anchor]").filter({ hasText: asked });
+    await expect(message).toHaveCount(1);
     await message.hover();
     await message.locator("[data-desk-post-tool='start']").click();
     const start = page.locator("[data-hide-bot-start]");
