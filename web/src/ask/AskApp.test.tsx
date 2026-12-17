@@ -189,15 +189,13 @@ it("sends and opens the conversation in Hide on ⌘Enter, Ctrl+Enter off macOS, 
   expect([bridge.close, bridge.fold].map((call) => call.mock.calls.length)).toEqual([0, 0]);
 });
 
-it("ends picking on Esc, closes on the next one and keeps the words for the next press", async () => {
+// Operator, 2026-12-17: one Esc closes, picking or not.
+it("closes on one Esc while picking, and keeps the words for the next press", async () => {
   await render();
   await act(async () => push(ready("p1")));
   await type("쓰던 글");
   await press("Escape");
-  expect([bridge.pick.mock.calls.length, bridge.close.mock.calls.length]).toEqual([1, 0]);
-  await act(async () => push({ ...ready("p1"), picking: false }));
-  await press("Escape");
-  expect([bridge.pick.mock.calls.length, bridge.close.mock.calls.length, bridge.fold.mock.calls.length]).toEqual([1, 1, 0]);
+  expect([bridge.pick.mock.calls.length, bridge.close.mock.calls.length, bridge.fold.mock.calls.length]).toEqual([0, 1, 0]);
   expect(bridge.openHide).not.toHaveBeenCalled();
   expect(calls.sends).toEqual([]);
   await act(async () => push(ready("p2", "KakaoTalk")));
@@ -766,16 +764,15 @@ it("is the bot room's box with 앱 붙이기 and its agent bar over the default 
   await act(async () => useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", agent: "claude", model: null, effort: null, selection: { agent: "codex", model: null, effort: null } }] } as never }));
   expect(document.querySelector("[data-desk-agent-bar] [data-desk-bar='agent']")?.textContent).toContain("Claude Code");
   expect(document.querySelector("[data-desk-composer-attach]")).toBeNull();
-  // Picking is on: 앱 붙이기 says so and turns it off as Esc does, and the keys name the chord.
+  // Picking is on: 앱 붙이기 says so and turns it off, and the keys name the chord.
   const attach = document.querySelector<HTMLButtonElement>("[data-ask-attach]")!;
   expect(attach.getAttribute("data-ask-attach")).toBe("picking");
   expect(document.querySelector("[data-window-card] > div")!.className).toContain("border-primary");
   await act(async () => attach.click());
   expect(bridge.pick).toHaveBeenCalledOnce();
-  expect(document.querySelector("[data-ask-keys]")!.textContent).toBe("↵Send⇧⌘SpaceAttach appEscStop picking");
+  expect(document.querySelector("[data-ask-keys]")!.textContent).toBe("↵Send⇧⌘SpaceAttach appEscHide");
   await act(async () => push({ ...ready("p1"), picking: false }));
   expect(document.querySelector("[data-ask-attach]")!.getAttribute("data-ask-attach")).toBe("true");
-  expect(document.querySelector("[data-ask-keys]")!.textContent).toContain("EscHide");
   expect(document.querySelector("[data-desk-composer-send]")).not.toBeNull();
 });
 

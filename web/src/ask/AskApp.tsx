@@ -4,8 +4,7 @@
 // the keyboard from the press, over the hotkey conversation as it stands; a
 // pick stands in it as its chip, which looks as the pointer's label did; Enter
 // sends to the default bot's hotkey conversation and the answer reads here,
-// ⌘Enter sends and opens that conversation in Hide, Esc ends picking and then
-// hides the window. The host (`window.hideAsk`) owns the pick and the window;
+// ⌘Enter sends and opens that conversation in Hide, Esc hides the window. The host (`window.hideAsk`) owns the pick and the window;
 // the core owns the conversation, which this page only reads. The system window
 // is see-through: its card, corners, edge and shadow are drawn here. Its head is
 // Hide's face and name and a handle the window moves by, with ↗ (⌘Enter's
@@ -285,8 +284,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const meaning = askKey(event.nativeEvent, platform);
     if (meaning === null) return;
     event.preventDefault();
-    // Esc ends picking first, as the host's own Escape over the pick does, and only then hides the window.
-    if (meaning === "close") return picking ? bridge?.pick() : away("close");
+    // One Esc hides the window, ending a pick with it, as the host's own Escape over the pick does.
+    if (meaning === "close") return away("close");
     send(true);
   };
 
@@ -366,7 +365,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         }}
         onSettings={() => bridge?.openSettings()}
       />
-      <AskKeys chord={update?.chord ?? null} picking={picking} />
+      <AskKeys chord={update?.chord ?? null} />
     </AskCard>
   );
 }
@@ -382,7 +381,7 @@ export function AskCard({ platform, known = true, folded = false, picking = fals
 
 /**
  * `앱 붙이기` under the box: picking comes on as the chord turns it on, with the window where it stands; while it is on
- * the button is lime and says `고르는 중`, and a press turns it off as Esc does.
+ * the button is lime and says `고르는 중`, and a press turns it off with the window kept.
  */
 export function AttachButton({ picking, onPress }: { picking: boolean; onPress: () => void }) {
   const { t } = useInterfaceTranslation();
@@ -394,8 +393,8 @@ export function AttachButton({ picking, onPress }: { picking: boolean; onPress: 
   );
 }
 
-/** The keys under the box: Enter sends, the chord attaches an app, Esc ends picking and then hides the window. */
-export function AskKeys({ chord, picking }: { chord: string | null; picking: boolean }) {
+/** The keys under the box: Enter sends, the chord attaches an app, Esc hides the window. */
+export function AskKeys({ chord }: { chord: string | null }) {
   const { t } = useInterfaceTranslation();
   const key = (cap: string, words: string) => (
     <span className="flex items-center gap-xs">
@@ -404,10 +403,10 @@ export function AskKeys({ chord, picking }: { chord: string | null; picking: boo
     </span>
   );
   return (
-    <div className="flex flex-wrap items-center gap-x-md gap-y-xxs px-xs text-micro text-muted-foreground" data-ask-keys={picking ? "picking" : "true"}>
+    <div className="flex flex-wrap items-center gap-x-md gap-y-xxs px-xs text-micro text-muted-foreground" data-ask-keys="true">
       {key("↵", t("ask.keys.send"))}
       {chord ? key(chord, t("ask.attach.label")) : null}
-      {key("Esc", t(picking ? "ask.keys.stopPicking" : "ask.keys.hide"))}
+      {key("Esc", t("ask.keys.hide"))}
     </div>
   );
 }

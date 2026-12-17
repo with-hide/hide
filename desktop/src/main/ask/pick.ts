@@ -14,7 +14,7 @@ export type PickWindow = AdWindow & { bounds: AdRect; own?: true };
 /** What a pick has picked: a whole window (its app), or a region of the screen over a window. */
 export type PickTargetState =
   | { kind: "window"; window: PickWindow }
-  | { kind: "region"; window: PickWindow; region: AdRect; /** Where the drag began, which names its window. */ from: Point };
+  | { kind: "region"; window: PickWindow; region: AdRect };
 
 /** The target's own rectangle on the screen. */
 export function targetRect(target: PickTargetState): AdRect {
@@ -52,10 +52,38 @@ export function windowAt(windows: readonly PickWindow[], point: Point): PickWind
   return hit && !hit.own ? hit : null;
 }
 
-/** A region's window: the one the drag started on, else the frontmost it reaches into, else none (a drag over the bare desktop, or over one of Hide's own). */
-export function regionWindow(windows: readonly PickWindow[], start: Point, region: AdRect): PickWindow {
-  const hit = windows.find((window) => holds(window.bounds, start)) ?? windows.find((window) => intersect(window.bounds, region) !== null);
-  return hit && !hit.own ? hit : NO_WINDOW;
+/** What is left of `rect` with `cut` taken out, as at most four rectangles that do not overlap. */
+function without(rect: AdRect, cut: AdRect): AdRect[] {
+  const over = intersect(rect, cut);
+  if (!over) return [rect];
+  const right = rect.x + rect.width, bottom = rect.y + rect.height;
+  const overRight = over.x + over.width, overBottom = over.y + over.height;
+  return [
+    { x: rect.x, y: rect.y, width: rect.width, height: over.y - rect.y },
+    { x: rect.x, y: overBottom, width: rect.width, height: bottom - overBottom },
+    { x: rect.x, y: over.y, width: over.x - rect.x, height: over.height },
+    { x: overRight, y: over.y, width: right - overRight, height: over.height },
+  ].filter((part) => part.width > 0 && part.height > 0);
+}
+
+/**
+ * A region's window: the one that shows most inside it, what windows in front of each cover taken away (operator,
+ * 2026-12-17: the window under the drag's start named an app that showed little of the region, or none). Hide's own
+ * windows cover what stands behind them and are never the region's; with nothing showing, a drag over the bare desktop
+ * or over Hide's own, it is none. Of two that show as much, the front one.
+ */
+export function regionWindow(windows: readonly PickWindow[], region: AdRect): PickWindow {
+  const covered: AdRect[] = [];
+  let best: { window: PickWindow; area: number } | null = null;
+  for (const window of windows) {
+    const inside = intersect(window.bounds, region);
+    if (!inside) continue;
+    const shown = covered.reduce((parts, cut) => parts.flatMap((part) => without(part, cut)), [inside]);
+    const area = shown.reduce((sum, part) => sum + part.width * part.height, 0);
+    if (!window.own && area > 0 && (best === null || area > best.area)) best = { window, area };
+    covered.push(inside);
+  }
+  return best?.window ?? NO_WINDOW;
 }
 
 /** The windows in front of `id` at the press, whose area hid part of it. */

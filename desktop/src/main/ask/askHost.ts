@@ -6,13 +6,13 @@
 // window picked, each bundle saying when. Nothing is picked at the press: words
 // sent before a pick go alone; the overlay stays over the screen, and a click
 // picks the app it outlined there, a drag a region, each moving the small window
-// there with its words. Escape ends the pick and leaves the small window; the
-// chord, or its `앱 붙이기`, while the window stands turns picking on again with
-// the window where it is.
+// there with its words. Escape closes both; `고르는 중` ends the pick and leaves
+// the small window; the chord, or its `앱 붙이기`, while the window stands turns
+// picking on again with the window where it is.
 //
 //   idle -> choosing   the hotkey or `앱 붙이기`; Escape is held from here
 //   choosing -> picked a click or a drag; the next one picks again
-//   any -> idle        Escape, `앱 붙이기` again, the small window's close, its
+//   any -> idle        Escape, `고르는 중`, the small window's close, its
 //                      endPicking, the switch going off, quit, or a part failing
 //
 // The order at the press is the system's. On macOS the overlay takes the mouse
@@ -245,7 +245,7 @@ export class AskHost {
   private activity: AskActivity = { working: false, asking: null, unread: false };
   /** The operator folded the small window (`–`): the pill stands for it until its `×`, and a question brings it back. */
   private folded = false;
-  /** A pick ended by Escape or `앱 붙이기` while its target was still read: that read still ends in the small window's chip. */
+  /** A pick ended by `고르는 중` while its target was still read: that read still ends in the small window's chip. */
   private finishing: Session | null = null;
 
   constructor(private readonly deps: AskHostDeps) {
@@ -531,7 +531,7 @@ export class AskHost {
       }
     }
     const { target } = session;
-    if (target?.kind === "region") session.target = { ...target, window: regionWindow(session.windows, target.from, target.region) };
+    if (target?.kind === "region") session.target = { ...target, window: regionWindow(session.windows, target.region) };
     if (early && !target) this.sendChoosing(session);
     else if (early || target?.window === NO_WINDOW) void this.read(session);
     this.drawOverlays(session);
@@ -733,7 +733,7 @@ export class AskHost {
     const start = this.native(session, from);
     const region = dragRegion(start, this.native(session, to));
     session.dragging = false;
-    this.retarget(session, { kind: "region", from: start, window: session.seen ? regionWindow(session.windows!, start, region) : NO_WINDOW, region }, to);
+    this.retarget(session, { kind: "region", window: session.seen ? regionWindow(session.windows!, region) : NO_WINDOW, region }, to);
   }
 
   /** The operator picked: the small window unfolds where they let go, or moves there with its words, and the pick is read. */
@@ -973,11 +973,10 @@ export class AskHost {
     this.session = null;
     clearTimeout(this.late);
     this.generation += 1;
-    // Escape and `앱 붙이기` end only the picking: the small window stays, and a target still read keeps its read, which
-    // ends in the chip as it would have (`finishing`). One whose window is not known yet is let go, since only the pick
-    // could decide it.
+    // `고르는 중` ends only the picking: the small window stays, and a target still read keeps its read, which ends in the
+    // chip as it would have (`finishing`). One whose window is not known yet is let go, since only the pick could decide it.
     const reading = this.last?.session === session?.id && this.last?.state === "reading";
-    const keep = (why === "escape" || why === "button") && session !== null && reading && session.windows !== null && session.target !== null && (session.target.window !== NO_WINDOW || session.seen);
+    const keep = why === "button" && session !== null && reading && session.windows !== null && session.target !== null && (session.target.window !== NO_WINDOW || session.seen);
     this.finishing = keep ? session : null;
     if (!keep) this.deps.reader.cancel();
     this.deps.stack?.cancel();
@@ -987,7 +986,7 @@ export class AskHost {
     for (const overlay of this.overlays) this.park(overlay);
     this.deps.log.event("ask.pick_ended", { why, after_ms: Date.now() - session.capturedAt });
     if (this.last?.session === session.id) {
-      const dropped = reading && !keep && (why === "escape" || why === "button");
+      const dropped = reading && !keep && why === "button";
       this.send(dropped ? { ...this.last, picking: false, state: "choosing", target: null, preview: null, icon: null } : { ...this.last, picking: false });
     }
     if (!this.ask || this.ask.isDestroyed()) return;
@@ -1203,8 +1202,9 @@ export class AskHost {
 
   private holdEscape(): void {
     if (this.escape) return;
-    // Over a pick Escape ends the picking alone; the small window stays with its words, and the next Escape there hides it.
-    this.escape = globalShortcut.register("Escape", () => this.endPicking("escape"));
+    // One Escape hides the small window and ends the pick with it (operator, 2026-12-17: two presses to go was one too many);
+    // `고르는 중` turns picking off with the window kept.
+    this.escape = globalShortcut.register("Escape", () => this.close("escape"));
     if (!this.escape) this.deps.log.event("ask.escape_taken", {});
   }
 

@@ -1030,8 +1030,8 @@ describe("folding the small window into its pill, and closing it", () => {
     expect([pill()!.visible, said()]).toEqual([true, expect.objectContaining({ state: "idle", words: "" })]);
     quiet.host.cool();
 
-    // × on the window (the page's close) closes it: no pill, while the conversation works too.
-    for (const how of ["page"] as const) {
+    // × on the window (the page's close) and Esc over a pick close it: no pill, while the conversation works too.
+    for (const how of ["page", "escape"] as const) {
       world.windows.length = 0;
       world.ipc.clear();
       const closed = setup();
@@ -1039,6 +1039,7 @@ describe("folding the small window into its pill, and closing it", () => {
       closed.click(300, 300, "w-1");
       closed.activity(true);
       if (how === "page") closed.closePick();
+      else world.shortcuts.get("Escape")!();
       expect([closed.ask().visible, pill()]).toEqual([false, undefined]);
       // Nothing brings a closed window back, a question included.
       closed.activity(true, "desk:4:9");
@@ -1047,15 +1048,15 @@ describe("folding the small window into its pill, and closing it", () => {
     }
   });
 
-  // Doop `Hide & Peek 최종 UI` (12-17): Esc and 앱 붙이기 end picking alone, and the chord or 앱 붙이기 turns it on again in
-  // the window where it stands.
-  it("ends picking alone on Esc, keeping the window and a read under way, and picks again where the window stands", async () => {
+  // Doop `Hide & Peek 최종 UI` (12-17): `고르는 중` ends picking alone, and the chord or 앱 붙이기 turns it on again in the
+  // window where it stands; one Escape closes the window (operator, 2026-12-17).
+  it("ends picking alone on 고르는 중, keeping the window and a read under way, picks again where the window stands, and closes on one Escape", async () => {
     const { host, click, attach, reads, frames, updates, ask, pageDrew } = setup();
     await host.press();
     pageDrew(updates().at(-1)!.session);
     click(300, 300, "w-1");
     await flush();
-    world.shortcuts.get("Escape")!();
+    attach();
     expect([ask().visible, world.shortcuts.has("Escape"), updates().at(-1)]).toEqual([true, false, expect.objectContaining({ picking: false, state: "reading" })]);
     // The read of what was picked still ends in the chip.
     reads.get("w-1")!.resolve(tree("hello"));
@@ -1070,6 +1071,10 @@ describe("folding the small window into its pill, and closing it", () => {
     expect([ask().bounds, ask().opacity, ask().visible, updates().at(-1)]).toEqual([at, 1, true, expect.objectContaining({ picking: true, state: "choosing", folded: false })]);
     attach();
     expect([ask().visible, updates().at(-1)!.picking]).toEqual([true, false]);
+    attach();
+    await flush();
+    world.shortcuts.get("Escape")!();
+    expect([ask().visible, world.shortcuts.has("Escape"), updates().at(-1)!.picking]).toEqual([false, false, false]);
     host.cool();
   });
 
