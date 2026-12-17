@@ -997,6 +997,39 @@ fn an_agent_on_only_by_default_with_no_program_reports_no_operator_choice() {
     assert!(agent(&report, "grok").chosen);
 }
 
+/// An agent a definition file adds has its switch alone in the record
+/// (mission-164): a switch off is kept and reported, a switch on forgets it,
+/// and neither answers the first-run question, which is about the agents
+/// Hide installs for.
+#[test]
+fn an_added_agent_s_switch_off_is_kept_and_reported_and_its_switch_on_forgets_it() {
+    let fixture = Fixture::new();
+    let before = apply(&fixture.target, &Scope::automatic());
+
+    // `opencode` is a retired adapter's id, which an operator's file may take
+    // again: retiring the adapter on every pass must not forget the switch.
+    let off = apply(&fixture.target, &Scope::agents([], ["claw", "opencode"]));
+    assert_eq!(off.added_off, ["claw", "opencode"]);
+    assert_eq!(
+        off.held_for_onboarding, before.held_for_onboarding,
+        "the first-run question is not answered by it"
+    );
+    assert_eq!(
+        apply(&fixture.target, &Scope::automatic()).added_off,
+        ["claw", "opencode"]
+    );
+    assert_eq!(status(&fixture.target).added_off, ["claw", "opencode"]);
+    assert!(off.agents.iter().all(|agent| agent.id != "claw"));
+    // The record keeps them under keys of their own, never as plain ids.
+    let record = crate::record::load(&fixture.target.home, &fixture.target.install).unwrap();
+    assert_eq!(record.agent_choice("opencode"), None);
+    assert_eq!(record.agent_choice("added:opencode"), Some(false));
+
+    let on = apply(&fixture.target, &Scope::agents(["claw", "opencode"], []));
+    assert!(on.added_off.is_empty());
+    assert!(status(&fixture.target).added_off.is_empty());
+}
+
 #[test]
 fn a_report_from_a_build_that_predates_chosen_reads_as_no_choice() {
     let fixture = Fixture::new();

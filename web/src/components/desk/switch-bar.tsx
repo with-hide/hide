@@ -2,7 +2,7 @@ import type { DeskAgent, DeskAgentId, DeskSelection } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import type { ThreadChoice } from "../../snapshot";
-import { DeskAgentBar } from "./desk-composer";
+import { DeskAgentBar, type UnableAgent } from "./desk-composer";
 
 /** What a switching bar sends: the agent picked, and its profile, model and effort when they were picked with it. */
 export type SwitchPick = { agent: DeskAgentId; model?: string; effort?: string; profile?: string };
@@ -13,8 +13,10 @@ export type SwitchPick = { agent: DeskAgentId; model?: string; effort?: string; 
  * opened (`DeskThreadPage.switch`), so the bar shows that pick behind `다음 메시지부터`, and a model or effort picked
  * meanwhile goes with it; picking the thread's own agent again drops the wait (`desk_select`).
  */
-export function SwitchAgentBar({ agents, current, waiting, choice, usage = null, size = "desktop", open = null, onSwitch, onModel, onEffort }: {
+export function SwitchAgentBar({ agents, unable: given, current, waiting, choice, usage = null, size = "desktop", open = null, onSwitch, onModel, onEffort }: {
   agents: readonly DeskAgent[];
+  /** The added agents its menu lists dimmed (`DeskAgentBar`, which reads the core's when not given). */
+  unable?: readonly UnableAgent[];
   /** The thread's own agent, profile, model and effort. */
   current: DeskSelection;
   /** Another agent chosen for the next turn; null while none waits. */
@@ -44,6 +46,7 @@ export function SwitchAgentBar({ agents, current, waiting, choice, usage = null,
       <DeskAgentBar
         size={size}
         agents={agents}
+        unable={given}
         selection={selection}
         choice={shown ? undefined : choice}
         usage={usage}

@@ -3126,11 +3126,40 @@ export type WslDistribution = {
 
 /** What the last read of `~/.hide/agents` left out: each file with one line that starts with its name, and why the folder itself could not be listed. */
 export interface AgentDefinitions {
-  rejected: { file: string; reason: string }[];
+  /** Each file left out, `path` its whole path on the core's machine (absent from a core before mission-164). */
+  rejected: { file: string; path?: string; reason: string }[];
   unreadable: string | null;
   /** The operator's copies of built-in agents; absent when there is none. */
   copies?: AgentCopy[];
+  /** Settings › Agents' 직접 추가 (mission-164): each agent a definition file adds, in the catalog's order; absent from an older core. */
+  added?: AddedAgent[];
+  /** Each added agent's picture by its id, a `data:` address; absent when none has one. */
+  logos?: Record<string, string>;
+  /**
+   * The files 빼기 moved aside, the newest first, `kept` the place in `~/.hide/agents/removed` (`<file>` or
+   * `<n>/<file>`), each with 되돌리기: at most 64, `set_aside_total` counting them all; absent from an older core.
+   */
+  set_aside?: { kept: string; file: string }[];
+  set_aside_total?: number;
 }
+
+/**
+ * One agent a definition file adds: `file` and `path` name the operator's file (null for one that ships with Hide),
+ * `talk` how Hide Bot talks to it, null when its file names no `[acp]`, and `on` its switch, kept in this machine's
+ * kit record (always on with no `talk`, which has no switch).
+ */
+export type AddedAgent = {
+  id: string;
+  name: string;
+  file: string | null;
+  path: string | null;
+  /**
+   * `reason` is a failed test's own words, or the program a `program_missing` names; `cause` why an `untested` one was
+   * not run (`bot_off`, `program_missing`, `switched_off`, `no_acp`), absent from a core before it.
+   */
+  talk: { test: "passed" | "failed" | "pending" | "untested"; reason: string | null; cause?: "bot_off" | "program_missing" | "switched_off" | "no_acp" | null } | null;
+  on: boolean;
+};
 
 /** A copy (`based_on`) of a built-in agent: its kind, its definition's name and the built-in agent whose runtime it speaks (ADR 0018). */
 export type AgentCopy = { id: string; name: string; based_on: string };

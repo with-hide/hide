@@ -123,6 +123,9 @@ pub struct Definition {
     pub source: Source,
     /// The built-in agent a user file copied.
     pub based_on: Option<String>,
+    /// The picture an operator's file names (`logo`), relative to its
+    /// folder, as written; [`Catalog::logos`] holds what reading it gave.
+    pub logo: Option<String>,
 }
 
 impl Definition {
@@ -171,6 +174,26 @@ pub enum UserFile {
 pub struct Catalog {
     pub definitions: Vec<Definition>,
     pub rejected: Vec<Rejected>,
+    /// Each definition's picture (`logo`) by its id, as the folder's reader
+    /// read it: the picture as a `data:` address, or why it is not used, in
+    /// one line that starts with the file's name. A definition that names
+    /// none has no entry; [`Catalog::read`] reads no picture and leaves it
+    /// empty.
+    pub logos: BTreeMap<String, Result<String, String>>,
+    /// The operator's files Settings › Agents' 빼기 moved aside, the newest
+    /// part as the folder's reader found them, and how many there are in
+    /// all; [`Catalog::read`] finds none.
+    pub set_aside: Vec<SetAside>,
+    pub set_aside_total: usize,
+}
+
+/// A file 빼기 moved aside: where it is kept in the folder's `removed`,
+/// `<file>` or `<n>/<file>` with `/` on every system, and the name it goes
+/// back under.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SetAside {
+    pub kept: String,
+    pub file: String,
 }
 
 /// The built-in definitions, read and checked once. A built-in file that
@@ -377,6 +400,9 @@ impl Catalog {
         Self {
             definitions,
             rejected,
+            logos: BTreeMap::new(),
+            set_aside: Vec::new(),
+            set_aside_total: 0,
         }
     }
 }
@@ -443,6 +469,7 @@ fn new_definition(
         sign_in: file.sign_in,
         source,
         based_on: None,
+        logo: file.logo,
     })
 }
 
@@ -519,6 +546,7 @@ fn based_on(
         sign_in: builtin.sign_in.clone(),
         source,
         based_on: Some(base.to_owned()),
+        logo: file.logo,
     })
 }
 
@@ -561,6 +589,7 @@ fn screen_override(name: &str, (file, screen): (Fields, Option<Rules>)) -> Resul
             file.resume_session.is_some() || file.resume_last.is_some(),
         ),
         ("acp", file.acp_run.is_some()),
+        ("logo", file.logo.is_some()),
     ];
     if let Some((field, _)) = other.iter().find(|(_, set)| *set) {
         return Err(format!(

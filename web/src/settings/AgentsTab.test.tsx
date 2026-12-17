@@ -109,7 +109,7 @@ it("lists the installed agents in the supported order with a switch each, and fo
     "omp:not-installed",
     "antigravity:not-installed",
   ]);
-  expect(text()).toContain("Installed 4");
+  expect(text()).toContain("Built-in agents 4");
   expect(text()).toContain("Not installed 2");
   // Folded until opened; no subtitle on any row.
   expect(q("[data-agents-not-installed]")?.hasAttribute("open")).toBe(false);
@@ -306,7 +306,7 @@ it("lists an agent that is on only by default, with no program, as not installed
   const { all, text, q, unmount } = await mount(state([device("local", { kit: kit(set) })]));
   expect(all("[data-agent-row]").map((row) => row.getAttribute("data-agent-row"))).toContain("claude-code:not-installed");
   expect(q('[data-agent-row="local:claude-code:on"]')).toBeNull();
-  expect(text()).toContain("Installed 3");
+  expect(text()).toContain("Built-in agents 3");
   await unmount();
   // An agent the operator switched on keeps its row and switch after its program went away.
   const kept = [agent("claude-code", { availability: "not_installed", enabled: true, chosen: true, sessions: 0 }), ...SIX.slice(1)];
@@ -434,29 +434,101 @@ it("says why a hook waits in plain words, naming the piece only in its hover (PR
   await unmount();
 });
 
-it("names each agent file Hide left out on the core's machine with its reason dimmed, and asks for a fresh read only while the core publishes them (engine-bundle-3 B1, B24)", async () => {
+const ADDED = {
+  rejected: [{ file: "mypi.toml", path: "/home/me/.hide/agents/mypi.toml", reason: "mypi.toml: based_on foo is not a built-in agent" }],
+  unreadable: null,
+  added: [
+    { id: "claw", name: "OpenClaw", file: "claw.toml", path: "/home/me/.hide/agents/claw.toml", talk: { test: "passed", reason: null }, on: true },
+    { id: "muser", name: "Muser", file: "muser.toml", path: "/home/me/.hide/agents/muser.toml", talk: null, on: true },
+    { id: "pickle", name: "Pickle", file: "pickle.toml", path: "/home/me/.hide/agents/pickle.toml", talk: { test: "untested", reason: "pickle-cli", cause: "program_missing" }, on: true },
+    { id: "slow", name: "Slow", file: "slow.toml", path: "/home/me/.hide/agents/slow.toml", talk: { test: "pending", reason: null }, on: true },
+  ],
+};
+
+const withDefinitions = (definitions: unknown) => {
+  const next = state([device("local")]);
+  (next.rest.status as Record<string, unknown>).agent_definitions = definitions;
+  return next;
+};
+
+it("lists under 기본 에이전트 a 직접 추가 group only while the core publishes the definitions, and asks for a fresh read as it opens (mission-164)", async () => {
   const off = await mount(state([device("local")]));
-  expect(off.q("[data-agents-definitions]")).toBeNull();
+  expect(off.q("[data-agents-added]")).toBeNull();
   expect(sent(off.events, "agent_definitions_read")).toHaveLength(0);
   await off.unmount();
 
-  const on = state([device("local")]);
-  (on.rest.status as Record<string, unknown>).agent_definitions = {
-    rejected: [{ file: "mypi.toml", reason: "mypi.toml: based_on foo is not a built-in agent" }],
-    unreadable: null,
-  };
-  const shown = await mount(on);
-  expect(sent(shown.events, "agent_definitions_read")).toHaveLength(1);
-  const row = shown.q('[data-agents-definition-left-out="mypi.toml"]');
-  expect(row?.textContent).toContain("mypi.toml");
-  expect(row?.textContent).toContain("Not loaded");
-  expect(row?.querySelector("p")?.className).toContain("text-muted-foreground");
-  expect(row?.querySelector("p")?.textContent).toBe("mypi.toml: based_on foo is not a built-in agent");
-  await shown.unmount();
+  const empty = await mount(withDefinitions({ rejected: [], unreadable: null, added: [] }));
+  expect(sent(empty.events, "agent_definitions_read")).toHaveLength(1);
+  const group = empty.q("[data-agents-added]")!;
+  // Empty, the group keeps its title, its ⓘ and its add button, and its card says how to add one, dimmed.
+  expect(group.querySelector("h3")?.textContent).toBe("Added 0");
+  expect(group.querySelector("[data-agents-added-info]")).not.toBeNull();
+  expect(group.querySelector("[data-agents-add]")?.textContent).toBe("Add agent");
+  const line = group.querySelector<HTMLElement>("[data-agents-added-empty]")!;
+  expect(line.textContent).toBe("No agents added yet. Press Add agent and Hide Bot adds and tests one.");
+  expect(line.className).toContain("text-muted-foreground");
+  await empty.unmount();
+});
 
-  const clean = state([device("local")]);
-  (clean.rest.status as Record<string, unknown>).agent_definitions = { rejected: [], unreadable: null };
-  const quiet = await mount(clean);
-  expect(quiet.q("[data-agents-definitions]")).toBeNull();
-  await quiet.unmount();
+it("draws each added agent's row by its test: the 대화 badge once it passed, testing while it runs, the failed line with 다시 시험 and the reason, and nothing for one with no [acp], which has no switch (mission-164)", async () => {
+  const { q, all, click, events, unmount } = await mount(withDefinitions(ADDED));
+  expect(q("[data-agents-added] h3")?.textContent).toBe("Added 5");
+  expect(all("[data-agent-added-row]").map((row) => row.getAttribute("data-agent-added-row"))).toEqual([
+    "agent:claw:talk", "agent:muser:none", "agent:pickle:failed", "agent:slow:testing", "file:mypi.toml:left_out",
+  ]);
+  const row = (key: string) => q(`[data-agent-added-row^="${key}:"]`)!;
+  expect(row("agent:claw").querySelector("[data-agent-added-talk]")?.textContent).toBe("Talk");
+  expect(row("agent:claw").querySelector("[data-agent-added-switch]")?.getAttribute("data-agent-added-switch")).toBe("claw:on");
+  // An agent with no picture wears the neutral mark.
+  expect(row("agent:claw").querySelector("[data-agent-mark=neutral]")?.textContent).toBe(">_");
+  expect(row("agent:muser").querySelector("[data-agent-added-talk]")).toBeNull();
+  expect(row("agent:muser").querySelector("[data-agent-added-switch]")).toBeNull();
+  expect(row("agent:pickle").querySelector("[data-agent-added-talk]")).toBeNull();
+  expect(row("agent:pickle").querySelector("[data-agent-added-failed]")?.textContent).toContain("Test failed");
+  expect(row("agent:pickle").textContent).toContain("Hide didn't find pickle-cli on this computer.");
+  expect(row("agent:slow").querySelector("[data-agent-added-testing]")?.textContent).toBe("Testing…");
+  // A file left out is a row of the same shape, its reason dimmed.
+  expect(row("file:mypi.toml").textContent).toContain("Not loaded");
+  expect(row("file:mypi.toml").textContent).toContain("mypi.toml: based_on foo is not a built-in agent");
+
+  await click(row("agent:pickle").querySelector("[data-agent-added-retest]"));
+  expect(sent(events, "agent_added_test").map((event) => event.payload)).toEqual([{ agent: "pickle" }]);
+  await click(row("agent:claw").querySelector("[data-agent-added-switch]"));
+  expect(sent(events, "kit_agent_set").map((event) => event.payload)).toEqual([{ device_id: "local", agent: "claw", enabled: false }]);
+  await unmount();
+});
+
+it("opens ⋯ on an added agent with 파일 열기, 다시 시험 and 빼기 in red, 빼기 moves the file aside and 되돌리기 puts it back (mission-164)", async () => {
+  const removed = { ...ADDED, set_aside: [{ kept: "2/muser.toml", file: "muser.toml" }, { kept: "old.toml", file: "old.toml" }], set_aside_total: 66 };
+  const { q, events, click, unmount } = await mount(withDefinitions(removed));
+  const more = q('[data-agent-added-more="agent:claw"]')!;
+  more.focus();
+  await act(async () => { more.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
+  const items = [...document.querySelectorAll<HTMLElement>("[role=menuitem]")];
+  expect(items.map((item) => item.textContent)).toEqual(["Open file", "Test again", "Remove"]);
+  expect(items[2]!.outerHTML).toMatch(/destructive/);
+  await click(items[2]!);
+  expect(sent(events, "agent_definition_remove").map((event) => event.payload)).toEqual([{ file: "claw.toml" }]);
+  // Every file kept aside stays listed, the newest first, with 되돌리기, and the fold says how many more there are.
+  const fold = q("[data-agents-set-aside]")!;
+  expect(fold.querySelector("summary")?.textContent).toBe("Removed files 66and 64 more in ~/.hide/agents/removed");
+  expect([...fold.querySelectorAll("[data-agents-set-aside-row]")].map((row) => row.textContent)).toEqual(["muser.tomlUndo", "old.tomlUndo"]);
+  await click(q('[data-agents-restore="2/muser.toml"]'));
+  expect(sent(events, "agent_definition_restore").map((event) => event.payload)).toEqual([{ kept: "2/muser.toml" }]);
+  await unmount();
+});
+
+it("opens the ⓘ beside 직접 추가 on what a built-in agent and an added one each do, a mark and words on every line (mission-164)", async () => {
+  const { q, unmount } = await mount(withDefinitions(ADDED));
+  const info = q("[data-agents-added-info]")!;
+  info.focus();
+  await act(async () => { info.click(); });
+  const popover = document.querySelector<HTMLElement>("[data-agents-added-info-popover]")!;
+  expect([...popover.querySelectorAll("[data-agents-info-section]")].map((section) => section.getAttribute("data-agents-info-section"))).toEqual(["work", "hide", "more"]);
+  expect([...popover.querySelectorAll("[data-agents-info-line]")].map((line) => line.getAttribute("data-agents-info-line"))).toEqual([
+    "botTalk:yes", "worker:no", "guidance:no", "letters:no", "conductor:no", "phone:no", "subagents:no",
+  ]);
+  expect(popover.textContent).toContain("Think of built-in agents as staff and added ones as contractors.");
+  expect(popover.querySelector("[data-agents-info-line='worker:no']")?.textContent).toBe("Mission worker · node✓Supported–Not supported");
+  await unmount();
 });

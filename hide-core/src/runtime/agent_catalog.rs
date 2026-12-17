@@ -509,9 +509,9 @@ fn definition_fields(
         test.map_or(Value::Null, |test| {
             let (state, reason) = match &test.test {
                 AcpTest::Passed => ("passed", None),
-                AcpTest::Failed(why) => ("failed", Some(why.as_str())),
+                AcpTest::Failed(why) => ("failed", Some(why.clone())),
                 AcpTest::Pending => ("pending", None),
-                AcpTest::Untested(why) => ("untested", Some(why.as_str())),
+                AcpTest::Untested(why) => ("untested", Some(why.reason())),
             };
             json!({ "run": test.run, "test": state, "reason": reason })
         }),

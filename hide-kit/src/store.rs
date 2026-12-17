@@ -23,7 +23,7 @@
 //! The pass runs under the kit's account lock; what reaches the network
 //! (`source`) runs before it, so a slow fetch never holds another pass up.
 
-mod avatar;
+pub(crate) mod avatar;
 mod mcp;
 mod skill;
 pub(crate) mod source;

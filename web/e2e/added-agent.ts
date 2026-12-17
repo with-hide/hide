@@ -34,3 +34,21 @@ export async function addedAgentReady(daemon: Daemon): Promise<void> {
   await useControl(await connectControl({ ...daemon, clientKind: "web" }), (control) =>
     control.until((_, { desk }) => (desk as DeskSection | null)?.agents.some((agent) => agent.id === ADDED.id && agent.state === "ready"), "the added agent ready"));
 }
+
+/**
+ * Writes one more definition file into the home's `.hide/agents`: `run` its `[acp] run`, or none for an agent Hide Bot
+ * cannot talk to. The daemon reads it at its next start, or when Settings › Agents opens.
+ */
+export function writeDefinition(home: string, id: string, name: string, run: string[] | null): void {
+  const agents = path.join(home, ".hide", "agents");
+  fs.mkdirSync(agents, { recursive: true });
+  fs.writeFileSync(path.join(agents, `${id}.toml`), [
+    "schema = 1",
+    `id = "${id}"`,
+    `name = "${name}"`,
+    `executables = ["${id}"]`,
+    'hooks = "none"',
+    ...(run ? ["", "[acp]", `run = ${JSON.stringify(run)}`] : []),
+    "",
+  ].join("\n"));
+}

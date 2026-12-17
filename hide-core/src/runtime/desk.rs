@@ -147,7 +147,54 @@ pub(in crate::runtime) enum AcpTest {
     /// Its read is under way or waits its turn.
     Pending,
     /// Hide does not start it now, with why.
-    Untested(String),
+    Untested(Untested),
+}
+
+/// Why Hide did not test an added agent, which Settings › Agents words in
+/// the operator's language and `hide agent catalog` in one English line.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::runtime) enum Untested {
+    /// Hide Bot is off, and Hide starts an agent only while it is on.
+    BotOff,
+    /// Its program, by this name, is not on this machine.
+    Missing(String),
+    /// The operator switched it off in Settings › Agents.
+    SwitchedOff,
+    /// Its definition file names no `[acp]` any more.
+    NoAcp,
+}
+
+impl Untested {
+    /// The code a screen reads: `bot_off`, `program_missing`, `switched_off`
+    /// or `no_acp`.
+    pub(in crate::runtime) fn code(&self) -> &'static str {
+        match self {
+            Self::BotOff => "bot_off",
+            Self::Missing(_) => "program_missing",
+            Self::SwitchedOff => "switched_off",
+            Self::NoAcp => "no_acp",
+        }
+    }
+
+    /// The program a `program_missing` names.
+    pub(in crate::runtime) fn program(&self) -> Option<&str> {
+        match self {
+            Self::Missing(program) => Some(program),
+            _ => None,
+        }
+    }
+
+    /// The line `hide agent catalog` says.
+    pub(in crate::runtime) fn reason(&self) -> String {
+        match self {
+            Self::BotOff => {
+                "Hide Bot is off, and Hide starts an agent only while it is on".to_owned()
+            }
+            Self::Missing(program) => format!("{program} is not on this machine"),
+            Self::SwitchedOff => "it is switched off in Settings › Agents".to_owned(),
+            Self::NoAcp => "its definition file names no [acp] any more".to_owned(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -4739,10 +4786,10 @@ impl Runtime {
             .flatten()
             .collect();
         // One of the catalog's is listed while it is switched on, whatever
-        // its state. One a definition file adds has no switch, and most
-        // machines have no program of a built-in file's (Hermes): it is
-        // listed once its program was found here, so the bar names no agent
-        // nobody put on this machine.
+        // its state. One a definition file adds is listed while it is
+        // switched on and its program was found here, since most machines
+        // have no program of a built-in file's (Hermes), so the bar names no
+        // agent nobody put on this machine.
         let in_place = |id: AdapterId| {
             id.key().is_some()
                 || desk
@@ -4955,9 +5002,7 @@ impl Runtime {
     pub(in crate::runtime) fn acp_test(&self, agent: AdapterId) -> AcpTest {
         use crate::model::DeskCommandsUnread as Why;
         if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
-            return AcpTest::Untested(
-                "Hide Bot is off, and Hide starts an agent only while it is on".to_owned(),
-            );
+            return AcpTest::Untested(Untested::BotOff);
         }
         let detail = || {
             self.desk
@@ -4969,13 +5014,15 @@ impl Runtime {
             DeskAgentState::Ready => {}
             // Nothing was tried: there is no program to start.
             DeskAgentState::CliMissing => {
-                return AcpTest::Untested(format!(
-                    "{} is not on this machine",
-                    detail().unwrap_or_else(|| agent.as_str().to_owned())
+                return AcpTest::Untested(Untested::Missing(
+                    detail().unwrap_or_else(|| agent.as_str().to_owned()),
                 ));
             }
+            DeskAgentState::Off if agent.listed() => {
+                return AcpTest::Untested(Untested::SwitchedOff);
+            }
             DeskAgentState::Off => {
-                return AcpTest::Untested("its definition file names no [acp] any more".to_owned());
+                return AcpTest::Untested(Untested::NoAcp);
             }
             DeskAgentState::Checking
             | DeskAgentState::NotFetched
@@ -5008,6 +5055,32 @@ impl Runtime {
         }
     }
 
+    /// Whether `agent`'s program was found on this machine by Hide Bot's
+    /// last look; never while Hide Bot is off, when it looks at none.
+    pub(in crate::runtime) fn desk_agent_found(&self, agent: AdapterId) -> bool {
+        self.desk
+            .agents
+            .get(&agent)
+            .is_some_and(|(state, _)| *state != DeskAgentState::CliMissing)
+    }
+
+    /// Settings › Agents' 다시 시험 on an agent a definition file adds: its
+    /// last failure is forgotten, every agent's program looked for again and
+    /// it read once more, as `다시 시작` and the `/` menu ask. False while
+    /// Hide Bot is off, which starts no agent.
+    pub(in crate::runtime) fn desk_agent_retest(&mut self, agent: AdapterId) -> bool {
+        if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
+            return false;
+        }
+        self.desk.unread.remove(&agent);
+        self.desk.unread_detail.remove(&agent);
+        self.desk.lists_asked.remove(&agent);
+        self.desk_read_asked(agent);
+        self.order(self.desk_check(true));
+        self.compose_agent_commands();
+        true
+    }
+
     /// Whether a thread on `agent` has a session open in its seat.
     fn desk_session_open(&self, agent: AdapterId) -> bool {
         self.desk.seats.iter().any(|(_, seat)| {
@@ -5037,15 +5110,16 @@ impl Runtime {
 
     /// Whether `agent` is switched on on the core's own machine: one of the
     /// catalog's by its row of this machine's kit (D-79); one a definition
-    /// file adds while that file names `[acp]`, which is what lists it and
-    /// has no switch of its own; and never a kind this Hide does not talk
-    /// to.
+    /// file adds while that file names `[acp]`, which is what lists it, and
+    /// the operator has not switched it off in Settings › Agents, which the
+    /// same kit record keeps (mission-164); and never a kind this Hide does
+    /// not talk to.
     fn desk_agent_on(&self, agent: AdapterId) -> bool {
         match agent.key() {
             Some(_) => self
                 .catalog_kit_agent(self.node.as_str(), agent.definition_id())
                 .is_some_and(|row| row.enabled),
-            None => agent.listed(),
+            None => agent.listed() && self.added_agent_on(agent.as_str()),
         }
     }
 
@@ -6400,6 +6474,202 @@ mod tests {
             text: format!(
                 "schema = 1\nid = \"echo\"\nname = \"{name}\"\nexecutables = [\"echo-agent\"]\nhooks = \"none\"\n[acp]\nrun = [\"echo-agent\", \"{word}\"]\n"
             ),
+        }
+    }
+
+    /// Settings › Agents' 직접 추가 (mission-164): each of the operator's
+    /// files is a row with its path and its test, one with no `[acp]` has
+    /// no talk, a file left out keeps its path, and a built-in file whose
+    /// program is not here is no row. The switch is the kit record's, and a
+    /// switch off takes the agent off Hide Bot's bar and out of its test;
+    /// 다시 시험 forgets a failure and orders a look that retries.
+    #[test]
+    fn settings_lists_each_added_agent_with_its_test_and_its_switch_reads_the_kit_record() {
+        use hide_agent_adapter::definition::{Catalog, UserFile};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        no_added_program(&mut runtime);
+        let runtime = std::sync::Mutex::new(runtime);
+        let claw = UserFile::Text {
+            name: "claw.toml".into(),
+            text: "schema = 1\nid = \"claw\"\nname = \"Claw\"\nexecutables = [\"claw\"]\nhooks = \"none\"\n".into(),
+        };
+        let bad = UserFile::Text {
+            name: "bad.toml".into(),
+            text: "not a definition".into(),
+        };
+        assert!(crate::runtime::agent_definitions::settle_and_hand_off(
+            &runtime,
+            root.path().to_owned(),
+            Ok(Catalog::read(vec![
+                bad,
+                echo_file("Echo Agent", "acp"),
+                claw
+            ])),
+        ));
+        let mut guard = runtime.lock().unwrap();
+        let runtime = &mut *guard;
+        let echo = AdapterId::named("echo").unwrap();
+        runtime.desk_report(Report::Availability(vec![(
+            echo,
+            DeskAgentState::Ready,
+            None,
+        )]));
+        runtime.desk_report(Report::Unread {
+            adapter: echo,
+            why: crate::model::DeskCommandsUnread::NoList,
+            detail: None,
+        });
+        let shown = |runtime: &Runtime| runtime.snapshot.status.agent_definitions.clone().unwrap();
+        let folder = hide_kit::layout::agent_definitions(root.path());
+        let definitions = shown(runtime);
+        let rows: Vec<(&str, Option<&str>, Option<&str>, bool)> = definitions
+            .added
+            .iter()
+            .map(|row| {
+                (
+                    row.id.as_str(),
+                    row.file.as_deref(),
+                    row.talk.as_ref().map(|talk| talk.test),
+                    row.on,
+                )
+            })
+            .collect();
+        // Hermes ships with Hide and its program is not here: no row.
+        assert_eq!(
+            rows,
+            [
+                ("echo", Some("echo.toml"), Some("passed"), true),
+                ("claw", Some("claw.toml"), None, true)
+            ]
+        );
+        assert_eq!(
+            definitions.added[0].path.as_deref(),
+            Some(folder.join("echo.toml").display().to_string().as_str())
+        );
+        assert_eq!(
+            definitions.rejected[0].path,
+            folder.join("bad.toml").display().to_string()
+        );
+
+        // A failure reads as one with its reason; 다시 시험 forgets it and
+        // orders a look that retries, so the row waits for the new test.
+        runtime.desk_report(Report::Unread {
+            adapter: echo,
+            why: crate::model::DeskCommandsUnread::Failed,
+            detail: Some("it did not answer initialize".into()),
+        });
+        let failed = shown(runtime).added[0].talk.clone().unwrap();
+        assert_eq!(
+            (failed.test, failed.reason.as_deref()),
+            ("failed", Some("it did not answer initialize"))
+        );
+        while received.try_recv().is_ok() {}
+        assert!(runtime.request_added_agent_test("echo"));
+        assert_eq!(
+            shown(runtime).added[0].talk.as_ref().unwrap().test,
+            "pending"
+        );
+        assert!(
+            received
+                .try_iter()
+                .any(|order| matches!(order, Order::Check { retry: true, .. }))
+        );
+        assert!(runtime.request_added_agent_test("claw"), "refused");
+        assert_eq!(
+            runtime.snapshot.status.last_error.as_ref().unwrap().kind,
+            "agent_definitions.unknown_agent"
+        );
+
+        // A program not on this machine was never started: the row names
+        // it for the screen to word.
+        runtime.desk_report(Report::Availability(vec![(
+            echo,
+            DeskAgentState::CliMissing,
+            Some("echo-agent".into()),
+        )]));
+        let missing = shown(runtime).added[0].talk.clone().unwrap();
+        assert_eq!(
+            (missing.test, missing.cause, missing.reason.as_deref()),
+            ("untested", Some("program_missing"), Some("echo-agent"))
+        );
+        runtime.desk_report(Report::Availability(vec![(
+            echo,
+            DeskAgentState::Ready,
+            None,
+        )]));
+
+        // Switched off, as the kit record keeps it: off the bar, untested,
+        // and its row says so.
+        let node = runtime.node.as_str().to_owned();
+        let mut kit = runtime.kit_state(&node);
+        kit.added_off = vec!["echo".to_owned()];
+        runtime.set_kit_state(&node, kit);
+        let row = shown(runtime).added[0].clone();
+        assert!(!row.on);
+        assert_eq!(row.talk.unwrap().cause, Some("switched_off"));
+        let bar = runtime.snapshot.desk.as_ref().unwrap();
+        assert!(bar.agents.iter().all(|agent| agent.id != echo));
+        // Its switch on again goes through the kit, as a built-in agent's.
+        runtime.request_kit_agent_set(&node, "echo", true);
+        assert!(shown(runtime).added[0].on);
+        // Before this machine's kit has reported, nothing says it was not
+        // switched off: it reads off, as a catalog agent with no row does.
+        runtime.local_kit_pending = None;
+        runtime.kit_states.remove(&node);
+        runtime.compose_added_agents();
+        assert!(!shown(runtime).added[0].on);
+    }
+
+    /// An agent a later read of the folder adds, or puts back after 빼기,
+    /// is asked for its test once that read settled, so its row in Settings
+    /// leaves `시험 중` when the reader answers (review round 1: it waited
+    /// for good when the ask came before the read).
+    #[test]
+    fn an_added_agent_a_later_read_adds_or_puts_back_is_asked_for_its_test() {
+        use hide_agent_adapter::definition::Catalog;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = runtime(root.path());
+        no_added_program(&mut runtime);
+        let runtime = std::sync::Mutex::new(runtime);
+        let settle = |files| {
+            crate::runtime::agent_definitions::settle_and_hand_off(
+                &runtime,
+                root.path().to_owned(),
+                Ok(Catalog::read(files)),
+            )
+        };
+        settle(Vec::new());
+        let echo = AdapterId::named("echo").unwrap();
+        // Added while Hide runs, then 빼기 and 되돌리기: the same each time.
+        for _ in 0..2 {
+            settle(vec![echo_file("Echo Agent", "acp")]);
+            let mut guard = runtime.lock().unwrap();
+            let runtime = &mut *guard;
+            while received.try_recv().is_ok() {}
+            assert!(runtime.ask_untested_added());
+            assert!(
+                received
+                    .try_iter()
+                    .any(|order| matches!(order, Order::Lists { on, .. } if on.contains(&echo))),
+                "the reader is handed echo"
+            );
+            runtime.desk_report(Report::Availability(vec![(
+                echo,
+                DeskAgentState::Ready,
+                None,
+            )]));
+            runtime.desk_report(Report::Unread {
+                adapter: echo,
+                why: crate::model::DeskCommandsUnread::NoList,
+                detail: None,
+            });
+            let shown = runtime.snapshot.status.agent_definitions.clone().unwrap();
+            assert_eq!(shown.added[0].talk.as_ref().unwrap().test, "passed");
+            // Asked once; a passed agent is not asked again.
+            assert!(!runtime.ask_untested_added());
+            drop(guard);
+            settle(Vec::new());
         }
     }
 

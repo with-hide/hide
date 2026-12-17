@@ -211,6 +211,23 @@ it("draws a profile a bot cannot take with its reason, and a press on it picks n
   expect(onAgent).not.toHaveBeenCalled();
 });
 
+it("lists an added agent that cannot talk after the others, dimmed with why, takes it out of its own line, and a press picks nothing (mission-164)", async () => {
+  const added = { ...AGENTS[0]!, id: "pickle", label: "Pickle", profiles: [] };
+  const onAgent = await mountBar({
+    agents: [...AGENTS, added],
+    unable: [{ id: "muser", label: "Muser", reason: "Can't talk" }, { id: "pickle", label: "Pickle", reason: "pickle-cli is not on this machine" }],
+  });
+  const keys = [...document.body.querySelectorAll("[data-desk-agent]")].map((row) => row.getAttribute("data-desk-agent-line") ?? `unable:${row.getAttribute("data-desk-agent-unable")}`);
+  expect(keys.slice(-2)).toEqual(["unable:muser", "unable:pickle"]);
+  const muser = document.body.querySelector<HTMLElement>("[data-desk-agent-unable='muser']")!;
+  expect(muser.hasAttribute("data-disabled")).toBe(true);
+  expect(muser.textContent).toContain("Muser");
+  // Neither has a picture: the neutral mark stands where a logo would.
+  expect(muser.querySelector("[data-agent-mark=neutral]")?.textContent).toBe(">_");
+  await act(async () => muser.click());
+  expect(onAgent).not.toHaveBeenCalled();
+});
+
 it("lists a thread's own agent's lines alone, and stays a fixed value for an agent with no profile", async () => {
   const onAgent = await mountBar({ fixed: true });
   const keys = [...document.body.querySelectorAll("[data-desk-agent-line]")].map((row) => row.getAttribute("data-desk-agent-line"));

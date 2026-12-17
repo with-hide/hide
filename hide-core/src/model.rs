@@ -1460,6 +1460,12 @@ pub struct KitSnapshot {
     /// session of the cell's column that was running when the change landed
     /// still is.
     pub store_new_session: Vec<StoreCellRef>,
+    /// The agents definition files add that the machine's record keeps
+    /// switched off (`hide_kit::KitReport::added_off`), which Hide Bot reads
+    /// on the core's own machine; a screen reads each one's switch from
+    /// `status.agent_definitions.added`.
+    #[serde(skip)]
+    pub added_off: Vec<String>,
 }
 
 /// One cell of the store's table: an item and a column of its kind.
@@ -1997,6 +2003,7 @@ impl KitSnapshot {
             profiles: None,
             store: report.store.clone(),
             store_new_session: Vec::new(),
+            added_off: report.added_off.clone(),
         };
         snapshot.judge_reinstall();
         snapshot
@@ -9021,6 +9028,64 @@ pub struct AgentDefinitionsSnapshot {
     /// names by their own definitions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub copies: Vec<CopiedDefinitionSnapshot>,
+    /// Settings › Agents' 직접 추가 (mission-164): each agent a definition
+    /// file adds beside the catalog's, in the catalog's order, as
+    /// `runtime/agent_definitions.rs` says which are listed.
+    pub added: Vec<AddedAgentSnapshot>,
+    /// Each added agent's picture by its id, a `data:` address; one whose
+    /// file names none, or whose picture could not be used, has no entry
+    /// and is drawn with the neutral mark.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub logos: std::collections::BTreeMap<String, String>,
+    /// The files 빼기 moved aside, the newest first, as the last folder read
+    /// found them, each listed with 되돌리기, which outlasts a restart: at
+    /// most 64, `set_aside_total` counting them all.
+    pub set_aside: Vec<SetAsideSnapshot>,
+    pub set_aside_total: usize,
+}
+
+/// A file 빼기 moved aside: where it is kept in `~/.hide/agents/removed`,
+/// `<file>` or `<n>/<file>`, and the name it goes back under.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct SetAsideSnapshot {
+    pub kept: String,
+    pub file: String,
+}
+
+/// One agent a definition file adds, as Settings › Agents lists it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AddedAgentSnapshot {
+    pub id: String,
+    /// Its definition's `name`.
+    pub name: String,
+    /// The operator's file's name in the agent folder; none for a file that
+    /// ships with Hide.
+    pub file: Option<String>,
+    /// That file's whole path on the core's machine, which 파일 열기 opens.
+    pub path: Option<String>,
+    /// How Hide Bot talks to it, for a file that names `[acp]`; none for
+    /// one that does not, which Hide Bot cannot talk to.
+    pub talk: Option<AddedTalkSnapshot>,
+    /// Hide Bot lists and starts it: on unless the operator switched it
+    /// off here, which the core's machine's kit record keeps
+    /// (`hide_kit::KitReport::added_off`); always on for one with no
+    /// `talk`, which has no switch.
+    pub on: bool,
+}
+
+/// How an added agent's test went: the same answer `hide agent catalog`
+/// gives in its row's `acp`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AddedTalkSnapshot {
+    /// `passed`, `failed`, `pending` or `untested`.
+    pub test: &'static str,
+    /// Why a `failed` test did not pass, in the agent's or the session's
+    /// own words; for an `untested` one, the program `program_missing`
+    /// names.
+    pub reason: Option<String>,
+    /// Why an `untested` one was not run, for the screen to word:
+    /// `bot_off`, `program_missing`, `switched_off` or `no_acp`.
+    pub cause: Option<&'static str>,
 }
 
 /// A copy (`based_on`) of a built-in agent, as the snapshot and the phone's
@@ -9037,6 +9102,8 @@ pub struct CopiedDefinitionSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RejectedDefinitionSnapshot {
     pub file: String,
+    /// The file's whole path on the core's machine, which 파일 열기 opens.
+    pub path: String,
     /// One line that starts with the file's name.
     pub reason: String,
 }

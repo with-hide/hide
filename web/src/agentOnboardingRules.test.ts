@@ -42,10 +42,11 @@ describe("the first-run agent choice", () => {
     expect(manifest.monogram.filter(({ id }) => agentLogo(id) !== null)).toEqual([]);
   });
 
-  it("draws the initials of an agent the kit lists but the shell bundles no mark for, never an invented logo", () => {
+  it("draws the neutral mark for an agent Hide has no adapter for, never an invented logo or made-up initials (mission-164)", () => {
     const markup = renderToStaticMarkup(createElement(AgentLogo, { agent: "no-such-agent", label: "No Such Agent" }));
-    expect(markup).toContain('data-agent-monogram="no-such-agent"');
-    expect(markup).toContain(">NS<");
+    expect(markup).toContain('data-agent-mark="neutral"');
+    expect(markup).toContain("&gt;_");
+    expect(markup).not.toContain("data-agent-monogram");
     expect(markup).not.toContain("<img");
   });
 

@@ -84,6 +84,12 @@ struct File {
     /// alone.
     #[serde(default)]
     pub sign_in: Option<SignIn>,
+    /// The agent's picture, a PNG or JPEG file named relative to the
+    /// definition's folder; the operator's files alone, since a built-in
+    /// agent's mark ships with Hide. Read by the folder's reader, which
+    /// falls back to the neutral mark when it cannot use it.
+    #[serde(default)]
+    pub logo: Option<String>,
 }
 
 /// How the operator signs the agent in (`[sign_in]`): the line run in a
@@ -736,6 +742,8 @@ pub struct Fields {
     pub interrupt: Option<Interrupt>,
     pub session: Option<Session>,
     pub sign_in: Option<String>,
+    /// `logo`: the picture's path as written, relative to the folder.
+    pub logo: Option<String>,
 }
 
 /// Parse one file and check every field it carries: the one reading of a
@@ -797,6 +805,9 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
     }
     if let Some(sign_in) = &file.sign_in {
         check_sign_in(name, sign_in)?;
+    }
+    if origin == Origin::Builtin && file.logo.is_some() {
+        return Err(format!("{name}: logo is for the operator's files"));
     }
     if file
         .session
@@ -878,6 +889,7 @@ pub fn read(name: &str, text: &str, origin: Origin) -> Result<Fields, String> {
         interrupt: file.interrupt,
         session: file.session,
         sign_in: file.sign_in.map(|sign_in| sign_in.run),
+        logo: file.logo,
     })
 }
 
