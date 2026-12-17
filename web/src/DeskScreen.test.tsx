@@ -2419,6 +2419,26 @@ describe("Hide Bot's room", () => {
     expect(sent("desk_view_open")).toEqual([expect.objectContaining({ kind: "file", device_id: "local", path: "/work/repo-home/docs/report.md" })]);
   });
 
+  // Operator decision 2026-12-17 (mockup views-right ③): a file the bot opened while its desk stood behind is told only by
+  // 볼 것 marks, 개요's file row and the chip of the reply that names it, until someone looks at it.
+  it("marks a file chip whose file a bot opened and no one looked at with 개요's 볼 것 mark", async () => {
+    configureFileBytes((event) => {
+      const read = event.payload as Record<string, unknown>;
+      queueMicrotask(() => answerBytes(read, [35], 40));
+    });
+    await render(desk(), undefined, thread([{ kind: "reply", id: 1, text: "열었어요: /work/repo-home/docs/shot.png", agent: "claude", at_ms: 0, state: "done", mentions: [], missions: [], thought_ms: null }]));
+    await vi.waitFor(() => expect(document.body.querySelector("[data-desk-file-chip='project']")).not.toBeNull());
+    const unseen = () => document.body.querySelector("[data-desk-file-chip='project']")?.getAttribute("data-desk-file-chip-unseen") ?? null;
+    expect(unseen()).toBeNull();
+    const file = { id: "v1", kind: "image" as const, label: "shot.png", thumb: null, seen: false, pr_state: null, device_id: "local", checkout: "/work/repo-home", path: "/work/repo-home/docs/shot.png", url: null, pane_id: null, bot: "hide" };
+    const glance = (seen: boolean) => act(async () => useShellStore.setState({ deskJobs: { ...useShellStore.getState().deskJobs!, glance: { sessions: [], files: [{ ...file, seen }] } } }));
+    await glance(false);
+    expect(unseen()).toBe("true");
+    expect(document.body.querySelector("[data-desk-file-chip='project'] [data-desk-output-unseen]")).not.toBeNull();
+    await glance(true);
+    expect(unseen()).toBeNull();
+  });
+
   // The one link rule (docs/ui-behavior/terminal.md, Terminal links; operator decision 2026-12-04): a press in a bot's room
   // never leaves the room, and Hide Bot's desk cannot hold a file outside every project, so the system opens it.
   it("hands a path outside every project from its chip to the system in a bot's room, and never reads it (feedback 2 frame M [2])", async () => {
@@ -3503,6 +3523,39 @@ describe("Hide Bot's room", () => {
     await together(1, deskOf(1, 10, 9, ["part2", "part3-lessons", "part4", "part5"]));
     expect([room().thread, (room().left !== null)]).toEqual([1, true]);
     expect(shown()).toBe("4");
+  });
+
+  // Operator decision 2026-12-17 (mockup views-right ①, ③, ⑤): a file the bot opened from its conversation floated its
+  // desk over the sidebar and the conversation being talked in. The conversation's desk stands at the right in 개요's
+  // place, with no dim, under `‹ 개요`, which goes back to 개요 with the tab kept; a thread opened over it keeps it for
+  // when the thread closes.
+  it("stands the conversation's desk at the right in 개요's place with `‹ 개요`, never over the conversation", async () => {
+    await act(async () => useUiStore.getState().setScreen({ kind: "desk" }));
+    await render(desk());
+    stubTabStripTokens();
+    const tab = { id: "d1", tab_id: null, path: "", label: "plan", kind: "card" as const, committed: null, preview: false, state: "open" as const, reason: null, card: { kind: "mission" as const, mission: "mission-1" } };
+    const layout = { root: { area: { id: "a1", active: "d1", displays: [tab] } }, active_area: "a1", display_count: 1, limits: { areas: 6, depth: 3, displays: 32 } };
+    // The bot opens a file from its conversation: the core counts the open on the conversation's desk, which is in front.
+    await act(async () => useShellStore.setState({ rest: { ...useShellStore.getState().rest!, desk_view: { device_id: "local", path: "hide:desk", layout, opened: 2, in_front_since: 1 } } as unknown as SnapshotRest }));
+    const room = () => useUiStore.getState().deskRoom;
+    expect(room().left).not.toBeNull();
+    const right = () => document.body.querySelector("aside [data-desk-tab-panel='right']");
+    expect(right()).not.toBeNull();
+    expect(document.body.querySelector("[data-desk-tab-panel='left']")).toBeNull();
+    expect(document.body.querySelector("[data-desk-dim]")).toBeNull();
+    expect(right()!.querySelector("[data-desk-desk]")?.getAttribute("data-desk-desk")).toBe("1");
+
+    // A thread opened over it keeps it for when the thread closes.
+    await act(async () => useUiStore.getState().setDeskRoom((now) => openThread(now, 1)));
+    expect(right()).toBeNull();
+    await act(async () => useUiStore.getState().setDeskRoom((now) => ({ ...now, thread: null, left: now.kept.find((one) => one.thread === null)?.left ?? null })));
+    expect(right()).not.toBeNull();
+
+    // `‹ 개요` at the strip's start goes back to 개요, the tab staying on the desk (the strip itself is drawn by the
+    // area tree, which needs a laid-out window: web/e2e/desk-glance.spec.ts presses it).
+    await act(async () => actions.deskDeskBack());
+    expect(room().left).toBeNull();
+    expect(right()).toBeNull();
   });
 
   // Operator, thread #94, 2026-12-11: closing a thread's last tab left its list and an empty desk standing. A left opened

@@ -307,12 +307,7 @@ export function GlanceCrumb({ title, lead = null, onBack, onFold = null }: { tit
   const { t } = useInterfaceTranslation();
   return (
     <nav aria-label={t("desk.glance.back")} className="flex h-(--size-tab-strip) shrink-0 items-center gap-xxs border-b border-border px-xs text-caption text-muted-foreground" data-desk-glance-crumb="true">
-      <Hint label={t("desk.glance.back")}>
-        <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xxs px-xs text-caption font-normal text-subtle-foreground" data-desk-glance-back="true" onClick={onBack}>
-          <ChevronLeftIcon aria-hidden="true" />
-          {t("desk.glance.title")}
-        </Button>
-      </Hint>
+      <GlanceBack onBack={onBack} />
       <ChevronRightIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
       {lead}
       <span className={cn("min-w-0 truncate text-foreground", onFold && "flex-1 font-semibold")} aria-current="page">{title}</span>
@@ -321,3 +316,18 @@ export function GlanceCrumb({ title, lead = null, onBack, onFold = null }: { tit
   );
 }
 
+/**
+ * `‹ 개요`, the way back to 개요 from what stands in its place: a page of it, the bot settings, an automation (`GlanceCrumb`)
+ * and the conversation's desk, at its tab strip's start (operator decision 2026-12-17).
+ */
+export function GlanceBack({ onBack }: { onBack: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <Hint label={t("desk.glance.back")}>
+      <Button variant="ghost" size="sm" className="h-(--size-control-compact) gap-xxs px-xs text-caption font-normal text-subtle-foreground" data-desk-glance-back="true" onClick={onBack}>
+        <ChevronLeftIcon aria-hidden="true" />
+        {t("desk.glance.title")}
+      </Button>
+    </Hint>
+  );
+}
