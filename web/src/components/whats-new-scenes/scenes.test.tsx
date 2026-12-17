@@ -189,6 +189,49 @@ describe("the Hide Bot scene", () => {
   });
 });
 
+describe("the local Hide scene", () => {
+  it("has each app of this computer run its own command, then Pickle hand the bot work from outside, both gathered in 외부 대화, and opens Orca's thread", async () => {
+    const beats = [];
+    for (const at of [0, 1_000, 2_000, 3_000, 3_400, 4_600, SCENES["local-hide"].stillAt]) {
+      const scene = await draw("local-hide", at);
+      const done = [...scene.querySelectorAll<HTMLElement>('[data-scene-app-done="true"]')].map((app) => app.dataset.sceneApp);
+      const places = [...scene.querySelectorAll<HTMLElement>("[data-scene-place]")].map((place) => place.dataset.scenePlace);
+      beats.push([scene.dataset.sceneBeat, done.join(","), scene.querySelector<HTMLElement>('[data-scene-assistant="pickle"]')!.dataset.sceneAssistantLit, places.join(","), scene.querySelector<HTMLElement>("[data-scene-open]")!.dataset.sceneOpen]);
+    }
+    expect(beats).toEqual([
+      ["still", "", "false", "", "conversation"],
+      ["apps-run", "Claude", "false", "", "conversation"],
+      ["apps-run", "Claude,Codex,Orca", "false", "program", "conversation"],
+      ["outside-runs", "Claude,Codex,Orca,Herdr", "true", "program", "conversation"],
+      ["outside-in", "Claude,Codex,Orca,Herdr", "true", "connection,program", "conversation"],
+      ["opened", "Claude,Codex,Orca,Herdr", "true", "connection,program", "21"],
+      ["done", "Claude,Codex,Orca,Herdr", "true", "connection,program", "21"],
+    ]);
+  });
+
+  it("gives each app its own real command and result, and stands the outside assistants apart on a bot connection", async () => {
+    const scene = await draw("local-hide", SCENES["local-hide"].stillAt);
+    const apps = [...scene.querySelectorAll<HTMLElement>("[data-scene-app]")].map((app) => [app.dataset.sceneApp, app.querySelector("img") !== null, app.querySelector("[data-scene-command]")!.textContent, app.querySelector("[data-scene-result]")!.textContent]);
+    expect(apps).toEqual([
+      ["Claude", true, "hide agent spawn --repo ~/app …", "Agent started"],
+      ["Codex", true, "hide agent list", "Agents at work"],
+      ["Orca", true, "hide bot send Investing …", "Handed to a bot"],
+      ["Herdr", true, "hide automation add …", "Automation added"],
+    ]);
+    expect([...scene.querySelectorAll<HTMLElement>("[data-scene-assistant]")].map((one) => one.dataset.sceneAssistant)).toEqual(["pickle", "Muse", "Claude Duet"]);
+    expect([...scene.querySelectorAll("[data-scene-side-note]")].map((note) => note.textContent)).toEqual(["No connection · all of Hide", "Bot connection · With this bot only"]);
+  });
+
+  it("heads Orca's opened thread with the post under Me and Orca's muted name, and lists Pickle's thread under its connection's name", async () => {
+    const scene = await draw("local-hide", SCENES["local-hide"].stillAt);
+    const thread = scene.querySelector('[data-scene-thread="21"]')!;
+    expect(thread.querySelector('[data-post-author="operator"]')?.textContent).toBe("Me · via Orca");
+    expect(thread.textContent).toContain("Done. Sorted by stock.");
+    const rows = [...scene.querySelectorAll<HTMLElement>("[data-scene-place] [data-desk-thread-row]")].map((row) => [row.dataset.deskThreadRow, row.closest("section")!.getAttribute("aria-label")]);
+    expect(rows).toEqual([["22", "Pickle"], ["21", "Orca"]]);
+  });
+});
+
 describe("the phone scene", () => {
   it("opens on every computer's 에이전트 list, opens an agent and puts its steps on the rail one at a time", async () => {
     // The phone's conversation is the desktop's, which draws the rows its viewport reaches: it is given one.
