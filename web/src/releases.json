@@ -36,44 +36,20 @@
           "settings": null,
           "text": {
             "en": {
-              "title": "Use Hide right from the other AI tools on your computer",
-              "line": "Claude, the Codex app, Orca, Herdr: AI tools on this computer call hide directly, no connection needed. Hand a bot work and its Outside talks show which app sent it."
+              "title": "Call Hide from the other AI tools you use",
+              "line": "Claude, the Codex app, Orca and Herdr on this computer use all of hide with no connection. An outside AI assistant joins one bot with the sentence from its Overview."
             },
             "ko": {
-              "title": "컴퓨터 안의 다른 AI에서도 바로 Hide를 써 보세요",
-              "line": "Claude, Codex 앱, Orca, Herdr처럼 이 컴퓨터의 다른 AI 도구에서 연결 없이 hide를 바로 불러요. 봇에게 일을 맡기면 개요의 외부 대화에 어느 앱이 보냈는지 함께 보여요."
+              "title": "다른 AI 도구에서도 Hide를 불러 보세요",
+              "line": "Claude, Codex 앱, Orca, Herdr처럼 이 컴퓨터의 AI 도구는 연결 없이 hide를 전부 써요. 바깥의 외부 AI 비서도 봇 개요의 연결 문장 하나로 그 봇과 일해요."
             },
             "zh-CN": {
-              "title": "在电脑里的其他 AI 工具中直接使用 Hide 吧",
-              "line": "Claude、Codex 应用、Orca、Herdr 等这台电脑上的 AI 工具无需连接，直接调用 hide。把工作交给机器人后，概览的外部对话里会显示是哪个应用发来的。"
+              "title": "在你用的其他 AI 工具里呼叫 Hide 吧",
+              "line": "这台电脑上的 Claude、Codex 应用、Orca、Herdr 无需连接即可使用 hide 的全部功能。外部的 AI 助手只要用机器人概览里的连接语句，就能和那个机器人一起工作。"
             },
             "ja": {
-              "title": "コンピューターのほかの AI ツールから Hide をそのまま使いましょう",
-              "line": "Claude、Codex アプリ、Orca、Herdr など、このコンピューターの AI ツールから接続なしで hide を直接呼べます。ボットに仕事を任せると、概要の外部の会話にどのアプリから送ったかが表示されます。"
-            }
-          }
-        },
-        {
-          "drawing": "connections",
-          "measure": "hide_bot_connected",
-          "chapter": null,
-          "settings": null,
-          "text": {
-            "en": {
-              "title": "Let an outside AI assistant work with your bot",
-              "line": "Paste the sentence from a bot's Overview into an outside AI assistant: it installs only the hide command and works with that one bot. Approvals stay yours."
-            },
-            "ko": {
-              "title": "외부 AI 비서도 봇과 일하게 해 보세요",
-              "line": "외부 AI 비서에 봇 개요의 연결 문장을 붙여 넣으면, hide 명령만 설치하고 그 봇하고만 일해요. 승인은 계속 내가 해요."
-            },
-            "zh-CN": {
-              "title": "让外部 AI 助手也和机器人一起工作吧",
-              "line": "把机器人概览里的连接语句粘贴给外部 AI 助手，它只需安装 hide 命令，就能只和这个机器人一起工作。批准仍由你来做。"
-            },
-            "ja": {
-              "title": "外部の AI アシスタントもボットと働かせましょう",
-              "line": "ボットの概要にある接続の文を外部の AI アシスタントに貼り付けると、hide コマンドだけを入れてそのボットとだけ働きます。承認はこれまでどおりあなたが行います。"
+              "title": "使っているほかの AI ツールから Hide を呼びましょう",
+              "line": "このコンピューターの Claude、Codex アプリ、Orca、Herdr は接続なしで hide をすべて使えます。外部の AI アシスタントも、ボットの概要にある接続の文ひとつでそのボットと働きます。"
             }
           }
         }
