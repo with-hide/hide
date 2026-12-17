@@ -54,6 +54,31 @@ The parent's watch follows an ordinary delegation.
 Older stored starts keep their existing watch handling.
 The job counts as watched once the watch's answer came back; a refused ask is logged (`desk.watch_refused`) and asked again on a later publish, three times at most.
 
+### Delegating from the conversation
+
+The bot answers short questions in the lasting conversation.
+For edits or longer work it runs `hide thread open --brief <text> --intent <key>` while answering the operator.
+The thread belongs to that bot and points to the bot reply of that turn, even before the first word.
+The handover ends at the operator message and the brief carries the bot's authorship.
+A retry with the same brief and intent during that turn recovers the original number.
+A different brief or turn needs a new key.
+The refusal (`intent_conflict`) names the earlier thread so a bot can read it first.
+Bot openings share four of the eight waiting places across all bots.
+At either limit (`desk_bot_posts_full` or `desk_posts_full`), tell the operator and wait for a seat.
+Starting a session or creating a mission from the conversation returns `desk_open_thread` with the command to run first.
+
+`hide letter send hide:thread:<n> --kind request --intent <key> --body <text>` addresses existing work even before the thread has a registered child.
+The sender and receiver keep the other thread's number on the letter.
+A request from a conversation brings the finished work back automatically.
+Like opening work, a new request to a thread requires a turn carrying an operator message.
+A summary alone cannot start another round of work, but a turn carrying both the message and results can.
+Use `--kind report` for a note or when the operator wants the answer left there.
+`hide thread stop <n>` uses the same stop as the box, or cancels a post still waiting for its first seat.
+Stopping the current turn leaves separate sessions running.
+Opening and stopping require a live conversation on the owning machine.
+Neither selects the thread or opens a View.
+The [return trip](../status-model/ownership.md#work-a-hide-bot-thread-keeps) uses the same seat and turn dispatcher.
+
 ### Bots
 
 On this computer, outside a Hide pane or a seat, a direct command acts as `Actor::operator`.

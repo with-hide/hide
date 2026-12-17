@@ -1544,9 +1544,29 @@ pub(super) struct KitCheckPayload {}
 pub(super) struct SshHostsListPayload {}
 
 /// Settings › Agents opened: the operator's agent definition folder is read
-/// again, with the development switch on only (`status.agent_definitions`).
+/// again (`status.agent_definitions`).
 #[derive(Debug, Deserialize)]
 pub(super) struct AgentDefinitionsReadPayload {}
+
+/// Settings › Agents' 빼기 on an operator's definition file (mission-164):
+/// `file` is its name in the agent folder.
+#[derive(Debug, Deserialize)]
+pub(super) struct AgentDefinitionRemovePayload {
+    pub(super) file: String,
+}
+
+/// 되돌리기 on the file 빼기 kept aside under the name `file`: it goes back
+/// into the agent folder.
+#[derive(Debug, Deserialize)]
+pub(super) struct AgentDefinitionRestorePayload {
+    pub(super) file: String,
+}
+
+/// 다시 시험 on an agent a definition file adds, by its kind.
+#[derive(Debug, Deserialize)]
+pub(super) struct AgentAddedTestPayload {
+    pub(super) agent: String,
+}
 
 #[derive(Debug, Deserialize)]
 pub(super) struct MachineProfilesListPayload {}
@@ -1595,6 +1615,8 @@ pub(super) struct OwnUpdatesPayload {
 /// D-77 (5)). The whole list each time, as the paired machines are.
 #[derive(Debug, Deserialize)]
 pub(super) struct GuestPanesPayload {
+    #[serde(default)]
+    pub(super) resumed: bool,
     pub(super) guests: Vec<crate::guest_panes::GuestPanes>,
 }
 
@@ -2038,6 +2060,9 @@ pub(super) enum Event {
     KitCheck(KitCheckPayload),
     SshHostsList(SshHostsListPayload),
     AgentDefinitionsRead(AgentDefinitionsReadPayload),
+    AgentDefinitionRemove(AgentDefinitionRemovePayload),
+    AgentDefinitionRestore(AgentDefinitionRestorePayload),
+    AgentAddedTest(AgentAddedTestPayload),
     MachineProfilesList(MachineProfilesListPayload),
     MachineProfileConnect(MachineProfileConnectPayload),
     UiAttached(UiAttachedPayload),
@@ -2443,6 +2468,11 @@ pub(super) fn validate_event(event: EventEnvelope) -> Result<Event, EventValidat
         "kit_check" => decode!(KitCheckPayload, KitCheck),
         "ssh_hosts_list" => decode!(SshHostsListPayload, SshHostsList),
         "agent_definitions_read" => decode!(AgentDefinitionsReadPayload, AgentDefinitionsRead),
+        "agent_definition_remove" => decode!(AgentDefinitionRemovePayload, AgentDefinitionRemove),
+        "agent_definition_restore" => {
+            decode!(AgentDefinitionRestorePayload, AgentDefinitionRestore)
+        }
+        "agent_added_test" => decode!(AgentAddedTestPayload, AgentAddedTest),
         // `herdr_profiles_list` is the name an earlier build sent; an open screen of that build still sends it.
         "machine_profiles_list" | "herdr_profiles_list" => {
             decode!(MachineProfilesListPayload, MachineProfilesList)
@@ -2912,6 +2942,13 @@ impl Runtime {
             Event::KitCheck(_) => self.request_kit_check(),
             Event::SshHostsList(_) => self.request_ssh_hosts(),
             Event::AgentDefinitionsRead(_) => self.request_agent_definitions(),
+            Event::AgentDefinitionRemove(payload) => {
+                self.request_agent_definition_remove(&payload.file)
+            }
+            Event::AgentDefinitionRestore(payload) => {
+                self.request_agent_definition_restore(&payload.file)
+            }
+            Event::AgentAddedTest(payload) => self.request_added_agent_test(&payload.agent),
             Event::MachineProfilesList(_) => self.request_machine_profiles(),
             Event::MachineProfileConnect(payload) => {
                 self.connect_machine_profile(&payload.profile_id, payload.host_consent)
@@ -2930,11 +2967,16 @@ impl Runtime {
                 false
             }
             Event::GuestPanes(payload) => {
+                // A tap can read the flag before resume ends and collect a
+                // newer list afterwards. Keep both the list and readiness.
+                let first = !self.guests_resumed && payload.resumed;
+                self.guests_resumed |= payload.resumed;
                 let changed = self.snapshot.navigator.guest_panes != payload.guests;
                 if changed {
                     self.snapshot.navigator.guest_panes = payload.guests;
+                    self.project_opens.guest_changed.notify_all();
                 }
-                changed
+                ((changed || first) && self.settle_temporary_projects()) || changed
             }
             Event::PeerWork(payload) => self.take_peer_work(&payload.key, payload.work),
             Event::DeviceSwitch(payload) => self.device_switch(payload),

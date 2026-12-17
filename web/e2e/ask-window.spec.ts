@@ -8,7 +8,7 @@ import path from "node:path";
 import { prepareBotSeat } from "./bot-seat";
 import { startFixture } from "./engine-fixture";
 import { startHided } from "./hided-fixture";
-import { ASK_WINDOW, type AskUpdate } from "../src/hostAsk";
+import { ASK_WINDOW, CARD_SHADOW, type AskUpdate } from "../src/hostAsk";
 
 test.describe.configure({ timeout: 180_000 }); // wait-ok: a fixture, a daemon and its bot seat, started and stopped whole
 
@@ -24,10 +24,16 @@ async function standInHost(page: Page) {
         if (host.current) listener(host.current);
         return () => listeners.splice(listeners.indexOf(listener), 1);
       },
+      drawn: () => undefined,
       endPicking: () => host.calls.push("endPicking"),
       close: () => host.calls.push("close"),
+      fold: () => host.calls.push("fold"),
       openHide: () => host.calls.push("openHide"),
+      card: () => undefined,
       setHeight: (height: number) => host.heights.push(height),
+      move: (phase: string) => host.calls.push(`move:${phase}`),
+      activity: () => undefined,
+      openSettings: () => host.calls.push("openSettings"),
     };
   });
   return {
@@ -39,7 +45,12 @@ async function standInHost(page: Page) {
 
 const pick = (session: string): AskUpdate => ({
   session,
+  pick: 0,
+  icon: null,
+  preview: null,
+  maxHeight: ASK_WINDOW.maxHeight,
   picking: true,
+  folded: false,
   state: "ready",
   target: { kind: "window", app: "Slack", title: "#release" },
   failure: null,
@@ -64,16 +75,18 @@ test("a question from the small window joins the hotkey conversation, answers th
     await expect(page.locator("[data-desk-chat-column] [data-desk-composer-input]")).toBeVisible();
 
     const ask = await page.context().newPage();
-    // The small window opens at its first height, and takes each height its page asks for as the host does.
-    await ask.setViewportSize({ width: ASK_WINDOW.width, height: ASK_WINDOW.initialHeight });
+    // The system window holds the card and the room its shadow takes; it opens at its first height, and takes each
+    // height its page asks for its card as the host does.
+    const windowOf = (height: number) => ({ width: ASK_WINDOW.width + CARD_SHADOW.side * 2, height: height + CARD_SHADOW.top + CARD_SHADOW.bottom });
+    await ask.setViewportSize(windowOf(ASK_WINDOW.initialHeight));
     const host = await standInHost(ask);
     const follow = async () => {
       for (let step = 0; step < 6; step += 1) {
         const asked = (await host.heights()).at(-1);
         if (asked === undefined) return;
         const height = Math.min(Math.max(asked, ASK_WINDOW.minHeight), ASK_WINDOW.maxHeight);
-        if (height === ask.viewportSize()?.height) return;
-        await ask.setViewportSize({ width: ASK_WINDOW.width, height });
+        if (windowOf(height).height === ask.viewportSize()?.height) return;
+        await ask.setViewportSize(windowOf(height));
         await ask.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
       }
     };
@@ -81,7 +94,7 @@ test("a question from the small window joins the hotkey conversation, answers th
     await host.push(pick("p1"));
     const box = ask.locator("[data-desk-composer-input]");
     await expect(box).toBeFocused();
-    await expect(ask.locator("[data-ask-target-name]")).toHaveText("Slack · window");
+    await expect(ask.locator("[data-ask-target-name]")).toHaveText("Slack · whole app");
 
     // An empty Enter sends nothing.
     await box.press("Enter");
@@ -94,6 +107,8 @@ test("a question from the small window joins the hotkey conversation, answers th
     const conversation = ask.locator("[data-ask-conversation]");
     await expect(conversation).toContainText("What does this ask?");
     await expect(conversation).toContainText("Done");
+    // The picture that went with it is read back from Hide and stands over the words.
+    await expect(conversation.locator("[data-ask-picked] [data-ask-picture] img")).toHaveAttribute("src", /^blob:/);
     expect(await host.calls()).toEqual(["endPicking"]);
     // The window grows with its answer: at the heights its page asked for, the whole conversation shows.
     await expect.poll(async () => {
@@ -105,14 +120,15 @@ test("a question from the small window joins the hotkey conversation, answers th
     expect(prompt).toContain("<asked-over>");
     expect(prompt).toContain('"Ship 1.4.4 at seven?"');
 
-    // Hide's window: not in the room's list, one row of 개요's 다른 곳에서 온 대화, which opens it with its picture.
-    await expect(page.locator("[data-desk-thread-row]")).toHaveCount(0);
-    const source = page.locator('[data-desk-glance-source="hotkey"]');
-    await expect(source).toContainText("Hotkey");
-    await source.click();
+    // Hide's window: no line in the bot's conversation, its hotkey talk in 개요's 외부 대화, which opens it with its picture.
+    await expect(page.locator("[data-desk-line]")).toHaveCount(0);
+    await page.locator('[data-desk-glance-line="outside"]').click();
+    const source = page.locator('[data-desk-outside-place="hotkey"]');
+    await expect(source).toContainText("Hide & Peek");
+    await source.locator("[data-desk-thread-row]").click();
     const thread = page.locator("[data-hide-bot-thread]");
     await expect(thread).toContainText("What does this ask?");
-    await expect(thread.locator('[data-desk-attachment-open="Slack · window.jpg"], [role="img"][aria-label="Slack · window.jpg"]')).toHaveCount(1);
+    await expect(thread.locator('[data-desk-attachment-open="Slack · whole app.jpg"], [role="img"][aria-label="Slack · whole app.jpg"]')).toHaveCount(1);
     const number = await thread.getAttribute("data-hide-bot-thread");
 
     // ⌘Enter from the next press: the same conversation, and Hide's window comes to it from another screen.
@@ -123,22 +139,24 @@ test("a question from the small window joins the hotkey conversation, answers th
     await box.fill("Put it in the calendar");
     await box.press("Meta+Enter");
     await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toContainText("Put it in the calendar");
-    await expect.poll(host.calls).toEqual(["endPicking", "endPicking", "openHide", "close"]);
-    await expect(page.locator("[data-desk-thread-row]")).toHaveCount(0);
+    await expect.poll(host.calls).toEqual(["endPicking", "endPicking", "openHide"]);
+    await expect(page.locator("[data-desk-line]")).toHaveCount(0);
 
     // ⌘Enter on an empty box sends nothing and brings Hide's window to the conversation drawn there, though it shows
-    // another thread now.
+    // a thread the operator just started now.
+    // The hotkey conversation stands at the right, so the bot's own box is folded under it until pressed.
+    await page.locator("[data-desk-chat-column] [data-desk-composer-unfold]").click();
     await page.locator("[data-desk-chat-column] [data-desk-composer-input]").fill("An ordinary post");
-    await page.locator("[data-desk-chat-column] [data-desk-composer-input]").press("Enter");
-    const ordinary = page.locator("[data-desk-thread-row]");
+    await page.locator("[data-desk-chat-column] [data-desk-composer-input]").press(process.platform === "darwin" ? "Meta+Enter" : "Control+Enter");
+    const ordinary = page.locator("[data-desk-line]");
     await expect(ordinary).toHaveCount(1);
-    await ordinary.locator("[data-desk-thread-open]").click();
+    await ordinary.locator("[data-desk-line-open]").click();
     await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toHaveCount(0);
     const sent = (await host.calls()).length;
     await box.press("Meta+Enter");
     await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
-    // hided calls the windows before it answers the small window, which then shows Hide and hides itself.
-    await expect.poll(async () => (await host.calls()).slice(sent)).toEqual(["openHide", "close"]);
+    // hided calls the windows before it answers the small window, which then shows Hide beside itself and stays.
+    await expect.poll(async () => (await host.calls()).slice(sent)).toEqual(["openHide"]);
   } finally {
     daemon.stop();
     engine.stop();

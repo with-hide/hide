@@ -36,12 +36,23 @@ pub(crate) fn made_id(number: u64) -> String {
 }
 
 /// The canonical decimal spelling a made bot receives, and one folder name.
-fn made_number(id: &str) -> Option<u64> {
+pub(crate) fn made_number(id: &str) -> Option<u64> {
     let decimal = id.strip_prefix(MADE_BOT_PREFIX)?;
     if !matches!(decimal.as_bytes().first(), Some(b'1'..=b'9')) {
         return None;
     }
-    decimal.parse().ok()
+    decimal
+        .parse()
+        .ok()
+        .filter(|&id| id < hide_kit::layout::DESK_CONVERSATION_BASE)
+}
+
+pub(crate) fn checked_conversation_number(bot: Option<&str>) -> Option<u64> {
+    let id = match bot {
+        None | Some(DEFAULT_BOT) => 0,
+        Some(id) => made_number(id)?,
+    };
+    Some(hide_kit::layout::DESK_CONVERSATION_BASE + id)
 }
 
 const SCHEMA_VERSION: u32 = 1;
@@ -577,9 +588,11 @@ pub(crate) fn encode(list: &BotList) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Reads the list, each bot on its own: a bot whose agent this build does
-/// not speak with (one Hide stopped supporting, or a newer build's) keeps
-/// the rest of its settings with no agent; a bot that does not read at all
+/// Reads the list, each bot on its own: a bot keeps the agent it names
+/// whether or not this build speaks with it (one Hide stopped supporting, a
+/// newer build's, or one whose definition file is gone), since which kinds
+/// are agents is known only at use; one that names a text that is no kind
+/// at all keeps everything but that agent; a bot that does not read at all
 /// is dropped alone and said in the log, never the whole list.
 fn decode(bytes: &[u8]) -> Result<BotList, String> {
     let mut file: Value =
@@ -592,8 +605,8 @@ fn decode(bytes: &[u8]) -> Result<BotList, String> {
     }
     let next_id = file.get("next_id").and_then(Value::as_u64).unwrap_or(1);
     let first_thread = file.get("first_thread").and_then(Value::as_u64);
-    // A copy naming an agent this build does not speak with reads as none
-    // kept, so the start takes `desk.json` as written.
+    // A copy that does not read is none kept, so the start takes
+    // `desk.json` as written.
     let copy = file
         .get_mut("copy")
         .map(Value::take)
@@ -606,16 +619,16 @@ fn decode(bytes: &[u8]) -> Result<BotList, String> {
     let bots: Vec<Bot> = entries
         .into_iter()
         .map(|mut entry| {
-            let unknown = |value: Option<&Value>| {
+            let no_kind = |value: Option<&Value>| {
                 value
                     .and_then(Value::as_str)
-                    .is_some_and(|id| AdapterId::parse(id).is_none())
+                    .is_some_and(|id| AdapterId::named(id).is_none())
             };
-            if unknown(entry.get("agent")) {
+            if no_kind(entry.get("agent")) {
                 entry["agent"] = Value::Null;
             }
             if let Some(selection) = entry.get_mut("selection").and_then(Value::as_object_mut)
-                && unknown(selection.get("agent"))
+                && no_kind(selection.get("agent"))
             {
                 selection.insert("agent".to_owned(), Value::Null);
             }

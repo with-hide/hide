@@ -1662,6 +1662,91 @@ fn a_closed_sessions_views_close_and_shared_or_unsaved_ones_stay() {
     assert_eq!(drawn(&runtime).0, ["d.md", "c.md", "a.md"]);
 }
 
+/// with-hide/hide#3988: Close all views takes every tab named, an agent's as
+/// the operator's and from its pane's list too, in one event; another area's
+/// stay, as does a document with unsaved work, which is neither saved nor
+/// asked about; the same event sent again changes nothing.
+#[test]
+fn closing_a_strips_views_takes_them_at_once_and_leaves_unsaved_documents() {
+    let (mut runtime, checkout, directory) = setup("close-many");
+    control_file(&mut runtime, "w-order:t1:p", &directory, "a.md", "agent");
+    control(
+        &mut runtime,
+        "w-order:t1:p",
+        open_page("https://example.test/page"),
+        "page",
+    );
+    open(&mut runtime, &checkout, &directory, "b.md");
+    open(&mut runtime, &checkout, &directory, "c.md");
+    let c = display_id(&runtime, &directory, "c.md");
+    let first = area_id(&runtime, &directory, 0);
+    view_act(
+        &mut runtime,
+        &directory,
+        serde_json::json!({"action": "split", "display_id": c, "area_id": first, "edge": "right", "request_id": "split-c"}),
+    );
+    runtime
+        .snapshot
+        .editor
+        .tabs
+        .iter_mut()
+        .find(|tab| tab.label == "b.md")
+        .unwrap()
+        .dirty = true;
+    let named: Vec<String> = layout(&runtime, &directory).areas()[0]
+        .displays
+        .iter()
+        .map(|display| display.id.clone())
+        .collect();
+    assert_eq!(named.len(), 3, "the agent's file, the page and b.md");
+
+    let close = serde_json::json!({"action": "close_many", "display_ids": named});
+    view_act(&mut runtime, &directory, close.clone());
+    runtime.sync_workspace_view();
+    assert_eq!(strip(&runtime, &directory), ["b.md", "c.md"]);
+    assert_eq!(fronts(&runtime, &directory), ["b.md", "c.md"]);
+    assert!(
+        shelf(&runtime, &directory).is_empty(),
+        "the agent's View waits on no desk either"
+    );
+    let documents: Vec<(&str, bool)> = runtime
+        .snapshot
+        .editor
+        .tabs
+        .iter()
+        .map(|tab| (tab.label.as_str(), tab.dirty))
+        .collect();
+    assert_eq!(documents, [("b.md", true), ("c.md", false)]);
+
+    let before = layout(&runtime, &directory).clone();
+    view_act(&mut runtime, &directory, close);
+    runtime.sync_workspace_view();
+    assert_eq!(layout(&runtime, &directory), &before);
+}
+
+/// with-hide/hide#3988: closing a strip's every tab closes the viewing
+/// column, as closing its last one does.
+#[test]
+fn closing_every_view_of_the_only_strip_closes_the_viewing_column() {
+    let (mut runtime, checkout, directory) = setup("close-many-empty");
+    open(&mut runtime, &checkout, &directory, "a.md");
+    open(&mut runtime, &checkout, &directory, "b.md");
+    runtime.sync_workspace_view();
+    assert!(lane_documents(&runtime));
+    let ids = [
+        display_id(&runtime, &directory, "a.md"),
+        display_id(&runtime, &directory, "b.md"),
+    ];
+    view_act(
+        &mut runtime,
+        &directory,
+        serde_json::json!({"action": "close_many", "display_ids": ids}),
+    );
+    runtime.sync_workspace_view();
+    assert!(strip(&runtime, &directory).is_empty());
+    assert!(!lane_documents(&runtime));
+}
+
 /// D-14: a pane close Hide asks for names the pane's session, and its Views
 /// close only once the engine confirmed the close.
 #[test]
@@ -3865,6 +3950,11 @@ fn a_shown_runs_desk_leads_with_a_summary_card_that_stays_fixed_and_is_never_sto
         .clone();
     let before = desk_marks(&runtime, &directory, TABS[1]);
     assert!(!runtime.close_view_display(&key(&directory), &summary, None, false));
+    view_act(
+        &mut runtime,
+        &directory,
+        serde_json::json!({"action": "close_many", "display_ids": [summary]}),
+    );
     assert!(!runtime.bring_view_to(&key(&directory), &summary, &Place::Tray(TABS[0].to_owned())));
     runtime.sync_workspace_view();
     assert_eq!(desk_marks(&runtime, &directory, TABS[1]), before);

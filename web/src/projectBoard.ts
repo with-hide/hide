@@ -67,7 +67,7 @@ export function checkoutAgentRows(workspace: Workspace, agents: AgentRow[], cont
 }
 
 /**
- * The sessions of `workspace` the operator pinned (with-hide/hide#3587): the
+ * The sessions of `workspace` the operator pinned (issue 3587): the
  * root rows of every checkout whose row carries a pin, once each, in the
  * order they were pinned, which no activity moves.
  */

@@ -126,11 +126,11 @@ describe("the connect scene", () => {
 });
 
 describe("the Hide Bot scene", () => {
-  it("switches the box to Codex, types and sends the operator's post, shows it in progress, then the session, 개요's report, the clock reaching 08:30 with the automation's row ringing and its post, and the ask with the tile's turn dot", async () => {
+  it("switches the box to Codex, types and sends the operator's words, opens a thread for them, then 개요's report, the clock reaching 08:30 with the automation's row ringing and its thread, and the ask with the tile's turn dot", async () => {
     const beats = [];
     for (const at of [0, 800, 1_800, 3_000, 4_600, 5_400, 6_300, 7_000, 8_800, SCENES["hide-bots"].stillAt]) {
       const scene = await draw("hide-bots", at);
-      const stateOf = (number: number) => scene.querySelector<HTMLElement>(`[data-desk-thread-row="${number}"] [data-desk-thread-state]`)?.dataset.deskThreadState ?? null;
+      const stateOf = (number: number) => scene.querySelector<HTMLElement>(`[data-desk-line="${number}"]`)?.dataset.deskLineState ?? null;
       const dot = scene.querySelector<HTMLElement>('[data-sidebar-bot="invest"]')?.dataset.sidebarBotDot ?? null;
       const clock = scene.querySelector<HTMLElement>("[data-scene-clock]")!.dataset.sceneClock;
       beats.push([scene.dataset.sceneBeat, scene.querySelector<HTMLElement>("[data-scene-box]")!.dataset.sceneBox, stateOf(9), stateOf(10), scene.querySelector<HTMLElement>("[data-scene-glance]")!.dataset.sceneGlance, dot, clock, scene.dataset.sceneRing]);
@@ -139,12 +139,12 @@ describe("the Hide Bot scene", () => {
       ["agent", "empty", null, null, "0", null, "08:20", "off"],
       ["agent", "empty", null, null, "0", null, "08:20", "off"],
       ["typing", "typing", null, null, "0", null, "08:20", "off"],
-      ["posted", "empty", "thinking", null, "0", "working", "08:21", "off"],
-      ["started", "empty", "working", null, "0", "working", "08:25", "off"],
-      ["gathered", "empty", "working", null, "1", "working", "08:27", "off"],
-      ["due", "empty", "working", null, "1", "working", "08:30", "on"],
-      ["automated", "empty", "working", "thinking", "1", "working", "08:30", "on"],
-      ["briefed", "empty", "working", "done", "1", "working", "08:30", "off"],
+      ["posted", "empty", null, null, "0", "working", "08:21", "off"],
+      ["started", "empty", "thinking", null, "0", "working", "08:25", "off"],
+      ["gathered", "empty", "thinking", null, "1", "working", "08:27", "off"],
+      ["due", "empty", "thinking", null, "1", "working", "08:30", "on"],
+      ["automated", "empty", "thinking", "thinking", "1", "working", "08:30", "on"],
+      ["briefed", "empty", "thinking", "done", "1", "working", "08:30", "off"],
       ["asks", "empty", "asking", "done", "1", "turn", "08:30", "off"],
     ]);
   });
@@ -165,25 +165,27 @@ describe("the Hide Bot scene", () => {
     expect(after.querySelector("[data-scene-agent-menu]")).toBeNull();
     expect(after.querySelector('[data-desk-bar="agent"]')?.textContent).toContain("Codex");
     const answered = await draw("hide-bots", 6_500);
-    expect(answered.querySelector('[data-desk-thread-row="9"] [data-bot-reply-agent]')?.getAttribute("data-bot-reply-agent")).toBe("codex");
-    expect(answered.querySelector('[data-desk-thread-row="8"] [data-bot-reply-agent]')?.getAttribute("data-bot-reply-agent")).toBe("claude");
+    const agents = [...answered.querySelectorAll<HTMLElement>("[data-desk-message='bot'] [data-bot-face-agent]")].map((face) => face.dataset.botFaceAgent);
+    expect(agents).toEqual(["claude", "codex"]);
   });
 
-  it("says the operator's post is in progress on its reply bar, then that a session gathers it, and 개요 lists the report", async () => {
+  it("answers the operator in the conversation, gathers the work in a thread under the answer, and lists the report in 개요", async () => {
     const progress = await draw("hide-bots", 3_700);
-    expect(progress.querySelector('[data-desk-thread-row="9"] [data-desk-thread-working]')?.getAttribute("data-desk-thread-working")).toBe("thinking");
+    expect(progress.querySelector("[data-working-line]")?.getAttribute("data-working-line")).toBe("thinking");
+    expect(progress.querySelector("[data-desk-line]")).toBeNull();
     const gathered = await draw("hide-bots", 7_700);
-    expect(gathered.querySelector('[data-desk-thread-row="9"] [data-desk-thread-working]')).toBeNull();
-    expect(gathered.querySelector('[data-desk-thread-row="9"] [data-desk-thread-preview]')?.textContent).toBe("Gathering it in a session.");
+    expect(gathered.querySelector('[data-scroll-anchor="4"]')?.textContent).toContain("I'll gather it in a thread.");
+    expect(gathered.querySelector('[data-scroll-anchor="4"] [data-desk-line="9"] [data-desk-line-words]')?.textContent).toContain("Reading this week's news");
     expect(gathered.querySelector("[data-desk-glance-file]")?.textContent).toContain("watchlist-notes.md");
   });
 
-  it("lists the room oldest first like a chat, the automation's post under its own name and outlined face below the operator's", async () => {
+  it("brings the automation's words into the conversation under its own name, its thread's answer on the line under them", async () => {
     const scene = await draw("hide-bots", SCENES["hide-bots"].stillAt);
-    expect(scene.querySelector('[data-desk-thread-row="10"] [data-desk-thread-automation]')?.getAttribute("data-desk-thread-automation")).toBe("market-briefing");
-    expect(scene.querySelector('[data-desk-thread-row="10"] [data-automation-face]')).not.toBeNull();
-    expect(scene.querySelector('[data-desk-thread-row="9"] [data-desk-thread-automation]')).toBeNull();
-    expect([...scene.querySelectorAll<HTMLElement>("[data-desk-thread-row]")].map((post) => post.dataset.deskThreadRow)).toEqual(["8", "9", "10"]);
+    const post = scene.querySelector('[data-scroll-anchor="5"]')!;
+    expect(post.textContent).toContain("Morning market briefing");
+    expect(post.querySelector("[data-automation-face]")).not.toBeNull();
+    expect(post.querySelector('[data-desk-line="10"] [data-desk-line-words]')?.textContent).toBe("Summed it up.");
+    expect(scene.querySelector('[data-desk-line="9"] [data-desk-line-words]')?.textContent).toBe("Done. Take a look?");
   });
 });
 

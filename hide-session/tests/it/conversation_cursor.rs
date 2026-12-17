@@ -549,6 +549,62 @@ fn a_result_longer_than_a_poll_budget_still_loses_the_devices_of_its_open_call()
     assert_eq!(tracker.wake_expiries().len(), 1);
 }
 
+/// An agy message too large to keep may have ended a task, so no task is
+/// proven until agy says a process began, while a first step too large to
+/// keep still begins the process that wrote it (with-hide/hide#3989).
+#[test]
+fn an_agy_message_too_large_to_keep_loses_the_tasks_it_may_have_ended() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("transcript_full.jsonl");
+    let record = |value: serde_json::Value| format!("{value}\n");
+    let first = |content: &str| {
+        record(
+            json!({"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+            "status": "DONE", "content": content}),
+        )
+    };
+    let started = record(
+        json!({"step_index": 3, "source": "MODEL", "type": "GENERIC",
+        "status": "RUNNING", "content": "Tool is running as a background task with task id: c/task-3\nTask Description: sleep 90"}),
+    );
+    let message = |content: &str| {
+        record(
+            json!({"step_index": 5, "source": "SYSTEM", "type": "SYSTEM_MESSAGE",
+            "status": "DONE", "content": format!("[Message] timestamp=2026-12-15T00:57:44Z sender=c/task-9 priority=MESSAGE_PRIORITY_HIGH content={content}")}),
+        )
+    };
+    let read = |contents: String| {
+        fs::write(&path, contents).unwrap();
+        let mut reader = ConversationCursor::new();
+        let mut tracker = TurnTracker::default();
+        loop {
+            for (offset, mark) in reader.read(Agent::Antigravity, &path).unwrap().turn_marks {
+                tracker.fold(offset, &mark);
+            }
+            if !reader.has_more() {
+                return tracker;
+            }
+        }
+    };
+    let long = "x".repeat(SESSION_LINE_LIMIT_BYTES + 1);
+
+    let kept = read(format!("{}{started}{}", first("go"), message("done")));
+    assert_eq!(
+        kept.wake_expiries(),
+        [None],
+        "another task's message leaves it running"
+    );
+    let discarded = read(format!("{}{started}{}", first("go"), message(&long)));
+    assert_eq!(discarded.wake_loss(), Some(WakeLoss::Lost));
+    assert!(discarded.wake_expiries().is_empty());
+    let begun = read(format!("{}{started}", first(&long)));
+    assert_eq!(
+        begun.wake_expiries(),
+        [None],
+        "a first step too large to keep begins the process"
+    );
+}
+
 const CLAUDE_COMMANDS: &str = include_str!("../fixtures/claude-commands.jsonl");
 
 /// What the operator asked, in order: a command answered by Claude Code itself

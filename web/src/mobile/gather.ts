@@ -88,7 +88,7 @@ export function gatherGroups(sources: readonly GatherSource[]): GatheredGroup[] 
       rows.push(group.rows.map((row) => ({ host: source.host, here: source.here, row })));
       more.push((group.more ?? []).map((row) => ({ host: source.host, here: source.here, row })));
     }
-    // 고정 keeps the order the sessions were pinned in, across computers too (with-hide/hide#3587).
+    // 고정 keeps the order the sessions were pinned in, across computers too (issue 3587).
     const order = id === "pinned" ? pinOrder : interleave;
     if (count > 0) gathered.push({ group: id, count, rows: order(rows), more: order(more), moreAsleep });
   }
@@ -235,7 +235,7 @@ export type LineRun<R, O> = { rows: R[] } | { own: O };
  */
 export function groupLines<R, O extends { own: KindRows }>(group: GroupId, rows: readonly R[], owns: readonly O[], rowOf: (row: R) => GroupRow, shown?: number): { runs: LineRun<R, O>[]; folded: number } {
   const units = owns.flatMap(({ own }, source) => ownRowTimes(own).map((since, index) => ({ source, index, since })));
-  // 고정 holds no own line and keeps the pin order its rows came in (with-hide/hide#3587).
+  // 고정 holds no own line and keeps the pin order its rows came in (issue 3587).
   const lines = group === "pinned" ? rows.map((row) => ({ row })) : standItems(group === "seen" ? "resting" : group, rows, units, (row) => rowStandsBy(group, rowOf(row)), (unit) => unit.since);
   // With every row open nothing folds; else the lines up to the last open row stay, none at all with no row open.
   let open = lines.length;

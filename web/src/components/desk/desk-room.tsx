@@ -1,9 +1,10 @@
-import { PanelRightIcon, SettingsIcon, XIcon } from "lucide-react";
+import { EllipsisIcon, PanelRightIcon, SettingsIcon } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { DividerGrip } from "../../LaneDivider";
 import { holdShellDrag } from "../../shellDrag";
 import { noteShellLayer } from "../../browserViews";
 import { DESK_WIDTHS, roomWidths } from "../../deskRoom";
+import { tokenPx } from "../../tokenPx";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -15,29 +16,30 @@ import type { NowPart } from "../../deskNow";
 import { NowButton } from "./glance-now";
 import { FileDropZone } from "./file-drop";
 import { ESCAPE_PLACE } from "../../escapeStops";
+import { EntryDropdown, type MenuEntry } from "../entry-menu";
 
 /** One arrow key on a focused edge moves it this many pixels, as the lane's divider does. */
 const EDGE_STEP = 32;
 
 /**
  * The room's head (PRD hide-bot-threads B4; Hide Bot 2 B7, B11; drawing ⑪ ①; operator decision 2026-12-10, thread #85):
- * the bot's face and name, the project the room is filtered to as a chip whose `✕` shows every thread again, and at the
- * right the bot's threads in 내 차례, 읽을 것 and 작업 중 as one pill (`NowButton`), whose press stands `개요 › 지금` at
- * the right, then `⚙`, the bot's settings, which stands in this head whatever the right shows, 개요 folded or a thread
+ * the bot's face and name, and at the
+ * right the bot's threads in 내 차례, 읽을 것 and 작업 중 as one pill (`NowButton`), whose press brings 개요 to the
+ * right at its top, then `⋯`, the conversation's menu, whose `새 주제로 시작` starts a new topic (mission-163), then `⚙`, the bot's settings, which stands in this head whatever the right shows, 개요 folded or a thread
  * open, pressed while the settings stand at the right, and pressed again closes them (operator 2026-12-13). The agent a
  * new post goes to is the box's agent bar's, and the projects are 개요's. 개요's unfold stands at the end while it is
  * folded and nothing is open at the right. Leaving is the bot's tile in the sidebar and the recent-tab chord (operator
  * decision 2026-11-27).
  */
-export function DeskChatHead({ bot = null, now = [], picked = null, settings = null, onNow, onGlance = null }: {
+export function DeskChatHead({ bot = null, now = [], settings = null, onTopic = null, onNow, onGlance = null }: {
   /** The bot whose room this is; null on a core before many bots, whose one room is Hide Bot's. */
   bot?: DeskBot | null;
   /** The groups that hold a thread of the bot, as the core counted them (`nowParts`). */
   now?: readonly NowPart[];
-  /** The room's project filter (B11): the name it shows, and the press that lifts it; null while every thread shows. */
-  picked?: { label: string; gone: boolean; onClear: () => void } | null;
   /** `⚙`: whether the bot's settings stand at the right, and the press that stands or closes them; null on a core before many bots, which keeps no bot settings. */
   settings?: { open: boolean; onToggle: () => void } | null;
+  /** `새 주제로 시작` in the conversation's menu; null while the room holds no conversation to start over from. */
+  onTopic?: (() => void) | null;
   onNow?: () => void;
   /** 개요 is folded with nothing at the right: this unfolds it. */
   onGlance?: (() => void) | null;
@@ -48,16 +50,9 @@ export function DeskChatHead({ bot = null, now = [], picked = null, settings = n
       <span className="flex min-w-0 flex-1 items-center gap-sm" data-desk-head-bot={bot?.id}>
         {bot ? <BotFace bot={bot} size="row" /> : <HideBotFace className="size-(--size-agent-badge-compact)" />}
         <span className="min-w-0 max-w-(--size-desk-head-name) shrink-0 truncate text-title font-semibold text-foreground">{bot?.name ?? t("desk.name")}</span>
-        {picked ? (
-          <span className="flex h-(--size-control-compact) min-w-0 items-center gap-xxs rounded-full bg-secondary pl-sm text-caption text-foreground" data-desk-head-filter="true">
-            <span className={cn("min-w-0 truncate", picked.gone && "opacity-(--opacity-dimmed)")}>{picked.label}</span>
-            <Hint label={t("deskBots.filter.clear")}>
-              <Button variant="ghost" size="icon-xs" className="shrink-0 rounded-full text-muted-foreground" aria-label={t("deskBots.filter.clear")} data-desk-head-filter-clear="true" onClick={picked.onClear}><XIcon /></Button>
-            </Hint>
-          </span>
-        ) : null}
       </span>
       <NowButton parts={now} onOpen={onNow} />
+      {onTopic ? <RoomMenu onTopic={onTopic} /> : null}
       {settings ? (
         <Hint label={t("deskBots.menu.settings")}>
           <Button variant={settings.open ? "tint" : "ghost"} size="icon-sm" className={cn(!settings.open && "text-subtle-foreground")} aria-label={t("deskBots.menu.settings")} aria-pressed={settings.open} data-desk-head-settings={settings.open ? "open" : "closed"} onClick={settings.onToggle}><SettingsIcon /></Button>
@@ -69,6 +64,23 @@ export function DeskChatHead({ bot = null, now = [], picked = null, settings = n
         </Hint>
       ) : null}
     </>
+  );
+}
+
+/** The conversation's `⋯` menu in the room's head, the phone's at its size: `새 주제로 시작` (mission-163). */
+export function RoomMenu({ onTopic, size = "desktop" }: { onTopic: () => void; size?: "desktop" | "phone" }) {
+  const { t } = useInterfaceTranslation();
+  const label = t("desk.room.menu");
+  const items: MenuEntry<"topic">[] = [{ id: "topic", label: t("desk.topic.title"), unavailable: null }];
+  return (
+    <EntryDropdown
+      label={label}
+      hint={label}
+      items={items}
+      onSelect={onTopic}
+      data-desk-room-menu="true"
+      trigger={<Button variant="ghost" size={size === "phone" ? "icon" : "icon-sm"} className={cn("text-subtle-foreground", size === "phone" && "size-(--size-touch-target)")} aria-label={label} data-desk-room-more="true"><EllipsisIcon /></Button>}
+    />
   );
 }
 
@@ -192,8 +204,13 @@ function useRoomWidth() {
  * Desk's room (PRD desk-2-ui D-01, D-05, D-06, D-12, B1, B2, B17, B22-B24;
  * PRD desk-own-desk D-05, B16; operator decision 2026-12-09, thread #66):
  * Desk's chat in the middle, its right side (a thread, 한눈에, the bot
- * settings or an automation) docked at the right (the chat narrows by its
- * width, keeping its own floor, under which the side floats over it), and the
+ * settings or an automation) docked at the right: with 개요 unfolded the side
+ * stands in its place at its width, and the chat narrows by it, keeping its
+ * own floor, under which the side floats over it; with 개요 folded the chat
+ * keeps its line width (`--size-editor-measure`) and the side takes only what
+ * is left, floating over the chat at its own width when that is under the
+ * side's floor, a drag of its edge wider holding while the side stays open
+ * (operator decision 2026-12-17, option B); and the
  * left (`panel`: the desk's tabs or one session, with a tree column or not)
  * floating at the right side's left edge, or at the window's right edge with
  * nothing at the right, with its shadow; while it shows, the chat and the
@@ -203,11 +220,13 @@ function useRoomWidth() {
  * thread's) shrinks to it and the left takes the rest (operator decision
  * 2026-12-09, thread #66, frame 2 좁은 창).
  */
-export function DeskRoom({ chat, side = null, glance = false, panel = null, strip = null, expanded = false, widths, onDim, onWidth }: {
+export function DeskRoom({ chat, side = null, glance = false, folded = false, panel = null, strip = null, expanded = false, widths, onDim, onWidth, onNarrow }: {
   chat: ReactNode;
   /** What stands at the right: a thread, the bot settings or an automation, or 한눈에 (`glance`), at `session_width`. */
   side?: ReactNode;
   glance?: boolean;
+  /** 개요 is folded in this room, as the core keeps it: the chat keeps its line width beside whatever opens at the right. */
+  folded?: boolean;
   panel?: ReactNode;
   /** What the side shrinks to while the left takes a narrow room, `‹` bringing it back; none for a side that does not shrink. */
   strip?: ReactNode;
@@ -217,11 +236,25 @@ export function DeskRoom({ chat, side = null, glance = false, panel = null, stri
   widths: { view_width: number | null; session_width: number | null };
   onDim: () => void;
   onWidth: (panel: "view_width" | "session_width", width: number) => void;
+  /** Told when the room becomes too narrow for a right side beside the chat, or wide enough again (drawing 13), whatever stands there now. */
+  onNarrow?: (narrow: boolean) => void;
 }) {
   const { t } = useInterfaceTranslation();
   const [room, available, reach] = useRoomWidth();
   const [guide, setGuide] = useState<number | null>(null);
-  const placed = roomWidths(available, reach, widths, side !== null, panel !== null, strip !== null ? DESK_WIDTHS.strip : null);
+  // A drag of the side's edge wider than the chat's line width leaves it, which the operator chose for as long as the side
+  // stays open (option B: the chat then narrows by what the drag took).
+  const [grown, setGrown] = useState(false);
+  const open = side !== null;
+  useLayoutEffect(() => {
+    if (!open) setGrown(false);
+  }, [open]);
+  const measure = folded && !grown && available > 0 ? tokenPx("--size-editor-measure") : null;
+  const placed = roomWidths(available, reach, widths, side !== null, panel !== null, strip !== null ? DESK_WIDTHS.strip : null, measure);
+  const narrow = available > 0 && roomWidths(available, reach, widths, true, false, null, measure).sessionFloats;
+  useLayoutEffect(() => {
+    if (available > 0) onNarrow?.(narrow);
+  }, [narrow, available > 0]);
   // The desk moves without changing size when the session beside it opens,
   // closes or changes width, which no resize of a page's slot reports: each
   // render of the room places the desk's pages again, at most once a frame,
@@ -268,7 +301,7 @@ export function DeskRoom({ chat, side = null, glance = false, panel = null, stri
           {placed.panelCovers || expanded ? null : <DeskEdge kind="view" label={t("desk.room.viewWidth")} right={placed.session} width={placed.view} min={DESK_WIDTHS.viewMin} max={Math.max(DESK_WIDTHS.viewMin, placed.viewMax)} onGuide={setGuide} onLand={(width) => onWidth("view_width", width)} />}
         </>
       ) : null}
-      {side !== null && !placed.stripped ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => onWidth("session_width", width)} /> : null}
+      {side !== null && !placed.stripped ? <DeskEdge kind="session" label={t("desk.room.sessionWidth")} right={0} width={placed.session} min={DESK_WIDTHS.sessionMin} max={Math.max(DESK_WIDTHS.sessionMin, available - (panel !== null ? DESK_WIDTHS.viewMin : DESK_WIDTHS.chatMin))} onGuide={setGuide} onLand={(width) => { if (measure !== null && width > placed.session) setGrown(true); onWidth("session_width", width); }} /> : null}
       {guide !== null ? (
         <div className="pointer-events-none absolute inset-y-0 z-40 flex w-sm justify-center" style={{ right: guide - EDGE_HALF }} data-desk-guide="true">
           <DividerGrip />

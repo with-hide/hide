@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { botDraft, botEditOf, botTiles, handingCard, roomProjects, roomRows, rowProjectNames } from "./deskBots";
+import { botDraft, botEditOf, botTiles, handingCard, passesFilter, roomProjects, rowBot, rowProjectNames } from "./deskBots";
 import type { Notice, Notices } from "./notices";
 import { openBot, openSession, openThread, DESK_ROOM_CLOSED } from "./deskRoom";
 import type { DeskBot, DeskBotPart, DeskJob, DeskThreadProject, DeskThreadRow } from "./snapshot";
@@ -9,18 +9,18 @@ const row = (number: number, bot: string | undefined, projects: { id: string; la
 const ROWS = [row(1, undefined), row(2, "b1", [{ id: "ws-app", label: "app" }]), row(3, "b1"), row(4, "b1", [{ id: "ws-app", label: "app" }, { id: "ws-api", label: "api" }]), row(5, "hide", [{ id: "ws-api", label: "api" }])];
 
 describe("a bot's room", () => {
-  it("lists its own threads alone, a row from an older core being the default bot's, filtered by where they went", () => {
-    expect(roomRows(ROWS, "hide", null).map((one) => one.number)).toEqual([1, 5]);
-    expect(roomRows(ROWS, "b1", null).map((one) => one.number)).toEqual([2, 3, 4]);
-    expect(roomRows(ROWS, "b1", { kind: "project", id: "ws-app" }).map((one) => one.number)).toEqual([2, 4]);
-    expect(roomRows(ROWS, "b1", { kind: "no_project" }).map((one) => one.number)).toEqual([3]);
-    expect(roomRows(ROWS, "b9", null)).toEqual([]);
+  it("owns its own threads, a row from an older core being the default bot's, and a filter keeps those that went to its project or to none", () => {
+    expect(ROWS.map(rowBot)).toEqual(["hide", "b1", "b1", "b1", "hide"]);
+    const kept = (filter: Parameters<typeof passesFilter>[1]) => ROWS.filter((one) => passesFilter(one, filter)).map((one) => one.number);
+    expect(kept(null)).toEqual([1, 2, 3, 4, 5]);
+    expect(kept({ kind: "project", id: "ws-app" })).toEqual([2, 4]);
+    expect(kept({ kind: "no_project" })).toEqual([1, 3]);
   });
 
   it("comes forward on its tile with the right side kept for it, 개요 where none is, and a thread or a session of another bot brings that bot's room", () => {
     const open = openThread(DESK_ROOM_CLOSED, 4, "b1");
     expect(open).toMatchObject({ bot: "b1", thread: 4, left: null });
-    expect(openBot(open, "b1")).toBe(open);
+    expect(openBot({ ...open, keyboard: null }, "b1"), "the same room, its box taking the cursor").toEqual(open);
     expect(openBot(open, "hide")).toMatchObject({ bot: "hide", thread: null, left: null });
     // A side an older Hide kept with a session comes back on its thread, else on 개요: a session never stands at the
     // right (operator decision 2026-12-09, thread #66).
@@ -114,22 +114,15 @@ describe("a bot's projects, case by case", () => {
 });
 
 // PR 3553 review round 3, 3; mission-134 decision 2: 개요's projects are the core's parts of the bot as they come
-// (`desk_threads.bots[].parts`), one row each, then a project only a mission or a file lies in, then 프로젝트 없음.
+// (`desk_threads.bots[].parts`), one row each, then a project only a file lies in. The threads of no project are 모든
+// 스레드's to list (drawings 01, 09).
 describe("개요's projects", () => {
   const part = (project: DeskThreadProject | null, start: boolean, threads: number): DeskBotPart => ({ project, start, threads, recent: [] });
-  const drawn = (rows: ReturnType<typeof roomProjects>) => rows.map((one) => [one.project?.label ?? "없음", one.start, one.count]);
 
-  it("keeps the core's parts, order and counts, then a project only a mission or a file lies in by name, then 프로젝트 없음", () => {
+  it("keeps the core's parts, order and counts, then a project only a file lies in by name, and no row for no project", () => {
     const parts = [part({ id: "w-start", label: "start", gone: false }, true, 12), part({ id: "w-old", label: "old", gone: true }, false, 3), part(null, false, 2)];
     const rows = roomProjects(parts, [{ id: "w-start", label: "start" }, { id: "w-zed", label: "zed" }, null, { id: "w-api", label: "api" }]);
-    expect(drawn(rows)).toEqual([["start", true, 12], ["old", false, 3], ["api", false, 0], ["zed", false, 0], ["없음", false, 2]]);
-    expect(rows.find((one) => one.project?.id === "w-old")!.project!.gone).toBe(true);
-    expect(rows.find((one) => one.project?.id === "w-api")!.project!.gone).toBe(false);
-  });
-
-  it("stands 프로젝트 없음 only when something lies in none", () => {
-    expect(drawn(roomProjects([part({ id: "w", label: "w", gone: false }, false, 1)], [])).map((one) => one[0])).toEqual(["w"]);
-    expect(drawn(roomProjects([], [null])).map((one) => one[0])).toEqual(["없음"]);
+    expect(rows.map((one) => [one.project.label, one.start, one.count, one.project.gone])).toEqual([["start", true, 12, false], ["old", false, 3, true], ["api", false, 0, false], ["zed", false, 0, false]]);
   });
 });
 

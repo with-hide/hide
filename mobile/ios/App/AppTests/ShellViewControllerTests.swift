@@ -262,4 +262,19 @@ final class ShellViewControllerTests: XCTestCase {
         wait(for: [answered], timeout: 30)
         XCTAssertEqual(seen, [true, true, true, true, false, false])
     }
+
+    /// WKWebView's default form accessory bar (`^ v ✓`) has no use on a single-composer phone screen and takes a row
+    /// above the keyboard; the shell strips it from WKContentView.
+    func testTheWebViewHidesTheFormAccessoryBar() throws {
+        let shell = TestShell()
+        shell.folder = folder
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 480))
+        window.rootViewController = shell
+        window.makeKeyAndVisible()
+        retained = [shell, window]
+        let contentView = try XCTUnwrap(shell.webView?.scrollView.subviews.first {
+            String(describing: type(of: $0)).hasPrefix("WKContent")
+        })
+        XCTAssertNil(contentView.inputAccessoryView)
+    }
 }

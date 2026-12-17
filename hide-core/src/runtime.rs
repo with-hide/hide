@@ -75,6 +75,7 @@ mod herdr_import;
 mod home_retire;
 mod hosts;
 mod human_turn;
+mod in_background;
 mod inbound;
 pub(crate) mod input_queue;
 mod issues;
@@ -126,6 +127,7 @@ mod project_open;
 mod project_settings;
 mod project_tasks;
 mod projects;
+pub(crate) mod spawn_folder;
 pub(crate) use projects::CheckoutKind;
 mod ps;
 mod pull_requests;
@@ -136,6 +138,7 @@ mod rename;
 mod request_view;
 mod session;
 pub(crate) mod session_archive;
+mod session_cards;
 mod session_command;
 mod session_names;
 mod session_state;
@@ -165,8 +168,8 @@ pub(crate) use status_cells::{
     StatusRing, child_subject as status_subject_child, letter_subject as status_subject_letter,
     recipient_key as status_recipient, render as status_text, with_status,
 };
+mod held_letters;
 mod html_views;
-mod unreadable_letters;
 mod unseen_views;
 pub(crate) mod usage_ledger;
 mod usage_limit;
@@ -1268,7 +1271,7 @@ pub(crate) struct DeviceGithubRead {
 pub(crate) fn hide_notice(actor: &crate::delivery::Actor) -> bool {
     actor.hide_itself()
         && [
-            unreadable_letters::DELIVERY_ROLE,
+            held_letters::DELIVERY_ROLE,
             agent_sleep::letters::WAKE_ROLE,
             blocked_children::BLOCKED_ROLE,
             // The role an earlier build told agents of an engine switch
@@ -1711,6 +1714,10 @@ pub struct Runtime {
     /// worker drains it (`runtime/usage_ledger.rs`).
     ai_usage: Arc<crate::usage_ledger::ai_usage::AiUsageQueue>,
     product_analytics: Option<Arc<dyn crate::product_analytics::Sink>>,
+    /// Where a settled screen question goes once its answer is on disk
+    /// (`Core::on_screen_answer`, mission-156 takeover): the desktop host
+    /// holding the request runs or drops it.
+    screen_answers: Option<Arc<dyn Fn(crate::model::ScreenAnswer) + Send + Sync>>,
     device_connect_analytics: device_analytics::Attempts,
     /// Whether the diagnostic log last said the order is paused by the limit.
     usage_pause_announced: bool,
@@ -1819,6 +1826,8 @@ pub struct Runtime {
     birth_clock: session::BirthClock,
     next_async_operation_id: u64,
     workspace_creations_in_flight: HashSet<String>,
+    /// The daemon has listed all guest panes saved before this start.
+    guests_resumed: bool,
     /// `hide <path>` requests by id, each waiting on or settled by the
     /// registration it started (`project_open`).
     project_opens: project_open::ProjectOpens,
@@ -1958,6 +1967,10 @@ pub struct Runtime {
     /// The last labels the local session-sync coordinator published, laid on
     /// every local projection this runtime ingests, whichever path brings it.
     label_overlay: crate::labels::overlay::LabelOverlay,
+    /// The agents that moved their conversation to their own background
+    /// session, outside their pane (`in_background.rs`), laid by each
+    /// machine's observation pass (`Runtime::observe_delivery`).
+    agents_in_background: in_background::AgentsInBackground,
     /// What each pane's agent hook last reported (`agent_hooks::facts`),
     /// shared with the device coordinators that lay it on their sessions.
     hook_facts: crate::agent_hooks::facts::SharedHookFacts,
@@ -2100,8 +2113,9 @@ pub struct Runtime {
     letter_wakes: agent_sleep::letters::LetterWakes,
     /// Letters to and from other machines' cores (`core_calls`).
     core_letters: core_calls::CoreLetters,
-    /// The letters held on a session Hide cannot read whose senders were told.
-    unreadable_letters: unreadable_letters::UnreadableLetters,
+    /// The letters held for what their senders cannot clear, and whom Hide
+    /// told of each (`held_letters.rs`).
+    held_letters: held_letters::HeldLetterNotes,
     /// The lines owed to agents a heal resumed after their work was cut
     /// (`heal_letters.rs`); session-only.
     heal_letters: heal_letters::HealLetters,
@@ -2268,11 +2282,11 @@ pub struct Runtime {
     next_ssh_hosts_id: u64,
     /// The listing `status.ssh_hosts` reports as loading, while its worker runs.
     ssh_hosts_job: Option<ssh_hosts::SshHostsJob>,
-    /// The operator's agent definition files as last read; `None` while the
-    /// development switch is off, which reads none (`agent_definitions`).
+    /// The operator's agent definition files as last read; `None` until the
+    /// daemon hands the first read in at its start (`agent_definitions`).
     agent_definitions: Option<agent_definitions::AgentDefinitions>,
-    /// Set when the devices this core dials run on its own engine, the
-    /// development switch on (`own_devices`).
+    /// Set when the devices this core dials run on its own engine, which
+    /// the daemon says at its start (`own_devices`).
     own_devices: Option<own_devices::OwnDevices>,
     machine_profiles_job: Option<machine_profiles::MachineProfilesJob>,
     /// Where each ssh config Host the first-run step listed leads, as
@@ -2754,6 +2768,7 @@ impl Runtime {
             ai_profiles: Arc::default(),
             ai_usage: crate::usage_ledger::ai_usage::AiUsageQueue::new(),
             product_analytics: None,
+            screen_answers: None,
             device_connect_analytics: device_analytics::Attempts::default(),
             usage_pause_announced: false,
             recent_visible_tabs: Vec::new(),
@@ -2795,6 +2810,7 @@ impl Runtime {
             birth_clock: Arc::new(Instant::now),
             next_async_operation_id: 0,
             workspace_creations_in_flight: HashSet::new(),
+            guests_resumed: false,
             project_opens: project_open::ProjectOpens::default(),
             row_registrations: HashMap::new(),
             row_registration_generation: 0,
@@ -2861,6 +2877,7 @@ impl Runtime {
             ui_attached: true,
             unseen_laid_generation: 0,
             label_overlay: Default::default(),
+            agents_in_background: Default::default(),
             hook_facts: Default::default(),
             turns: Default::default(),
             local_hook_tokens: BTreeMap::new(),
@@ -2915,7 +2932,7 @@ impl Runtime {
             agent_wake_started: HashMap::new(),
             letter_wakes: Default::default(),
             core_letters: Default::default(),
-            unreadable_letters: Default::default(),
+            held_letters: Default::default(),
             heal_letters: Default::default(),
             blocked_children: Default::default(),
             child_ends: Default::default(),

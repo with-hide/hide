@@ -108,7 +108,7 @@ export type AgentRunner = Awaited<ReturnType<typeof agentPane>>;
 export type Stack = { page: Page; engine: AgentFixture; daemon: Daemon; agent: AgentRunner | null };
 
 /** Thread files written as the core keeps them: its index and each thread's body, numbered from 1. */
-export type ThreadFiles = { index: string; bodies: string[] };
+export type ThreadFiles = { index: string; bodies: string[]; parts?: { thread: number; files: Record<string, string> } };
 
 /**
  * Hide Bot on, and with `thread` its thread 1 and spawns, and with `second` a thread 2 beside it: both shell panes run
@@ -143,6 +143,11 @@ export async function startRooms(page: Page, name: string, thread: boolean, seco
     if (!thread && seeded) {
       fs.writeFileSync(path.join(stateDir, "desk", "threads", "index.json"), seeded.index);
       seeded.bodies.forEach((body, at) => fs.writeFileSync(path.join(stateDir, "desk", "threads", `${at + 1}.json`), body));
+      if (seeded.parts) {
+        const folder = path.join(stateDir, "desk", "threads", `${seeded.parts.thread}.parts`);
+        fs.mkdirSync(folder);
+        for (const [name, contents] of Object.entries(seeded.parts.files)) fs.writeFileSync(path.join(folder, name), contents);
+      }
     }
     if (!thread) return;
     const also = bothLive ? { pane: other, session: fs.readFileSync(reportedMarker(engine.root, other), "utf8") } : null;
@@ -185,7 +190,7 @@ export async function threadMission(stack: Stack, phase: "working" | "asking" | 
     await run("mission", "node", "notes", "--status", "working", "--agent-id", worker.id);
     if (phase === "asking") await run("mission", "decide", "--line", "시안 고르기", "--option", "A안", "--option", "B안");
     // A separate pane leading its own mission never puts a call on the thread.
-    await expect(page.locator('[data-desk-thread-bar="1"] [data-desk-thread-child="mission"]')).toHaveCount(0);
+    await expect(page.locator('[data-desk-line="1"] [data-desk-thread-child="mission"]')).toHaveCount(0);
   }
   stack.daemon = await daemon.restart((state) => {
     const file = path.join(state, "missions", "mission-1.json");

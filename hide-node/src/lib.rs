@@ -90,7 +90,7 @@ impl Local {
     /// The node answers the core's own engine from `holders`, this
     /// machine's pane holders (`Call::Pane`, `Call::PaneWatch`), as a
     /// device's node answers from its own (PRD engine-bundle-3-core-owns
-    /// D-22). Only a daemon with the development switch on gives it any.
+    /// D-22). The daemon gives it this account's.
     pub fn with_panes(self, holders: Arc<dyn hide_node_link::holders::PaneHolders>) -> Self {
         self.env.panes.fill(holders);
         self

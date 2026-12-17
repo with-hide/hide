@@ -44,6 +44,10 @@ fn bots(asks: &[&str]) -> PhoneBots {
             counts: Default::default(),
             more: false,
             sources: Vec::new(),
+            conversation: None,
+            listed: 0,
+            outside: Vec::new(),
+            outside_more: 0,
         }],
         asks: asks
             .iter()

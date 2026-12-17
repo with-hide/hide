@@ -255,10 +255,11 @@ class Selection(unittest.TestCase):
         self.assertFalse(contract["full"])
         node = plan("hide-node/src/ssh/kit/contract.rs")
         self.assertEqual(contract["rust_packages"], node["rust_packages"])
-        # The desktop unit suite runs the packaging scripts' tests, and the
+        # The desktop unit suite runs the packaging scripts' tests, the docs
+        # lane checks the CLI install scripts against the contract, and the
         # package lane carries the kits. The contract file holds no test, so
         # it plans no repeat of one; the Rust file that reads it does.
-        self.assertEqual(set(contract["lanes"]), (set(node["lanes"]) | {"checks", "package"}) - {"repeat"})
+        self.assertEqual(set(contract["lanes"]), (set(node["lanes"]) | {"checks", "docs", "package"}) - {"repeat"})
         self.assertIn("repeat", node["lanes"])
 
     def test_the_app_identity_contract_plans_what_hide_kit_plans_and_the_package_that_signs_with_it(self):
@@ -825,6 +826,13 @@ class NamedPaths(unittest.TestCase):
         for path in ("site/public/index.html", "site/src/content/docs/docs/guides/x.md", "scripts/docs/lib.mjs", "web/docs-embed.html"):
             with self.subTest(path=path):
                 self.assertEqual(plan(path)["lanes"], ["policy", "docs"])
+        # The Windows CLI install script and its test also plan `windows-check`.
+        for path in ("site/public/cli.ps1", "site/tests/cli-install.test.mjs"):
+            with self.subTest(path=path):
+                result = ci.pull_request_systems(plan(path), [("M", path)], CRATES, ROOT)
+                self.assertEqual(set(result["lanes"]), {"policy", "docs", "windows-check"})
+                self.assertTrue(result["windows"]["runs"])
+                self.assertIn("windows-check", result["windows"]["lanes"])
         # A unit test and a crate other than the CLI's help are not what the docs build reads.
         for path in ("web/src/new.test.ts", "hide-core/src/lib.rs", "docs/UI_BEHAVIOR.md"):
             with self.subTest(path=path):
@@ -1431,6 +1439,7 @@ class WindowsCheckLane(unittest.TestCase):
         self.assertIn(". scripts/prepare-ignored-tests.sh", tests)
         for suite in ("web", "desktop"):
             self.assertIn(f"verify-web.sh {suite} test", self.commands("web"))
+        self.assertIn("node --test site/tests/cli-install.test.mjs", self.commands("web"))
         # A cargo or vitest command a job runs, no other job runs.
         for name in self.jobs:
             for line in self.commands(name).splitlines():

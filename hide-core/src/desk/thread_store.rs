@@ -17,19 +17,27 @@
 //! in the index, so a second start, or a start after the process ended
 //! between two of the move's writes, moves nothing again (B43).
 
+pub(crate) mod archive;
+
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{
+    Arc,
+    atomic::{AtomicU64, Ordering},
+};
 
 use serde::{Deserialize, Serialize};
 
 use super::{AdapterId, Conversation, NamedSession, Stored};
-use crate::latest_file::{LatestFiles, Tier, keep_first_copy, read_capped};
+use crate::latest_file::{Capped, LatestFiles, Tier, keep_first_copy, read_capped, read_within};
 use crate::model::{
     DeskAttachment, DeskItem, DeskMention, DeskQueuedMessage, DeskReplyState,
     DeskThreadOpener as ThreadOpener, DeskThreadPreview as ThreadPreview,
 };
 
 const SCHEMA_VERSION: u32 = 1;
+// Older readers reject a body with parts before they can save just its tail.
+const PAGED_BODY: u32 = 2;
 /// The index's cap: a thousand lines of 64 spawned sessions each, with room;
 /// the writer never writes past it ([`encode`]).
 const INDEX_READ_CAP: u64 = 16 * 1024 * 1024;
@@ -228,6 +236,19 @@ pub(crate) struct ThreadLine {
     /// which reads past it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::model::DeskThreadSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub continued: Option<(String, u64)>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::model::DeskThreadOrigin>,
+    /// Only new work requested in the conversation owes it one result.
+    /// Old posts and later requests within the thread never acquire this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reporting: bool,
+    /// Kept beside the origin, even when an older host rewrites the post.
+    #[serde(skip)]
+    pub head_is_start: bool,
+    #[serde(skip)]
+    pub moving: bool,
     /// The first post's item id, which its body's head holds too: the index
     /// keeps its copy so a post sent again with its `intent` answers the
     /// same item with no body read in (PRD external-connections B10). None
@@ -237,7 +258,9 @@ pub(crate) struct ThreadLine {
     pub at_ms: u64,
     pub last_at_ms: u64,
     /// The agent the thread runs to its end (D-10); none only for thread 1
-    /// moved from a `desk.json` that named none, until its first reply.
+    /// moved from a `desk.json` that named none, until its first reply, and
+    /// for a line that named a text that is no kind at all ([`kind_or_none`]).
+    #[serde(deserialize_with = "kind_or_none")]
     pub agent: Option<AdapterId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -252,6 +275,27 @@ pub(crate) struct ThreadLine {
     /// longer lists is still named by it, never by its id (mission-132).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile_name: Option<String>,
+    /// A hotkey conversation's own choice in its small window's bar: the
+    /// agent, profile, model and effort its messages carry from then on
+    /// (`DeskHotkeyAsk::pick`), which it moves to at the turn of the first
+    /// message sent with it; none until one is chosen, and on every other
+    /// thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<crate::model::DeskSelection>,
+    /// Another agent the operator chose for the thread, its profile, model
+    /// and effort beside it, that its next turn opens (mission-163 switch):
+    /// `agent`, `model`, `profile`, `session` and `stopped` stay the old
+    /// agent's until that session opened, so an open that fails leaves the
+    /// thread where it was ([`ThreadLine::runs_next`]). Kept across a
+    /// restart; an older Hide reads past it and stays on the old agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub switch: Option<crate::model::DeskSelection>,
+    /// The room's new topic asked for while a turn ran (`새 주제로 시작`):
+    /// its divider is placed once the turn ended, after its reply and
+    /// before the messages waiting behind it (mission-163). An older Hide
+    /// reads past it and places none.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub topic_due: bool,
     /// The thread's ACP session, told Hide Bot's guide, loaded again on its
     /// next start (D-08).
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -468,6 +512,14 @@ pub(crate) struct ThreadAsk {
     pub choices: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session: Option<crate::model::DeskAskSession>,
+    /// The screen request it asks for (`DeskItem::Ask::screen`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
+    /// The desktop host instance holding that request, as `hided` marks a
+    /// registered host (its process id and start); the question waits only
+    /// while that instance runs (review S7).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen_host: Option<String>,
 }
 
 /// A first line's length, in characters.
@@ -483,6 +535,7 @@ impl ThreadAsk {
                 choices,
                 session,
                 at_ms,
+                screen,
                 ..
             } => Some(Self {
                 item: *id,
@@ -490,6 +543,8 @@ impl ThreadAsk {
                 question: question.clone(),
                 choices: choices.clone(),
                 session: session.clone(),
+                screen: screen.clone(),
+                screen_host: None,
             }),
             _ => None,
         }
@@ -517,6 +572,7 @@ impl ThreadAsk {
             at_ms: self.at_ms,
             answer: None,
             replaced: false,
+            screen: self.screen.clone(),
         }
     }
 }
@@ -580,6 +636,20 @@ pub(crate) fn first_line(text: &str) -> String {
 }
 
 impl ThreadLine {
+    pub(crate) fn is_conversation(&self) -> bool {
+        self.source == Some(crate::model::DeskThreadSource::Conversation)
+    }
+
+    pub(crate) fn lasting(&self) -> bool {
+        matches!(
+            self.source,
+            Some(
+                crate::model::DeskThreadSource::Conversation
+                    | crate::model::DeskThreadSource::Hotkey
+            )
+        )
+    }
+
     /// A thread's line as it is posted: its first post cut at
     /// [`LINE_TEXT_BYTES`] on a character, its files counted and the first
     /// [`ROW_ATTACHMENTS`] kept, and nothing else yet.
@@ -599,6 +669,11 @@ impl ThreadLine {
             intent: None,
             opener: ThreadOpener::default(),
             source: None,
+            continued: None,
+            origin: None,
+            reporting: false,
+            head_is_start: false,
+            moving: false,
             head_item: None,
             at_ms,
             last_at_ms: at_ms,
@@ -607,6 +682,9 @@ impl ThreadLine {
             effort: None,
             profile: None,
             profile_name: None,
+            next: None,
+            switch: None,
+            topic_due: false,
             session: None,
             guide: None,
             text: text[..end].to_owned(),
@@ -872,11 +950,24 @@ impl ThreadLine {
     /// process stopped under it or its agent refused it for the sign-in
     /// (`다시 시작` or a reply to it answers that, and for the sign-in a turn
     /// of its agent answered in any thread, `desk_signed_in`).
+    /// A stop is the old agent's: another agent chosen for the next turn
+    /// (`switch`) is not held by it.
     pub(crate) fn held(&self) -> bool {
-        matches!(
-            self.stopped,
-            Some(ThreadStopped::Process | ThreadStopped::SignIn)
-        )
+        self.switch.is_none()
+            && matches!(
+                self.stopped,
+                Some(ThreadStopped::Process | ThreadStopped::SignIn)
+            )
+    }
+
+    /// The agent and profile the thread's next turn runs on: the one the
+    /// operator chose for it while it waits to open (`switch`), else its
+    /// own.
+    pub(crate) fn runs_next(&self) -> (Option<AdapterId>, Option<&str>) {
+        match &self.switch {
+            Some(switch) => (switch.agent, switch.profile.as_deref()),
+            None => (self.agent, self.profile.as_deref()),
+        }
     }
 
     /// What the line alone says is still to do: a message to go to its
@@ -885,7 +976,8 @@ impl ThreadLine {
     /// its seat and sessions hold; at a start, before any seat, this is the
     /// whole rule.
     pub(crate) fn has_own_work(&self) -> bool {
-        self.queued > 0
+        (self.reporting && self.last_reply.is_some())
+            || self.queued > 0
             || self.stopped.is_some()
             || self.line_since_ms.is_some()
             || self.ask.is_some()
@@ -897,14 +989,20 @@ impl ThreadLine {
         self.files = file_count(&body.head.attachments);
         self.attachments = row_attachments(&body.head.attachments);
         let items = &body.conversation.items;
-        self.replies = items
-            .iter()
-            .filter(|item| match item {
-                DeskItem::User { id, .. } => *id != body.head.item,
-                DeskItem::Reply { .. } => !item.holds_only_its_end(),
-                _ => false,
-            })
-            .count() as u32;
+        self.replies = body
+            .conversation
+            .archive
+            .reply_count(body.head.item)
+            .saturating_add(
+                items
+                    .iter()
+                    .filter(|item| match item {
+                        DeskItem::User { id, .. } => *id != body.head.item,
+                        DeskItem::Reply { .. } => !item.holds_only_its_end(),
+                        _ => false,
+                    })
+                    .count() as u32,
+            );
         let last = items.iter().rev().find_map(|item| match item {
             DeskItem::Reply { id, at_ms, .. } if !item.holds_only_its_end() => {
                 Some((*id, *at_ms, item))
@@ -912,7 +1010,10 @@ impl ThreadLine {
             _ => None,
         });
         let previous = self.last_reply_to_read.or(self.last_reply);
-        self.last_reply = last.map(|(id, _, _)| id);
+        let archived = last.is_none() && body.conversation.archive.last_reply_part != 0;
+        if !archived {
+            self.last_reply = last.map(|(id, _, _)| id);
+        }
         let ordinary = items.iter().rev().find_map(|item| match item {
             DeskItem::Reply {
                 id,
@@ -925,17 +1026,19 @@ impl ThreadLine {
         // displace an explicit mark, a failure or an earlier unread reply.
         let to_read = previous.max(ordinary);
         self.last_reply_to_read = (to_read != self.last_reply).then_some(to_read.unwrap_or(0));
-        self.last_reply_at_ms = last.map(|(_, at_ms, _)| at_ms);
-        self.last_reply_cut = last.is_some_and(|(_, _, item)| {
-            matches!(
-                item,
-                DeskItem::Reply {
-                    state: DeskReplyState::Stopped,
-                    ..
-                }
-            )
-        });
-        self.preview = last.and_then(|(_, _, item)| preview(item, items));
+        if !archived {
+            self.last_reply_at_ms = last.map(|(_, at_ms, _)| at_ms);
+            self.last_reply_cut = last.is_some_and(|(_, _, item)| {
+                matches!(
+                    item,
+                    DeskItem::Reply {
+                        state: DeskReplyState::Stopped,
+                        ..
+                    }
+                )
+            });
+            self.preview = last.and_then(|(_, _, item)| preview(item, items));
+        }
         self.queued = body.queued.len() as u32;
         self.once = body.queued.iter().filter(|message| message.once).count() as u32;
         if body.queued.is_empty() {
@@ -962,12 +1065,13 @@ impl ThreadLine {
     /// its ask never reached the index. Whether either changed (review
     /// round 2, S3).
     pub(crate) fn settle_ask(&mut self, body: &mut ThreadBody) -> bool {
-        let mut changed = false;
-        if self
-            .ask
-            .as_ref()
-            .is_some_and(|ask| ask.item <= body.settled_ask)
-        {
+        let mut changed = std::mem::take(&mut body.conversation.archive.recovered);
+        if changed {
+            self.summarize(body);
+            self.line_since_ms = None;
+        }
+        let settled = body.settled_ask.max(body.conversation.archive.closed_ask);
+        if self.ask.as_ref().is_some_and(|ask| ask.item <= settled) {
             self.ask = None;
             changed = true;
         }
@@ -1028,9 +1132,11 @@ impl ThreadLine {
     /// Whether Hide AI read the last reply as a question still open: the
     /// thread asks until its next turn starts (D-11).
     pub(crate) fn asks(&self) -> bool {
-        self.verdict
-            .as_ref()
-            .is_some_and(|verdict| verdict.question)
+        !self.is_conversation()
+            && self
+                .verdict
+                .as_ref()
+                .is_some_and(|verdict| verdict.question)
     }
 
     /// Hide AI's one line about the reply the preview shows (D-30): only
@@ -1194,9 +1300,17 @@ struct File<T> {
 /// What the save thread writes: the threads, and the bots their files name
 /// (`super::bots`), so one line orders them all.
 pub(crate) enum ThreadFile {
-    Index(ThreadIndex),
+    Index(ThreadIndex, Arc<AtomicU64>),
     Body(Box<ThreadBody>),
     Bots(Box<super::bots::BotList>),
+}
+
+impl ThreadFile {
+    // The bootstrap migration and fixtures have no concurrent writer.
+    fn index(index: ThreadIndex) -> Self {
+        let next = index.next_number;
+        Self::Index(index, Arc::new(AtomicU64::new(next)))
+    }
 }
 
 /// A file's bytes, never past the cap its read takes (review m9): one the
@@ -1204,16 +1318,20 @@ pub(crate) enum ThreadFile {
 fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
     let (bytes, cap) = match file {
         ThreadFile::Bots(list) => return super::bots::encode(list),
-        ThreadFile::Index(index) => (
+        ThreadFile::Index(index, _) => (
             serde_json::to_vec(&File {
                 schema_version: SCHEMA_VERSION,
-                value: index,
+                value: rooms::posts(index),
             }),
             INDEX_READ_CAP,
         ),
         ThreadFile::Body(body) => (
             serde_json::to_vec(&File {
-                schema_version: SCHEMA_VERSION,
+                schema_version: if body.conversation.archive.empty() {
+                    SCHEMA_VERSION
+                } else {
+                    PAGED_BODY
+                },
                 value: body,
             }),
             BODY_READ_CAP,
@@ -1227,6 +1345,25 @@ fn encode(file: &ThreadFile) -> Result<Vec<u8>, String> {
         ));
     }
     Ok(bytes)
+}
+
+/// A line's agent as written, and none for a text that is no kind at all (a
+/// later build's rule for an id, a hand edit), said in the log: read as a
+/// kind it failed the whole index, and every thread with it.
+fn kind_or_none<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<AdapterId>, D::Error> {
+    let Some(kind) = Option::<String>::deserialize(deserializer)? else {
+        return Ok(None);
+    };
+    let agent = AdapterId::named(&kind);
+    if agent.is_none() {
+        crate::diagnostic!(serde_json::json!({
+            "component": "desk",
+            "kind": "desk.thread_agent_left_out",
+        }));
+    }
+    Ok(agent)
 }
 
 fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
@@ -1250,6 +1387,8 @@ pub(crate) struct ThreadStore {
     dir: PathBuf,
     bots: PathBuf,
     files: LatestFiles<ThreadFile>,
+    // Only the writer advances this after committing the post projection.
+    published: Arc<AtomicU64>,
 }
 
 impl ThreadStore {
@@ -1257,8 +1396,14 @@ impl ThreadStore {
         Self {
             dir,
             bots,
-            files: LatestFiles::new("hide-desk-threads-save", "desk", "desk_threads", encode),
+            published: Arc::new(AtomicU64::new(1)),
+            files: LatestFiles::new("hide-desk-threads-save", "desk", "desk_threads", encode)
+                .with_companions(rooms::companions, rooms::committed),
         }
+    }
+
+    pub(crate) fn restored(&self, next: u64) {
+        self.published.store(next, Ordering::Relaxed);
     }
 
     /// Saves the bots, before every thread file waiting; `after` runs once
@@ -1289,8 +1434,12 @@ impl ThreadStore {
         after: Vec<crate::latest_file::After>,
     ) -> crate::latest_file::Written {
         let path = hide_kit::layout::desk_threads_index(&self.dir);
-        self.files
-            .save_then(path.clone(), ThreadFile::Index(index), Tier::Root, after);
+        self.files.save_then(
+            path.clone(),
+            ThreadFile::Index(index, self.published.clone()),
+            Tier::Root,
+            after,
+        );
         self.files.written(path)
     }
 
@@ -1336,15 +1485,91 @@ impl ThreadStore {
 /// Reads thread `number`'s file from `dir`, off the lock.
 /// Thread `number`'s body, none when its file is not there.
 pub(crate) fn read_body(dir: &Path, number: u64) -> Result<Option<ThreadBody>, String> {
+    match read_body_within(dir, number, BODY_READ_CAP) {
+        Within::Read { value, .. } => Ok(Some(value)),
+        Within::Missing => Ok(None),
+        Within::Over => Err(past_cap(BODY_READ_CAP)),
+        Within::Failed { reason, .. } => Err(reason),
+    }
+}
+
+fn past_cap(cap: u64) -> String {
+    format!("is past the {cap} byte cap")
+}
+
+/// A read held to what its caller can still take; `bytes` is what it cost,
+/// read from disk or looked through in memory, whatever came of it.
+pub(crate) enum Within<T> {
+    /// Nothing is there.
+    Missing,
+    /// It is more than the caller can take, and no more is known of it.
+    Over,
+    Failed {
+        reason: String,
+        bytes: u64,
+    },
+    Read {
+        value: T,
+        bytes: u64,
+    },
+}
+
+/// File `path` while it takes no more than `allowed` bytes, as `decode`
+/// reads it; one past `cap`, which every read of it has, has failed
+/// whatever is allowed.
+fn read_file_within<T>(
+    path: &Path,
+    cap: u64,
+    allowed: u64,
+    decode: impl FnOnce(&[u8]) -> Result<T, String>,
+) -> Within<T> {
+    match read_within(path, allowed.min(cap)) {
+        Capped::Missing => Within::Missing,
+        Capped::Over(length) if length <= cap => Within::Over,
+        Capped::Over(_) => Within::Failed {
+            reason: past_cap(cap),
+            bytes: 0,
+        },
+        Capped::Failed { reason, bytes } => Within::Failed { reason, bytes },
+        Capped::Bytes(read) => {
+            let bytes = read.len() as u64;
+            match decode(&read) {
+                Ok(value) => Within::Read { value, bytes },
+                Err(reason) => Within::Failed { reason, bytes },
+            }
+        }
+    }
+}
+
+/// [`read_body`] while it takes no more than `allowed` bytes, the record a
+/// lost one is recovered from included.
+pub(crate) fn read_body_within(dir: &Path, number: u64, allowed: u64) -> Within<ThreadBody> {
     let path = hide_kit::layout::desk_thread_file(dir, number);
-    let Some(bytes) = read_capped(&path, BODY_READ_CAP)? else {
-        return Ok(None);
-    };
-    let body: ThreadBody = decode(&bytes)?;
+    match read_file_within(&path, BODY_READ_CAP, allowed, |bytes| {
+        decode_body(bytes, number)
+    }) {
+        Within::Missing => archive::recover(dir, number, allowed),
+        read => read,
+    }
+}
+
+fn decode_body(bytes: &[u8], number: u64) -> Result<ThreadBody, String> {
+    let file: File<ThreadBody> = serde_json::from_slice(bytes)
+        .map_err(|error| format!("could not decode thread {number}: {error}"))?;
+    if !matches!(file.schema_version, SCHEMA_VERSION | PAGED_BODY) {
+        return Err(format!("unknown thread schema {}", file.schema_version));
+    }
+    let body = file.value;
+    if (file.schema_version == PAGED_BODY) == body.conversation.archive.empty() {
+        return Err("thread history does not match its schema".into());
+    }
+    body.conversation
+        .archive
+        .validate(&body.conversation.items)?;
     if body.number != number {
         return Err(format!("holds thread {} instead", body.number));
     }
-    Ok(Some(body))
+    Ok(body)
 }
 
 impl ThreadBody {
@@ -1425,21 +1650,14 @@ impl ThreadBody {
             "thread": line.number,
             "queued": lost,
         }));
-        let mut body = Self {
-            number: line.number,
-            bot: line.bot.clone(),
-            head: ThreadHead {
-                item: 0,
-                text: line.text.clone(),
-                mentions: Vec::new(),
-                attachments: Vec::new(),
-                at_ms: line.at_ms,
-            },
-            conversation: Conversation::default(),
-            queued: Vec::new(),
-            settled_ask: 0,
-        };
+        let mut body = Self::from_title(line);
         line.settle_ask(&mut body);
+        body
+    }
+
+    fn from_title(line: &ThreadLine) -> Self {
+        let mut body = Self::centre(line);
+        body.head.text.clone_from(&line.text);
         body
     }
 }
@@ -1504,7 +1722,6 @@ pub(crate) fn restore(
             "message": reason,
         }));
     }
-    sweep_orphans(dir, &index);
     let marked = !index.bots;
     if marked {
         recover_bots(dir, &mut index, first_thread);
@@ -1514,9 +1731,21 @@ pub(crate) fn restore(
     }
     let mut bodies = BTreeMap::new();
     let mut rebuilt = Vec::new();
-    for line in index.lines.iter_mut().filter(|line| line.has_own_work()) {
+    for line in index
+        .lines
+        .iter_mut()
+        .filter(|line| line.has_own_work() || line.reporting)
+    {
         match read_body(dir, line.number) {
             Ok(Some(mut body)) => {
+                // A crash may leave the last reply on disk ahead of
+                // its index. Re-read it before deciding there is no work.
+                if line.reporting {
+                    line.summarize(&body);
+                    if !line.has_own_work() {
+                        continue;
+                    }
+                }
                 if line.settle_ask(&mut body) {
                     rebuilt.push(line.number);
                 }
@@ -1618,7 +1847,7 @@ fn migrate(
         index.migrated = Some(mark);
         write(
             &hide_kit::layout::desk_threads_index(dir),
-            &ThreadFile::Index(index.clone()),
+            &ThreadFile::index(index.clone()),
         )?;
         crate::diagnostic!(serde_json::json!({
             "component": "desk",
@@ -1734,28 +1963,58 @@ fn keep_spawned(mut spawned: Vec<ThreadSpawned>) -> Vec<ThreadSpawned> {
 }
 
 fn write(path: &Path, file: &ThreadFile) -> Result<(), String> {
+    archive::companions(path, Some(file))?;
     let bytes = encode(file)?;
     hide_platform::fs::atomic::write_file(path, &bytes, hide_platform::fs::Access::Private)
-        .map(|_| ())
+        .map(|_| archive::committed(file))
         .map_err(|error| format!("{} could not be written: {error}", path.display()))
 }
 
 /// Removes thread files no line names: a body written before an index that
 /// never landed, or one a sweep's removal did not reach.
-fn sweep_orphans(dir: &Path, index: &ThreadIndex) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return;
+/// An older host can remove a bot without knowing its conversation.
+/// Keep rooms by bot identity and return the ones a body write may
+/// have committed before the corresponding index write.
+fn sweep_orphans(
+    dir: &Path,
+    index: &ThreadIndex,
+    bots: &super::bots::BotList,
+) -> Result<std::collections::BTreeSet<u64>, String> {
+    use hide_kit::layout;
+    let mut rooms = std::collections::BTreeSet::new();
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(rooms),
+        Err(e) => return Err(e.to_string()),
     };
-    for entry in entries.flatten() {
+    let posts: std::collections::BTreeSet<_> = index.lines.iter().map(|line| line.number).collect();
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
         let name = entry.file_name();
-        let Some(number) = name
-            .to_str()
-            .and_then(|name| name.strip_suffix(".json"))
-            .and_then(|number| number.parse::<u64>().ok())
+        let Some((stem, ext @ ("parts" | "json"))) = name.to_str().and_then(|s| s.rsplit_once('.'))
         else {
             continue;
         };
-        if index.lines.iter().any(|line| line.number == number) {
+        let Some(number) = layout::desk_thread_number(stem) else {
+            continue;
+        };
+        if let Some(id) = number.checked_sub(layout::DESK_CONVERSATION_BASE) {
+            if id == 0 || bots.get(&super::bots::made_id(id)).is_some() {
+                rooms.insert(number);
+                continue;
+            }
+            if id >= bots.next_id {
+                continue;
+            }
+        } else if posts.contains(&number) {
+            continue;
+        }
+        if ext == "parts" {
+            if let Err(reason) = archive::remove(dir, number) {
+                crate::diagnostic!(
+                    serde_json::json!({"component":"desk", "kind":"desk.history_removal_failed","thread":number,"message":reason})
+                );
+            }
             continue;
         }
         let removed = std::fs::remove_file(entry.path());
@@ -1766,7 +2025,68 @@ fn sweep_orphans(dir: &Path, index: &ThreadIndex) {
             "removed": removed.is_ok(),
         }));
     }
+    Ok(rooms)
 }
 
+pub(super) mod rooms;
 #[cfg(test)]
 mod tests;
+
+impl ThreadLine {
+    pub(crate) fn centre(
+        bot: Option<String>,
+        name: &str,
+        own: crate::model::DeskSelection,
+        at_ms: u64,
+    ) -> Self {
+        Self {
+            bot,
+            source: Some(crate::model::DeskThreadSource::Conversation),
+            model: own.model,
+            effort: own.effort,
+            profile: own.profile,
+            ..Self::new(at_ms, own.agent, name, &[])
+        }
+    }
+}
+
+impl ThreadBody {
+    pub(crate) fn centre(line: &ThreadLine) -> Self {
+        Self {
+            number: line.number,
+            bot: line.bot.clone(),
+            head: ThreadHead {
+                item: 0,
+                text: String::new(),
+                mentions: Vec::new(),
+                attachments: Vec::new(),
+                at_ms: line.at_ms,
+            },
+            conversation: Default::default(),
+            queued: Vec::new(),
+            settled_ask: 0,
+        }
+    }
+
+    pub(crate) fn place(&mut self, head: &ThreadHead, line: &ThreadLine) -> u64 {
+        // The body may have landed just before an interrupted index write.
+        // Retrying that post completes its link at the original item.
+        if line.origin.is_none()
+            && let Some(key) = line.intent.as_deref()
+            && let Some(item) = self.sent_with(&line.opener, key)
+        {
+            return item;
+        }
+        let id = self.conversation.next_id();
+        self.conversation.push(DeskItem::User {
+            id,
+            text: head.text.clone(),
+            at_ms: head.at_ms,
+            mentions: head.mentions.clone(),
+            attachments: head.attachments.clone(),
+            author: line.opener.clone(),
+            intent: line.intent.clone(),
+        });
+        id
+    }
+}

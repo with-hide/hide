@@ -1,5 +1,6 @@
 import type { StoredBuffer } from "./buffers";
 import { setAgentCopies } from "./agentAdapters";
+import { setAddedLogos } from "./agentLogos";
 import type { PhoneAsk } from "./mobile/protocol";
 import type { TerminalFrame, UsageSnapshot } from "./generated/hided-ws";
 import { create } from "zustand";
@@ -168,6 +169,8 @@ export type DaemonInfo = {
   /** The machine the daemon runs on, which owns every value it stores (S5.5 B35); null when the system gives none. */
   host_name: string | null;
   schema_version: number;
+  /** The run of the core behind it, which numbers its own revisions; absent from an older one. */
+  core_instance?: string;
   pid: number;
   started_at_unix: string;
   state_dir: string;
@@ -858,6 +861,7 @@ export const useShellStore = create<Store>((set, get) => ({
       const rest = share(previous, incoming);
       // Before any row is drawn: product names are read from it.
       setAgentCopies(rest.status?.agent_definitions?.copies);
+      setAddedLogos(rest.status?.agent_definitions?.logos);
       const diagnostics: string[] = [];
       const agents =
         rest.navigator?.agents === previous?.navigator?.agents

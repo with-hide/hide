@@ -335,3 +335,26 @@ it("leaves the app's notifications alone when a computer refuses some other requ
   socket.receive({ type: "refused_request", request: "start_sheet", reason: "not_allowed" });
   expect(useAppPush.getState().outdated).toBe(false);
 });
+
+// A computer that paces its sends by what the phone read (docs/relay-protocol/routing.md, Who paces what) is told every
+// message, counted from the session's first; one whose hello does not ask is told nothing (an older computer).
+it("confirms every message, one it cannot read too, to a computer whose hello paces by them", async () => {
+  vi.resetModules();
+  const connection = await import("./connection");
+  current = connection;
+  await pairOn(connection);
+  const socket = FakeSocket.all[0]!;
+  socket.open();
+  expect(socket.sent[0]).toMatchObject({ client_kind: "phone", acks: true });
+  socket.receive({ ...HELLO, acks: true });
+  socket.receive({ type: "meta", push_mode: "app_closed", other_phones: 0 });
+  socket.onmessage?.({ data: "not json" });
+  socket.receive({ type: "pong", id: 1 });
+  expect(socket.sent.filter((message) => message.type === "ack")).toEqual([1, 2, 3, 4].map((received) => ({ type: "ack", received })));
+});
+
+it("confirms nothing to a computer whose hello does not ask", async () => {
+  const { socket } = await connectedPhone();
+  socket.receive({ type: "meta", push_mode: "app_closed", other_phones: 0 });
+  expect(socket.sent.filter((message) => message.type === "ack")).toEqual([]);
+});

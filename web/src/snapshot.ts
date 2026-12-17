@@ -6,9 +6,9 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // layout. Every selector is a lookup: the snapshot carries every tab's layout,
 // so a tab switch never draws a waiting state (PRD S2 B3).
 
-import type { AgentLogoMode, DeskMentionThread, DeskThreadOpener, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
+import type { AgentLogoMode, DeskMentionThread, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadsPage as WireThreadsPage, DeskOutsidePlace, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
 
-export type { DeskThreadOpener, ThreadSource } from "./generated/hided-ws";
+export type { DeskOutsidePlace, DeskThreadHit, DeskThreadSpot, DeskThreadsRead, DeskThreadsSearch, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadStart, ThreadSource } from "./generated/hided-ws";
 
 /** The status codes the core sends in `status_code`; the catalogs name one word for each (agents.status.*). */
 export type AgentStatusCode = "error" | "question" | "approval" | "working" | "done" | "idle" | "unknown" | "starting" | "waiting" | "unfinished" | "stopped" | "attached" | "sleeping" | "waking" | "sleep_failed";
@@ -169,7 +169,7 @@ export type AgentRow = {
   resolved_recent?: boolean;
   /** The operator's ★ or a read, unanswered ask, and since when it waits (PRD revisit-group). */
   revisit?: { starred: boolean; read_ask: boolean; since_unix_ms: number } | null;
-  /** When the operator pinned the session to the top of its project (with-hide/hide#3587); absent while not pinned. */
+  /** When the operator pinned the session to the top of its project (issue 3587); absent while not pinned. */
   pinned_at_unix_ms?: number | null;
   escalation?: { cause: "parent_blocked" | "draft" | "child_blocked" | "observer_unconfirmed" | "input_unconfirmed" | "human_turn"; letter_id: string | null; since_unix_ms: number | null; human_notice: boolean } | null;
   /** How many letters wait on this pane for a possible draft or a composer no read finds, once it has rested; absent while none waits (docs/delivery.md). */
@@ -505,9 +505,17 @@ export type PaneChildren = {
 /**
  * Why a session is not connected: `codex_shared_server`, `started_before_hide`, `setup_needed` (fix it in Settings, no
  * Reopen), `update_agent` (the machine's copy of the agent is older than Hide's minimum; `update` says how to update it),
- * or `session_unreadable` (Hide cannot read the session, so letters and mission answers to it wait; a new session fixes it).
+ * `session_unreadable` (Hide cannot read the session, so letters and mission answers to it wait; a new session fixes it),
+ * or `in_background` (the agent moved its conversation to its own background session outside the pane, so no letter
+ * reaches it; resuming the session in the pane brings it back, no Reopen).
  */
-export type PaneConnectionReason = "codex_shared_server" | "started_before_hide" | "setup_needed" | "update_agent" | "session_unreadable";
+export type PaneConnectionReason =
+  | "codex_shared_server"
+  | "started_before_hide"
+  | "setup_needed"
+  | "update_agent"
+  | "session_unreadable"
+  | "in_background";
 
 /** `PaneConnectionSnapshot`: `reason` is present exactly when `connected` is false; `reopen` is the last Reopen of the pane. */
 export type PaneConnection = {
@@ -1506,6 +1514,8 @@ export type StrayHandOff = { request_id: string; checkout_id: string; state: "se
 export type DetailItem =
   | { kind: "pull_request"; workspace_id: string; number: number }
   | { kind: "record"; session: WorkSession }
+  /** A session itself, its terminal or its conversation, opened beside the one it was pressed in: by its terminal, with the native session it ran last (`sessionCard.ts`). */
+  | { kind: "session"; device_id: string; terminal_id: string; session?: WorkSession | null }
   /** A Conductor's mission map, opened wherever a mission is pressed outside the mission screen's table. */
   | { kind: "mission"; mission: string }
   /** A project's worktrees and their disk use, from the Project tool's Git tile (PRD lane-two-columns B30). */
@@ -1530,12 +1540,13 @@ export type DetailItem =
  */
 export type DetailPlace = "here" | "owner" | { pane: string };
 
-/** Whether two 보기 items show the same thing: a record by its session, the rest by their fields. */
+/** Whether two 보기 items show the same thing: a record by its session, a session by its terminal (`DetailItem::same_card`), the rest by their fields. */
 export function sameDetailItem(a: DetailItem | null | undefined, b: DetailItem): boolean {
   if (!a || a.kind !== b.kind) return false;
   switch (a.kind) {
     case "pull_request": return b.kind === "pull_request" && a.workspace_id === b.workspace_id && a.number === b.number;
     case "record": return b.kind === "record" && a.session.device_id === b.session.device_id && a.session.agent === b.session.agent && a.session.session_id === b.session.session_id;
+    case "session": return b.kind === "session" && a.device_id === b.device_id && a.terminal_id === b.terminal_id;
     case "mission": return b.kind === "mission" && a.mission === b.mission;
     case "worktrees": return b.kind === "worktrees" && a.workspace_id === b.workspace_id;
     case "cost": return b.kind === "cost" && a.workspace_id === b.workspace_id;
@@ -3117,11 +3128,40 @@ export type WslDistribution = {
 
 /** What the last read of `~/.hide/agents` left out: each file with one line that starts with its name, and why the folder itself could not be listed. */
 export interface AgentDefinitions {
-  rejected: { file: string; reason: string }[];
+  /** Each file left out, `path` its whole path on the core's machine (absent from a core before mission-164). */
+  rejected: { file: string; path?: string; reason: string }[];
   unreadable: string | null;
   /** The operator's copies of built-in agents; absent when there is none. */
   copies?: AgentCopy[];
+  /** Settings › Agents' 직접 추가 (mission-164): each agent a definition file adds, in the catalog's order; absent from an older core. */
+  added?: AddedAgent[];
+  /** Each added agent's picture by its id, a `data:` address; absent when none has one. */
+  logos?: Record<string, string>;
+  /**
+   * The names of the files 빼기 moved aside into `~/.hide/agents/removed`, one per name, the newest first, each with
+   * 되돌리기: at most 64, `set_aside_total` counting them all; absent from an older core.
+   */
+  set_aside?: string[];
+  set_aside_total?: number;
 }
+
+/**
+ * One agent a definition file adds: `file` and `path` name the operator's file (null for one that ships with Hide),
+ * `talk` how Hide Bot talks to it, null when its file names no `[acp]`, and `on` its switch, kept in this machine's
+ * kit record (always on with no `talk`, which has no switch).
+ */
+export type AddedAgent = {
+  id: string;
+  name: string;
+  file: string | null;
+  path: string | null;
+  /**
+   * `reason` is a failed test's own words, or the program a `program_missing` names; `cause` why an `untested` one was
+   * not run (`bot_off`, `program_missing`, `switched_off`, `no_acp`), absent from a core before it.
+   */
+  talk: { test: "passed" | "failed" | "pending" | "untested"; reason: string | null; cause?: "bot_off" | "program_missing" | "switched_off" | "no_acp" | null } | null;
+  on: boolean;
+};
 
 /** A copy (`based_on`) of a built-in agent: its kind, its definition's name and the built-in agent whose runtime it speaks (ADR 0018). */
 export type AgentCopy = { id: string; name: string; based_on: string };
@@ -3566,8 +3606,12 @@ export type ProjectSuggestions = {
   global?: { path: string; unusable: GlobalInstructionUnusable | null } | null;
 };
 
-/** An agent Desk talks to over ACP, by its kind name (PRD Desk 1차, D-79); `contracts/snapshot-wire-enums.json` `desk_agent`. */
-export type DeskAgentId = "claude" | "codex" | "grok" | "pi" | "omp" | "agy";
+/**
+ * An agent Desk talks to over ACP, by its kind name (PRD Desk 1차, D-79): one of the catalog's (`contracts/snapshot-wire-enums.json`
+ * `desk_agent`) or the id of a definition file that names `[acp]`. Any other kind a store or a later build names arrives as written,
+ * and is an agent only while `desk.agents` lists it.
+ */
+export type DeskAgentId = string;
 /** `desk_agent_state`; `off` is a chosen agent Settings › Agents has since switched off. */
 export type DeskAgentState = "checking" | "ready" | "not_fetched" | "preparing" | "install_failed" | "node_missing" | "cli_missing" | "off";
 /** `desk_answered`: what a Hide Bot thread's agent did in a session's prompt: typed words, picked with Enter, or refused with Esc or Ctrl-C; which choice it picked is never named. */
@@ -3581,8 +3625,8 @@ export type DeskOption = { id: string; kind: DeskOptionKind; name: string };
 /** A message sent while a reply was being written, waiting for the turn before it whole: its words, chips and files (`attachments`, absent when it has none); `desk_queued_remove` takes it out, and none is in `items` until its turn starts. */
 /** `once`: it goes ahead of its stopped line alone (a reply to a stopped thread, or `보내기`); absent otherwise. */
 export type DeskQueuedMessage = { id: number; text: string; at_ms: number; mentions: DeskMention[]; attachments?: DeskAttachment[]; once?: boolean; /** Absent for the operator without a source. */ author?: DeskThreadOpener };
-/** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent. */
-export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out";
+/** `command_left_out`: the message starts with a command Desk keeps from this agent (its definition's `[desk] left_out`), so it was not sent; `restart_in_room`: in a bot's conversation it starts with a command that starts the agent's session over (`[desk] restart`), so it was not sent and the room starts over with `새 주제로 시작` (mission-163); `switch_failed`: the agent picked for the thread could not open, so it stays on its own agent, held, `agent` naming the one that failed. */
+export type DeskNotice = "preparing" | "host_stopped" | "resume_failed" | "login_needed" | "profile_login_needed" | "install_failed" | "turn_failed" | "attachments_gone" | "command_left_out" | "restart_in_room" | "switch_failed" | "history_gap";
 export type DeskLocation = "desk" | "worktree" | "checkout";
 /**
  * A model or an effort a session offers; for a model, the one a session started with it records where that is not its id
@@ -3620,7 +3664,7 @@ export type DeskAgent = {
 export type DeskProfileRefusal = "gone" | "removing" | "signed_out" | "program";
 
 /** One profile of a Desk agent as a bot's box lists it (mission-132). */
-export type DeskAgentProfile = { id: string; name: string; refused: DeskProfileRefusal | null };
+export type DeskAgentProfile = { id: string; name: string; refused: DeskProfileRefusal | null; /** A message in it waits for its sign-in (the core's `desk_login_blocked`); absent while none does. */ login_blocked?: boolean };
 
 /** A file the operator sent to Desk's agent with a message (PRD desk-2-ui B41). */
 export type DeskAttachment = { name: string; bytes: number; path: string };
@@ -3642,8 +3686,10 @@ export type DeskItem =
    */
   | { kind: "reply"; id: number; agent: DeskAgentId; text: string; at_ms: number; state: "done" | "stopped"; thought_ms: number | null; end?: DeskReplyEnd; lines?: DeskTurnLine[]; lines_cut?: number; compactions?: DeskCompaction[]; mentions: DeskSessionChip[]; missions: DeskMissionMention[]; automations?: DeskAutomationMention[] }
   | { kind: "model"; id: number; model: string | null; effort: string | null }
+  /** The room's new topic began here (`새 주제로 시작`, mission-163): the divider, and the boundary nothing before it is carried past. */
+  | { kind: "topic"; id: number; at_ms: number }
   /** The thread's profile changed: its next turn opens a new session in that profile's account, carrying the conversation; `name` is null for the built-in one (mission-132). */
-  | { kind: "profile"; id: number; name: string | null }
+  | { kind: "profile"; id: number; name: string | null; agent?: DeskAgentId }
   /**
    * A request the agent made that waits for the operator (D-92): `options`
    * are the agent's own answers in its order, `chosen` the kind of the one
@@ -3654,9 +3700,9 @@ export type DeskItem =
   /** `detail` is the install's last line, the sign-in command for `login_needed`, or the agent's own reason for `turn_failed` when it gave one. */
   | { kind: "notice"; id: number; notice: DeskNotice; agent: DeskAgentId | null; detail: string | null }
   /** A letter Desk sent a running session (B16): handed work when `letter_kind` is `request`; no state, no place. `line` is its first line and `body` the whole letter (cut at 4 KiB; absent on one kept before it was); `read` once its runtime took it in; `mark` is the recipient row's now, for its chip. */
-  | { kind: "handed"; id: number; agent_id: string; pane_id: string; name: string; project: string | null; letter_kind: string; line: string; body?: string; letter_id: string | null; read: boolean; agent_kind: string | null; mark: RowMark | null }
+  | { kind: "handed"; id: number; thread?: number; agent_id: string; pane_id: string; name: string; project: string | null; letter_kind: string; line: string; body?: string; letter_id: string | null; read: boolean; agent_kind: string | null; mark: RowMark | null }
   /** A letter a session the thread started sent the thread, its parent (PRD Hide Bot 2 B16): the sender's line, not the operator's post; `body` the whole letter, absent when it is its first line. */
-  | { kind: "letter"; id: number; agent_id: string; pane_id: string; name: string; letter_kind: string; line: string; body?: string; letter_id: string; at_ms: number; agent_kind: string | null; mark: RowMark | null }
+  | { kind: "letter"; id: number; thread?: number; agent_id: string; pane_id: string; name: string; letter_kind: string; line: string; body?: string; letter_id: string; at_ms: number; agent_kind: string | null; mark: RowMark | null }
   /**
    * Hide's line for a session the thread started that ended its turn without a report, a question or a block to the
    * thread (operator decision 2026-12-03): `end` is how (`contracts/snapshot-wire-enums.json`: `session_end`; `done`,
@@ -3674,7 +3720,7 @@ export type DeskItem =
    * is about when it named one; `answer` once the operator answered, `choice` the one pressed by its place, null for
    * their own words.
    */
-  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean }
+  | { kind: "ask"; id: number; question: string; choices: string[]; session: DeskAskSession | null; at_ms: number; answer: DeskAskAnswer | null; replaced?: boolean; /** Hide's own question for using the screen: the desktop host's request its mini binds to (mission-156 takeover); absent for the agent's own. */ screen?: string }
   /**
    * The operator answered a question of a mission the thread records (mission-149), written by the core where it was
    * given: `question` the decision's own words (cut at 512 bytes), `answer` as the mission took it, `option` the one
@@ -4025,10 +4071,10 @@ export type DeskBot = {
 export type DeskThreadCounts = { asking: number; reads: number; active: number };
 
 /**
- * One bot's threads over all of them (B2, B7): its tile's dots, its room's head, 개요's first line and `개요 › 지금`
+ * One bot's threads over all of them (B2, B7): its tile's dots, its room's head and 개요's groups
  * (`counts`) and its 개요's parts, which the core composes from every thread of the bot (absent from a core before them).
  */
-export type DeskBotThreads = { bot: string; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number };
+export type DeskBotThreads = { bot: string; desk?: number; rows_rev?: number; conversation?: DeskThreadRow | null; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number; /** How many threads `모든 스레드` lists, every one started in Hide; a core that sends it takes `threads` (contract B20). */ listed?: number; /** Where talk from outside came from (`외부 대화`, contract B17), its hotkey first, then the one that moved last first. */ outside?: DeskOutsidePlace[]; outside_more?: number; /** A thread from outside has an answer not read yet; it counts in no group but 내 차례 (`counts`), so 외부 대화's line says it. */ outside_unread?: boolean };
 
 /**
  * A project a thread worked in as every screen names it (operator 2026-12-04, drawing ⑫): the catalog's name while
@@ -4178,8 +4224,9 @@ export type DeskThreadRow = {
   bot?: string;
   /** Who wrote its post: the operator, or an automation, with its name and the day it posted (PRD bot-automation D-07, D-16). */
   opener: DeskThreadOpener;
-  /** The place it is its bot's source conversation of (mission-156, E3): it rides in the section's `sources`, never the list's rows; absent for an ordinary thread. */
-  source?: DeskThreadSource;
+  /** Centre in bots[].conversation, hotkey in sources, outside posts in the pageable rows. */
+  source?: DeskThreadPlace;
+  origin?: DeskThreadOrigin;
   at_unix_ms: number;
   last_at_unix_ms: number;
   last_reply_at_unix_ms?: number;
@@ -4293,6 +4340,8 @@ export type DeskThreadAsk = {
   ask: { kind: "approval"; card: DeskCardKind } | { kind: "question"; line: string } | { kind: "bot"; line: string } | { kind: "session"; name: string; pane_id: string; line: string; /** What stopped it on a screen only a person ends (`screen`), the session row's own subject, worded in place of `line`, then empty; absent otherwise and from an older core. */ subject?: AskSubject | null; /** What it waits on (an approval, a question, a block), worded after the name while `line` says nothing (mission-147); absent for a letter and from an older core. */ asks?: DeskAskKind | null } | { kind: "mission"; mission: string; title: string; line?: string };
   /** Every mission the thread records that asks now, first asked first; each calls as this line, not its own (with-hide/hide issue 3802). */
   missions?: string[];
+  /** Hide's own question for using the screen: the desktop host's request (mission-156 takeover); absent for any other and from an older core. */
+  screen?: string;
 };
 
 /**
@@ -4330,6 +4379,11 @@ export type DeskThreadsSection = {
   bots?: DeskBotThreads[];
 };
 
+/** A page of `threads`, its rows whole. */
+export type DeskThreadsPage = Omit<WireThreadsPage, "rows"> & { rows: DeskThreadRow[] };
+
+export type DeskThreadMessage = { item: number; text: string; mentions: DeskMention[]; attachments: DeskAttachment[]; at_unix_ms: number };
+
 /** A page of a thread (`desk_thread_call` `read`). */
 export type DeskThreadPage = {
   row: DeskThreadRow;
@@ -4340,11 +4394,22 @@ export type DeskThreadPage = {
   profile?: string | null;
   /** The model and effort its box's bar shows, each with where it came from: `model` and `effort` as picked, else what its session ran with; absent where neither says and from an older core. */
   choice?: ThreadChoice;
+  /** A hotkey conversation's own choice in its small window's bar, which its next messages carry; absent until chosen, on every other thread and from an older core. */
+  next?: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
+  /** Another agent the operator chose for the thread, which its next turn opens (mission-163); absent while it runs on its own and from an older core. */
+  switch?: { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
+  /** The room's new topic was asked for while its answer runs; it stands once that answer ended. Absent otherwise and from an older core. */
+  topic_due?: true;
   /** The first post; `item` is its id, which `다시 시도` sends as `again` (the head is never among `items`). */
-  head: { item: number; text: string; mentions: DeskMention[]; attachments: DeskAttachment[]; at_unix_ms: number };
+  head: DeskThreadHeadFlags & DeskThreadMessage;
+  start?: DeskThreadMessage & { author: DeskThreadOpener; agent: DeskAgentId | null };
+  /** Threads started on these items. Re-read on rows_rev and keep the greater rev per number. */
+  threads?: DeskThreadRow[];
+  threads_more?: true;
   /** Oldest first: at most 100 items or 256 KiB; `more` when older items exist, read with `before` the first item's id. */
   items: DeskItem[];
   more: boolean;
+  newer?: boolean;
   queued: DeskQueuedMessage[];
   queued_max: number;
   queued_paused: boolean;
@@ -4361,7 +4426,7 @@ export type DeskThreadPage = {
    * Absent for none.
    */
   question?: DeskThreadAsk;
-  /** `×` puts `question` away: only a question the thread holds folds, never a card, a session's call or a mission's question. Absent when it does not. */
+  /** `×` puts `question` away: a question the thread holds or a session's call folds, never a card or a mission's question. Absent when it does not. */
   question_folds?: boolean;
   /** The question the thread holds while `question` is another ask before it (a card, a mission's question, a session's call): the tray lists it second, where `×` folds it. */
   held_question?: DeskThreadAsk;

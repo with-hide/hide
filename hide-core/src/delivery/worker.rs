@@ -291,10 +291,21 @@ impl Prepared {
         } else if let Command::Agents { command } = self.command {
             crate::coordination::run(self.client, self.authority, self.actor, command)
         } else if let (Some(engine), Some(target)) = (&self.forced, &self.target)
-            && let Err(code) = super::composer::forced_clear(
-                engine.as_ref(),
-                &target.raw_pane_id,
-                &target.actor.kind,
+            && let Err(code) = super::composer::unless_agents_own(
+                super::composer::forced_clear(
+                    engine.as_ref(),
+                    &target.raw_pane_id,
+                    &target.actor.kind,
+                ),
+                &target.actor,
+                || {
+                    self.client.runtime.upgrade().is_some_and(|runtime| {
+                        runtime
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner)
+                            .untouched_since_submission(&target.actor)
+                    })
+                },
             )
         {
             // A forced letter is recorded only when its recipient shows
@@ -438,6 +449,12 @@ pub(crate) enum Effect {
     SpawnNames {
         work: Box<crate::coordination::naming::Work>,
         names: crate::coordination::naming::Names,
+    },
+    /// A late child has its folder on the host now. Only this receipt can
+    /// finish the start whose registration the writer already bound.
+    OpenedSpawn {
+        spawn: String,
+        child: String,
     },
     HumanClaim,
     /// Settles a registration that waited for its agent's session, as the
@@ -976,6 +993,10 @@ fn apply(
             return crate::coordination::identity_wait::apply(ledger, id, settle, now, holds)
                 .map(|value| (value, true));
         }
+        Effect::OpenedSpawn { spawn, child } => {
+            return crate::coordination::identity_wait::opened(ledger, spawn, child, now, holds)
+                .map(|value| (value, true));
+        }
         Effect::HumanClaim => {
             let notices = super::human::claim(ledger, now);
             return Ok((json!(notices), false));
@@ -1028,16 +1049,7 @@ fn apply(
                         // bell reads the composer for it (`doorbell::held_line`)
                         // and the spent judgment waits for its record from
                         // when it was typed.
-                        let lost = letter
-                            .bell_failure
-                            .as_ref()
-                            .filter(|failure| failure.maybe_typed && !maybe_typed)
-                            .map(|failure| failure.at_unix_ms);
-                        letter.bell_failure = Some(super::ledger::BellFailure {
-                            code: code.to_owned(),
-                            maybe_typed: maybe_typed || lost.is_some(),
-                            at_unix_ms: lost.unwrap_or(now),
-                        });
+                        letter.note_failure(code, maybe_typed, now);
                     }
                 }
                 // The doorbell records each bell's result before it reserves
@@ -1355,22 +1367,33 @@ fn run(
                     guard.delivery_registration_rebinds(),
                     guard.delivery_successions(),
                     guard.delivery_closed(),
+                    guard.delivery_in_background(),
                     guard.delivery_tool_connections(),
                     guard.delivery_core_machines(),
                     guard.delivery_child_ends(),
                     guard.delivery_turn_checkpoints(),
                 ))
             });
-        let (state, gone, rebinds, successions, closed, tools, cores, ends, checkpoints) =
-            match state {
-                Ok(state) => state,
-                Err(code) => {
-                    for request in batch {
-                        let _ = request.reply.send(Err(code.clone()));
-                    }
-                    continue;
+        let (
+            state,
+            gone,
+            rebinds,
+            successions,
+            closed,
+            background,
+            tools,
+            cores,
+            ends,
+            checkpoints,
+        ) = match state {
+            Ok(state) => state,
+            Err(code) => {
+                for request in batch {
+                    let _ = request.reply.send(Err(code.clone()));
                 }
-            };
+                continue;
+            }
+        };
         let now = now();
         if batch.is_empty() {
             if now.saturating_sub(maintenance_at) < 1_000 {
@@ -1383,6 +1406,7 @@ fn run(
                 && rebinds.is_empty()
                 && successions.is_empty()
                 && !closed_letters_wait(&state, &closed)
+                && !closed_letters_wait(&state, &background)
                 && !tools
                     .as_deref()
                     .is_some_and(|tools| crate::coordination::tools_left_behind(&state, tools))
@@ -1404,6 +1428,7 @@ fn run(
             rebinds,
             successions,
             closed,
+            background,
             tools,
             cores,
         };
@@ -1846,6 +1871,10 @@ struct Upkeep {
     /// The agents closed through Hide that Reopen closed can bring back: the
     /// letters waiting for them end (`Runtime::delivery_closed`).
     closed: Vec<crate::agent_sleep::DormantRegistration>,
+    /// The agents that moved their conversation to their own background
+    /// session: the letters waiting for them end, saying why
+    /// (`Runtime::delivery_in_background`).
+    background: Vec<crate::agent_sleep::DormantRegistration>,
     /// The external tools' connections the core holds, by id, once its list
     /// is restored: what a tool not among them keeps ends
     /// (`coordination::end_gone_tools`).
@@ -1871,7 +1900,8 @@ struct Upkept {
     moved: Moved,
     succeeded: Succeeded,
     ended: Ended,
-    /// Whether it ended letters waiting for a closed agent.
+    /// Whether it ended letters waiting for a closed agent or one in its
+    /// background.
     closed: bool,
     /// Whether it ended what a gone tool kept, which the screens show.
     tools: bool,
@@ -1925,6 +1955,9 @@ impl Upkeep {
         let mut closed = false;
         for agent in &self.closed {
             closed |= ledger.end_letters_to(&agent.id, &agent.actor, now);
+        }
+        for agent in &self.background {
+            closed |= ledger.end_letters_in_background(&agent.id, &agent.actor, now);
         }
         let tools = self
             .tools
@@ -2101,7 +2134,10 @@ mod tests {
             answered_at_unix_ms: 0,
             observed_at_unix_ms: 0,
             hook_submit_at_unix_ms: 0,
-            hide_typed_at_unix_ms: 0,
+            hide_typings: 0,
+            submitted: None,
+            at_work: None,
+            writes_in_flight: 0,
             session: Some(hide_session::session_activity::SessionActivityRequest {
                 account: Default::default(),
                 agent: hide_session::Agent::Codex,
@@ -3242,6 +3278,7 @@ mod tests {
             rebinds: Default::default(),
             successions: Default::default(),
             closed: Default::default(),
+            background: Default::default(),
             tools: None,
             cores: None,
         }

@@ -286,10 +286,11 @@ READERS = (
     ("hide-agent-hooks/tests/fixtures/bell-prompt-identity.json", {"policy"}, set()),
     # hide-agent-adapter's contract test.
     ("contracts/usage-coverage.json", {"rust"}, {"hide-agent-adapter"}),
-    # desktop/scripts/device-helpers.mjs reads the device kit contract, and
-    # its tests run in the desktop unit suite; `classify` plans hide-node's
-    # lanes for it.
-    (DEVICE_KIT_CONTRACT, {"checks", "windows-check"}, set()),
+    # desktop/scripts/device-helpers.mjs reads the device kit contract (tested
+    # by the desktop unit suite), and site/tests/cli-install.test.mjs holds the
+    # CLI-only installers to its format, manifest and asset pattern (`docs` and
+    # `windows-check`); `classify` plans hide-node's lanes for it.
+    (DEVICE_KIT_CONTRACT, {"checks", "windows-check", "docs"}, set()),
     # desktop/scripts/app-identity.mjs reads the app identity contract, and
     # its test runs in the desktop unit suite; `classify` plans hide-kit's
     # lanes for it.
@@ -1103,6 +1104,7 @@ HELP_SOURCES = (
     "hided/src/automation_cli.rs",
     "hided/src/session_cli.rs",
     "hided/src/thread_cli.rs",
+    "hided/src/app_cli.rs",
     "hided/src/device_cli.rs",
     "hided/src/phone_cli.rs",
     "hided/src/access_cli.rs",
@@ -1304,6 +1306,10 @@ def classify(path, status, crates, root):
         # design-contract.yml checks the library; no pr.yml lane reads it.
         return set(), f"design library: {path}", set()
     if parts[0] == "site":
+        # The Windows CLI install script and its test run in `windows-check`
+        # besides the site's `docs` lane.
+        if path.as_posix() in ("site/public/cli.ps1", "site/tests/cli-install.test.mjs"):
+            return set(DOCS_LANES) | {"windows-check"}, f"site Windows CLI installer: {path}", set()
         # One Astro project: the landing page in `public/` and the user docs, built by `docs`.
         return set(DOCS_LANES), f"site: {path}", set()
     if is_unit_test(path.as_posix()):

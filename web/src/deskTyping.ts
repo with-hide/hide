@@ -30,7 +30,12 @@ export class TypingSignal {
     return false;
   }
 
-  /** The box goes: Hide Bot left, or the window shows another thread or bot. */
+  /** The box was told written in when it folded (`left`), and stands open again holding `text`: written in again. */
+  back(text: string): true | null {
+    return this.edited(text);
+  }
+
+  /** The box goes: Hide Bot left, the window shows another thread or bot, or it folds behind the other box. */
   left(): false | null {
     if (!this.told) return null;
     this.told = false;
@@ -40,9 +45,9 @@ export class TypingSignal {
 
 /**
  * Tells the core when `box` starts and stops being written in (`TypingSignal`), through `tell` (`actions.deskTyping`);
- * the answer is the box's edit, called with its new words.
+ * the answer is the box's edit, called with its new words. Nothing is told while it is not `open`.
  */
-export function useDeskTyping(box: DeskTypingBox, text: string, tell: (box: DeskTypingBox, typing: boolean) => void): (text: string) => void {
+export function useDeskTyping(box: DeskTypingBox, text: string, tell: (box: DeskTypingBox, typing: boolean) => void, open = true): (text: string) => void {
   const key = "thread" in box ? `thread:${box.thread}` : `bot:${box.bot ?? ""}`;
   const signal = useRef(new TypingSignal());
   const now = useRef({ box, tell });
@@ -57,7 +62,25 @@ export function useDeskTyping(box: DeskTypingBox, text: string, tell: (box: Desk
       if (own.left() === false) now.current.tell(held, false);
     };
   }, [key]);
+  // Folded behind the other box it is left, its agent let go; unfolded with words in it, written in again (R-103).
+  const shownText = useRef(text);
+  shownText.current = text;
+  // Whether it was written in when it folded: a draft it only came back with is news once edited, folded or not.
+  const foldedTold = useRef(false);
+  useEffect(() => {
+    if (!open) {
+      foldedTold.current = signal.current.left() === false;
+      if (foldedTold.current) now.current.tell(now.current.box, false);
+      return;
+    }
+    if (foldedTold.current && signal.current.back(shownText.current)) now.current.tell(now.current.box, true);
+    foldedTold.current = false;
+  }, [open]);
+  const opened = useRef(open);
+  opened.current = open;
   return useCallback((next: string) => {
-    if (signal.current.edited(next)) now.current.tell(now.current.box, true);
+    // Written in while it is not to be told, it is told once it is (`foldedTold`), unless its words are gone by then.
+    if (!opened.current) foldedTold.current = true;
+    else if (signal.current.edited(next)) now.current.tell(now.current.box, true);
   }, []);
 }

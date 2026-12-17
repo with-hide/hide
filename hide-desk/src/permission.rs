@@ -637,7 +637,7 @@ fn hide_step(line: &str) -> Step {
             | ["task", "show", ..]
             | ["mission", "show" | "list", ..]
             | ["view", "list" | "show", ..]
-            | ["thread", "list" | "read", ..] => Step::Sessions,
+            | ["thread", "list" | "search" | "read", ..] => Step::Sessions,
             _ => Step::Other,
         };
         // A line of several commands counts as its most telling one.

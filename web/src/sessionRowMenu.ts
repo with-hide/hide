@@ -45,7 +45,7 @@ function resolvable(agent: AgentRow): boolean {
 
 /**
  * The row's menu, in four sections: 기록 보기 and 터미널로 이동; on a root,
- * 고정 or 고정 해제 (with-hide/hide#3587), 다시 볼 것 (PRD revisit-group D-08, B9), 치우기 on a read ask, which puts it
+ * 고정 or 고정 해제 (issue 3587), 다시 볼 것 (PRD revisit-group D-08, B9), 치우기 on a read ask, which puts it
  * away until the agent asks something new (needs-you-cleanup B15), and 해결
  * when the core would take it;
  * `Rename…` and the two copies; on a root 세션 보관, offered and disabled as

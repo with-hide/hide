@@ -125,6 +125,7 @@ mod tests {
                 "agents",
                 "waiting",
                 "agent-profiles",
+                "adding-an-agent",
                 "panes",
                 "removing-a-worktree",
                 "automations",

@@ -1,4 +1,4 @@
-// The phone's 고정 group (with-hide/hide#3587): drawn by the bundle from each
+// The phone's 고정 group (issue 3587): drawn by the bundle from each
 // row's pin, first and in pin order, with a row that asks for the operator
 // left in 내 차례, and across computers in the gathered view.
 import { describe, expect, it } from "vitest";

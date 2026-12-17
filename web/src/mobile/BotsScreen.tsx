@@ -1,50 +1,36 @@
 // The phone's bots (PRD Hide Bot 2 B35-B37, B40; Doop P1, P2, P4, P5): the
 // 에이전트 tab's bot section, the bots as tiles with their dots above the agent
 // rows as the desktop sidebar's bots stand above its task list (mission-131,
-// operator decision 2026-12-06), a bot's room with its threads oldest first
-// under their day and a box for a new post, and the bot rows of 내 차례. No `+`
-// (D-38): bots are made on the desktop, and a question is counted in 내 차례
+// operator decision 2026-12-06), and the bot rows of 내 차례. A press opens the
+// bot's room (`BotRoom.tsx`). No `+` (D-38): bots are made on the desktop, and a question is counted in 내 차례
 // only. Everything drawn is the core's (`bots` frame); the words are the
 // desktop's.
 
 import type { TFunction } from "i18next";
-import { goBack, openAddress, openPrPage } from "./connection";
+import { openAddress } from "./connection";
 import { mentionWords } from "../desk";
-import { useContext, useEffect, useMemo, useRef } from "react";
+import { useContext, useMemo } from "react";
 import { useElapsed } from "../components/elapsed";
 import { QUIET_LINE_TONE } from "../agentRow";
 import { SessionRowBody } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { BotTileBody, botTileClass } from "../components/sidebar-bots";
-import { DeskEmpty } from "../components/desk/desk-chat";
-import { DeskThreadList } from "../components/desk/desk-thread-list";
-import type { RowPulls } from "../components/desk/thread-child-work";
 import { ThreadMark } from "../components/desk/thread-mark";
 import { Button } from "../components/ui/button";
 import { RowOverlayButton } from "../components/ui/row-button";
-import { useConversationFoot } from "../useConversationFoot";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { deskAskLine, deskReadSince } from "../ownAsks";
 import { threadWorkWords } from "../deskThreads";
 import { BotFace } from "./BotFace";
-import { BotBoxComposer, useBotBar } from "./BotBox";
-import { deskRowOf } from "./botDesk";
 import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
 import { DeviceTag, MissionRowChip } from "./parts";
 import { OtherRowMissions } from "./rowMissions";
 import { missionListed } from "../notices";
-import { boxKey, readOlderRows, refreshRoomRows, sendBot } from "./botThreads";
 import { botLink } from "./hosts";
-import { ConnectionLine } from "./OfflineText";
-import { PageHead, SectionHead } from "./layout";
-import { SourceRow } from "../components/desk/glance-connections";
 import type { Presence } from "./presence";
 import type { PhoneBot, PhoneBotAsk, PhoneMission, PhoneThreadRow } from "./protocol";
-import type { SessionPull } from "../snapshot";
-import { closeBot, openBot, openMission, openThread, setBotDraft, usePhone } from "./store";
-
-const NO_PULLS: readonly SessionPull[] = [];
+import { openBot, openMission, usePhone } from "./store";
 
 /** A bot's tile in the section, with the computer it runs on; `here` is the computer this page is open on. */
 export type BotTileItem = { host: GatheredHost | null; here: boolean; bot: BotTileOf };
@@ -112,150 +98,8 @@ function BotTile({ bot, computer, room, onOpen }: { bot: BotTileOf; computer: st
   );
 }
 
-/** A bot's threads: the frame's own with any older ones read on a press, oldest first, each once; its source conversations stand apart (`roomSources`). */
-function roomRows(bot: string, rows: readonly PhoneThreadRow[], older: readonly PhoneThreadRow[]): PhoneThreadRow[] {
-  const live = rows.filter((row) => row.bot === bot && !row.source);
-  const shown = new Set(live.map((row) => row.number));
-  return [...older.filter((row) => !shown.has(row.number)), ...live].sort((a, b) => a.number - b.number);
-}
-
-/**
- * A bot's source conversations (mission-156, frame ⑨), which its room's list leaves out and its top line opens: by the
- * numbers the bot carries, each as its row when the frame holds it, else by its place alone, still opened by its number
- * (review S12); a Mac before the numbers names them by their rows.
- */
-function roomSources(bot: PhoneBot, rows: readonly PhoneThreadRow[]): SourceLineRow[] {
-  const held = rows.filter((row) => row.bot === bot.id && row.source);
-  const numbers = bot.sources ?? held.map((row) => row.number);
-  return numbers.map((number) => {
-    const row = held.find((one) => one.number === number);
-    return row ? deskRowOf(row) : { number, source: "hotkey", title: "", unread: false, last_at_unix_ms: 0 };
-  });
-}
-
-type SourceLineRow = Parameters<typeof SourceRow>[0]["row"];
-
-/**
- * The room's top part `다른 곳에서 온 대화 n` (mission-156, Doop frame ⑨): where talk came from outside the room, each
- * place one row, the desktop 개요's own (`SourceRow`) at the phone's size; a press opens that conversation.
- */
-function SourcesLine({ rows, onOpen }: { rows: readonly SourceLineRow[]; onOpen: (thread: number) => void }) {
-  const { t } = useInterfaceTranslation();
-  if (rows.length === 0) return null;
-  return (
-    <section className="flex flex-col pt-md" aria-label={t("ask.overview.title", { count: rows.length })} data-phone-bot-sources={rows.length}>
-      <div className="px-lg"><SectionHead title={t("ask.overview.titleNone")} count={rows.length} /></div>
-      {rows.map((row) => <SourceRow key={row.number} row={row} size="phone" onOpen={() => onOpen(row.number)} />)}
-    </section>
-  );
-}
-
-const ROOM_REFRESH_RETRY_MS = 350;
-
-/** A bot's room (Doop P2, P4; operator 2026-12-07): its face, name and counts at the top, then the desktop's own list of its
- * threads (`DeskThreadList`) at the phone's size, oldest first and opened at the newest (`useConversationFoot`), and a box
- * for a new post. */
-export function BotRoom({ bot }: { bot: PhoneBot }) {
-  const { t } = useInterfaceTranslation();
-  const frameRows = usePhone((s) => s.bots?.rows);
-  const older = usePhone((s) => (s.botRoomOlder?.bot === bot.id ? s.botRoomOlder : null));
-  const connected = usePhone((s) => s.connected);
-  const unreachable = usePhone((s) => s.unreachable);
-  const room = usePhone((s) => s.room);
-  const dim = unreachable && !connected;
-  const box = useBotBar({ bot });
-  const postBox = useMemo(() => ({ kind: "post" as const, bot: bot.id }), [bot.id]);
-  const phoneRows = useMemo(() => roomRows(bot.id, frameRows ?? [], older?.rows ?? []), [bot.id, frameRows, older?.rows]);
-  const rows = useMemo(() => phoneRows.map(deskRowOf), [phoneRows]);
-  const sources = useMemo(() => roomSources(bot, frameRows ?? []), [bot, frameRows]);
-  const prs = usePhone((s) => s.prs?.items ?? null);
-  // Each bar's PR mark, as the thread's own head draws it (`BotThread`): what its sessions made that the phone's PR list
-  // holds, a press opening that pull request's page.
-  const pulls = useMemo<RowPulls>(() => {
-    const held = new Map(phoneRows.map((row) => [row.number, (row.made?.pulls ?? []).filter((pull) => prs?.some((pr) => pr.url === pull.url))]));
-    return {
-      of: (row) => held.get(row.number) ?? NO_PULLS,
-      onOpen: (pull) => {
-        const pr = prs?.find((one) => one.url === pull.url);
-        if (!pr) throw new Error(`pull request ${pull.url} is not one the phone holds`);
-        openPrPage(pr.key);
-      },
-    };
-  }, [phoneRows, prs]);
-  const more = older ? older.more : bot.more;
-  // A bot none of whose threads the frame carries reads its newest ones itself, so its room is never an empty page with more.
-  const unread = rows.length === 0 && more && !older && connected;
-  useEffect(() => {
-    if (unread) readOlderRows(bot.id);
-  }, [unread, bot.id]);
-  const cachedRev = older?.rowsRev;
-  const cacheCursor = older?.cursor;
-  const cacheReading = older?.reading;
-  const refreshFailed = older?.refreshFailed === true;
-  const retried = useRef<{ bot: string; rev: number } | null>(null);
-  const rev = bot.rows_rev;
-  useEffect(() => {
-    if (!connected || cachedRev === rev) {
-      retried.current = null;
-      return;
-    }
-    if (rev === undefined || cachedRev === undefined || cacheCursor === null || cacheReading) return;
-    if (!refreshFailed) return refreshRoomRows(bot.id, rev);
-    if (retried.current?.bot === bot.id && retried.current.rev === rev) return;
-    const timer = window.setTimeout(() => {
-      retried.current = { bot: bot.id, rev };
-      refreshRoomRows(bot.id, rev);
-    }, ROOM_REFRESH_RETRY_MS);
-    return () => window.clearTimeout(timer);
-  }, [connected, bot.id, rev, cachedRev, cacheCursor, cacheReading, refreshFailed]);
-  const scroller = useRef<HTMLDivElement>(null);
-  // The desktop room's foot: the newest thread in sight when the room opens, and the place kept when it is left.
-  useConversationFoot(scroller, `phone:${room ?? ""}:threads:${bot.id}`, true);
-  const face = useMemo(() => ({ default: bot.default, name: bot.name, look: bot.look, photo: null }), [bot.default, bot.name, bot.look]);
-  const counts = [bot.counts.active > 0 ? t("desk.head.active", { count: bot.counts.active }) : null, bot.counts.asking > 0 ? t("desk.head.asking", { count: bot.counts.asking }) : null].filter(Boolean).join(" · ");
-  return (
-    <main className="flex h-full flex-col" data-phone-bot-room={bot.id}>
-      <PageHead back={{ label: t("common.back"), onClick: () => goBack(closeBot), tag: "bots" }} lead={<BotFace bot={bot} size="head" />} title={bot.name} line={counts || null} />
-      <ConnectionLine dim={dim} waiting={false} />
-      <div ref={scroller} className={cn("min-h-0 flex-1 overflow-auto overscroll-contain", dim && "opacity-(--opacity-dimmed)")} aria-busy={dim}>
-        {refreshFailed && rev !== undefined ? (
-          <div className="flex items-center gap-sm px-xl pt-lg" role="status">
-            <span className="text-caption text-warning">{t("desk.list.readFailed")}</span>
-            <Button variant="outline" size="sm" className="min-h-(--size-touch-target)" disabled={!connected} data-phone-bot-room-retry onClick={() => refreshRoomRows(bot.id, rev)}>{t("common.retry")}</Button>
-          </div>
-        ) : null}
-        <SourcesLine rows={sources} onOpen={(thread) => openThread(bot.id, thread)} />
-        {rows.length === 0 && older?.reading ? (
-          <p role="status" className="px-xl py-lg text-body text-muted-foreground" data-phone-bot-room-reading="true">{t("mobile.bots.reading")}</p>
-        ) : (
-          <DeskThreadList
-            size="phone"
-            rows={rows}
-            more={more}
-            loading={older?.reading === true || !connected}
-            failure={older?.failed ? { kind: "read" } : null}
-            open={null}
-            jobs={NO_JOBS}
-            bot={face}
-            // The desktop's empty room: what to hand the bot, over four examples a press posts, or puts in the box while it
-            // cannot send yet, as the desktop's does. A phone's post names no project yet, so it offers the first tasks
-            // that need none.
-            empty={<div className="flex py-xl"><DeskEmpty bot={face} project={false} onExample={(text) => (connected && box.sends ? sendBot(postBox, text) : setBotDraft(boxKey(postBox), text))} /></div>}
-            pulls={pulls}
-            onMore={() => readOlderRows(bot.id)}
-            onOpen={(thread) => openThread(bot.id, thread)}
-          />
-        )}
-      </div>
-      <BotBoxComposer box={postBox} placeholder={t("mobile.bots.ask", { name: bot.name })} label={t("mobile.bots.askLabel", { name: bot.name })} bar={box.bar} pickFirst={box.pickFirst} sends={box.sends} />
-    </main>
-  );
-}
-
-const NO_JOBS: Readonly<Record<string, never>> = {};
-
 /** A thread's last reply as its row's one line: Hide AI's line about it or its words, or the letter it handed; none for a reply that only started a session. */
-function threadLine(row: PhoneThreadRow, t: TFunction<"translation">): string | null {
+export function threadLine(row: PhoneThreadRow, t: TFunction<"translation">): string | null {
   if (!row.line) return null;
   return row.line.kind === "text" ? mentionWords(row.line.text) : t("desk.list.handed", { name: row.line.name, line: row.line.line });
 }
@@ -330,7 +174,8 @@ export function BotReadRow({ row, bot, work = false, computer, room, onMission, 
   const { t } = useInterfaceTranslation();
   const since = useElapsed(work ? row.moved_at_unix_ms ?? row.last_at_unix_ms : deskReadSince(row));
   const reply = work ? null : threadLine(row, t);
-  const title = `#${row.number} ${row.title}`;
+  // A bot's lasting conversation has no number for people: its row's title is the bot's name.
+  const title = row.source === "conversation" ? row.title : `#${row.number} ${row.title}`;
   return (
     <li className="relative" {...{ [work ? "data-phone-bot-work" : "data-phone-bot-read"]: row.number }}>
       <RowOverlayButton aria-label={[title, bot.name, work ? threadWorkWords(row, t) : reply, computer].filter(Boolean).join(", ")} hover={false} className="active:bg-accent" onClick={onOpen} />

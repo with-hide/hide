@@ -95,6 +95,9 @@ pub struct Definition {
     pub start_ready: Option<String>,
     pub resume_session: Option<Vec<String>>,
     pub resume_last: Option<Vec<String>>,
+    /// The program that speaks ACP and the words after it (`[acp] run`),
+    /// which makes the agent one Hide Bot talks to; a copy names none.
+    pub acp_run: Option<Vec<String>>,
     pub screen: Option<Screen>,
     /// Where the agent keeps an account's folders (`[account]`), read only
     /// through `crate::resolve`; `None` for an agent Hide keeps no folder of.
@@ -120,6 +123,9 @@ pub struct Definition {
     pub source: Source,
     /// The built-in agent a user file copied.
     pub based_on: Option<String>,
+    /// The picture an operator's file names (`logo`), relative to its
+    /// folder, as written; [`Catalog::logos`] holds what reading it gave.
+    pub logo: Option<String>,
 }
 
 impl Definition {
@@ -168,6 +174,18 @@ pub enum UserFile {
 pub struct Catalog {
     pub definitions: Vec<Definition>,
     pub rejected: Vec<Rejected>,
+    /// Each definition's picture (`logo`) by its id, as the folder's reader
+    /// read it: the picture as a `data:` address, or why it is not used, in
+    /// one line that starts with the file's name. A definition that names
+    /// none has no entry; [`Catalog::read`] reads no picture and leaves it
+    /// empty.
+    pub logos: BTreeMap<String, Result<String, String>>,
+    /// The names of the operator's files Settings › Agents' 빼기 moved
+    /// aside into the folder's `removed`, each kept there under its own name,
+    /// the newest part as the folder's reader found them, and how many there
+    /// are in all; [`Catalog::read`] finds none.
+    pub set_aside: Vec<String>,
+    pub set_aside_total: usize,
 }
 
 /// The built-in definitions, read and checked once. A built-in file that
@@ -374,6 +392,9 @@ impl Catalog {
         Self {
             definitions,
             rejected,
+            logos: BTreeMap::new(),
+            set_aside: Vec::new(),
+            set_aside_total: 0,
         }
     }
 }
@@ -429,6 +450,7 @@ fn new_definition(
         start_ready: file.start_ready,
         resume_session: file.resume_session,
         resume_last: file.resume_last,
+        acp_run: file.acp_run,
         screen,
         account: file.account,
         answer: file.answer,
@@ -439,6 +461,7 @@ fn new_definition(
         sign_in: file.sign_in,
         source,
         based_on: None,
+        logo: file.logo,
     })
 }
 
@@ -463,6 +486,13 @@ fn based_on(
     if file.account.is_some() {
         return Err(format!(
             "{name}: account comes from based_on {base} and cannot be set"
+        ));
+    }
+    // A copy is its base's runtime under its own name, and Hide Bot talks to
+    // the base through the route Hide declares for it.
+    if file.acp_run.is_some() {
+        return Err(format!(
+            "{name}: acp cannot be set with based_on {base}; a file of its own names it"
         ));
     }
     let display = required(name, "name", file.name)?;
@@ -496,6 +526,7 @@ fn based_on(
             .resume_session
             .or_else(|| builtin.resume_session.clone()),
         resume_last: file.resume_last.or_else(|| builtin.resume_last.clone()),
+        acp_run: None,
         screen,
         account: builtin.account.clone(),
         // A copy runs the same program, so its screens take the same keys.
@@ -507,6 +538,7 @@ fn based_on(
         sign_in: builtin.sign_in.clone(),
         source,
         based_on: Some(base.to_owned()),
+        logo: file.logo,
     })
 }
 
@@ -548,6 +580,8 @@ fn screen_override(name: &str, (file, screen): (Fields, Option<Rules>)) -> Resul
             "resume",
             file.resume_session.is_some() || file.resume_last.is_some(),
         ),
+        ("acp", file.acp_run.is_some()),
+        ("logo", file.logo.is_some()),
     ];
     if let Some((field, _)) = other.iter().find(|(_, set)| *set) {
         return Err(format!(

@@ -8,6 +8,9 @@ import { HIDE_BOTS_WORLD, INVEST, type HideBotsModel } from "./hide-bots";
 
 export const CONNECTION = "nightly-connection";
 export const SENT = "practice_bot_sent";
+// Fixed practice-only invites from hide-relay-protocol/tests/fixtures/bot-relay.json.
+const INVITE = "hb1-eyJ2IjoxLCJkZXZpY2Vfa2V5IjoiNmtwc1ktS2NVZ3EtOVZCN0V5N0YtWlZIZHE2LXZudVNRaDdxYVJSRzBpdyIsIm5vaXNlX2tleSI6IkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWsiLCJyb29tIjoiX29Fc0V2T3JUT2FzWGJhYXcxTDVCc3NiRWU5RC16UGlVdTlfOVZJbU9JayIsImNvZGUiOiJFUkVSRVJFUkVSRVJFUkVSRVJFUkVRIn0";
+const RENEWED_INVITE = "hb1-eyJ2IjoxLCJkZXZpY2Vfa2V5IjoiNmtwc1ktS2NVZ3EtOVZCN0V5N0YtWlZIZHE2LXZudVNRaDdxYVJSRzBpdyIsIm5vaXNlX2tleSI6IkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWtKQ1FrSkNRa0pDUWsiLCJyb29tIjoiX29Fc0V2T3JUT2FzWGJhYXcxTDVCc3NiRWU5RC16UGlVdTlfOVZJbU9JayIsImNvZGUiOiJJaUlpSWlJaUlpSWlJaUlpSWlJaUlnIn0";
 const CODE_MS = 10 * 60_000;
 const JOINS_AFTER_MS = 4_000;
 
@@ -37,12 +40,12 @@ function call(model: BotsModel, asked: AccessCall) {
   if (asked.call === "invite") {
     if (asked.mode.kind !== "bot" || asked.mode.bot !== INVEST || !BOT_NAME.test(asked.name)) return refuse("invalid_request");
     if (model.invite) return refuse("access_name_taken");
-    const invite = { id: CONNECTION, name: asked.name, mode: asked.mode, code: "K7Q4-MZ2P-X3RD", expires_ms: Date.now() + CODE_MS };
+    const invite = { id: CONNECTION, name: asked.name, mode: asked.mode, code: INVITE, expires_ms: Date.now() + CODE_MS };
     return { model: { ...model, invite }, answer: { ok: true as const, value: invite } };
   }
   if (!model.invite || joined(model) || asked.id !== CONNECTION) return refuse("access_invite_gone");
   if (asked.call === "renew") {
-    const invite = { ...model.invite, code: "H2W8-QJ4A-M6CZ", expires_ms: Date.now() + CODE_MS };
+    const invite = { ...model.invite, code: RENEWED_INVITE, expires_ms: Date.now() + CODE_MS };
     return { model: { ...model, invite }, answer: { ok: true as const, value: invite } };
   }
   return { model: null, answer: { ok: true as const, value: model.invite } };

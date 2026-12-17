@@ -21,6 +21,7 @@ import type { ThemeChoice } from "./theme";
 import { hostBridge, type HostKind } from "./host";
 import { computerTiles, pairedComputer, screenState } from "./computers";
 import { followShow, ownWorkThere } from "./computerWork";
+import { keyboardSession, paneInShownTab, sessionItemOf } from "./sessionCard";
 import {
   closeWithSaveOutcome,
   deleteBuffer,
@@ -103,13 +104,18 @@ import { beginOpening } from "./opening";
 import { deskOn, laneCards } from "./desk";
 import { rowBot } from "./deskBots";
 import { threadRow } from "./deskThreads";
-import { clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, deskThread, hideDesk, openSession as openDeskSession, openThread as openDeskThread, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openWeek as openDeskWeek, openNow as openDeskNow, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
+import { conversationRow } from "./talkLines";
+import { deskThreadNow } from "./deskFront";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeSide as closeDeskSession, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, showGlance, showStart, unfoldBox, type TalkSide, showDesk, toggleExpanded as toggleDeskExpanded, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
+import { stripToClose } from "./stripClose";
 import { AUTOMATION_ENTRY, MISSION_ENTRY, useUiStore, type MainView, type OverviewPlace, type ExplorerTarget, type PendingClose, type PendingViewsClose } from "./ui";
 import { visitSessionTerminal } from "./sessionDrafts";
 import { comeToBot, type DeskRoomSide } from "./deskSides";
+import type { ShownTalk } from "./windowThread";
 import { sameWindowScreen, windowScreen, type WindowScreenReport } from "./windowScreen";
 import { browserClipboard, type Clipboard, type ClipboardContent } from "./clipboard";
 import { isRemoteView, remoteBridge, remoteClipboard, type OwnLine, type RemoteWork, type ShownGuestPane } from "./remoteView";
@@ -117,7 +123,7 @@ import { isLocalNetworkHost } from "./loopbackHost";
 import type { PairingVerb } from "./pairing";
 import type { DispatchFn } from "./ws";
 import { closeShortcutPolicy, drawnViews, keyboardCommandOwner, keyboardInputRevision, keyboardOwner, newTabPolicy } from "./viewFocus";
-import { focusTerminal } from "./terminals";
+import { focusTerminal, terminalShownBeside } from "./terminals";
 import { zoomViewer } from "./viewers/viewerZoom";
 import { submitDrop, type CapturedDrop } from "./explorerDrop";
 import {
@@ -1054,7 +1060,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
 
   /** The Workspace in front, whose View areas an open lands in; in Desk's room, Desk's own desk (PRD desk-own-desk D-03). */
   const frontViewWorkspace = (): ViewWorkspace | null => {
-    const desk = deskWorkspaceOf(rest(), deskThread(ui().deskRoom));
+    const desk = deskWorkspaceOf(rest(), deskThreadNow());
     if (ui().screen?.kind === "desk" && desk) return desk;
     const view = workspaceViewOf(rest());
     return view ? { device_id: view.device_id, path: view.path } : null;
@@ -1064,7 +1070,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   const linkPlace = (): LinkPlace => {
     const view = workspaceViewOf(rest());
     const front = view ? { device_id: view.device_id, path: view.path } : null;
-    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest(), deskThread(ui().deskRoom)) };
+    return { screen: ui().screen, front, desk: deskWorkspaceOf(rest(), deskThreadNow()) };
   };
 
   /** Where a link pressed now opens (`linkWhere`): the one decision every link open asks. */
@@ -1385,6 +1391,21 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
   };
 
   /**
+   * Close all views (with-hide/hide issue 3988): the strip's tabs close in one
+   * event. Documents with unsaved work are not named, and the core keeps any
+   * it knows of, so nothing here is saved, dropped or asked about.
+   */
+  const closeAllViews = (displayId: string) => {
+    const frame = frameFor("close_many");
+    if (!frame) return;
+    const { ids, unavailable } = stripToClose(frame, displayId);
+    if (unavailable !== null) return diagnostic(`view_layout close_many: ${unavailable}`);
+    const front = locateDisplay(frame.layout.root, displayId)?.area.active;
+    followViewClose(frame, ids.find((id) => id === front) ?? ids[0]!);
+    if (viewLayout(frame, { action: "close_many", display_ids: ids }) === false) stopCloseFocus?.();
+  };
+
+  /**
    * The operator's explicit Don't save (contract 4.1): the view closes, and
    * with it its document without the unsaved text, on the Workspace the
    * close was asked on. A copy stored in this browser stays a recovery item.
@@ -1440,6 +1461,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     if (id === "select_in_tree") return revealInExplorer(located.display.path);
     if (id === "reveal_external") return revealExternal(located.display.path);
     if (id === "close_view") return closeView(displayId);
+    if (id === "close_all_views") return closeAllViews(displayId);
     if (!edge) return;
     if (id.startsWith("split_")) return splitView(displayId, located.area.id, edge);
     const target = findArea(frame.layout.root, neighbourArea(frame.layout.root, located.area.id, edge) ?? "");
@@ -1804,13 +1826,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * The room this window shows (`deskSides.ts`): the core keeps its right side for its bot and brings the desk of its
      * thread in front (`desk_front`).
      */
-    noteDeskFront({ bot, thread }: DeskRoomSide) {
+    noteDeskFront({ bot, thread, desk }: DeskRoomSide) {
       // A session no longer stands at the right (operator decision 2026-12-09, thread #66), so the side names none.
-      dispatch({ schema_version: 2, kind: "desk_front", payload: { bot, thread, session: null, from: null } });
+      dispatch({ schema_version: 2, kind: "desk_front", payload: { bot, thread, session: null, from: null, ...(desk === undefined ? {} : { desk }) } });
     },
-    /** The thread whose replies this window shows (`windowThread.ts`): the core reads it while it shows. */
-    noteShownThread(thread: number | null) {
-      dispatch({ schema_version: 2, kind: "window_thread", payload: { thread } });
+    /** The bot's conversation and the thread this window draws (`windowThread.ts`): the core reads both while they show. */
+    noteShownTalk({ thread, conversation }: ShownTalk) {
+      dispatch({ schema_version: 2, kind: "window_thread", payload: { thread, conversation } });
     },
     /** Which machine's screen this window shows, told to a new connection, which has heard nothing yet (`windowScreen.ts`). */
     noteWindowScreen() {
@@ -2009,9 +2031,29 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     listSshHosts() {
       dispatch({ schema_version: 2, kind: "ssh_hosts_list", payload: {} });
     },
-    /** Settings › Agents opened: with the development switch on, hided reads `~/.hide/agents` again and publishes `status.agent_definitions`; off, nothing is read. */
+    /** Settings › Agents opened: hided reads `~/.hide/agents` again and publishes `status.agent_definitions`. */
     readAgentDefinitions() {
       dispatch({ schema_version: 2, kind: "agent_definitions_read", payload: {} });
+    },
+    /** 빼기 on a definition file in Settings › Agents: the core moves it aside into `~/.hide/agents/removed/` and reads the folder again (mission-164). */
+    removeAgentDefinition(file: string) {
+      dispatch({ schema_version: 2, kind: "agent_definition_remove", payload: { file } });
+    },
+    /** 되돌리기 on the file 빼기 kept aside under the name `file`: it goes back into `~/.hide/agents`. */
+    restoreAgentDefinition(file: string) {
+      dispatch({ schema_version: 2, kind: "agent_definition_restore", payload: { file } });
+    },
+    /** 다시 시험 on an agent a definition file adds: its last failure is forgotten and it is read once more. */
+    testAddedAgent(agent: string) {
+      dispatch({ schema_version: 2, kind: "agent_added_test", payload: { agent } });
+    },
+    /**
+     * 파일 열기 on a definition file: Settings closes and the file opens read-only where a file outside every project
+     * does (`openOutsideFile`), in the Workspace or bot room in front, else in the system's own app.
+     */
+    openAgentFile(path: string) {
+      ui().closeOverlay("settings");
+      this.openOutsideFile({ real: path, kind: "file" }, null, null, "auto", linkHere("outside", false));
     },
 
     /** Adds an SSH device; the core gives it its id, its machine's own once it first connects. */
@@ -2189,6 +2231,26 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     followRelation,
+
+    /**
+     * A session pressed inside another session or a mission on a desk (the
+     * list beside the desk, a pane head's children and plan chips, a name in
+     * its conversation, a map's `터미널`; operator decision 2026-12-15): it
+     * opens as a tab of the desk `at` names, by default `source`'s, whose
+     * session stays where it is and which the tab belongs to. One already in
+     * a tab on screen is gone to instead, since a pane shows in one place,
+     * and so is one with no desk in front to open on, one no catalog lists,
+     * and one with a screen of its own (an automation's run, Hide AI's).
+     */
+    openSessionBeside(source: string | null, target: string, at: import("./snapshot").DetailPlace = source ? { pane: source } : "here") {
+      const state = useShellStore.getState();
+      const agent = agentsByPane(allPaneAgents(state.agents, state.rest?.status?.remote)).get(target);
+      if (homeOpening(state.rest, agent) || automationOpening(state.automations, agent)) return this.openListedAgent(target);
+      const item = sessionItemOf(state.rest, state.agents, target);
+      if (item && workspaceInFront() && !ui().overviewOpen && !paneInShownTab(state.rest, target)) return openDetail(item, at);
+      if (source) followRelation(source, target, agent?.identity_label ?? target);
+      else openAgent(target);
+    },
 
     dismissOpening() {
       ui().setOpening(null);
@@ -2981,7 +3043,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       const selected = ui().paneConversation;
       useUiStore.setState({ paneConversation: selected?.paneId === paneId ? null : { paneId, session: row.thread_identity }, ...(selected?.paneId === paneId ? { sessionDrafts: visitSessionTerminal(ui().sessionDrafts, paneId) } : {}) });
       if (selected?.paneId === paneId) focusTerminal(paneId);
-      else this.focusPane(paneId);
+      // In a session's tab on a desk the conversation's box takes the keys once it stands, and no pane is chosen for it.
+      else if (!terminalShownBeside(paneId)) this.focusPane(paneId);
     },
 
     /**
@@ -2998,7 +3061,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         return;
       }
       const owner = keyboardOwner();
-      const pane = owner.kind === "pane" ? owner.paneId : useShellStore.getState().focusedPaneId;
+      const pane = owner.kind === "pane" ? owner.paneId : keyboardSession(rest(), keyboardCommandOwner()) ?? useShellStore.getState().focusedPaneId;
       if (pane) this.togglePaneConversation(pane);
     },
 
@@ -3015,18 +3078,51 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * A Hide Bot thread opened at the right on its replies tab (PRD hide-bot-threads B9, B12, B19, B54), from any
-     * screen: a row of the center list, a head count, a chip, a Needs You row or its notice; in its bot's room
-     * (PRD Hide Bot 2 B7, B18). `reply` puts the keyboard in its reply box once it stands: a press on its line in
-     * 내 차례 is the operator's turn to answer it (operator 2026-12-03). `item` goes to that item of the thread, the reply that
-     * follows it in view and lit once: a record line's source chip (PRD bot-thread-analysis B10, B15).
+     * A Hide Bot thread opened at the right on its replies (PRD hide-bot-threads B9, B12, B19, B54), from any
+     * screen: its line in the conversation, a head count, a chip, a Needs You row or its notice; in its bot's room
+     * (PRD Hide Bot 2 B7, B18), the cursor in its box (contract B21) unless `reply` is false, where something else the
+     * press opens takes it. `item` goes to that item of the thread, the reply that follows it in view and lit once: a record
+     * line's source chip (PRD bot-thread-analysis B10, B15). A bot's lasting conversation named by its number is its room's
+     * centre, never the right side.
      */
-    openDeskThread(thread: number, bot?: string, options: { reply?: boolean; item?: number } = {}) {
+    openDeskThread(thread: number, bot?: string, options: { reply?: boolean; item?: number; exact?: true } = {}) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
+      const own = conversationBot(useShellStore.getState().deskThreads, thread);
       const owner = bot ?? knownThreadBot(thread) ?? undefined;
-      ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));
+      if (own !== null) {
+        const side = useShellStore.getState().desk?.lane.bot_sides?.[own];
+        ui().setDeskRoom((room) => openConversation(room, own, side, ui().deskNarrow, options.item === undefined ? null : { thread, item: options.item, ...(options.exact ? { exact: true as const } : {}) }));
+      } else ui().setDeskRoom((room) => openDeskThread(room, thread, owner, options));
       // The Overview may stand over the room itself (a press inside it): it closes, as it does over another screen.
       if (ui().screen?.kind !== "desk" || ui().overviewOpen) this.openDesk();
+    },
+
+    /**
+     * Settings › Agents' 에이전트 추가 › Hide 봇에게 맡기기 (mission-164): `text` goes to the operator's Hide bot as a new
+     * thread's first message, the path ⌘↵ in its box takes (`start: "new"`), and once the core took it Settings closes and
+     * that thread opens. `intent` is the press's retry key. The refusal's code, or null once taken.
+     */
+    async askHideBotInThread(text: string, intent: string): Promise<string | null> {
+      const answer = await callDeskThreads({ send: { bot: DEFAULT_BOT, start: "new", intent, text, mentions: [] } });
+      if (!answer.ok) return answer.code;
+      ui().closeOverlay("settings");
+      this.openDeskThread(answer.value.thread, DEFAULT_BOT);
+      return null;
+    },
+
+    /** `스레드 열기` on a message of a bot's conversation, or its dashed line (contract B6): the new thread's empty side, the cursor in its box. */
+    openDeskStart(start: ThreadStart) {
+      ui().setDeskRoom((room) => openStart(room, start));
+    },
+
+    /** `대화에서 보기`, or a thread's title (contract B23): the conversation goes to the message the thread started from and lights it once. */
+    showDeskStart(start: ThreadStart) {
+      ui().setDeskRoom((room) => showStart(room, start, ui().deskNarrow));
+    },
+
+    /** A folded box pressed, or words put in one from elsewhere (contract B21): it unfolds and takes the cursor. */
+    deskUnfold(side: TalkSide) {
+      ui().setDeskRoom((room) => unfoldBox(room, side));
     },
 
     /**
@@ -3065,7 +3161,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * read again at once, so it closes there first.
      */
     deskThreadUnread(thread: number) {
-      if (ui().deskRoom.thread === thread) ui().setDeskRoom(closeDeskSession);
+      if (ui().deskRoom.thread === thread) ui().setDeskRoom((room) => closeDeskSession(room));
       dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { thread, unread: true } });
     },
 
@@ -3100,7 +3196,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom(showDesk);
       // It opens on the desk of the thread the room shows, which the core brings in front with it (operator decision
       // 2026-12-04).
-      const thread = deskThread(ui().deskRoom);
+      const thread = deskThreadNow();
       const desk = deskWorkspaceOf(rest(), thread);
       let payload: Record<string, unknown> = { ...sent.send, thread };
       let request_id: string | undefined;
@@ -3150,7 +3246,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       if (ui().screen?.kind !== "desk" || room.settings) return diagnostic("desk files: the bot settings stand at the right");
       const listed = room.left?.tree && "project" in room.left.tree && room.left.tree.project === project;
       if (!listed && !projectPlace(rest(), project)) return diagnostic("desk files: the project is not listed");
-      const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
+      const tabs = deskTabCount(deskViewOf(rest(), deskThreadNow()));
       ui().setDeskRoom((now) => toggleProjectFiles(now, project, tabs));
     },
 
@@ -3160,8 +3256,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     openBotSettings(open: BotSettingsOpen) {
       if (!deskOn(useShellStore.getState().desk)) return diagnostic("desk: switched off");
-      if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
       ui().setDeskRoom((room) => openDeskSettings(room, open));
+      if (ui().overviewOpen || ui().screen?.kind !== "desk") this.openDesk();
     },
 
     /**
@@ -3183,32 +3279,40 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       this.deskGlanceBack();
     },
 
-    /** 개요's `최근 7일` line (mission-134 decision 11): the week's detail stands in 개요's place until `‹ 개요`. */
-    deskOpenWeek() {
-      ui().setDeskRoom(openDeskWeek);
+    /** A line of 개요 pressed: `최근 7일`, `모든 스레드` or `외부 대화` stands in its place until `‹ 개요`. */
+    deskOpenPage(page: GlancePage) {
+      ui().setDeskRoom((room) => openPage(room, page));
+    },
+
+    /** The room head's counts (contract B19): 개요 at the right, unfolded and at its top, in place of whatever stood there. */
+    deskGlanceTop() {
+      this.deskGlanceBack();
+      ui().setDeskRoom(toTop);
+    },
+
+    /** A thread's `✕`: 개요 stands there again, Desk's desk stays (B13), and the cursor goes to the conversation's box (contract B21). */
+    deskCloseSession() {
+      ui().setDeskRoom((room) => closeDeskSession(room, true));
+    },
+
+    /** The thread at the right is no longer kept, or was set aside: its side closes and the cursor goes nowhere. */
+    deskDropSide() {
+      ui().setDeskRoom((room) => closeDeskSession(room));
     },
 
     /**
-     * The room head's counts or 개요's first line (operator decision 2026-12-10, thread #85): `개요 › 지금` stands at the
-     * right in place of whatever stood there, 개요 folded or not, until `‹ 개요`.
+     * `▯|` on 개요, or the same icon in the room's head: this bot room's 개요 folds or unfolds, which the core keeps; in a
+     * narrow room it stands over the conversation and folds again, this window's own (drawing 13).
      */
-    deskOpenNow() {
-      ui().setDeskRoom(openDeskNow);
-    },
-
-    /** A thread's `✕`: 개요 stands there again; Desk's desk stays (B13). */
-    deskCloseSession() {
-      ui().setDeskRoom(closeDeskSession);
-    },
-
-    /** `▯|` on 개요, or the same icon in the room's head: this bot room's 개요 folds or unfolds, which the core keeps. */
     deskGlanceFold(folded: boolean) {
+      if (ui().deskNarrow) return ui().setDeskRoom((room) => showGlance(room, !folded));
       dispatch({ schema_version: 2, kind: "desk_lane", payload: { glance_fold: { bot: ui().deskRoom.bot, folded } } });
     },
 
     /** `‹ 개요` above the session beside Desk: the session closes, kept for ⌘E, and 개요 stands there again, unfolded. */
     deskGlanceBack() {
-      ui().setDeskRoom(closeDeskSession);
+      ui().setDeskRoom((room) => closeDeskSession(room));
+      if (ui().deskNarrow) return ui().setDeskRoom((room) => showGlance(room, true));
       const { bot } = ui().deskRoom;
       if (useShellStore.getState().desk?.lane.bot_sides?.[bot]?.glance_folded) this.deskGlanceFold(false);
     },
@@ -3230,7 +3334,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     deskToggleList() {
       const room = ui().deskRoom;
       if (room.thread === null) return diagnostic("desk list: no thread at the right");
-      const tabs = deskTabCount(deskViewOf(rest(), deskThread(room)));
+      const tabs = deskTabCount(deskViewOf(rest(), deskThreadNow()));
       ui().setDeskRoom((now) => toggleLeft(now, tabs));
     },
 
@@ -3254,8 +3358,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * the desk is the front Workspace on Hide Bot's screen, so the core takes the focus there.
      */
     deskFocusTab(displayId: string) {
-      const room = ui().deskRoom;
-      const desk = deskWorkspaceOf(rest(), deskThread(room));
+      const desk = deskWorkspaceOf(rest(), deskThreadNow());
       if (!desk) return diagnostic("desk list: no desk to focus a tab on");
       ui().setDeskRoom(showDesk);
       ui().setViewFocusRequest({ workspace: workspaceKey(desk), displayId, from: null });
@@ -3280,19 +3383,25 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     },
 
     /**
-     * ■ in a thread's box or on its row: ends that thread's answer and nothing it started (B7, PRD hide-bot-threads
-     * B33). When the core gives the message back, the bot having done nothing yet (mission-135), its words stand in the
-     * thread's box before any typed since, and its files are held there as a taken-back post's are.
+     * ■ in a conversation's or a thread's box, or on its line: ends that answer and nothing it started (B7, PRD hide-bot-threads
+     * B33). When the core gives the message back, the bot having done nothing yet (mission-135), its words stand in
+     * its box before any typed since, and its files are held there as a taken-back post's are.
      */
+    /** `새 주제로 시작` in bot `bot`'s room (mission-163): the core places the divider now, or once the turn under way ends. */
+    deskNewTopic(bot: string) {
+      void callDeskThreads({ topic: { bot } }).then((answer) => {
+        if (!answer.ok) useShellStore.getState().noteDiagnostic(`desk new topic: ${answer.code}`);
+      });
+    },
+
     deskStop(thread: number) {
       void callDeskThreads({ stop: { thread } }).then((answer) => {
         if (!answer.ok) return useShellStore.getState().noteDiagnostic(`desk thread stop: ${answer.code}`);
         const back = answer.value.back;
         if (!back) return;
-        const box = useUiStore.getState();
-        const now = box.deskThreadDrafts[thread];
-        box.setDeskThreadDraft(thread, !now || now.text.trim() === "" ? { text: back.text, mentions: back.mentions } : { text: `${back.text}\n${now.text}`, mentions: [...back.mentions, ...now.mentions] });
-        box.setDeskKept(thread, [...back.kept, ...(box.deskKept[thread] ?? [])]);
+        const key = boxOf(useShellStore.getState().deskThreads, thread);
+        const now = ui().deskBoxes[key] ?? EMPTY_BOX;
+        ui().setDeskBox(key, { draft: givenBack(now.draft, back, "before"), kept: [...back.kept, ...now.kept] });
       });
     },
 
@@ -3348,6 +3457,14 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
     /** A thread's model, effort or profile, in its own box (PRD hide-bot-threads D-10, B30; mission-132): its agent never changes, and a new profile opens its next turn in that profile's account, carrying the conversation. */
     deskThreadSelect(thread: number, model: string | null, effort: string | null, profile?: string) {
       dispatch({ schema_version: 2, kind: "desk_select", payload: { thread, model, effort, ...(profile !== undefined ? { profile } : {}) } });
+    },
+
+    /**
+     * Thread `thread`'s agent bar picked an agent (mission-163): another one than the thread's waits for its next turn,
+     * with the profile, model and effort picked beside it; the thread's own drops that wait and takes the profile.
+     */
+    deskThreadSwitch(thread: number, pick: { agent: DeskAgentId; model?: string | null; effort?: string | null; profile?: string }) {
+      dispatch({ schema_version: 2, kind: "desk_select", payload: { thread, agent: pick.agent, model: pick.model ?? null, effort: pick.effort ?? null, ...(pick.profile !== undefined ? { profile: pick.profile } : {}) } });
     },
 
     /** `다시 받기` after an agent's adapter failed to install (B5). */
@@ -3499,7 +3616,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "revisit_star", payload: { pane_id: paneId } });
     },
 
-    /** Pin or Unpin a root session: pinned sessions stand first in their project, in pin order (with-hide/hide#3587). */
+    /** Pin or Unpin a root session: pinned sessions stand first in their project, in pin order (issue 3587). */
     setSessionPinned(paneId: string, pinned: boolean) {
       dispatch({ schema_version: 2, kind: "session_pin_set", payload: { pane_id: paneId, pinned } });
     },
@@ -4164,7 +4281,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
         dispatch({ schema_version: 2, kind: "editor_text_scale", payload: { direction } });
         return;
       }
-      const paneId = keyboardPane();
+      const paneId = keyboardSession(rest(), owner) ?? keyboardPane();
       if (!paneId) return diagnostic("pane_text_scale: no focused pane");
       dispatch({ schema_version: 2, kind: "pane_text_scale", payload: { pane_id: paneId, direction } });
     },
@@ -4541,7 +4658,7 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      */
     deskToggleDesk() {
       const room = ui().deskRoom;
-      const view = deskViewOf(rest(), deskThread(room));
+      const view = deskViewOf(rest(), deskThreadNow());
       const tabs = deskTabCount(view);
       const next = toggleLeft(room, tabs);
       if (next === room) return diagnostic("toggle_lane: Desk's desk holds no tab to show");
@@ -4582,7 +4699,8 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       // ends the find standing and opens the bar there.
       if (ui().screen?.kind === "desk" && target === undefined) {
         const at = focusedPlace(document.activeElement);
-        const place = deskFindPlace(ui().deskRoom, at === null ? null : at.closest("[data-desk-tab-panel]") ? "left" : "side");
+        const conversation = conversationRow(useShellStore.getState().deskThreads, ui().deskRoom.bot)?.number ?? null;
+        const place = deskFindPlace(ui().deskRoom, at === null ? null : at.closest("[data-desk-tab-panel]") ? "left" : "side", conversation);
         const was = ui().overlay === "find" ? ui().deskFind : null;
         if (was && sameDeskFind(was, place)) {
           document.querySelector<HTMLInputElement>("[data-find-bar] input")?.focus();
@@ -4599,7 +4717,10 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       }
       // A pointed-at pane is focused by the pointing; the find bar follows the
       // focused pane, so only the agent's own search needs the target named.
-      const paneId = target ?? keyboardPane();
+      // ⌘F in a session's tab on a desk finds in that session, and its bar stands there.
+      const beside = target === undefined || target === keyboardSession(rest(), keyboardCommandOwner()) ? keyboardSession(rest(), keyboardCommandOwner()) : null;
+      useUiStore.setState({ findBeside: beside });
+      const paneId = target ?? beside ?? keyboardPane();
       // A pane that shows its conversation finds in the conversation's record, not in its terminal or the agent's own find.
       if (paneId && ui().paneConversation?.paneId === paneId) {
         ui().openOverlay("find");

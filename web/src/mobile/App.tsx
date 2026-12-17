@@ -18,8 +18,10 @@ import { PrsScreen } from "./PrsScreen";
 import { SettingsScreen } from "./SettingsScreen";
 import { StartSheet } from "./StartSheet";
 import { SettingsButton, TabBar } from "./TabBar";
-import { BotRoom, BotSection, botTileItems } from "./BotsScreen";
-import { BotThread } from "./BotThread";
+import { BotRoom } from "./BotRoom";
+import { BotSection, botTileItems } from "./BotsScreen";
+import { BotStart, BotThread } from "./BotThread";
+import { BotThreadList } from "./BotThreadList";
 import { ScreenHead, SectionHead } from "./layout";
 import {
   GROUP_TITLE,
@@ -130,6 +132,8 @@ function Screens() {
   const automationOpen = usePhone((s) => s.automationOpen);
   const bot = usePhone((s) => s.bots?.bots.find((one) => one.id === s.botOpen) ?? null);
   const thread = usePhone((s) => s.threadOpen);
+  const start = usePhone((s) => s.startOpen);
+  const threads = usePhone((s) => s.threadsOpen);
   const pendingOpen = usePhone((s) => s.pendingOpen);
   const unreachable = usePhone((s) => s.unreachable);
   const relayError = usePhone((s) => s.relayError);
@@ -154,7 +158,12 @@ function Screens() {
   if (tab === "prs") return prOpen ? <PrDetail /> : <PrsScreen />;
   // An automation's page and a bot's room open over the 에이전트 tab, whose bot section leads its list (mission-131).
   if (automationOpen && automationsRead) return <AutomationDetail />;
-  if (bot) return thread !== null ? <BotThread bot={bot} thread={thread} /> : <BotRoom bot={bot} />;
+  // One page of the bot at a time, over its conversation (contract B21).
+  if (bot) {
+    if (thread !== null) return <BotThread bot={bot} thread={thread} />;
+    if (start !== null && bot.conversation) return <BotStart bot={bot} conversation={bot.conversation.number} item={start} />;
+    return threads ? <BotThreadList bot={bot} /> : <BotRoom bot={bot} />;
+  }
   return <ListScreen />;
 }
 

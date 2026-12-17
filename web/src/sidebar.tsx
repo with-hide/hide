@@ -734,7 +734,7 @@ function openRowPullRequest(actions: Actions, pane: string, pull: SessionPull, e
 }
 
 /**
- * A pinned session under its project's row (with-hide/hide#3587), drawn as the raised sections draw theirs: a device's row
+ * A pinned session under its project's row (issue 3587), drawn as the raised sections draw theirs: a device's row
  * finds its place under the device's name, as `agentPlaces` keys it.
  */
 function PinnedSessionRow({ agent, workspace, context }: { agent: AgentRow; workspace: Workspace; context: ListContext }) {
@@ -1071,7 +1071,7 @@ function WorkspaceRows({ workspace, quiet = false, first = false, context }: { w
           </RowEnd>
         </div>
       </EntryContextMenu>
-      {/* The sessions the operator pinned stand right under the project, in pin order, open or folded (with-hide/hide#3587); each also keeps its place in its checkout's tree. */}
+      {/* The sessions the operator pinned stand right under the project, in pin order, open or folded (issue 3587); each also keeps its place in its checkout's tree. */}
       {pinned.length > 0 ? (
         <ul data-pinned-sessions={workspace.id} className="pl-sm">
           {pinned.map((agent) => <PinnedSessionRow key={agent.pane_id} agent={agent} workspace={workspace} context={context} />)}

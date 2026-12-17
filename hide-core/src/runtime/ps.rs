@@ -327,6 +327,9 @@ fn registered(life: Life, disconnected: bool, mark: Option<PsState>) -> PsState 
         _ if disconnected => PsState::Disconnected,
         Life::Asleep => PsState::Asleep,
         Life::Closed => PsState::Closed,
+        // The row draws what the pane shows, which is no longer the
+        // registration's conversation.
+        Life::Background => PsState::Background,
         Life::Running => mark.unwrap_or(PsState::Unknown),
     }
 }

@@ -46,7 +46,7 @@ import { coveringLayer, useUiStore, type Cycle } from "./ui";
 import { guestPaneRefuses } from "./guestWork";
 import { installWindowFocus } from "./windowFocus";
 import { installDeskRoom } from "./deskSides";
-import { installShownThread } from "./windowThread";
+import { installShownTalk } from "./windowThread";
 import { drawnViews, installKeyboardOwner, keyboardCommandOwner, moveKeyboardToDeskLeft, noteCommandDelivered, subscribeKeyboardOwner } from "./viewFocus";
 import { composingKey } from "./keys";
 import { deskOn } from "./desk";
@@ -317,7 +317,7 @@ export function installKeyboard(actions: Actions): () => void {
   const removeKeyboardOwner = installKeyboardOwner();
   const removeWindowFocus = installWindowFocus((screen) => actions.noteWindowFocus(screen));
   const removeDeskRoom = installDeskRoom((room) => actions.noteDeskFront(room));
-  const removeShownThread = installShownThread((thread) => actions.noteShownThread(thread));
+  const removeShownTalk = installShownTalk((shown) => actions.noteShownTalk(shown));
   const unsubscribeOwner = subscribeKeyboardOwner(() => {
     const rest = useShellStore.getState().rest;
     const owner = keyboardCommandOwner();
@@ -857,7 +857,7 @@ export function installKeyboard(actions: Actions): () => void {
     removeKeyboardOwner();
     removeWindowFocus();
     removeDeskRoom();
-    removeShownThread();
+    removeShownTalk();
     unsubscribeBrowser?.();
     unsubscribeOwner();
     unsubscribeMenu?.();

@@ -13,16 +13,21 @@
 
 use serde::Serialize;
 
+use super::bot_thread::pathless;
 use super::{LIST_BUDGET, wire_len};
 use crate::agent_state::RowMark;
 use crate::agent_state::work::family::SessionPull;
 use crate::model::{
     DeskAgentSnapshot, DeskBotLook, DeskBotSnapshot, DeskBotThreads, DeskOutputKind,
-    DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk, DeskThreadAskKind,
-    DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview, DeskThreadRow,
-    DeskThreadState, DeskThreadsSection,
+    DeskOutsidePlace, DeskRunningWork, DeskSelection, DeskSnapshot, DeskThreadAsk,
+    DeskThreadAskKind, DeskThreadBlocked, DeskThreadCounts, DeskThreadMade, DeskThreadPreview,
+    DeskThreadRow, DeskThreadState, DeskThreadsSection,
 };
 use hide_desk::AdapterId;
+
+/// The most of a frame the bots' conversations' rows take: a quarter, so the
+/// threads' rows keep the rest.
+const CONVERSATION_BUDGET: usize = LIST_BUDGET / 4;
 
 /// The longest reply line a row carries, in characters: one line on a
 /// phone's row.
@@ -39,8 +44,18 @@ pub struct PhoneBots {
     /// bar (operator 2026-12-07, mission-135). An addition sent always,
     /// empty while no agent is switched on, so a phone tells that box, which
     /// asks for an agent, from a Mac before it, which sends none and whose
-    /// bar only names the bot's.
+    /// bar only names the bot's. Only the catalog's own agents: a page
+    /// shipped before [`Self::added_agents`] looks each row's kind up among
+    /// the kinds it was built with as it draws a room's bar, and stops at
+    /// one it does not have (1.4.3, `providerLabel`).
     pub agents: Vec<DeskAgentSnapshot>,
+    /// The agents a definition file adds to those (`[acp]`), which follow
+    /// them in a box's list. An addition under a key of its own, so a page
+    /// before it passes them by and offers the catalog's agents alone; the
+    /// name of one such agent on a bot, a thread or a reply it draws as
+    /// written, as it draws any kind it has no mark for.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub added_agents: Vec<DeskAgentSnapshot>,
     /// The threads the core's section lists, its newest and the live ones
     /// older than them, oldest first; a room loads a bot's older ones by
     /// `list`.
@@ -98,6 +113,31 @@ pub struct PhoneBot {
     /// and from a Mac before them.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub sources: Vec<u64>,
+    pub conversation: Option<PhoneConversation>,
+    /// How many threads were started in Hide with it
+    /// (`DeskBotThreads::listed`). A phone asks `threads` (the one that
+    /// moved last first, or those a word finds) only of a bot that has it.
+    pub listed: u32,
+    /// Where its talk from outside came from (`DeskBotThreads::outside`, bot
+    /// contract B17); a phone before it reads past it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outside: Vec<DeskOutsidePlace>,
+    /// Places left out of `outside`.
+    pub outside_more: u32,
+}
+
+/// Even a frame too full for its row identifies the room to read.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct PhoneConversation {
+    pub number: u64,
+    pub rev: u64,
+    /// Its row, whose state (working, blocked) moves without `rev`, so the
+    /// phone's room says what the bot does now with no page read; absent
+    /// past [`CONVERSATION_BUDGET`]. A phone before it lists no
+    /// conversation, so the row stays out of `rows`, where that phone would
+    /// take it for a source conversation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row: Option<PhoneThreadRow>,
 }
 
 /// One thread as a room's row draws it (B36): no first-post words past its
@@ -143,10 +183,16 @@ pub struct PhoneThreadRow {
     pub from: Option<String>,
     /// The place it is its bot's source conversation of
     /// (`DeskThreadRow::source`, mission-156): the room's list leaves it out
-    /// and its top line `다른 곳에서 온 대화` opens it; an older phone reads
+    /// and its top line `외부 대화` opens it; an older phone reads
     /// past it and lists it as any thread.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub source: Option<crate::model::DeskThreadSource>,
+    /// Phones predating the room conversation hide every row with a source.
+    /// These are posts, so keep them on those phones' lists.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub outside: Option<crate::model::DeskThreadSource>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub origin: Option<crate::model::DeskThreadOrigin>,
     pub files: u32,
     /// The last reply's line: Hide AI's one line about it, else its first
     /// line of words, else the letter it handed; none for a reply that only
@@ -307,7 +353,7 @@ impl PhoneBots {
         };
         let empty = DeskThreadsSection::default();
         let threads = threads.unwrap_or(&empty);
-        let bots: Vec<PhoneBot> = desk
+        let mut bots: Vec<PhoneBot> = desk
             .bots
             .iter()
             .map(|bot| PhoneBot {
@@ -324,6 +370,23 @@ impl PhoneBots {
                 )
             })
             .collect();
+        let mut room = CONVERSATION_BUDGET;
+        for bot in &mut bots {
+            let of = threads.bots.iter().find(|of| of.bot == bot.id);
+            let Some((held, row)) = bot
+                .conversation
+                .as_mut()
+                .zip(of.and_then(|of| of.conversation.as_ref()))
+            else {
+                continue;
+            };
+            let row = PhoneThreadRow::of(row);
+            let cost = wire_len(&row);
+            if cost <= room {
+                room -= cost;
+                held.row = Some(row);
+            }
+        }
         let listed = |bot: &str| bots.iter().any(|one| one.id == bot);
         let mut rows: Vec<PhoneThreadRow> = threads
             .live_rows
@@ -354,15 +417,19 @@ impl PhoneBots {
         let (asks, resting) = (lines(&threads.asks), lines(&threads.resting));
         // What an agent's state names (an install's last line, a Node
         // version) stays on the Mac with every other path and log line.
-        let agents: Vec<DeskAgentSnapshot> = desk
+        let (agents, added_agents): (Vec<DeskAgentSnapshot>, Vec<DeskAgentSnapshot>) = desk
             .agents
             .iter()
             .map(|agent| DeskAgentSnapshot {
                 detail: None,
                 ..agent.clone()
             })
-            .collect();
-        let beside = wire_len(&bots) + wire_len(&agents) + wire_len(&asks) + wire_len(&resting);
+            .partition(|agent| agent.id.key().is_some());
+        let beside = wire_len(&bots)
+            + wire_len(&agents)
+            + wire_len(&added_agents)
+            + wire_len(&asks)
+            + wire_len(&resting);
         let budget = LIST_BUDGET.saturating_sub(beside);
         let dropped_sources = fit(&mut sources, budget);
         if dropped_sources > 0 {
@@ -377,7 +444,6 @@ impl PhoneBots {
         rows.sort_by_key(|row| row.number);
         // A bot whose rows the budget dropped has older threads its room
         // reads by `list`, as one past the section's newest has.
-        let mut bots = bots;
         for dropped in &before[..omitted] {
             if let Some(bot) = bots.iter_mut().find(|bot| &bot.id == dropped) {
                 bot.more = true;
@@ -386,6 +452,7 @@ impl PhoneBots {
         Self {
             bots,
             agents,
+            added_agents,
             rows,
             omitted,
             asks,
@@ -459,6 +526,16 @@ fn phone_bot(
         counts: threads.map(|of| of.counts).unwrap_or_default(),
         more: threads.is_some_and(|of| of.more),
         sources: Vec::new(),
+        conversation: threads.and_then(|of| of.conversation.as_ref()).map(|row| {
+            PhoneConversation {
+                number: row.number,
+                rev: row.rev,
+                row: None,
+            }
+        }),
+        listed: threads.map_or(0, |of| of.listed),
+        outside: threads.map(|of| of.outside.clone()).unwrap_or_default(),
+        outside_more: threads.map_or(0, |of| of.outside_more),
     }
 }
 
@@ -478,6 +555,11 @@ impl PhoneThreadRow {
             }
             (None, Some(DeskThreadPreview::Job { .. }) | None) => None,
         };
+        use crate::model::DeskThreadSource::{Conversation, Hotkey};
+        let (source, outside) = match row.source {
+            Some(Conversation | Hotkey) => (row.source, None),
+            other => (None, other),
+        };
         PhoneThreadRow {
             number: row.number,
             bot: row.bot.clone(),
@@ -487,19 +569,25 @@ impl PhoneThreadRow {
             ended_at_unix_ms: row.ended_at_unix_ms,
             last_reply_at_unix_ms: row.last_reply_at_unix_ms,
             agent: row.agent,
-            title: row.title.clone(),
-            text: crate::desk::thread_store::post_title(&row.opener, &row.text),
+            title: pathless(&row.title),
+            text: pathless(&crate::desk::thread_store::post_title(
+                &row.opener,
+                &row.text,
+            )),
             automation: match &row.opener {
                 crate::model::DeskThreadOpener::Automation { name, .. } => Some(name.clone()),
                 crate::model::DeskThreadOpener::Operator { .. }
+                | crate::model::DeskThreadOpener::Bot { .. }
                 | crate::model::DeskThreadOpener::Connection { .. } => None,
             },
             from: row.opener.program().map(str::to_owned),
-            source: row.source,
+            source,
+            outside,
+            origin: row.origin,
             connection: row.opener.connection_name().map(str::to_owned),
             files: row.files,
             line,
-            working_line: row.working_line.clone(),
+            working_line: row.working_line.as_deref().map(pathless),
             replies: row.replies,
             sessions: row.sessions,
             state: row.state,
@@ -561,7 +649,8 @@ pub(super) fn phone_ask_kind(ask: &DeskThreadAskKind) -> PhoneBotAskKind {
 
 /// The first line of `text`, at most [`LINE_CHARS`] characters.
 fn cut(text: &str) -> String {
-    text.lines()
+    pathless(text)
+        .lines()
         .next()
         .unwrap_or_default()
         .chars()
@@ -615,11 +704,11 @@ mod tests {
             selection: DeskSelection::default(),
             agents: vec![DeskAgentSnapshot {
                 id: AdapterId::CLAUDE,
-                label: "Claude Code",
+                label: "Claude Code".into(),
                 state: DeskAgentState::Ready,
                 detail: None,
                 signed_in: Some(true),
-                login_command: "claude login",
+                login_command: "claude login".into(),
                 models: vec![DeskChoiceSnapshot {
                     id: "opus".into(),
                     label: "Opus 5.5".into(),
@@ -641,12 +730,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn older_phones_keep_outside_posts_on_the_list() {
+        use crate::model::DeskThreadSource::*;
+        let mut thread = row(1, "hide");
+        for source in [Connection, Program, Terminal, Hotkey, Conversation] {
+            thread.source = Some(source);
+            let wire = serde_json::to_value(PhoneThreadRow::of(&thread)).unwrap();
+            if matches!(source, Hotkey | Conversation) {
+                assert_eq!(wire["source"], serde_json::json!(source));
+                assert!(wire.get("outside").is_none());
+            } else {
+                assert!(wire.get("source").is_none());
+                assert_eq!(wire["outside"], serde_json::json!(source));
+            }
+        }
+    }
+
     fn row(number: u64, bot: &str) -> DeskThreadRow {
         DeskThreadRow {
             number,
             bot: bot.into(),
             opener: DeskThreadOpener::default(),
             source: None,
+            origin: None,
             at_unix_ms: number,
             last_at_unix_ms: number,
             moved_at_unix_ms: number,
@@ -838,6 +945,7 @@ mod tests {
                     subject: None,
                     asks: None,
                 },
+                screen: None,
             }],
             bots: vec![DeskBotThreads {
                 bot: "b1".into(),
@@ -850,6 +958,14 @@ mod tests {
                     active: 2,
                 },
                 more: true,
+                listed: 120,
+                outside: vec![DeskOutsidePlace {
+                    place: crate::model::DeskThreadSource::Program,
+                    id: None,
+                    name: Some("Hermes".into()),
+                    threads: 3,
+                    last_at_unix_ms: 8,
+                }],
                 ..DeskBotThreads::default()
             }],
             ..DeskThreadsSection::default()
@@ -863,6 +979,7 @@ mod tests {
         let made = bots.bot("b1").unwrap();
         assert!(made.unread && made.turn && made.more);
         assert_eq!(made.rows_rev, 99);
+        assert_eq!((made.listed, made.outside[0].threads), (120, 3));
         assert_eq!((made.counts.asking, made.counts.active), (1, 2));
         assert_eq!(
             (made.model.as_deref(), made.effort.as_deref()),
@@ -917,6 +1034,7 @@ mod tests {
                 subject: None,
                 asks: None,
             },
+            screen: None,
         };
         let threads = DeskThreadsSection {
             rows: vec![row(4, "hide")],
@@ -1077,6 +1195,46 @@ mod tests {
         assert!(wire_len(&bots) <= super::super::FRAME_LIMIT);
     }
 
+    /// A conversation's state moves without its revision, so its row rides
+    /// with its bot and never among the threads' rows, where a phone before
+    /// it would list it; one too large for its share leaves the number and
+    /// the revision to read the room by.
+    #[test]
+    fn a_conversation_s_row_rides_with_its_bot_within_its_share() {
+        let project = |title: &str| {
+            let mut conversation = row(7, "hide");
+            conversation.source = Some(crate::model::DeskThreadSource::Conversation);
+            conversation.state = DeskThreadState::Thinking;
+            conversation.title = title.into();
+            let mut thread = row(8, "hide");
+            thread.state = DeskThreadState::Thinking;
+            let threads = DeskThreadsSection {
+                rows: vec![thread],
+                bots: vec![DeskBotThreads {
+                    bot: "hide".into(),
+                    conversation: Some(conversation),
+                    ..DeskBotThreads::default()
+                }],
+                ..DeskThreadsSection::default()
+            };
+            PhoneBots::project(Some(&desk(true, vec![bot("hide", true)])), Some(&threads))
+        };
+        let frame = serde_json::to_value(project("Hide")).unwrap();
+        // The one frame tells the conversation's state with the threads'.
+        assert_eq!(frame["bots"][0]["conversation"]["row"]["state"], "thinking");
+        assert_eq!(frame["rows"][0]["state"], "thinking");
+        assert_eq!(frame["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(frame["rows"][0]["number"], 8);
+        assert!(frame["bots"][0].get("sources").is_none());
+
+        let full = serde_json::to_value(project(&"가".repeat(LIST_BUDGET / 5))).unwrap();
+        assert_eq!(
+            full["bots"][0]["conversation"],
+            serde_json::json!({"number": 7, "rev": 7})
+        );
+        assert_eq!(full["rows"][0]["number"], 8);
+    }
+
     /// A bot whose rows the budget dropped reads them in its room by `list`,
     /// so its room never opens empty with nothing to press.
     #[test]
@@ -1129,6 +1287,7 @@ mod tests {
                 ask: DeskThreadAskKind::Approval {
                     card: DeskCardKind::Command,
                 },
+                screen: None,
             }],
             ..DeskThreadsSection::default()
         };
@@ -1139,5 +1298,80 @@ mod tests {
                 card: DeskCardKind::Command
             }
         );
+    }
+
+    /// The page 1.4.3 shipped looks the kind of every row of `agents` up
+    /// among the six it was built with as it draws a room's bar
+    /// (`providerLabel`, which stops the page on any other), and passes by
+    /// a key it does not know. So an agent a definition file adds goes
+    /// under a key of its own: what that page reads of the frame's agents
+    /// is the catalog's alone, and a kind it only names (a bot's, a
+    /// thread's) reaches it as written.
+    #[test]
+    fn an_added_agent_reaches_the_phone_beside_the_agents_a_shipped_page_reads() {
+        /// `DeskAgentId` as the page of 1.4.3 has it (`web/src/snapshot.ts`).
+        #[derive(Debug, PartialEq, serde::Deserialize)]
+        #[serde(rename_all = "snake_case")]
+        enum Shipped {
+            Claude,
+            Codex,
+            Grok,
+            Pi,
+            Omp,
+            Agy,
+        }
+        #[derive(serde::Deserialize)]
+        struct ShippedAgent {
+            id: Shipped,
+        }
+        #[derive(serde::Deserialize)]
+        struct ShippedFrame {
+            agents: Vec<ShippedAgent>,
+        }
+
+        let hermes = AdapterId::parse("hermes").expect("hermes.toml names [acp]");
+        let mut on = bot("hide", true);
+        on.agent = Some(hermes);
+        on.selection.agent = Some(hermes);
+        let mut desk = desk(true, vec![on]);
+        let claude = desk.agents[0].clone();
+        desk.agents.push(DeskAgentSnapshot {
+            id: hermes,
+            label: "Hermes".into(),
+            login_command: "hermes".into(),
+            detail: Some("a path of this Mac".into()),
+            ..claude
+        });
+        let mut thread = row(1, "hide");
+        thread.agent = Some(hermes);
+        let threads = DeskThreadsSection {
+            rows: vec![thread],
+            ..DeskThreadsSection::default()
+        };
+
+        let wire = serde_json::to_value(PhoneBots::project(Some(&desk), Some(&threads))).unwrap();
+
+        let shipped: ShippedFrame = serde_json::from_value(wire.clone()).unwrap();
+        let read: Vec<Shipped> = shipped.agents.into_iter().map(|agent| agent.id).collect();
+        assert_eq!(read, [Shipped::Claude]);
+        assert_eq!(
+            wire["added_agents"],
+            serde_json::json!([{
+                "id": "hermes", "label": "Hermes", "state": "ready", "detail": null,
+                "signed_in": true, "login_command": "hermes",
+                "models": [{"id": "opus", "label": "Opus 5.5"}],
+                "efforts": [{"id": "high", "label": "High"}],
+                "profiles": [],
+            }])
+        );
+        assert_eq!(wire["bots"][0]["agent"], "hermes");
+        assert_eq!(wire["bots"][0]["selection"]["agent"], "hermes");
+        assert_eq!(wire["rows"][0]["agent"], "hermes");
+
+        // With none added the key is absent, as from a Mac before it.
+        let plain = PhoneBots::project(Some(&self::desk(true, vec![bot("hide", true)])), None);
+        let plain = serde_json::to_value(plain).unwrap();
+        assert!(plain.get("added_agents").is_none());
+        assert_eq!(plain["agents"][0]["id"], "claude");
     }
 }

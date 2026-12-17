@@ -470,6 +470,148 @@ fn a_card_stays_on_the_desk_of_the_tab_it_opened_on() {
     );
 }
 
+/// Tabs `tabs`, each a pane in the terminal `terminals` gives it running
+/// agent `n`, as the engine lists them now.
+fn with_terminals(
+    checkout_path: &str,
+    tabs: &[&str],
+    terminals: &[(&str, u32)],
+) -> SessionSnapshotPayload {
+    let mut payload = tab_order_payload(checkout_path, tabs, tabs, tabs[0]);
+    for (pane, (terminal, _)) in payload.panes.iter_mut().zip(terminals) {
+        pane.terminal_id = Some((*terminal).to_owned());
+    }
+    let panes: Vec<String> = tabs.iter().map(|tab| format!("{tab}:p")).collect();
+    let agents: Vec<(&str, u32)> = panes
+        .iter()
+        .zip(terminals)
+        .map(|(pane, (_, agent))| (pane.as_str(), *agent))
+        .collect();
+    with_agents(payload, checkout_path, &agents)
+}
+
+/// The main session in `w-order:t1` and the worker it started in
+/// `w-order:t2`, the main one's tab in front with the worker open beside it.
+fn worker_open_beside(checkout_path: &str, name: &str) -> (Runtime, DetailItem) {
+    let tabs = ["w-order:t1", "w-order:t2"];
+    let (runtime, _checkout_id) = live_tab_order_runtime(checkout_path);
+    let mut runtime = super::workspace_view::with_new_views(runtime, name);
+    runtime.ingest_session(Ok(with_terminals(
+        checkout_path,
+        &tabs,
+        &[("term-main", 1), ("term-worker", 2)],
+    )));
+    assert!(runtime.dispatch_json(&operator_focus_event("w-order:t1:p")));
+    let worker = session_card(&runtime, "term-worker", Some(2));
+    open_at(
+        &mut runtime,
+        &worker,
+        serde_json::json!({"pane": "w-order:t1:p"}),
+    );
+    (runtime, worker)
+}
+
+fn session_card(runtime: &Runtime, terminal: &str, agent: Option<u32>) -> DetailItem {
+    DetailItem::Session {
+        device_id: runtime.node.as_str().to_owned(),
+        terminal_id: terminal.to_owned(),
+        session: agent.map(|agent| session(runtime, agent)),
+    }
+}
+
+/// The drawn desk's tabs: each card with the pane it belongs to, and the
+/// tabs focus mode folds.
+fn drawn_cards(runtime: &mut Runtime) -> Vec<(DetailItem, Option<String>, bool)> {
+    runtime.sync_workspace_view();
+    let view = serde_json::to_value(runtime.snapshot.workspace_view.as_ref().unwrap()).unwrap();
+    let folded = view["tray"]["pair"]["folded"].clone();
+    view["layout"]["root"]["area"]["displays"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|display| {
+            (
+                serde_json::from_value(display["card"].clone()).unwrap(),
+                display["owner_pane"].as_str().map(str::to_owned),
+                folded
+                    .as_array()
+                    .is_some_and(|folded| folded.contains(&display["id"])),
+            )
+        })
+        .collect()
+}
+
+/// Operator decision 2026-12-15: a session pressed in another opens as a tab
+/// of that one's desk, that one staying in front with the keyboard pane, and
+/// belongs to it, so focus mode keeps it at the left with the tab on its
+/// strip. Pressing it again, whatever conversation it was last told of,
+/// brings the one tab back.
+#[test]
+fn a_session_opens_beside_the_one_it_was_pressed_in_which_stays_at_the_left() {
+    let checkout_path = "/private/tmp/hide-session-beside";
+    let (mut runtime, worker) = worker_open_beside(checkout_path, "session-beside");
+    let main = Some("w-order:t1:p".to_owned());
+    assert_eq!(runtime.snapshot.focused.pane_id, main);
+    assert_eq!(drawn_desk(&mut runtime), ("w-order:t1".into(), true, 1));
+    assert_eq!(
+        drawn_cards(&mut runtime),
+        [(worker.clone(), main.clone(), false)]
+    );
+
+    let again = session_card(&runtime, "term-worker", None);
+    open_at(&mut runtime, &again, serde_json::json!("here"));
+    assert_eq!(
+        drawn_cards(&mut runtime),
+        [(worker.clone(), main.clone(), false)],
+        "one tab, still the main session's"
+    );
+
+    assert!(event(
+        &mut runtime,
+        "pair_view",
+        serde_json::json!({"pane_id": "w-order:t1:p"})
+    ));
+    assert_eq!(drawn_cards(&mut runtime), [(worker, main.clone(), false)]);
+    let view = runtime.snapshot.workspace_view.as_ref().unwrap();
+    assert_eq!(
+        view.tray.pair.as_ref().map(|pair| pair.pane_id.clone()),
+        main
+    );
+}
+
+/// A session's tab follows its session: found again in another terminal it
+/// stays its tab, in a new conversation it keeps that one's record to leave,
+/// and once its pane is gone it leaves that record in its place.
+#[test]
+fn a_session_tab_follows_its_session_and_leaves_its_record_when_it_goes() {
+    let checkout_path = "/private/tmp/hide-session-follows";
+    let (mut runtime, _) = worker_open_beside(checkout_path, "session-follows");
+    let tabs = ["w-order:t1", "w-order:t2"];
+    let now = |runtime: &mut Runtime, tabs: &[&str], terminals: &[(&str, u32)]| {
+        runtime.ingest_session(Ok(with_terminals(checkout_path, tabs, terminals)));
+        let cards = drawn_cards(runtime);
+        assert_eq!(cards.len(), 1);
+        cards.into_iter().next().unwrap().0
+    };
+
+    let moved = [("term-main", 1), ("term-woken", 2)];
+    assert_eq!(
+        now(&mut runtime, &tabs, &moved),
+        session_card(&runtime, "term-woken", Some(2))
+    );
+    let cleared = [("term-main", 1), ("term-woken", 3)];
+    assert_eq!(
+        now(&mut runtime, &tabs, &cleared),
+        session_card(&runtime, "term-woken", Some(3))
+    );
+    assert_eq!(
+        now(&mut runtime, &tabs[..1], &cleared[..1]),
+        DetailItem::Record {
+            session: session(&runtime, 3)
+        }
+    );
+}
+
 /// `tab_order_payload` with a second pane, `w-order:t1:q`, beside
 /// `w-order:t1:p` in the first tab, each running an agent of its own
 /// (sessions 1 and 2), and agent 3 in `w-order:t2:p`.

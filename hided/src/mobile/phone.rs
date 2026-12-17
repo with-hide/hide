@@ -13,10 +13,11 @@
 //! (`read_pr`, `merge_pr`, `read_pr_feedback`, `delegate_pr`), press on the
 //! open detail's waiting words (`queue`), register or
 //! report its push subscription, ask whether hided still answers (`ping`),
-//! and look at one View an agent of its open detail opened (`look_open`,
-//! `look_ack`, `look_seen`), a kept picture of a done mission step its
-//! mission frame lists, or a picture Hide kept as a sent file, by that file's
-//! name (`still_open`). Anything else is refused and recorded.
+//! confirm what it has read (`ack`), and look at one View an agent of its
+//! open detail opened (`look_open`, `look_ack`, `look_seen`), a kept picture
+//! of a done mission step its mission frame lists, or a picture Hide kept as
+//! a sent file, by that file's name (`still_open`). Anything else is refused
+//! and recorded.
 //! It never receives a path, a setting or the core's snapshot, and a file
 //! only as the content of a View that is open now, asked for by its id, or
 //! as a listed picture or a sent one, asked for by its name (`looks.rs`); the
@@ -24,7 +25,9 @@
 //! the phone speaks the language the operator chose.
 //!
 //! Every frame to the phone goes through `encode` and then the session's
-//! Noise encryption, on both roads.
+//! Noise encryption, on both roads, and waits for the phone's room in the
+//! connection's one ledger first (`pace.rs`): the relay refuses a phone it
+//! holds more than eight envelopes for (`outbound_queue`).
 
 use std::collections::BTreeMap;
 use std::future::Future;
@@ -41,6 +44,7 @@ use super::ask;
 use super::calls::Calls;
 use super::conversation::{self, Form, Tail, Transcript};
 use super::looks;
+use super::pace::{self, Pace};
 use super::pane::{self, PaneError};
 use super::projection::{
     AgentKey, PhoneAutomations, PhoneMissions, PhoneNotices, PhonePrs, Projection,
@@ -104,16 +108,16 @@ fn encode(
         .collect())
 }
 
-/// Sends one frame; false when the connection should end. A frame past
+/// The text that goes to the phone for `frame`. A frame past
 /// [`FRAME_LIMIT`] is never handed to the relay, which would close the
 /// session over it and the phone would reconnect into the same frame: it is
 /// logged and the connection stays, and when its kind has a failure the
 /// phone already reads ([`over_limit_answer`]) that is sent in its place, so
-/// the request it answers is not left waiting.
-async fn send_frame(socket: &mut Socket, frame: &Value, phone_id: &str) -> bool {
+/// the request it answers is not left waiting; else nothing is sent.
+fn wire_text(frame: &Value, phone_id: &str) -> Option<String> {
     let text = frame.to_string();
     if text.len() <= FRAME_LIMIT {
-        return send_text(socket, text, phone_id).await;
+        return Some(text);
     }
     let answer = over_limit_answer(frame);
     hide_core::diagnostic!(json!({
@@ -121,9 +125,70 @@ async fn send_frame(socket: &mut Socket, frame: &Value, phone_id: &str) -> bool 
         "frame": frame.get("type"), "bytes": text.len(), "limit": FRAME_LIMIT,
         "answered": answer.as_ref().and_then(|answer| answer.get("type")),
     }));
-    match answer {
-        Some(answer) => send_text(socket, answer.to_string(), phone_id).await,
+    answer.map(|answer| answer.to_string())
+}
+
+/// Sends one frame at once, past the ledger; false when the connection
+/// should end. Only the `refused` that ends a connection goes this way, the
+/// one message the ledger leaves room for (`pace::WINDOW`).
+async fn send_frame(socket: &mut Socket, frame: &Value, phone_id: &str) -> bool {
+    match wire_text(frame, phone_id) {
+        Some(text) => send_text(socket, text, phone_id).await,
         None => true,
+    }
+}
+
+/// Messages waiting for the phone's room past which the phone is taken to be
+/// not reading what it asks for. A list never waits twice, since the loop
+/// reads a list's newest value only once nothing waits; the first lists (ten
+/// with `paired`) and the answers to the phone's requests do, and those
+/// cannot be dropped, each answering a request. The phone has at most eight
+/// requests unread here at a time (`relay::INBOUND_QUEUE`), so only one that
+/// keeps asking past sixty-four answers it has not read gets here: its
+/// connection ends (`phone.behind`), and it reconnects to fresh lists.
+const WAITING: usize = 64;
+
+/// What the socket loop is to send the phone, oldest first: every frame
+/// passes here and leaves as the connection's ledger has room for it.
+#[derive(Default)]
+struct Outbox(std::collections::VecDeque<String>);
+
+impl Outbox {
+    fn queue(&mut self, frame: &Value, phone_id: &str) {
+        if let Some(text) = wire_text(frame, phone_id) {
+            self.0.push_back(text);
+        }
+    }
+
+    /// Whether nothing waits, so the loop may read the next list or detail
+    /// frame; while something does, a list that changes again is read later,
+    /// as its newest value.
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Sends what the phone has room for, in order; false when the
+    /// connection should end.
+    async fn flush(&mut self, socket: &mut Socket, pace: &Pace, phone_id: &str) -> bool {
+        while let Some(text) = self.0.front() {
+            if !pace.take(pace::envelopes(text.len())) {
+                break;
+            }
+            let Some(text) = self.0.pop_front() else {
+                break;
+            };
+            if !send_text(socket, text, phone_id).await {
+                return false;
+            }
+        }
+        if self.0.len() > WAITING {
+            hide_core::diagnostic!(json!({
+                "component": "mobile_phone", "kind": "phone.behind", "phone_id": phone_id,
+                "waiting": self.0.len(),
+            }));
+            return false;
+        }
+        true
     }
 }
 
@@ -217,20 +282,45 @@ impl Socket {
             road,
         }
     }
+    /// Queues one envelope on the carrier, waiting for a place in its queue,
+    /// which the caller bounds (`SEND_LIMIT`): a burst waits there rather
+    /// than failing the connection.
     async fn send(&mut self, message: Message) -> Result<(), ()> {
         match message {
             Message::Binary(bytes) => self
                 .outgoing
-                .try_send(super::relay::Output::Frame {
+                .send(super::relay::Output::Frame {
                     connection: self.connection,
                     bytes: bytes.to_vec(),
                 })
+                .await
                 .map_err(|_| ()),
             // Liveness uses the phone protocol's JSON ping. Closing the
             // serving task tells the carrier to close the phone's socket.
             Message::Ping(_) | Message::Close(_) => Ok(()),
             _ => Err(()),
         }
+    }
+    /// Encrypts `text` as one Noise application message and queues every
+    /// resulting envelope on the carrier channel within `SEND_LIMIT`.
+    pub(super) async fn send_encrypted_text(&mut self, text: &str) -> bool {
+        let Ok(frames) = self.session.send_message(text.as_bytes()) else {
+            return false;
+        };
+        for bytes in frames {
+            let sent = tokio::time::timeout(
+                SEND_LIMIT,
+                self.outgoing.send(super::relay::Output::Frame {
+                    connection: self.connection,
+                    bytes,
+                }),
+            )
+            .await;
+            if !matches!(sent, Ok(Ok(()))) {
+                return false;
+            }
+        }
+        true
     }
     pub(super) async fn recv(&mut self) -> Option<Result<Message, ()>> {
         loop {
@@ -445,10 +535,10 @@ struct Open {
     /// The kept pictures the mission frame this connection last sent names:
     /// a `still_open` reads only one of them (`looks::picture_names`).
     sent_stills: std::collections::HashSet<String>,
-    /// What every transfer of this connection sent and the phone has not
-    /// confirmed: it outlives `look`, since a transfer that ended leaves its
-    /// frames in the relay's queue ahead of the next one's.
-    pace: Arc<looks::Pace>,
+    /// What this connection sent and the phone has not confirmed, every
+    /// transfer's included: it outlives `look`, since a transfer that ended
+    /// leaves its frames in the relay's queue ahead of the next one's.
+    pace: Arc<Pace>,
 }
 
 /// Runs one slow piece of a phone's work beside the socket loop, so the loop
@@ -1256,12 +1346,20 @@ pub(super) async fn serve_socket(
         refuse(&mut socket, reason).await;
         return;
     }
-    if let Some(paired) = paired
-        && !send_frame(&mut socket, &paired, &phone.id).await
-    {
-        return;
-    }
-    run(&mut socket, &mobile, connection, &phone.id, close).await;
+    // A bundle that confirms every message it reads says so in its first
+    // frame (an addition: an older computer ignores the field and never asks
+    // for one), and this connection then paces every message by it.
+    let pace = Arc::new(Pace::new(first.get("acks") == Some(&Value::Bool(true))));
+    run(
+        &mut socket,
+        &mobile,
+        connection,
+        &phone.id,
+        close,
+        pace,
+        paired,
+    )
+    .await;
 }
 
 async fn run(
@@ -1270,6 +1368,8 @@ async fn run(
     connection: u64,
     phone_id: &str,
     close: Arc<tokio::sync::Notify>,
+    pace: Arc<Pace>,
+    paired: Option<Value>,
 ) {
     let mut projection = mobile.subscribe_projection();
     let mut missions = mobile.subscribe_missions();
@@ -1281,7 +1381,10 @@ async fn run(
     let mut notice_moves = mobile.subscribe_notice_moves();
     notice_moves.mark_changed();
     let (frames_tx, mut frames) = mpsc::channel::<Value>(8);
-    let mut open = Open::default();
+    let mut open = Open {
+        pace: Arc::clone(&pace),
+        ..Open::default()
+    };
     let mut catalog = mobile.subscribe_catalog();
     let mut ping = tokio::time::interval(PING_INTERVAL);
     ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -1318,6 +1421,11 @@ async fn run(
     // with `sent`) only on a computer that says it does; an older bundle
     // ignores the field.
     hello["sent_files"] = json!(true);
+    // An addition (mission-163): a bundle unlocks a Hide Bot thread's agent
+    // in its bar (`bot_select` with `thread` and `agent`) and offers
+    // `새 주제로 시작` (`bot_thread` `topic`) only on a computer that takes
+    // them; an older bundle ignores the field.
+    hello["switch"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // shows the gathered view only for a computer that says it offers
     // connections between two Hides, which every computer from this build
@@ -1329,6 +1437,11 @@ async fn run(
     // computer that says it holds them (PRD desk-queue D-11); an older
     // bundle ignores the field.
     hello["queue"] = json!(true);
+    // An addition (docs/adr/0059-mobile-companion/files-and-input.md): a
+    // bundle draws Tab, Shift+Tab, Left and Right (`pane::engine_key`) only
+    // for a computer that says it takes them; an older bundle ignores the
+    // field.
+    hello["terminal_keys"] = json!(true);
     // An addition (docs/ARCHITECTURE.md, The mobile companion): a bundle
     // holds the automations tab's place for a computer that says it sends
     // the `automations` frame, before that frame comes; an older bundle
@@ -1355,6 +1468,14 @@ async fn run(
     if let Some(host) = mobile.direct_host() {
         hello["direct"] = json!({"host": host});
     }
+    // An addition (docs/relay-protocol/routing.md, Who paces what): to a
+    // bundle whose first frame said it confirms what it reads, this computer
+    // says it paces every message by those confirmations, which the phone
+    // then sends (`ack`), counting from `paired`; an older bundle never said
+    // so and is told nothing.
+    if pace.confirms_every() {
+        hello["acks"] = json!(true);
+    }
     let mut agents_omitted = 0;
     let (agents, omitted) = agents_frame(&projection.borrow_and_update());
     note_agents_omitted(phone_id, &mut agents_omitted, omitted);
@@ -1364,6 +1485,7 @@ async fn run(
     let mut last_notice_state = mobile.phone_notice_state(phone_id);
     let (missions_first, stills_first) = next_missions(&mut missions);
     let first = [
+        paired,
         Some(hello),
         last_notice_state.clone(),
         Some(meta_frame(&meta.borrow_and_update())),
@@ -1377,75 +1499,80 @@ async fn run(
         // After the lists it names, so the phone finds each item's words.
         Some(notices_frame(&notices.borrow_and_update())),
     ];
+    // The first lists wait for the phone's room like any message: a phone
+    // that confirms what it reads is sent them as it reads them.
+    let mut outbox = Outbox::default();
     for frame in first.iter().flatten() {
-        if !send_frame(socket, frame, phone_id).await {
-            return;
-        }
+        outbox.queue(frame, phone_id);
     }
     open.sent_stills = stills_first;
     loop {
+        if !outbox.flush(socket, &pace, phone_id).await {
+            return;
+        }
+        // While something waits for the phone's room, a list that changes is
+        // left in its watch, which keeps its newest value, and the detail and
+        // View frames wait in `frames`, which holds their producers back.
+        let idle = outbox.is_empty();
         tokio::select! {
             _ = close.notified() => {
                 let reason = if mobile.phone(phone_id).is_some() { "mobile_off" } else { "revoked" };
                 refuse(socket, reason).await;
                 return;
             }
-            changed = notice_moves.changed() => {
+            changed = notice_moves.changed(), if idle => {
                 if changed.is_err() { return; }
                 let state = mobile.phone_notice_state(phone_id);
                 if state != last_notice_state {
-                    if let Some(frame) = &state
-                        && !send_frame(socket, frame, phone_id).await
-                    {
-                        return;
+                    if let Some(frame) = &state {
+                        outbox.queue(frame, phone_id);
                     }
                     last_notice_state = state;
                 }
             }
-            changed = projection.changed() => {
+            changed = projection.changed(), if idle => {
                 if changed.is_err() { return; }
                 let (frame, omitted) = agents_frame(&projection.borrow_and_update());
                 note_agents_omitted(phone_id, &mut agents_omitted, omitted);
-                if !send_frame(socket, &frame, phone_id).await { return; }
+                outbox.queue(&frame, phone_id);
             }
-            changed = missions.changed() => {
+            changed = missions.changed(), if idle => {
                 if changed.is_err() { return; }
                 let (frame, stills) = next_missions(&mut missions);
-                if !send_frame(socket, &frame, phone_id).await { return; }
+                outbox.queue(&frame, phone_id);
                 open.sent_stills = stills;
             }
-            changed = prs.changed() => {
+            changed = prs.changed(), if idle => {
                 if changed.is_err() { return; }
-                let frame = prs_frame(&prs.borrow_and_update());
-                if !send_frame(socket, &frame, phone_id).await { return; }
+                outbox.queue(&prs_frame(&prs.borrow_and_update()), phone_id);
             }
-            changed = automations.changed() => {
+            changed = automations.changed(), if idle => {
                 if changed.is_err() { return; }
-                let frame = automations_frame(&automations.borrow_and_update());
-                if !send_frame(socket, &frame, phone_id).await { return; }
+                outbox.queue(&automations_frame(&automations.borrow_and_update()), phone_id);
             }
-            changed = bots.changed() => {
+            changed = bots.changed(), if idle => {
                 if changed.is_err() { return; }
-                let frame = super::bots::bots_frame(&bots.borrow_and_update());
-                if !send_frame(socket, &frame, phone_id).await { return; }
+                outbox.queue(&super::bots::bots_frame(&bots.borrow_and_update()), phone_id);
             }
-            changed = notices.changed() => {
+            changed = notices.changed(), if idle => {
                 if changed.is_err() { return; }
-                let frame = notices_frame(&notices.borrow_and_update());
-                if !send_frame(socket, &frame, phone_id).await { return; }
+                outbox.queue(&notices_frame(&notices.borrow_and_update()), phone_id);
             }
-            changed = meta.changed() => {
+            changed = meta.changed(), if idle => {
                 if changed.is_err() { return; }
-                let frame = meta_frame(&meta.borrow_and_update());
-                if !send_frame(socket, &frame, phone_id).await { return; }
+                outbox.queue(&meta_frame(&meta.borrow_and_update()), phone_id);
             }
-            changed = catalog.changed() => {
+            changed = catalog.changed(), if idle => {
                 if changed.is_err() { return; }
                 let frame = catalog.borrow_and_update().frame();
-                if open.sheet && !send_frame(socket, &frame, phone_id).await { return; }
+                if open.sheet {
+                    outbox.queue(&frame, phone_id);
+                }
             }
-            Some(frame) = frames.recv() => {
-                if !send_frame(socket, &frame, phone_id).await { return; }
+            Some(frame) = frames.recv(), if idle => {
+                if !pace.stale(&frame) {
+                    outbox.queue(&frame, phone_id);
+                }
             }
             _ = ping.tick() => {
                 if heard.elapsed() >= SILENT_LIMIT {
@@ -1478,10 +1605,8 @@ async fn run(
                 // A clone of the current list: a watch borrow must not be held across an await.
                 let current = Arc::clone(&projection.borrow());
                 let reply = handle(mobile, connection, phone_id, &message, &mut open, &frames_tx, &current).await;
-                if let Some(reply) = reply
-                    && !send_frame(socket, &reply, phone_id).await
-                {
-                    return;
+                if let Some(reply) = reply {
+                    outbox.queue(&reply, phone_id);
                 }
             }
         }
@@ -1615,8 +1740,19 @@ async fn handle(
                 message.get("request_id").and_then(Value::as_str),
                 message.get("seq").and_then(Value::as_u64),
             ) {
-                (Some(request_id), Some(seq)) => open.pace.ack(request_id, seq),
+                (Some(request_id), Some(seq)) => open.pace.look_ack(request_id, seq),
                 _ => refusal_logged("scope.refused", Some(phone_id), "look_ack"),
+            }
+            None
+        }
+        // The phone has read this many of the connection's messages, which
+        // makes room for the next (`pace.rs`).
+        "ack" => {
+            let read = message.get("received").and_then(Value::as_u64);
+            match read.map(|received| open.pace.ack(received)) {
+                Some(Ok(())) => {}
+                Some(Err(reason)) => refusal_logged("scope.refused", Some(phone_id), reason),
+                None => refusal_logged("scope.refused", Some(phone_id), "ack"),
             }
             None
         }
@@ -3942,6 +4078,185 @@ mod tests {
         fn redraw(&self, _: &str) {
             panic!("no phone redraw");
         }
+    }
+
+    /// A phone whose first frame says it confirms what it reads (`acks`) is
+    /// never handed more relay envelopes than `pace::WINDOW` past what it
+    /// confirmed, however large the first lists are; its count lets the rest
+    /// go in order, and a list that changed while it waited arrives once, as
+    /// its newest value. An older phone is told nothing of it and is handed
+    /// everything at once, as before.
+    #[tokio::test]
+    async fn a_phone_is_handed_no_more_than_the_window_past_what_it_read() {
+        use super::super::relay::Output;
+        use hide_relay_protocol::noise::{NoiseKeypair, Session};
+        let directory = tempfile::tempdir().unwrap();
+        let gate = Arc::new(hide_core::input_gate::PaneInputGate::default());
+        let mobile = mobile_with(directory.path(), &gate);
+        // A list of several relay envelopes: the agents frame of a computer
+        // that names many devices, about 150 KB.
+        let devices: Vec<Value> = (0..400)
+            .map(|n| json!({"target_id": format!("device-{n}-{}", "d".repeat(150)), "state": "disconnected"}))
+            .collect();
+        let listed = super::super::projection::project(
+            &json!({"navigator": {"agents": []}, "status": {"remote": devices}}),
+            "test-node",
+        );
+        mobile.projection.send_replace(Arc::new(listed));
+        let code = {
+            let mut inner = mobile.lock();
+            inner.phones.new_code(super::super::now_ms());
+            inner.phones.code().unwrap().0.to_owned()
+        };
+        let (_, credential) = mobile.pair(&code, "Phone").unwrap();
+        let connect = |id: u32, acks: bool| {
+            let key = NoiseKeypair::generate().unwrap();
+            let mut responder = Session::responder(&key, id).unwrap();
+            let mut phone = Session::initiator(&key.public_key(), id).unwrap();
+            responder
+                .read_handshake(&phone.write_handshake().unwrap())
+                .unwrap();
+            phone
+                .read_handshake(&responder.write_handshake().unwrap())
+                .unwrap();
+            let (incoming, rx) = mpsc::channel(8);
+            let (tx, outgoing) = mpsc::channel(32);
+            let socket = Socket::new(responder, rx, tx, id, Road::Relay);
+            let mut first = json!({"client_kind": "phone", "token": credential});
+            if acks {
+                first["acks"] = json!(true);
+            }
+            let task = tokio::spawn(serve_socket(
+                socket,
+                first,
+                Arc::clone(&mobile),
+                u64::from(id),
+                String::new(),
+            ));
+            (task, incoming, outgoing, phone)
+        };
+        /// What the phone read: each message's type and the envelopes it came in.
+        struct Read {
+            phone: Session,
+            outgoing: mpsc::Receiver<Output>,
+            envelopes: usize,
+            messages: Vec<(Value, usize)>,
+        }
+        impl Read {
+            /// The next message, or none once nothing more is handed over.
+            async fn next(&mut self, wait: Duration) -> Option<Value> {
+                loop {
+                    let Ok(handed) = tokio::time::timeout(wait, self.outgoing.recv()).await else {
+                        return None;
+                    };
+                    let Some(Output::Frame { bytes, .. }) = handed else {
+                        panic!("the connection ended");
+                    };
+                    self.envelopes += 1;
+                    if let Some(plain) = self.phone.recv_message(&bytes, 0).unwrap() {
+                        let frame: Value = serde_json::from_slice(&plain).unwrap();
+                        self.messages.push((frame.clone(), self.envelopes));
+                        self.envelopes = 0;
+                        return Some(frame);
+                    }
+                }
+            }
+            fn types(&self) -> Vec<&str> {
+                self.messages
+                    .iter()
+                    .map(|(frame, _)| frame["type"].as_str().unwrap())
+                    .collect()
+            }
+        }
+        async fn ack(incoming: &mpsc::Sender<Vec<u8>>, phone: &mut Session, received: usize) {
+            let ack = json!({"type": "ack", "received": received}).to_string();
+            for frame in phone.send_message(ack.as_bytes()).unwrap() {
+                incoming.send(frame).await.unwrap();
+            }
+        }
+
+        let (task, incoming, outgoing, phone) = connect(1, true);
+        let mut read = Read {
+            phone,
+            outgoing,
+            envelopes: 0,
+            messages: Vec::new(),
+        };
+        // Everything hided hands over before the phone confirms anything: a
+        // window's worth, and the first lists are not all in it.
+        while read.next(Duration::from_millis(500)).await.is_some() {}
+        let handed: usize = read.messages.iter().map(|(_, envelopes)| envelopes).sum();
+        assert!(
+            handed + read.envelopes <= pace::WINDOW,
+            "{handed} envelopes and {} of a message handed before any ack: {:?}",
+            read.envelopes,
+            read.types()
+        );
+        assert_eq!(read.messages[0].0["acks"], true, "{:?}", read.messages[0].0);
+        assert!(
+            read.messages.iter().any(|(_, envelopes)| *envelopes > 1),
+            "a list of several envelopes went: {:?}",
+            read.types()
+        );
+        assert!(!read.types().contains(&"notices"), "{:?}", read.types());
+        // A list it is sent changes over and over while it waits.
+        for turn in 0..20 {
+            let mode = if turn % 2 == 1 {
+                "always"
+            } else {
+                "app_closed"
+            };
+            let change =
+                json!({"schema_version": 2, "kind": "mobile_push_mode", "payload": {"mode": mode}});
+            mobile.handle_event(0, &change).unwrap();
+        }
+        // It reads now, confirming each message as it goes.
+        ack(&incoming, &mut read.phone, read.messages.len()).await;
+        let mut modes = Vec::new();
+        while modes.last() != Some(&"always".to_owned()) {
+            let frame = read
+                .next(Duration::from_secs(20))
+                .await
+                .unwrap_or_else(|| panic!("nothing more after {:?}", read.types()));
+            if frame["type"] == "meta" {
+                modes.push(frame["push_mode"].as_str().unwrap().to_owned());
+            }
+            ack(&incoming, &mut read.phone, read.messages.len()).await;
+        }
+        assert_eq!(
+            read.types(),
+            [
+                "hello",
+                "meta",
+                "agents",
+                "missions",
+                "prs",
+                "automations",
+                "bots",
+                "notices",
+                "meta"
+            ],
+        );
+        assert_eq!(read.messages[1].0["push_mode"], "app_closed");
+        task.abort();
+
+        // A phone of an older bundle says nothing of acks: it is told nothing
+        // of them and handed the first lists at once.
+        let (task, _incoming, outgoing, phone) = connect(2, false);
+        let mut older = Read {
+            phone,
+            outgoing,
+            envelopes: 0,
+            messages: Vec::new(),
+        };
+        while !older.types().contains(&"notices") {
+            older
+                .next(Duration::from_secs(20))
+                .await
+                .unwrap_or_else(|| panic!("an older phone waited after {:?}", older.types()));
+        }
+        assert!(older.messages[0].0.get("acks").is_none());
+        task.abort();
     }
 
     #[tokio::test]

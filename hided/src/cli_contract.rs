@@ -77,6 +77,7 @@ const TOPICS: &[&str] = &[
     "session",
     "memory",
     "thread",
+    "app",
 ];
 
 /// What a value must be for the command's parser to take it.
@@ -691,6 +692,66 @@ const BROWSER_TARGET: &[Arg] = &[
 
 const UP_DOWN: Input = OneOf(&["up", "down"]);
 const UP_DOWN_OR_REF: Input = Either(&UP_DOWN, &Ref);
+const DIRECTIONS: Input = OneOf(&["up", "down", "left", "right"]);
+const DIRECTION_OR_REF: Input = Either(&DIRECTIONS, &Ref);
+const APP_BASE_OPTIONS: &[Opt] = &[
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_CLICK_OPTIONS: &[Opt] = &[
+    Opt {
+        conflicts: &["ref"],
+        requires: &["--screenshot"],
+        ..several("--xy", Number, 2)
+    },
+    Opt {
+        conflicts: &["ref"],
+        requires: &["--xy"],
+        ..optional("--screenshot", Key)
+    },
+    Opt {
+        conflicts: &["ref"],
+        requires: &["--xy"],
+        ..optional("--why", Text)
+    },
+    switch("--final"),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_PRESS_OPTIONS: &[Opt] = &[
+    optional("--ref", Ref),
+    switch("--final"),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_FILL_OPTIONS: &[Opt] = &[
+    exclusive("--replace", &["--append"]),
+    exclusive("--append", &["--replace"]),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_SCROLL_OPTIONS: &[Opt] = &[
+    optional("--amount", Unsigned32),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_REF_OPTIONS: &[Opt] = &[
+    optional("--ref", Ref),
+    optional("--app", Text),
+    optional("--window", Key),
+    switch("--json"),
+];
+const APP_REF_ARG: Arg = Arg {
+    name: "ref",
+    value: Ref,
+    required: true,
+    value_with: None,
+};
 const REF_OR_POINT: Input = Either(&Ref, &Point);
 const SPACE: Input = OneOf(&["css", "image"]);
 
@@ -836,6 +897,13 @@ const SEND_REFUSALS: &[&str] = &[
     "access_bot_talk_only",
     "access_in_flight",
     "access_bot_unknown",
+    "hide_offline",
+    "relay_unreachable",
+    "relay_answer_lost",
+    "relay_busy",
+    "bot_invite_stale",
+    "relay_version_mismatch",
+    "bot_files_unsupported",
     "message_size",
     "file_unreadable",
     "too_large",
@@ -851,6 +919,13 @@ const REPLY_REFUSALS: &[&str] = &[
     "access_bot_talk_only",
     "access_approval_operator_only",
     "access_in_flight",
+    "hide_offline",
+    "relay_unreachable",
+    "relay_answer_lost",
+    "relay_busy",
+    "bot_invite_stale",
+    "relay_version_mismatch",
+    "bot_files_unsupported",
     "thread_not_found",
     "desk_queued_full",
     "message_size",
@@ -1257,6 +1332,7 @@ pub const COMMANDS: &[Spec] = &[
             "actor_identity_conflict",
             "machine_unavailable",
             "pane_close_failed",
+            "desk_open_thread",
             "spawn_busy",
         ],
     },
@@ -1364,6 +1440,12 @@ pub const COMMANDS: &[Spec] = &[
             "spawn_repo_required",
             "spawn_project_loading",
             "spawn_folder_unreadable",
+            "spawn_folder_missing",
+            "spawn_outside_home",
+            "spawn_home_confirmation",
+            "spawn_desk_folder",
+            "project_open_busy",
+            "project_open_rate_limited",
             "update_needed",
             "agent_not_installed",
             "agent_hook_off",
@@ -1461,6 +1543,12 @@ pub const COMMANDS: &[Spec] = &[
             "access_bot_off",
             "access_bot_unknown",
             "access_bot_talk_only",
+            "hide_offline",
+            "relay_unreachable",
+            "relay_answer_lost",
+            "relay_busy",
+            "bot_invite_stale",
+            "relay_version_mismatch",
         ],
     },
     Spec {
@@ -1525,6 +1613,12 @@ pub const COMMANDS: &[Spec] = &[
             "access_bot_deleted",
             "access_bot_talk_only",
             "access_in_flight",
+            "hide_offline",
+            "relay_unreachable",
+            "relay_answer_lost",
+            "relay_busy",
+            "bot_invite_stale",
+            "relay_version_mismatch",
             "thread_not_found",
         ],
     },
@@ -1552,6 +1646,12 @@ pub const COMMANDS: &[Spec] = &[
             "access_join_pending",
             "access_key_exists",
             "access_key_unreadable",
+            "hide_offline",
+            "relay_unreachable",
+            "relay_answer_lost",
+            "relay_busy",
+            "bot_invite_stale",
+            "relay_version_mismatch",
         ],
     },
     Spec {
@@ -1602,6 +1702,12 @@ pub const COMMANDS: &[Spec] = &[
             "access_key_unreadable",
             "access_not_connected",
             "access_bot_talk_only",
+            "hide_offline",
+            "relay_unreachable",
+            "relay_answer_lost",
+            "relay_busy",
+            "bot_invite_stale",
+            "relay_version_mismatch",
         ],
     },
     Spec {
@@ -1617,6 +1723,12 @@ pub const COMMANDS: &[Spec] = &[
             "access_ambiguous",
             "access_not_connected",
             "access_key_unreadable",
+            "hide_offline",
+            "relay_unreachable",
+            "relay_answer_lost",
+            "relay_busy",
+            "bot_invite_stale",
+            "relay_version_mismatch",
         ],
     },
     // The machines this one is connected to: the Hides it is paired with
@@ -2359,7 +2471,8 @@ pub const COMMANDS: &[Spec] = &[
     // someone's text shows there (PRD engine-bundle-1 D-14). The target
     // `parent` is refused `no_parent` for a sender no agent answers for, and
     // `participant_registering` for the seconds the spawn that started the
-    // sender takes to register it.
+    // sender takes to register it. A recipient that moved its conversation
+    // to its own background session is refused `target_in_background`.
     Spec {
         words: &["letter", "send"],
         arguments: TARGET,
@@ -2377,6 +2490,8 @@ pub const COMMANDS: &[Spec] = &[
         refusals: &[
             "composer_not_empty",
             "composer_unconfirmed",
+            "desk_conversation_only",
+            "desk_not_running",
             "force_target_asleep",
             "machine_not_permitted",
             "no_parent",
@@ -2385,6 +2500,7 @@ pub const COMMANDS: &[Spec] = &[
             "participant_registering",
             "recipient_not_agent",
             "sender_not_registered",
+            "target_in_background",
         ],
     },
     spec(
@@ -2449,6 +2565,7 @@ pub const COMMANDS: &[Spec] = &[
             "mission_full",
             "mission_projects_loading",
             "mission_project_unknown",
+            "desk_open_thread",
             "mission_thread_project_unknown",
             "mission_thread_session",
             "mission_cap_out_of_range",
@@ -3617,6 +3734,22 @@ pub const COMMANDS: &[Spec] = &[
         &["desk_thread_list"],
     ),
     spec(
+        &["thread", "search"],
+        &[Arg {
+            name: "words",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        &[
+            optional("--bot", Text),
+            optional("--device", Text),
+            optional("--cursor", Text),
+            switch("--json"),
+        ],
+        &["desk_thread_search"],
+    ),
+    spec(
         &["thread", "read"],
         &[Arg {
             name: "thread",
@@ -3625,12 +3758,68 @@ pub const COMMANDS: &[Spec] = &[
             value_with: None,
         }],
         &[
-            optional("--before", Unsigned),
+            Opt {
+                conflicts: &["--before"],
+                ..optional("--after", Unsigned)
+            },
+            Opt {
+                conflicts: &["--after"],
+                ..optional("--before", Unsigned)
+            },
             optional("--device", Text),
             switch("--json"),
         ],
         &[],
     ),
+    Spec {
+        words: &["thread", "open"],
+        arguments: &[],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[
+            required("--brief", Body),
+            required("--intent", Key),
+            switch("--json"),
+        ],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_not_running",
+            "no_agent",
+            "agent_not_ready",
+            "desk_threads_unreadable",
+            "desk_conversation_unreadable",
+            "item_not_found",
+            "intent_conflict",
+            "desk_bot_posts_full",
+            "desk_command_left_out",
+            "message_size",
+            "desk_posts_full",
+            "desk_thread_unsaved",
+        ],
+    },
+    Spec {
+        words: &["thread", "stop"],
+        arguments: &[Arg {
+            name: "thread",
+            value: Thread,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: &[switch("--json")],
+        rest: None,
+        answers: &[],
+        refusals: &[
+            "desk_conversation_only",
+            "desk_not_running",
+            "desk_thread_unsaved",
+            "thread_not_found",
+            "desk_thread_taken",
+        ],
+    },
     // A Hide Bot thread's agent asks the operator in its own thread: a card
     // there and one bot line in Needs You until they answer (PRD Hide Bot 2
     // B18); `--option` repeats like `mission decide`'s.
@@ -3698,6 +3887,91 @@ pub const COMMANDS: &[Spec] = &[
     spec(&["memory", "stale"], CARD_AND_REASON, &[], &[]),
     spec(&["memory", "release"], CARD, &[switch("--json")], &[]),
     spec(&["memory", "recheck"], CARD, &[switch("--json")], &[]),
+    // `hide app`: read and act inside another desktop app's window through the
+    // desktop host (mission-156 round 2).
+    spec(&["app", "read"], &[], APP_BASE_OPTIONS, &[]),
+    Spec {
+        words: &["app", "fill"],
+        arguments: &[
+            APP_REF_ARG,
+            Arg {
+                name: "text",
+                value: Any,
+                required: true,
+                value_with: None,
+            },
+        ],
+        repeats: None,
+        needs_one_of: &[],
+        options: APP_FILL_OPTIONS,
+        rest: Some(Rest::Arguments),
+        answers: &[],
+        refusals: &[],
+    },
+    Spec {
+        words: &["app", "click"],
+        arguments: &[Arg {
+            name: "ref",
+            value: Ref,
+            required: false,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &["ref", "--xy"],
+        options: APP_CLICK_OPTIONS,
+        rest: None,
+        answers: &[],
+        refusals: &[],
+    },
+    spec(&["app", "screenshot"], &[], APP_BASE_OPTIONS, &[]),
+    spec(
+        &["app", "scroll"],
+        &[Arg {
+            name: "target",
+            value: DIRECTION_OR_REF,
+            required: true,
+            value_with: None,
+        }],
+        APP_SCROLL_OPTIONS,
+        &[],
+    ),
+    Spec {
+        words: &["app", "type"],
+        arguments: &[Arg {
+            name: "text",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        repeats: None,
+        needs_one_of: &[],
+        options: APP_REF_OPTIONS,
+        rest: Some(Rest::Arguments),
+        answers: &[],
+        refusals: &[],
+    },
+    spec(
+        &["app", "press"],
+        &[Arg {
+            name: "key",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        APP_PRESS_OPTIONS,
+        &[],
+    ),
+    spec(
+        &["app", "note"],
+        &[Arg {
+            name: "line",
+            value: Text,
+            required: true,
+            value_with: None,
+        }],
+        APP_BASE_OPTIONS,
+        &[],
+    ),
 ];
 
 /// A topic inside a topic: its next word is the command's verb.
@@ -3741,7 +4015,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "between two Hides: carry a call to the other machine",
     ),
     ("catalog", "list what can be started, for choosing"),
-    ("click", "click an element or a point of a page"),
+    (
+        "click",
+        "click an element or a point of a page or an app window",
+    ),
     ("close", "end a mission with its outcome, or close a View"),
     ("connect", "attach a page's display for driving"),
     ("console", "show a page's console messages"),
@@ -3758,7 +4035,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("edit", "change fields of a thing"),
     ("end", "end an agent"),
     ("eval", "run an expression in a page"),
-    ("fill", "put text in a field of a page"),
+    ("fill", "put text in a field of a page or an app window"),
     ("fold-ask", "fold an ask that was answered elsewhere"),
     ("forget", "forget a card; undo brings it back"),
     ("gate", "record the operator's word on a node's gate"),
@@ -3779,11 +4056,15 @@ pub const VERBS: &[(&str, &str)] = &[
     ("move", "move a View to another area"),
     ("network", "show a page's network requests"),
     ("node", "change one node or step of a plan"),
+    (
+        "note",
+        "leave one line about an app for the next agent that works in it",
+    ),
     ("off", "turn a store item off for agents"),
     ("on", "turn a store item on for agents"),
     (
         "open",
-        "open a pane, or a file, a change or a page as a View",
+        "open a thread, a pane, or a file, a change or a page as a View",
     ),
     ("outdated", "say a card's text is outdated"),
     ("pair", "pair a phone"),
@@ -3791,7 +4072,7 @@ pub const VERBS: &[(&str, &str)] = &[
     ("placed", "name the repository file a card was put in"),
     ("plan", "set a mission's plan"),
     ("pr", "wait for a pull request, or read what links to one"),
-    ("press", "press a key in a page"),
+    ("press", "press a key in a page or an app window"),
     ("preview", "read a schedule without saving it"),
     (
         "projects-ssh",
@@ -3815,8 +4096,14 @@ pub const VERBS: &[(&str, &str)] = &[
     ("resume", "start again what pause stopped"),
     ("retry", "try a failed connection again now"),
     ("run", "run an automation now"),
-    ("screenshot", "save a picture of a page or an element"),
-    ("scroll", "scroll a page, or bring an element into view"),
+    (
+        "screenshot",
+        "save a picture of a page, an element or an app window",
+    ),
+    (
+        "scroll",
+        "scroll a page or an app window, or bring an element into view",
+    ),
     ("search", "find things by words"),
     ("select", "bring a View to the front of its area"),
     ("send", "send a letter or keys, or post to a Hide Bot bot"),
@@ -3840,10 +4127,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "status",
         "show where a connection stands, or every connection",
     ),
-    ("stop", "stop a watch"),
+    ("stop", "stop a watch or a thread"),
     ("switch", "switch a device to another connection"),
     ("take", "take a mission over as its Conductor"),
-    ("type", "type text into a page"),
+    ("type", "type text into a page or an app window"),
     (
         "unbuilt",
         "say a card's decision is not built and nothing builds it",
@@ -4179,6 +4466,7 @@ const ENVELOPE_TOPICS: &[&str] = &[
     "session",
     "memory",
     "thread",
+    "app",
 ];
 
 /// Where each topic's printed line carries the answer and, when the
@@ -4488,6 +4776,10 @@ fn core_answers() -> Value {
     // A bot's threads, or every bot's, the newest first (`bot list <bot>`,
     // `thread list`).
     map.insert("desk_thread_list".into(), shape(&["threads", "more"]));
+    map.insert(
+        "desk_thread_search".into(),
+        shape(&["bot", "device_id", "hits", "unreadable", "next"]),
+    );
     map.insert("desk_sent".into(), shape(&["thread"]));
     map.insert("access_left".into(), shape(&["state", "name"]));
     map.insert(
@@ -4738,6 +5030,7 @@ mod tests {
                 | CommandKind::Links(_)
                 | CommandKind::Session(_)
                 | CommandKind::Thread(_)
+                | CommandKind::App(_)
                 | CommandKind::Memory { .. })
         )
     }

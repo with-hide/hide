@@ -179,8 +179,8 @@ impl DeskBotLook {
 pub struct DeskViewSnapshot {
     pub device_id: String,
     pub path: String,
-    /// The thread whose desk this is, null for the room's: the window draws
-    /// it only while its room shows that thread.
+    /// The thread or conversation the window is showing. Null only for
+    /// the unnumbered room path used by older windows.
     pub thread: Option<u64>,
     pub layout: crate::model::ViewLayoutSnapshot,
     /// The number of the last file Desk's agent placed on this desk with
@@ -1021,10 +1021,19 @@ pub struct DeskSelection {
 /// cannot open in it now.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DeskAgentProfileSnapshot {
+    /// The catalog distinguishes a confirmed sign-in from an unknown
+    /// profile state. Neither prevents a pick in the box.
+    #[serde(skip)]
+    pub(crate) signed_in: bool,
     pub id: String,
     pub name: String,
     /// Why it cannot be picked for a bot now; none when it can.
     pub refused: Option<DeskProfileRefusal>,
+    /// A message in it waits for its sign-in (`Runtime::desk_login_blocked`):
+    /// its list says signed out, or the agent itself refused one for it, which
+    /// leaves the profile pickable.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub login_blocked: bool,
 }
 
 /// Why a bot's session cannot open in a profile
@@ -1063,8 +1072,9 @@ impl DeskProfileRefusal {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct DeskAgentSnapshot {
     pub id: AdapterId,
-    /// The catalog's name for it (`Claude Code`, `omp`).
-    pub label: &'static str,
+    /// The catalog's name for it (`Claude Code`, `omp`), or the name its
+    /// definition file gives an agent that file adds.
+    pub label: String,
     /// Whether Desk can start it: its adapter and its own CLI.
     pub state: DeskAgentState,
     /// What the state names: the Node version found, the install's last
@@ -1077,7 +1087,7 @@ pub struct DeskAgentSnapshot {
     pub signed_in: Option<bool>,
     /// The command that signs the agent in, shown with a `login_needed`
     /// notice.
-    pub login_command: &'static str,
+    pub login_command: String,
     /// The models and efforts the agent's last session offered; empty until
     /// one has opened.
     pub models: Vec<DeskChoiceSnapshot>,
@@ -1173,6 +1183,32 @@ pub struct DeskQueuedMessage {
     /// reply sent again with it answers this message.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
+    /// A message asked with the hotkey, and the window it was asked over
+    /// if it carried one (mission-156 round 2, A2): when its turn starts,
+    /// that window, or none, is its conversation's for `hide app`
+    /// (`Runtime::desk_caller_picked`). It goes with the message, so a
+    /// message that waits, is taken back or is cancelled takes its window
+    /// along (review N1, N3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<DeskHotkeyAsk>,
+    /// Its turn's place in the order its conversation's turns started, for
+    /// a message put back in line because its agent never took it: its next
+    /// start is that same turn. None for one that never started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<u64>,
+}
+
+/// What a hotkey message carries for `hide app` (`DeskQueuedMessage::hotkey`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskHotkeyAsk {
+    /// The window it was asked over; none when it was sent without one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub picked: Option<DeskPicked>,
+    /// The agent, profile, model and effort the small window showed when
+    /// it was sent, which its conversation moves to when its own turn
+    /// starts (`Runtime::desk_hotkey_switch`); none from before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pick: Option<DeskSelection>,
 }
 
 /// Messages that wait at once, and messages marked to go ahead of a
@@ -1183,6 +1219,8 @@ pub const DESK_QUEUED_MAX: usize = 8;
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum DeskItem {
+    /// The next placement starts a separate conversation on the same record.
+    Topic { id: u64, at_ms: u64 },
     User {
         id: u64,
         text: String,
@@ -1261,6 +1299,8 @@ pub enum DeskItem {
     /// and holds no place.
     Handed {
         id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<u64>,
         agent_id: String,
         /// The recipient's pane, where its row and status mark are.
         #[serde(default)]
@@ -1294,6 +1334,8 @@ pub enum DeskItem {
     /// older Hide drops the item and keeps the rest of the conversation.
     Letter {
         id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        thread: Option<u64>,
         /// The sender's registration and pane, where its row and mark are.
         agent_id: String,
         #[serde(default)]
@@ -1405,6 +1447,12 @@ pub enum DeskItem {
         /// answered: it waits no more.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         replaced: bool,
+        /// Hide's own question for using the screen (mission-156 takeover):
+        /// the desktop host's request id, which its mini binds to, raised
+        /// when the agent's `hide app` step needs a real mouse or keyboard.
+        /// None for the agent's own questions.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        screen: Option<String>,
     },
     /// Desk started a job; its card is `jobs`' entry `job_id`.
     Job { id: u64, job_id: String },
@@ -1417,7 +1465,12 @@ pub enum DeskItem {
     /// The thread's profile changed (mission-132): its next turn opens a
     /// new session in that profile's account, carrying the conversation.
     /// `name` is the profile's name then; none for the built-in one.
-    Profile { id: u64, name: Option<String> },
+    Profile {
+        id: u64,
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        agent: Option<AdapterId>,
+    },
     Approval {
         id: u64,
         card: DeskCardKind,
@@ -1502,6 +1555,7 @@ impl DeskItem {
             Self::User { id, .. }
             | Self::Reply { id, .. }
             | Self::Model { id, .. }
+            | Self::Topic { id, .. }
             | Self::Profile { id, .. }
             | Self::Handed { id, .. }
             | Self::Letter { id, .. }
@@ -1592,6 +1646,7 @@ impl DeskItem {
             Self::Model { model, effort, .. } => {
                 model.as_ref().map_or(0, String::len) + effort.as_ref().map_or(0, String::len)
             }
+            Self::Topic { .. } => 0,
             Self::Profile { name, .. } => name.as_ref().map_or(0, String::len),
             Self::Handed {
                 name,
@@ -1828,6 +1883,16 @@ pub enum DeskNotice {
     /// The message starts with a command Desk keeps from this agent (its
     /// definition's `[desk] left_out`), so it was not sent.
     CommandLeftOut,
+    /// The message starts with a command its agent listed that starts the
+    /// session over (`[desk] restart`), in the room, so it was not sent: the
+    /// room starts over with `새 주제로 시작` (mission-163).
+    RestartInRoom,
+    /// The agent the operator picked for the thread could not open its
+    /// session (mission-163): the thread stays on its own agent, held, and
+    /// `다시 시작` goes on there while another pick tries again.
+    SwitchFailed,
+    /// An older part of this conversation could not be read.
+    HistoryGap,
     /// A notice this build no longer makes or does not know, read from a
     /// store written by another (`blocked` and `no_ask_mode` before D-92):
     /// reading the store drops it, so it is never sent.
@@ -2182,6 +2247,48 @@ pub enum DeskThreadBlocked {
 pub enum DeskThreadSource {
     /// Asked with the hotkey from the small window over another app.
     Hotkey,
+    /// The bot's lasting conversation in the room.
+    Conversation,
+    /// The following places label outside posts. A window cannot select them.
+    Connection,
+    Program,
+    Terminal,
+}
+
+/// The first send of a draft names its conversation item. A shortcut
+/// instead places the item and starts its thread together.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub enum DeskThreadStart {
+    #[serde(rename = "new")]
+    New,
+    #[serde(untagged)]
+    Message { conversation: u64, item: u64 },
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskThreadOpenedBy {
+    Operator,
+    Bot,
+    Automation,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskThreadAskedIn {
+    Conversation,
+    Thread,
+}
+
+/// The item id survives paging and archival. The opener and the place
+/// work was requested are independent of the author of that item.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadOrigin {
+    pub conversation: u64,
+    pub item: u64,
+    pub opened_by: DeskThreadOpenedBy,
+    pub asked_in: DeskThreadAskedIn,
 }
 
 /// The most bytes of what a source message tells its agent alone about
@@ -2212,7 +2319,14 @@ pub enum DeskThreadOpener {
     },
     /// The connection `id` (`hide_core::access`), with its name as it was
     /// when it wrote, which a later disconnect leaves as it was (B11).
-    Connection { id: String, name: String },
+    Connection {
+        id: String,
+        name: String,
+    },
+    Bot {
+        id: String,
+        name: String,
+    },
 }
 
 impl Default for DeskThreadOpener {
@@ -2246,6 +2360,7 @@ impl DeskThreadOpener {
             Self::Operator { .. } => "operator",
             Self::Automation { .. } => "automation",
             Self::Connection { .. } => "connection",
+            Self::Bot { .. } => "bot",
         }
     }
 
@@ -2259,6 +2374,7 @@ impl DeskThreadOpener {
         match (self, other) {
             (Self::Operator { from: one }, Self::Operator { from: two }) => one == two,
             (Self::Automation { id: one, .. }, Self::Automation { id: two, .. })
+            | (Self::Bot { id: one, .. }, Self::Bot { id: two, .. })
             | (Self::Connection { id: one, .. }, Self::Connection { id: two, .. }) => one == two,
             _ => false,
         }
@@ -2268,7 +2384,7 @@ impl DeskThreadOpener {
     pub fn connection(&self) -> Option<&str> {
         match self {
             Self::Connection { id, .. } => Some(id),
-            Self::Operator { .. } | Self::Automation { .. } => None,
+            Self::Operator { .. } | Self::Automation { .. } | Self::Bot { .. } => None,
         }
     }
 
@@ -2276,7 +2392,7 @@ impl DeskThreadOpener {
     pub fn automation(&self) -> Option<&str> {
         match self {
             Self::Automation { id, .. } => Some(id),
-            Self::Operator { .. } | Self::Connection { .. } => None,
+            Self::Operator { .. } | Self::Connection { .. } | Self::Bot { .. } => None,
         }
     }
 }
@@ -2305,6 +2421,8 @@ pub struct DeskThreadRow {
     /// `sources`; absent for an ordinary thread and from a core before it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<DeskThreadSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<DeskThreadOrigin>,
     pub at_unix_ms: u64,
     pub last_at_unix_ms: u64,
     /// When Hide Bot sent the reply used for this row's preview.
@@ -2395,8 +2513,8 @@ pub struct DeskThreadRow {
     /// A `turn` drawn hollow: the ask has left Needs You because the operator
     /// read it (its bot's question, or a reply or a session's ask Hide AI
     /// read as one), as a session's question does. A card that waits, a
-    /// session's call and a mission's question stay filled until answered,
-    /// read or not.
+    /// session's call and a mission's question stay filled, read or not,
+    /// until answered, or for a session's call folded.
     pub mark_read: bool,
     pub blocked: Option<DeskThreadBlocked>,
     /// What the sessions it started made, which its head draws as
@@ -2667,6 +2785,11 @@ pub struct DeskThreadAsk {
     /// cap drops, so the missions' lines and their notices read one fact.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub missions: Vec<String>,
+    /// Hide's own question for using the screen (`DeskItem::Ask::screen`):
+    /// the desktop host's request, which the notice list names as its own
+    /// kind and the screen mini binds to (mission-156 takeover).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub screen: Option<String>,
 }
 
 /// The menu facts for each ask/resting row, including the ones beyond
@@ -2710,7 +2833,7 @@ pub struct DeskThreadsSection {
     /// Every bot's source conversations (mission-156, E3), at most one per
     /// bot and source, by bot then source: never in `rows`, `live_rows` or
     /// a `list` page, so the center list holds only threads a person started
-    /// in Hide, while 개요's `다른 곳에서 온 대화`, the sidebar's lists and
+    /// in Hide, while 개요's `외부 대화`, the sidebar's lists and
     /// every reader of a thread by its number still find them here.
     pub sources: Vec<DeskThreadRow>,
     /// Moves each time threads are swept, so a window reads again every
@@ -2752,9 +2875,13 @@ pub struct DeskThreadsSection {
 
 /// One bot's threads, over all of them, not only the rows the section
 /// carries.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct DeskBotThreads {
     pub bot: String,
+    /// The lasting conversation's number, even before it has a row.
+    pub desk: u64,
+    /// Absent on an older host, null until the first message.
+    pub conversation: Option<DeskThreadRow>,
     /// The latest row revision of this bot, including rows left out of a frame.
     pub rows_rev: u64,
     /// A thread of it has a reply the operator has not read (B2).
@@ -2762,6 +2889,8 @@ pub struct DeskBotThreads {
     /// A thread of it stands in Needs You (B2's orange dot).
     pub turn: bool,
     /// Its threads in 내 차례, 읽을 것 and 작업 중, from the section's lists.
+    /// One written from outside counts in 내 차례 alone: its place is 외부
+    /// 대화 (bot contract B17).
     pub counts: DeskThreadCounts,
     /// Its threads older than the section's rows, which `list` with its
     /// `bot` reads (B7).
@@ -2779,7 +2908,46 @@ pub struct DeskBotThreads {
     /// while none is.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub parts_more: u32,
+    /// How many threads `모든 스레드` lists: every one started in Hide, so
+    /// neither its lasting conversations nor what was written from outside.
+    pub listed: u32,
+    /// Where talk from outside came from, its hotkey first, then the one
+    /// that moved last first (`외부 대화`, bot contract B17), at most
+    /// [`DESK_OUTSIDE_PLACES`].
+    pub outside: Vec<DeskOutsidePlace>,
+    /// Places left out past [`DESK_OUTSIDE_PLACES`], the quietest first and
+    /// never a connection that stands; their threads are still read by
+    /// `threads`, each naming where it came from.
+    /// Absent while none is.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub outside_more: u32,
+    /// A thread written from outside has an answer no window has read,
+    /// which 개요's 외부 대화 line says, since it counts nowhere else there.
+    pub outside_unread: bool,
 }
+
+/// One place a bot's talk from outside comes from, with how many of its
+/// threads came from there. A connection that was cut stays while it has a
+/// thread.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct DeskOutsidePlace {
+    /// The hotkey, a connection, a program of this computer or a terminal.
+    pub place: DeskThreadSource,
+    /// A connection's id, the same one its threads' `opener` names.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// A connection's or a program's name, as its newest thread says it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    pub threads: u32,
+    pub last_at_unix_ms: u64,
+}
+
+/// The outside places one bot's `외부 대화` lists. A core holds 16 live
+/// connections, and use adds only the cut ones and the programs' names, so
+/// twice that shows every place in use and the newest of the rest; past it
+/// the quietest places go and `outside_more` counts them.
+pub const DESK_OUTSIDE_PLACES: usize = 32;
 
 /// One part of a bot room's 개요: a project, or no project for the threads
 /// that worked in none, with how many of the bot's threads worked there and
@@ -2790,7 +2958,7 @@ pub struct DeskBotPart {
     pub project: Option<DeskThreadProject>,
     /// The project is the bot's start folder (`시작 폴더`).
     pub start: bool,
-    /// Every thread of the bot that worked there.
+    /// Every thread `listed` counts that worked there.
     pub threads: u32,
     /// The newest of them by when each last moved, newest first, at most
     /// [`DESK_PART_THREADS`]: `threads` past its length were cut, which the
@@ -2867,6 +3035,11 @@ pub enum DeskThreadCall {
     Send(DeskThreadSend),
     Read(DeskThreadRead),
     List(DeskThreadListCall),
+    /// One bot's threads, the one that moved last first, or those a word
+    /// finds (bot contract B20): 개요's `모든 스레드` and `외부 대화`.
+    Threads(DeskThreadsRead),
+    /// The find a list started is no longer wanted (`DeskThreadsRead::search`).
+    ThreadsStop(DeskThreadsSearch),
     Cancel(DeskThreadCancel),
     /// ■ on a thread's turn, answered with the message it gives back to the
     /// box when the agent had done nothing yet (mission-135).
@@ -2874,6 +3047,9 @@ pub enum DeskThreadCall {
     /// A thread deleted for good with its conversation; the sessions it
     /// started keep running as the operator's own.
     Delete(DeskThreadDelete),
+    /// `새 주제로 시작` from a bot room's more menu (mission-163): the room's
+    /// next message starts a new topic, its record and Memory kept.
+    Topic(DeskThreadTopic),
     /// A thread a window names to open with nothing sent (the small window's
     /// ⌘Enter on an empty box, mission-156): refused for a gone one, and its
     /// bot's kept side moves to it, so a window opened after this lands on
@@ -3004,11 +3180,27 @@ pub struct DeskThreadSend {
     /// A reply names its thread and leaves this out.
     #[serde(default)]
     pub source: Option<DeskThreadSource>,
+    #[serde(default)]
+    pub start: Option<DeskThreadStart>,
+    /// The operator's choice for a blocked conversation or thread reply.
+    #[serde(default)]
+    pub continue_with: Option<AdapterId>,
     /// What its agent alone reads after the words, about where it was asked
     /// (a hotkey's window or region, as `askBundleText` writes it), never
     /// drawn in the conversation; at most [`DESK_CONTEXT_BYTES`].
     #[serde(default)]
     pub context: Option<String>,
+    /// The window a source message was asked over (mission-156 round 2,
+    /// A2): `hide app` acts on it by default for its conversation
+    /// (`Runtime::desk_caller_picked`); only a source message carries it.
+    #[serde(default)]
+    pub picked: Option<DeskPicked>,
+    /// A hotkey message's agent, profile, model and effort, as its small
+    /// window showed them at Enter: the message is checked and runs on
+    /// them, and its conversation moves to them at its own turn; only a
+    /// hotkey message carries it, and none leaves it on its conversation's.
+    #[serde(default)]
+    pub pick: Option<Box<DeskSelection>>,
     /// hided's alone: once the message is taken, the windows of this
     /// machine come forward on its thread (`window_call`, the small
     /// window's ⌘Enter). The core reads nothing of it.
@@ -3025,6 +3217,44 @@ pub struct DeskThreadSend {
     /// external-connections D-29).
     #[serde(skip)]
     pub author: DeskThreadOpener,
+    /// Captured off the owner lock, never accepted from the caller.
+    #[serde(skip)]
+    pub(crate) initial: Option<Box<crate::desk::Initial>>,
+}
+
+/// The window a hotkey message was asked over, as the desktop host's
+/// reader named it (`DeskThreadSend::picked`), each field at most
+/// [`DESK_PICKED_BYTES`].
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskPicked {
+    pub app: String,
+    pub pid: i64,
+    pub window_id: String,
+    pub title: String,
+}
+
+/// What `hide app` acts for when a Desk seat calls it (mission-156
+/// round 2): the seat's thread, the window its conversation was last asked
+/// over (the default target), and the place of the turn under way in the
+/// order the conversation's turns started, when an operator's message began
+/// it: reads and the write lock are bound to that turn until a later one.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DeskCallerConversation {
+    pub thread: u64,
+    pub picked: Option<DeskPicked>,
+    pub turn: Option<u64>,
+}
+
+/// The most of one [`DeskPicked`] field, in bytes.
+pub const DESK_PICKED_BYTES: usize = 1024;
+
+impl DeskPicked {
+    pub(crate) fn fits(&self) -> bool {
+        [&self.app, &self.window_id, &self.title]
+            .iter()
+            .all(|field| field.len() <= DESK_PICKED_BYTES)
+    }
 }
 
 /// How a question card was answered (`DeskThreadSend::way`).
@@ -3074,6 +3304,120 @@ pub struct DeskThreadListCall {
     pub through: Option<u64>,
 }
 
+/// One bot's threads by when each last moved, newest first, at most
+/// [`DESK_THREAD_ROWS`] a page (bot contract B17, B20). Its lasting
+/// conversation and its hotkey's stand in the section, never here.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadsRead {
+    pub bot: String,
+    #[serde(default)]
+    pub place: DeskThreadsPlace,
+    #[serde(default)]
+    pub filter: Option<DeskBotFilter>,
+    /// Words to find, in either case: in a thread's title, its first post,
+    /// the line under its title or anything the operator and the bot wrote
+    /// in it, or its number (`#12` finds 12 and 120).
+    #[serde(default)]
+    pub find: Option<String>,
+    /// Where the page before ended (its `next`); none from the newest.
+    #[serde(default)]
+    pub from: Option<DeskThreadSpot>,
+    /// Only the threads that changed after this, the `rev` of a page read
+    /// earlier: what a list read before has to catch up on, since a thread
+    /// that moves stands ahead of every `from`. A change is counted, never
+    /// timed, so none shares another's or comes before it.
+    #[serde(default)]
+    pub since: Option<u64>,
+    /// Only the threads in 읽을 것 (`desk_threads.reads`).
+    #[serde(default)]
+    pub unread: bool,
+    /// Which list asks, and which of its turns this is: the next read of
+    /// the same turn, any read of a later one, or a `threads_stop` ends what
+    /// the list still has reading, which answers `desk_threads_stopped`.
+    #[serde(default)]
+    pub search: Option<DeskThreadsSearch>,
+}
+
+/// One turn of one list on one screen. The calls of a window are answered
+/// side by side, so a later one can come first: a turn that ended or was
+/// passed never reads again, and a stop never reaches a later turn.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadsSearch {
+    /// A name no other list on any screen has, at most
+    /// [`DESK_SEARCH_CHARS`] characters.
+    pub list: String,
+    /// Grows each time the list is asked for something else.
+    pub turn: u64,
+}
+
+/// The characters a list's name holds at most.
+pub const DESK_SEARCH_CHARS: usize = 64;
+
+/// Which of a bot's threads a read takes.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DeskThreadsPlace {
+    /// `모든 스레드`: every one started in Hide, by the operator, the bot or
+    /// an automation.
+    #[default]
+    Room,
+    /// `외부 대화`: those a connection, a program or a terminal wrote.
+    Outside,
+}
+
+/// A place in a bot's threads by when each last moved. Reading goes on after
+/// it; with `part`, a find goes on in that same thread, from that part of
+/// its record back.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadSpot {
+    pub at_unix_ms: u64,
+    pub thread: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub part: Option<u64>,
+}
+
+/// A page of [`DeskThreadsRead`].
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct DeskThreadsPage {
+    /// The one that moved last first.
+    pub rows: Vec<DeskThreadRow>,
+    /// Where the words of a find stand, for a row they stand in past its
+    /// title and number.
+    pub hits: Vec<DeskThreadHit>,
+    /// Where to go on reading; none once every thread was read. A find
+    /// reads a bounded part of the record at a time, so a page can hold few
+    /// rows or none and still have a `next`.
+    pub next: Option<DeskThreadSpot>,
+    /// How far the threads had changed when this was answered, which a
+    /// later read takes as `since`; counted anew by each core that starts.
+    pub rev: u64,
+    /// Threads where the search encountered a gap. A readable part of
+    /// the same thread may also have supplied a hit.
+    pub unreadable: Vec<u64>,
+}
+
+/// The line of a thread a find's words stand in.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskThreadHit {
+    pub thread: u64,
+    /// The message it is in, which a press opens the thread at; none for a
+    /// first post from before its item was kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<u64>,
+    /// That line as it was written, cut around the words, at most
+    /// [`DESK_FOUND_CHARS`] characters.
+    pub text: String,
+}
+
+/// The characters of a found line a hit carries: what one row draws.
+pub const DESK_FOUND_CHARS: usize = 200;
+
+/// The characters of a find's words that count.
+pub const DESK_FIND_CHARS: usize = 256;
+
 /// A post that still waits for a seat, taken back (B24).
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -3087,6 +3431,14 @@ pub struct DeskThreadCancel {
 #[serde(deny_unknown_fields)]
 pub struct DeskThreadStop {
     pub thread: u64,
+}
+
+/// The bot whose room starts a new topic, the default bot's when none.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeskThreadTopic {
+    #[serde(default)]
+    pub bot: Option<String>,
 }
 
 /// What ■ gave back: the operator's message that began the turn when the
@@ -3161,9 +3513,25 @@ pub struct DeskThreadSent {
 /// The first post, whole.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct DeskThreadHeadSnapshot {
+    pub author: DeskThreadOpener,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub is_start: bool,
     /// Its item id, which `다시 시도` names as `again` when the first
     /// post's turn failed, since `items` leaves the head out.
     pub item: u64,
+    pub text: String,
+    pub mentions: Vec<DeskMention>,
+    pub attachments: Vec<DeskAttachment>,
+    pub at_unix_ms: u64,
+}
+
+/// A quotation from the message a thread was opened on, read from its
+/// conversation even if the message is now in an older part.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub struct DeskStartingMessage {
+    pub item: u64,
+    pub author: DeskThreadOpener,
+    pub agent: Option<AdapterId>,
     pub text: String,
     pub mentions: Vec<DeskMention>,
     pub attachments: Vec<DeskAttachment>,
@@ -3190,6 +3558,19 @@ pub struct DeskThreadPage {
     /// The agent's profile the thread's session opens in, by id; none for
     /// its built-in one (mission-132).
     pub profile: Option<String>,
+    /// A hotkey conversation's own choice for its next messages
+    /// (`ThreadLine::next`); none until chosen and on every other thread.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub next: Option<DeskSelection>,
+    /// Another agent the operator chose for the thread, which its next turn
+    /// opens (`ThreadLine::switch`, mission-163); none while it runs on its
+    /// own. A window that does not know it draws the thread's agent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub switch: Option<DeskSelection>,
+    /// The room's new topic asked for while its answer runs, which stands
+    /// once that answer ended (`ThreadLine::topic_due`, mission-163).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub topic_due: bool,
     /// The model and the effort its box's bar shows, each with where it came
     /// from: `model` and `effort` as picked, else what its session's records
     /// name ([`crate::model::ThreadChoice::of`], the rule a pane's session
@@ -3198,6 +3579,12 @@ pub struct DeskThreadPage {
     pub choice: crate::model::ThreadChoice,
     /// The first post, which is never among `items` or `queued`.
     pub head: DeskThreadHeadSnapshot,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start: Option<DeskStartingMessage>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub threads: Vec<DeskThreadRow>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub threads_more: bool,
     /// Oldest first: at most [`DESK_THREAD_PAGE_ITEMS`] or the call's
     /// bytes ([`DESK_THREAD_PAGE_BYTES`] for a window,
     /// [`DESK_THREAD_READ_BYTES`] for `hide thread read`).
@@ -3224,10 +3611,10 @@ pub struct DeskThreadPage {
     /// question or a session's ask or call.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub question: Option<DeskThreadAsk>,
-    /// `×` folds `question`: only a question the thread holds folds (its
-    /// agent's own, a reply or a session's ask Hide AI read), never a card
-    /// that waits, a session's call or a mission's question, which their
-    /// answer ends.
+    /// `×` folds `question`: a question the thread holds (its agent's own,
+    /// a reply or a session's ask Hide AI read) or a session's call, put away
+    /// with nothing sent to the session (with-hide/hide#4058); never a card
+    /// that waits or a mission's question, which their answer ends.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub question_folds: bool,
     /// The question the thread holds, read or not, while `question` is
@@ -3315,8 +3702,7 @@ pub struct DeskThreadListPage {
 
 /// `hide thread list|read|ask` (PRD hide-bot-threads D-05, B40, B41; PRD
 /// Hide Bot 2 B18): what an agent, the operator's terminal or a bot reads of
-/// Hide Bot's threads, changing nothing, and the one change a thread's own
-/// agent makes there, its question to the operator.
+/// Reads of Hide Bot, its agents' own commands and connection posts.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum DeskThreadCommand {
@@ -3328,6 +3714,14 @@ pub enum DeskThreadCommand {
         limit: Option<u32>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         bot: Option<String>,
+    },
+    /// Words in one local bot's room and work threads. A seat supplies
+    /// its own bot, other callers name one explicitly.
+    Search {
+        words: String,
+        bot: Option<String>,
+        device: Option<String>,
+        cursor: Option<String>,
     },
     /// A thread's first post and its newest replies within
     /// [`DESK_THREAD_READ_BYTES`], those before item `before` when given,
@@ -3377,6 +3771,14 @@ pub enum DeskThreadCommand {
         #[serde(default)]
         intent: Option<String>,
     },
+    /// A conversation hands the work of its current turn to its own bot.
+    Open {
+        brief: String,
+        intent: String,
+    },
+    Stop {
+        thread: u64,
+    },
     /// The caller's thread asks the operator (`DeskItem::Ask`): only a
     /// Hide Bot thread's agent, in its own thread, offering `options` as
     /// the card's choices, about one of its own sessions when it names its
@@ -3400,12 +3802,34 @@ impl DeskThreadCommand {
                 bot.as_ref().is_none_or(|bot| !bot.is_empty())
                     && limit.is_none_or(|limit| (1..=DESK_THREAD_LIST_MAX).contains(&limit))
             }
+            Self::Search {
+                words,
+                bot,
+                device,
+                cursor,
+            } => {
+                !words.trim().is_empty()
+                    && !words.chars().any(char::is_control)
+                    && words.chars().count() <= DESK_FIND_CHARS
+                    && [bot, device, cursor]
+                        .into_iter()
+                        .flatten()
+                        .all(|s| !s.trim().is_empty())
+            }
             Self::Read {
                 thread,
                 before,
                 after,
                 ..
             } => *thread > 0 && (before.is_none() || after.is_none()),
+            Self::Open { brief, intent } => {
+                !brief.trim().is_empty()
+                    && brief.len() <= crate::desk::MAX_MESSAGE_BYTES
+                    && !intent.trim().is_empty()
+                    && !intent.starts_with('-')
+                    && crate::delivery::valid_key(intent)
+            }
+            Self::Stop { thread } => *thread > 0,
             Self::Bots {} => true,
             Self::Send {
                 text,
@@ -3480,3 +3904,41 @@ pub const DESK_KEPT_MS: u64 = 10 * 60 * 1000;
 /// Cancelled posts whose files are held at once; past it the oldest hold
 /// ends.
 pub const DESK_KEPT_MAX: usize = 8;
+
+/// One screen question as written by the desktop, for the mini and the thread.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+pub struct ScreenAsk {
+    #[serde(default)]
+    pub line: String,
+    /// Absent on hosts that leave the choice to the core.
+    pub language: Option<super::InterfaceLanguage>,
+    pub confirm: Option<ScreenConfirm>,
+}
+
+/// What a confirmation card says beside its line, as the desktop host wrote
+/// it in the operator's language (`confirmWords`,
+/// `desktop/src/main/ask/physical/index.ts`).
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Deserialize)]
+pub struct ScreenConfirm {
+    /// The words that go with the step, exactly as they stand in the app.
+    pub text: String,
+    /// What of them could not be shown; empty when all are.
+    pub note: String,
+    /// The word of the button that does it.
+    pub yes: String,
+}
+
+/// How a screen question of Hide's settled (mission-156 takeover): the
+/// desktop host's request `id`, and whether its step may run. The core
+/// tells it once the answer is on disk (`Core::on_screen_answer`).
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct ScreenAnswer {
+    pub id: String,
+    /// The thread whose question it was: its conversation is told when the
+    /// host no longer holds the request.
+    pub thread: u64,
+    pub allow: bool,
+    /// `choice`: a choice pressed; `words`: the operator's own words, which
+    /// never allow; `replaced`: the agent asked something else first.
+    pub how: &'static str,
+}

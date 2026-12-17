@@ -1291,7 +1291,7 @@ pub(crate) fn register_code_owned(
 }
 
 /// How long the device's node may take to answer one of the spawn's checks.
-const TARGET_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
+pub(super) const TARGET_CHECK_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Whether `folder` is a folder on the machine `node` runs, asked of that
 /// machine now and off the runtime lock: one that is gone is refused as
@@ -1534,21 +1534,6 @@ fn folder_verdict(
         )),
         FolderRead::Unread => Err("mission_projects_loading".into()),
     }
-}
-
-/// Asks the paired machine `device`'s own core whether `folder` is a
-/// plain-folder project of it, where this core cannot tell
-/// (`Runtime::project_ask`). The ask is made under the runtime lock and sent
-/// after it is released.
-fn judge_there(client: &Client, device: &str, folder: &str) -> Result<(), String> {
-    let ask = client
-        .runtime
-        .upgrade()
-        .ok_or("delivery_unavailable")?
-        .lock()
-        .map_err(|_| "delivery_unavailable")?
-        .project_ask(device, folder)?;
-    ask.map_or(Ok(()), |ask| ask.run(TARGET_CHECK_TIMEOUT))
 }
 
 /// Judges whether `kind` on `machine` has Hide's hook in place before
@@ -1819,13 +1804,39 @@ fn spawn(
             )?;
         }
     }
-    // A paired machine's plain folder this core lists no project for is that
-    // machine's own Hide's to judge, before anything is reserved. Asked here
-    // so a start that waited in a queue is judged too; a retry is judged by
-    // what it already did.
-    if branch.is_none() && earlier.is_none() {
-        judge_there(client, machine.as_deref().unwrap_or(&actor.device_id), repo)?;
-    }
+    let bot_folder = mission
+        .as_ref()
+        .and_then(|mission| mission.bot_folder.as_ref());
+    // No project is added until the child is bound. An interrupted start
+    // keeps its canonical place, a completed retry needs no read at all.
+    let opening = if branch.is_none()
+        && bot_folder.is_none()
+        && !earlier.as_ref().is_some_and(|record| record.completed)
+    {
+        let runtime = client.runtime.upgrade().ok_or("delivery_unavailable")?;
+        let device = machine.as_deref().unwrap_or(&actor.device_id);
+        if let Some(record) = earlier.as_ref().filter(|r| r.placed()) {
+            crate::runtime::spawn_folder::resume(&runtime, device, record)?
+        } else {
+            // A retry while another start runs spends no folder reads.
+            // Leave the line free during the probe. Take it for real
+            // below before the first side effect, even if it was free now.
+            let start = command.folder_start();
+            if start == super::FolderStart::Open {
+                drop(StartLine::take()?);
+            }
+            crate::runtime::spawn_folder::prepare(
+                &runtime,
+                device,
+                repo,
+                start,
+                TARGET_CHECK_TIMEOUT,
+            )?
+        }
+    } else {
+        None
+    };
+    let repo = opening.as_ref().map(|open| &open.path).unwrap_or(repo);
     // A mission's spawn that may still make its worktree is judged against
     // the mission's project before anything is reserved, so a refused one
     // leaves nothing behind and the same intent with the project's folder
@@ -1891,9 +1902,6 @@ fn spawn(
     // instead, and the run would work there. It is asked before anything is
     // reserved, so one that is gone leaves nothing behind; a retry whose pane
     // exists is judged before its start is typed.
-    let bot_folder = mission
-        .as_ref()
-        .and_then(|mission| mission.bot_folder.as_ref());
     if let Some(folder) = bot_folder
         && earlier.as_ref().is_none_or(|record| record.pane.is_none())
     {
@@ -1926,7 +1934,9 @@ fn spawn(
             authority,
             actor,
             &ledger,
-            machine.is_none().then(|| repo.clone()),
+            machine
+                .is_none()
+                .then(|| authority.context.checkout_path.clone()),
         )?
     } else {
         parent.clone().ok_or("parent_unavailable")?
@@ -2302,6 +2312,7 @@ fn spawn(
                 authority,
                 actor,
                 Mutation::Advance {
+                    open_folder: opening.is_some(),
                     seed_tab,
                     id: reserved.id.clone(),
                     path: Some(checkout),
@@ -2456,7 +2467,7 @@ fn spawn(
             let check = || {
                 if let Some(bot) = bot_folder {
                     bot.check()
-                } else if unattended {
+                } else if unattended || opening.is_some() {
                     folder_there(node.as_deref(), folder)
                 } else {
                     Ok(())
@@ -2798,6 +2809,9 @@ fn spawn(
         .map_err(|_| "spawn_unavailable")?;
         let child_id = reserved.child.clone().ok_or("child_unavailable")?;
         publish_tokens(client, engine.as_ref(), &child_id)?;
+        if let Some(open) = &opening {
+            open.finish(pane, TARGET_CHECK_TIMEOUT)?;
+        }
         mutate(
             client,
             authority,
@@ -4088,6 +4102,7 @@ mod tests {
                     &mut self.ledger,
                     &self.actor,
                     &Mutation::Advance {
+                        open_folder: false,
                         seed_tab: None,
                         id: reserved["id"].as_str().unwrap().into(),
                         path: Some("/fixture.worktrees/801".into()),
@@ -4352,6 +4367,7 @@ mod tests {
                 &mut state,
                 &actor,
                 &Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: spawn.clone(),
                     path: Some("/fixture/topic".into()),

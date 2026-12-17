@@ -1,8 +1,10 @@
 import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, LoaderCircleIcon, PaperclipIcon, SquareIcon, XIcon } from "lucide-react";
-import { useContext, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
+import { useUnableAgents } from "../../addedAgents";
+import { useContext, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskSelection } from "../../desk";
 import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
+import { PROVIDER_KINDS, type ProviderKind } from "../../agentPicker";
 import { itemName } from "../../agentProfiles";
 import type { AgentUsage } from "../../generated/hided-ws";
 import type { DeskProfileRefusal, ThreadChoice, ThreadChoiceValue } from "../../snapshot";
@@ -30,8 +32,12 @@ import { Hint } from "../ui/tooltip";
 import { useUiStore } from "../../ui";
 import { useEscapeLayer, useEscapeStop } from "../ui/layer";
 import { composingKey } from "../../keys";
+import { keySystem } from "../../host";
+import { holdsFieldModifier } from "../../shortcuts";
+import { fieldLabel } from "../../shortcutLabels";
+import { RowOverlayButton } from "../ui/row-button";
 import { useNoticeFloor } from "../../noticeFloor";
-import type { DeskDraft } from "../../ui";
+import type { DeskDraft } from "../../deskBoxes";
 import type { DeskContextUsage } from "../../snapshot";
 import { DESK_MENU_DROPDOWN, DESK_MENU_GAP, DESK_MENU_PANEL } from "./desk-menu";
 import { ContextMeter } from "./context-meter";
@@ -48,6 +54,10 @@ const MIB = MAX_FILE_BYTES / (1024 * 1024);
  * inside, so the files above and the bar under them stay in view.
  */
 const TEXT_HEIGHT = "max-h-(--size-desk-composer-text-max) min-h-[calc(var(--text-body)*1.5*2+var(--spacing-xxs)*2)]";
+/** The small window's one line, growing with the words as the box does, its line as tall as send's middle asks (`inline`). */
+const INLINE_TEXT = "min-w-0 flex-1 max-h-(--size-desk-composer-text-max) text-subhead leading-[calc(20/14)] pb-xs";
+/** The words of a box that says over them where they go (`to`): one line at rest, so the box keeps its height. */
+const TO_TEXT_HEIGHT = "max-h-(--size-desk-composer-text-max) min-h-[calc(var(--text-body)*1.5+var(--spacing-xxs)*3)]";
 const BATCH_MIB = MAX_BATCH_BYTES / (1024 * 1024);
 
 function useByteSize(): (bytes: number) => string {
@@ -82,8 +92,8 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
 }) {
   const { t } = useInterfaceTranslation();
   const bytes = useByteSize();
-  const refused = state === "too_large" || state === "over_batch" || state === "unreadable";
-  const why = state === "too_large" ? t("desk.composer.tooLarge", { limit: MIB }) : state === "over_batch" ? t("desk.composer.overBatch", { count: MAX_FILES, limit: BATCH_MIB }) : state === "unreadable" ? t("desk.composer.unreadable") : null;
+  const refused = state === "too_large" || state === "over_batch" || state === "kept_full" || state === "unreadable";
+  const why = state === "too_large" ? t("desk.composer.tooLarge", { limit: MIB }) : state === "over_batch" ? t("desk.composer.overBatch", { count: MAX_FILES, limit: BATCH_MIB }) : state === "kept_full" ? t("desk.composer.keptFull") : state === "unreadable" ? t("desk.composer.unreadable") : null;
   const share = size && size > 0 ? Math.min(100, Math.round((read / size) * 100)) : 0;
   const band = state === "reading" ? (
     <span className="absolute inset-x-xs bottom-xxs h-xxs overflow-hidden rounded-full bg-border" role="progressbar" aria-label={name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={share}>
@@ -122,12 +132,12 @@ export function AttachmentTile({ name, size, preview, state = "ready", read = 0,
 }
 
 /**
- * The files a message carried, over its bubble at the right (B41); a picture this window still draws is a press that
- * opens the `index`th file. `small` draws them at the tray's size from the left, under a Hide Bot post (PRD
+ * The files a message carried, at the left under its words (B41); a picture this window still draws is a press that
+ * opens the `index`th file. `small` draws them at the tray's size, under a Hide Bot post (PRD
  * hide-bot-threads D-31), as wide as the column so three tiles and `+n` stand on one line, and `more` counts the files
  * past those drawn as `+n`.
  */
-export function SentAttachments({ files, small = false, size, more = 0, onOpen, menu }: { files: readonly SentAttachment[]; small?: boolean; /** The phone's: from the left at the phone's size, under the operator's words. */ size?: "phone"; more?: number; onOpen?: (index: number) => void; menu?: (index: number, face: ReactNode) => ReactNode }) {
+export function SentAttachments({ files, small = false, size, more = 0, onOpen, menu }: { files: readonly SentAttachment[]; small?: boolean; /** The phone's size. */ size?: "phone"; more?: number; onOpen?: (index: number) => void; menu?: (index: number, face: ReactNode) => ReactNode }) {
   const { t } = useInterfaceTranslation();
   // A sent file that is not a picture opens where the page can show it (the phone's full-screen viewer), by the name Hide kept it under.
   const openFile = useContext(SentFileOpenerContext);
@@ -135,7 +145,7 @@ export function SentAttachments({ files, small = false, size, more = 0, onOpen, 
   const phone = size === "phone";
   const opens = (file: SentAttachment, index: number) => (file.preview ? (onOpen ? () => onOpen(index) : undefined) : openFile && file.stored && !sentPicture(file.name) ? () => openFile(file) : undefined);
   return (
-    <ul className={cn("flex flex-wrap", phone ? "max-w-full justify-start gap-sm self-start" : small ? "justify-start gap-xs self-start" : "max-w-(--size-pr-popover) justify-end gap-xs self-end")} data-desk-sent-attachments={files.length}>
+    <ul className={cn("flex flex-wrap", phone ? "max-w-full gap-sm self-start" : "gap-xs self-start", !phone && !small && "max-w-(--size-pr-popover)")} data-desk-sent-attachments={files.length}>
       {files.map((file, index) => <AttachmentTile key={`${index}-${file.name}`} name={file.name} size={file.size} preview={file.preview} sent={!small} phone={phone} onOpen={opens(file, index)} wrap={menu ? (face) => menu(index, face) : undefined} />)}
       {more > 0 ? <li className="flex h-(--size-desk-attach-thumb) items-center px-xs text-caption text-muted-foreground" data-desk-sent-more={more}>{t("desk.panel.more", { count: more })}</li> : null}
     </ul>
@@ -159,7 +169,12 @@ export function SentAttachments({ files, small = false, size, more = 0, onOpen, 
 const NO_KEPT: readonly { name: string; path: string; size: number | null; onRemove: () => void }[] = [];
 const NO_SENT: readonly Recalled[] = [];
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, onChange, onCaret, onRecall, onKeyDown, onSend, onStop, onMenuOpenChange, children }: {
+/** The small ask window's turning ring (Doop 리디자인 ②): a faint circle whose one quarter, in the caller's colour, goes round while something is waited for. */
+export function WaitRing({ className }: { className: string }) {
+  return <span aria-hidden="true" className={cn("shrink-0 rounded-full border-[length:calc(var(--size-hairline)*1.5)] border-border motion-safe:animate-spin", className)} />;
+}
+
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, folded = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -174,6 +189,14 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   kept?: readonly { name: string; path: string; size: number | null; onRemove: () => void }[];
   /** What the words are about, on the files' row before them (the small window's picked window or region, `AskTarget`, mission-156). */
   target?: ReactNode;
+  /**
+   * The small window's one-line box (mission-156 round 2, Doop 리디자인 ②): one line of words with send at its end, the send
+   * lime once there is something to send, and the waiting line or the notice inside the frame under the words. A box with
+   * files, a bar or a stop never takes it.
+   */
+  inline?: boolean;
+  /** The words wait to go (the one-line box): they are dimmed and send turns until they do. */
+  waiting?: boolean;
   /** Desk is answering, or a session's agent works: send becomes stop (B7, PRD desk-queue B10); ↵ still sends. */
   answering?: boolean;
   /** The agent the next message goes to is being opened ahead of it (mission-132): `준비 중` with its spinner beside send. */
@@ -187,7 +210,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   /** Send waits: the words have nowhere to go yet, or the last ones are still on their way. */
   held?: boolean;
   /** One line under the box: why the last words were not sent, or why none can be. */
-  notice?: string | null;
+  notice?: ReactNode;
   /** A quiet line under the box that says what it waits for, never a refusal: no agent to post on yet. */
   hint?: string | null;
   menu?: ReactNode;
@@ -200,6 +223,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   context?: DeskContextUsage | null;
   /** The operator's messages in this conversation, oldest first (`recallList`), which ↑ and ↓ call back into the box. */
   sent?: readonly Recalled[];
+  /** Where the words go, on a line over them, while another box stands on screen (contract B21, drawing 00). */
+  to?: string | null;
+  /** The box folded to one line while the cursor is in the screen's other box: what that line says and the press that unfolds it. */
+  folded?: FoldedBox | null;
   /** The words changed, and where the caret stands in them. */
   onChange: (value: string, caret: number) => void;
   /** ↑ or ↓ called back `words`, chips and all, with the caret after them; a plain box takes them as `onChange` with the caret at their end. */
@@ -209,6 +236,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   /** The box's keys before it takes them, such as the `@` menu's moves; one it prevents is not sent. */
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   onSend: () => void;
+  /** ⌘↵ (Ctrl+Enter off macOS) where it sends the words somewhere else than ↵ does: straight into a new thread (contract B4). */
+  onSendApart?: () => void;
+  /** The box cannot send now but takes the words: send's name says they wait and go once the way is open (contract, Q-5). */
+  waits?: string | null;
   onStop?: () => void;
   onMenuOpenChange?: (open: boolean) => void;
   children?: ReactNode;
@@ -238,7 +269,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
     if (event.defaultPrevented || event.key !== "Enter" || event.shiftKey || composingKey(event) || (menuOpen && !menuEmpty)) return;
     event.preventDefault();
     // ↵ while send waits sends nothing and the words stay.
-    if (!blocked) onSend();
+    if (!blocked) (onSendApart && holdsFieldModifier(event, keySystem()) ? onSendApart : onSend)();
   };
   // Escape is ■'s press while ■ stands, and nothing otherwise; a menu over the box and an input method's composition keep
   // their own Escape. On Hide Bot's screen it reaches the ■ of the place the keyboard is in (`useEscapeStop`); the
@@ -260,9 +291,46 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   // Words scrolled past the box's top fade out there, so the line cut under the files reads as more above.
   const [above, setAbove] = useState(false);
   const scrolled = (event: UIEvent<HTMLElement>) => setAbove(event.currentTarget.scrollTop > 0);
-  const text = cn(TEXT_HEIGHT, above && "mask-t-from-75%");
+  const text = cn(inline ? INLINE_TEXT : to ? TO_TEXT_HEIGHT : TEXT_HEIGHT, waiting && "text-muted-foreground", above && "mask-t-from-75%");
+  const sendButton = (
+    <Hint
+      label={waits ?? t("desk.composer.send")}
+      shortcut={onSendApart && !waits ? undefined : "↵"}
+      content={onSendApart && !waits ? (
+        <span className="flex items-center gap-lg whitespace-nowrap" data-desk-composer-ways="true">
+          <span className="flex gap-xs">{t("desk.talk.send")}<span className="text-muted-foreground">↵</span></span>
+          <span className="flex gap-xs">{t("desk.talk.sendThread")}<span className="text-muted-foreground">{fieldLabel("Enter")}</span></span>
+        </span>
+      ) : undefined}
+      contentClassName={onSendApart && !waits ? "max-w-none" : undefined}
+    >
+      {inline ? (
+        // At rest it is a quiet round fill, not a dimmed button: the box holds nothing to send yet, which is no fault to show.
+        <Button variant={blocked ? "secondary" : "default"} size="icon" className="rounded-full border-0 disabled:text-muted-foreground disabled:opacity-100" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send={waiting ? "waiting" : "true"} onClick={onSend}>{waiting ? <WaitRing className="size-(--size-icon-sm) border-t-foreground" /> : <ArrowUpIcon strokeWidth={2.4} />}</Button>
+      ) : (
+        <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={waits ?? t("desk.composer.send")} disabled={blocked} data-desk-composer-send={waits ? "waits" : "true"} onClick={onSend}><ArrowUpIcon /></Button>
+      )}
+    </Hint>
+  );
+  // The plain box, in its own row or beside send in the one-line form (`inline`).
+  const plain = (
+    <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto", !inline && "py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+  );
+  const line = cn("text-caption", inline ? "leading-[calc(16/12)]" : "px-xs");
+  const under = notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
   // A notice in the window's corner stands above the box, never over it.
   useNoticeFloor(box);
+  // The frame goes as the box folds, and its blur with it, so the box forgets the keyboard itself.
+  const isFolded = folded !== null;
+  useEffect(() => {
+    if (isFolded) setInside(false);
+  }, [isFolded]);
+  const stopButton = (
+    <Hint label={stopHint ?? t("desk.composer.stopHint")}>
+      <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.stop")} data-desk-composer-stop="true" onClick={onStop}><SquareIcon className="fill-current" /></Button>
+    </Hint>
+  );
+  if (folded) return <div ref={box} data-desk-composer={answering ? "answering" : "idle"}><FoldedLine folded={folded} over={over} stop={answering ? stopButton : null} /></div>;
   return (
     <div ref={box} className="flex min-w-0 flex-col gap-xs" data-desk-composer={answering ? "answering" : "idle"}>
       <Popover open={menuOpen} onOpenChange={onMenuOpenChange}>
@@ -270,7 +338,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           <div
             // A quiet border at rest, one grey step brighter while the keyboard is in the box (no ring, no accent), and the
             // ring's color only while files are dragged over it.
-            className={cn("relative flex min-w-0 flex-col gap-xs rounded-xl border bg-background px-md py-sm", over ? "border-ring" : inside ? "border-input-focus" : "border-input")}
+            // The small window's one box keeps its quiet edge: the keyboard is always in it.
+            className={cn("relative flex min-w-0 flex-col bg-background", inline ? "gap-sm rounded-lg py-sm pr-sm pl-md inset-ring inset-ring-input" : cn("gap-xs rounded-xl border px-md py-sm", over ? "border-ring" : inside ? "border-input-focus" : "border-input"))}
             data-desk-composer-frame={over ? "drop" : inside ? "focus" : "rest"}
             onPasteCapture={paste}
             onFocus={() => setInside(true)}
@@ -278,18 +347,27 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           >
             {files.length + kept.length > 0 || target !== null ? (
               // The files stand on a row of their own, clear of the words under them; the space above keeps each `✕` inside the frame.
-              <ul className="flex min-w-0 flex-wrap gap-sm pt-xs pr-xs pb-sm" data-desk-attachments={files.length + kept.length}>
+              <ul className={cn("flex min-w-0 flex-wrap gap-sm", inline ? "-ml-xs" : "pt-xs pr-xs pb-sm")} data-desk-attachments={files.length + kept.length}>
                 {target !== null ? <li className="relative flex min-w-0 shrink" data-desk-composer-target="true">{target}</li> : null}
                 {kept.map((file) => <AttachmentTile key={`kept:${file.path}`} name={file.name} size={file.size} preview={null} state="ready" onRemove={file.onRemove} />)}
                 {files.map((file) => <AttachmentTile key={file.id} name={file.name} size={file.size} preview={file.preview} state={file.state} read={file.read} onRemove={() => tray?.remove(file.id)} />)}
               </ul>
             ) : null}
-            {draft ? (
+            {to ? <p className="truncate text-micro font-medium text-subtle-foreground" data-desk-composer-to="true">{to}</p> : null}
+            {inline ? (
+              <>
+                <div className="flex min-w-0 items-end gap-sm">
+                  {plain}
+                  {sendButton}
+                </div>
+                {under}
+              </>
+            ) : draft ? (
               <MentionInput ref={inputRef} draft={draft} label={label} menuIds={menuIds} placeholder={placeholder} autoFocus={focused} className={text} onScroll={scrolled} onChange={onChange} onCaret={onCaret} onKeyDown={keyDown} />
             ) : (
-              <Textarea ref={textRef} bare rows={1} value={value} aria-label={label} aria-autocomplete={menuIds ? "list" : undefined} aria-controls={menuIds?.list} aria-activedescendant={menuIds?.option ?? undefined} onSelect={(event) => onCaret?.(event.currentTarget.selectionStart)} placeholder={placeholder} className={cn("field-sizing-content overflow-y-auto py-xxs", text)} onScroll={scrolled} autoFocus={focused} onChange={(event) => onChange(event.target.value, event.target.selectionStart)} data-desk-composer-input="true" onKeyDown={keyDown} />
+              plain
             )}
-            <div className="flex min-w-0 items-center gap-xs">
+            {inline ? null : <div className="flex min-w-0 items-center gap-xs">
               {tray ? (
                 <Hint label={t("desk.composer.attach")}>
                   <Button variant="ghost" size="icon-sm" className="-ml-xs text-muted-foreground" aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
@@ -302,16 +380,12 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
               {answering ? (
                 <span className="flex shrink-0 items-center gap-xs">
                   {inside && stop !== undefined ? <Kbd aria-hidden="true" className="text-micro" data-desk-composer-esc="true">esc</Kbd> : null}
-                  <Hint label={stopHint ?? t("desk.composer.stopHint")}>
-                    <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.stop")} data-desk-composer-stop="true" onClick={onStop}><SquareIcon className="fill-current" /></Button>
-                  </Hint>
+                  {stopButton}
                 </span>
               ) : (
-                <Hint label={t("desk.composer.send")} shortcut="↵">
-                  <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.send")} disabled={blocked} data-desk-composer-send="true" onClick={onSend}><ArrowUpIcon /></Button>
-                </Hint>
+                sendButton
               )}
-            </div>
+            </div>}
           </div>
         </PopoverAnchor>
         {menu ? (
@@ -320,7 +394,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           </PopoverContent>
         ) : null}
       </Popover>
-      {notice ? <p role="status" className="px-xs text-caption text-warning" data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className="px-xs text-caption text-muted-foreground" data-desk-composer-hint="true">{hint}</p> : null}
+      {inline ? null : under}
       {tray ? (
         <Input
           ref={picker}
@@ -334,6 +408,30 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           }}
         />
       ) : null}
+    </div>
+  );
+}
+
+/** A box folded to one line: whose it is (`lead`), what it says, and whether those are words written there and not sent. */
+export type FoldedBox = { lead: ReactNode; words: string; written: boolean; label: string; onUnfold: () => void };
+
+/**
+ * The box the cursor is not in (contract B21, drawing 00): one line as tall as it needs, with what was being written there, or
+ * where its words would go; a press, or Tab reaching it, unfolds it where the words were left. Its ■ stands here too, so a
+ * turn is stopped without unfolding.
+ */
+function FoldedLine({ folded, over, stop }: { folded: FoldedBox; over: boolean; stop: ReactNode }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <div className={cn("relative flex h-xxxl min-w-0 items-center gap-sm rounded-xl border pr-sm pl-md text-body", over ? "border-ring" : "border-border hover:border-input")} data-desk-composer-frame={over ? "drop" : "folded"}>
+      {/* The press unfolds on its click; focus alone, from Tab, does the same, and the press's own focus is left out. */}
+      <RowOverlayButton hover={false} className="cursor-text rounded-xl" aria-label={folded.label} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} onClick={folded.onUnfold} onFocus={folded.onUnfold} data-desk-composer-unfold="true" />
+      <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
+        {folded.lead}
+        {folded.written ? <span className="shrink-0 text-caption text-muted-foreground" data-desk-composer-written="true">{t("desk.talk.draft")}</span> : null}
+        <span className={cn("min-w-0 truncate", folded.written ? "text-subtle-foreground" : "text-muted-foreground")} data-desk-composer-folded-words="true">{folded.words}</span>
+      </span>
+      {stop ? <span className="relative flex shrink-0">{stop}</span> : null}
     </div>
   );
 }
@@ -433,8 +531,14 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
  * its `size`, a finger's height, and a computer that takes no pick from the
  * phone shows each value with why it changes only there (`still`).
  */
-export function DeskAgentBar({ agents, selection, choice, usage = null, open = null, fixed = false, pickFirst = false, size = "desktop", still = null, onAgent, onModel, onEffort }: {
+export function DeskAgentBar({ agents, unable: given, selection, choice, usage = null, open = null, fixed = false, fixedHint, pickFirst = false, size = "desktop", still = null, onAgent, onModel, onEffort }: {
   agents: readonly DeskAgent[];
+  /**
+   * The agents definition files add that cannot talk here, each with why (mission-164, `unableAgents`): listed after
+   * the others, dimmed, the reason on a rest, never picked; one of `agents` named here is drawn so and not as its line.
+   * Not given, the core's as the window's store holds them, so every bot box's menu dims the same agents.
+   */
+  unable?: readonly UnableAgent[];
   selection: DeskSelection;
   /**
    * A thread's model and effort with where each came from (`DeskThreadPage.choice`), which the slots show by a session
@@ -445,6 +549,8 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
   usage?: { nodes: { agents: AgentUsage[] }[] } | null;
   /** A Hide Bot thread's box (PRD hide-bot-threads D-10, B30): the thread keeps its agent, so only its profile, model and effort change. */
   fixed?: boolean;
+  /** Why a fixed agent cannot change here, a thread's own words when not given. */
+  fixedHint?: string;
   open?: "agent" | "model" | "effort" | null;
   pickFirst?: boolean;
   size?: "desktop" | "phone";
@@ -455,8 +561,12 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
   onEffort: (effort: string) => void;
 }) {
   const { t } = useInterfaceTranslation();
-  const agent = selection.agent === null ? null : agents.find((one) => one.id === selection.agent);
-  if (agent === undefined) throw new Error(`Desk selection names an unknown agent ${selection.agent}`);
+  const held = useUnableAgents();
+  const unable = given ?? held;
+  // An agent Hide does not list, not yet (a page loaded before the agents are read) or no more, is named nowhere: the bar
+  // asks for a pick as with none, and the choice it shows stays its owner's.
+  const agent = selection.agent === null ? null : (agents.find((one) => one.id === selection.agent) ?? null);
+  const pick = pickFirst || (selection.agent !== null && agent === null);
   const picked = (value: string | null): ThreadChoiceValue | undefined => (value === null ? undefined : { value, from: "picked" });
   const slot = (choices: readonly DeskChoice[], value: ThreadChoiceValue | undefined) => shownValue(value, choices, (id) => choices.find((one) => one.id === id)?.label ?? id, t);
   const model = agent ? slot(agent.models, choice ? choice.model : picked(selection.model)) : null;
@@ -464,15 +574,16 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
   const shown = (one: ShownChoice) => one.label ?? t("desk.bar.default");
   const chosenWord = agent ? deskAgentWord(agent) : null;
   // A thread keeps its agent: its menu lists that agent's lines alone (mission-132).
-  const listed = fixed && agent ? [agent] : agents;
+  const listed = fixed && agent ? [agent] : agents.filter((one) => !unable.some((other) => other.id === one.id));
   const { lines, showLeft } = deskAgentLines(listed, usage);
   const chosenProfile = selection.profile ?? null;
   // A profile the machine no longer lists keeps its place as a missing one, never a guessed name (D-12); before the
   // machine's list is read nothing is named yet.
   const chosenListed = chosenProfile === null ? undefined : agent?.profiles?.find((one) => one.id === chosenProfile);
   const chosenName = chosenProfile === null ? null : agent?.profiles === undefined ? "…" : (chosenListed?.name ?? t("agentProfiles.itemGone"));
-  // The chosen profile a bot cannot take says why beside the bar, as its line does (mission-132).
-  const chosenRefused = chosenProfile === null || agent?.profiles === undefined ? null : (chosenListed?.refused ?? (chosenListed ? null : "gone"));
+  // The chosen profile a bot cannot take says why beside the bar, as its line does (mission-132), and so does one
+  // whose agent refused it for its sign-in, which stays pickable.
+  const chosenRefused = chosenProfile === null || agent?.profiles === undefined ? null : !chosenListed ? "gone" : (chosenListed.refused ?? (chosenListed.login_blocked ? "signed_out" : null));
   const label = (one: DeskAgent, name: string | null) => <AgentItemLabel kind={one.id} label={one.label} profile={name} className="truncate" />;
   const fixedOnly = fixed && agent && lines.length === 1;
   const touch = size === "phone";
@@ -492,8 +603,8 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
           <span className="mr-auto min-w-0 truncate text-micro text-warning" data-desk-agent-bar-refused={chosenRefused}>{t(PROFILE_REFUSED[chosenRefused].word)}</span>
         </Hint>
       ) : chosenWord && chosenWord !== "signed_in" && (chosenProfile === null || agent?.state !== "ready") ? <span className="mr-auto min-w-0 truncate"><AgentWord word={chosenWord} data-desk-agent-bar-state={chosenWord} /></span> : null}
-      {fixedOnly ? <BarValue touch={touch} name={t("desk.bar.agent")} hint={t("desk.panel.agentFixed")} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : (
-      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${t("desk.panel.agentFixed")}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent" || pickFirst} picker touch={touch} data-desk-bar="agent" {...(pickFirst ? { "data-desk-bar-pick": "true" } : {})} data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
+      {fixedOnly ? <BarValue touch={touch} name={t("desk.bar.agent")} hint={(fixedHint ?? t("desk.panel.agentFixed"))} data-desk-bar="agent" data-desk-bar-fixed="true">{label(agent, chosenName)}</BarValue> : (
+      <BarMenu name={t("desk.bar.agent")} hint={agent ? `${itemName(t, agent.label, chosenName)}${fixed ? ` · ${(fixedHint ?? t("desk.panel.agentFixed"))}` : ""}` : undefined} value={agent ? label(agent, chosenName) : t("desk.bar.agent")} open={open === "agent" ? true : undefined} highlight={open === "agent" || pick} picker touch={touch} data-desk-bar="agent" {...(pick ? { "data-desk-bar-pick": "true" } : {})} data-desk-bar-item={agent ? deskLineKey(agent.id, chosenProfile) : ""}>
         <DropdownMenuRadioGroup
           value={agent ? deskLineKey(agent.id, chosenProfile) : undefined}
           onValueChange={(value) => {
@@ -508,12 +619,21 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
             const word = deskAgentWord(one);
             const item = (
               <DropdownMenuRadioItem key={key} value={key} disabled={!pickable} indicator="check" trailing={showLeft ? itemLeftWord(t, line.left) : undefined} data-desk-agent={one.id} data-desk-agent-line={key} data-desk-agent-line-left={showLeft ? String(line.left ?? "") : undefined} data-desk-agent-line-refused={line.refused ?? undefined} data-desk-agent-state={one.state} data-desk-agent-word={word ?? "none"}>
-                <AgentItemLabel kind={one.id} label={agentItemName(one.id, showLeft)} profile={line.name} className="truncate" />
+                <AgentItemLabel kind={one.id} label={PROVIDER_KINDS.includes(one.id as ProviderKind) ? agentItemName(one.id as ProviderKind, showLeft) : one.label} profile={line.name} className="truncate" />
               </DropdownMenuRadioItem>
             );
             const hint = line.refused ? PROFILE_REFUSED[line.refused].hint : word ? UNPICKABLE_HINT[word] : undefined;
             return !pickable && hint ? <Hint key={key} label={t(hint)} side="left"><span>{item}</span></Hint> : item;
           })}
+          {fixed ? null : unable.map((one) => (
+            <Hint key={`unable:${one.id}`} label={one.reason} side="left">
+              <span>
+                <DropdownMenuRadioItem value={`unable:${one.id}`} disabled indicator="check" data-desk-agent={one.id} data-desk-agent-unable={one.id}>
+                  <AgentItemLabel kind={one.id} label={one.label} profile={null} className="truncate" />
+                </DropdownMenuRadioItem>
+              </span>
+            </Hint>
+          ))}
         </DropdownMenuRadioGroup>
       </BarMenu>
       )}
@@ -531,6 +651,9 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
     </div>
   );
 }
+
+/** An agent a definition file adds that a bot's agent menu lists dimmed, with why it cannot talk (mission-164). */
+export type UnableAgent = { id: string; label: string; reason: string };
 
 /** A slot of the bar that shows its value and cannot be changed here, with why on hover; no chevron, since it opens nothing. */
 function BarValue({ name, hint, touch = false, first = false, children, ...data }: { name: string; hint: string; touch?: boolean; /** Gives way before the others, as `BarMenu`'s. */ first?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {

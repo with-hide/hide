@@ -243,6 +243,8 @@ fn write_latest<T>(
 /// line there: nothing else is written until the next save tries what
 /// waits again, in the same tiers.
 pub(crate) struct LatestFiles<T: Send + 'static> {
+    companions: Companions<T>,
+    committed: fn(&T),
     thread: &'static str,
     component: &'static str,
     subject: &'static str,
@@ -253,6 +255,10 @@ pub(crate) struct LatestFiles<T: Send + 'static> {
     #[cfg(test)]
     refuse_start: std::sync::atomic::AtomicBool,
 }
+
+/// Work on files owned by a leaf, on the same writer before the leaf is
+/// replaced or removed. A failure keeps the leaf and stops the same queue.
+type Companions<T> = fn(&Path, Option<&T>) -> Result<(), String>;
 
 /// Where a file of a [`LatestFiles`] is written among the files waiting.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -467,6 +473,8 @@ impl<T: Send + 'static> LatestFiles<T> {
             component,
             subject,
             encode,
+            companions: |_, _| Ok(()),
+            committed: |_| {},
             shared: Arc::new(KeyedShared {
                 keyed: Mutex::new(Keyed {
                     queue: Vec::new(),
@@ -480,6 +488,13 @@ impl<T: Send + 'static> LatestFiles<T> {
             #[cfg(test)]
             refuse_start: std::sync::atomic::AtomicBool::new(false),
         }
+    }
+
+    /// Acknowledge the companion work only after the owning file is replaced.
+    pub(crate) fn with_companions(mut self, companions: Companions<T>, committed: fn(&T)) -> Self {
+        self.committed = committed;
+        self.companions = companions;
+        self
     }
 
     /// Queues `value` to replace `path`, in its `tier`: a value of the same
@@ -554,6 +569,8 @@ impl<T: Send + 'static> LatestFiles<T> {
             let _ = finished.join();
         }
         let shared = Arc::clone(&self.shared);
+        let companions = self.companions;
+        let committed = self.committed;
         let (component, subject, encode) = (self.component, self.subject, self.encode);
         #[cfg(test)]
         let refused = self.refuse_start.load(std::sync::atomic::Ordering::Relaxed);
@@ -564,7 +581,9 @@ impl<T: Send + 'static> LatestFiles<T> {
         } else {
             std::thread::Builder::new()
                 .name(self.thread.to_owned())
-                .spawn(move || write_each(&shared, component, subject, encode))
+                .spawn(move || {
+                    write_each(&shared, component, subject, encode, companions, committed)
+                })
         };
         match started {
             Ok(handle) => {
@@ -610,6 +629,8 @@ fn write_each<T>(
     component: &str,
     subject: &str,
     encode: fn(&T) -> Result<Vec<u8>, String>,
+    companions: Companions<T>,
+    committed: fn(&T),
 ) {
     loop {
         let waiting = {
@@ -628,15 +649,15 @@ fn write_each<T>(
             }
         };
         let path = &waiting.path;
-        let done = match &waiting.value {
-            Some(value) => write(path, value, encode),
+        let done = companions(path, waiting.value.as_ref()).and_then(|()| match &waiting.value {
+            Some(value) => write(path, value, encode).map(|()| committed(value)),
             None => match std::fs::remove_file(path) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     Err(format!("could not be removed: {error}"))
                 }
                 _ => Ok(()),
             },
-        };
+        });
         let mut keyed = shared.keyed.lock().unwrap_or_else(PoisonError::into_inner);
         keyed.writing = None;
         if let Err(reason) = done {
@@ -678,7 +699,11 @@ fn write<T>(
     value: &T,
     encode: fn(&T) -> Result<Vec<u8>, String>,
 ) -> Result<(), String> {
-    let bytes = encode(value)?;
+    write_bytes(path, &encode(value)?)
+}
+
+/// A companion file uses the same private replacement as its root.
+pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if let Some(parent) = path
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
@@ -686,7 +711,7 @@ fn write<T>(
         hide_platform::fs::private::create_dir_all(parent)
             .map_err(|error| format!("folder could not be prepared: {error}"))?;
     }
-    hide_platform::fs::atomic::write_file(path, &bytes, hide_platform::fs::Access::Private)
+    hide_platform::fs::atomic::write_file(path, bytes, hide_platform::fs::Access::Private)
         .map(|_| ())
         .map_err(|error| format!("could not be replaced: {error}"))
 }
@@ -712,29 +737,66 @@ pub(crate) fn set_aside(path: &Path, now_unix_ms: u64) -> Result<PathBuf, String
         .and_then(|name| name.to_str())
         .ok_or("has no file name")?;
     let aside = path.with_file_name(format!("{name}.unreadable-{now_unix_ms}"));
+    if aside.try_exists().map_err(|error| error.to_string())? {
+        return Err("a preserved file already has this name".into());
+    }
     std::fs::rename(path, &aside).map_err(|error| format!("could not be set aside: {error}"))?;
     Ok(aside)
+}
+
+/// What a read held to a cap came to.
+pub(crate) enum Capped {
+    Missing,
+    /// It holds more than the cap, this much when it was last measured.
+    Over(u64),
+    /// It could not be read past `bytes`.
+    Failed {
+        reason: String,
+        bytes: u64,
+    },
+    Bytes(Vec<u8>),
 }
 
 /// The file's bytes, or `None` when there is no file; a file past `cap` is
 /// refused rather than read.
 pub(crate) fn read_capped(path: &Path, cap: u64) -> Result<Option<Vec<u8>>, String> {
+    match read_within(path, cap) {
+        Capped::Missing => Ok(None),
+        Capped::Over(length) => Err(format!("is {length} bytes, past the {cap} byte cap")),
+        Capped::Failed { reason, .. } => Err(reason),
+        Capped::Bytes(bytes) => Ok(Some(bytes)),
+    }
+}
+
+/// [`read_capped`], saying each outcome apart and what it cost. The open
+/// file is measured and the read itself held to the cap, so one that grows
+/// or is replaced meanwhile costs no more.
+pub(crate) fn read_within(path: &Path, cap: u64) -> Capped {
+    let failed = |reason: String, bytes: usize| Capped::Failed {
+        reason,
+        bytes: bytes as u64,
+    };
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("could not be opened: {error}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Capped::Missing,
+        Err(error) => return failed(format!("could not be opened: {error}"), 0),
     };
-    let length = file
-        .metadata()
-        .map_err(|error| format!("could not be measured: {error}"))?
-        .len();
+    let length = match file.metadata() {
+        Ok(file) => file.len(),
+        Err(error) => return failed(format!("could not be measured: {error}"), 0),
+    };
     if length > cap {
-        return Err(format!("is {length} bytes, past the {cap} byte cap"));
+        return Capped::Over(length);
     }
     let mut bytes = Vec::with_capacity(length as usize);
-    std::io::Read::read_to_end(&mut std::io::Read::take(file, cap), &mut bytes)
-        .map_err(|error| format!("could not be read: {error}"))?;
-    Ok(Some(bytes))
+    let mut file = std::io::Read::take(file, cap.saturating_add(1));
+    if let Err(error) = std::io::Read::read_to_end(&mut file, &mut bytes) {
+        return failed(format!("could not be read: {error}"), bytes.len());
+    }
+    if bytes.len() as u64 > cap {
+        return Capped::Over(bytes.len() as u64);
+    }
+    Capped::Bytes(bytes)
 }
 
 #[cfg(test)]

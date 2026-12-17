@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { initializeInterfaceI18n } from "./i18n/instance";
 import type { DeskThreadChildSession, Mission, MissionNode } from "./snapshot";
+import { rowWords } from "./talkLines";
+import type { DeskThreadRow } from "./snapshot";
 import { childHold, childMissionLine, childProgress, childSessionsLine } from "./threadChildWork";
 
 // Operator decision 2026-12-10 (child-working-9 B): what the lines under a bot thread's reply bar read of its missions
@@ -57,5 +59,26 @@ describe("a bot thread's sessions line", () => {
     expect(t(childHold(session("a", { ask: "approval" }))!)).toBe("Waiting for approval");
     expect(t(childHold(session("a", { ask: "blocked" }))!)).toBe("Blocked");
     expect(childHold(session("a"))).toBeNull();
+  });
+});
+
+// Contract B19 (drawing 01): where a thread has one line for it, its resting bot's line says what its work does.
+describe("a thread's one line while its missions or sessions work", () => {
+  const row = (extra: Partial<DeskThreadRow>) => ({ number: 1, title: "t", agent: "claude", state: "working", mark: "waiting", mark_read: false, blocked: null, wait: null, unread: false, preview: { kind: "text", text: "Handed it on" }, summary: null, ...extra }) as DeskThreadRow;
+  const say = (one: DeskThreadRow, held: Mission | null = null) => rowWords(one, { ask: null, resting: null, live: null, agent: "Claude Code", jobs: {}, mission: held }, t);
+
+  it("is the mission's steps and what it does now, before its sessions", () => {
+    const work = { missions: ["mission-1"], sessions: [session("a")] };
+    expect(say(row({ child_work: work }), mission({ nodes: NODES }))).toEqual({ tone: "quiet", text: "Mission 1/4 · API 1 more", turn: null });
+  });
+
+  it("is the first session, what it waits for and how many more", () => {
+    expect(say(row({ child_work: { sessions: [session("Screen", { ask: "approval" }), session("Tests"), session("Docs")] } })).text).toBe(`Screen · ${t("desk.list.child.hold.approval")} 2 more`);
+  });
+
+  it("is its reply once nothing works, while its bot answers the answer, and an unread reply before its work", () => {
+    expect(say(row({ state: "done" })).text).toBe("Handed it on");
+    expect(say(row({ state: "thinking", child_work: { sessions: [session("a")] } })).turn).toMatchObject({ phase: "thinking" });
+    expect(say(row({ mark: "done", unread: true, child_work: { sessions: [session("a")] } }))).toMatchObject({ tone: "read", text: "Handed it on" });
   });
 });

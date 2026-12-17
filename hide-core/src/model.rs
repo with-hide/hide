@@ -1460,6 +1460,12 @@ pub struct KitSnapshot {
     /// session of the cell's column that was running when the change landed
     /// still is.
     pub store_new_session: Vec<StoreCellRef>,
+    /// The agents definition files add that the machine's record keeps
+    /// switched off (`hide_kit::KitReport::added_off`), which Hide Bot reads
+    /// on the core's own machine; a screen reads each one's switch from
+    /// `status.agent_definitions.added`.
+    #[serde(skip)]
+    pub added_off: Vec<String>,
 }
 
 /// One cell of the store's table: an item and a column of its kind.
@@ -1997,6 +2003,7 @@ impl KitSnapshot {
             profiles: None,
             store: report.store.clone(),
             store_new_session: Vec::new(),
+            added_off: report.added_off.clone(),
         };
         snapshot.judge_reinstall();
         snapshot
@@ -4128,6 +4135,11 @@ pub enum PaneConnectionReason {
     /// whose read reports turns. Neither Settings nor Reopen fixes it; a new
     /// session does.
     SessionUnreadable,
+    /// The agent moved its conversation to its own background session,
+    /// outside the pane (Claude Code's `/bg` or `←`), so no letter reaches
+    /// it (with-hide/hide#4066). Resuming the session in the pane brings it
+    /// back; Reopen is not offered, since the background session runs on.
+    InBackground,
 }
 
 /// What a Reopen of a not connected pane is doing.
@@ -5540,7 +5552,7 @@ impl RightPanelSection {
 }
 
 /// Explicit interface languages shared by every client of this core.
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Deserialize, Serialize)]
 pub enum InterfaceLanguage {
     #[serde(rename = "en")]
     English,
@@ -5697,6 +5709,19 @@ pub enum DetailItem {
     Record {
         session: crate::links::ledger::SessionIdentity,
     },
+    /// A session itself, its terminal or its conversation, opened beside the
+    /// session or the mission it was pressed in, which stays where it is
+    /// (operator decision 2026-12-15). Named by its terminal, which a move to
+    /// another tab keeps, with the native session it ran last, which finds it
+    /// again in another terminal and is the record the tab turns into once
+    /// the session is gone; the core keeps both current
+    /// (`Runtime::settle_session_cards`).
+    Session {
+        device_id: String,
+        terminal_id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<crate::links::ledger::SessionIdentity>,
+    },
     /// A Conductor's mission map, opened from wherever a mission is pressed
     /// outside the mission screen's table (operator decision 2026-11-09,
     /// replacing PRD mission-screen D-09).
@@ -5730,6 +5755,29 @@ pub enum DetailItem {
     /// fixed there (no close, no move, never stored), drawn from the
     /// `automations` section (operator choice 2026-11-24).
     AutomationRun { automation: String, run: u64 },
+}
+
+impl DetailItem {
+    /// Whether the two are one card, which a checkout holds once: a session by
+    /// its terminal, whichever native session each was last told of, and every
+    /// other card by what it names.
+    pub fn same_card(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Session {
+                    device_id,
+                    terminal_id,
+                    ..
+                },
+                Self::Session {
+                    device_id: other_device,
+                    terminal_id: other_terminal,
+                    ..
+                },
+            ) => device_id == other_device && terminal_id == other_terminal,
+            _ => self == other,
+        }
+    }
 }
 
 /// The cards an older build's 보기 slot kept for one pane, waiting to move
@@ -8991,6 +9039,57 @@ pub struct AgentDefinitionsSnapshot {
     /// names by their own definitions.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub copies: Vec<CopiedDefinitionSnapshot>,
+    /// Settings › Agents' 직접 추가 (mission-164): each agent a definition
+    /// file adds beside the catalog's, in the catalog's order, as
+    /// `runtime/agent_definitions.rs` says which are listed.
+    pub added: Vec<AddedAgentSnapshot>,
+    /// Each added agent's picture by its id, a `data:` address; one whose
+    /// file names none, or whose picture could not be used, has no entry
+    /// and is drawn with the neutral mark.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub logos: std::collections::BTreeMap<String, String>,
+    /// The names of the files 빼기 moved aside into `~/.hide/agents/removed`,
+    /// one per name, the newest first, as the last folder read found them,
+    /// each listed with 되돌리기, which outlasts a restart: at most 64,
+    /// `set_aside_total` counting them all.
+    pub set_aside: Vec<String>,
+    pub set_aside_total: usize,
+}
+
+/// One agent a definition file adds, as Settings › Agents lists it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AddedAgentSnapshot {
+    pub id: String,
+    /// Its definition's `name`.
+    pub name: String,
+    /// The operator's file's name in the agent folder; none for a file that
+    /// ships with Hide.
+    pub file: Option<String>,
+    /// That file's whole path on the core's machine, which 파일 열기 opens.
+    pub path: Option<String>,
+    /// How Hide Bot talks to it, for a file that names `[acp]`; none for
+    /// one that does not, which Hide Bot cannot talk to.
+    pub talk: Option<AddedTalkSnapshot>,
+    /// Hide Bot lists and starts it: on unless the operator switched it
+    /// off here, which the core's machine's kit record keeps
+    /// (`hide_kit::KitReport::added_off`); always on for one with no
+    /// `talk`, which has no switch.
+    pub on: bool,
+}
+
+/// How an added agent's test went: the same answer `hide agent catalog`
+/// gives in its row's `acp`.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+pub struct AddedTalkSnapshot {
+    /// `passed`, `failed`, `pending` or `untested`.
+    pub test: &'static str,
+    /// Why a `failed` test did not pass, in the agent's or the session's
+    /// own words; for an `untested` one, the program `program_missing`
+    /// names.
+    pub reason: Option<String>,
+    /// Why an `untested` one was not run, for the screen to word:
+    /// `bot_off`, `program_missing`, `switched_off` or `no_acp`.
+    pub cause: Option<&'static str>,
 }
 
 /// A copy (`based_on`) of a built-in agent, as the snapshot and the phone's
@@ -9007,6 +9106,8 @@ pub struct CopiedDefinitionSnapshot {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct RejectedDefinitionSnapshot {
     pub file: String,
+    /// The file's whole path on the core's machine, which 파일 열기 opens.
+    pub path: String,
     /// One line that starts with the file's name.
     pub reason: String,
 }
@@ -11366,6 +11467,7 @@ mod wire_enum_tests {
             PaneConnectionReason::SetupNeeded,
             PaneConnectionReason::UpdateAgent,
             PaneConnectionReason::SessionUnreadable,
+            PaneConnectionReason::InBackground,
         ];
         for variant in reasons {
             match variant {
@@ -11373,7 +11475,8 @@ mod wire_enum_tests {
                 | PaneConnectionReason::StartedBeforeHide
                 | PaneConnectionReason::SetupNeeded
                 | PaneConnectionReason::UpdateAgent
-                | PaneConnectionReason::SessionUnreadable => {}
+                | PaneConnectionReason::SessionUnreadable
+                | PaneConnectionReason::InBackground => {}
             }
         }
         assert_wire(&contract, "pane_connection_reason", &reasons);
@@ -12417,6 +12520,11 @@ mod wire_enum_tests {
             DetailItem::Record {
                 session: session.clone(),
             },
+            DetailItem::Session {
+                device_id: "mac".into(),
+                terminal_id: "t".into(),
+                session: Some(session.clone()),
+            },
             DetailItem::Mission {
                 mission: "mission-1".into(),
             },
@@ -12445,6 +12553,7 @@ mod wire_enum_tests {
             match item {
                 DetailItem::PullRequest { .. }
                 | DetailItem::Record { .. }
+                | DetailItem::Session { .. }
                 | DetailItem::Mission { .. }
                 | DetailItem::Worktrees { .. }
                 | DetailItem::Cost { .. }
@@ -12829,10 +12938,13 @@ mod wire_enum_tests {
         );
         checked.insert("device_sign_in_kind");
 
+        // The kinds with a declared route, which every shipped page was
+        // built with; a kind a definition file adds is its file's id and
+        // is no part of the contract (mission-164).
         assert_wire(
             &contract,
             "desk_agent",
-            &hide_desk::AdapterId::all().collect::<Vec<_>>(),
+            &hide_desk::AdapterId::builtins().collect::<Vec<_>>(),
         );
         checked.insert("desk_agent");
         let states = [
@@ -12938,6 +13050,9 @@ mod wire_enum_tests {
                 DeskNotice::TurnFailed,
                 DeskNotice::AttachmentsGone,
                 DeskNotice::CommandLeftOut,
+                DeskNotice::RestartInRoom,
+                DeskNotice::SwitchFailed,
+                DeskNotice::HistoryGap,
             ],
         );
         checked.insert("desk_notice");

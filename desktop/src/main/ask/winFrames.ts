@@ -5,7 +5,9 @@
 // agent-desktop exposes it, so the app asks the system's own PowerShell once
 // per press for the listed windows (no new dependency), in parallel with the
 // read and bounded by a deadline; only the bundle waits for it. A window it
-// gave no frame for keeps the list's bounds, and the bundle says so.
+// gave no frame for keeps the list's bounds, and the bundle says so. The same
+// read says which windows stand always on top, which the list puts before the
+// app in front.
 
 import type { AdRect } from "./agentDesktop";
 import { SerialChild } from "./serial";
@@ -16,20 +18,20 @@ export const FRAMES_DEADLINE_MS = 4_000;
 export const MAX_FRAMES = 24;
 
 /**
- * Prints `{"<hwnd>":[x,y,width,height]}` for each window handle given, in
- * physical pixels: the process is made DPI aware first, as agent-desktop's
+ * Prints `{"<hwnd>":[x,y,width,height,topmost]}` for each window handle given, in
+ * physical pixels, `topmost` 1 for a window that stands always on top (`WS_EX_TOPMOST`): the process is made DPI aware first, as agent-desktop's
  * own reads are. DWMWA_EXTENDED_FRAME_BOUNDS is attribute 9.
  */
-export const FRAME_FUNCTION = "function Get-HideFrame($r) { ,@($r.L, $r.T, ($r.R - $r.L), ($r.B - $r.T)) }";
+export const FRAME_FUNCTION = "function Get-HideFrame($r, $t) { ,@($r.L, $r.T, ($r.R - $r.L), ($r.B - $r.T), $t) }";
 
 export const FRAMES_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   // Each subtraction in its own parentheses: PowerShell binds the comma before `-`, so `$r.R - $r.L` inside a list subtracts from an array.
   FRAME_FUNCTION,
-  "Add-Type -Namespace HideAsk -Name Dwm -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); [DllImport(\"dwmapi.dll\")] public static extern int DwmGetWindowAttribute(System.IntPtr h, int a, out RECT r, int s); public struct RECT { public int L, T, R, B; }'",
+  "Add-Type -Namespace HideAsk -Name Dwm -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware(); [DllImport(\"dwmapi.dll\")] public static extern int DwmGetWindowAttribute(System.IntPtr h, int a, out RECT r, int s); [DllImport(\"user32.dll\")] public static extern int GetWindowLong(System.IntPtr h, int i); public struct RECT { public int L, T, R, B; }'",
   "[HideAsk.Dwm]::SetProcessDPIAware() | Out-Null",
   "$out = @{}",
-  "foreach ($h in $args) { $r = New-Object HideAsk.Dwm+RECT; if ([HideAsk.Dwm]::DwmGetWindowAttribute([System.IntPtr][long]$h, 9, [ref]$r, 16) -eq 0) { $out[[string]$h] = Get-HideFrame $r } }",
+  "foreach ($h in $args) { $r = New-Object HideAsk.Dwm+RECT; if ([HideAsk.Dwm]::DwmGetWindowAttribute([System.IntPtr][long]$h, 9, [ref]$r, 16) -eq 0) { $out[[string]$h] = Get-HideFrame $r ([int](([HideAsk.Dwm]::GetWindowLong([System.IntPtr][long]$h, -20) -band 8) -ne 0)) } }",
   "$out | ConvertTo-Json -Compress",
 ].join("; ");
 
@@ -44,22 +46,27 @@ export function handleOf(id: string): string | null {
   return /^w-(\d+)$/.exec(id)?.[1] ?? null;
 }
 
-/** The frames PowerShell printed, by agent-desktop window id; frames that are not four whole numbers with a size are left out. */
-export function parseFrames(stdout: string): Map<string, AdRect> {
-  const frames = new Map<string, AdRect>();
+/** What one read gives: each window's visible frame, and the windows that stand always on top, by agent-desktop window id. */
+export type FramesRead = { frames: Map<string, AdRect>; topmost: Set<string> };
+
+/** The frames PowerShell printed; frames that are not four whole numbers with a size and a topmost mark are left out. */
+export function parseFrames(stdout: string): FramesRead {
+  const read: FramesRead = { frames: new Map(), topmost: new Set() };
   let value: unknown;
   try {
     value = JSON.parse(stdout.trim() || "{}");
   } catch {
-    return frames;
+    return read;
   }
-  if (typeof value !== "object" || value === null) return frames;
+  if (typeof value !== "object" || value === null) return read;
   for (const [handle, rect] of Object.entries(value)) {
-    if (!Array.isArray(rect) || rect.length !== 4 || !rect.every((n) => Number.isInteger(n))) continue;
-    const [x, y, width, height] = rect as number[];
-    if (width! > 0 && height! > 0) frames.set(`w-${handle}`, { x: x!, y: y!, width: width!, height: height! });
+    if (!Array.isArray(rect) || rect.length !== 5 || !rect.every((n) => Number.isInteger(n))) continue;
+    const [x, y, width, height, topmost] = rect as number[];
+    if (width! <= 0 || height! <= 0) continue;
+    read.frames.set(`w-${handle}`, { x: x!, y: y!, width: width!, height: height! });
+    if (topmost === 1) read.topmost.add(`w-${handle}`);
   }
-  return frames;
+  return read;
 }
 
 export class WindowFrames {
@@ -72,16 +79,16 @@ export class WindowFrames {
   }
 
   /**
-   * The visible frames of the windows agent-desktop names, or an empty map
+   * The visible frames of the windows agent-desktop names and those standing always on top, or none
    * when PowerShell gave none in time; a read still running for an earlier
    * pick is waited for (it was cancelled when that pick ended), never skipped.
    */
-  async read(ids: readonly string[]): Promise<Map<string, AdRect>> {
+  async read(ids: readonly string[]): Promise<FramesRead> {
     const handles = ids.map(handleOf).filter((handle): handle is string => handle !== null).slice(0, MAX_FRAMES);
-    if (handles.length === 0) return new Map();
+    if (handles.length === 0) return { frames: new Map(), topmost: new Set() };
     // `-Command` passes no arguments to its text, so the script is a block called with the handles (digits only).
     const result = await this.child.run("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", framesCommand(handles)], FRAMES_DEADLINE_MS, this.env).catch(() => null);
-    return result && result.code === 0 && !result.truncated ? parseFrames(result.stdout) : new Map();
+    return result && result.code === 0 && !result.truncated ? parseFrames(result.stdout) : { frames: new Map(), topmost: new Set() };
   }
 
   /** The pick ended: the read in flight, if any, ends. */

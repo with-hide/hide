@@ -10,6 +10,12 @@ use std::thread::{self, JoinHandle};
 const CATALOG_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
 /// How often the catalog asks the core again while a read is on its way.
 const CATALOG_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+/// Whether a catalog answer says something it reads is still on its way: the
+/// model lists, or the test of an agent a definition file adds.
+fn catalog_pending(answer: &serde_json::Value) -> bool {
+    answer["models_read_pending"] == true || answer["acp_tests_pending"] == true
+}
 /// How long the one ask of a paired machine's own catalog waits for its
 /// answer: that machine's own `CATALOG_WAIT` and the trip both ways, under
 /// the 20 s the command waits for the daemon (`workspace_cli`).
@@ -38,14 +44,22 @@ use crate::terminal_hub::TerminalHub;
 
 pub type SnapshotReply = hide_core::SnapshotDeltaPayload;
 
-/// What a hook's answer is read from: Memory's scope or why there is none,
-/// the open questions' when the hook asks at a prompt, and the Project's
-/// other sessions' when it starts a session.
+/// What a hook's answer is read from: Memory's scopes, the open questions'
+/// when the hook asks at a prompt, and the Project's other sessions' when it
+/// starts a session.
 pub type HookScope = (
-    Result<hide_core::memory_hook::Scope, &'static str>,
+    MemoryScopes,
     Option<hide_core::links::agent_asks::GiveScope>,
     Option<hide_core::links::session_brief::BriefScope>,
 );
+
+/// The Memories a hook's answer is read from: its project's, or why there is
+/// none, and for a Hide Bot seat whose bot's Memory is on, the bot's own,
+/// given beside it (ADR 0068).
+pub struct MemoryScopes {
+    pub project: Result<hide_core::memory_hook::Scope, &'static str>,
+    pub bot: Option<hide_core::memory_hook::Scope>,
+}
 
 /// A page's parts as the core addressed them, and where the sessions they
 /// and the page's letters name run (`Core::thread_sessions`).
@@ -153,7 +167,7 @@ enum Command {
         reply: Sender<Result<hide_core::ExecAsk, &'static str>>,
     },
     /// A read of the operator's agent definition folder, made off the owner
-    /// thread with the development switch on.
+    /// thread.
     AgentDefinitions {
         home: std::path::PathBuf,
         read: Result<hide_agent_adapter::definition::Catalog, String>,
@@ -195,11 +209,23 @@ enum Command {
         device: String,
         caller: String,
         command: hide_core::DeskThreadCommand,
-        reply: Sender<Result<serde_json::Value, String>>,
+        reply: Sender<Result<hide_core::DeskThreadAnswer, String>>,
     },
     DeskTalk {
         caller: String,
         send: hide_core::DeskThreadSend,
+        reply: Sender<Result<serde_json::Value, String>>,
+    },
+    DeskCallerConversation {
+        caller: String,
+        reply: Sender<Option<hide_core::DeskCallerConversation>>,
+    },
+    DeskScreenAsk {
+        device: String,
+        caller: String,
+        id: String,
+        host: String,
+        ask: hide_core::ScreenAsk,
         reply: Sender<Result<serde_json::Value, String>>,
     },
     Automation {
@@ -211,6 +237,9 @@ enum Command {
     },
     AutomationsOn {
         reply: Sender<Arc<std::sync::atomic::AtomicBool>>,
+    },
+    BotRelayDemand {
+        reply: Sender<tokio::sync::watch::Receiver<hide_core::access::BotRelayDemand>>,
     },
     AgentSleep {
         device_id: String,
@@ -482,6 +511,9 @@ pub struct CoreHandle {
     /// Whether any automation is on: the daemon skips its idle exit while
     /// one is (PRD automations D-19), read without the owner thread.
     automations_on: Arc<std::sync::atomic::AtomicBool>,
+    /// What the bots want of the relay and of the idle exit, watched by
+    /// Mobile without waiting on the owner thread.
+    bot_relay_demand: tokio::sync::watch::Receiver<hide_core::access::BotRelayDemand>,
 }
 
 /// The core's owner thread and this machine's terminal service, which
@@ -572,6 +604,27 @@ impl CoreHandle {
             })))
             .map_err(|_| "delivery_unavailable".to_owned())?;
         result.recv().map_err(|_| "delivery_unavailable".to_owned())
+    }
+
+    /// Hands each settled screen question to `callback`, off the owner
+    /// thread's lock (`Core::on_screen_answer`, mission-156 takeover).
+    pub fn on_screen_answer(
+        &self,
+        callback: impl Fn(hide_core::ScreenAnswer) + Send + Sync + 'static,
+    ) {
+        let _ = self.on_owner(move |core| core.on_screen_answer(callback));
+    }
+
+    /// Takes down the screen questions still waiting (`Core::desk_withdraw_screen_asks`).
+    pub fn desk_withdraw_screen_asks(&self, live: Vec<String>, before_ms: u64) -> usize {
+        self.on_owner(move |core| core.desk_withdraw_screen_asks(&live, before_ms))
+            .unwrap_or(0)
+    }
+
+    /// Takes down screen request `id`'s question (`Core::desk_withdraw_screen_ask`).
+    pub fn desk_withdraw_screen_ask(&self, id: String) -> usize {
+        self.on_owner(move |core| core.desk_withdraw_screen_ask(&id))
+            .unwrap_or(0)
     }
 
     /// Gives the core its connection to the other machines' cores.
@@ -932,10 +985,12 @@ impl CoreHandle {
     }
 
     /// `hide agent catalog`, read on the owner thread. While the core says a
-    /// read of the model lists is on its way, the answer is asked again
+    /// read of the model lists, or the test of an agent a definition file
+    /// adds, is on its way (`catalog_pending`), the answer is asked again
     /// every `CATALOG_POLL` until it landed or `CATALOG_WAIT` is over, off
     /// the owner thread and the runtime lock; the last ask says the wait is
-    /// over, so an unread list is answered as `models_read_timeout`.
+    /// over, so an unread list is answered as `models_read_timeout` and a
+    /// test still running as `pending`.
     #[allow(clippy::disallowed_methods)] // a production wait for the core's read, bounded by CATALOG_WAIT
     pub fn agent_catalog(
         &self,
@@ -954,7 +1009,7 @@ impl CoreHandle {
                 // machine waits for its own model read (with-hide/hide#3747).
                 hide_core::core_calls::Catalog::Asked(ask) => return ask.run(CATALOG_ASK_WITHIN),
             };
-            if timed_out || answer["models_read_pending"] != true {
+            if timed_out || !catalog_pending(&answer) {
                 return Ok(answer);
             }
             std::thread::sleep(
@@ -974,7 +1029,7 @@ impl CoreHandle {
             let timed_out = std::time::Instant::now() >= deadline;
             let asked = key.to_owned();
             let answer = self.on_owner(move |core| core.core_catalog(&asked, timed_out))??;
-            if timed_out || answer["models_read_pending"] != true {
+            if timed_out || !catalog_pending(&answer) {
                 return Ok(answer);
             }
             std::thread::sleep(
@@ -991,7 +1046,8 @@ impl CoreHandle {
         command: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         let asked = key.to_owned();
-        self.on_owner(move |core| core.core_project(&asked, &command))?
+        self.on_owner(move |core| core.core_project(&asked, &command))??
+            .run()
     }
 
     /// Read the operator's agent definition folder here, off the owner
@@ -1162,6 +1218,48 @@ impl CoreHandle {
             .settle()
     }
 
+    /// The Hide Bot thread a Desk seat caller runs in, the window its
+    /// conversation was last asked over with the hotkey (`hide app`'s
+    /// default window) and the turn it runs.
+    pub fn desk_caller_conversation(
+        &self,
+        caller: &str,
+    ) -> Option<hide_core::DeskCallerConversation> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskCallerConversation {
+                caller: caller.to_owned(),
+                reply,
+            })
+            .ok()?;
+        result.recv().ok().flatten()
+    }
+
+    /// Hide's question for using the screen, on the caller's thread
+    /// (`hide_core::Core::desk_thread_screen_ask`).
+    pub fn desk_thread_screen_ask(
+        &self,
+        device: &str,
+        caller: &str,
+        (id, host): (&str, &str),
+        ask: hide_core::ScreenAsk,
+    ) -> Result<serde_json::Value, String> {
+        let (reply, result) = mpsc::channel();
+        self.commands
+            .send(Command::DeskScreenAsk {
+                device: device.to_owned(),
+                caller: caller.to_owned(),
+                id: id.to_owned(),
+                host: host.to_owned(),
+                ask,
+                reply,
+            })
+            .map_err(|_| "desk_thread_unavailable".to_owned())?;
+        result
+            .recv()
+            .map_err(|_| "desk_thread_unavailable".to_owned())?
+    }
+
     /// `hide thread list|read|ask`, answered on the core's owner thread; an
     /// ask is judged by the caller that runs it.
     pub fn desk_thread_command(
@@ -1181,7 +1279,8 @@ impl CoreHandle {
             .map_err(|_| "desk_thread_unavailable".to_owned())?;
         result
             .recv()
-            .map_err(|_| "desk_thread_unavailable".to_owned())?
+            .map_err(|_| "desk_thread_unavailable".to_owned())??
+            .settle()
     }
 
     /// An outside connection's post or reply (`hide bot send|reply`),
@@ -1226,6 +1325,13 @@ impl CoreHandle {
     pub fn automations_on(&self) -> bool {
         self.automations_on
             .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// What the bots want of the relay and of the idle exit.
+    pub fn bot_relay_demand(
+        &self,
+    ) -> tokio::sync::watch::Receiver<hide_core::access::BotRelayDemand> {
+        self.bot_relay_demand.clone()
     }
 
     /// One call for an external tool (PRD hide-external-control): its
@@ -1459,6 +1565,14 @@ impl CoreHandle {
             rx.recv()
                 .map_err(|_| "core owner thread dropped the automations flag".to_owned())?
         };
+        let bot_relay_demand = {
+            let (reply, rx) = mpsc::channel();
+            command_tx
+                .send(Command::BotRelayDemand { reply })
+                .map_err(|_| "core owner thread is gone".to_owned())?;
+            rx.recv()
+                .map_err(|_| "core owner thread dropped the bot relay demand channel".to_owned())?
+        };
         let handle = Self {
             node,
             commands: command_tx,
@@ -1472,6 +1586,7 @@ impl CoreHandle {
             holders: pane_holders,
             running: Mutex::new(Some(Running { thread, local })),
             automations_on,
+            bot_relay_demand,
         };
         handle.read_agent_definitions();
         Ok(handle)
@@ -1956,7 +2071,16 @@ impl CoreHandle {
         deadline: std::time::Instant,
     ) -> HookScope {
         let (reply, rx) = mpsc::channel();
-        let failed = |reason| (Err(reason), None, None);
+        let failed = |reason| {
+            (
+                MemoryScopes {
+                    project: Err(reason),
+                    bot: None,
+                },
+                None,
+                None,
+            )
+        };
         if self
             .commands
             .send(Command::MemoryScope {
@@ -2320,7 +2444,12 @@ fn owner_loop(
         None => devices,
     };
     let analytics = crate::env::product_analytics_token().and_then(|token| {
-        match crate::product_analytics::Worker::start(home.as_deref(), &state_dir, token) {
+        match crate::product_analytics::Worker::start(
+            &crate::cli::RELEASE,
+            home.as_deref(),
+            &state_dir,
+            token,
+        ) {
             Ok(worker) => worker,
             Err(reason) => {
                 hide_core::diagnostic!(
@@ -2497,10 +2626,14 @@ fn owner_loop(
                 reply,
             } => {
                 let _ = reply.send(match command {
-                    hide_core::DeskThreadCommand::Ask { .. } => {
-                        core.desk_thread_ask(&device, &caller, &command)
-                    }
-                    _ => core.desk_thread_command(&caller, &command),
+                    hide_core::DeskThreadCommand::Open { .. }
+                    | hide_core::DeskThreadCommand::Stop { .. } => core
+                        .desk_delegate(&device, &caller, &command)
+                        .map(hide_core::DeskThreadAnswer::ready),
+                    hide_core::DeskThreadCommand::Ask { .. } => core
+                        .desk_thread_ask(&device, &caller, &command)
+                        .map(hide_core::DeskThreadAnswer::ready),
+                    _ => core.desk_thread_command(&device, &caller, &command),
                 });
             }
             Command::DeskTalk {
@@ -2509,6 +2642,20 @@ fn owner_loop(
                 reply,
             } => {
                 let _ = reply.send(core.desk_thread_talk(&caller, send));
+            }
+            Command::DeskCallerConversation { caller, reply } => {
+                let _ = reply.send(core.desk_caller_conversation(&caller));
+            }
+            Command::DeskScreenAsk {
+                device,
+                caller,
+                id,
+                host,
+                ask,
+                reply,
+            } => {
+                let _ =
+                    reply.send(core.desk_thread_screen_ask(&device, &caller, (&id, &host), &ask));
             }
             Command::Automation {
                 call,
@@ -2519,6 +2666,9 @@ fn owner_loop(
             }
             Command::AutomationsOn { reply } => {
                 let _ = reply.send(core.automations_on());
+            }
+            Command::BotRelayDemand { reply } => {
+                let _ = reply.send(core.bot_relay_demand());
             }
             Command::AgentSleep {
                 device_id,
@@ -2809,25 +2959,26 @@ fn owner_loop(
                 reply,
             } => {
                 // A Hide Bot seat's hooks are answered for its bot's working
-                // project, as a pane's are for its checkout (ADR 0068); a
-                // seat with none gets no Memory and no project sessions.
+                // project, as a pane's are for its checkout, and with its
+                // bot's own Memory beside it (ADR 0068); a seat with no
+                // project gets no project Memory and no project sessions.
                 let give = asks.and_then(|(pane, session)| {
                     core.asks_give_scope(&context.device_id, &pane, &session)
                 });
-                let context = match hide_core::workspace_control::Caller::parse(&pane) {
+                let (context, bot) = match hide_core::workspace_control::Caller::parse(&pane) {
                     hide_core::workspace_control::Caller::Desk { grant } => {
-                        core.desk_seat_context(grant)
+                        (core.desk_seat_context(grant), core.desk_seat_memory(grant))
                     }
-                    _ => Some(context),
+                    _ => (Some(context), None),
                 };
                 let brief = context.as_ref().and_then(|context| {
                     brief.and_then(|(pane, session)| core.brief_scope(context, &pane, &session))
                 });
-                let scope = match &context {
+                let project = match &context {
                     Some(context) => core.memory_scope(context, &pane),
                     None => Err("project_unresolved"),
                 };
-                let _ = reply.send((scope, give, brief));
+                let _ = reply.send((MemoryScopes { project, bot }, give, brief));
             }
             Command::FoldAsk {
                 device_id,
@@ -3014,6 +3165,24 @@ mod tests {
             Ok(())
         }
         fn end(&self, _reason: &str) {}
+    }
+
+    /// The catalog's caller waits while the answer says a read is on its
+    /// way, the model lists' or an added agent's test, and an answer from a
+    /// Hide before the test (a 1.4.3 machine's own catalog names no
+    /// `acp_tests_pending`) is one that waits for nothing.
+    #[test]
+    fn a_catalog_answer_waits_only_on_what_it_says_is_on_its_way() {
+        use serde_json::json;
+        let older = json!({"machine": "mac", "installed_known": true, "items": []});
+        assert!(!catalog_pending(&older));
+        assert!(!catalog_pending(
+            &json!({"models_read_pending": false, "acp_tests_pending": false})
+        ));
+        assert!(catalog_pending(&json!({"models_read_pending": true})));
+        assert!(catalog_pending(
+            &json!({"models_read_pending": false, "acp_tests_pending": true})
+        ));
     }
 
     /// A core stopped in its process, as a Herdr move stops it before the

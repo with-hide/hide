@@ -631,6 +631,36 @@ fn every_command_call_carries_the_shell_that_ran_it() {
     }
 }
 
+/// Every command call names the folder it ran in, under the home of the
+/// machine that read it as `~`, where its agent's record says the folder,
+/// so a failed command shows where it ran (issue 3915). Each sample's
+/// checkout is `<home>/app`; Grok's, Cursor's and this Antigravity sample's
+/// records name no folder for a command.
+#[test]
+fn every_command_call_names_the_folder_it_ran_in_where_its_record_says_it() {
+    for sample in SAMPLES {
+        let name = format!("{:?}", sample.format);
+        let says = matches!(
+            sample.format,
+            SessionFormat::Claude | SessionFormat::Codex | SessionFormat::Pi | SessionFormat::Omp
+        );
+        let folders = Placed::new(sample)
+            .read_all()
+            .into_iter()
+            .filter(|update| update["sessionUpdate"] == "tool_call" && update["kind"] == "execute")
+            .map(|update| update["_meta"]["hide"]["cwd"].clone())
+            .collect::<Vec<_>>();
+        let expected = if says { json!("~/app") } else { Value::Null };
+        assert!(
+            folders.iter().all(|folder| *folder == expected),
+            "{name}: {folders:?}"
+        );
+        if says {
+            assert!(!folders.is_empty(), "{name}: the sample ran commands");
+        }
+    }
+}
+
 #[test]
 fn every_declaration_matches_its_converter_and_has_a_sample() {
     let sampled = SAMPLES

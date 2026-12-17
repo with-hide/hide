@@ -49,6 +49,63 @@ pub fn project_open_next_action(reason: &str) -> &'static str {
 /// Opens one node takes in a rolling minute from plain shells.
 pub const PROJECT_OPENS_PER_MINUTE: usize = 6;
 
+/// One admission window for a link or a core opening folders for starts.
+#[derive(Default)]
+pub struct ProjectOpenLimit(std::sync::Arc<std::sync::Mutex<Opens>>);
+
+#[derive(Default)]
+struct Opens {
+    in_flight: bool,
+    started: std::collections::VecDeque<std::time::Instant>,
+}
+
+/// The one open in flight. A failed check releases it too.
+pub struct OpenSlot(std::sync::Arc<std::sync::Mutex<Opens>>);
+
+impl Drop for OpenSlot {
+    fn drop(&mut self) {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).in_flight = false;
+    }
+}
+
+impl ProjectOpenLimit {
+    pub fn claim(&self, now: std::time::Instant) -> Result<OpenSlot, String> {
+        let mut opens = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if opens.in_flight {
+            return Err("project_open_busy".into());
+        }
+        while opens.started.front().is_some_and(|started| {
+            now.duration_since(*started) >= std::time::Duration::from_secs(60)
+        }) {
+            opens.started.pop_front();
+        }
+        if opens.started.len() >= PROJECT_OPENS_PER_MINUTE {
+            return Err("project_open_rate_limited".into());
+        }
+        opens.started.push_back(now);
+        opens.in_flight = true;
+        Ok(OpenSlot(self.0.clone()))
+    }
+}
+
+#[test]
+fn opens_run_one_at_a_time_and_six_a_minute() {
+    let opens = ProjectOpenLimit::default();
+    let now = std::time::Instant::now();
+    let running = opens.claim(now).unwrap();
+    assert_eq!(opens.claim(now).err().unwrap(), "project_open_busy");
+    drop(running);
+    for _ in 1..6 {
+        drop(opens.claim(now).unwrap());
+    }
+    assert_eq!(opens.claim(now).err().unwrap(), "project_open_rate_limited");
+    drop(
+        opens
+            .claim(now + std::time::Duration::from_secs(60))
+            .unwrap(),
+    );
+}
+
 /// Streams one link carries at once.
 pub const MAX_STREAMS: usize = 8;
 /// The most bytes of a stream one message carries.

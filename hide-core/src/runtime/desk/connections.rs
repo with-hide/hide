@@ -75,9 +75,8 @@ impl Runtime {
         }
     }
 
-    /// Refuses a bot connection thread `thread` of another bot's room
-    /// (B6-B8): it reads and writes its own bot's threads, the operator's
-    /// among them (D-19, D-26), and no other.
+    /// The read boundary is the bot. Writes also check who opened the
+    /// thread in `desk_thread_talk`.
     pub(super) fn desk_talk_thread(&self, talker: &Talker, thread: u64) -> Result<(), String> {
         let Some(own) = &talker.bot else {
             return Ok(());
@@ -108,7 +107,17 @@ impl Runtime {
     /// Why a wait on thread `thread`, read through item `after`, ends now
     /// (D-31, B8, B13), the thread's own reasons and Hide Bot switched off;
     /// none while it should wait on.
+    #[cfg(test)]
     pub(super) fn desk_wait_end(&self, thread: u64, after: Option<u64>) -> Option<DeskWaitEnd> {
+        self.desk_wait_end_with_history(thread, after, None)
+    }
+
+    pub(super) fn desk_wait_end_with_history(
+        &self,
+        thread: u64,
+        after: Option<u64>,
+        has_reply: Option<bool>,
+    ) -> Option<DeskWaitEnd> {
         if self.desk_posts() == DeskPosts::Off {
             return Some(DeskWaitEnd::HideBotOff);
         }
@@ -134,6 +143,7 @@ impl Runtime {
         // round 5, F4; `ThreadBody::placed_after`).
         let newer = match after {
             None => line.last_reply.is_some(),
+            Some(_) if has_reply.is_some() => has_reply == Some(true),
             Some(after) => self
                 .desk
                 .threads
@@ -234,11 +244,25 @@ impl Runtime {
             || send.again.is_some()
             || send.ask.is_some()
             || send.way.is_some()
+            || send.start.is_some()
+            || send.source.is_some()
+            || send.continue_with.is_some()
+            || send.open
+            || send.context.is_some()
+            || send.picked.is_some()
         {
             return Err("invalid_request".into());
         }
         match send.thread {
-            Some(thread) => self.desk_talk_thread(&talker, thread)?,
+            Some(thread) => {
+                self.desk_talk_thread(&talker, thread)?;
+                let line = self.desk.threads.line(thread).ok_or("thread_not_found")?;
+                if line.is_conversation()
+                    || (!local && line.opener.connection() != Some(talker.id.as_str()))
+                {
+                    return Err(BOT_TALK_ONLY.into());
+                }
+            }
             None => {
                 send.bot = Some(
                     match self.desk_talk_bot(Some(&talker), send.bot.as_deref())? {
@@ -304,7 +328,7 @@ mod tests {
     use super::super::tests::{claude_options, permission_with, send};
     use super::super::thread_call::tests::{call, started};
     use crate::access::{
-        APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, Call, IN_FLIGHT, Mode, key_hash,
+        APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, Call, IN_FLIGHT, KeyRoad, Mode, key_hash,
     };
     use crate::model::{DESK_CONNECTION_IN_FLIGHT, DeskItem, DeskThreadOpener, DeskWaitEnd};
     use crate::runtime::Runtime;
@@ -312,7 +336,7 @@ mod tests {
 
     /// Join a real bot code.
     fn connect(runtime: &mut Runtime, id: &str, name: &str, mode: Mode) -> String {
-        let code = "K7Q4MZ2PX3RD".to_owned();
+        let code = "EREREREREREREREREREREQ".to_owned();
         runtime
             .access_call(Call::Invite {
                 id: id.into(),
@@ -326,6 +350,7 @@ mod tests {
             .access_call(Call::Join {
                 code,
                 key_sha256: key_hash(&format!("key-of-{id}")),
+                road: KeyRoad::Local,
                 program: None,
             })
             .0
@@ -371,7 +396,7 @@ mod tests {
             .map(|(value, _)| value)
     }
 
-    fn command(runtime: &Runtime, caller: &str, command: Value) -> Result<Value, String> {
+    fn command(runtime: &mut Runtime, caller: &str, command: Value) -> Result<Value, String> {
         runtime.desk_thread_command(caller, &serde_json::from_value(command).expect("a command"))
     }
 
@@ -407,6 +432,15 @@ mod tests {
         (before, id)
     }
 
+    fn owner_of_first(runtime: &mut Runtime) -> String {
+        let tool = bot_connection(runtime, "hide");
+        let line = runtime.desk.threads.line_mut(1).unwrap();
+        line.opener = hermes(tool.trim_start_matches("access:"));
+        line.source = Some(crate::model::DeskThreadSource::Connection);
+        line.origin = None;
+        tool
+    }
+
     fn hermes(id: &str) -> DeskThreadOpener {
         DeskThreadOpener::Connection {
             id: id.into(),
@@ -415,7 +449,7 @@ mod tests {
     }
 
     /// B6-B9, D-19, D-26: a bot connection lists, reads, posts to and
-    /// replies in its own bot's threads, the operator's among them, and is
+    /// replies in its own posts, reads the operator's too, and is
     /// refused another bot's with one code; the operator talks with
     /// every bot.
     #[test]
@@ -432,14 +466,18 @@ mod tests {
         .unwrap();
         let tool = bot_connection(&mut runtime, "hide");
 
-        let listed = command(&runtime, &tool, json!({"list": {"limit": null}})).unwrap();
-        assert_eq!(numbers(&listed), [1], "its own bot's threads alone");
-        let bots = command(&runtime, &tool, json!({"bots": {}})).unwrap();
+        let listed = command(&mut runtime, &tool, json!({"list": {"limit": null}})).unwrap();
+        assert_eq!(
+            numbers(&listed),
+            [hide_kit::layout::DESK_CONVERSATION_BASE, 1],
+            "its own bot's threads alone"
+        );
+        let bots = command(&mut runtime, &tool, json!({"bots": {}})).unwrap();
         assert_eq!(bots["bots"].as_array().unwrap().len(), 1);
         assert_eq!(bots["bots"][0]["id"], "hide");
         assert!(
             command(
-                &runtime,
+                &mut runtime,
                 &tool,
                 json!({"read": {"thread": 1, "before": null}})
             )
@@ -447,12 +485,12 @@ mod tests {
         );
         for refused in [
             command(
-                &runtime,
+                &mut runtime,
                 &tool,
                 json!({"list": {"limit": null, "bot": "Writer"}}),
             ),
             command(
-                &runtime,
+                &mut runtime,
                 &tool,
                 json!({"read": {"thread": 2, "before": null}}),
             ),
@@ -461,16 +499,26 @@ mod tests {
         ] {
             assert_eq!(refused, Err(BOT_TALK_ONLY.into()));
         }
-        // The operator's thread of its bot takes its reply (D-26), and its
-        // post opens a thread there, each naming it as their author.
-        let replied = talk(&mut runtime, &tool, json!({"text": "more", "thread": 1})).unwrap();
+        let room = hide_kit::layout::DESK_CONVERSATION_BASE;
+        for number in [room, 1] {
+            assert!(command(&mut runtime, &tool, json!({"read":{"thread": number}})).is_ok());
+            assert_eq!(
+                talk(&mut runtime, &tool, json!({"text":"more","thread":number})),
+                Err(BOT_TALK_ONLY.into())
+            );
+        }
         let posted = talk(&mut runtime, &tool, json!({"text": "new"})).unwrap();
         assert_eq!(posted["thread"], 3);
         let id = tool.trim_start_matches("access:").to_owned();
         let line = runtime.desk.threads.line(3).unwrap();
         assert_eq!(line.opener, hermes(&id));
         assert_eq!(runtime.desk.bots.owner(line.bot.as_deref()), "hide");
-        let queued = &runtime.desk.threads.body(1).unwrap().queued;
+        assert_eq!(
+            line.source,
+            Some(crate::model::DeskThreadSource::Connection)
+        );
+        let replied = talk(&mut runtime, &tool, json!({"text": "more", "thread": 3})).unwrap();
+        let queued = &runtime.desk.threads.body(3).unwrap().queued;
         let reply = queued
             .iter()
             .find(|message| Some(message.id) == replied["item"].as_u64())
@@ -482,8 +530,12 @@ mod tests {
         );
 
         let local = access_caller_id(crate::access::LOCAL, None);
-        let listed = command(&runtime, &local, json!({"list": {"limit": null}})).unwrap();
-        assert_eq!(numbers(&listed), [3, 2, 1]);
+        let listed = command(&mut runtime, &local, json!({"list": {"limit": null}})).unwrap();
+        assert_eq!(numbers(&listed), [room + 1, room, 3, 2, 1]);
+        assert_eq!(
+            talk(&mut runtime, &local, json!({"text":"more","thread":room})),
+            Err(BOT_TALK_ONLY.into())
+        );
         assert!(talk(&mut runtime, &local, json!({"text": "hi", "bot": "Writer"})).is_ok());
     }
 
@@ -655,7 +707,13 @@ mod tests {
         std::fs::write(&path, json!({"schema_version":3,"connections":[{"id":id,"name":"Hermes","key_sha256":key_sha256,"mode":{"kind":"full"}}]}).to_string()).unwrap();
         let (store, stored) = crate::runtime::access::restore(path);
         runtime.install_access_store(store, stored);
-        let proven = runtime.access_call(Call::Prove { key_sha256 }).0.unwrap();
+        let proven = runtime
+            .access_call(Call::Prove {
+                key_sha256,
+                road: KeyRoad::Local,
+            })
+            .0
+            .unwrap();
         let local = access_caller_id(proven["id"].as_str().unwrap(), None);
         assert_eq!(
             talk(&mut runtime, &local, post).unwrap()["thread"],
@@ -757,7 +815,7 @@ mod tests {
             let tool = if from.is_some() {
                 access_caller_id(crate::access::LOCAL, None)
             } else {
-                bot_connection(&mut bot.runtime, "hide")
+                owner_of_first(&mut bot.runtime)
             };
             let id = tool.trim_start_matches("access:").to_owned();
             assert!(send(&mut bot.runtime, Some(1), json!({"text": "merge?"})));
@@ -857,7 +915,7 @@ mod tests {
     fn a_wait_goes_on_while_its_thread_works_though_a_session_it_started_asks() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let tool = bot_connection(&mut bot.runtime, "hide");
+        let tool = owner_of_first(&mut bot.runtime);
         talk(
             &mut bot.runtime,
             &tool,
@@ -917,7 +975,7 @@ mod tests {
     fn a_waiting_message_keeps_the_number_its_connection_was_answered_with() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let tool = bot_connection(&mut bot.runtime, "hide");
+        let tool = owner_of_first(&mut bot.runtime);
         let user_ids = |runtime: &Runtime, thread: u64, text: &str| -> Vec<u64> {
             runtime
                 .desk
@@ -970,7 +1028,7 @@ mod tests {
                 text: "done".into(),
             });
         ended(&mut bot.runtime, 0, second);
-        let read = |runtime: &Runtime, thread: u64, after: u64| -> Vec<String> {
+        let read = |runtime: &mut Runtime, thread: u64, after: u64| -> Vec<String> {
             let page = command(
                 runtime,
                 &tool,
@@ -986,7 +1044,7 @@ mod tests {
         };
         // What is placed after it: its own turn's reply, not the words the
         // turn it waited behind said meanwhile, which stand before it.
-        assert_eq!(read(&bot.runtime, 1, item), ["done"]);
+        assert_eq!(read(&mut bot.runtime, 1, item), ["done"]);
 
         // The post went to its own seat, or waits for one; either way it is
         // the number it was answered with, and so is its retry.
@@ -1038,7 +1096,7 @@ mod tests {
         let mut after = 1;
         loop {
             let page = command(
-                &runtime,
+                &mut runtime,
                 &tool,
                 json!({"read": {"thread": thread, "before": null, "after": after, "wait": false}}),
             )
@@ -1068,7 +1126,7 @@ mod tests {
         body.conversation.push(reply(6, "an earlier turn's".into()));
         runtime.desk.threads.line_mut(thread).unwrap().last_reply = Some(6);
         let page = command(
-            &runtime,
+            &mut runtime,
             &tool,
             json!({"read": {"thread": thread, "before": null, "after": 5, "wait": false}}),
         )
@@ -1084,7 +1142,7 @@ mod tests {
             for wait in [false, true] {
                 assert_eq!(
                     command(
-                        &runtime,
+                        &mut runtime,
                         &tool,
                         json!({"read": {"thread": thread, "before": null, "after": gone, "wait": wait}}),
                     ),
@@ -1103,7 +1161,7 @@ mod tests {
         let (mut runtime, _received) = started(root.path());
         let (requested, _) = runtime.access_call(Call::Invite {
             name: "Nightly".into(),
-            code: "K7Q4MZ2PX3RD".into(),
+            code: "EREREREREREREREREREREQ".into(),
             id: "00000000000000b3".into(),
             mode: Mode::Bot { bot: "nope".into() },
         });
@@ -1111,7 +1169,7 @@ mod tests {
         let local = access_caller_id(crate::access::LOCAL, None);
         assert_eq!(
             command(
-                &runtime,
+                &mut runtime,
                 &local,
                 json!({"list": {"limit": null, "bot": "nope"}})
             )
@@ -1162,7 +1220,7 @@ mod tests {
     fn a_wait_ends_on_a_newer_reply_and_on_hide_bot_switched_off() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
-        let tool = bot_connection(&mut bot.runtime, "hide");
+        let tool = owner_of_first(&mut bot.runtime);
         let (_, reply) = place_reply(&mut bot.runtime, 1);
         let last = Some(reply);
         assert_eq!(
@@ -1171,7 +1229,7 @@ mod tests {
         );
         assert_eq!(bot.runtime.desk_wait_end(1, last), None, "nothing newer");
         let waiting = command(
-            &bot.runtime,
+            &mut bot.runtime,
             &tool,
             json!({"read": {"thread": 1, "before": null, "after": last, "wait": true}}),
         )
@@ -1199,11 +1257,14 @@ mod tests {
             (&local, json!({"bots": {}})),
             (&tool, json!({"list": {"limit": null}})),
         ] {
-            assert_eq!(command(&bot.runtime, caller, command_), Err(BOT_OFF.into()));
+            assert_eq!(
+                command(&mut bot.runtime, caller, command_),
+                Err(BOT_OFF.into())
+            );
         }
         let pane = crate::workspace_control::checkout_caller_id("checkout", "/work/app");
         assert!(
-            command(&bot.runtime, &pane, json!({"list": {"limit": null}})).is_ok(),
+            command(&mut bot.runtime, &pane, json!({"list": {"limit": null}})).is_ok(),
             "an agent in a pane still reads the threads Hide Bot left"
         );
     }

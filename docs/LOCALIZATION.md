@@ -157,6 +157,7 @@ One row is one thing the screen names. A word in the last column is not used for
 | Reasoning level | effort | effort | effort | effort | translated |
 | The bot built into Hide (code: Desk) | Hide Bot | Hide Bot | Hide Bot | Hide Bot | Desk, 데스크 for the bot (the room's `데스크` of views keeps its word) |
 | One post to Hide Bot and its replies | thread | 스레드 | スレッド | 话题 | 대화 for a Hide Bot thread, 线程 |
+| Where a bot's conversation starts over (`새 주제로 시작`) | new topic | 새 주제 | 新しい話題 | 新主题 | 话题 (zh names a thread so), 새 대화 |
 
 Words that stay in English on purpose: `core`, `stack`, `effort`, `Conductor`, `Hide AI`, `Hide Bot`, `Memory` (tab name), `Factory`.
 

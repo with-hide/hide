@@ -716,6 +716,17 @@ async fn a_guests_work_runs_on_its_host_from_the_guests_build_and_outlives_each_
     );
     types(&host, &pane, &itself("f6")).await;
     assert_eq!(left(&at("f6")), shell);
+    // The first list from the replacement node must keep the saved pane.
+    // Removing and re-adding it would retire a temporary project in the
+    // gap, even though the same shell answered through the new tap.
+    let after = host.screen().snapshot().unwrap();
+    let restored = &after["navigator"]["guest_panes"][0]["panes"][0];
+    assert_eq!(restored["id"], pane);
+    assert_eq!(
+        restored["since_unix_ms"],
+        shown[0]["panes"][0]["since_unix_ms"]
+    );
+    assert!(in_folder(&restored["folder"]), "{restored}");
     let resumed = node_runs().expect("the node the host started anew");
     assert_ne!(resumed, node);
 

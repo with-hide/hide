@@ -666,24 +666,105 @@ fn builds(root: &Path, keep: Option<&str>) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Removes the builds `current` no longer leads to and no helper runs
-/// from. Two Hide builds that reach one device account take turns at
-/// `current`; a build whose helper still serves another connection is that
-/// connection's, so it stays until a pass after the helper ends.
+/// Removes the builds `current` no longer leads to that no process runs
+/// ([`remove_builds`]). Two Hide builds that reach one device account take
+/// turns at `current`; a build whose helper still serves another
+/// connection is that connection's, so it stays until a pass after the
+/// helper ends.
 fn remove_other_builds(root: &Path, keep: &str) {
-    for build in builds(root, Some(keep)) {
-        if !helper_runs(&build) {
-            let _ = std::fs::remove_dir_all(build);
-        }
-    }
+    remove_builds(root, &[keep]);
 }
 
-/// Whether a process runs the helper of `build`. A build whose helper
-/// cannot be looked up counts as running, since keeping it costs only the
-/// space until the next pass.
-fn helper_runs(build: &Path) -> bool {
-    let helper = build.join(format!("hided{}", std::env::consts::EXE_SUFFIX));
-    match hide_platform::fs::identity::file_id(&helper) {
+/// What [`remove_builds`] did under an install root.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Removed {
+    /// The builds removed, by name, in order.
+    pub removed: Vec<String>,
+    /// The build `current` was pointed at because the build it led to was
+    /// no longer there, or why it could not be; `None` when it was left.
+    pub current: Option<Result<String, String>>,
+}
+
+/// Removes every build under the install root `root` but those named in
+/// `keep` and those a process on this machine runs, the one pass every
+/// removal of builds that may still run goes through. Two installations
+/// can share one root, and each knows only its own builds: a core moved
+/// before 1.2.0 runs from the device helper's root, which a guest's node
+/// takes over as its install root (`hide_kit::layout::GuestPlace`), and
+/// room made there for that guest's next build took the build the core ran
+/// from, so every agent start after it failed with the holder's files gone
+/// (with-hide/hide#4015). When `current` then leads to a build that is not
+/// there, it is pointed at the newest build that runs: the hook entries
+/// and the `hide` command of the installation still running there name
+/// `<root>/current`, and removing a guest that shared the root left them
+/// naming nothing until that installation's next kit pass. With no build
+/// running, `current` is left, since nothing runs from the root.
+pub fn remove_builds(root: &Path, keep: &[&str]) -> Removed {
+    let named = |build: &PathBuf| {
+        build
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(str::to_owned)
+    };
+    let mut removed: Vec<String> = builds(root, None)
+        .into_iter()
+        .filter(|build| named(build).is_none_or(|name| !keep.contains(&name.as_str())))
+        .filter(|build| remove_build(build))
+        .filter_map(|build| named(&build))
+        .collect();
+    removed.sort();
+    let current = hide_kit::current::build(root)
+        .filter(|led| !root.join(led).is_dir())
+        .and_then(|_| newest_running(root))
+        .map(|running| {
+            point_current(root, &running)
+                .map(|()| running)
+                .map_err(|error| error.message)
+        });
+    Removed { removed, current }
+}
+
+/// Removes the build folder `build` unless a process on this machine runs
+/// its `hided`, and answers whether it went. A build whose `hided` cannot
+/// be looked up counts as running, since keeping it costs only the space
+/// until the next pass.
+fn remove_build(build: &Path) -> bool {
+    !runs(build) && std::fs::remove_dir_all(build).is_ok()
+}
+
+/// The newest build under `root` that a process on this machine runs, by
+/// when its folder last changed.
+fn newest_running(root: &Path) -> Option<String> {
+    builds(root, None)
+        .into_iter()
+        .filter(|build| runs(build))
+        .max_by_key(|build| {
+            std::fs::metadata(build)
+                .and_then(|found| found.modified())
+                .ok()
+        })
+        .and_then(|build| build.file_name()?.to_str().map(str::to_owned))
+}
+
+/// Takes the hook entries of the installation under the install root
+/// `root` off the account at `home` (`hide_kit::remove_guest`), unless a
+/// process on this machine runs a build under that root ([`runs`]): that
+/// installation is then still in use, and its entries stay. The device
+/// helper's root a guest took over is also the root a core moved there
+/// before 1.2.0 runs from, under the same installation name, so taking a
+/// leaving guest's entries took that core's too (with-hide/hide#4015).
+/// `None` says nothing was taken.
+pub fn remove_installation_hooks(root: &Path, home: &Path) -> Option<hide_kit::RemoveReport> {
+    if builds(root, None).iter().any(|build| runs(build)) {
+        return None;
+    }
+    Some(hide_kit::remove_guest(root, home))
+}
+
+/// Whether a process on this machine runs the `hided` of `build`.
+fn runs(build: &Path) -> bool {
+    let program = build.join(format!("hided{}", std::env::consts::EXE_SUFFIX));
+    match hide_platform::fs::identity::file_id(&program) {
         Ok(file) => hide_platform::process::running(&file).map_or(true, |found| !found.is_empty()),
         Err(error) => error.kind() != std::io::ErrorKind::NotFound,
     }
@@ -691,16 +772,14 @@ fn helper_runs(build: &Path) -> bool {
 
 /// A core update's end on the machine running the core (PRD
 /// core-host-node-move B10): `<root>/current` leads to `version`, the build
-/// the core now runs, and every build but it and `kept` is removed, so the
-/// other build of the update stays for the next connection and no more
-/// than two are ever kept.
+/// the core now runs, and every build but it and `kept` that no process
+/// runs is removed ([`remove_builds`]), so the other build of the update
+/// stays for the next connection and no more than two of the core's own
+/// are kept. A build another process still runs, such as a guest node's in
+/// the helper root a guest took over, stays.
 pub fn adopt_build(root: &Path, version: &str, kept: &str) -> HostResult<()> {
     point_current(root, version)?;
-    for build in builds(root, Some(version)) {
-        if build.file_name().and_then(|name| name.to_str()) != Some(kept) {
-            let _ = std::fs::remove_dir_all(build);
-        }
-    }
+    remove_builds(root, &[version, kept]);
     Ok(())
 }
 
@@ -1143,9 +1222,11 @@ mod tests {
 
     /// Two Hide builds that reach one device account take turns at
     /// `current`: the build whose helper still runs for the other
-    /// connection stays, and goes on the first pass after it ends.
+    /// connection stays whole, through a core update in the same root too,
+    /// `current` follows it when the build it led to goes, and it goes on
+    /// the first pass after its helper ends.
     #[test]
-    fn an_install_keeps_an_older_build_whose_helper_still_runs() {
+    fn a_build_whose_helper_still_runs_stays_through_an_install_and_a_core_update() {
         let dir = tempfile::tempdir().unwrap();
         let older = placed(dir.path(), "aaaaaaaaaaaaaaaa");
         let placement = placed(dir.path(), "bbbbbbbbbbbbbbbb");
@@ -1168,23 +1249,46 @@ mod tests {
             .stderr(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        wait_for("the copied helper to run", || helper_runs(&build));
+        wait_for("the copied helper to run", || runs(&build));
 
         remove_other_builds(&placement.root, &placement.version);
-        let kept = build.is_dir();
+        adopt_build(&placement.root, &placement.version, "cccccccccccccccc").unwrap();
+        // Windows refuses to delete a running program and removes the rest
+        // of its folder, so the programs beside it are what says it stayed.
+        let whole = || {
+            ["hided", "hide", "hide-agent-hooks"].iter().all(|program| {
+                build
+                    .join(format!("{program}{}", std::env::consts::EXE_SUFFIX))
+                    .is_file()
+            })
+        };
+        let kept = whole();
+        // `current` leads to a build that goes: it follows the one that runs.
+        point_current(&placement.root, &placement.version).unwrap();
+        let led = placement.root.join(&placement.version);
+        let pruned = remove_builds(&placement.root, &[]);
+        let followed = hide_kit::current::build(&placement.root);
+        let still_whole = whole();
         running.kill().unwrap();
         running.wait().unwrap();
-        assert!(kept, "the build a helper runs from stays");
+        assert!(kept, "the build a helper runs from stays whole");
+        assert_eq!(pruned.removed, [placement.version.as_str()]);
+        assert!(!led.exists());
+        assert_eq!(pruned.current, Some(Ok(older.version.clone())));
+        assert_eq!(followed.as_deref(), Some(older.version.as_str()));
+        assert!(still_whole);
 
-        remove_other_builds(&placement.root, &placement.version);
+        remove_other_builds(&placement.root, &older.version);
+        assert!(build.is_dir(), "the build `current` leads to stays");
+        remove_builds(&placement.root, &[]);
         assert!(!build.exists());
-        assert!(placement.root.join(&placement.version).is_dir());
     }
 
     /// Set on the copy of this program that stands in for a running helper.
     const STAND_IN: &str = "HIDE_HOST_KIT_HELPER_STAND_IN";
 
-    /// The running helper `an_install_keeps_an_older_build_whose_helper_still_runs`
+    /// The running helper
+    /// `a_build_whose_helper_still_runs_stays_through_an_install_and_a_core_update`
     /// starts from a copy of this program: it runs until it is ended or the
     /// test's end of its input closes. Run without `STAND_IN`, it passes at
     /// once.

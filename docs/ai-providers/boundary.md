@@ -1,6 +1,6 @@
 # The Hide AI boundary and the output language
 
-- Code: `hide-ai/src/lib.rs`, `hide-ai/src/schema.rs`, `hide-core/src/labels/context_label.rs`, `hide-core/src/runtime/output_language.rs`, `hide-memory/src/engine.rs`, `scripts/check-ai-prompt-language.py`
+- Code: `hide-ai/src/lib.rs`, `hide-ai/src/schema.rs`, `hide-core/src/labels/context_label.rs`, `hide-core/src/runtime/desk/summary.rs`, `hide-core/src/runtime/output_language.rs`, `hide-memory/src/engine.rs`, `scripts/check-ai-prompt-language.py`
 - Index: [AI_PROVIDERS.md](../AI_PROVIDERS.md)
 
 ## Ownership split
@@ -20,7 +20,7 @@ No feature's prompt names a language of its own, and `scripts/check-ai-prompt-la
 The language is part of the duplicate key, so a request made after the language changed never joins one from before it and is never handed an answer in the old language.
 The core decides it in one place, `Runtime::output_language` (`hide-core/src/runtime/output_language.rs`): the explicit interface language (`ui_state.interface_language`, English for a stored value that is invalid), else this machine's primary language as a shell resolves it ([LOCALIZATION.md](../LOCALIZATION.md)), else English, with `language.system_fallback` in the diagnostic log.
 The machine's language is read once per daemon before the runtime exists, because macOS answers it through a child process; a request that runs on a connected device carries the core's language, never the device's.
-Labels with their missed work, pull request summaries, Memory's extraction, re-verification and promotion check, the Memory promotion agent's reasons ask in that language; the Start dialog's worktree name asks in none, because a Git name is lowercase ASCII whatever the operator reads.
+Labels with their missed work, bot handovers, pull request summaries, Memory's extraction, re-verification and promotion check, the Memory promotion agent's reasons ask in that language; the Start dialog's worktree name asks in none, because a Git name is lowercase ASCII whatever the operator reads.
 A text already written stays in the language it was written in, and only what is asked after a change follows the new language.
 The answer is checked against its schema only: an answer in another language is shown as it is, never refused or asked again.
 

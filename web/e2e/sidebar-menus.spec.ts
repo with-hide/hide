@@ -338,7 +338,7 @@ test("the agent row's menu is the 태스크 list's menu for the same session, an
   } finally { stop(); }
 });
 
-test("the agent row's Pin keeps its session under the project row, in pin order, until Unpin (with-hide/hide#3587)", async ({ page }) => {
+test("the agent row's Pin keeps its session under the project row, in pin order, until Unpin (issue 3587)", async ({ page }) => {
   const { project, agentRow, worktreePane, stop } = await startMenus(page, { pinned: true });
   try {
     const pinned = project.locator(`[data-pinned-sessions] li[data-pane="${worktreePane}"]`);

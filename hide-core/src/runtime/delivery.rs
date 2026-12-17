@@ -18,6 +18,18 @@ use super::{Runtime, unix_milliseconds};
 
 pub(crate) const OBSERVATION_LIMIT: usize = 2048;
 
+/// Everything that has reached a pane, counted in the order the core saw
+/// it, never by the clocks it was stamped with: a screen's or a device's
+/// clock can run behind the core's, so only the order says that one fact
+/// came after another.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct Inputs {
+    /// The pane's input generation (`Observation::input_generation`).
+    pub input_generation: u64,
+    /// Hide's own typings (`Observation::hide_typings`).
+    pub hide_typings: u64,
+}
+
 #[derive(Clone)]
 pub(crate) struct Observation {
     pub actor: Actor,
@@ -75,12 +87,25 @@ pub(crate) struct Observation {
     /// leaves the composer known empty, the moment an agent version's
     /// composer declaration is checked (`composer_check_due`).
     pub hook_submit_at_unix_ms: u64,
-    /// The last moment Hide itself typed into the pane: a bell, a mission
+    /// How many times Hide itself typed into the pane: a bell, a mission
     /// answer, a brief typed again or its Enter, a 마무리 맡기기's words
     /// (`Runtime::note_hide_typing`). It is no person's draft, so it holds no
-    /// bell, but the composer shows it until the agent takes it, so a hook
-    /// moment before it is no known-empty moment (`composer_check_due`).
-    pub hide_typed_at_unix_ms: u64,
+    /// bell, but the composer shows it until the agent takes it.
+    pub hide_typings: u64,
+    /// What had reached the pane, as the core saw it, when the last prompt
+    /// hook of its own session that counts as a submission ran: at rest, or
+    /// right after the core saw the turn take input with nothing reached
+    /// since (`Runtime::note_prompt_submitted`). `None` until one does in
+    /// this core's life.
+    pub submitted: Option<Inputs>,
+    /// What had reached the pane, as the core saw it, when it first saw the
+    /// current turn take input (`lay_delivery_turns`), which a prompt hook
+    /// that arrives after the engine reported the turn is held to.
+    pub at_work: Option<Inputs>,
+    /// `hide pane send` writes into the pane that the engine was asked for
+    /// and whose input is not noted yet: text may stand in the composer that
+    /// no input record shows (`Runtime::begin_pane_send_write`).
+    pub writes_in_flight: u32,
     pub session: Option<hide_session::session_activity::SessionActivityRequest>,
     /// The session a thread of this pane reads, for every agent with a
     /// thread reader.
@@ -100,7 +125,7 @@ pub(crate) struct Observation {
     /// Why the session the pane runs cannot be read, while its turn is
     /// [`Turn::Unread`] because the last read refused for a reason reading
     /// again cannot clear (the reader's code). Letters wait on it, so their
-    /// senders are told and the row is marked (`unreadable_letters.rs`).
+    /// senders are told and the row is marked (`held_letters.rs`).
     pub unreadable: Option<String>,
 }
 
@@ -292,6 +317,39 @@ impl Observation {
     pub(crate) fn person_draft(&self) -> bool {
         self.unsent_draft() && self.pane_send_generation != Some(self.input_generation)
     }
+
+    /// Lays the core's turn for the pane. A turn that took input the core had
+    /// not seen it take marks what had reached the pane by then (`at_work`):
+    /// all a prompt hook arriving after it can have taken.
+    pub(crate) fn lay_turn(&mut self, projected: ProjectedTurn) {
+        if projected.took_input_at_unix_ms.is_some()
+            && self
+                .projected
+                .is_none_or(|old| old.took_input_at_unix_ms != projected.took_input_at_unix_ms)
+        {
+            self.at_work = Some(self.inputs());
+        }
+        self.projected = Some(projected);
+    }
+
+    /// What has reached the pane so far, as the core saw it.
+    pub(crate) fn inputs(&self) -> Inputs {
+        Inputs {
+            input_generation: self.input_generation,
+            hide_typings: self.hide_typings,
+        }
+    }
+
+    /// Nothing reached the pane since a prompt hook of its own session took
+    /// what its composer held: no key, no `hide pane send`, written or on
+    /// its way, no phone reply and no typing of Hide's own, so the composer
+    /// shows only what the agent drew there since. Read by the order the
+    /// core saw each fact in ([`Inputs`]), never by their times: false until
+    /// such a hook runs in this core's life, as after a restart, when a
+    /// draft from before could still stand there.
+    pub(crate) fn untouched_since_submission(&self) -> bool {
+        self.writes_in_flight == 0 && self.submitted == Some(self.inputs())
+    }
 }
 
 /// Runtime-owned facts read under the runtime lock before `hide agent adopt`
@@ -321,6 +379,7 @@ impl Runtime {
         labels: Option<&LabelOverlay>,
     ) -> ObservedPass {
         self.continue_moved_registrations(device, payload, host_scope);
+        self.lay_agents_in_background(device, labels);
         self.delivery_observe_generation += 1;
         let generation = self.delivery_observe_generation;
         let now = unix_milliseconds();
@@ -515,7 +574,10 @@ impl Runtime {
                     now
                 },
                 hook_submit_at_unix_ms: previous.map_or(0, |old| old.hook_submit_at_unix_ms),
-                hide_typed_at_unix_ms: previous.map_or(0, |old| old.hide_typed_at_unix_ms),
+                hide_typings: previous.map_or(0, |old| old.hide_typings),
+                submitted: previous.and_then(|old| old.submitted),
+                at_work: previous.and_then(|old| old.at_work),
+                writes_in_flight: previous.map_or(0, |old| old.writes_in_flight),
                 session,
                 thread: super::session_thread::ThreadReference::of(agent, account),
                 host_scope: host_scope
@@ -549,7 +611,7 @@ impl Runtime {
         }
         self.delivery_connected.insert(device.to_owned());
         if unreadable_moved {
-            self.unreadable_letters.touch();
+            self.held_letters.touch();
         }
         self.observe_registration_panes(device, payload, host_scope);
         self.observe_successions(device, payload, host_scope);
@@ -654,7 +716,7 @@ impl Runtime {
                     .last_submit_at_unix_ms
                     .max(observation.observed_since_unix_ms);
             }
-            observation.projected = Some(ProjectedTurn {
+            observation.lay_turn(ProjectedTurn {
                 seq,
                 turn: turn.projection,
                 phase: turn.shown.phase,
@@ -1435,7 +1497,25 @@ impl Runtime {
     /// before it in the fork's new pane.
     pub(crate) fn note_hide_typing(&mut self, pane_id: &str) {
         if let Some(observation) = self.delivery_observations.get_mut(pane_id) {
-            observation.hide_typed_at_unix_ms = unix_milliseconds();
+            observation.hide_typings += 1;
+        }
+    }
+
+    /// A `hide pane send` is about to ask the engine to write into
+    /// `pane_id`: from now until [`Runtime::end_pane_send_write`] the write
+    /// may stand in the composer with no input noted for it yet, so nothing
+    /// there is taken for the agent's own (`untouched_since_submission`).
+    pub(crate) fn begin_pane_send_write(&mut self, pane_id: &str) {
+        if let Some(observation) = self.delivery_observations.get_mut(pane_id) {
+            observation.writes_in_flight += 1;
+        }
+    }
+
+    /// The write [`Runtime::begin_pane_send_write`] began has ended and its
+    /// input, if it may have landed, is noted.
+    pub(crate) fn end_pane_send_write(&mut self, pane_id: &str) {
+        if let Some(observation) = self.delivery_observations.get_mut(pane_id) {
+            observation.writes_in_flight = observation.writes_in_flight.saturating_sub(1);
         }
     }
 
@@ -1453,6 +1533,17 @@ impl Runtime {
         self.delivery_observations
             .get(pane_id)
             .is_some_and(Observation::person_draft)
+    }
+
+    /// Whether nothing reached `actor`'s pane since its last submission, as
+    /// the core observes the pane now ([`Observation::untouched_since_submission`]):
+    /// false for a pane that now runs another agent or none.
+    pub(crate) fn untouched_since_submission(&self, actor: &Actor) -> bool {
+        self.delivery_observations
+            .get(&actor.pane_id)
+            .is_some_and(|observation| {
+                observation.actor.same_identity(actor) && observation.untouched_since_submission()
+            })
     }
 
     /// A `hide pane send` write landed in `pane`, or may have with its reply
@@ -1513,9 +1604,12 @@ impl Runtime {
     ///
     /// The engine can report the turn `working` before the hook that started it
     /// reaches the core. A hook within `HOOK_AFTER_WORK_MS` of that entry,
-    /// with no key since it, is that turn's own prompt, so it marks the
-    /// moment an agent version's composer is checked at (`composer_check_due`)
-    /// as a hook at rest does; a queued prompt was typed after the entry.
+    /// with nothing reached the pane since the core saw it (`at_work`, in
+    /// the order the core saw facts, never their times), is that turn's own
+    /// prompt, so it marks the moment an agent version's composer is checked
+    /// at (`composer_check_due`) and counts as the submission
+    /// `untouched_since_submission` reads, as a hook at rest does; a queued
+    /// prompt was typed after the entry.
     fn note_prompt_submitted(&mut self, pane_id: &str) {
         const HOOK_AFTER_WORK_MS: u64 = 10_000;
         self.reopen_resolved_session(pane_id);
@@ -1530,11 +1624,17 @@ impl Runtime {
         {
             observation.last_submit_at_unix_ms = now;
             observation.hook_submit_at_unix_ms = now;
+            observation.submitted = Some(observation.inputs());
             self.sync_composer_mark(pane_id, now);
-        } else if observation.last_input_at_unix_ms <= started
+        } else if observation.at_work == Some(observation.inputs())
             && now.saturating_sub(started) <= HOOK_AFTER_WORK_MS
         {
+            // Nothing reached the pane since the core saw the turn take
+            // input, in the order the core saw it: a key a slow clock
+            // stamped before the turn but reported after it is no part of
+            // what the hook took.
             observation.hook_submit_at_unix_ms = started;
+            observation.submitted = observation.at_work;
         }
     }
 
@@ -1792,9 +1892,7 @@ impl Runtime {
     ) -> Option<crate::delivery::composer::Read> {
         self.delivery_observations.values().find_map(|observation| {
             let hook = observation.hook_submit_at_unix_ms;
-            let known_empty = hook > 0
-                && observation.last_input_at_unix_ms <= hook
-                && observation.hide_typed_at_unix_ms <= hook
+            let known_empty = observation.untouched_since_submission()
                 && observation.took_input_at() >= hook
                 && observation
                     .projected
@@ -1865,6 +1963,7 @@ impl Runtime {
         machine: Option<&str>,
         repo: Option<String>,
         branch: Option<&str>,
+        open: bool,
     ) -> Result<String, String> {
         use super::CheckoutKind;
         if branch.is_some() && bot_folder.is_some() {
@@ -1874,9 +1973,6 @@ impl Runtime {
             return repo.ok_or_else(|| "spawn_repo_required".to_owned());
         }
         let device = machine.unwrap_or(caller.device_id.as_str());
-        if device != caller.device_id {
-            self.spawn_target(&caller.device_id, device)?;
-        }
         let folder = match repo {
             Some(repo) => repo,
             // The caller's checkout is on its own machine.
@@ -1892,10 +1988,9 @@ impl Runtime {
         // first worker. The executor checks the seat's folder off-lock.
         let kind = if bot_folder.is_some() {
             Some(CheckoutKind::Folder)
-        } else if device == self.node.as_str() && self.desk_folder_holds(&folder) {
-            // A worker's engine row never lends its folder to another thread.
-            None
         } else {
+            // A worker's engine row never lends its folder to another thread.
+            self.check_spawn_root(device, &folder)?;
             self.checkout_kind(device, &folder)
         };
         // A device's projects are listed with its first session; until then
@@ -1911,7 +2006,10 @@ impl Runtime {
         {
             return Err("spawn_project_loading".into());
         }
-        CheckoutKind::admit_spawn(kind, &folder)?;
+        // Only an explicit folder may need a node read, off this lock.
+        if kind.is_some() || !open {
+            CheckoutKind::admit_spawn(kind, &folder)?;
+        }
         Ok(folder)
     }
 
@@ -2129,6 +2227,16 @@ impl Runtime {
         }
     }
 
+    /// Whether `target` names a live agent that moved its conversation to
+    /// its own background session (`Runtime::in_background`).
+    fn named_in_background(&self, target: &Target) -> bool {
+        match target {
+            Target::Agent(record) => !record.ended && self.in_background(&record.actor),
+            Target::Observed(observation) => self.in_background(&observation.actor),
+            Target::Spawn | Target::Core(_) => false,
+        }
+    }
+
     /// The agent `target` reaches now: the one its registration's identity
     /// runs as, and for a letter (`asleep`) one Hide put to sleep, which
     /// takes letters that wait for its wake (PRD mission-worker-sleep B1),
@@ -2261,6 +2369,18 @@ impl Runtime {
         {
             *name = self.machine_named(name)?;
         }
+        if let Command::Agents {
+            command:
+                crate::coordination::Command::Spawn {
+                    machine: Some(_),
+                    repo: Some(path),
+                    branch: None,
+                    ..
+                },
+        } = &mut command
+        {
+            *path = hide_platform::path::device_folder(std::mem::take(path));
+        }
         // A read or a start another machine's core runs is asked of it,
         // and nothing of it is prepared here (D-59, D-72).
         if let Some((forward, start)) = self.core_delivery_forward(&actor, &command)? {
@@ -2305,6 +2425,7 @@ impl Runtime {
             // names.
             return Err("reserved_name".into());
         }
+        let open = matches!(&command, Command::Agents { command } if command.folder_start() == crate::coordination::FolderStart::Open);
         // A Conductor's spawn is one of its mission's workers: refused before
         // the plan is approved or on another machine, and capped in the
         // ledger (PRD software-factory-conductor B4, B11, B12).
@@ -2328,6 +2449,7 @@ impl Runtime {
                 },
         } = &mut command
         {
+            self.desk_require_work_thread(&actor)?;
             // A plan's child and a mission's worker or checker start no
             // agents, and a step's spawn takes the intent the core makes for
             // its attempt (PRD hide-plan-delegate B1, B7, B8).
@@ -2360,6 +2482,15 @@ impl Runtime {
                 .map(|record| record.repo.clone());
             // A retry keeps its admitted folder. For a new start, the
             // node's repository comes before any thread default.
+            // Even a mission's choice of repository can request a read on
+            // the device. Check authority before asking for that choice.
+            if admitted.is_none()
+                && branch.is_none()
+                && let Some(target) = machine.as_deref()
+                && target != actor.device_id
+            {
+                self.spawn_target(&actor.device_id, target)?;
+            }
             let asked = match (admitted.as_ref(), repo.take()) {
                 (None, asked) => self
                     .prepare_worker_place(&actor, machine.as_deref(), intent, asked)?
@@ -2379,6 +2510,7 @@ impl Runtime {
                     machine.as_deref(),
                     asked,
                     branch.as_deref(),
+                    open,
                 )?,
             };
             *repo = Some(place);
@@ -2527,6 +2659,13 @@ impl Runtime {
         // read again.
         let named = match &command {
             Command::Send { target, .. }
+                if let Some(recipient) = self.desk_letter_to_work(&actor, target)? =>
+            {
+                Some(Target::Observed(Box::new(
+                    super::agent_sleep::letters::asleep_observation(recipient),
+                )))
+            }
+            Command::Send { target, .. }
             | Command::WatchStart { target, .. }
             | Command::WatchAssign {
                 observer: target, ..
@@ -2577,6 +2716,16 @@ impl Runtime {
                     hide_node_link::panes::PullPoint::Tool | hide_node_link::panes::PullPoint::TurnEnd,
                 ..
             } => self.delivery_observations.get(actor_pane).cloned(),
+            // No letter reaches an agent that moved its conversation to its
+            // own background session: it is refused at once with why, never
+            // stored to be typed into whatever its pane shows (#4066).
+            Command::Send { .. }
+                if named
+                    .as_ref()
+                    .is_some_and(|named| self.named_in_background(named)) =>
+            {
+                return Err(crate::delivery::IN_BACKGROUND.into());
+            }
             Command::Send { .. } | Command::WatchStart { .. } | Command::WatchAssign { .. } => {
                 let first = named
                     .as_ref()
@@ -2597,6 +2746,15 @@ impl Runtime {
             }
             _ => None,
         };
+        // Judge the resolved recipient, including a registered alias.
+        // A retry of a stored letter starts no new work.
+        if !repeated
+            && let Command::Send { kind, .. } = &command
+            && kind == "request"
+            && let Some(recipient) = &target
+        {
+            self.desk_check_work_request(device, caller, &actor, &recipient.actor)?;
+        }
         // A report names the Views its sender opened, so the agent that
         // answers for its work finds them (PRD unseen-agent-views D-21); the
         // letter keeps how much of it the sender wrote (`Letter::written`).
@@ -2875,8 +3033,8 @@ impl Runtime {
         // A new letter may wait on a sleeping recipient (PRD
         // mission-worker-sleep B2).
         self.letter_wakes.touch();
-        // Or on a session Hide cannot read.
-        self.unreadable_letters.touch();
+        // Or on a session Hide cannot read, or an input box.
+        self.held_letters.touch();
         // One walk of the new letters answers the graph, the newly delivered
         // and the waiters (`ledger_walk`), where each was its own scan and the
         // delivered one scanned the previous ledger per delivered letter.
@@ -3078,8 +3236,7 @@ impl Runtime {
                 || *actor
                     == Actor::hide(super::agent_sleep::letters::WAKE_ROLE, self.node.as_str())
                 || *actor == Actor::hide(crate::delivery::typed::INPUT_ROLE, self.node.as_str())
-                || *actor
-                    == Actor::hide(super::unreadable_letters::DELIVERY_ROLE, self.node.as_str())
+                || *actor == Actor::hide(super::held_letters::DELIVERY_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::blocked_children::BLOCKED_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::heal_letters::HEAL_ROLE, self.node.as_str())
                 || *actor == Actor::hide(super::mission_net::SAFETY_NET_ROLE, self.node.as_str())
@@ -3311,6 +3468,9 @@ impl Runtime {
         if !current.actor.same_identity(recipient) {
             return Err(Hold::Session);
         }
+        if self.in_background(recipient) {
+            return Err(Hold::Background);
+        }
         // The operator's own words that wait for this rest go before it; a
         // bell the doorbell lets into a turn (five minutes, `--now`) rings
         // as it did (PRD desk-queue D-13).
@@ -3353,6 +3513,9 @@ impl Runtime {
             .ok_or(Hold::Absent)?;
         if !current.actor.same_identity(&observed.actor) {
             return Err(Hold::Session);
+        }
+        if self.in_background(&current.actor) {
+            return Err(Hold::Background);
         }
         if current.status != observed.status
             || current.state_change_seq != observed.state_change_seq
@@ -4028,9 +4191,24 @@ pub(crate) mod tests {
         observation.last_input_at_unix_ms = hook - 1;
         observation.last_submit_at_unix_ms = hook;
         observation.hook_submit_at_unix_ms = hook;
+        observation.submitted = Some(observation.inputs());
         observation.turn_started(hook + 1);
         observation.turn_moved(hook + 2);
         observation.status_changed_at_unix_ms = hook + 2;
+    }
+
+    /// The pane as a core that started since its last prompt first observes
+    /// it (`observe_delivery`): its input clocks start at this observation
+    /// and no prompt hook has run in this core's life.
+    pub(crate) fn observe_after_restart(runtime: &mut Runtime, pane: &str) {
+        let now = unix_milliseconds();
+        let observation = runtime.delivery_observations.get_mut(pane).unwrap();
+        observation.last_input_at_unix_ms = now;
+        observation.last_submit_at_unix_ms = now;
+        observation.hook_submit_at_unix_ms = 0;
+        observation.hide_typings = 0;
+        observation.submitted = None;
+        observation.at_work = None;
     }
 
     /// The engine's state of the pane moves to `status` at `at` without a
@@ -4170,9 +4348,10 @@ pub(crate) mod tests {
             if self.projected.is_none() {
                 *self = self.clone().laid(None, None);
             }
-            if let Some(projected) = self.projected.as_mut() {
+            if let Some(mut projected) = self.projected {
                 projected.started_at_unix_ms = Some(at);
                 projected.took_input_at_unix_ms = Some(at);
+                self.lay_turn(projected);
             }
         }
 
@@ -4182,13 +4361,14 @@ pub(crate) mod tests {
             if self.projected.is_none() {
                 *self = self.clone().laid(None, None);
             }
-            if let Some(projected) = self.projected.as_mut() {
+            if let Some(mut projected) = self.projected {
                 if projected.working() {
                     projected.started_at_unix_ms = Some(at);
                     projected.took_input_at_unix_ms = Some(at);
                 } else {
                     projected.rested_at_unix_ms = Some(at);
                 }
+                self.lay_turn(projected);
             }
         }
 
@@ -5116,6 +5296,7 @@ pub(crate) mod tests {
                 .to_owned();
             let mut steps = vec![
                 Mutation::Advance {
+                    open_folder: false,
                     seed_tab: None,
                     id: spawn.clone(),
                     path: Some("/checkouts/fixture.worktrees/topic".into()),
@@ -5386,6 +5567,40 @@ pub(crate) mod tests {
         drop(worker);
     }
 
+    /// #4077 review: a prompt hook that arrives after the core saw the turn
+    /// take input counts as that turn's submission only while nothing reached
+    /// the pane since, in the order the core saw it. A key reported in
+    /// between, stamped before the turn by a clock that runs behind the
+    /// core's, keeps the pane touched; and a core that started since the
+    /// agent's last prompt knows of no submission at all.
+    #[test]
+    fn a_late_prompt_hook_counts_only_while_nothing_reached_the_pane_since_the_turn_began() {
+        for key in [false, true] {
+            let root = tempfile::tempdir().unwrap();
+            let (runtime, _, _, _) = fixture(root.path());
+            let mut guard = runtime.lock().unwrap();
+            let actor = observed(&guard, "recipient").actor;
+            observe_after_restart(&mut guard, "recipient");
+            assert!(
+                !guard.untouched_since_submission(&actor),
+                "a restarted core knows no submission"
+            );
+            let now = unix_milliseconds();
+            observe_turn_ended(&mut guard, "recipient", now - 120_000);
+            let started = now - 2_000;
+            {
+                let observation = guard.delivery_observations.get_mut("recipient").unwrap();
+                observation.engine("working");
+                observation.turn_started(started);
+            }
+            if key {
+                guard.note_delivery_key_at("recipient", started - 60_000);
+            }
+            submit_prompt(&mut guard, "recipient");
+            assert_eq!(guard.untouched_since_submission(&actor), !key, "key {key}");
+        }
+    }
+
     /// A letter to an agent whose session read refused for a reason reading
     /// again cannot clear is held as unread, and its sender is told once;
     /// the refusal's session being replaced and a read that lands each leave
@@ -5462,11 +5677,11 @@ pub(crate) mod tests {
         );
 
         letters.sort();
-        guard.drive_unreadable_letters();
-        assert_eq!(guard.unreadable_letters_noted(), letters);
-        guard.unreadable_letters.touch();
-        guard.drive_unreadable_letters();
-        assert_eq!(guard.unreadable_letters_noted(), letters, "told once");
+        guard.drive_held_letters(unix_milliseconds());
+        assert_eq!(guard.held_letters_noted(), letters);
+        guard.held_letters.touch();
+        guard.drive_held_letters(unix_milliseconds());
+        assert_eq!(guard.held_letters_noted(), letters, "told once");
 
         // The refusal was for the session the pane ran; another one is not
         // known to be unreadable.
@@ -5476,6 +5691,164 @@ pub(crate) mod tests {
         // A read that lands takes the refusal away.
         observe(&mut guard, "recipient-native", &LabelOverlay::default());
         assert_eq!(guard.delivery_unreadable(&recipient), None);
+        drop(guard);
+        drop(worker);
+    }
+
+    /// with-hide/hide#4054 and its review: a letter held by its recipient's
+    /// input box for the two minutes a pane's waiting mark rests is told to
+    /// its sender and, when the agent it is addressed to works a node of an
+    /// open mission another agent conducts, to that Conductor, each by the
+    /// letter's standing cell in its own words. A new reason reaches the
+    /// sender as an update of its cell, before and after a restart, while
+    /// the same reason judged again after one is no news; a Conductor that
+    /// handed the mission on loses its cell to the one that took it; and
+    /// every cell goes once the letter is held no more.
+    #[test]
+    fn a_letter_held_by_a_mission_workers_input_box_is_told_to_its_sender_and_conductor() {
+        use crate::delivery::doorbell::{Hold, WAITING_MARK_REST_MS};
+        use crate::delivery::held::HoldsMoved;
+        let root = tempfile::tempdir().unwrap();
+        let (runtime, sender, _, path) = fixture(root.path());
+        let (worker, client) = Worker::store(
+            Arc::downgrade(&runtime),
+            ChangeNotifier::noop(),
+            path.clone(),
+        )
+        .unwrap();
+        let mut guard = runtime.lock().unwrap();
+        guard.install_delivery_client(client);
+        let prepared = guard
+            .prepare_delivery(
+                crate::node::TEST_NODE,
+                "sender",
+                &authority(&sender).context,
+                None,
+                Command::Send {
+                    target: "recipient".into(),
+                    intent: "held".into(),
+                    body: "held body".into(),
+                    kind: "request".into(),
+                    now: false,
+                    force: false,
+                },
+            )
+            .unwrap();
+        drop(guard);
+        let sent = prepared.run(Duration::from_secs(5)).unwrap();
+        let id = sent["id"].as_str().unwrap().to_owned();
+        let mut guard = runtime.lock().unwrap();
+        answered_mission(&mut guard, "sender");
+        // The recipient as a mission's worker: a registration a node binds,
+        // which the letter is addressed to. The lock is held from here on,
+        // so no publish of the store's copy comes between.
+        let mut ledger = (*guard.delivery_state().unwrap()).clone();
+        let letter = ledger
+            .letters
+            .iter_mut()
+            .find(|letter| letter.id == id)
+            .unwrap();
+        letter.to = Some("agent-worker".into());
+        let created = letter.created_at_unix_ms;
+        guard.delivery_ledger = Ok(Arc::new(ledger));
+        let conductor = Actor {
+            pane_id: "conductor".into(),
+            name: "conductor".into(),
+            ..sender.clone()
+        };
+        {
+            let mission = &mut guard.missions.book.missions[0];
+            mission.conductor.actor = conductor.clone();
+            mission.conductor.agent_id = None;
+            mission.nodes[0].agent_id = Some("agent-worker".into());
+        }
+        let held = |hold: Option<Hold>| HoldsMoved {
+            letters: Some(hold.map(|hold| (id.clone(), hold)).into_iter().collect()),
+            notices: None,
+        };
+        let subject = format!("letter:{id}");
+        let key = |guard: &Runtime, actor: &Actor| {
+            crate::runtime::status_recipient(guard.delivery_state().ok().as_deref(), actor)
+        };
+        // What stands for `actor` now, seen or not, and what it is given.
+        let standing = |guard: &Runtime, actor: &Actor| -> Vec<String> {
+            guard
+                .cells_of(&key(guard, actor))
+                .into_iter()
+                .filter(|cell| cell.subject == subject)
+                .map(|cell| cell.line)
+                .collect()
+        };
+        let take = |guard: &mut Runtime, actor: &Actor| -> Vec<String> {
+            let ledger = guard.delivery_state().unwrap();
+            let recipient = crate::runtime::status_recipient(Some(&*ledger), actor);
+            guard
+                .take_status_of(&recipient, Some(&*ledger), None)
+                .into_iter()
+                .filter(|cell| cell.subject == subject)
+                .map(|cell| cell.line)
+                .collect()
+        };
+        let rested = created + WAITING_MARK_REST_MS;
+        guard.publish_delivery_holds(held(Some(Hold::ComposerUnreadable)), created);
+        guard.drive_held_letters(created);
+        assert!(
+            standing(&guard, &sender).is_empty(),
+            "not before the mark's rest"
+        );
+        guard.drive_held_letters(rested);
+        for (actor, opens) in [
+            (&sender, "Your request letter"),
+            (&conductor, "sender's request letter"),
+        ] {
+            let lines = standing(&guard, actor);
+            assert_eq!(lines.len(), 1, "{opens}");
+            assert!(
+                lines[0].starts_with(opens) && lines[0].contains("cannot see"),
+                "{}",
+                lines[0]
+            );
+        }
+        assert_eq!(take(&mut guard, &sender).len(), 1);
+        // A new reason reaches the sender that read the last one.
+        guard.publish_delivery_holds(held(Some(Hold::Draft)), created);
+        guard.drive_held_letters(rested);
+        let lines = take(&mut guard, &sender);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("input box holds text"), "{}", lines[0]);
+        // A restart: the notes and the posted cells are memory only, what the
+        // sender saw is kept. The same reason judged again is no news, and
+        // the next new one reaches it.
+        guard.held_letters = Default::default();
+        guard.retract_status(&subject);
+        guard.held_letters.touch();
+        guard.drive_held_letters(rested);
+        assert_eq!(standing(&guard, &sender).len(), 1, "it stands again");
+        assert!(take(&mut guard, &sender).is_empty(), "the same reason");
+        guard.publish_delivery_holds(held(Some(Hold::ComposerUnreadable)), created);
+        guard.drive_held_letters(rested);
+        let lines = take(&mut guard, &sender);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert!(lines[0].contains("cannot see"), "{}", lines[0]);
+        // The mission is handed to another Conductor: the one that handed it
+        // on loses its cell, the one that took it is given it.
+        let taker = Actor {
+            pane_id: "taker".into(),
+            name: "taker".into(),
+            ..sender.clone()
+        };
+        guard.missions.book.missions[0].conductor.actor = taker.clone();
+        guard.save_missions();
+        guard.drive_held_letters(rested);
+        assert!(standing(&guard, &conductor).is_empty());
+        assert_eq!(standing(&guard, &taker).len(), 1);
+        // The letter is held no more: every cell goes.
+        guard.publish_delivery_holds(held(None), created);
+        guard.drive_held_letters(rested);
+        for actor in [&sender, &conductor, &taker] {
+            assert!(standing(&guard, actor).is_empty(), "{}", actor.pane_id);
+        }
+        assert!(guard.held_letters_noted().is_empty());
         drop(guard);
         drop(worker);
     }

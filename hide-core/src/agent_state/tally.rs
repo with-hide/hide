@@ -299,6 +299,7 @@ pub fn any_agent_active(agents: &[SidebarAgentSnapshot], connected: bool) -> boo
 pub mod phone {
     mod automations;
     mod bot_thread;
+    mod bot_threads;
     mod bots;
     mod missions;
     mod notices;
@@ -308,10 +309,12 @@ pub mod phone {
     pub use automations::{
         MAX_AUTOMATIONS, MAX_RECORDS, PhoneAutomation, PhoneAutomations, PhoneRecord, PhoneRun,
     };
+    pub(crate) use bot_thread::pathless;
     pub use bot_thread::{
-        PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadPage,
-        PhoneThreadQuestion, rows_of_wire,
+        PhoneItem, PhoneMention, PhoneQueued, PhoneSession, PhoneThreadHead, PhoneThreadList,
+        PhoneThreadPage, PhoneThreadQuestion, rows_of_wire,
     };
+    pub use bot_threads::PhoneThreadsPage;
     pub use bots::{
         PhoneBot, PhoneBotAsk, PhoneBotAskKind, PhoneBots, PhoneThreadLine, PhoneThreadRow,
     };

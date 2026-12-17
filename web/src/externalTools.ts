@@ -18,8 +18,8 @@ export function botConnections(access: AccessSection | null | undefined, bot: st
   return { connections: (access?.connections ?? []).filter(of), invites: (access?.invites ?? []).filter(of) };
 }
 
-export function sentenceText(bot: string, machine: string, code: string, t: Translate): string {
-  return t("externalTools.sentence.text.bot", { bot, machine, code });
+export function sentenceText(bot: string, code: string, t: Translate): string {
+  return t("externalTools.sentence.text.bot", { bot, code });
 }
 
 /**

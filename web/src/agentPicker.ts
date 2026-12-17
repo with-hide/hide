@@ -5,7 +5,7 @@
 // their own; `components/agent-picker.tsx` draws them.
 
 import type { AgentStartChoice, AiProvider, BackgroundAi } from "./snapshot";
-import { AGENT_ADAPTERS, agentAdapter } from "./agentAdapters";
+import { AGENT_ADAPTERS, agentAdapter, agentProductName } from "./agentAdapters";
 
 /** The kinds hide starts with a model choice; `terminal` is a tab alone and has no model. */
 export type ProviderKind = NonNullable<AgentStartChoice["kind"]>;
@@ -13,10 +13,12 @@ export const PROVIDER_KINDS: readonly ProviderKind[] = AGENT_ADAPTERS
   .filter((row) => row.can_start)
   .map((row) => row.agent_cli as ProviderKind);
 
-export function providerLabel(kind: ProviderKind): string {
-  const row = AGENT_ADAPTERS.find((row) => row.can_start && row.agent_cli === kind);
-  if (!row) throw new Error(`Missing start adapter: ${kind}`);
-  return row.picker_label;
+/**
+ * The picker's short label of a kind Hide starts (`Claude`). A kind with no start adapter (an agent a definition file adds to Hide
+ * Bot's, one a later computer names) is named as any agent without one is, by its product's name or the kind as written.
+ */
+export function providerLabel(kind: string): string {
+  return AGENT_ADAPTERS.find((row) => row.can_start && row.agent_cli === kind)?.picker_label ?? agentProductName(kind);
 }
 
 export type AgentKind = ProviderKind | "terminal";

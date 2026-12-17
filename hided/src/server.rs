@@ -86,6 +86,8 @@ pub struct AppState {
     pub pane_capabilities: Arc<Registry>,
     pub browser_routes: Arc<crate::browser_routes::BrowserRoutes>,
     pub browser_control: Arc<crate::browser_control::BrowserControl>,
+    /// What the desktop host hears of its screen requests (`screen_notes.rs`).
+    pub screen_notes: Arc<crate::screen_notes::ScreenNotes>,
     /// The operator's Comment mode on browser Views (PRD
     /// view-opener-feedback B9).
     pub browser_comments: Arc<crate::browser_page::comment::CommentSessions>,
@@ -316,6 +318,10 @@ pub fn router(state: AppState) -> Router {
             "/browser-control/action",
             post(browser_control_action).layer(browser_control_limit),
         )
+        .route(
+            "/browser-control/screens-ended",
+            post(end_screen_asks).layer(browser_control_limit),
+        )
         .route("/", get(static_asset))
         .route("/assets/{*path}", get(static_asset))
         // The desktop app's view of a paired machine (`remote_screen`).
@@ -481,9 +487,33 @@ async fn register_browser_control(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.browser_control.register(request) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            withdraw_screen_asks(&state);
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(failure) => browser_control_failure(failure),
     }
+}
+
+/// A desktop host's screen requests went with it (mission-156 takeover): a
+/// question whose host instance no longer runs here leaves Needs You and the
+/// phone, and one a running host holds stays (`ScreenNotes::withdraw`).
+fn withdraw_screen_asks(state: &AppState) {
+    state.screen_notes.withdraw();
+}
+
+/// The screen requests a desktop host that still runs let go itself, as
+/// Ask with a hotkey turned off does: their questions go too.
+async fn end_screen_asks(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::Json(request): axum::Json<crate::screen_notes::EndedAsks>,
+) -> Response {
+    if !browser_route_authorized(&headers, &state) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    state.screen_notes.ended(&request);
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn release_browser_control(
@@ -495,7 +525,10 @@ async fn release_browser_control(
         return StatusCode::UNAUTHORIZED.into_response();
     }
     match state.browser_control.release(&request) {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            withdraw_screen_asks(&state);
+            StatusCode::NO_CONTENT.into_response()
+        }
         Err(failure) => browser_control_failure(failure),
     }
 }
@@ -1013,6 +1046,8 @@ async fn screen_loop(
     // This screen's search across every project, and its asks of agents,
     // each one at a time, off the socket loop.
     let file_search = OneAtATime::<Option<Value>>::default();
+    // The bots' thread lists this screen reads, which end with it.
+    let mut thread_lists = crate::desk_thread_call::ThreadLists::new(&state.core);
     let screen_asks = OneAtATime::<ScreenAsks>::default();
     // One outstanding thread input per connection. A one-shot keeps every
     // completion apart from display snapshots and ends with this socket.
@@ -1514,10 +1549,11 @@ async fn screen_loop(
                                 crate::automation_screen::spawn(&state.core, event, look_screen.clone(), device_frames_tx.clone());
                             }
                             Ok(ClientAction::DeskThread(event)) => {
+                                thread_lists.note(&event);
                                 crate::desk_thread_call::spawn(&state.core, &state.attachments, &state.desk_calls, event, device_frames_tx.clone(), &state.window_calls);
                             }
                             Ok(ClientAction::Access(event)) => {
-                                crate::access_screen::spawn(&state.core, event, device_frames_tx.clone());
+                                crate::access_screen::spawn(&state.core, &state.mobile, event, device_frames_tx.clone());
                             }
                             Ok(ClientAction::Feedback(event)) => {
                                 let job = FeedbackJob { event, png: None };
@@ -1683,7 +1719,22 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         // A spawn with no branch works in a plain folder itself
         // (with-hide/hide#2479).
         "spawn_repo_required" => {
-            "This is a Git project, or a folder no project of that machine holds: for a Git repository pass --repo <its path> and --branch <a branch>, and the agent works in its own worktree on that branch; a plain folder, not a Git repository, is added as a project first, and then an agent starts in it without --branch"
+            "For a Git project pass --repo <its path> and --branch <a branch>. For an existing plain folder pass --repo <its path> alone"
+        }
+        "spawn_folder_missing" => {
+            "There is no folder at that path on the target computer. Check --repo or choose an existing folder, then retry"
+        }
+        "spawn_outside_home" => {
+            "This path is outside the home folder. Ask a person to open Add a project, select this computer and add the folder once, then retry with the same intent"
+        }
+        "spawn_home_confirmation" => {
+            "Adding the home folder requires a person's confirmation. Ask them to open Add a project, select this computer and add home, then retry with the same intent"
+        }
+        "spawn_desk_folder" => {
+            "Desk manages this folder. Choose a folder outside Desk, or omit --repo for a mission in its own bot folder"
+        }
+        "project_open_busy" | "project_open_rate_limited" => {
+            hide_node_link::panes::project_open_next_action(code)
         }
         "spawn_project_loading" => {
             "Hide is still reading that project's folder; run the same command again in a few seconds"
@@ -1735,6 +1786,12 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         "sender_required" => "Only the letter's sender can cancel it",
         "intent_conflict" => {
             "Use a new --intent for each new spawn; spawn again with this intent only to repeat the same spawn"
+        }
+        "desk_conversation_only" => {
+            "Wait for the operator's next message to request work, or use --kind report for a note"
+        }
+        "desk_open_thread" => {
+            "Open a thread for it with hide thread open --brief <text> --intent <key>"
         }
         "desk_intent_taken" => {
             "Another Hide Bot thread already started a session with this intent; spawn again with an intent of your own"
@@ -1799,6 +1856,11 @@ pub(crate) fn delivery_next_action(code: &str) -> &'static str {
         }
         "target_unavailable" => {
             "No agent answers to that; a bare pane ID names a pane on your own machine. Find the recipient in hide agent list and send to its name or registration ID"
+        }
+        // Its agent moved its conversation to its own background session
+        // (Claude Code's /bg or the agent list): `runtime: background`.
+        "target_in_background" => {
+            "That agent moved its conversation to its own background session, outside its pane, so no letter can reach it; hide agent show names it with runtime background. It is reachable again once its session is resumed in its pane, so tell the operator instead if it matters now"
         }
         "no_parent" => {
             "You have no parent: no agent answers for you, so your work is the operator's to read; send to a named agent from hide agent list instead"
@@ -1961,6 +2023,40 @@ fn refusal_answer(reason: String, next_action: &'static str) -> (String, String)
         return (reason, next_action.to_owned());
     }
     match hide_core::coordination::split_refusal(&reason) {
+        (code @ "intent_conflict", Some(number)) if number.parse::<u64>().is_ok() => (
+            code.to_owned(),
+            format!(
+                "Thread #{number} already has this key. Read it with `hide thread read {number}`. {}",
+                crate::thread_cli::next_action(code)
+            ),
+        ),
+        (
+            code @ "spawn_folder_unreadable",
+            Some(reason @ ("outside_root" | "project_holds_home" | "invalid_path")),
+        ) => (
+            code.to_owned(),
+            hide_core::project_open::next_action(reason).to_owned(),
+        ),
+        (code @ "spawn_project_loading", Some("started")) => (
+            code.to_owned(),
+            "The agent has already started. Wait for the paired computer to report its folder, then repeat the command with the same intent.".to_owned(),
+        ),
+        (code @ ("spawn_outside_home" | "spawn_home_confirmation"), Some(target)) => {
+            let why = if code == "spawn_outside_home" {
+                "This path is outside that computer's home folder"
+            } else {
+                "Adding that computer's home folder needs confirmation"
+            };
+            let how = if target == "paired" {
+                "open the paired computer's Hide screen and use Add a project there"
+            } else {
+                "open Add a project on the computer connected to the SSH device, select that SSH device and add the folder"
+            };
+            (
+                code.to_owned(),
+                format!("{why}. Ask a person to {how} once, then retry with the same intent"),
+            )
+        }
         (code @ "shell_starting", detail) => {
             let (seconds, screen) =
                 hide_core::coordination::shell_starting_detail(detail.unwrap_or_default());
@@ -2137,6 +2233,9 @@ enum ScopedRequest {
     /// `hide bot list`: an external tool reads the tools connected and
     /// the requests waiting (PRD hide-external-control B17).
     AccessList,
+    /// `hide app read|fill|click|scroll|type|press`: read or act inside
+    /// another desktop app's window through the desktop host (mission-156 round 2).
+    AppAct(crate::app_cli::AppActCommand),
 }
 
 impl ScopedRequest {
@@ -2166,6 +2265,7 @@ impl ScopedRequest {
                 | Self::ProjectOpen(..)
                 | Self::WorktreeRemove(..)
                 | Self::AccessList
+                | Self::AppAct(..)
         )
     }
 
@@ -2185,6 +2285,7 @@ impl ScopedRequest {
             // A talk with a Hide Bot bot, which every connection has; the
             // core holds a bot connection to its own bot (PRD
             // external-connections B6-B9).
+            Self::Thread(hide_core::DeskThreadCommand::Search { .. }) => Need::Work,
             Self::Thread(..) => Need::Talk,
             // The agents, which agents and models a machine offers, the
             // operator's screen and the project's records (Views, files,
@@ -2205,7 +2306,8 @@ impl ScopedRequest {
             | Self::Store(..)
             | Self::AgentProfile(..)
             | Self::Automation(..)
-            | Self::ProjectOpen(..) => Need::Work,
+            | Self::ProjectOpen(..)
+            | Self::AppAct(..) => Need::Work,
             Self::Memory(command) => access::memory_need(command),
             Self::Plan(..) | Self::FoldAsk { .. } | Self::MemoryHook(..) => Need::Agent,
         }
@@ -2333,6 +2435,12 @@ async fn scoped_client_loop(
                         )
                         .ok()
                         .map(ScopedRequest::Thread),
+                        Some("app_act") => serde_json::from_value::<crate::app_cli::AppActCommand>(
+                            value["command"].clone(),
+                        )
+                        .ok()
+                        .filter(crate::app_cli::AppActCommand::valid)
+                        .map(ScopedRequest::AppAct),
                         Some("delivery") => {
                             hide_core::delivery::Command::from_wire(value["command"].clone())
                                 .ok()
@@ -2457,9 +2565,10 @@ async fn scoped_client_loop(
                         Some("access_list") => Some(ScopedRequest::AccessList),
                         _ => None,
                     };
-                    // A plan carries its whole node list, and an automation
-                    // its task, so a mission, plan or automation command may
-                    // use the frame's full size like a letter.
+                    // A plan carries its whole node list, an automation its
+                    // task and an app act the text it writes, so a mission,
+                    // plan, automation or app act command may use the
+                    // frame's full size like a letter.
                     if command.is_none()
                         || (value["type"] != "delivery"
                             && value["type"] != "thread"
@@ -2467,6 +2576,7 @@ async fn scoped_client_loop(
                             && value["type"] != "plan"
                             && value["type"] != "automation"
                             && value["type"] != "pane"
+                            && value["type"] != "app_act"
                             && text.len() > 16 * 1024)
                         || request_id.is_empty()
                         || request_id.len() > 64
@@ -2492,6 +2602,7 @@ async fn scoped_client_loop(
                         let registry = Arc::clone(&state.pane_capabilities);
                         let screens = Screens::of(&state);
                         let browser_control = Arc::clone(&state.browser_control);
+                        let screen_notes = Arc::clone(&state.screen_notes);
                         let query_token = token.clone();
                         let command_request_id = request_id.clone();
                         let caller_node = source.as_ref().map(|(node, _)| node.clone());
@@ -2677,38 +2788,67 @@ async fn scoped_client_loop(
                                         // An outside connection's post, reply
                                         // and wait (PRD external-connections
                                         // B6-B8); the core judges the caller.
-                                        match command {
-                                            hide_core::DeskThreadCommand::Send { .. }
-                                            | hide_core::DeskThreadCommand::Reply { .. } => {
-                                                crate::desk_talk::send(
-                                                    &core,
-                                                    &attachments,
-                                                    &desk_calls,
-                                                    &cap.pane_id,
-                                                    command,
-                                                )
-                                            }
-                                            hide_core::DeskThreadCommand::Read { .. } => {
-                                                crate::desk_talk::read(
-                                                    &core,
-                                                    (&attachments, &desk_talk),
-                                                    (&cap.context.device_id, &cap.pane_id),
-                                                    command,
-                                                    (left, wait_seat),
-                                                )
-                                            }
-                                            command => core.desk_thread_command(
-                                                &cap.context.device_id,
-                                                &cap.pane_id,
-                                                command,
-                                            ),
-                                        }
+                                        crate::desk_talk::talk(
+                                            &core,
+                                            (&attachments, &desk_calls, &desk_talk),
+                                            (&cap.context.device_id, &cap.pane_id),
+                                            command,
+                                            crate::desk_talk::Road::Local {
+                                                left,
+                                                seat: wait_seat,
+                                            },
+                                        )
                                         .map_err(
                                             |code| {
                                                 let next = crate::desk_talk::next_action(&code);
                                                 (code, next)
                                             },
                                         )?
+                                    }
+                                    ScopedRequest::AppAct(command) => {
+                                        let conversation =
+                                            core.desk_caller_conversation(&cap.pane_id);
+                                        let mut result = crate::app_cli::forward(
+                                            &browser_control,
+                                            &command,
+                                            &cap.pane_id,
+                                            conversation.as_ref(),
+                                        )
+                                        .map_err(|(reason, next)| (reason.to_owned(), next))?;
+                                        // The host holds the request, for the real mouse or for a
+                                        // step that is hard to undo, and shows its mini; a
+                                        // thread's request is also its question, so it reaches
+                                        // Needs You and the phone (mission-156 takeover, T1), and
+                                        // the host learns where it was asked.
+                                        if let Some((id, asked)) = crate::app_cli::ask_for_screen(
+                                            &mut result,
+                                            conversation.is_some(),
+                                            |id, ask| {
+                                                // The question waits only while the host
+                                                // instance holding the request runs (S7).
+                                                let host = id
+                                                    .strip_prefix("s-")
+                                                    .and_then(|rest| rest.split_once('-'))
+                                                    .and_then(|(pid, _)| pid.parse().ok())
+                                                    .and_then(|pid| browser_control.owner_mark(pid))
+                                                    .ok_or_else(|| "screen_host_gone".to_owned())?;
+                                                core.desk_thread_screen_ask(
+                                                    &cap.context.device_id,
+                                                    &cap.pane_id,
+                                                    (id, &host),
+                                                    ask,
+                                                )
+                                            },
+                                        ) {
+                                            // Too many notes wait for the host: the request is
+                                            // refused, its question taken down (review O5).
+                                            if !screen_notes.asked(&id, asked) {
+                                                core.desk_withdraw_screen_ask(id);
+                                                result["takeover"]["asked"] =
+                                                    serde_json::json!("failed");
+                                            }
+                                        }
+                                        result
                                     }
                                     ScopedRequest::Memory(command) => core
                                         .prepare_memory(
@@ -3667,9 +3807,19 @@ fn handle_client_text(
                     })?),
                     None => return Err("window_thread.thread is required".to_owned()),
                 };
-            state.window_thread_demand.set(connection, thread, |now| {
-                dispatch_window_thread(&state.core, connection, now)
-            });
+            let conversation = match event["payload"].get("conversation") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(
+                    value
+                        .as_u64()
+                        .ok_or("window_thread.conversation must be a thread number")?,
+                ),
+            };
+            state
+                .window_thread_demand
+                .set(connection, [thread, conversation], |now| {
+                    dispatch_window_thread(&state.core, connection, now)
+                });
             return Ok(ClientAction::Replies(Vec::new()));
         }
         // A Hide Bot box a window or a view starts or stops writing in: the
@@ -7702,6 +7852,13 @@ mod tests {
         assert!(read(json!({"pane_id": "w1:p1", "bytes_base64": "YQ1i", "paste": "yes"})).is_err());
     }
 
+    #[test]
+    fn a_desk_intent_conflict_names_the_existing_thread_and_keeps_the_code() {
+        let (code, next) = refusal_answer("intent_conflict\u{1f}42".into(), "retry");
+        assert_eq!(code, "intent_conflict");
+        assert!(next.contains("hide thread read 42") && next.contains("new --intent"));
+    }
+
     /// A spawn or a pane send that stopped partway answers its code and its
     /// own next step, with what it left (the spawn and pane, or what landed)
     /// as a field the caller reads, not a sentence.
@@ -7748,6 +7905,54 @@ mod tests {
     /// with that list; one without a list keeps the static advice.
     #[test]
     fn a_device_refusal_names_what_the_caller_can_do() {
+        for (why, action) in [
+            ("outside_root", "links"),
+            ("project_holds_home", "Git"),
+            ("invalid_path", "permissions"),
+        ] {
+            let (code, next) =
+                refusal_answer(format!("spawn_folder_unreadable\u{1f}{why}"), "unreadable");
+            assert_eq!(code, "spawn_folder_unreadable");
+            assert!(next.contains(action), "{next}");
+        }
+        let (code, next) = refusal_answer(
+            "spawn_project_loading\u{1f}started".into(),
+            delivery_next_action("spawn_project_loading"),
+        );
+        assert_eq!(code, "spawn_project_loading");
+        assert!(
+            next.contains("already started") && next.contains("same intent"),
+            "{next}"
+        );
+        assert!(!delivery_next_action("spawn_project_loading").contains("already started"));
+        for code in ["spawn_outside_home", "spawn_home_confirmation"] {
+            let next = delivery_next_action(code);
+            assert!(
+                next.contains("select this computer") && next.contains("same intent"),
+                "{next}"
+            );
+        }
+        for (host, action) in [("paired", "Hide screen"), ("ssh", "select that SSH device")] {
+            let reason = format!("spawn_outside_home\u{1f}{host}");
+            let (code, next) = refusal_answer(reason, delivery_next_action("spawn_outside_home"));
+            assert_eq!(code, "spawn_outside_home");
+            assert!(!next.contains("in this window"), "{next}");
+            assert!(
+                next.contains(action) && next.contains("same intent"),
+                "{next}"
+            );
+        }
+        for (reason, action) in [
+            ("spawn_folder_missing", "no folder"),
+            ("spawn_outside_home", "same intent"),
+            ("spawn_home_confirmation", "confirmation"),
+            ("spawn_desk_folder", "outside Desk"),
+            ("project_open_busy", "Wait"),
+            ("project_open_rate_limited", "minute"),
+            ("update_needed", "update Hide"),
+        ] {
+            assert!(delivery_next_action(reason).contains(action), "{reason}");
+        }
         let reason = "machine_unknown\u{1f}mini, studio".to_owned();
         let (code, next) = refusal_answer(reason, delivery_next_action("machine_unknown"));
         assert_eq!(code, "machine_unknown");
@@ -7796,6 +8001,7 @@ mod tests {
             "session_too_long",
             "target_ambiguous",
             "target_unavailable",
+            "target_in_background",
             "no_parent",
             "participant_registering",
             "codex_capability_unknown",

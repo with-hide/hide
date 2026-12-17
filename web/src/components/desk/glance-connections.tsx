@@ -1,152 +1,179 @@
-import { EllipsisIcon, KeyboardIcon, MessagesSquareIcon, PlusIcon } from "lucide-react";
-import { useState } from "react";
+import { EllipsisIcon, PlusIcon } from "lucide-react";
+import { useMemo, useRef, useState, type ReactNode } from "react";
 import { callAccess, type MadeBot } from "../../accessCall";
 import type { Actions } from "../../actions";
+import { botThreads, rowBot } from "../../deskBots";
+import { fromOutside } from "../../deskNow";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { agoText, sentenceText } from "../../externalTools";
 import { cn } from "../../lib/utils";
 import { ConnectDialog, SentenceDialog, type ConnectBot } from "../../settings/ConnectDialog";
-import type { AccessConnection, AccessInvite, DeskThreadRow, DeskThreadSource } from "../../snapshot";
+import type { AccessConnection, AccessInvite, DeskBotThreads, DeskJob, DeskOutsidePlace, DeskThreadRow, DeskThreadsSection } from "../../snapshot";
+import { useShellStore } from "../../store";
+import { useThreadPages } from "../../useThreadPages";
 import { ConnectionFace } from "../bot-mark";
 import { useMinuteClock, useRemaining } from "../elapsed";
 import { EntryContextMenu, EntryDropdown, type MenuEntry } from "../entry-menu";
 import { Button } from "../ui/button";
-import { RowButton } from "../ui/row-button";
-import { CountedName, GLANCE_ROW, GlanceEmpty, GlanceSlot, PartHead } from "./glance-panel";
+import { ReadState, useReadOn } from "./all-threads";
+import { GLANCE_ROW, GlanceGroup, GlancePageFrame, GlanceSlot } from "./glance-panel";
+import { ThreadRow, type ThreadRowPresses } from "./thread-row";
 
-// A bot's 개요 `다른 곳에서 온 대화` part (mission-156, E3, Doop frame ⑤; before it PRD external-connections B1, B3,
-// B5, final3.html ①, Doop final ⑧), right under its automations and drawn by the same parts (operator 2026-12-06):
-// one row per place its talk comes from, `다른 곳에서 온 대화 n` counting them. First the bot's source conversations,
-// its hotkey's (`단축키`, the keyboard in the icon's column, its last move at the right, the conversation's title under
-// it with `· 새 답` while an answer waits to be read), a press opening that conversation at the room's right; then a row
-// per outside connection (its letter face, its name bold, its last use at the right and `글 n개` under it), and a row
-// per code that waits for its AI (the code's time left, Copy sentence and Cancel, or New code once it ran out), with
-// `＋ 연결하기` always at the head, one quiet line while there is nothing.
-// Only this machine's own window makes, copies or disconnects (B38).
+// `개요 › 외부 대화` (contract B17, drawing 18): the bot's talk from outside, grouped by where it came from, its hotkey's
+// first, then each connection, each program of this computer and a terminal, the one that moved last first. A live
+// connection stands with no thread yet, its `⋯` and right-click holding `끊기`; a cut one stays while it has a thread. A
+// code that waits for its AI, or ran out, is a row over `＋ 연결하기` (PRD external-connections B1, B3, B5). What needs the
+// operator also stands in 개요's 내 차례. Only this machine's own window makes, copies or disconnects (B38).
 
-export function GlanceConnections({ bot, sources = [], connections, invites, machine, own, connectable = true, actions }: {
+/** One group: where its talk came from, the connection while it stands, and how many threads came, null until all were read. */
+type Place = Omit<DeskOutsidePlace, "threads"> & { threads: number | null; connection: AccessConnection | null };
+
+/** Whether a thread came from `place`: a connection is its id, a program its name. */
+function cameFrom(row: DeskThreadRow, { place, id, name }: Pick<DeskOutsidePlace, "place" | "id" | "name">): boolean {
+  if (row.source !== place) return false;
+  if (place === "connection") return row.opener.kind === "connection" && row.opener.id === id;
+  return place !== "program" || (row.opener.kind === "operator" && row.opener.from === name);
+}
+
+/** Where a thread came from, as the core would list it. */
+function placeOf(row: DeskThreadRow): DeskOutsidePlace | null {
+  if (!row.source || row.source === "conversation") return null;
+  const named = row.source === "connection" && row.opener.kind === "connection" ? { id: row.opener.id, name: row.opener.name } : row.source === "program" && row.opener.kind === "operator" && row.opener.from ? { name: row.opener.from } : {};
+  return { place: row.source, ...named, threads: 1, last_at_unix_ms: row.last_at_unix_ms };
+}
+
+/**
+ * The places, as the core lists them; then any other that a thread of `rows` came from, one past the core's cap or every
+ * one on a core before `outside`, its number said once every thread was read (`whole`); then the connections that have
+ * not talked yet.
+ */
+function places(outside: readonly DeskOutsidePlace[], rows: readonly DeskThreadRow[], connections: readonly AccessConnection[], whole: boolean): Place[] {
+  const others: DeskOutsidePlace[] = [];
+  for (const row of rows) {
+    const place = [...outside, ...others].some((one) => cameFrom(row, one)) ? null : placeOf(row);
+    if (place) others.push(place);
+  }
+  const listed = [...outside, ...others];
+  const standing = (place: DeskOutsidePlace) => (place.place === "connection" ? (connections.find((one) => one.id === place.id) ?? null) : null);
+  const talked = new Set(listed.map((place) => place.id));
+  return [
+    ...outside.map((place) => ({ ...place, connection: standing(place) })),
+    ...others.map((place) => ({ ...place, threads: whole ? rows.filter((row) => cameFrom(row, place)).length : null, connection: standing(place) })),
+    ...connections.filter((one) => !talked.has(one.id)).map((one) => ({ place: "connection" as const, id: one.id, name: one.name, threads: 0, last_at_unix_ms: one.last_used_ms, connection: one })),
+  ];
+}
+
+/** The rows the window holds of the bot's talk from outside: its hotkey's conversation first, then the others. */
+export function outsideRows(section: DeskThreadsSection | null, bot: string): DeskThreadRow[] {
+  return [...(section?.sources ?? []), ...(section?.rows ?? []), ...(section?.live_rows ?? [])].filter((row) => fromOutside(row) && rowBot(row) === bot);
+}
+
+/** How many places the bot's talk from outside comes from, its line's number: a live connection that has not talked is one. A core before `outside` names none, so what the window holds (`rows`) does. */
+export function outsideCount(own: Pick<DeskBotThreads, "outside" | "outside_more"> | null, rows: readonly DeskThreadRow[], connections: readonly AccessConnection[]): number {
+  return places(own?.outside ?? [], own?.outside ? [] : rows, connections, true).length + (own?.outside_more ?? 0);
+}
+
+export function OutsideTalks({ bot, sources, connections, invites, own, connectable, jobs, presses, actions, onBack, onFold }: {
   bot: ConnectBot;
-  /** The bot's source conversations (`desk_threads.sources`, mission-156), one row each before the connections. */
-  sources?: readonly DeskThreadRow[];
+  /** The bot's hotkey conversation (`desk_threads.sources`, mission-156). */
+  sources: readonly DeskThreadRow[];
   connections: readonly AccessConnection[];
   invites: readonly AccessInvite[];
-  /** The core's machine by its own name, which the sentence names. */
-  machine: string;
   /** This machine's own window, which alone makes, copies and disconnects. */
   own: boolean;
-  /** Connections can be made here: a core that keeps none (no `access` section) shows its sources alone. */
-  connectable?: boolean;
+  /** Connections can be made here: a core that keeps none (no `access` section) shows its talk alone. */
+  connectable: boolean;
+  jobs: Readonly<Record<string, DeskJob>>;
+  presses: ThreadRowPresses;
   actions: Actions;
+  onBack: () => void;
+  onFold: () => void;
 }) {
   const { t } = useInterfaceTranslation();
   const [making, setMaking] = useState(false);
   const [shown, setShown] = useState<MadeBot | null>(null);
-  const count = sources.length + connections.length;
-  const label = count > 0 ? t("ask.overview.title", { count }) : t("ask.overview.titleNone");
+  const outside = useShellStore((s) => botThreads(s.deskThreads, bot.id)?.outside);
+  const pages = useThreadPages({ bot: bot.id, outside: true });
+  const scroller = useRef<HTMLDivElement>(null);
+  const onScroll = useReadOn(scroller, pages);
+  const rows = useMemo(() => [...sources, ...pages.rows], [sources, pages.rows]);
+  const groups = useMemo(() => places(outside ?? [], rows, connections, !pages.more && pages.state === "ready"), [outside, rows, connections, pages.more, pages.state]);
   const waiting = own ? invites : [];
+  const nothing = groups.length + waiting.length === 0;
   return (
-    <section className="flex min-w-0 flex-col" aria-label={label} data-desk-glance-part="connections">
-      <PartHead
-        icon={<MessagesSquareIcon />}
-        label={count > 0 ? <CountedName phrase={(options) => t("ask.overview.title", options)} count={count} /> : label}
-        end={own && connectable ? (
-          <Button variant="text" size="inline" className="gap-xxs text-caption font-normal text-subtle-foreground" aria-label={t("externalTools.overview.addLabel")} onClick={() => setMaking(true)} data-desk-glance-connection-new="true">
-            <PlusIcon aria-hidden="true" className="size-(--size-icon-sm)" />
-            {t("externalTools.overview.add")}
-          </Button>
-        ) : null}
-      />
-      {count + waiting.length === 0 ? <GlanceEmpty data-desk-glance-connections-empty="true">{t("externalTools.overview.empty")}</GlanceEmpty> : null}
-      {sources.map((row) => <SourceRow key={row.number} row={row} onOpen={() => actions.openDeskThread(row.number, bot.id)} />)}
-      {connections.map((connection) => <ConnectionRow key={connection.id} connection={connection} own={own} actions={actions} />)}
-      {waiting.map((invite) => <InviteRow key={invite.id} invite={invite} botName={bot.face.name} machine={machine} actions={actions} onShow={setShown} />)}
-      {making ? <ConnectDialog bot={bot} machine={machine} actions={actions} onClose={() => setMaking(false)} /> : null}
-      {shown ? <SentenceDialog made={shown} botName={bot.face.name} machine={machine} actions={actions} onClose={() => setShown(null)} /> : null}
-    </section>
+    <GlancePageFrame title={t("ask.overview.titleNone")} onBack={onBack} onFold={onFold} scrollRef={scroller} onScroll={onScroll} data-desk-outside={bot.id}>
+      {nothing ? <p className="text-body text-muted-foreground" data-desk-outside-empty="true">{t("externalTools.overview.empty")}</p> : null}
+      {groups.map((place) => (
+        <OutsideGroup key={`${place.place}:${place.id ?? place.name ?? ""}`} place={place} own={own} actions={actions}>
+          {rows.filter((row) => cameFrom(row, place)).map((row) => <ThreadRow key={row.number} thread={row.number} row={row} jobs={jobs} presses={presses} />)}
+        </OutsideGroup>
+      ))}
+      {pages.state !== "ready" ? <ReadState pages={pages} empty={null} /> : null}
+      {waiting.length > 0 || (own && connectable) ? (
+        <div className="flex min-w-0 flex-col gap-xs">
+          {waiting.map((invite) => <InviteRow key={invite.id} invite={invite} botName={bot.face.name} actions={actions} onShow={setShown} />)}
+          {own && connectable ? (
+            <Button variant="text" size="inline" className="gap-xs self-start text-caption text-subtle-foreground" aria-label={t("externalTools.overview.addLabel")} onClick={() => setMaking(true)} data-desk-outside-connect="true">
+              <PlusIcon aria-hidden="true" className="size-(--size-icon-sm)" />
+              {t("externalTools.overview.add")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {making ? <ConnectDialog bot={bot} actions={actions} onClose={() => setMaking(false)} /> : null}
+      {shown ? <SentenceDialog made={shown} botName={bot.face.name} actions={actions} onClose={() => setShown(null)} /> : null}
+    </GlancePageFrame>
   );
 }
 
-/** The words a source conversation's row is named by (`단축키`). */
-const SOURCE_NAME: Record<DeskThreadSource, "ask.source.hotkey"> = { hotkey: "ask.source.hotkey" };
-
-/**
- * One source conversation of the bot (mission-156, E3; Doop frames ⑤ and ⑨): where it comes from, when it last moved,
- * its title and `새 답` while an answer waits to be read; a press opens it, at the room's right in 개요 and as the
- * thread on the phone, whose rows (`size="phone"`) are a finger's height with their words a step larger.
- */
-export function SourceRow({ row, size = "desktop", onOpen }: { row: Pick<DeskThreadRow, "number" | "source" | "title" | "unread" | "last_at_unix_ms">; size?: "desktop" | "phone"; onOpen: () => void }) {
+/** One place's threads under its name with how many came; a live connection's name holds its `⋯`, whose `끊기` ends it at once. */
+function OutsideGroup({ place, own, actions, children }: { place: Place; own: boolean; actions: Actions; children: ReactNode }) {
   const { t, i18n } = useInterfaceTranslation();
-  const language = requireInterfaceLanguage(i18n.language);
-  const now = useMinuteClock();
-  const name = t(SOURCE_NAME[row.source ?? "hotkey"]);
-  const phone = size === "phone";
-  return (
-    <RowButton className={cn("items-start rounded-xs py-xs", phone ? "min-h-(--size-touch-target) px-lg" : GLANCE_ROW)} aria-label={t("ask.overview.open", { name })} onClick={onOpen} data-desk-glance-source={row.source} data-desk-glance-source-thread={row.number}>
-      <GlanceSlot className="h-(--size-sidebar-line) text-muted-foreground [&_svg]:size-(--size-icon-sm)"><KeyboardIcon aria-hidden="true" /></GlanceSlot>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-xs">
-          <span className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">{name}</span>
-          {row.last_at_unix_ms > 0 ? <span className="shrink-0 text-caption tabular-nums text-muted-foreground">{agoText(row.last_at_unix_ms, now, t, language)}</span> : null}
-        </span>
-        <span className={cn("flex min-w-0 items-center gap-xs text-subtle-foreground", phone ? "text-body" : "text-caption")}>
-          <span className="min-w-0 truncate">{row.title}</span>
-          {row.unread ? <span className="shrink-0 text-success" data-desk-glance-source-new="true">· {t("ask.overview.newReply")}</span> : null}
-        </span>
-      </span>
-    </RowButton>
-  );
-}
-
-function ConnectionRow({ connection, own, actions }: { connection: AccessConnection; own: boolean; actions: Actions }) {
-  const { t, i18n } = useInterfaceTranslation();
-  const language = requireInterfaceLanguage(i18n.language);
   const now = useMinuteClock();
   const [menu, setMenu] = useState(false);
-  const menuLabel = t("externalTools.overview.menu", { name: connection.name });
-  const items: MenuEntry<"disconnect">[] = [
-    { id: "disconnect", label: t("externalTools.disconnect"), unavailable: null, destructive: true },
-  ];
-  const disconnect = () => actions.revokeAccess(connection.id);
-  const row = (
-    <div className={cn("flex min-w-0 items-start rounded-xs py-xs", GLANCE_ROW, own && "group/connection hover:bg-accent")} data-desk-glance-connection={connection.id}>
-      <GlanceSlot className="h-(--size-sidebar-line)"><ConnectionFace name={connection.name} size="row" /></GlanceSlot>
-      <span className="flex min-w-0 flex-1 flex-col">
-        <span className="flex min-w-0 items-center gap-xs">
-          <span className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">{connection.name}</span>
-          <span className={cn("shrink-0 text-caption tabular-nums text-muted-foreground", own && (menu ? "hidden" : "group-hover/connection:hidden group-focus-within/connection:hidden hoverless:hidden"))}>{agoText(connection.last_used_ms, now, t, language)}</span>
-          {own ? (
-            <span className={cn("shrink-0", !menu && "sr-only group-hover/connection:not-sr-only group-focus-within/connection:not-sr-only hoverless:not-sr-only")}>
-              <EntryDropdown
-                label={menuLabel}
-                items={items}
-                onOpenChange={setMenu}
-                onSelect={disconnect}
-                data-desk-glance-connection-menu={connection.id}
-                trigger={<Button variant="row-action" size="icon-xs" aria-label={menuLabel} data-desk-glance-connection-more={connection.id}><EllipsisIcon /></Button>}
-              />
-            </span>
-          ) : null}
+  const name = place.name ?? t(place.place === "terminal" ? "common.terminal" : "ask.source.hotkey");
+  const data = { "data-desk-outside-place": place.place, "data-desk-outside-connection": place.connection?.id };
+  // The hotkey's is one conversation, so it says no number; a connection that has not talked says when it last came by.
+  const count = place.place === "hotkey" ? null : place.threads || null;
+  const said = count === null && place.connection ? agoText(place.last_at_unix_ms, now, t, requireInterfaceLanguage(i18n.language)) : count;
+  if (!place.connection || !own) return <GlanceGroup name={name} end={<span className="shrink-0 tabular-nums">{said}</span>} label={name} {...data}>{children}</GlanceGroup>;
+  const { id } = place.connection;
+  const label = t("externalTools.overview.menu", { name });
+  const items: MenuEntry<"disconnect">[] = [{ id: "disconnect", label: t("externalTools.disconnect"), unavailable: null, destructive: true }];
+  const disconnect = () => actions.revokeAccess(id);
+  return (
+    <GlanceGroup
+      name={<EntryContextMenu label={label} items={() => items} onSelect={disconnect} data-desk-outside-context={id}>{name}</EntryContextMenu>}
+      end={(
+        <span className="group/place flex shrink-0 items-center gap-xs">
+          <EntryDropdown
+            label={label}
+            items={items}
+            onOpenChange={setMenu}
+            onSelect={disconnect}
+            data-desk-outside-menu={id}
+            trigger={<Button variant="row-action" size="icon-xs" className={cn(!menu && "opacity-0 group-hover/place:opacity-100 focus-visible:opacity-100 hoverless:opacity-100")} aria-label={label} data-desk-outside-more={id}><EllipsisIcon /></Button>}
+          />
+          <span className="tabular-nums">{said}</span>
         </span>
-        <span className="truncate text-caption text-subtle-foreground" data-desk-glance-connection-posts={connection.post_count}>{t("externalTools.posts", { count: connection.post_count })}</span>
-      </span>
-    </div>
+      )}
+      label={name}
+      {...data}
+    >
+      {children}
+    </GlanceGroup>
   );
-  return own ? (
-    <EntryContextMenu asChild label={menuLabel} items={() => items} onSelect={disconnect} data-desk-glance-connection-context={connection.id}>
-      {row}
-    </EntryContextMenu>
-  ) : row;
 }
 
-function InviteRow({ invite, botName, machine, actions, onShow }: { invite: AccessInvite; botName: string; machine: string; actions: Actions; onShow: (made: MadeBot) => void }) {
+function InviteRow({ invite, botName, actions, onShow }: { invite: AccessInvite; botName: string; actions: Actions; onShow: (made: MadeBot) => void }) {
   const { t } = useInterfaceTranslation();
   const remaining = useRemaining(invite.expires_ms, invite.created_ms);
   const expired = remaining === "past";
   const [copied, setCopied] = useState(false);
   const copy = async () => {
     const answer = await callAccess({ call: "code", id: invite.id });
-    if (answer.ok) setCopied(await actions.copyText(sentenceText(botName, machine, answer.value.code, t), "bot sentence"));
+    if (answer.ok) setCopied(await actions.copyText(sentenceText(botName, answer.value.code, t), "bot sentence"));
   };
   const renew = async () => {
     const answer = await callAccess({ call: "renew", id: invite.id });

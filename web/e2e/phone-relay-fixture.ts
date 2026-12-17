@@ -134,6 +134,10 @@ export async function startPhoneRelay(port = 0) {
     /** Hide Bot's room with the desktop's agents and picks, its threads read and its picks kept (`phone-bot-room-fixture.ts`, mission-135);
      * `agentsOff`, no agent switched on, so a bot with no pick has none. */
     botRoom: false, botAuthors: false, agentsOff: false,
+    /** The bot has its lasting conversation (mission-160); without it the computer is an older one, whose bots keep a list of posts. */
+    botTalk: false,
+    /** The computer takes another agent for a thread's next turn and `새 주제로 시작` (`switch` in its hello, mission-163). */
+    switch: false,
     /**
      * Files (mission-135 phone-files): the hello says the computer takes a reply's files (`attachments`) and a bot post's, and reads a
      * sent picture back by its stored name (`sentFiles`); `sent` holds the pictures Hide kept as sent files by that name, those this
@@ -157,7 +161,7 @@ export async function startPhoneRelay(port = 0) {
     if (!upload?.ended) return undefined;
     state.sent.set(`${stage}-${upload.name}`, Buffer.concat(upload.parts));
     return upload.name;
-  }, () => state.threadMade, () => state.tray, () => state.botAuthors);
+  }, () => state.threadMade, () => state.tray, () => state.botAuthors, () => state.botTalk, () => state.switch);
   const wire = { binaryFrames: 0 };
   // The transfer in flight, driven by the phone's acks as hided's is.
   let transfer: { id: number; requestId: string; viewId: string; parts: string[]; sent: number; acked: number; ended: boolean } | null = null;
@@ -226,7 +230,7 @@ export async function startPhoneRelay(port = 0) {
         await send(id, { type: "refused", reason: state.refusal || "revoked" }); active.get(id)?.close(); return;
       }
       if (data.pair) await send(id, { type: "paired", credential, phone_id: "phone-one", name: "Phone" });
-      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}) });
+      await send(id, { type: "hello", mac_name: state.macName ?? pairing.name, phone_id: "phone-one", name: "Phone", vapid_public_key: vapid.getPublicKey().toString("base64url"), notifications: state.notifications, ...(state.deviceConnect ? { device_connect: true } : {}), ...(state.automations ? { automations: true } : {}), ...(state.attachments ? { attachments: true } : {}), ...(state.sentFiles ? { sent_files: true } : {}), ...(state.switch ? { switch: true } : {}) });
       await send(id, { type: "meta", push_mode: state.push ? "app_closed" : "off", other_phones: 0 });
       await send(id, groups());
       await send(id, missions());
@@ -311,7 +315,7 @@ export async function startPhoneRelay(port = 0) {
       const result = room.answer(call);
       await send(id, { type: "bot_thread_result", request_id: String(data.request_id), ...result });
       // A post the core took is a new row in the room, sent as the core's next bots frame.
-      if (call.send && result.ok) await send(id, bots());
+      if ((call.send || call.topic) && result.ok) await send(id, bots());
     }
     else if (data.type === "bot_select" && state.botRoom) { room.select(data.select as BotSelect); await send(id, bots()); }
     else if (data.type === "wake_agent") { state.sleeping = false; await send(id, { type: "sleep_result", request_id: String(data.request_id), sleep_id: `${agent.device_id}|${agent.pane_id}`, ok: true, reason: null }); await send(id, groups()); }

@@ -249,6 +249,7 @@ impl Runtime {
                     })
                     .unwrap_or_else(|| key.clone());
                 crate::model::DeskItem::Handed {
+                    thread: observed.actor.desk_thread_number(),
                     id: 0,
                     agent_id,
                     pane_id: observed.actor.pane_id.clone(),
@@ -2835,6 +2836,7 @@ pub(super) mod tests {
         test_line(
             &mut runtime,
             DeskItem::Handed {
+                thread: None,
                 id: 0,
                 agent_id: "agent-9".into(),
                 pane_id: "p9".into(),
@@ -2886,6 +2888,7 @@ pub(super) mod tests {
         test_line(
             &mut runtime,
             DeskItem::Handed {
+                thread: None,
                 id: 0,
                 agent_id: "agent-3".into(),
                 pane_id: "p3".into(),
@@ -3950,6 +3953,7 @@ pub(super) mod tests {
         assert!(test_line(&mut runtime, job()));
         assert!(!test_line(&mut runtime, job()));
         let handed = || DeskItem::Handed {
+            thread: None,
             id: 0,
             agent_id: "agent-3".into(),
             pane_id: "p3".into(),

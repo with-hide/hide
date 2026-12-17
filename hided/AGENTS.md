@@ -14,6 +14,7 @@ Do not copy those contracts here.
 | Thing | Word | Not, for a new command or option |
 | --- | --- | --- |
 | A machine that runs panes | topic `device`, option `--device <device id>`, printed as `device_id` | `--machine`, retired on every command that took it; `device accept-ssh --device` is the asking machine's id, a key another Hide sends |
+| The position returned for the next search page | `--cursor <cursor>` on `thread search` | `--after`, which names an item on a thread read |
 | Direct talk with Hide Bot or a connection made in a bot overview | topic `bot` (`hide bot list\|send\|reply\|read` and the connection's own `join\|status\|leave`), variable `HIDE_BOT` | `access` and `HIDE_ACCESS` still work. The old `bot request` prints guidance. `connection` is no topic. |
 | A program name shown beside the operator on a local post or reply | `--from <name>` on `bot send` and `bot reply`, with the same naming rules as a new bot connection | `--name`. On `session read`, `--from` is a position and keeps its existing type. |
 | An agent family | `--kind <kind>` | `--agent`, retired on `skill` and `mcp` `on`/`off` |
@@ -24,8 +25,9 @@ Do not copy those contracts here.
 | An answer a command offers the operator to pick (`mission decide`, `thread ask`) | `--option <answer>`, given once per answer | `--choice` |
 | A plan document given on the command line | `--inline <plan>` | `--json <plan>`, retired on `mission plan` and `task set` |
 | A session's own plan and its steps | topic `task`, `node`, option `--plan-node` | a second topic for it; the glossary's `task` is the sidebar's unit of work, and this topic keeps the word it has |
-| A post to Hide Bot and the conversation under it, as an agent in a Hide pane reads it | topic `thread` (`hide thread list\|read\|ask`), its number bare or as `#12`; an outside connection reads the same with `hide bot list <bot>` and `hide bot read`, the one core command under each side's topic, with the same answer (PRD external-connections D-20, B32) | `thread` for an agent's session or its record, which is `session` |
-| A Hide Bot bot, whose room a post goes to | option `--bot <id\|name>` on `automation add`, `edit` and `bot request`, cleared by `--no-bot`, and the subject `<bot>` of `bot list` and `bot send`, its id or name as `hide bot list` lists them | a second option word for the same Hide Bot bot |
+| A Hide Bot conversation or work thread | topic `thread` (`hide thread list\|search\|read\|open\|stop\|ask`), its number bare or as `#12`; an outside connection reads the same with `hide bot list <bot>` and `hide bot read`, the one core command under each side's topic, with the same answer (PRD external-connections D-20, B32) | `thread` for an agent's session or its record, which is `session` |
+| A Hide Bot bot, whose room a post goes to | option `--bot <id\|name>` on `thread search`, `automation add`, `edit` and `bot request`, cleared on an automation by `--no-bot`, and the subject `<bot>` of `bot list` and `bot send`, its id or name as `hide bot list` lists them | a second option word for the same Hide Bot bot |
+| Another desktop app window read or acted on through Hide's desktop host | topic `app` (`hide app read\|fill\|click\|scroll\|type\|press\|submit`, `screenshot` for a picture of the window, and `note` for a line about how the app works), options `--app <name>` and `--window <id>`; a place in that picture is `click --xy <x> <y> --screenshot <id>`, the word `browser click` uses for a place, and what the press is for is `--why <words>` | `browser`, which drives Hide's own browser Views; `act` as a topic |
 
 ## Shape
 

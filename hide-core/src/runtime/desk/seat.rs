@@ -48,7 +48,7 @@ const MAX_ANNOUNCED: usize = 256;
 
 /// An order for one seat's process.
 pub(super) enum SeatOrder {
-    Send(Send),
+    Send(Box<Send>),
     /// Opens the process and its session ahead of a message, while its box
     /// is written in (mission-132), sending nothing: the message that
     /// follows for the same thread, agent, profile and bot finds it open,
@@ -398,13 +398,14 @@ struct SeatWorker {
 
 /// A message for the seat's process, as the runtime starts its turn.
 pub(super) struct Send {
+    pub receipt: Option<crate::latest_file::Written>,
     pub tag: u64,
     /// The thread the message is in: a process runs one thread's session,
     /// so a message of another thread ends it first (D-08).
     pub thread: u64,
     pub adapter: AdapterId,
     pub text: String,
-    /// The conversation so far, for a session that starts new.
+    /// Only a draft has an initial prefix from a different conversation.
     pub carried: Option<String>,
     /// The other threads a new session is told of (D-04).
     pub recent: hide_desk::Recent,
@@ -418,6 +419,9 @@ pub(super) struct Send {
     /// (mission-132), resolved as a pane's start is
     /// (`crate::launch::resolve`) when the process opens.
     pub profile: Box<crate::launch::Request>,
+    /// Where the session answers, as the thread's line says: its bot's
+    /// lasting conversation or work thread `thread` (mission-163 fix ①).
+    pub place: hide_desk::Place,
     /// Where Settings › Bots puts each task's work (B19).
     pub placement: hide_desk::Placement,
     /// Whether the message runs one of the agent's commands, which goes
@@ -489,7 +493,9 @@ pub(super) struct SeatBot {
     pub made: Option<String>,
     /// What the bot adds to a new session's first message.
     pub brief: hide_desk::BotBrief,
-    /// Where the bot's Memory is read for a new session, while it is on.
+    /// Where the bot's Memory is read for a new session's first message,
+    /// while it is on, for an agent whose hooks give no Memory: the hooks
+    /// of any other give it (ADR 0068).
     pub memory: Option<SeatMemory>,
 }
 
@@ -520,7 +526,7 @@ impl SeatMemory {
         let text = self.context(adapter, session_id)?;
         Some(SightedMemoryReceipt {
             context_reset: false,
-            provider: adapter.as_str(),
+            provider: adapter.as_str().to_owned(),
             session_id: session_id.to_owned(),
             // The folder the session runs in is the bot's Memory project's.
             cwd: self.memory.root.clone(),
@@ -535,7 +541,16 @@ impl SeatMemory {
 
     /// The index and receipt the bot's Memory renders for a session start.
     fn context(&self, adapter: AdapterId, session_id: &str) -> Option<String> {
-        let until = std::time::Instant::now() + MEMORY_READ;
+        self.context_at(adapter, session_id, std::time::Instant::now)
+    }
+
+    fn context_at(
+        &self,
+        adapter: AdapterId,
+        session_id: &str,
+        now: impl Fn() -> std::time::Instant + std::marker::Send + Clone + 'static,
+    ) -> Option<String> {
+        let until = now() + MEMORY_READ;
         let identity = self
             .memory
             .identity(&self.node)
@@ -557,7 +572,7 @@ impl SeatMemory {
                 task_context: None,
                 card_owner: Some(&self.bot),
             },
-            move || std::time::Instant::now() >= until,
+            move || now() >= until,
         )
         .context
     }
@@ -790,7 +805,7 @@ impl SeatWorker {
     /// Carries out `order`; false once the runner is to end.
     fn handle(&mut self, order: SeatOrder) -> bool {
         match order {
-            SeatOrder::Send(send) => self.send(send),
+            SeatOrder::Send(send) => self.send(*send),
             SeatOrder::Open(open) => {
                 if !self.given_up(open.ends) {
                     self.ready(&open);
@@ -893,6 +908,18 @@ impl SeatWorker {
         if self.given_up(send.ends) {
             return;
         }
+        if let Some(receipt) = &send.receipt
+            && let Err(reason) = receipt.wait(crate::latest_file::DISK_WAIT)
+        {
+            crate::diagnostic!(serde_json::json!({
+                "component":"desk", "kind":"desk.result_unsaved", "thread":send.thread, "code":reason
+            }));
+            self.tell(SeatReport::TurnEnded {
+                tag: send.tag,
+                outcome: TurnOutcome::Failed(None),
+            });
+            return;
+        }
         if !send.files.is_empty() && files_gone(send.node.as_ref(), &send.files) {
             self.tell(SeatReport::AttachmentsGone { tag: send.tag });
             self.tell(SeatReport::TurnEnded {
@@ -904,10 +931,33 @@ impl SeatWorker {
         if !self.ready(&send.opening()) || self.given_up(send.ends) {
             return;
         }
+        let history = if send.kind == hide_desk::commands::Kind::Message
+            && self
+                .running
+                .as_ref()
+                .is_some_and(|r| r.guide.needs_handover())
+        {
+            self.reporter.handover(send.thread, send.tag)
+        } else {
+            None
+        };
+        if self.given_up(send.ends) {
+            return;
+        }
         let Some(running) = &mut self.running else {
             return;
         };
-        let text = running.guide.message(send.placement, send.kind, &send.text);
+        // This thread's own words with the agent before, else what the
+        // lasting conversation handed it, each told for what it is.
+        let carried = history
+            .map(hide_desk::Carried::Before)
+            .or(send.carried.map(hide_desk::Carried::Conversation));
+        if let Some(carried) = carried {
+            running.guide.handover(carried, send.recent);
+        }
+        let text = running
+            .guide
+            .message(send.place, send.placement, send.kind, &send.text);
         running.node = Some(Arc::clone(&send.node));
         running.since_ms = crate::links::now_ms();
         let from = self.arrivals.next();
@@ -964,6 +1014,9 @@ impl SeatWorker {
         }
         if let Some(running) = &mut self.running {
             running.thread = running.thread.or(open.thread);
+            if open.retell {
+                running.prepare_guide(open, false);
+            }
             return true;
         }
         self.tell(SeatReport::Starting { tag: open.tag });
@@ -999,19 +1052,7 @@ impl SeatWorker {
         }
         let fresh = send.resume.is_none() || resume_failed;
         if fresh || send.retell {
-            let mut brief = send.bot.brief.clone();
-            running.memory = send
-                .bot
-                .memory
-                .as_ref()
-                .and_then(|memory| memory.given(send.adapter, &running.session_id));
-            brief.memory = running.memory.as_ref().map(|given| given.text.clone());
-            let guide = if fresh {
-                hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
-            } else {
-                hide_desk::Guide::replacing(send.recent.clone())
-            };
-            running.guide = guide.with_bot(brief);
+            running.prepare_guide(send, fresh);
         }
         self.tell(SeatReport::Opened {
             tag: send.tag,
@@ -1708,6 +1749,31 @@ impl SeatWorker {
 }
 
 impl Running {
+    /// A changed brief reaches an open conversation the same way as a
+    /// loaded session whose guide was written by an older build.
+    fn prepare_guide(&mut self, send: &Open, fresh: bool) {
+        let mut brief = send.bot.brief.clone();
+        // An agent whose hooks give Memory gets its bot's with its project's
+        // there, at every start, compaction and prompt (ADR 0068), so its
+        // first message carries none.
+        self.memory = send
+            .bot
+            .memory
+            .as_ref()
+            .filter(|_| !send.adapter.memory_by_hooks())
+            .and_then(|memory| memory.given(send.adapter, &self.session_id));
+        brief.memory = self.memory.as_ref().map(|given| given.text.clone());
+        let guide = if fresh {
+            hide_desk::Guide::new_session(
+                send.carried.clone().map(hide_desk::Carried::Conversation),
+                send.recent.clone(),
+            )
+        } else {
+            hide_desk::Guide::replacing(send.recent.clone())
+        };
+        self.guide = guide.with_bot(brief);
+    }
+
     /// Whether this process is the one `open` would open: the same agent,
     /// profile and bot, and its thread's session, or a new post's process
     /// for a thread that loads no session yet.
@@ -2207,6 +2273,20 @@ pub(super) mod tests {
             params: json!({"sessionId": "s1", "update": {"sessionUpdate": "usage_update",
                 "used": used, "size": 1_000_000}}),
         };
+        for adapter in [AdapterId::GROK, AdapterId::ANTIGRAVITY] {
+            let other = tempfile::tempdir().unwrap();
+            let (rt, _orders, turn) = a_turn_and_one_waiting(other.path(), adapter);
+            let mut seat = worker_running(&rt, other.path(), adapter, turn);
+            assert_eq!(live(&rt.lock().unwrap()).unwrap().context, None);
+            seat.incoming(1, usage(800_000));
+            assert_eq!(
+                live(&rt.lock().unwrap()).unwrap().context,
+                Some(DeskContextUsage {
+                    used: 800_000,
+                    size: 1_000_000
+                })
+            );
+        }
         worker.incoming(1, usage(30_000));
         worker.incoming(2, usage(45_210));
         let told = DeskContextUsage {
@@ -2304,7 +2384,7 @@ pub(super) mod tests {
         let mut worker = worker_running(&runtime, root.path(), AdapterId::CLAUDE, one);
         let two = the_next_message(&runtime, &received, one);
         worker.ends.fetch_add(1, Ordering::SeqCst);
-        assert!(worker.handle(SeatOrder::Send(two)));
+        assert!(worker.handle(SeatOrder::Send(Box::new(two))));
         let running = worker.running.as_ref().expect("its end is the End's");
         assert_eq!(running.turn.running(), Some(one), "the given-up turn ran");
 
@@ -2348,7 +2428,7 @@ pub(super) mod tests {
             idle_runner(&runtime, root.path(), 0, one, Arc::clone(&platform));
         let (after_end, _, _) = idle_runner(&runtime, root.path(), 0, one, platform);
         let two = the_next_message(&runtime, &received, one);
-        assert!(before.send(SeatOrder::Send(two)).is_ok());
+        assert!(before.send(SeatOrder::Send(Box::new(two))).is_ok());
         assert!(before.send(SeatOrder::End).is_ok());
         drop(before);
         assert!(gone(before_process));
@@ -2361,7 +2441,7 @@ pub(super) mod tests {
         };
         let three = the_next_message(&runtime, &received, two);
         assert!(after_end.send(SeatOrder::End).is_ok());
-        assert!(after_end.send(SeatOrder::Send(three)).is_ok());
+        assert!(after_end.send(SeatOrder::Send(Box::new(three))).is_ok());
         issues
             .recv_timeout(std::time::Duration::from_secs(60))
             .expect("the message handed over after the end opened");
@@ -2467,7 +2547,7 @@ pub(super) mod tests {
         }
         let next = the_next_message(&runtime, &received, one);
         assert_eq!(next.profile.target.profile.0, "p-work");
-        worker.handle(SeatOrder::Send(next));
+        worker.handle(SeatOrder::Send(Box::new(next)));
         assert!(gone(process), "the old profile's process still runs");
         assert!(worker.running.is_none());
         assert!(issues.try_recv().is_err(), "a process was started");
@@ -3201,17 +3281,18 @@ pub(super) mod tests {
         );
     }
 
-    /// B25: the bot's Memory a new session's first message carries is
-    /// recorded as an agent's own session-start index is, once that message
-    /// is in the session: the cards it lists were given, so one quiet past
+    /// B25: the bot's Memory a new session's first message carries, for an
+    /// agent whose hooks give no Memory (Grok), is recorded as an agent's own
+    /// session-start index is, once that message is in the session: the
+    /// cards it lists were given, so one quiet past
     /// the stale line stays fresh, and the session that got them may not
     /// report one stale on an index line alone, where before it read as
     /// never given.
     #[test]
-    fn a_bot_s_memory_in_a_new_session_is_recorded_as_given_to_that_session() {
+    fn a_bot_s_memory_in_a_first_message_is_recorded_as_given_to_that_session() {
         const DAY_MS: u64 = 24 * 60 * 60 * 1000;
         let root = tempfile::tempdir().unwrap();
-        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::CLAUDE);
+        let (runtime, received, one) = a_turn_and_one_waiting(root.path(), AdapterId::GROK);
         runtime.lock().unwrap().install_worker_context(
             Arc::downgrade(&runtime),
             crate::handle::ChangeNotifier::noop(),
@@ -3279,13 +3360,25 @@ pub(super) mod tests {
             },
         };
 
+        let start = std::time::Instant::now();
+        let first = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let expired = memory.context_at(AdapterId::GROK, "expired", move || {
+            if first.swap(false, Ordering::Relaxed) {
+                start
+            } else {
+                start + std::time::Duration::from_secs(2)
+            }
+        });
+        assert!(expired.is_none());
+
         // The thread's next message opens a new session of the bot.
         let record = root.path().join("requests.jsonl");
         let mut worker =
-            worker_recording(&runtime, root.path(), AdapterId::CLAUDE, one, Some(&record));
+            worker_recording(&runtime, root.path(), AdapterId::GROK, one, Some(&record));
         let mut two = the_next_message(&runtime, &received, one);
         two.resume = None;
         two.bot.memory = Some(memory);
+        let mut retell = two.opening();
         let opened = worker.running.take().unwrap();
         let session = opened.session_id.clone();
         assert!(worker.start_opened(&two.opening(), opened, false, Choices::default()));
@@ -3297,7 +3390,7 @@ pub(super) mod tests {
                     &project.id,
                     1,
                     &hide_memory::StaleReporter {
-                        runtime: AdapterId::CLAUDE.as_str(),
+                        runtime: AdapterId::GROK.as_str(),
                         session_id: &session,
                         report_offset: None,
                     },
@@ -3348,6 +3441,32 @@ pub(super) mod tests {
             .expect("the first message");
         assert!(first.contains("\nb1:m1 "), "{first}");
         assert!(first.contains("items=\"m1@"), "{first}");
+        let running = worker.running.as_mut().unwrap();
+        running.guide.told();
+        let message = |running: &mut Running| {
+            running.guide.message(
+                hide_desk::Place::Conversation,
+                hide_desk::Placement::PerTask,
+                hide_desk::commands::Kind::Message,
+                "continue",
+            )
+        };
+        assert!(!message(running).contains("\nb1:m1 "));
+        running.prepare_guide(&retell, false);
+        assert_eq!(message(running).matches("\nb1:m1 ").count(), 1);
+        running.guide.told();
+        assert!(!message(running).contains("\nb1:m1 "));
+        // An agent whose own hooks give Memory gets the bot's there, beside
+        // its project's, at every start, compaction and prompt (ADR 0068):
+        // its first message carries no bot index, and none is recorded here.
+        retell.adapter = AdapterId::CLAUDE;
+        running.prepare_guide(&retell, true);
+        let first = message(running);
+        assert!(first.starts_with(hide_desk::INSTRUCTIONS), "{first}");
+        assert!(!first.contains("Bot Memory index"), "{first}");
+        assert!(!first.contains("\nb1:m1 "), "{first}");
+        assert!(running.memory.is_none());
+        assert_eq!(MEMORY_READ, std::time::Duration::from_secs(2));
         worker.end_process();
     }
 

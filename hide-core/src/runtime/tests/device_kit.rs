@@ -134,6 +134,7 @@ pub(super) fn report(states: &[(ComponentId, ComponentState)]) -> KitReport {
             .collect(),
         agents: Vec::new(),
         held_for_onboarding: false,
+        added_off: Vec::new(),
         legacy_retirement: Default::default(),
         codex_daemon: None,
         codex_daemon_on: None,

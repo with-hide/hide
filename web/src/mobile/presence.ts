@@ -2,6 +2,7 @@ import type { PairedHost } from "./hosts";
 import { botTilesOf, gatheredOf, type BotTileOf, type OwnFrames } from "./gather";
 import { missionsOnWire, refusalOf, type AgentGroup, type NoticeStanding, type PhoneNotices, type ServerFrame } from "./protocol";
 import { RelaySocket } from "./relaySocket";
+import { Acks, ASKS_ACKS } from "./acks";
 
 export type Presence = {
   online: boolean;
@@ -60,12 +61,18 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
     const tell = () => changed({ online: true, lastSeen, ...(name ? { name } : {}), ...listed, frames, ...(bots ? { bots } : {}), ...(notices ? { notices, needs: notices.needs_you } : {}), ...(noticeStanding ? { noticeStanding } : {}) });
     const ws = new RelaySocket(host, (protocol) => { denied = true; protocolMismatch = protocol; }, () => undefined);
     socket = ws;
-    ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential }));
-    ws.onmessage = (event) => {
+    // It asks to be paced like the phone's own session, and confirms what it reads to a computer that does (`acks.ts`).
+    const acks = new Acks();
+    const confirm = (ack: string) => {
+      if (ws.readyState !== WebSocket.OPEN) return;
+      try { ws.send(ack); } catch { ws.close(); }
+    };
+    ws.onopen = () => ws.send(JSON.stringify({ client_kind: "phone", token: host.credential, ...ASKS_ACKS }));
+    const read = (event: MessageEvent) => {
       heard = Date.now();
       try {
         const frame = JSON.parse(String(event.data)) as ServerFrame;
-        if (frame.type === "hello") { attempt = 0; lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}) }); }
+        if (frame.type === "hello") { acks.hello(frame); attempt = 0; lastSeen = Date.now(); name = frame.mac_name || name; changed({ online: true, lastSeen, ...(name ? { name } : {}) }); }
         if (frame.type === "agents") {
           listed = {
             working: frame.groups.find((g) => g.group === "working")?.count ?? 0,
@@ -99,6 +106,7 @@ export function watchHost(host: PairedHost & { credential: string }, changed: (p
         if (frame.type === "refused") { denied = frame.reason !== "mobile_off"; revoked = refusalOf(frame.reason) === "revoked"; ws.close(); }
       } catch { ws.close(); }
     };
+    ws.onmessage = (event) => acks.take(() => read(event), confirm);
     const health = () => {
       if (Date.now() - heard >= 30_000) { ws.close(); return; }
       if (ws.readyState === WebSocket.OPEN) {

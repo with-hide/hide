@@ -98,7 +98,7 @@ impl Window {
 
     /// Settings › Bots' `access_call`, and the `access_result` it is answered
     /// with, or the refusal the connection gets instead.
-    async fn call(&mut self, call: Value) -> Value {
+    pub(crate) async fn call(&mut self, call: Value) -> Value {
         use futures_util::StreamExt;
         self.send("access_call", json!({"request_id": "r1", "call": call}))
             .await;
@@ -114,6 +114,26 @@ impl Window {
             let value: Value = serde_json::from_str(&text).unwrap();
             if matches!(value["type"].as_str(), Some("access_result" | "refused")) {
                 return value;
+            }
+        }
+    }
+
+    /// Waits until this window is sent a phone state (`mobile`) `accept`
+    /// takes; a window is sent the current one as it opens.
+    pub(crate) async fn mobile(&mut self, accept: impl Fn(&Value) -> bool) {
+        use futures_util::StreamExt;
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let frame = tokio::time::timeout(left, self.0.next())
+                .await
+                .expect("no such phone state came")
+                .expect("the connection closed")
+                .unwrap();
+            let Message::Text(text) = frame else { continue };
+            let value: Value = serde_json::from_str(&text).unwrap();
+            if value["type"] == "mobile" && accept(&value["payload"]) {
+                return;
             }
         }
     }
@@ -261,7 +281,7 @@ impl Tool {
         self.run_with(args, &[])
     }
 
-    fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> Ran {
+    pub(crate) fn run_with(&self, args: &[&str], env: &[(&str, &str)]) -> Ran {
         let mut command = self.command(args);
         for (key, value) in env {
             command.env(key, value);
@@ -363,7 +383,11 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
         .as_str()
         .unwrap()
         .to_owned();
-    assert_eq!(code.len(), 14, "{code}");
+    assert!(
+        code.starts_with(hide_relay_protocol::bot::INVITE_PREFIX)
+            && hide_relay_protocol::bot::BotInvite::decode(&code).is_ok(),
+        "{code}"
+    );
     // The name is the bot's while it waits, in any case.
     let taken = window
         .call(json!({"call": "invite", "name": "Hermes", "mode": {"kind": "bot","bot":"hide"}}))
@@ -379,15 +403,19 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     // again sends that key.
     let kept = "7".repeat(64);
     put_join(&tool, &code, &kept);
-    let blocked = tool.run(&["bot", "join", "0123456789AB", "--json"]);
+    let other = window
+        .call(json!({"call": "invite", "name": "other", "mode": {"kind":"bot","bot":"hide"}}))
+        .await;
+    let other_code = other["payload"]["value"]["code"].as_str().unwrap();
+    let blocked = tool.run(&["bot", "join", other_code, "--json"]);
     assert!(!blocked.ok, "{}", blocked.out);
     assert_eq!(blocked.json()["error"]["code"], "bot_join_pending");
     assert!(
-        blocked.out.contains(&format!("hide bot join {code}")),
-        "{}",
+        !blocked.out.contains(&code),
+        "pending error must not echo the invite code: {}",
         blocked.out
     );
-    let joined = tool.run(&["access", "join", &code.to_lowercase(), "--json"]);
+    let joined = tool.run(&["access", "join", &code, "--json"]);
     assert!(joined.ok, "{}", joined.out);
     let value = &joined.json()["value"];
     assert_eq!(
@@ -412,11 +440,17 @@ async fn a_bot_the_operator_made_is_joined_once_with_the_code_its_window_alone_w
     let status = tool.run(&["access", "status", "--json"]);
     assert_eq!(status.json()["value"]["name"], "hermes", "{}", status.out);
 
-    // The code is spent, and a code of the wrong shape says the same.
+    // A spent code needs a new invite; malformed input also asks for a fresh copy.
     let other = Tool::new(root.path(), "other-home");
-    other
-        .run(&["access", "join", &code])
-        .refused("access_code_invalid");
+    let spent = other.run(&["access", "join", &code]);
+    spent.refused("access_code_invalid");
+    assert!(
+        spent.out.contains("directly")
+            && spent.out.contains("new one")
+            && spent.out.contains("bot overview"),
+        "{}",
+        spent.out
+    );
     other
         .run(&["access", "join", "not-a-code"])
         .refused("access_code_invalid");
@@ -554,17 +588,17 @@ async fn local_commands_run_as_the_operator_without_requesting_a_connection() {
 fn put_join(tool: &Tool, code: &str, kept: &str) {
     let folder = hide_kit::layout::access_keys(&tool.home);
     hide_platform::fs::private::create_dir_all(&folder).unwrap();
+    let parsed = hide_relay_protocol::bot::BotInvite::decode(code).unwrap();
+    let payload = json!({"schema_version": 1, "code": parsed.code, "key": kept, "invite": code});
     hide_platform::fs::atomic::write_file(
         &folder.join("join.pending"),
-        json!({"schema_version": 1, "code": code.replace('-', ""), "key": kept})
-            .to_string()
-            .as_bytes(),
+        payload.to_string().as_bytes(),
         hide_platform::fs::Access::Private,
     )
     .unwrap();
 }
 
-fn put_key(tool: &Tool, name: &str, key: &str, extension: &str) {
+pub(crate) fn put_key(tool: &Tool, name: &str, key: &str, extension: &str) {
     let path = tool.key_file(name, extension);
     hide_platform::fs::private::create_dir_all(path.parent().unwrap()).unwrap();
     hide_platform::fs::atomic::write_file(
@@ -615,15 +649,6 @@ async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat()
         assert!(first.ok, "schema {schema}: {}", first.out);
         assert!(!tool.key_file("waiting", "request").exists());
         assert!(tool.key_file("nightly", "key").exists());
-        if schema == 3 {
-            // A join accepted before the upgrade may still be waiting for its answer.
-            let retry = Tool::new(root.path(), "retry-home");
-            let code = "K7Q4MZ2PX3RD";
-            put_join(&retry, code, &key);
-            let joined = retry.run(&["bot", "join", code, "--json"]).json();
-            assert_eq!(joined["value"]["from"], "nightly", "{joined}");
-            assert!(retry.key_file("nightly", "key").exists());
-        }
         let status = tool.run(&["bot", "status", "--json"]).json();
         assert_eq!(status["value"]["from"], "nightly", "{status}");
         let all = tool.run(&["bot", "status", "--all", "--json"]).json();
@@ -654,12 +679,6 @@ async fn earlier_keys_convert_on_the_first_command_without_claiming_a_bot_seat()
         }
         assert!(tool.run(&["bot", "leave", "--json"]).ok);
         assert!(!tool.key_file("nightly", "key").exists());
-        if schema == 3 {
-            let retry = Tool::new(root.path(), "retry-home");
-            retry
-                .run(&["bot", "status", "--json"])
-                .refused("access_revoked");
-        }
         assert!(tool.run(&["agent", "list"]).ok);
         drop(running);
     }
@@ -672,7 +691,18 @@ async fn bot_keys_are_private_stay_scoped_and_end_on_disconnect_or_leave() {
     let running = hided::start_daemon(env.clone()).await.unwrap();
     let mut window = Window::open(&running).await;
     let old = Tool::new(root.path(), "morning-home");
-    put_join(&old, "K7Q4MZ2PX3RD", &"3".repeat(64));
+    let expired = window
+        .call(json!({"call":"invite", "name":"expired", "mode":{"kind":"bot","bot":"hide"}}))
+        .await;
+    let expired_value = &expired["payload"]["value"];
+    put_join(
+        &old,
+        expired_value["code"].as_str().unwrap(),
+        &"3".repeat(64),
+    );
+    window
+        .send("access_invite_cancel", json!({"id": expired_value["id"]}))
+        .await;
     let (tool, id) = joined(
         root.path(),
         &mut window,

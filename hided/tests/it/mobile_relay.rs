@@ -1216,3 +1216,215 @@ async fn the_qr_window_closed_and_opened_again_at_once_shows_a_new_qr() {
     relay.abort();
     running.stop();
 }
+
+/// A phone the production relay cannot write to as fast as hided sends: a
+/// phone on a slow link, here one that reads nothing for a while behind small
+/// socket buffers, so every envelope past what the buffers hold waits in the
+/// relay's queue for it. Production logged this as `cap_exceeded`
+/// `outbound_queue` in the second after `peer_closed` of 182 bytes, the
+/// phone's handshake and token: hided sent its first lists and every list
+/// change back to back, and the relay refused the phone at its ninth
+/// envelope. hided now keeps what is out to a phone that confirms what it
+/// read within the relay's eight envelopes, and a list that changed while the
+/// phone waited reaches it once, as its newest value.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_phone_slower_than_hided_is_paced_and_never_refused_by_the_relay() {
+    use std::sync::{Arc, Mutex};
+    /// Bytes each side's kernel holds for the phone's socket, so what the
+    /// relay writes past them stays in the relay's own queue.
+    const BUFFER: u32 = 4096;
+    /// List changes made while the phone reads nothing: each is one small
+    /// envelope, together many times what the buffers hold.
+    const CHANGES: usize = 601;
+    let events: Arc<Mutex<Vec<hide_relay::event::Event>>> = Arc::default();
+    let refusals = {
+        let events = Arc::clone(&events);
+        move || {
+            events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| event.event == "cap_exceeded")
+                .filter_map(|event| event.cap)
+                .collect::<Vec<_>>()
+        }
+    };
+    // An accepted socket takes its buffer sizes from its listener.
+    let socket = tokio::net::TcpSocket::new_v4().unwrap();
+    socket.set_send_buffer_size(BUFFER).unwrap();
+    socket.bind("127.0.0.1:0".parse().unwrap()).unwrap();
+    let listener = socket.listen(64).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let relay = hide_relay::Relay::new(hide_relay::limits::Limits::default(), None, {
+        let events = Arc::clone(&events);
+        move |event| events.lock().unwrap().push(event)
+    })
+    .unwrap();
+    let served = tokio::spawn(async move {
+        relay.serve(listener, std::future::pending()).await.unwrap();
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let running = hided::start_daemon(env(dir.path(), port)).await.unwrap();
+    let mut shell = shell(&running).await;
+    event(&mut shell, "mobile_show_code", json!({})).await;
+    let code = state(&mut shell, |s| {
+        s["relay"]["state"] == "connected" && s["qr"].is_string()
+    })
+    .await;
+    let qr = PairingQr::decode(code["qr"].as_str().unwrap()).unwrap();
+
+    let stream = {
+        let socket = tokio::net::TcpSocket::new_v4().unwrap();
+        socket.set_recv_buffer_size(BUFFER).unwrap();
+        socket
+            .connect(format!("127.0.0.1:{port}").parse().unwrap())
+            .await
+            .unwrap()
+    };
+    let (mut phone, _) =
+        tokio_tungstenite::client_async(format!("ws://127.0.0.1:{port}/ws"), stream)
+            .await
+            .unwrap();
+    phone
+        .send(Message::Text(
+            ClientMessage::Phone {
+                version: 1,
+                room: qr.room.clone(),
+            }
+            .encode()
+            .unwrap()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let Some(Message::Text(joined)) = next(&mut phone).await else {
+        panic!("joined");
+    };
+    let ServerMessage::Joined { connection, .. } = ServerMessage::decode(&joined).unwrap() else {
+        panic!("joined, got {joined}");
+    };
+    let noise_key: [u8; 32] = URL_SAFE_NO_PAD
+        .decode(&qr.noise_key)
+        .unwrap()
+        .try_into()
+        .unwrap();
+    let mut session = Session::initiator(&noise_key, connection).unwrap();
+    phone
+        .send(Message::Binary(session.write_handshake().unwrap().into()))
+        .await
+        .unwrap();
+    let Some(Message::Binary(answer)) = next(&mut phone).await else {
+        panic!("Noise response");
+    };
+    session.read_handshake(&answer).unwrap();
+    // The phone says it confirms what it reads, and reads its first two
+    // messages without confirming them: the hello is built after the first
+    // lists, so every change below comes after them.
+    send(
+        &mut phone,
+        &mut session,
+        json!({"client_kind": "phone", "pair": qr.code, "name": "iPhone", "acks": true}),
+    )
+    .await;
+    /// What the phone read: messages counted as an `ack` counts them.
+    #[derive(Default)]
+    struct Read {
+        received: u64,
+        acking: bool,
+        types: Vec<String>,
+        modes: Vec<String>,
+    }
+    impl Read {
+        fn take(&mut self, plain: &[u8]) {
+            self.received += 1;
+            let frame: Value = serde_json::from_slice(plain).unwrap();
+            match frame["type"].as_str() {
+                Some("hello") => self.acking = frame["acks"] == true,
+                Some("meta") => self
+                    .modes
+                    .push(frame["push_mode"].as_str().unwrap().to_owned()),
+                _ => {}
+            }
+            self.types.push(frame["type"].as_str().unwrap().to_owned());
+        }
+        fn last_is(list: &[String], word: &str) -> bool {
+            list.last().is_some_and(|last| last == word)
+        }
+    }
+    let mut read = Read::default();
+    while !Read::last_is(&read.types, "hello") {
+        match next(&mut phone).await {
+            Some(Message::Binary(bytes)) => {
+                if let Some(plain) = session.recv_message(&bytes, 0).unwrap() {
+                    read.take(&plain);
+                }
+            }
+            other => panic!(
+                "the phone's socket ended after {:?} with {other:?}; the relay refused it over {:?}",
+                read.types,
+                refusals()
+            ),
+        }
+    }
+    // Then it reads nothing while a list it is sent changes over and over,
+    // ending on `always`.
+    let change = |mode: &str| json!({"schema_version": 2, "kind": "mobile_push_mode", "payload": {"mode": mode}});
+    for turn in 0..CHANGES {
+        let mode = if turn % 2 == 0 {
+            "always"
+        } else {
+            "app_closed"
+        };
+        running.mobile.handle_event(0, &change(mode)).unwrap();
+        tokio::task::yield_now().await;
+        if !refusals().is_empty() {
+            break;
+        }
+    }
+    assert_eq!(
+        refusals(),
+        Vec::<&str>::new(),
+        "the relay refused a phone hided sent more than it read"
+    );
+    // The phone reads now, confirming every message it has as it goes.
+    tokio::time::timeout(GUARD, async {
+        if read.acking {
+            let ack = json!({"type": "ack", "received": read.received});
+            send(&mut phone, &mut session, ack).await;
+        }
+        while !Read::last_is(&read.modes, "always") {
+            let bytes = match next(&mut phone).await {
+                Some(Message::Binary(bytes)) => bytes,
+                other => panic!(
+                    "the phone's socket ended after {:?} with {other:?}; the relay refused it over {:?}",
+                    read.types,
+                    refusals()
+                ),
+            };
+            let Some(plain) = session.recv_message(&bytes, 0).unwrap() else {
+                continue;
+            };
+            read.take(&plain);
+            if read.acking {
+                let ack = json!({"type": "ack", "received": read.received});
+                send(&mut phone, &mut session, ack).await;
+            }
+        }
+    })
+    .await
+    .expect("the phone reads its newest list");
+    let Read {
+        acking,
+        types,
+        modes,
+        ..
+    } = read;
+    assert_eq!(types[..2], ["paired", "hello"], "{types:?}");
+    assert!(acking, "this computer's hello says it reads acks");
+    // The first lists, then the newest value: not each of the changes the
+    // phone was too slow to take.
+    assert!(modes.len() <= 3, "{modes:?}");
+    assert_eq!(refusals(), Vec::<&str>::new());
+    served.abort();
+    running.stop();
+}

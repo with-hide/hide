@@ -8,9 +8,10 @@
 // being written comes through `desk_live`.
 
 import { ThreadPostHint } from "./thread-post-hint";
-import { ArrowUpRightIcon, ChevronLeftIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
+import { ArrowUpRightIcon, FolderIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, XIcon } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ENDED_JOB_STATES, textMentions } from "../../desk";
+import { keepThreadWindow } from "../../threadHistory";
 import { callDeskThreads, DESK_THREAD_GONE_MAX } from "../../deskThreadCall";
 import { useInterfaceTranslation } from "../../i18n/client";
 import { cn } from "../../lib/utils";
@@ -25,24 +26,23 @@ import { UnseenMark } from "./desk-job-card";
 import { MarkWithCornerDot } from "../bot-mark";
 import { RowButton } from "../ui/row-button";
 import { Hint, Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
-import { Elapsed } from "../elapsed";
 import { threadTabName } from "../../threadTabs";
 
 /** What the window holds of a thread's body: being read, read, refused as gone (B45), or not read. */
-export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed" };
+export type ThreadPageState = { page: DeskThreadPage | null; state: "reading" | "ready" | "gone" | "failed"; /** Why it could not be read. */ code?: string };
 
-/** The page of the thread shown at the right, which one window draws at a time: ⌘P reads the project it named last. */
-let shown: { thread: number; items: readonly DeskItem[] } | null = null;
+/** The pages this window draws now, the conversation's in the centre and the thread's at the right: ⌘P reads the project one named last. */
+const shown = new Map<number, readonly DeskItem[]>();
 
-/** `thread`'s page items as the thread at the right shows them now; null when it leaves. */
+/** `thread`'s page items as the window shows them now; null when it leaves. */
 export function noteShownThread(thread: number, items: readonly DeskItem[] | null): void {
-  if (items) shown = { thread, items };
-  else if (shown?.thread === thread) shown = null;
+  if (items) shown.set(thread, items);
+  else shown.delete(thread);
 }
 
-/** The items of `thread`'s page while it is the one shown, else none. */
+/** The items of `thread`'s page while it is shown, else none. */
 export function shownThreadItems(thread: number | null): readonly DeskItem[] {
-  return shown !== null && shown.thread === thread ? shown.items : [];
+  return thread === null ? [] : (shown.get(thread) ?? []);
 }
 
 /**
@@ -64,14 +64,16 @@ export function shownThreadItems(thread: number | null): readonly DeskItem[] {
  * coming back, the hook's next read or an earlier page read in resumes it,
  * one check at a time (review round 4, C3); a newer sweep starts it over and
  * another thread drops it. An earlier read asked before a sweep
- * is dropped when it answers after it, and the next scroll up asks again.
+ * is dropped when it answers after it, and the next scroll up asks again. With no thread (a bot never talked to, a new
+ * thread not sent yet) it holds and reads nothing.
  */
-export function useDeskThreadPage(thread: number, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void; reach: (through: number) => void } {
+export function useDeskThreadPage(thread: number | null, rev: number | null, sweep: number | null): ThreadPageState & { earlier: () => void; later: () => void; reach: (through: number) => void } {
   const [held, setHeld] = useState<ThreadPageState>({ page: null, state: "reading" });
   // Once earlier replies were loaded, a re-read keeps every item older than the new page, the ones that slid off the
   // newest page between two reads too.
   const earlierLoaded = useRef(false);
   const asked = useRef(0);
+  const paging = useRef<string | null>(null);
   const current = useRef(thread);
   // Which sweep the reads answer for: a read asked under an older one is dropped.
   const swept = useRef(sweep);
@@ -84,6 +86,7 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   useEffect(() => {
     current.current = thread;
     earlierLoaded.current = false;
+    paging.current = null;
     pending.current = null;
     checking.current = null;
     setHeld({ page: null, state: "reading" });
@@ -101,7 +104,7 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
     if (live) resume();
   }, [live]);
   const check = (round: number, numbers: readonly number[]) => {
-    if (numbers.length === 0) {
+    if (numbers.length === 0 || thread === null) {
       pending.current = null;
       checking.current = null;
       return;
@@ -117,6 +120,7 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
   };
   useEffect(() => {
     const call = ++asked.current;
+    if (thread === null) return;
     if (swept.current !== sweep) {
       swept.current = sweep;
       sweeps.current += 1;
@@ -125,48 +129,68 @@ export function useDeskThreadPage(thread: number, rev: number | null, sweep: num
     }
     void callDeskThreads({ read: { thread } }).then((answer) => {
       if (call !== asked.current) return;
-      if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed" }));
+      if (!answer.ok) return setHeld((now) => ({ page: now.page, state: answer.code === "thread_not_found" ? "gone" : "failed", code: answer.code }));
       const first = answer.value.items[0]?.id;
       const carried = new Set(answer.value.items.map((item) => item.id));
       setHeld((now) => {
         // The earlier items kept are those held before the newest page's first, by where they stand: a message keeps the number it was taken with, so the order of the numbers is not the thread's.
+        // A refresh while reading away from the end must not join two disjoint pages.
+        if (now.page?.newer) return { state: "ready", page: { ...answer.value, items: now.page.items, more: now.page.more, newer: true, gone_threads: goneOf(now.page, answer.value) } };
         const shown = now.page?.items ?? [];
         const at = shown.findIndex((item) => item.id === first);
         const kept = earlierLoaded.current ? (at >= 0 ? shown.slice(0, at) : shown.filter((item) => !carried.has(item.id))) : [];
-        return { page: kept.length && now.page ? { ...answer.value, items: [...kept, ...answer.value.items], more: now.page.more, gone_threads: goneOf(now.page, answer.value) } : answer.value, state: "ready" };
+        if (!kept.length || !now.page || (at < 0 && answer.value.more)) return { page: answer.value, state: "ready" };
+        const items = keepThreadWindow([...kept, ...answer.value.items], true);
+        return { page: { ...answer.value, items, more: now.page.more || items.length < kept.length + answer.value.items.length, gone_threads: goneOf(now.page, answer.value) }, state: "ready" };
       });
     });
     // The held earlier replies' chips, checked once a sweep whatever the newest reads do.
     resume();
   }, [thread, rev, sweep]);
-  // The replies before the held ones, or every reply back to `through` (a find's hit on an older page) in one read.
-  const readEarlier = useCallback((through?: number) => {
-    const before = held.page?.items[0]?.id;
-    // A find's hit already held needs no read: by the item, since a number does not say where it stands.
-    if (before === undefined || (through !== undefined && (held.page?.items ?? []).some((item) => item.id === through))) return;
+  // Read one adjacent page, or jump directly to the page of a find hit.
+  const move = useCallback((way: "before" | "after" | "through", through?: number) => {
+    const shown = held.page;
+    if (!shown || thread === null || (through !== undefined && shown.items.some((item) => item.id === through))) return;
+    const cursor = way === "through" ? through : way === "after" ? shown.items.at(-1)?.id : shown.items[0]?.id;
     const round = sweeps.current;
-    void callDeskThreads({ read: through === undefined ? { thread, before } : { thread, before, through } }).then((answer) => {
-      // Asked before a sweep, it may name a thread the sweep took as kept: the next scroll up asks again.
+    const key = `${thread}:${round}:${way}:${cursor}`;
+    if (cursor === undefined || paging.current === key) return;
+    paging.current = key;
+    void callDeskThreads({ read: { thread, [way]: cursor } }).then((answer) => {
+      if (paging.current !== key) return;
+      paging.current = null;
       if (!answer.ok || current.current !== thread || round !== sweeps.current) return;
+      const incoming = answer.value;
       setHeld((now) => {
-        // Another thread, or the same earlier replies already in front: this answer is for a page no longer drawn.
-        if (!now.page || now.page.items[0]?.id !== before) return now;
         const page = now.page;
+        if (!page) return now;
         earlierLoaded.current = true;
-        return { state: now.state, page: { ...page, items: [...answer.value.items, ...page.items], more: answer.value.more, gone_threads: goneOf(page, answer.value) } };
+        if (way === "through") return { state: now.state, page: incoming };
+        const forward = way === "after";
+        if ((forward ? page.items.at(-1)?.id : page.items[0]?.id) !== cursor) return now;
+        const joined = forward ? [...page.items, ...incoming.items] : [...incoming.items, ...page.items];
+        const items = keepThreadWindow(joined, forward);
+        const cut = items.length < joined.length;
+        const more = forward ? page.more || cut : incoming.more;
+        const newer = forward ? incoming.newer : page.newer || cut;
+        const gone = goneOf(page, incoming);
+        const visible = cut ? new Set(namedThreads({ ...page, items, gone_threads: [] })) : null;
+        return { state: now.state, page: { ...page, items, more, newer, threads: incoming.threads, gone_threads: visible ? gone.filter((id) => visible.has(id)) : gone } };
       });
-      // This page's chips are named by its own read; the ones held before it wait on the sweep's check.
       resume();
     });
   }, [held.page, thread]);
-  const earlier = useCallback(() => readEarlier(), [readEarlier]);
+  const earlier = useCallback(() => move("before"), [move]);
+  const later = useCallback(() => move("after"), [move]);
+  const reach = useCallback((id: number) => move("through", id), [move]);
   useEffect(() => {
-    // The first post is the page's head, not an item; it names projects as a reply does.
-    const head = held.page ? ({ kind: "user", id: 0, text: held.page.head.text, at_ms: held.page.head.at_unix_ms, mentions: held.page.head.mentions } as DeskItem) : null;
+    // The first post is the page's head, not an item; it names projects as a reply does, and a thread can start from it.
+    const head: DeskItem | null = held.page ? { kind: "user", id: held.page.head.item, text: held.page.head.text, at_ms: held.page.head.at_unix_ms, mentions: held.page.head.mentions, attachments: held.page.head.attachments, author: held.page.head.author } : null;
+    if (thread === null) return;
     noteShownThread(thread, held.page && head ? [head, ...held.page.items] : null);
     return () => noteShownThread(thread, null);
   }, [thread, held.page]);
-  return { ...held, earlier, reach: readEarlier };
+  return { ...held, earlier, later, reach };
 }
 
 /** The threads the chips of a held page name, each once, less the ones it already knows are gone. */
@@ -282,8 +306,8 @@ export function ThreadFolderPick({ folders, shown, onPick }: { folders: readonly
   );
 }
 
-/** What both sizes of the head carry. */
-type HeadBase = {
+/** What the thread's head carries. */
+type ThreadHeadProps = {
   thread: number;
   /** Its title: Hide AI's, else its first post's first line (PRD bot-thread-analysis D-05, B1, B3). */
   title: string;
@@ -292,13 +316,10 @@ type HeadBase = {
   /** `파일`; null for a thread with no project listed. */
   files: ReactNode;
   onClose: () => void;
-};
-
-/** The window's head: one row (operator decision 2026-12-09, thread #66, frame 1). */
-type DesktopHead = HeadBase & {
-  size?: "desktop";
   /** Its first post as the title's hover shows it (`threadPost`, B2); null for none. */
   post?: string | null;
+  /** The title pressed: the conversation goes to the message the thread started from (contract B23); null for one that started from none. */
+  onStart?: (() => void) | null;
   /** The panel toggle at its left end (`ThreadPanelToggle`). */
   panel: ReactNode;
   /** The mission chips and the PR chip, each opening the left's list at its item. */
@@ -306,66 +327,46 @@ type DesktopHead = HeadBase & {
 };
 
 /**
- * The phone's page head (operator 2026-12-07): two rows at its text size under the notch, `‹` leading the first row
- * where the window's ✕ ends it, since a phone page goes back rather than closes, and each press a finger's height.
- */
-type PhoneHead = HeadBase & {
-  size: "phone";
-  face: ReactNode;
-  replies: number;
-  /** When its newest reply came, else its post; the time the second row ends with. */
-  at: number;
-  /** `뷰 N`, the missions and the pull requests its sessions made; null when they made none. */
-  made: ReactNode;
-};
-
-/**
- * The thread's head. In the window it is one row (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
+ * The thread's head in the window, one row (operator decision 2026-12-09, thread #66; Doop IU3tK-WzHi page
  * rDxwRPDU0I, frame 1): at its left end the panel toggle, which opens and folds the left with the thread's list, and
  * `파일`, which turns that list's column into the file tree and back, both at the edge the left opens at; then
  * `#n <its title>`, its first post on hover; then the mission and PR chips, which open the left at their line of the list; then
- * `작업공간 ↗` and `✕`, which goes back to 개요. On the phone it keeps its two rows: `‹`, the bot's face, the title and
- * `파일`, then `작업공간 ↗`, what the sessions made and `답글 n · <time>`. A session's pane head starts its second row
- * with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
+ * `작업공간 ↗` and `✕`, which goes back to 개요. The phone's is its page head (`PageHead`). A session's pane head starts its
+ * second row with `#n`, back here (`PaneThreadChip`), so the two heads point at each other.
  */
-export function ThreadHead(props: DesktopHead | PhoneHead) {
+export function ThreadHead({ thread, title, workspace, files, onClose, post = null, onStart = null, panel, chips }: ThreadHeadProps) {
   const { t } = useInterfaceTranslation();
-  const { thread, title, workspace, files, onClose } = props;
   const name = threadTabName(thread, title);
-  if (props.size === "phone") {
-    return (
-      <header className="phone-safe-top flex shrink-0 flex-col border-b border-border bg-background pb-sm" data-desk-thread-top={thread} data-desk-thread-size="phone">
-        <div className="flex min-w-0 items-center gap-xs pt-sm pr-lg pl-xs" data-desk-thread-head-row="1">
-          <Button variant="ghost" size="icon" aria-label={t("common.back")} className="size-(--size-touch-target) shrink-0 text-foreground" data-desk-thread-close="back" onClick={onClose}>
-            <ChevronLeftIcon aria-hidden="true" className="size-(--size-icon-lg)" />
-          </Button>
-          {props.face}
-          <h1 className="min-w-0 flex-1 truncate text-title font-semibold text-foreground" title={name} data-desk-thread-title={thread}>{name}</h1>
-          {files}
-        </div>
-        <div className="flex min-w-0 items-center gap-sm pr-lg pl-[calc(var(--size-touch-target)+var(--spacing-xs))] text-body text-muted-foreground" data-desk-thread-head-row="2">
-          {workspace ? <WorkspaceChip {...workspace} /> : null}
-          {/* A narrow phone wraps what the sessions made, as an agent's detail wraps its chips, rather than cut one. */}
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-xs gap-y-xxs" data-desk-shelf-made="true">{props.made}</div>
-          <span className="flex shrink-0 items-center gap-xxs whitespace-nowrap" data-desk-thread-replies-at={props.replies}>
-            {t("desk.panel.replies", { count: props.replies })}
-            <span aria-hidden="true">·</span>
-            <Elapsed since={props.at} />
-          </span>
-        </div>
-      </header>
-    );
-  }
   return (
     <header className="@container/pane flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border bg-sidebar pl-xs pr-xs text-caption" data-desk-thread-top={thread} data-desk-thread-head-row="1">
-      {props.panel}
+      {panel}
       {files}
-      <ThreadPostHint post={props.post ?? null} label={name} reveals>
-        <h2 className="min-w-0 flex-1 truncate pl-xxs text-body font-semibold text-foreground" data-desk-thread-title={thread}>{name}</h2>
+      <ThreadPostHint post={post} label={name} reveals>
+        <h2 className="flex min-w-0 flex-1 gap-xs truncate pl-xxs text-body font-semibold text-foreground" data-desk-thread-title={thread}>
+          <StartPress onPress={onStart}><span className="shrink-0 text-muted-foreground">#{thread} </span><span className="min-w-0 truncate">{title}</span></StartPress>
+        </h2>
       </ThreadPostHint>
       {/* The chips give way before the title: past their share a mission chip's name is cut short, its whole in its hint. */}
-      <div className="flex min-w-0 max-w-[45%] shrink items-center gap-xs overflow-hidden text-muted-foreground" data-desk-thread-chips="true">{props.chips}</div>
+      <div className="flex min-w-0 max-w-[45%] shrink items-center gap-xs overflow-hidden text-muted-foreground" data-desk-thread-chips="true">{chips}</div>
       {workspace ? <WorkspaceChip {...workspace} /> : null}
+      <Hint label={t("desk.panel.close")}>
+        <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
+      </Hint>
+    </header>
+  );
+}
+
+/** A head's title as a press back to the message its thread started from, or as words for a thread that started from none. */
+function StartPress({ onPress, children }: { onPress: (() => void) | null; children: ReactNode }) {
+  return onPress ? <Button variant="text" size="inline" className="min-w-0 justify-start gap-xs font-semibold text-foreground" onClick={onPress} data-desk-thread-start="title">{children}</Button> : <>{children}</>;
+}
+
+/** The head of a new thread not sent yet (contract B6, drawing 07): `새 스레드` and `✕`, with no number, panel or project until its first message. */
+export function StartHead({ onClose }: { onClose: () => void }) {
+  const { t } = useInterfaceTranslation();
+  return (
+    <header className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border bg-sidebar pr-xs pl-sm text-caption" data-desk-start-head="true">
+      <h2 className="min-w-0 flex-1 truncate text-body font-semibold text-foreground">{t("desk.talk.new")}</h2>
       <Hint label={t("desk.panel.close")}>
         <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.close")} data-desk-thread-close="true" onClick={onClose}><XIcon /></Button>
       </Hint>

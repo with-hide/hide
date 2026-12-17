@@ -13,7 +13,8 @@ import { Button } from "./components/ui/button";
 import { Hint } from "./components/ui/tooltip";
 import { revealHost } from "./host";
 import { CommentCount, FeedbackRow, ViewCommentsOff } from "./ViewComments";
-import { CardBody, DetailIcon, useCardTitle } from "./CardBody";
+import { focusTerminal } from "./terminals";
+import { CardBody, DetailIcon, SessionTabMark, useCardTitle } from "./CardBody";
 import { cardTitle } from "./cardTitle";
 import { StatusMark } from "./components/status-mark";
 import { DisplayEditor, DocumentKeeper, PendingDocumentHeader } from "./Editor";
@@ -31,6 +32,7 @@ import { findArea, locateDisplay } from "./areaLayout";
 import { DeskExpandButton, DeskPairButton, DeskWideButton, PairOthers } from "./DeskPairControls";
 import { DESK_SCREEN, type DeskWorkspace } from "./deskDesk";
 import { drawnPair, pairFolds } from "./pairView";
+import { stripToClose } from "./stripClose";
 import { workspaceViewOf } from "./workspace";
 
 /**
@@ -145,6 +147,12 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
         focusBrowserDisplay(key, browserId);
         return;
       }
+      // A session's tab hands the keys to its terminal, or to the box of the conversation over it.
+      const session = "tab" in request && request.tab ? undefined : area.querySelector<HTMLElement>("[data-session-card]")?.dataset.sessionCard;
+      if (session) {
+        focusTerminal(session);
+        return;
+      }
       const tab = area.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
       const content = "tab" in request && request.tab ? null : editorContent(area);
       (content ?? tab)?.focus({ preventScroll: true });
@@ -197,7 +205,7 @@ function ViewTree({ layout, deviceId, path, actions, desk = null }: { layout: Vi
     ),
     empty: () => <AreaEmpty state="no-view" text={t("documents.view.empty")} />,
     floating: (display) => <>{displayMark(display)}<span className={`truncate ${display.preview ? "italic" : ""}`}>{tabLabel(display, t)}</span></>,
-    menu: (id, geometry, sizes) => [{ id: "new_tab", icon: "add", label: t("panes.area.newTab"), unavailable: null }, ...displayMenu(layout, geometry, sizes, id, { host: revealHost(), device: workspace.device_id, node: windowDeviceId(useShellStore.getState().rest?.navigator?.devices) })],
+    menu: (id, geometry, sizes) => [{ id: "new_tab", icon: "add", label: t("panes.area.newTab"), unavailable: null }, ...displayMenu(layout, geometry, sizes, id, { host: revealHost(), device: workspace.device_id, node: windowDeviceId(useShellStore.getState().rest?.navigator?.devices) }, stripToClose({ workspace, layout }, id))],
     runMenu: (id, displayId) => id === "new_tab" ? actions.openBrowser("", workspace, locateDisplay(layout.root, displayId)?.area.id) : actions.runViewMenu(id as ViewMenuId, displayId),
     focus: actions.focusView,
     focusArea: actions.focusViewArea,
@@ -332,6 +340,7 @@ export function DisplayTab({ display: sent, workspace, interaction, actions, pro
       }}
     >
       {look && interaction.fit !== "marks" ? <span className="flex size-(--size-icon) shrink-0 items-center justify-center">{look}</span> : null}
+      {sent.card?.kind === "session" && interaction.fit !== "marks" ? <SessionTabMark item={sent.card} /> : null}
       <span className={`relative flex size-(--size-icon) shrink-0 items-center justify-center ${unavailable || elsewhere ? "text-muted-foreground opacity-[var(--opacity-dimmed)]" : ""}`}>
         {interaction.fit === "marks" ? look ?? collapsedDisplayMark(display) : displayMark(display)}
         {interaction.fit === "marks" && (saving || dirty || tabOnly) ? (

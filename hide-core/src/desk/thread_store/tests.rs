@@ -82,6 +82,8 @@ fn queued(id: u64, text: &str) -> DeskQueuedMessage {
         to_agent: None,
         author: Default::default(),
         intent: None,
+        hotkey: None,
+        turn: None,
     }
 }
 
@@ -349,6 +351,61 @@ fn an_index_this_build_cannot_read_moves_nothing_and_writes_nothing() {
     assert!(!backup_of(&file).exists());
 }
 
+/// mission-164: a thread's agent is a definition file's id, read after this
+/// index and maybe gone by the next start. A line naming a kind this build
+/// lists no agent for reads beside the others and is written back naming
+/// it, where one kind this build did not know used to fail the whole index.
+#[test]
+fn a_line_naming_a_kind_no_agent_is_listed_for_reads_and_writes_back_as_written() {
+    let opencode = AdapterId::named("opencode").expect("a well-formed kind");
+    assert!(!opencode.listed());
+    let mut index = ThreadIndex::default();
+    for (number, text) in [(1, "kept"), (2, "theirs")] {
+        let mut line = ThreadLine::new(number, Some(AdapterId::CLAUDE), text, &[]);
+        line.number = number;
+        index.lines.push(line);
+    }
+    index.next_number = 3;
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&encode(&ThreadFile::index(index)).unwrap()).unwrap();
+    value["lines"][1]["agent"] = "opencode".into();
+
+    let read: ThreadIndex = decode(&serde_json::to_vec(&value).unwrap()).expect("the index reads");
+    let agents: Vec<_> = read.lines.iter().map(|line| line.agent).collect();
+    assert_eq!(agents, [Some(AdapterId::CLAUDE), Some(opencode)]);
+
+    let written: serde_json::Value =
+        serde_json::from_slice(&encode(&ThreadFile::index(read)).unwrap()).unwrap();
+    assert_eq!(written["lines"][0]["agent"], "claude");
+    assert_eq!(written["lines"][1]["agent"], "opencode");
+}
+
+/// Review round 1 of mission-164: a text that is no kind at all (a later
+/// build's rule for an id, a hand edit) costs a line only its agent, where
+/// read as a kind it failed the whole index and every thread with it.
+#[test]
+fn a_line_naming_a_text_that_is_no_kind_keeps_everything_but_its_agent() {
+    assert!(AdapterId::named("Open Code!").is_none());
+    let mut index = ThreadIndex::default();
+    for (number, text) in [(1, "kept"), (2, "theirs")] {
+        let mut line = ThreadLine::new(number, Some(AdapterId::CLAUDE), text, &[]);
+        line.number = number;
+        index.lines.push(line);
+    }
+    index.next_number = 3;
+    let mut value: serde_json::Value =
+        serde_json::from_slice(&encode(&ThreadFile::index(index)).unwrap()).unwrap();
+    value["lines"][1]["agent"] = "Open Code!".into();
+
+    let read: ThreadIndex = decode(&serde_json::to_vec(&value).unwrap()).expect("the index reads");
+    let lines: Vec<_> = read
+        .lines
+        .iter()
+        .map(|line| (line.number, line.agent))
+        .collect();
+    assert_eq!(lines, [(1, Some(AdapterId::CLAUDE)), (2, None)]);
+}
+
 #[test]
 fn a_thread_file_no_line_names_is_removed_at_the_start() {
     let root = tempfile::tempdir().unwrap();
@@ -356,7 +413,8 @@ fn a_thread_file_no_line_names_is_removed_at_the_start() {
     start(&threads, &file);
     let orphan = hide_kit::layout::desk_thread_file(&threads, 7);
     std::fs::copy(hide_kit::layout::desk_thread_file(&threads, 1), &orphan).unwrap();
-    start(&threads, &file);
+    let restored = crate::desk::restore(root.path());
+    assert!(restored.threads_restored.unreadable.is_none());
     assert!(!orphan.exists());
     assert!(hide_kit::layout::desk_thread_file(&threads, 1).exists());
 }
@@ -415,7 +473,7 @@ fn a_file_past_its_read_cap_is_not_written_and_the_one_before_stays() {
     let index = |text: String| {
         let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
         line.text = text;
-        ThreadFile::Index(ThreadIndex {
+        ThreadFile::index(ThreadIndex {
             next_number: 2,
             migrated: None,
             bots: true,
@@ -622,6 +680,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
             author: Default::default(),
         }),
         replaced,
+        screen: None,
     };
     let line_asking = |asked: Option<u64>| {
         let mut line = ThreadLine::new(1, Some(AdapterId::CLAUDE), "글", &[]);
@@ -659,7 +718,7 @@ fn a_question_and_its_answer_settle_from_their_two_files_whatever_a_stop_cut() {
         .unwrap();
         write(
             &hide_kit::layout::desk_threads_index(&threads),
-            &ThreadFile::Index(ThreadIndex {
+            &ThreadFile::index(ThreadIndex {
                 next_number: 2,
                 migrated: None,
                 bots: true,
@@ -825,7 +884,7 @@ fn this_build_s_index_keeps_each_line_s_bot_and_says_so() {
     made.bot = Some("b1".into());
     write(
         &path,
-        &ThreadFile::Index(ThreadIndex {
+        &ThreadFile::index(ThreadIndex {
             next_number: 3,
             migrated: None,
             bots: true,
@@ -875,7 +934,7 @@ fn a_line_records_each_project_once_and_keeps_them_across_the_index() {
     none.number = 2;
     write(
         &path,
-        &ThreadFile::Index(ThreadIndex {
+        &ThreadFile::index(ThreadIndex {
             next_number: 3,
             migrated: None,
             bots: true,
@@ -916,7 +975,7 @@ fn written(line: ThreadLine) -> ThreadLine {
         bots: true,
         lines: vec![line],
     };
-    write(&path, &ThreadFile::Index(index)).unwrap();
+    write(&path, &ThreadFile::index(index)).unwrap();
     let read: ThreadIndex = decode(std::fs::read_to_string(&path).unwrap().as_bytes()).unwrap();
     read.lines.into_iter().next().unwrap()
 }
@@ -1053,7 +1112,7 @@ fn an_older_index_s_session_projects_become_the_line_s_record_once() {
     assert_eq!(line.spawned.len(), 4, "every session stays");
 
     let path = root.path().join("written.json");
-    write(&path, &ThreadFile::Index(restored.index.clone())).unwrap();
+    write(&path, &ThreadFile::index(restored.index.clone())).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert_eq!(
         text.matches("\"project\"").count(),
@@ -1253,7 +1312,752 @@ fn an_older_index_s_mission_answers_load_and_are_read_past() {
     assert!(again.answers_to_draw.is_empty());
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("index.json");
-    write(&path, &ThreadFile::Index(read)).unwrap();
+    write(&path, &ThreadFile::index(read)).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
     assert!(!text.contains("mission_answers"), "{text}");
+}
+
+fn archive_body(dir: &Path) -> ThreadBody {
+    written_body(dir, 1, None);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    for id in 1..=900 {
+        body.conversation.push(user(id, &format!("post {id}"), id));
+    }
+    body.conversation.next_id = 901;
+    body
+}
+
+fn read_history(dir: &Path, body: &ThreadBody) -> Vec<DeskItem> {
+    let mut request = crate::model::DeskThreadRead::default();
+    let mut read = Vec::new();
+    loop {
+        let page = body
+            .window(Some(dir), &request, crate::model::DESK_THREAD_PAGE_BYTES)
+            .unwrap();
+        assert!(page.items.len() <= 100);
+        request.before = page.items.first().map(DeskItem::id);
+        read.extend(page.items.into_iter().rev());
+        if !page.more {
+            break;
+        }
+        assert!(request.before.is_some() && read.len() <= 2000);
+    }
+    read.reverse();
+    read
+}
+
+#[test]
+fn parts_are_readable_before_save_and_a_stop_before_the_body_does_not_duplicate_them() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    let body = archive_body(dir);
+    let expected: Vec<_> = (1..=900)
+        .map(|id| user(id, &format!("post {id}"), id))
+        .collect();
+    assert_eq!(read_history(dir, &body), expected);
+    let file = ThreadFile::Body(Box::new(body));
+    archive::companions(&path, Some(&file)).unwrap();
+    let old = read_body(dir, 1).unwrap().unwrap();
+    assert!(old.conversation.archive.empty());
+    assert!(read_history(dir, &old).is_empty());
+    // Replay the uncommitted batch from an older reader's version-one body.
+    let mut replay = old;
+    for item in &expected {
+        replay.conversation.push(item.clone());
+    }
+    write(&path, &ThreadFile::Body(Box::new(replay))).unwrap();
+    assert!(
+        decode::<ThreadBody>(&std::fs::read(&path).unwrap()).is_err(),
+        "schema-one readers refuse this body"
+    );
+    let saved = read_body(dir, 1).unwrap().unwrap();
+    assert_eq!(read_history(dir, &saved), expected);
+    let folder = dir.join("1.parts");
+    std::fs::write(folder.join("ids-0.json"), b"{").unwrap();
+    assert_eq!(
+        read_history(dir, &saved),
+        expected,
+        "the other cursor copy works"
+    );
+    let store = ThreadStore::new(dir.into(), dir.join("bots.json"));
+    store
+        .remove_body_written(1)
+        .wait(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert!(!path.exists() && !folder.exists());
+}
+
+#[test]
+fn missing_and_unreadable_parts_have_pageable_gaps_between_the_readable_ones() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    let body = archive_body(dir);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let folder = dir.join("1.parts");
+    std::fs::remove_file(folder.join("2.json")).unwrap();
+    std::fs::write(folder.join("3.json"), b"{").unwrap();
+    std::fs::remove_file(folder.join("4.json")).unwrap();
+    std::fs::create_dir(folder.join("4.json")).unwrap();
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let items = read_history(dir, &body);
+    assert_eq!(items.len(), 603);
+    assert_eq!(items[99].id(), 100);
+    for gap in &items[100..103] {
+        assert!(matches!(
+            gap,
+            DeskItem::Notice {
+                notice: crate::model::DeskNotice::HistoryGap,
+                ..
+            }
+        ));
+    }
+    assert_eq!(items[103].id(), 401);
+    let read = crate::model::DeskThreadRead {
+        after: Some(150),
+        ..Default::default()
+    };
+    body.conversation.push(reply(901, "a later reply", vec![]));
+    let continued = body.window(Some(dir), &read, 65536).unwrap();
+    assert_eq!(continued.items[0], items[100]);
+    assert!(continued.has_reply);
+    let through = crate::model::DeskThreadRead {
+        through: Some(150),
+        ..Default::default()
+    };
+    let found = body.window(Some(dir), &through, 65536).unwrap();
+    assert!(found.more && found.newer);
+    assert_eq!(found.items[0], items[100]);
+    let read = crate::model::DeskThreadRead {
+        after: Some(items[102].id()),
+        ..Default::default()
+    };
+    assert_eq!(
+        body.window(Some(dir), &read, 65536).unwrap().items[0].id(),
+        401
+    );
+    body.conversation.push(user(902, "still writable", 902));
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    assert_eq!(std::fs::read(folder.join("3.json")).unwrap(), b"{");
+    sweep_orphans(
+        dir,
+        &ThreadIndex::default(),
+        &crate::desk::bots::BotList::of(&Default::default()),
+    )
+    .unwrap();
+    assert!(!folder.exists());
+}
+
+#[test]
+fn a_failed_part_save_leaves_the_last_body_and_the_pending_conversation_until_retry() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    let mut body = archive_body(dir);
+    let before = std::fs::read(&path).unwrap();
+    let folder = dir.join("1.parts");
+    let blocked = folder;
+    std::fs::write(&blocked, b"unreadable").unwrap();
+    let store = ThreadStore::new(dir.into(), dir.join("bots.json"));
+    let wait = || {
+        store
+            .files
+            .written(path.clone())
+            .wait(std::time::Duration::from_secs(10))
+    };
+    store.save_body(body.clone());
+    assert!(wait().is_err());
+    assert!(store.body_pending(1));
+    assert_eq!(std::fs::read(&blocked).unwrap(), b"unreadable");
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    body.conversation.trim();
+    assert_eq!(read_history(dir, &body).len(), 900);
+    std::fs::remove_file(&blocked).unwrap();
+    store.save_body(body);
+    wait().unwrap();
+    let restored = read_body(dir, 1).unwrap().unwrap();
+    assert_eq!(read_history(dir, &restored).len(), 900);
+}
+
+#[test]
+fn an_open_question_stays_answerable_in_place_across_parts_and_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    written_body(dir, 1, None);
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    body.conversation.push(user(600, "late id placed first", 1));
+    body.conversation.push(DeskItem::Ask {
+        id: 2,
+        question: "Shall we?".into(),
+        choices: vec![],
+        session: None,
+        at_ms: 2,
+        answer: None,
+        replaced: false,
+        screen: None,
+    });
+    for id in 3..=599 {
+        body.conversation.push(user(id, "next", id));
+    }
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let DeskItem::Ask { answer, .. } = &mut body.conversation.items[0] else {
+        panic!("pending card missing")
+    };
+    *answer = Some(crate::model::DeskAskAnswer {
+        choice: None,
+        text: "Yes".into(),
+        at_ms: 700,
+        message: 701,
+        author: Default::default(),
+    });
+    body.conversation.trim();
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let body = read_body(dir, 1).unwrap().unwrap();
+    let items = read_history(dir, &body);
+    assert_eq!(items.len(), 599);
+    assert_eq!(items[0].id(), 600);
+    assert!(matches!(&items[1],DeskItem::Ask{id:2,answer:Some(answer),..} if answer.text=="Yes"));
+    let read = crate::model::DeskThreadRead {
+        after: Some(600),
+        ..Default::default()
+    };
+    assert_eq!(
+        body.window(Some(dir), &read, 65536).unwrap().items[..2],
+        items[1..3]
+    );
+}
+
+#[test]
+fn a_letter_an_end_and_a_reply_keep_their_places_past_two_mib_and_a_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    written_body(dir, 1, None);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let mut expected = vec![
+        DeskItem::Letter {
+            thread: None,
+            id: 1,
+            agent_id: "agent-1".into(),
+            pane_id: "pane".into(),
+            name: "sender".into(),
+            letter_kind: "report".into(),
+            line: "summary".into(),
+            body: "편지 원문".into(),
+            letter_id: "letter-1".into(),
+            at_ms: 1,
+            agent_kind: None,
+            mark: None,
+        },
+        DeskItem::SessionEnd {
+            id: 2,
+            agent_id: "agent-1".into(),
+            pane_id: "pane".into(),
+            name: "sender".into(),
+            end: crate::model::SessionEnd::Done,
+            turn: 1,
+            at_ms: 2,
+        },
+        reply(
+            3,
+            "answer",
+            vec![DeskTurnLine::Tool {
+                at: 0,
+                call: serde_json::json!({"title":"read"}),
+            }],
+        ),
+    ];
+    expected.extend((4..=44).map(|id| user(id, &"x".repeat(64 * 1024), id)));
+    for item in &expected {
+        body.conversation.push(item.clone());
+    }
+    body.conversation.next_id = 45;
+    assert!(!body.conversation.items.iter().any(|item| item.id() == 1));
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let saved = read_body(dir, 1).unwrap().unwrap();
+    assert_eq!(read_history(dir, &saved), expected);
+    let read = crate::model::DeskThreadRead {
+        through: Some(2),
+        ..Default::default()
+    };
+    let page = saved.window(Some(dir), &read, 1024).unwrap();
+    assert_eq!(page.items, expected[1..3]);
+    assert!(page.more && page.newer);
+}
+
+#[test]
+fn missing_body_recovers_the_head_and_parts_and_never_reuses_their_ids() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    let mut body = archive_body(dir);
+    body.head.text = "원문".repeat(1024);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    std::fs::remove_file(&path).unwrap();
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    assert_eq!(body.head.text, "원문".repeat(1024));
+    let before = read_history(dir, &body);
+    assert_eq!(before.len(), 401);
+    assert!(matches!(
+        &before[400],
+        DeskItem::Notice {
+            notice: crate::model::DeskNotice::HistoryGap,
+            ..
+        }
+    ));
+    for _ in 0..600 {
+        let id = body.conversation.next_id();
+        assert!(id > 901);
+        body.conversation.push(user(id, "later", id));
+    }
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let body = read_body(dir, 1).unwrap().unwrap();
+    let items = read_history(dir, &body);
+    assert_eq!(&items[..401], before);
+    assert_eq!(items.len(), 1001);
+    for (id, item) in (1..=400).zip(items) {
+        assert_eq!(item, user(id, &format!("post {id}"), id));
+    }
+}
+
+#[test]
+fn a_bad_cursor_and_an_interrupted_part_cannot_block_the_next_body_and_index() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(archive_body(dir)))).unwrap();
+    let folder = dir.join("1.parts");
+    for name in ["ids-0.json", "5.json", "recovery.json"] {
+        std::fs::write(folder.join(name), b"{").unwrap();
+    }
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    body.conversation.keep(user(902, "next", 902));
+    let store = ThreadStore::new(dir.into(), dir.join("bots.json"));
+    store.save_body(body);
+    written_body(dir, 2, None);
+    let mut other = read_body(dir, 2).unwrap().unwrap();
+    other.conversation.keep(user(1, "other", 1));
+    store.save_body(other);
+    let index = ThreadIndex {
+        next_number: 3,
+        ..Default::default()
+    };
+    store
+        .save_index_then(index.clone(), vec![])
+        .wait(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert_eq!(
+        decode::<ThreadIndex>(&std::fs::read(hide_kit::layout::desk_threads_index(dir)).unwrap())
+            .unwrap(),
+        index
+    );
+    assert_eq!(
+        read_history(dir, &read_body(dir, 2).unwrap().unwrap()),
+        [user(1, "other", 1)]
+    );
+    let saved = read_body(dir, 1).unwrap().unwrap();
+    assert_eq!(read_history(dir, &saved).len(), 901);
+    let kept = std::fs::read_dir(&folder)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains(".unreadable-"))
+        .collect::<Vec<_>>();
+    assert_eq!(kept.len(), 3);
+    for file in kept {
+        assert_eq!(std::fs::read(file.path()).unwrap(), b"{");
+    }
+    // One unknown kind cannot hide its 99 neighbours.
+    let path = folder.join("1.json");
+    let mut part: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    part["items"][8]["kind"] = "future".into();
+    std::fs::write(&path, serde_json::to_vec(&part).unwrap()).unwrap();
+    let items = read_history(dir, &saved);
+    assert_eq!(items.len(), 900);
+    assert_eq!((items[7].id(), items[8].id()), (8, 10));
+}
+
+#[test]
+fn a_failed_body_replacement_keeps_written_parts_in_memory_until_commit() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    let mut body = archive_body(dir);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let store = ThreadStore::new(dir.into(), dir.join("bots.json"));
+    let save = |body| {
+        store.save_body(body);
+        store
+            .files
+            .written(path.clone())
+            .wait(std::time::Duration::from_secs(10))
+    };
+    assert!(save(body.clone()).is_err());
+    assert!(dir.join("1.parts/1.json").is_file());
+    body.conversation.trim();
+    assert_eq!(body.history_part(None, 1)[0], user(1, "post 1", 1));
+    std::fs::remove_dir(&path).unwrap();
+    save(body).unwrap();
+    assert_eq!(
+        read_history(dir, &read_body(dir, 1).unwrap().unwrap()).len(),
+        900
+    );
+    assert!(
+        !std::fs::read_dir(dir.join("1.parts"))
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().contains("unreadable"))
+    );
+}
+
+#[test]
+fn a_page_stops_at_six_ranges_and_can_resume_in_both_directions() {
+    use crate::model::DeskThreadRead;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let mut body = archive_body(dir);
+    for id in 901..=1300 {
+        body.conversation.keep(user(id, "next", id));
+    }
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    for number in 1..=8 {
+        std::fs::remove_file(dir.join(format!("1.parts/{number}.json"))).unwrap();
+    }
+    let saved = read_body(dir, 1).unwrap().unwrap();
+    let page = |read| saved.window(Some(dir), &read, 65536).unwrap();
+    let older = page(DeskThreadRead {
+        before: Some(801),
+        ..Default::default()
+    });
+    assert_eq!((older.items.len(), older.more), (5, true));
+    let first = page(DeskThreadRead {
+        before: Some(older.items[0].id()),
+        ..Default::default()
+    });
+    assert_eq!((first.items.len(), first.more), (3, false));
+    let newer = page(DeskThreadRead {
+        after: Some(1),
+        ..Default::default()
+    });
+    assert_eq!((newer.items.len(), newer.newer), (6, true));
+    let next = page(DeskThreadRead {
+        after: Some(newer.items[5].id()),
+        ..Default::default()
+    });
+    assert_eq!(next.items[2].id(), 801);
+}
+
+#[test]
+fn a_stale_index_cannot_restore_a_replaced_question_already_in_a_part() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    written_body(dir, 1, None);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let mut line = ThreadLine::new(1, None, "post", &[]);
+    let card = DeskItem::Ask {
+        id: 1,
+        question: "old".into(),
+        choices: vec![],
+        session: None,
+        at_ms: 1,
+        answer: None,
+        replaced: true,
+        screen: None,
+    };
+    line.ask = ThreadAsk::of(&card);
+    body.conversation.keep(card);
+    for id in 2..=501 {
+        body.conversation.keep(user(id, "next", id));
+    }
+    write(
+        &hide_kit::layout::desk_thread_file(dir, 1),
+        &ThreadFile::Body(Box::new(body)),
+    )
+    .unwrap();
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    assert!(line.settle_ask(&mut body));
+    assert!(line.ask.is_none());
+    assert_eq!(
+        read_history(dir, &body)
+            .iter()
+            .filter(|item| item.id() == 1)
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn two_bad_cursor_copies_still_let_new_placements_commit() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(archive_body(dir)))).unwrap();
+    for name in ["ids-0.json", "copy-0.json"] {
+        std::fs::write(dir.join("1.parts").join(name), b"{").unwrap();
+    }
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    body.conversation.keep(user(902, "next", 902));
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let saved = read_body(dir, 1).unwrap().unwrap();
+    let read = crate::model::DeskThreadRead {
+        after: Some(401),
+        ..Default::default()
+    };
+    assert_eq!(
+        saved.window(Some(dir), &read, 65536).unwrap().items[0].id(),
+        402
+    );
+    assert_eq!(saved.history_part(Some(dir), 1)[0], user(1, "post 1", 1));
+}
+
+#[test]
+fn a_branch_reads_the_topic_and_summary_at_its_placement_even_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    written_body(dir.path(), 1, None);
+    let body = read_body(dir.path(), 1).unwrap().unwrap();
+    let mut disk = serde_json::to_value(body).unwrap();
+    disk["conversation"]["items"] = serde_json::json!([
+        user(1,"old topic",1), {"kind":"topic","id":2,"at_ms":2},
+        user(3,"draft only",3), reply(6,"acknowledged",vec![]),
+        user(4,"correction",4), user(5,"later",5)
+    ]);
+    disk["conversation"]["summary"] = serde_json::json!({
+        "topic":2,"cover":6,"text":"#1:3 draft only"
+    });
+    let body: ThreadBody = serde_json::from_value(disk.clone()).unwrap();
+    let through = |id| {
+        body.initial(Some(id), false)(Some(dir.path()))
+            .unwrap()
+            .carried
+            .unwrap()
+    };
+    assert!(through(1).contains("old topic"));
+    assert!(!through(3).contains("old topic"));
+    assert!(!through(3).contains("Earlier messages"));
+    assert!(!through(3).contains("No summary") && !through(3).contains("hide thread read"));
+    assert!(!through(3).contains("acknowledged"));
+    let text = through(4);
+    assert!(
+        text.contains("#1:3 draft only") && text.contains("correction"),
+        "{text}"
+    );
+    assert!(!text.contains("later") && !text.contains("acknowledged"));
+    assert_eq!(text.matches("draft only").count(), 1);
+    // Read the cited source on the earlier page. Item 6 was placed
+    // before item 4 and belongs on this page as well.
+    let page = body
+        .window(
+            Some(dir.path()),
+            &crate::model::DeskThreadRead {
+                before: Some(4),
+                ..Default::default()
+            },
+            65536,
+        )
+        .unwrap();
+    assert!(
+        page.items
+            .iter()
+            .any(|item| matches!(item, DeskItem::User { id: 3, text, .. } if text == "draft only"))
+    );
+    assert_eq!(page.items.last().unwrap().id(), 6);
+    disk["conversation"]["summary"] = serde_json::json!({"cover":"unreadable"});
+    let body: ThreadBody = serde_json::from_value(disk).unwrap();
+    let raw = body.initial(Some(4), false)(None).unwrap().carried.unwrap();
+    assert!(raw.contains("acknowledged") && !raw.contains("old topic"));
+}
+
+#[test]
+fn a_checkpoint_and_topic_in_older_parts_survive_a_disk_round_trip() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    written_body(dir, 1, None);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let record = &mut body.conversation;
+    record.items.clear();
+    record.push(user(1, "private past", 1));
+    record.push(DeskItem::Topic { id: 2, at_ms: 2 });
+    record.push(user(3, "draft only", 3));
+    record.push(user(6, "covered words", 4));
+    record.summary = Some(crate::desk::Summary {
+        topic: Some(2),
+        cover: 6,
+        seen: Some(4),
+        text: "#1:3 draft only".into(),
+    });
+    record.push(user(4, "later correction", 5));
+    record.summary_retry = Some(crate::desk::carry::Retry {
+        through: 4,
+        at_ms: 765,
+    });
+    for id in 7..=760 {
+        record.push(user(id, "newer", id));
+    }
+    record.next_id = 760;
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let body = read_body(dir, 1).unwrap().unwrap();
+    assert_eq!(body.conversation.archive.topic, Some(2));
+    assert_eq!(body.conversation.summary.as_ref().unwrap().seen, Some(4));
+    let retry = body.conversation.summary_retry.as_ref().unwrap();
+    assert_eq!((retry.through, retry.at_ms), (4, 765));
+    let through = |end| {
+        body.initial(end, false)(Some(dir))
+            .unwrap()
+            .carried
+            .unwrap()
+    };
+    assert!(through(Some(1)).contains("private past"));
+    let draft = through(Some(3));
+    assert!(
+        draft.contains("draft only") && !draft.contains("private past") && !draft.contains("#1:3")
+    );
+    for text in [through(Some(4)), through(None)] {
+        assert!(text.contains("#1:3 draft only") && text.contains("later correction"));
+        assert!(!text.contains("private past") && !text.contains("covered words"));
+        assert_eq!(text.matches("draft only").count(), 1);
+    }
+}
+
+#[test]
+fn a_misquoted_hold_survives_other_valid_lines_a_restart_and_the_next_update() {
+    use serde_json::json;
+
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    written_body(dir, 1, None);
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let record = &mut body.conversation;
+    record.items.clear();
+    record.push(user(2, "Never send to me@example.com.", 2));
+    record.push(user(4, "Hold the draft.\nWait for permission.", 3));
+    record.push(user(3, "Workshop", 4));
+    record.push(user(5, &"x".repeat(33000), 5));
+    record.push(user(6, "blue cover", 6));
+    record.next_id = 6;
+    let mut carry = record.carry();
+    carry.read_delta(&record.items);
+    record.summary = Some(
+        carry
+            .summarize(1, None, |_, _, _| {
+                Ok(json!({"lines":[
+                    {"item":"2","text":"invented","quote":"Never deliver"},
+                    {"item":"4","text":"draft","quote":"Hold the draft."},
+                    {"item":"4","text":"invented","quote":"Wait for approval."},
+                    {"item":"3","text":"title","quote":"Workshop"}
+                ]}))
+            })
+            .unwrap(),
+    );
+    let check = |text: &str| {
+        assert!(text.contains("#1:2 ") && text.contains("Never send to [redacted-personal]."));
+        assert!(text.contains("#1:4 ") && text.contains("Hold the draft.\nWait for permission."));
+        assert!(!text.contains("me@example.com") && !text.contains("invented"));
+        assert_eq!(text.matches("Hold the draft.").count(), 1);
+        assert_eq!(text.matches("Wait for permission.").count(), 1);
+    };
+    let path = hide_kit::layout::desk_thread_file(dir, 1);
+    write(&path, &ThreadFile::Body(Box::new(body))).unwrap();
+    let mut body = read_body(dir, 1).unwrap().unwrap();
+    let first = body.initial(None, false)(Some(dir))
+        .unwrap()
+        .carried
+        .unwrap();
+    check(&first);
+    assert!(first.contains("#1:3 title") && first.contains("blue cover"));
+    let record = &mut body.conversation;
+    record.push(user(7, &"z".repeat(33000), 7));
+    record.push(user(8, "newest correction", 8));
+    let mut carry = record.carry();
+    carry.read_delta(&record.items);
+    // Only a verbatim prior quote can count as verified on its own.
+    for (quote, valid) in [
+        ("Hold the draft.\nWait for permission.", true),
+        ("Hold the draft. Wait for permission.", false),
+    ] {
+        let updated = carry.summarize(1, None, |_, _, _| {
+            Ok(json!({"lines":[{"item":"4","text":"hold","quote":quote}]}))
+        });
+        assert_eq!(updated.is_ok(), valid);
+    }
+    for quote in [
+        "Hold the draft.\nWait for permission.",
+        "Hold the draft. Wait for permission.",
+    ] {
+        let next = carry
+            .summarize(1, None, |input, _, _| {
+                assert!(!input.contains("me@example.com"));
+                Ok(json!({"lines":[
+                    {"item":"4","text":"hold","quote":quote},
+                    {"item":"6","text":"color","quote":"blue cover"}
+                ]}))
+            })
+            .unwrap();
+        record.summary = Some(next);
+        let text = record.carried().unwrap();
+        check(&text);
+        assert!(text.contains("#1:6 color") && text.contains("newest correction"));
+    }
+}
+
+#[test]
+fn one_good_citation_cannot_cover_an_unidentifiable_source() {
+    use serde_json::json;
+
+    let mut carry = crate::desk::Carry::default();
+    carry.read_delta(&[
+        user(2, "on hold", 2),
+        user(3, "Workshop", 3),
+        user(4, &"x".repeat(33000), 4),
+        user(5, "recent", 5),
+    ]);
+    for invalid in [
+        json!({"item":"99","text":"unrelated","quote":"on hold"}),
+        json!({"item":"?","text":"unknown","quote":"on hold"}),
+        json!({"quote":"on hold"}),
+    ] {
+        let result = carry.summarize(1, None, |_, _, _| {
+            Ok(json!({"lines":[invalid, {"item":"3","text":"title","quote":"Workshop"}]}))
+        });
+        assert!(result.is_err());
+    }
+}
+
+#[test]
+fn a_single_long_reply_cannot_block_the_next_update_or_join_unrelated_quotes() {
+    let large = format!(
+        "keep this{}middle{}draft only",
+        "한".repeat(14000),
+        "글".repeat(14000)
+    );
+    let mut carry = crate::desk::Carry::default();
+    carry.read_delta(&[reply(7, &large, vec![]), user(5, "latest correction", 8)]);
+    let summary = carry
+        .summarize(1, None, |input, _, cover| {
+            assert_eq!(cover, 7);
+            let request: serde_json::Value = serde_json::from_str(&input).unwrap();
+            let rows = request["messages"].as_array().unwrap();
+            assert_eq!(rows.len(), 2);
+            let start = rows[0]["words"].as_str().unwrap();
+            let end = rows[1]["words"].as_str().unwrap();
+            assert!(start.starts_with("keep this") && end.ends_with("draft only"));
+            assert!(start.len() + end.len() <= 65536);
+            assert!(!input.contains("middle") && !input.contains("latest correction"));
+            Ok(serde_json::json!({"lines":[{"item":"7","text":"wait","quote":"draft only"}]}))
+        })
+        .unwrap();
+    assert_eq!(summary.text, "#1:7 wait “draft only”");
+    // An excerpt cannot stand in for a misquoted whole message.
+    let spliced = carry.summarize(1, None, |_, _, _| {
+        Ok(serde_json::json!({"lines":[
+            {"item":"7","text":"reject the splice","quote":"한글"},
+            {"item":"7","text":"wait","quote":"draft only"}
+        ]}))
+    });
+    assert!(spliced.is_err());
 }

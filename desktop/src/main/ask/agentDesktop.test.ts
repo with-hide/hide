@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChildResult } from "../spawn";
-import { AgentDesktop, AgentDesktopError, readEnvelope, readerEnvironment } from "./agentDesktop";
+import { AgentDesktop, AgentDesktopError, parseSnapshot, readEnvelope, readerEnvironment } from "./agentDesktop";
 
 const answer = (stdout: string, extra: Partial<ChildResult> = {}): ChildResult => ({ code: 0, signal: null, stdout, stderr: "", timedOut: false, truncated: false, spawnError: null, ...extra });
 const dirs: string[] = [];
@@ -12,6 +12,29 @@ afterEach(() => {
 });
 
 describe("the reader", () => {
+  // agent-desktop 1.4.1's `press` declares no `--timeout-ms` and refuses it; the verbs of a ref (click, set-value, clear, scroll-to, scroll, type) take it.
+  it.skipIf(process.platform === "win32")("gives an act verb the time it has, and press only its child's deadline", async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reader-args-"));
+    dirs.push(dir);
+    const file = path.join(dir, "agent-desktop");
+    fs.writeFileSync(file, '#!/bin/sh\nprintf \'{"ok":true,"data":"%s"}\' "$*"\n', { mode: 0o755 });
+    const reader = new AgentDesktop(file, () => ({ PATH: process.env.PATH }), path.join(dir, "home"), { cleanupFailed: () => undefined });
+    const home = reader.actFolder(1);
+    expect(await reader.actPress("escape", home, { windowId: "w-1" }, 3_000)).toBe("press --window-id w-1 -- escape");
+    expect(await reader.actClick("@s1:e2", home, 3_000)).toBe("click --timeout-ms 3000 -- @s1:e2");
+    fs.writeFileSync(file, '#!/bin/sh\nprintf \'{"ok":true,"data":{"value":"%s"}}\' "$*"\n', { mode: 0o755 });
+    expect(await reader.actValue("@s1:e2", home, 3_000)).toBe("get --property value --timeout-ms 3000 -- @s1:e2");
+    // A password box, and one that has no value, answer none, which is not an empty one's answer.
+    fs.writeFileSync(file, '#!/bin/sh\nprintf \'{"ok":true,"data":{"value":null}}\'\n', { mode: 0o755 });
+    expect(await reader.actValue("@s1:e2", home, 3_000)).toBeNull();
+    await reader.stop();
+  });
+
+  it("calls a page's dialog a dialog where Windows reads it as a window inside the page, and no other window", () => {
+    const { tree } = parseSnapshot({ complete: true, tree: { role: "window", name: "A", children: [{ role: "window", name: "문서" }, { role: "document", children: [{ role: "group", children: [{ role: "window", name: "확인" }] }] }] } });
+    expect([tree.role, tree.children![0]!.role, tree.children![1]!.children![0]!.children![0]!.role]).toEqual(["window", "window", "dialog"]);
+  });
+
   it("reads an envelope's data, names a permission refusal, and refuses an answer cut at the cap", () => {
     expect(readEnvelope(answer('{"ok":true,"data":[1]}'))).toEqual([1]);
     expect(() => readEnvelope(answer('{"ok":false,"error":{"code":"PERM_DENIED"}}'))).toThrow(expect.objectContaining({ reason: "permission", code: "PERM_DENIED" }));

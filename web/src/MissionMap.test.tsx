@@ -13,6 +13,7 @@ import { CardOnDesk } from "./deskFront";
 import { DESK_ROOM_CLOSED, openThread } from "./deskRoom";
 import { configureFileBytes, receiveBytes, receiveBytesError } from "./fileBytes";
 import { initializeInterfaceI18n } from "./i18n/instance";
+import { clientI18n } from "./i18n/translator";
 import { PRESSED_MS } from "./missionAnswer";
 import { MissionMap } from "./MissionMap";
 import { useFailedStills } from "./pageStills";
@@ -235,7 +236,45 @@ it("keeps a put-away mission's decision to answer with no 내 차례 head, as th
     expect(map.q('[data-mission-banner="decision"] [data-mission-question]')?.textContent).toBe("Which base for the screen PR?");
     expect(map.q("[data-mission-option]")).not.toBeNull();
     expect(map.q("[data-mission-turn-head]")).toBeNull();
+    expect(map.q("[data-mission-put-away]")).toBeNull();
   } finally { await map.unmount(); }
+});
+
+it.each([
+  ["en", "Put away", "Put all away"],
+  ["ko", "치우기", "모두 치우기"],
+  ["zh-CN", "收起", "全部收起"],
+  ["ja", "片付ける", "すべて片付ける"],
+] as const)("puts one boxed ask away inside its box, plain asks on the head, and multiple asks together in %s", async (language, single, all) => {
+  const held = { key: "api", title: "API", reason: "worker_ended" as const, pr: null, since_unix_ms: 1 };
+  const net = { conductor_present: true, since_unix_ms: 1, nodes: [held] };
+  const letters = { count: 2, reason: "draft" as const, since_unix_ms: 1 };
+  const cases = [
+    { one: asked(), box: '[data-mission-banner="decision"]', word: single },
+    { one: mission({ safety_net: net }), box: '[data-mission-turn-item="safety_net"]', word: single },
+    { one: mission({ conductor: { ...mission().conductor, present: false }, safety_net: net }), box: '[data-mission-turn-item="safety_net"]', word: single },
+    { one: mission({ conductor_letters: letters }), box: null, word: single },
+    { one: asked({ conductor_letters: letters }), box: null, word: all },
+    { one: asked({ safety_net: net, asks: [{ kind: "decision", since_unix_ms: 1 }, { kind: "safety_net", since_unix_ms: 1 }] }), box: null, word: all },
+    // An answered decision is still drawn, but the one unanswered box owns the button.
+    { one: asked({ answer: { key: 3, text: "Stack it", option: 1, state: "waiting" }, safety_net: net }), box: '[data-mission-turn-item="safety_net"]', word: single },
+  ];
+  for (const { one, box, word } of cases) {
+    const map = await mount({ items: [one] });
+    try {
+      await act(async () => { await clientI18n.changeLanguage(language); });
+      const put = map.q("[data-mission-put-away]")!;
+      expect(map.container.querySelectorAll("[data-mission-put-away]")).toHaveLength(1);
+      expect(put.textContent).toBe(word);
+      expect(put.closest(box ?? "[data-mission-turn-head-row]")).not.toBeNull();
+      expect(map.q('[data-mission-banner-tone="sent"] [data-mission-put-away]')).toBeNull();
+      await act(async () => put.click());
+      expect(map.events).toEqual([{ schema_version: 2, kind: "mission_put_away", payload: { mission: "mission-1" } }]);
+    } finally {
+      await map.unmount();
+      await clientI18n.changeLanguage("en");
+    }
+  }
 });
 
 it.each(["resend", "now"] as const)("keeps the pane answer and explains a refused %s on its banner", async (action) => {

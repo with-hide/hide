@@ -28,7 +28,7 @@ use tokio_tungstenite::{
     },
 };
 
-use super::{Mobile, Road, phone, store::RelayKeys};
+use super::{Mobile, Road, bot_relay, phone, store::RelayKeys};
 
 const DEADLINE: Duration = Duration::from_secs(10);
 type RelayStream = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
@@ -114,6 +114,12 @@ impl Keys {
     pub fn room(&self) -> String {
         hide_relay_protocol::admission::room_id(&self.device.public_key())
     }
+    pub fn device_public_key(&self) -> [u8; 32] {
+        self.device.public_key()
+    }
+    pub fn noise_public_key(&self) -> [u8; 32] {
+        self.noise.public_key()
+    }
     pub fn qr(&self, code: &str, name: &str) -> Result<String, Error> {
         let code: [u8; 16] = URL_SAFE_NO_PAD
             .decode(code)
@@ -167,7 +173,7 @@ pub async fn supervise(mobile: Arc<Mobile>) {
         if *stopping.borrow() {
             break;
         }
-        if !mobile.wanted() {
+        if !mobile.relay_socket_wanted() {
             // No link runs now. The change that wants one again comes after
             // the `borrow_and_update` above, so it wakes this wait even when
             // it lands before the wait begins.
@@ -217,7 +223,7 @@ pub async fn supervise(mobile: Arc<Mobile>) {
         );
         // A link nothing wants any more shows no failure and waits for no
         // retry: it is simply off, which the wait above says.
-        if !mobile.wanted() {
+        if !mobile.relay_socket_wanted() {
             attempt = 0;
             continue;
         }
@@ -251,7 +257,7 @@ pub async fn supervise(mobile: Arc<Mobile>) {
 /// closing beside a paired phone) keeps the link being made.
 async fn unwanted(mobile: &Mobile, changes: &mut tokio::sync::watch::Receiver<u64>) {
     loop {
-        if changes.changed().await.is_err() || !mobile.wanted() {
+        if changes.changed().await.is_err() || !mobile.relay_socket_wanted() {
             return;
         }
     }
@@ -675,10 +681,26 @@ pub(super) async fn serve(
         let Some(Ok(axum::extract::ws::Message::Text(text))) = first else {
             return Err(Error::InvalidMessage);
         };
-        if text.len() > phone::MAX_FRAME {
+        if text.len() > hide_relay_protocol::bot::MAX_REQUEST {
             return Err(Error::SizeLimit);
         }
         let first = serde_json::from_str(&text).map_err(|_| Error::InvalidMessage)?;
+        if hide_relay_protocol::bot::is_bot(&first) {
+            if road != Road::Relay {
+                return Err(Error::InvalidMessage);
+            }
+            bot_relay::serve_socket(
+                socket,
+                text.to_string(),
+                mobile,
+                road.connection_id(connection),
+            )
+            .await;
+            return Ok::<_, Error>(());
+        }
+        if text.len() > phone::MAX_FRAME {
+            return Err(Error::SizeLimit);
+        }
         if !phone::is_phone(&first) {
             return Err(Error::InvalidMessage);
         }

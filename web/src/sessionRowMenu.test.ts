@@ -33,7 +33,7 @@ describe("one menu for a session's row in every list", () => {
     expect(drawn(root({ revisit: { read_ask: false, starred: true } as AgentRow["revisit"] }), tasks)).toContain("Done revisiting");
   });
 
-  it("offers 고정 on a root and 고정 해제 on a pinned one (with-hide/hide#3587)", () => {
+  it("offers 고정 on a root and 고정 해제 on a pinned one (issue 3587)", () => {
     expect(drawn(root(), tasks)).toContain("Pin");
     expect(drawn(root({ pinned_at_unix_ms: 1 }), tasks)).toContain("Unpin");
     expect(drawn(root({ delegated: true, lineage_parent_pane_id: "p0" }), tasks)).not.toContain("Pin");

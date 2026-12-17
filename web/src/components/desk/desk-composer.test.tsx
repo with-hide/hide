@@ -211,12 +211,44 @@ it("draws a profile a bot cannot take with its reason, and a press on it picks n
   expect(onAgent).not.toHaveBeenCalled();
 });
 
+it("lists an added agent that cannot talk after the others, dimmed with why, takes it out of its own line, and a press picks nothing (mission-164)", async () => {
+  const added = { ...AGENTS[0]!, id: "pickle", label: "Pickle", profiles: [] };
+  const onAgent = await mountBar({
+    agents: [...AGENTS, added],
+    unable: [{ id: "muser", label: "Muser", reason: "Can't talk" }, { id: "pickle", label: "Pickle", reason: "pickle-cli is not on this machine" }],
+  });
+  const keys = [...document.body.querySelectorAll("[data-desk-agent]")].map((row) => row.getAttribute("data-desk-agent-line") ?? `unable:${row.getAttribute("data-desk-agent-unable")}`);
+  expect(keys.slice(-2)).toEqual(["unable:muser", "unable:pickle"]);
+  const muser = document.body.querySelector<HTMLElement>("[data-desk-agent-unable='muser']")!;
+  expect(muser.hasAttribute("data-disabled")).toBe(true);
+  expect(muser.textContent).toContain("Muser");
+  // Neither has a picture: the neutral mark stands where a logo would.
+  expect(muser.querySelector("[data-agent-mark=neutral]")?.textContent).toBe(">_");
+  await act(async () => muser.click());
+  expect(onAgent).not.toHaveBeenCalled();
+});
+
 it("lists a thread's own agent's lines alone, and stays a fixed value for an agent with no profile", async () => {
   const onAgent = await mountBar({ fixed: true });
   const keys = [...document.body.querySelectorAll("[data-desk-agent-line]")].map((row) => row.getAttribute("data-desk-agent-line"));
   expect(keys).toEqual(["claude/default", "claude/p-work", "claude/p-out"]);
   await act(async () => line("claude/default")!.click());
   expect(onAgent).toHaveBeenCalledWith("claude", "default");
+});
+
+// mission-164: an agent's kind is the id of any definition file that names `[acp]`, so a bar lists one the start panel has no row
+// for under the name its file gives it, beside the neutral mark, and picks it as it picks any other.
+it("lists an agent a definition file adds by its file's name and picks it", async () => {
+  const hermes: DeskAgent = { id: "hermes", label: "Hermes Agent", state: "ready", detail: null, signed_in: null, login_command: "hermes", models: [], efforts: [], profiles: [] };
+  const plain = AGENTS.map((agent) => ({ ...agent, profiles: [] }));
+  const onAgent = await mountBar({ agents: [...plain, hermes], usage: null, selection: { agent: "hermes", model: null, effort: null } });
+  // With no usage shown the catalog's agents take the start panel's short names; the added one has none there.
+  expect(line("claude/default")?.textContent).toBe("Claude");
+  // The neutral mark (`>_`) stands where Hide has no logo for the kind.
+  expect(line("hermes/default")?.textContent).toBe(">_Hermes Agent");
+  expect(document.body.querySelector<HTMLElement>("[data-desk-bar='agent']")!.textContent).toBe(">_Hermes Agent");
+  await act(async () => line("hermes/default")!.click());
+  expect(onAgent).toHaveBeenCalledWith("hermes", "default");
 });
 
 it("keeps a thread on an agent with no profile as a fixed value", async () => {
@@ -298,5 +330,31 @@ it("shows a thread's model and effort by a session bar's rule: a reply's beside 
   unmount = await threadBar({ fixed: false, selection: { agent: "claude", model: "opus", effort: null } });
   expect(bar("model")).toContain("Opus 5.5");
   expect(bar("model")).not.toContain("Default");
+  await unmount();
+});
+
+// Every window draws this bar (the bot room, a thread, the small window, the phone): a choice naming an agent Hide does not
+// list yet (a page loaded before the agents are read) draws no agent and asks for a pick, and names it once it is listed.
+it("asks for a pick while the chosen agent is not listed yet, and names it once it is", async () => {
+  await mountBar({ agents: [], selection: { agent: "claude", model: null, effort: null, profile: null }, open: null });
+  const bar = () => document.body.querySelector("[data-desk-bar='agent']");
+  expect(bar()?.getAttribute("data-desk-bar-pick")).toBe("true");
+  expect(bar()?.getAttribute("data-desk-bar-item")).toBe("");
+  document.body.innerHTML = "";
+  await mountBar({ agents: AGENTS, selection: { agent: "claude", model: null, effort: null, profile: null }, open: null });
+  expect(bar()?.getAttribute("data-desk-bar-pick")).toBeNull();
+  expect(bar()?.getAttribute("data-desk-bar-item")).toBe("claude/default");
+});
+
+it("says a chosen profile needs a sign-in only once the core holds it, the profile still pickable", async () => {
+  const agent = (login_blocked?: boolean): DeskAgent => ({ ...CLAUDE, profiles: [{ id: "p-work", name: "work", refused: null, ...(login_blocked ? { login_blocked } : {}) }] });
+  const said = () => document.body.querySelector("[data-desk-agent-bar-refused]")?.getAttribute("data-desk-agent-bar-refused") ?? null;
+  const chosen = { agent: "claude" as const, model: null, effort: null, profile: "p-work" };
+  let unmount = await threadBar({ agents: [agent()], selection: chosen });
+  expect(said()).toBeNull();
+  await unmount();
+  unmount = await threadBar({ agents: [agent(true)], selection: chosen, open: "agent" });
+  expect(said()).toBe("signed_out");
+  expect(document.body.querySelector('[data-desk-agent-line="claude/p-work"]')?.hasAttribute("data-desk-agent-line-refused")).toBe(false);
   await unmount();
 });

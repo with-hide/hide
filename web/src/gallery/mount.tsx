@@ -1,3 +1,4 @@
+import { ScreenMiniScene } from "./ScreenMiniScene";
 import { MobileScene } from "./MobileScene";
 import { clientI18n } from "../i18n/translator";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -32,6 +33,7 @@ import { GuestWorkScene } from "./GuestWorkScene";
 import { RemoteSettingsScene } from "./RemoteSettingsScene";
 import { AddProjectScene } from "./AddProjectScene";
 import { HideAiSettingsScene } from "./HideAiSettingsScene";
+import { LabsSettingsScene } from "./LabsSettingsScene";
 import { AgentsSettingsScene } from "./AgentsSettingsScene";
 import { AgentProfilesScene } from "./AgentProfilesScene";
 import { SessionWorkScene } from "./SessionWorkScene";
@@ -46,6 +48,7 @@ import { SharedPartsScene } from "./SharedPartsScene";
 import { DeskScene } from "./DeskScene";
 import { DeskThreadScene } from "./DeskThreadScene";
 import { HideBotScene } from "./HideBotScene";
+import { HideBotTalkScene } from "./HideBotTalkScene";
 import { PracticeScene, practiceSceneParams } from "./PracticeScene";
 import { PALETTE_HIDE_CLASS } from "../theme";
 
@@ -112,6 +115,11 @@ export function mountGallery(root: Root) {
       root.render(<StrictMode><HideAiSettingsScene params={params} /></StrictMode>);
       return;
     }
+    if (scene === "labs-settings") {
+      document.title = "hide · Labs settings scene";
+      root.render(<StrictMode><LabsSettingsScene params={params} /></StrictMode>);
+      return;
+    }
     if (scene === "agents-settings") {
       document.title = "hide · Agents settings scene";
       root.render(<StrictMode><AgentsSettingsScene params={params} /></StrictMode>);
@@ -125,6 +133,11 @@ export function mountGallery(root: Root) {
     if (scene === "close-tree") {
       document.title = "hide · Close tree scene";
       root.render(<StrictMode><CloseTreeScene params={params} /></StrictMode>);
+      return;
+    }
+    if (scene === "screen-mini") {
+      document.title = "hide · Screen mini scene";
+      root.render(<StrictMode><ScreenMiniScene params={params} /></StrictMode>);
       return;
     }
     if (scene === "whats-new") {
@@ -162,6 +175,11 @@ export function mountGallery(root: Root) {
     if (scene === "hide-bot") {
       document.title = "hide · Hide Bot scene";
       root.render(<StrictMode><HideBotScene params={params} /></StrictMode>);
+      return;
+    }
+    if (scene === "hide-bot-talk") {
+      document.title = "hide · Hide Bot conversation scene";
+      root.render(<StrictMode><HideBotTalkScene params={params} /></StrictMode>);
       return;
     }
     if (scene === "desk") {

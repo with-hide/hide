@@ -1483,15 +1483,20 @@ impl Runtime {
 
     /// The panes the operator is looking at on one server: `focus`, that
     /// server's focus pane as the operator chose it, every agent a phone has
-    /// open, and this machine's panes a paired machine's screen shows in a
-    /// window of this one (`look.rs`). These are the panes the read axis
-    /// reads as of now (`agent_state::apply_read_state`).
+    /// open, this machine's panes a paired machine's screen shows in a
+    /// window of this one (`look.rs`), and, while a screen of this machine
+    /// shows, the panes a window shows outside their tab (`pane_viewing.rs`),
+    /// so a session read beside another is read as it is in its own tab.
+    /// These are the panes the read axis reads as of now
+    /// (`agent_state::apply_read_state`).
     fn looked_at(&self, focus: Option<&str>) -> Vec<String> {
+        let viewed = self.look.any_shows().then(|| self.pane_viewing.shown());
         focus
             .into_iter()
             .map(str::to_owned)
             .chain(self.look.phones().iter().cloned())
             .chain(self.look.shown_there().iter().cloned())
+            .chain(viewed.into_iter().flatten().cloned())
             .collect()
     }
 
@@ -2101,10 +2106,15 @@ impl Runtime {
                 .get(pane)
                 .is_some_and(|observation| observation.unreadable.is_some())
         };
+        let node = self.node.as_str();
+        let in_background = &self.agents_in_background;
+        let background =
+            |pane: &str, session: Option<&str>| in_background.holds(node, pane, session);
         let updates = crate::sidebar::PaneUpdates {
             update_of: &update_of,
             badged: &previous_badges,
             unreadable: &unreadable,
+            background: &background,
         };
         let mut changed = false;
         let mut reopen_scope = ReopenScope::default();

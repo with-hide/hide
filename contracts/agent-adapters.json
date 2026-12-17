@@ -538,14 +538,8 @@
     "usage": {
       "limits": {
         "five_hour": {
-          "support": "unsupported",
-          "detail": {
-            "kind": {
-              "kind": "no_such_data"
-            },
-            "reason": "The agent has no independent subscription window.",
-            "would_change": "The agent exposes its own subscription limits."
-          }
+          "support": "supported",
+          "detail": "antigravity_usage"
         },
         "weekly": {
           "support": "supported",

@@ -50,6 +50,10 @@ export const taskLensEnglish = {
   "detail.costPath": "{{project}} · last 7 days",
   "detail.record": "Record · {{title}}",
   "detail.recordUntitled": "Record",
+  "detail.session.untitled": "Session",
+  "detail.session.inTab": "This session is already open in a tab on screen",
+  "detail.session.goToTab": "Go to it",
+  "detail.session.away": "Waiting for this session to come back",
   "prs.noRemote": "No remote Hide can read",
 } as const;
 
@@ -103,6 +107,10 @@ const ko: Messages = {
   "detail.costPath": "{{project}} · 지난 7일",
   "detail.record": "기록 · {{title}}",
   "detail.recordUntitled": "기록",
+  "detail.session.untitled": "세션",
+  "detail.session.inTab": "이 세션은 이미 화면의 다른 탭에 열려 있어요",
+  "detail.session.goToTab": "그 탭으로 가기",
+  "detail.session.away": "세션이 다시 연결되기를 기다리는 중이에요",
   "prs.noRemote": "Hide가 읽을 수 있는 원격 저장소 없음",
 };
 
@@ -154,6 +162,10 @@ const zh: Messages = {
   "detail.costPath": "{{project}} · 最近 7 天",
   "detail.record": "记录 · {{title}}",
   "detail.recordUntitled": "记录",
+  "detail.session.untitled": "会话",
+  "detail.session.inTab": "此会话已在屏幕上的标签页中打开",
+  "detail.session.goToTab": "前往该标签页",
+  "detail.session.away": "正在等待会话重新连接",
   "prs.noRemote": "没有 Hide 能读取的远程仓库",
 };
 
@@ -205,6 +217,10 @@ const ja: Messages = {
   "detail.costPath": "{{project}} · 過去 7 日間",
   "detail.record": "記録 · {{title}}",
   "detail.recordUntitled": "記録",
+  "detail.session.untitled": "セッション",
+  "detail.session.inTab": "このセッションは画面のタブですでに開いています",
+  "detail.session.goToTab": "そのタブへ移動",
+  "detail.session.away": "セッションの再接続を待っています",
   "prs.noRemote": "Hide が読めるリモートなし",
 };
 

@@ -24,8 +24,9 @@ import { DetailChildrenChip, PHONE_FACE } from "./ListRows";
 import { Composer, PageHead, StatusStrip } from "./layout";
 import { lineParts } from "../agentRow";
 import { statusText } from "../agentStatus";
-import { closeDetail, loadMore, loadOlder, onReplyResult, openDetail, openLook, openPrPage, sendChoice, sendInterrupt, sendKey, sendLeftover, sendReply, setSessionPinned, setTab, wakeAgent } from "./connection";
+import { closeDetail, loadMore, loadOlder, onReplyResult, openDetail, openLook, openPrPage, sendChoice, sendInterrupt, sendLeftover, sendReply, setSessionPinned, setTab, wakeAgent } from "./connection";
 import { PhoneQueueGroup } from "./QueueGroup";
+import { QuickKeys } from "./QuickKeys";
 import { LeftoverStrip } from "../components/desk/leftover-strip";
 import { LookViewer, LooksList, ViewingHead, lookOutputs } from "./Looks";
 import { ThreadView } from "../components/desk/thread-view";
@@ -36,14 +37,13 @@ import { AskCardView, AskStrip } from "./AskCard";
 import { phoneBots, phoneLines } from "./messages";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "./Attachments";
 import { attachPicked, pickFiles } from "./pickFiles";
-import { attachIn, removeFile, REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
+import { removeFile, REPLY_BAR, retryFile, useBoxFiles } from "./uploads";
 import {
   agentWorking,
   askIdentity,
   listedAgents,
   MAX_MESSAGES,
   messageCount,
-  QUICK_KEYS,
   boxDrawingRow,
   inputFailure,
   noticeText,
@@ -227,7 +227,7 @@ export function Detail({ onBack }: { onBack: () => void }) {
  * and the page's back opens this detail again (`goBack`). Nothing at all, not even its room, when the agent belongs to nothing.
  */
 /**
- * 고정 or 고정 해제 on a root session (with-hide/hide#3587), only for a
+ * 고정 or 고정 해제 on a root session (issue 3587), only for a
  * computer that takes it: a pinned session stands first in the list, in pin
  * order, as it does under its project on the desktop.
  */
@@ -374,14 +374,16 @@ function SleepState({ sleep, agentKey }: { sleep: AgentSleep; agentKey: AgentKey
 /**
  * Keeps the newest line in view while the reader is at the bottom, when lines
  * arrive and when the view itself grows or shrinks (the keyboard coming up
- * over the reply bar); a reader scrolled up stays where they were. When older
- * lines arrive on top (`top` changes), keeps the line they were on where it
- * was (B24, B25). A scroll near the top calls `onTop`.
+ * over the reply bar, the arrow keys unfolding); a reader scrolled up stays
+ * where they were. When older lines arrive on top (`top` changes), keeps the
+ * line they were on where it was (B24, B25). A scroll near the top calls
+ * `onTop`.
  */
 function usePinnedScroll(content: unknown, top: number, onTop: () => void) {
   const scroller = useRef<HTMLDivElement>(null);
   const pinned = useRef(true);
   const heightBefore = useRef(0);
+  const viewBefore = useRef(0);
   const topBefore = useRef(top);
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -389,6 +391,7 @@ function usePinnedScroll(content: unknown, top: number, onTop: () => void) {
     if (pinned.current) element.scrollTop = element.scrollHeight;
     else if (top !== topBefore.current) element.scrollTop += element.scrollHeight - heightBefore.current;
     heightBefore.current = element.scrollHeight;
+    viewBefore.current = element.clientHeight;
     topBefore.current = top;
   }, [content, top]);
   useEffect(() => {
@@ -397,13 +400,16 @@ function usePinnedScroll(content: unknown, top: number, onTop: () => void) {
     const observer = new ResizeObserver(() => {
       if (pinned.current) element.scrollTop = element.scrollHeight;
       heightBefore.current = element.scrollHeight;
+      viewBefore.current = element.clientHeight;
     });
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     const element = event.currentTarget;
-    pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < PULL_EDGE;
+    // A view that changed its own height since it was last kept in place is not a reader leaving the bottom: the observer above,
+    // which runs after this event in the same frame, puts it back first.
+    if (element.clientHeight === viewBefore.current) pinned.current = element.scrollHeight - element.scrollTop - element.clientHeight < PULL_EDGE;
     heightBefore.current = element.scrollHeight;
     if (element.scrollTop < PULL_EDGE) onTop();
   };
@@ -545,12 +551,15 @@ export function AskCard({ ask, disabled }: { ask: PhoneAsk; disabled: boolean })
   const answered = usePhone((s) => (identity ? s.answers[identity] : undefined)) ?? null;
   const [marked, setMarked] = useState<{ identity: string; id: string } | null>(null);
   const waited = useElapsed(ask.since_ms);
+  // Keys tapped over the terminal may still be on their way here.
+  const held = usePhone((s) => s.pendingInput !== null);
   // The answer sent for this ask stands for the mark too, so a card drawn again (the strip unfolded, the detail opened again)
   // still shows what was sent.
   return (
     <AskCardView
       ask={ask}
       disabled={disabled}
+      held={held}
       waited={waited}
       picked={marked && marked.identity === identity ? marked.id : (answered?.choice ?? null)}
       answer={answered?.state ?? null}
@@ -577,6 +586,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
     onComposing(next);
   };
   const pending = usePhone((s) => s.pendingInput);
+  const stopWaits = usePhone((s) => s.stopWaits);
   const error = usePhone((s) => s.inputError);
   // A computer that takes files offers the `+`; its files go up as soon as they are picked (Doop 08).
   const takesFiles = usePhone((s) => s.takesFiles);
@@ -604,23 +614,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
   return (
     <footer className="phone-safe-bottom shrink-0 border-t border-border bg-background px-lg pt-xs">
       {ask && composing ? <div className="-mx-lg -mt-xs mb-xs"><AskStrip ask={ask} /></div> : null}
-      {keys ? (
-      <div className="grid grid-cols-5 gap-sm" role="group" aria-label={t("mobile.quickKeys")}>
-        {QUICK_KEYS.map((quick) => (
-          <Button
-            key={quick.key}
-            variant="secondary"
-            aria-label={t(quick.name)}
-            disabled={blocked}
-            data-phone-key={quick.key}
-            className="h-(--size-touch-target) min-w-0 rounded-md px-xs font-mono text-body"
-            onClick={() => sendKey(quick.key)}
-          >
-            {quick.label}
-          </Button>
-        ))}
-      </div>
-      ) : null}
+      {keys ? <QuickKeys disabled={disabled} /> : null}
       <div className={`${keys ? "mt-sm" : "mt-xs"} pb-md`}>
         {queue ? <PhoneQueueGroup queue={queue} working={working} disabled={disabled} /> : null}
         {leftover ? (
@@ -634,8 +628,8 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
             <FileNoticeLine notice={fileNotice} />
           </>
         ) : null}
-        {/* The conversation's tray stands directly over the field, tucked behind its top edge as over the desktop's box. */}
-        {tray}
+        {/* The conversation's tray stands directly over the field while reading, and steps aside while the keyboard is up so the conversation stays readable. */}
+        {composing ? null : tray}
         <div className="relative min-w-0">
         <Composer
           value={text}
@@ -646,7 +640,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
             about ? t(about.kind === "page" || about.kind === "html" ? "mobile.look.replyAboutPage" : "mobile.look.replyAboutFile") : keys ? t("mobile.replyToTerminal") : ask?.kind === "question" ? t("mobile.ask.replyInstead") : t("mobile.replyPlaceholder")
           }
           disabled={disabled}
-          lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { attachIn(REPLY_BAR); void pickFiles().then(attachPicked); }} /> : undefined}
+          lead={takesFiles ? <AttachButton disabled={disabled} onPick={() => { void pickFiles().then((picked) => attachPicked(REPLY_BAR, picked)); }} /> : undefined}
           sendDisabled={blocked || (text.trim().length === 0 && files.length === 0) || !filesReady || tooLong}
           input={{
             "aria-label": t("mobile.reply"),
@@ -657,6 +651,7 @@ function ReplyBar({ text, setText, disabled, about, keys, ask, working, onCompos
           }}
           send={{ "data-phone-send": "true" }}
           onStop={queues && working && !ask ? () => sendInterrupt() : undefined}
+          stopping={stopWaits || pending?.kind === "interrupt"}
         />
         </div>
       </div>

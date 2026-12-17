@@ -4,7 +4,7 @@ mod agent_adapter_contract_tests;
 mod agent_find;
 pub mod agent_profiles;
 #[cfg(test)]
-mod test_copies;
+mod test_tables;
 /// The one spelling of an id the core scopes to a device.
 pub use hide_node_link::address;
 pub mod agent_hooks;
@@ -148,8 +148,9 @@ pub use model::{
 };
 pub use model::{
     DESK_ASK_OPTIONS_MAX, DESK_CONNECTION_IN_FLIGHT, DESK_THREAD_LIST_MAX, DESK_WAIT_MS,
-    DeskAttachment, DeskMention, DeskReplyFile, DeskThreadCall, DeskThreadCommand,
-    DeskThreadOpener, DeskThreadSend, DeskWaitEnd,
+    DeskAttachment, DeskCallerConversation, DeskMention, DeskPicked, DeskReplyFile, DeskThreadCall,
+    DeskThreadCommand, DeskThreadOpener, DeskThreadSend, DeskThreadsSearch, DeskWaitEnd,
+    ScreenAnswer, ScreenAsk, ScreenConfirm,
 };
 pub use persistence::dialing_nodes;
 pub use runtime::WorkspaceRemoteRoute;

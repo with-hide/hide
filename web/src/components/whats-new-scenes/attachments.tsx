@@ -6,13 +6,12 @@
 // example, never the operator's.
 
 import { useMemo } from "react";
-import { agentProductName } from "../../agentAdapters";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { AttachButton, ComposerFiles, FileNoticeLine } from "../../mobile/Attachments";
 import { Composer } from "../../mobile/layout";
 import { SceneConversation } from "../../mobile/SceneConversation";
 import type { SentAttachment } from "../../deskComposer";
-import type { ComposerFile } from "../../mobile/uploads";
+import type { DrawnFile } from "../../mobile/uploads";
 import { AgentLogo } from "../agent-logo";
 import { sampleShot } from "../sample-shot";
 import { ScenePointer } from "./pointer";
@@ -48,7 +47,7 @@ export function AttachmentsScene({ at }: SceneProps) {
   const picked = at >= PICK && at < SEND;
   const sent = at >= SEND;
   const share = Math.min(1, Math.max(0, (at - PICK) / (READY - PICK)));
-  const files: ComposerFile[] = picked
+  const files: DrawnFile[] = picked
     ? [
         { id: "photo", name: PHOTO, size: PHOTO_BYTES, kind: "photo", thumb, state: "ready", sent: PHOTO_BYTES, reason: null },
         { id: "log", name: LOG, size: LOG_BYTES, kind: "file", thumb: null, state: at >= READY ? "ready" : "uploading", sent: Math.round(LOG_BYTES * share), reason: null },
@@ -75,7 +74,7 @@ export function AttachmentsScene({ at }: SceneProps) {
         {/* The phone rises from the scene's foot: the end of the conversation and the reply bar under it. */}
         <div className="absolute inset-x-0 top-0 -bottom-md flex flex-col overflow-hidden rounded-t-3xl border-4 border-b-0 border-subtle-foreground bg-background">
           <div className="flex items-center gap-xs border-b border-border px-md py-xs text-caption">
-            <AgentLogo agent="claude" label={agentProductName("claude")} size="sm" />
+            <AgentLogo agent="claude" size="sm" />
             <span className="min-w-0 flex-1 truncate font-semibold">{t("whatsNewScene.attachments.agent")}</span>
             <span className="rounded-full bg-secondary px-sm text-micro">{t("mobile.tab.conversation")}</span>
           </div>
@@ -109,7 +108,7 @@ function Terminal({ at }: { at: number }) {
   return (
     <div className="flex w-1/2 shrink-0 flex-col overflow-hidden rounded-md border border-border bg-background">
       <div className="flex items-center gap-xs border-b border-border px-sm py-xxs text-caption">
-        <AgentLogo agent="claude" label={agentProductName("claude")} size="sm" />
+        <AgentLogo agent="claude" size="sm" />
         <span className="min-w-0 flex-1 truncate">{t("whatsNewScene.attachments.agent")}</span>
       </div>
       <div className="flex flex-col gap-xxs px-sm py-xs font-mono text-micro text-subtle-foreground">

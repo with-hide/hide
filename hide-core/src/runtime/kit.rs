@@ -127,7 +127,9 @@ pub(crate) enum ProfilesRead {
     Unreadable(String),
 }
 
-/// What a device's kit call answered.
+/// What a device's kit call answered. A report is answered once per kit
+/// pass and moved straight into the runtime, so it is not boxed.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum DeviceKitAnswer {
     Report(Result<KitReport, String>),
     Store(super::kit_store::StoreAnswered),
@@ -1110,6 +1112,13 @@ impl Runtime {
         enabled: bool,
     ) -> bool {
         if hide_kit::agents::adapter(agent).is_none() {
+            // An agent a definition file adds has its switch alone, kept in
+            // the core's machine's kit record (mission-164).
+            if device_id == self.node.as_str()
+                && hide_desk::AdapterId::named(agent).is_some_and(|added| added.added().is_some())
+            {
+                return self.request_added_agent_set(agent, enabled);
+            }
             self.set_error(
                 "kit.unknown_agent",
                 format!("{agent} is not an agent Hide knows"),
@@ -1159,6 +1168,45 @@ impl Runtime {
             Scope::agents([], [agent])
         };
         self.queue_kit_scope(device_id, scope)
+    }
+
+    /// Settings › Agents' switch of an agent a definition file adds
+    /// (mission-164): the kit installs nothing for it and records the choice
+    /// beside the catalog's agents' (`hide_kit::KitReport::added_off`), which
+    /// Hide Bot reads through [`Self::added_agent_on`]. The latest intent
+    /// wins, as for the catalog's.
+    fn request_added_agent_set(&mut self, agent: &str, enabled: bool) -> bool {
+        let node = self.node.to_string();
+        if let Some(cause) = self.kit_view(&node).unavailable {
+            self.set_error("kit.unavailable", cause.as_str(), false);
+            return true;
+        }
+        if self.added_agent_on(agent) == enabled {
+            return false;
+        }
+        let scope = if enabled {
+            Scope::agents([agent], [])
+        } else {
+            Scope::agents([], [agent])
+        };
+        self.queue_kit_scope(&node, scope)
+    }
+
+    /// Whether an agent a definition file adds is switched on on the core's
+    /// machine: what is queued for it, else its kit record, where only a
+    /// switch off is kept. Before the machine's kit has reported, or while
+    /// it cannot run, nothing says the operator did not switch it off, so it
+    /// reads off, as a catalog agent with no kit row does.
+    pub(super) fn added_agent_on(&self, agent: &str) -> bool {
+        let node = self.node.as_str();
+        self.queued_agent_choice(node, agent).unwrap_or_else(|| {
+            self.kit_states.get(node).is_some_and(|kit| {
+                kit.unavailable.is_none()
+                    && kit.refused.is_none()
+                    && !kit.agents.is_empty()
+                    && !kit.added_off.iter().any(|off| off == agent)
+            })
+        })
     }
 
     /// What the work still queued for a machine says about one agent's
@@ -1916,6 +1964,7 @@ impl Runtime {
         // Desk's bar lists the agents switched on here (PRD Desk D-79).
         if device_id == self.node.as_str() {
             self.desk_catalog_moved();
+            self.compose_added_agents();
         }
         true
     }

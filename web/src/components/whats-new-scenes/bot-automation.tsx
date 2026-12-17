@@ -1,27 +1,28 @@
 // What's new scene for bot automations (PRD bot-automation D-27, B22): an
 // automation writes its post in a bot's room at its time. The room of 아침
-// 정리 holds an older post of the operator's, and its 개요 lists the
+// 정리 holds an older question of the operator's, and its 개요 lists the
 // automation under 자동화 1 with its schedule and next time. At nine its post
-// rises at the top of the room, named by the automation with its repeat
-// face, never as the operator's; the bot thinks, answers with its one line,
-// and finishes, and the automation's row in 개요 names that thread as its
-// last. It is drawn from the room's own parts and words (`BotFace`,
-// `DeskThreadRowView`, `GlancePanel`, `GlanceAutomations`), and the bot, the
-// automation and the posts are examples, never the operator's.
+// rises at the foot of the conversation, named by the automation with the
+// bot's face and the repeat mark, never as the operator's; its thread's line
+// under it says the bot thinks, then its one-line answer, and the
+// automation's row in 개요 names that thread as its last. It is drawn from the
+// room's own parts and words (`BotFace`, `SceneTalk`, `GlancePanel`,
+// `GlanceAutomations`), and the bot, the automation and the words are
+// examples, never the operator's.
 
 import { useMemo } from "react";
-import type { DeskJob } from "../../desk";
+import type { DeskItem } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import type { Automation, AutomationRecord, DeskBot, DeskThreadRow } from "../../snapshot";
 import { BotFace } from "../bot-mark";
 import { GlanceAutomations } from "../desk/glance-automations";
 import { botGlance, GlancePanel, sceneProjects } from "../desk/glance-panel";
-import { DeskThreadRowView } from "../desk/desk-thread-list";
+import { sceneAnswer, sceneSaid, SceneTalk, sceneThread } from "./bot-talk";
 import { SCENE_CSS, type SceneProps } from "./scene";
 
 /** One loop, in ms: the beats below fall inside it. */
 export const BOT_AUTOMATION_LOOP_MS = 9_000;
-/** The automation's time comes: its post rises at the top of the room and is thought about. */
+/** The automation's time comes: its post rises at the conversation's foot and its thread thinks about it. */
 const POSTED = 1_500;
 /** The bot answers with its one line. */
 const ANSWERED = 3_600;
@@ -34,13 +35,6 @@ const MINUTE = 60_000;
 const BOT_ID = "morning";
 const AUTOMATION_ID = "triage";
 const THREAD = 57;
-
-function row(number: number, part: Partial<DeskThreadRow>, at: number): DeskThreadRow {
-  return {
-    number, opener: { kind: "operator" }, at_unix_ms: at, last_at_unix_ms: at, agent: "claude", title: "", text: "", text_cut: false,
-    files: 0, attachments: [], preview: null, summary: null, replies: 0, sessions: 0, state: "done", wait: null, unread: false, mark: "done", mark_read: true, blocked: null, rev: 1, bot: BOT_ID, ...part,
-  };
-}
 
 type Translate = ReturnType<typeof useInterfaceTranslation>["t"];
 
@@ -58,8 +52,8 @@ function story(t: Translate) {
   const task = t("whatsNewScene.botAutomation.task");
   return {
     bot, name, today,
-    earlier: row(52, { title: t("whatsNewScene.botAutomation.earlier"), text: t("whatsNewScene.botAutomation.earlier"), replies: 1, preview: { kind: "text", text: t("whatsNewScene.botAutomation.earlierReply") } }, today - 26 * 60 * MINUTE),
-    post: (part: Partial<DeskThreadRow>) => row(THREAD, { opener: { kind: "automation", id: AUTOMATION_ID, name, day }, title: `${name} · ${day}`, text: task, unread: true, mark_read: false, ...part }, today),
+    items: [sceneSaid(1, t("whatsNewScene.botAutomation.earlier"), today - 26 * 60 * MINUTE), sceneAnswer(2, "claude", t("whatsNewScene.botAutomation.earlierReply"), today - 26 * 60 * MINUTE + MINUTE)],
+    post: sceneSaid(3, task, today, { kind: "automation", id: AUTOMATION_ID, name, day }),
     reply: t("whatsNewScene.botAutomation.reply"),
   };
 }
@@ -68,42 +62,37 @@ type Story = ReturnType<typeof story>;
 export function BotAutomationScene({ at }: SceneProps) {
   const { t } = useInterfaceTranslation();
   const told = useMemo(() => story(t), [t]);
-  const posts = useMemo(() => postsAt(at, told), [at, told]);
+  const talk = useMemo(() => talkAt(at, told), [at, told]);
   const automations = useMemo(() => [automationAt(at, told)], [at, told]);
   const glance = useMemo(() => botGlance({ files: [] }, [], BOT_ID), []);
   return (
     <div className="relative flex aspect-[2/1] overflow-hidden bg-background text-foreground" data-whats-new-scene="bot-automation" data-scene-beat={at >= DONE ? "done" : at >= ANSWERED ? "answered" : at >= POSTED ? "posted" : "waiting"} aria-hidden>
-      <style>{SCENE_CSS}</style>
+      <style>{SCENE_CSS}{ROOM_CSS}</style>
       <div className="flex min-w-0 flex-1 flex-col" data-scene-room={BOT_ID}>
         <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md">
           <BotFace bot={told.bot} size="row" />
           <span className="text-body font-semibold">{told.bot.name}</span>
         </div>
-        <ol className="flex min-h-0 flex-1 flex-col">
-          {posts.map((one) => (
-            <li key={one.number} className={one.number === THREAD ? "wns-rise" : undefined}>
-              <DeskThreadRowView row={one} selected={false} jobs={NO_JOBS} bot={told.bot} onOpen={noop} />
-            </li>
-          ))}
-        </ol>
+        <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden" data-scene-threads={talk.threads.length}>
+          <SceneTalk bot={told.bot} {...talk} />
+        </div>
       </div>
       <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-glance-automations={automations.length}>
-        <GlancePanel glance={glance} week={null} projects={sceneProjects(glance)} automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} newForm={null} onAction={noop} />} threadLabel={(thread) => `#${thread}`} onMission={noop} onFile={noop} onFold={noop} />
+        <GlancePanel glance={glance} week={null} projects={sceneProjects()} automations={<GlanceAutomations automations={automations} desk={null} onOpen={noop} newForm={null} onAction={noop} />} onFile={noop} onFold={noop} />
       </div>
     </div>
   );
 }
 
 const noop = () => undefined;
-const NO_JOBS: Readonly<Record<string, DeskJob>> = {};
+/** The automation's words and its thread's line rise in at the foot. */
+const ROOM_CSS = `[data-whats-new-scene="bot-automation"] [data-scroll-anchor="3"] { animation: wns-rise 0.4s cubic-bezier(0.2, 1, 0.3, 1) both; }`;
 
-/** The room's posts at `at`: the operator's older one, and from nine the automation's on top, thought about, answered, done. */
-function postsAt(at: number, told: Story): DeskThreadRow[] {
-  const post = at < POSTED ? null
-    : at < ANSWERED ? told.post({ state: "thinking", mark: "going" })
-      : at < DONE ? told.post({ state: "working", mark: "going", replies: 1, preview: { kind: "text", text: told.reply } })
-        : told.post({ replies: 1, preview: { kind: "text", text: told.reply } });
-  return [post, told.earlier].filter((one): one is DeskThreadRow => one !== null);
+/** The conversation at `at`: the operator's older question, and from nine the automation's words with its thread's line, thought about, then answered. */
+function talkAt(at: number, told: Story): { items: DeskItem[]; threads: DeskThreadRow[] } {
+  if (at < POSTED) return { items: told.items, threads: [] };
+  const part: Partial<DeskThreadRow> = at < ANSWERED ? { state: "thinking", mark: "going" } : { mark: "done", unread: true, preview: { kind: "text", text: told.reply }, last_reply_at_unix_ms: Date.now() };
+  return { items: [...told.items, told.post], threads: [sceneThread(THREAD, BOT_ID, told.name, told.today, 3, part)] };
 }
 
 /** The automation as 개요 lists it at `at`: due at nine, running while its post is answered, then due tomorrow with the post as its last. */

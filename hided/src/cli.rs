@@ -157,6 +157,10 @@ pub enum CommandKind {
     /// `hide thread list|read`: Hide Bot's threads, read as `Session` is
     /// (PRD hide-bot-threads D-05).
     Thread(crate::thread_cli::Cli),
+    /// `hide app read|fill|click|scroll|type|press|note|screenshot`: read and act inside
+    /// another desktop app's window through the desktop host, and leave a line
+    /// about how it works.
+    App(crate::app_cli::Cli),
     /// `hide memory show|search|add|forget|undo|placed|building|unbuilt|outdated|skipped|stale|release`
     /// (PRD project-memory-v2 D-03, D-11; PRD memory-stale-cards).
     /// `hide memory …`; `json` asks for the answer as the one JSON line
@@ -466,6 +470,11 @@ pub(crate) const TOPICS: &[Topic] = &[
         usage: || format!("{}\n{SCREEN_NOTE}", usage(&browser_usage())),
     },
     Topic {
+        word: "app",
+        shown: Shown::Row("Views", "read and act inside another app's window"),
+        usage: || format!("{}\n{}", usage(crate::app_cli::USAGE), crate::app_cli::NOTE),
+    },
+    Topic {
         word: "device",
         shown: Shown::Row("Devices", "connect the machines this Hide works on"),
         usage: || usage(crate::device_cli::USAGE),
@@ -500,7 +509,10 @@ pub(crate) const TOPICS: &[Topic] = &[
     },
     Topic {
         word: "thread",
-        shown: Shown::Row("Hide", "Hide Bot's threads: list, read"),
+        shown: Shown::Row(
+            "Hide",
+            "Hide Bot's threads: list, search, read, open, stop, ask",
+        ),
         usage: || usage(crate::thread_cli::USAGE),
     },
     Topic {
@@ -994,6 +1006,12 @@ pub fn parse_args(args: &[String]) -> Result<CommandKind, String> {
                 .map(CommandKind::Thread)
                 .map_err(|reason| wrong(reason, crate::thread_cli::USAGE))
         }
+        Some("app") => {
+            admitted(&args[1..], crate::app_cli::USAGE)?;
+            crate::app_cli::parse(iter)
+                .map(CommandKind::App)
+                .map_err(|reason| wrong(reason, crate::app_cli::USAGE))
+        }
         Some("memory") => {
             admitted(&args[1..], MEMORY_USAGE)?;
             parse_memory(iter).map_err(|reason| wrong(reason, MEMORY_USAGE))
@@ -1435,6 +1453,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
                     | CommandKind::Links(_)
                     | CommandKind::Session(_)
                     | CommandKind::Thread(_)
+                    | CommandKind::App(_)
                     | CommandKind::Memory { .. }
             ) =>
         {
@@ -1552,6 +1571,7 @@ pub fn run(kind: CommandKind) -> Result<(), String> {
         CommandKind::Links(query) => links(&env, &query),
         CommandKind::Session(cli) => crate::session_cli::run(&env, &cli),
         CommandKind::Thread(cli) => crate::thread_cli::run(&env, &cli),
+        CommandKind::App(cli) => crate::app_cli::run(&env, &cli),
         CommandKind::Memory { command, json } => memory(&env, &command, json),
     }
 }
@@ -1601,22 +1621,41 @@ fn memory(
     if json {
         crate::cli_answer::print(&serde_json::json!({"ok": true, "value": answer["result"]}));
     } else {
-        print!("{}", memory_text(command, &answer["result"]));
+        print!(
+            "{}",
+            memory_text(command, &answer["result"], &jiff::tz::TimeZone::system())
+        );
     }
     Ok(())
 }
 
+/// What a memory command answered, as text; a card's times in `zone`, the
+/// caller's, as `hide thread search` writes its matches' times.
 fn memory_text(
     command: &hide_core::memory_command::MemoryCommand,
     result: &serde_json::Value,
+    zone: &jiff::tz::TimeZone,
 ) -> String {
     use hide_core::memory_command::MemoryCommand;
     let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
     match command {
         MemoryCommand::Show { .. } => {
+            // When the card was learned, and last changed when that differs.
+            let at = |field: &str| {
+                result[field]
+                    .as_u64()
+                    .map(|ms| hide_core::automations::local_minute(ms, zone))
+            };
+            let dated = match (at("learned_at_unix_ms"), at("updated_at_unix_ms")) {
+                (Some(learned), Some(updated)) if updated != learned => {
+                    format!(" · learned {learned}, updated {updated}")
+                }
+                (Some(learned), _) => format!(" · learned {learned}"),
+                (None, _) => String::new(),
+            };
             let mut lines = vec![
                 format!(
-                    "{} · {} · {} · {} sources, {} from the operator",
+                    "{} · {} · {} · {} sources, {} from the operator{dated}",
                     text(&result["card"]),
                     text(&result["kind"]),
                     text(&result["state"]).replace('_', " "),
@@ -2045,6 +2084,13 @@ fn workspace_action_before_send_refusal<T>(request_id: &str, reason: &str) -> Re
 }
 
 pub(crate) fn absolute_caller_path(path: &str) -> Result<String, String> {
+    let (_, resolved) = caller_paths(path)?;
+    hide_platform::path::to_wire(&resolved).map_err(|_| "path_unavailable".to_owned())
+}
+
+/// Keep both spellings for an open. A link leading out of home is judged
+/// where it was written, even when its destination is another valid path.
+pub(crate) fn caller_paths(path: &str) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     use std::path::{Component, PathBuf};
     let cwd = std::env::current_dir().map_err(|_| "cwd_unavailable".to_owned())?;
     let input = PathBuf::from(path);
@@ -2078,7 +2124,7 @@ pub(crate) fn absolute_caller_path(path: &str) -> Result<String, String> {
     for component in missing.into_iter().rev() {
         resolved.push(component);
     }
-    hide_platform::path::to_wire(&resolved).map_err(|_| "path_unavailable".to_owned())
+    Ok((normalized, resolved))
 }
 
 fn workspace_action_refusal<T>(request_id: &str, reason: &str) -> Result<T, String> {
@@ -5247,11 +5293,36 @@ mod tests {
                 "sources": 2, "operator_sources": 1,
                 "cited_paths": ["docs/TESTING.md"],
             }),
+            &jiff::tz::TimeZone::UTC,
         );
         assert_eq!(
             shown,
             "m3 · rule · active · 2 sources, 1 from the operator\nTests run with nextest\n\nRun tests with nextest.\nFiles: docs/TESTING.md\n"
         );
+        // Mission-163 fix ③: a card says when it was learned and changed.
+        // 2026-12-10 09:00 and 2026-12-16 18:30, UTC.
+        let dated = |learned: u64, updated: u64| {
+            memory_text(
+                &MemoryCommand::Show {
+                    number: 1,
+                    bot: Some("b1".into()),
+                },
+                &serde_json::json!({
+                    "card": "b1:m1", "title": "Room", "kind": "rule", "state": "active",
+                    "body": "502", "sources": 1, "operator_sources": 1,
+                    "learned_at_unix_ms": learned, "updated_at_unix_ms": updated,
+                }),
+                &jiff::tz::TimeZone::UTC,
+            )
+        };
+        assert!(
+            dated(1_796_893_200_000, 1_797_445_800_000).starts_with(
+                "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00, updated 2026-12-16 18:30\n"
+            )
+        );
+        assert!(dated(1_796_893_200_000, 1_796_893_200_000).starts_with(
+            "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00\n"
+        ));
         let compared = memory_text(
             &MemoryCommand::Show {
                 number: 9,
@@ -5268,6 +5339,7 @@ mod tests {
                     "operator_at_unix_ms": 2, "source_session": "s-1",
                 },
             }),
+            &jiff::tz::TimeZone::UTC,
         );
         assert_eq!(
             compared,
@@ -5280,7 +5352,8 @@ mod tests {
                     number: 6,
                     reason: "Guide unavailable".into()
                 },
-                &serde_json::json!({"card":"m6","outcome":"skipped"})
+                &serde_json::json!({"card":"m6","outcome":"skipped"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "m6 goes back to Memory's questions with its reason. Other cards stay in the shared pull request; retry continues the same branch.\n"
         );
@@ -5291,12 +5364,17 @@ mod tests {
                     branch: "feat/overview".into(),
                     path: "docs/UI_BEHAVIOR.md".into()
                 },
-                &serde_json::json!({"card":"m6","outcome":"building","branch":"feat/overview","path":"docs/UI_BEHAVIOR.md"})
+                &serde_json::json!({"card":"m6","outcome":"building","branch":"feat/overview","path":"docs/UI_BEHAVIOR.md"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "m6 goes into docs/UI_BEHAVIOR.md with the pull request of feat/overview; this attempt ends without one.\n"
         );
         assert_eq!(
-            memory_text(&search, &serde_json::json!({"cards": []})),
+            memory_text(
+                &search,
+                &serde_json::json!({"cards": []}),
+                &jiff::tz::TimeZone::UTC
+            ),
             "No card matches.\n"
         );
         let add = MemoryCommand::Add { text: "x".into() };
@@ -5306,21 +5384,24 @@ mod tests {
                 &serde_json::json!({"outcomes": [
                     {"outcome": "outranked", "card": "m1"},
                     {"outcome": "already_added", "card": "m2"},
-                ]})
+                ]}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Not used: m1 is based on the operator's own words and stays in use; this text is kept in its history.\nAlready added as m2.\n"
         );
         assert_eq!(
             memory_text(
                 &MemoryCommand::Forget { number: 5 },
-                &serde_json::json!({"card": "m5", "outcome": "forgotten"})
+                &serde_json::json!({"card": "m5", "outcome": "forgotten"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Forgot m5. Undo: hide memory undo m5\n"
         );
         assert_eq!(
             memory_text(
                 &MemoryCommand::Undo { number: 5 },
-                &serde_json::json!({"card": "m5", "outcome": "removed"})
+                &serde_json::json!({"card": "m5", "outcome": "removed"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Removed m5.\n"
         );
@@ -5330,7 +5411,8 @@ mod tests {
                     number: 5,
                     reason: "x".into()
                 },
-                &serde_json::json!({"card": "m5", "outcome": "held", "expires_at": "2026-10-24 09:00 UTC"})
+                &serde_json::json!({"card": "m5", "outcome": "held", "expires_at": "2026-10-24 09:00 UTC"}),
+                &jiff::tz::TimeZone::UTC
             ),
             "Held m5: Hide stops giving it until this conversation is analyzed, at the latest 2026-10-24 09:00 UTC. Release: hide memory release m5\n"
         );
@@ -5338,6 +5420,7 @@ mod tests {
             memory_text(
                 &MemoryCommand::Release { number: 5 },
                 &serde_json::json!({"card": "m5", "outcome": "released", "caller": caller, "report": report}),
+                &jiff::tz::TimeZone::UTC,
             )
         };
         assert_eq!(
@@ -5363,6 +5446,7 @@ mod tests {
                 "operator_sources": 1, "title": "Commits", "body": "Write commits in Korean",
                 "hold": {"reason": "English now", "reported_at": "2026-10-17 09:00 UTC", "expires_at": "2026-10-24 09:00 UTC"},
             }),
+            &jiff::tz::TimeZone::UTC,
         );
         assert!(
             shown.contains("Held: an agent reported it stale at 2026-10-17 09:00 UTC"),

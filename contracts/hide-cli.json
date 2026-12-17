@@ -89,6 +89,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -455,6 +456,13 @@
                             "type": "string"
                         },
                         {
+                            "description": "Left open: the agent moved its conversation to its own background session, outside the pane, and the pane shows that session, another one or the agent's list of them, which closing it would not end.",
+                            "enum": [
+                                "background"
+                            ],
+                            "type": "string"
+                        },
+                        {
                             "description": "Left open: the registration is from before Hide recorded its pane's terminal, and no agent shows in the pane, so nothing proves the pane is still the registration's.",
                             "enum": [
                                 "left"
@@ -468,6 +476,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -861,6 +870,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -1307,6 +1317,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -1904,6 +1915,33 @@
             "required": [
                 "threads",
                 "more"
+            ],
+            "type": "object"
+        },
+        "desk_thread_search": {
+            "properties": {
+                "bot": {
+                    "type": "object"
+                },
+                "device_id": {
+                    "type": "object"
+                },
+                "hits": {
+                    "type": "object"
+                },
+                "next": {
+                    "type": "object"
+                },
+                "unreadable": {
+                    "type": "object"
+                }
+            },
+            "required": [
+                "bot",
+                "device_id",
+                "hits",
+                "unreadable",
+                "next"
             ],
             "type": "object"
         },
@@ -3681,7 +3719,7 @@
                     "type": "object"
                 },
                 "PsState": {
-                    "description": "The row's mark as every surface draws it (docs/status-model.md, The mark), `disconnected` for a row on a device that does not answer, `closed` for a registration whose pane was closed for Reopen closed, and `ended` for an ended registration.",
+                    "description": "The row's mark as every surface draws it (docs/status-model.md, The mark), `disconnected` for a row on a device that does not answer, `closed` for a registration whose pane was closed for Reopen closed, `background` for a registration whose agent moved its conversation to its own background session outside its pane, and `ended` for an ended registration.",
                     "enum": [
                         "turn",
                         "look",
@@ -3693,6 +3731,7 @@
                         "unknown",
                         "asleep",
                         "closed",
+                        "background",
                         "disconnected",
                         "ended"
                     ],
@@ -3794,6 +3833,13 @@
                             "description": "Another conversation runs in the pane now, so it was left open.",
                             "enum": [
                                 "other_agent"
+                            ],
+                            "type": "string"
+                        },
+                        {
+                            "description": "Left open: the agent moved its conversation to its own background session, outside the pane, and the pane shows that session, another one or the agent's list of them, which closing it would not end.",
+                            "enum": [
+                                "background"
                             ],
                             "type": "string"
                         },
@@ -4070,6 +4116,7 @@
                         "running",
                         "asleep",
                         "closed",
+                        "background",
                         "ended"
                     ],
                     "type": "string"
@@ -4930,12 +4977,14 @@
         "refusals": {
             "bot_ambiguous": "This home keeps several tools' keys; set HIDE_BOT=<name> to choose one",
             "bot_approval_operator_only": "Only the operator answers a card that allows a command or an edit, in Hide; wait for it with hide bot read <n> --wait, which ends once it is answered",
-            "bot_code_invalid": "The code is unknown, expired or used. On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
+            "bot_code_invalid": "The code is incomplete, unknown, expired or used. On this computer run hide directly. For a bot connection copy the whole code again, or get a new one, from the bot overview and run hide bot join <code>.",
             "bot_core_only": "Run the tool on the machine where Hide's core runs",
             "bot_deleted": "The bot was deleted. Run hide bot leave to remove its key, then run hide directly or join another bot from its overview.",
+            "bot_files_unsupported": "Sending files over the relay is not supported yet; omit --file and send text only.",
             "bot_from_pane": "An agent in a Hide pane acts as itself and reads Hide Bot's threads with hide thread; run hide bot from the tool, outside Hide's panes",
             "bot_in_flight": "The post or wait limit has been reached. Try again after a turn or wait ends.",
-            "bot_join_pending": "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one",
+            "bot_invite_stale": "That computer's Hide no longer holds this connection's relay key; get a new code from the bot overview and run hide bot join <code>",
+            "bot_join_pending": "This home has a join that did not finish; run hide bot join with that invite again to finish it, then run this one",
             "bot_key_exists": "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again",
             "bot_key_unreadable": "This key file cannot be read. Restore the account's private key file or disconnect in the bot overview and join from a clean home.",
             "bot_limit": "All 16 places are taken. Disconnect a connection in its bot overview or run hide bot leave from its home.",
@@ -4951,10 +5000,15 @@
             "bot_request_expired": "On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>.",
             "bot_revoked": "This bot connection has ended. Run hide bot leave to clear its key. To reconnect, get a new code from the bot overview and run hide bot join <code>.",
             "bot_spawn_parent": "A tool is no agent's parent; run hide agent spawn without --parent and follow the agent with hide agent show and hide inbox",
-            "bot_talk_only": "This bot connection talks with its own bot only: list it with hide bot list, read its threads with hide bot list <bot> and hide bot read <n>, post with hide bot send <bot> and answer with hide bot reply <n>, omit --from on both, see where it stands with hide bot status and end it with hide bot leave; for anything else run hide directly on this computer",
+            "bot_talk_only": "The conversation is read-only. Start a new thread with hide bot send <bot>. List bots with hide bot list, list threads with hide bot list <bot> and read with hide bot read <n>. A connection can use hide bot reply <n> only in threads it started with its own bot. Omit --from when connected. Check the connection with hide bot status or end it with hide bot leave. For anything else run hide directly on this computer",
             "bot_unavailable": "Start Hide on this machine, then run the same command again",
             "bot_unknown": "This machine has no Hide Bot bot with that id or name; ask the operator for the bot's id or name, then run the same command with it",
-            "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes"
+            "caller_origin_unavailable": "Reconnect Hide, then retry from a terminal outside Hide's panes",
+            "hide_offline": "Hide is off on that computer; send again once it is on.",
+            "relay_answer_lost": "The command was sent but its answer did not arrive. Run the same command again: a post with the same --intent is not sent twice",
+            "relay_busy": "That computer's relay seats are taken, or this connection already runs a command there; run the same command again in a few seconds",
+            "relay_unreachable": "Hide's relay could not be reached from this computer; check its network, then run the same command again",
+            "relay_version_mismatch": "This hide and that computer's Hide do not read each other; update both to the same version, then run the same command again"
         }
     },
     "commands": [
@@ -6754,6 +6808,7 @@
                 "actor_identity_conflict",
                 "device_unavailable",
                 "pane_close_failed",
+                "desk_open_thread",
                 "spawn_busy"
             ],
             "repeats_at_most": null,
@@ -7030,6 +7085,12 @@
                 "spawn_repo_required",
                 "spawn_project_loading",
                 "spawn_folder_unreadable",
+                "spawn_folder_missing",
+                "spawn_outside_home",
+                "spawn_home_confirmation",
+                "spawn_desk_folder",
+                "project_open_busy",
+                "project_open_rate_limited",
                 "update_needed",
                 "agent_not_installed",
                 "agent_hook_off",
@@ -7161,7 +7222,13 @@
                 "bot_from_pane",
                 "bot_off",
                 "bot_unknown",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7201,7 +7268,13 @@
                 "bot_from_pane",
                 "bot_off",
                 "bot_unknown",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7267,6 +7340,13 @@
                 "bot_talk_only",
                 "bot_in_flight",
                 "bot_unknown",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -7335,6 +7415,13 @@
                 "bot_talk_only",
                 "bot_in_flight",
                 "bot_unknown",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
                 "message_size",
                 "file_unreadable",
                 "too_large",
@@ -7405,6 +7492,13 @@
                 "bot_talk_only",
                 "bot_approval_operator_only",
                 "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
                 "thread_not_found",
                 "desk_queued_full",
                 "message_size",
@@ -7476,6 +7570,13 @@
                 "bot_talk_only",
                 "bot_approval_operator_only",
                 "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
+                "bot_files_unsupported",
                 "thread_not_found",
                 "desk_queued_full",
                 "message_size",
@@ -7540,6 +7641,12 @@
                 "bot_deleted",
                 "bot_talk_only",
                 "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
                 "thread_not_found"
             ],
             "repeats_at_most": null,
@@ -7598,6 +7705,12 @@
                 "bot_deleted",
                 "bot_talk_only",
                 "bot_in_flight",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch",
                 "thread_not_found"
             ],
             "repeats_at_most": null,
@@ -7630,7 +7743,13 @@
                 "bot_code_invalid",
                 "bot_join_pending",
                 "bot_key_exists",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7661,7 +7780,13 @@
                 "bot_code_invalid",
                 "bot_join_pending",
                 "bot_key_exists",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7831,7 +7956,13 @@
                 "bot_revoked",
                 "bot_key_unreadable",
                 "bot_not_connected",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7865,7 +7996,13 @@
                 "bot_revoked",
                 "bot_key_unreadable",
                 "bot_not_connected",
-                "bot_talk_only"
+                "bot_talk_only",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -7889,7 +8026,13 @@
                 "bot_from_pane",
                 "bot_ambiguous",
                 "bot_not_connected",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -7912,7 +8055,13 @@
                 "bot_from_pane",
                 "bot_ambiguous",
                 "bot_not_connected",
-                "bot_key_unreadable"
+                "bot_key_unreadable",
+                "hide_offline",
+                "relay_unreachable",
+                "relay_answer_lost",
+                "relay_busy",
+                "bot_invite_stale",
+                "relay_version_mismatch"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -9155,6 +9304,8 @@
             "refusals": [
                 "composer_not_empty",
                 "composer_unconfirmed",
+                "desk_conversation_only",
+                "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
                 "no_parent",
@@ -9162,7 +9313,8 @@
                 "outbox_unavailable",
                 "participant_registering",
                 "recipient_not_agent",
-                "sender_not_registered"
+                "sender_not_registered",
+                "target_in_background"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -9234,6 +9386,8 @@
             "refusals": [
                 "composer_not_empty",
                 "composer_unconfirmed",
+                "desk_conversation_only",
+                "desk_not_running",
                 "force_target_asleep",
                 "device_not_permitted",
                 "no_parent",
@@ -9241,7 +9395,8 @@
                 "outbox_unavailable",
                 "participant_registering",
                 "recipient_not_agent",
-                "sender_not_registered"
+                "sender_not_registered",
+                "target_in_background"
             ],
             "repeats_at_most": null,
             "rest": null,
@@ -9662,6 +9817,7 @@
                 "mission_full",
                 "mission_projects_loading",
                 "mission_project_unknown",
+                "desk_open_thread",
                 "mission_thread_project_unknown",
                 "mission_thread_session",
                 "mission_cap_out_of_range"
@@ -13294,6 +13450,54 @@
             "rest": null
         },
         {
+            "answers": [
+                "desk_thread_search"
+            ],
+            "arguments": [
+                {
+                    "name": "words",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "thread search",
+            "options": [
+                {
+                    "name": "--bot",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--device",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--cursor",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
             "answers": [],
             "arguments": [
                 {
@@ -13306,6 +13510,20 @@
             "command": "thread read",
             "options": [
                 {
+                    "conflicts": [
+                        "--before"
+                    ],
+                    "name": "--after",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "--after"
+                    ],
                     "name": "--before",
                     "required": false,
                     "requires": [],
@@ -13327,6 +13545,81 @@
                     "requires": [],
                     "value": null
                 }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "thread open",
+            "options": [
+                {
+                    "name": "--brief",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "body"
+                    }
+                },
+                {
+                    "name": "--intent",
+                    "required": true,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "no_agent",
+                "agent_not_ready",
+                "desk_threads_unreadable",
+                "desk_conversation_unreadable",
+                "item_not_found",
+                "intent_conflict",
+                "desk_bot_posts_full",
+                "desk_command_left_out",
+                "message_size",
+                "desk_posts_full",
+                "desk_thread_unsaved"
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "thread",
+                    "value": {
+                        "type": "thread"
+                    }
+                }
+            ],
+            "command": "thread stop",
+            "options": [
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "refusals": [
+                "desk_conversation_only",
+                "desk_not_running",
+                "desk_thread_unsaved",
+                "thread_not_found",
+                "desk_thread_taken"
             ],
             "repeats_at_most": null,
             "rest": null
@@ -13660,9 +13953,418 @@
             ],
             "repeats_at_most": null,
             "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "app read",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "ref",
+                    "value": {
+                        "type": "ref"
+                    }
+                },
+                {
+                    "name": "text",
+                    "value": {
+                        "type": "any"
+                    }
+                }
+            ],
+            "command": "app fill",
+            "options": [
+                {
+                    "conflicts": [
+                        "--append"
+                    ],
+                    "name": "--replace",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "conflicts": [
+                        "--replace"
+                    ],
+                    "name": "--append",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "ref",
+                    "required": false,
+                    "value": {
+                        "type": "ref"
+                    }
+                }
+            ],
+            "command": "app click",
+            "needs_one_of": [
+                "ref",
+                "--xy"
+            ],
+            "options": [
+                {
+                    "conflicts": [
+                        "ref"
+                    ],
+                    "name": "--xy",
+                    "required": false,
+                    "requires": [
+                        "--screenshot"
+                    ],
+                    "value": {
+                        "type": "number"
+                    },
+                    "values": 2
+                },
+                {
+                    "conflicts": [
+                        "ref"
+                    ],
+                    "name": "--screenshot",
+                    "required": false,
+                    "requires": [
+                        "--xy"
+                    ],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "conflicts": [
+                        "ref"
+                    ],
+                    "name": "--why",
+                    "required": false,
+                    "requires": [
+                        "--xy"
+                    ],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--final",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [],
+            "command": "app screenshot",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "target",
+                    "value": {
+                        "of": [
+                            {
+                                "type": "one_of",
+                                "values": [
+                                    "up",
+                                    "down",
+                                    "left",
+                                    "right"
+                                ]
+                            },
+                            {
+                                "type": "ref"
+                            }
+                        ],
+                        "type": "either"
+                    }
+                }
+            ],
+            "command": "app scroll",
+            "options": [
+                {
+                    "name": "--amount",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "unsigned32"
+                    }
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "text",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "app type",
+            "options": [
+                {
+                    "name": "--ref",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "ref"
+                    }
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": "the command's own arguments: after --, a word that starts with -- is an argument"
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "key",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "app press",
+            "options": [
+                {
+                    "name": "--ref",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "ref"
+                    }
+                },
+                {
+                    "name": "--final",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                },
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
+        },
+        {
+            "answers": [],
+            "arguments": [
+                {
+                    "name": "line",
+                    "value": {
+                        "type": "text"
+                    }
+                }
+            ],
+            "command": "app note",
+            "options": [
+                {
+                    "name": "--app",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "text"
+                    }
+                },
+                {
+                    "name": "--window",
+                    "required": false,
+                    "requires": [],
+                    "value": {
+                        "type": "key"
+                    }
+                },
+                {
+                    "name": "--json",
+                    "required": false,
+                    "requires": [],
+                    "value": null
+                }
+            ],
+            "repeats_at_most": null,
+            "rest": null
         }
     ],
-    "digest": "sha256:a65afee42958df00f7dea8f4d405513719a5e32d5f5dc1661218d5dcec0df004",
+    "digest": "sha256:0f807cc3a4c3c904ce3899b978865d84630b2c6e01a8b9c535f591fb2e0e94e7",
     "envelopes": {
         "access": {
             "answer": "value",
@@ -13670,6 +14372,11 @@
             "ok": "ok"
         },
         "agent": {
+            "answer": "value",
+            "code": "error.code",
+            "ok": "ok"
+        },
+        "app": {
             "answer": "value",
             "code": "error.code",
             "ok": "ok"

@@ -123,7 +123,7 @@ impl Runtime {
             }
             if let (Some(ids), Some(agent)) = (
                 receipt_ids(&receipt.text),
-                hide_session::Agent::from_kind(receipt.provider),
+                hide_session::Agent::from_kind(&receipt.provider),
             ) {
                 given
                     .entry(SessionIdentity {

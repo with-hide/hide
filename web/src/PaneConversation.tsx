@@ -30,7 +30,7 @@ export function PaneConversation({ paneId, actions }: { paneId: string; actions:
   const location = useMemo(() => place && checkout ? { device: place.device, checkout, folder: place.cwd ?? checkout } : null, [place, checkout]);
   // Opening the conversation over the pane is its press: the box takes the keyboard once it stands, and once only.
   const [answer, setAnswer] = useState(true);
-  const onSession = useCallback((session: DeskSessionRef) => { if (session.pane_id) actions.openListedAgent(session.pane_id); }, [actions]);
+  const onSession = useCallback((session: DeskSessionRef) => { if (session.pane_id) actions.openSessionBeside(paneId, session.pane_id); }, [actions, paneId]);
   // A name in the conversation shows the same card on a rest as in Desk's, Desk on or off.
   const chips = useSessionChipSource(onSession);
   // 볼 것 over the box lists the pane head's `뷰 N` menu's Views not looked at yet, opening each as that menu does.

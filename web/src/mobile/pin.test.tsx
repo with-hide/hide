@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// Pin and Unpin on the phone (with-hide/hide#3587): a root session's detail
+// Pin and Unpin on the phone (issue 3587): a root session's detail
 // offers the pin only on a computer whose hello says it takes `session_pin`,
 // and a press sends one message naming the session and the pin.
 import { act } from "react";

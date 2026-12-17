@@ -933,6 +933,7 @@ fn owed_start(
         ledger,
         desk,
         &Mutation::Advance {
+            open_folder: false,
             seed_tab: None,
             id: reserved["id"].as_str().unwrap().into(),
             path: Some(PATH.into()),

@@ -497,7 +497,12 @@ impl Runtime {
             .then(|| self.delivery_holds.operator_digest());
         let mut changed = false;
         if let Some(letters) = moved.letters {
-            changed |= letters != self.delivery_holds.letters;
+            if letters != self.delivery_holds.letters {
+                changed = true;
+                // A letter held on its recipient's input box is told to
+                // its sender (`held_letters.rs`).
+                self.held_letters.touch();
+            }
             self.delivery_holds.letters = letters;
         }
         if let Some(mut notices) = moved.notices {

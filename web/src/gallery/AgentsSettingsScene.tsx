@@ -1,11 +1,14 @@
 // Settings › Agents over invented wire values, for review captures: every
 // installed agent on one line, a broken one with its one problem line, Codex
 // on 직접 입력, Grok with the 일부 기능 chip and Pi with no permission
-// question; `state=definitions` adds the agent files under ~/.hide/agents
-// that Hide left out, as the development switch shows them. The page takes the window's width up to the sheet's, so a narrow
+// question; `state=added` adds 직접 추가 as frame ① draws it (an agent that
+// talks, one that cannot, one whose test failed), `state=empty` frame ①-b,
+// `state=info` frame ①-c with the ⓘ open, `state=add` the 에이전트 추가 dialog
+// (frame ②) with a name typed, and `state=definitions` a file Hide left out.
+// The page takes the window's width up to the sheet's, so a narrow
 // window draws it as a phone or a narrow sheet would. Which pieces
 // are broken and what each start runs is the core's and is tested there.
-import { useLayoutEffect, useMemo } from "react";
+import { useEffect, useLayoutEffect, useMemo } from "react";
 import { createActions } from "../actions";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { InterfaceLanguageBoundary } from "../i18n/client";
@@ -45,16 +48,30 @@ function agents(state: string): KitAgent[] {
 
 const LEFT_OUT = {
   rejected: [
-    { file: "mypi.toml", reason: "mypi.toml: based_on foo is not a built-in agent" },
-    { file: "tool.toml", reason: "tool.toml: program pi is taken by pi" },
+    { file: "mypi.toml", path: "/Users/me/.hide/agents/mypi.toml", reason: "mypi.toml: based_on foo is not a built-in agent" },
+    { file: "tool.toml", path: "/Users/me/.hide/agents/tool.toml", reason: "tool.toml: program pi is taken by pi" },
   ],
   unreadable: null,
+  added: [],
 };
+
+// Invented agents a definition file adds, with no picture: each wears the neutral mark (design 10).
+const ADDED = {
+  rejected: [],
+  unreadable: null,
+  added: [
+    { id: "openclaw", name: "OpenClaw", file: "openclaw.toml", path: "/Users/me/.hide/agents/openclaw.toml", talk: { test: "passed", reason: null }, on: true },
+    { id: "muser", name: "Muser", file: "muser.toml", path: "/Users/me/.hide/agents/muser.toml", talk: null, on: true },
+    { id: "pickle", name: "Pickle", file: "pickle.toml", path: "/Users/me/.hide/agents/pickle.toml", talk: { test: "untested", reason: "pickle-cli", cause: "program_missing" }, on: true },
+  ],
+};
+
+const DEFINITIONS: Record<string, unknown> = { definitions: LEFT_OUT, added: ADDED, info: ADDED, add: ADDED, empty: { rejected: [], unreadable: null, added: [] } };
 
 export function AgentsSettingsScene({ params }: { params: URLSearchParams }) {
   const theme = params.get("theme") === "light" ? "light" : "dark";
   const state = params.get("state") ?? "healthy";
-  if (state !== "healthy" && state !== "broken" && state !== "definitions") throw new Error(`Unknown Agents settings scene state ${state}`);
+  if (!["healthy", "broken", "definitions", "added", "empty", "info", "add"].includes(state)) throw new Error(`Unknown Agents settings scene state ${state}`);
   const lang = params.get("lang") ?? "ko";
   if (!["en", "ko", "ja", "zh-CN"].includes(lang)) throw new Error(`Unknown Agents settings language ${lang}`);
   const actions = useMemo(() => createActions(() => true), []);
@@ -62,7 +79,7 @@ export function AgentsSettingsScene({ params }: { params: URLSearchParams }) {
     useShellStore.setState({
       connection: "live",
       rest: {
-        status: state === "definitions" ? { agent_definitions: LEFT_OUT } : {},
+        status: DEFINITIONS[state] ? { agent_definitions: DEFINITIONS[state] } : {},
         navigator: {
           siblings_shown: 5,
           focused_device_id: "local",
@@ -78,6 +95,18 @@ export function AgentsSettingsScene({ params }: { params: URLSearchParams }) {
     document.documentElement.classList.toggle("dark", theme === "dark");
     document.documentElement.classList.toggle("light", theme === "light");
   }, [state, theme, lang]);
+  // The ⓘ and the dialog open as the operator opens them, by their buttons.
+  useEffect(() => {
+    if (state === "info") document.querySelector<HTMLElement>("[data-agents-added-info]")?.click();
+    if (state !== "add") return;
+    document.querySelector<HTMLElement>("[data-agents-add]")?.click();
+    requestAnimationFrame(() => {
+      const field = document.querySelector<HTMLInputElement>("[data-agents-add-name]");
+      if (!field) return;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Hermes");
+      field.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+  }, [state]);
   return (
     <TooltipProvider>
       <InterfaceLanguageBoundary />

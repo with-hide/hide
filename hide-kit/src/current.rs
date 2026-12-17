@@ -23,8 +23,20 @@ pub const CURRENT: &str = "current";
 /// through it in the meantime finds the old build's program or the new
 /// one's (on Linux, rarely, neither for a moment; see
 /// `hide_platform::fs::link::replace_link`; on Windows, neither for the
-/// moment a running copy is renamed aside).
+/// moment a running copy is renamed aside). Refused with `NotFound`, and
+/// `current` left where it led, when `<root>/<version>` is no folder: a
+/// `current` that leads nowhere leaves the installation's command and
+/// hooks, and those of every installation that shares the root, running
+/// nothing, as a core whose own build had been removed left them
+/// (with-hide/hide#4015).
 pub fn point(root: &Path, version: &str) -> io::Result<()> {
+    let build = root.join(version);
+    if !build.is_dir() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!("{} is not there", build.display()),
+        ));
+    }
     sys::point(root, version)
 }
 
@@ -390,6 +402,25 @@ mod tests {
         assert_eq!(super::build(root), None);
         assert_eq!(hide_in(&root.join("bbbbbbbbbbbbbbbb")), b"second");
         remove(root).unwrap();
+    }
+
+    /// `current` is never pointed at a build that is not there: the
+    /// installation's command and hooks, and those of every installation
+    /// that shares the root, would run nothing, as they did once a core's
+    /// kit pass pointed it at the build a guest's room had taken
+    /// (with-hide/hide#4015). It goes on leading where it led.
+    #[test]
+    fn current_is_never_pointed_at_a_build_that_is_not_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        build(root, "aaaaaaaaaaaaaaaa", b"first");
+        point(root, "aaaaaaaaaaaaaaaa").unwrap();
+
+        let refused = point(root, "bbbbbbbbbbbbbbbb").unwrap_err();
+        assert_eq!(refused.kind(), io::ErrorKind::NotFound, "{refused}");
+        assert!(leads_to(root, "aaaaaaaaaaaaaaaa"));
+        assert_eq!(super::build(root).as_deref(), Some("aaaaaaaaaaaaaaaa"));
+        assert_eq!(hide_in(&root.join(CURRENT)), b"first");
     }
 
     /// A pass that replaced `hide` and then could not replace

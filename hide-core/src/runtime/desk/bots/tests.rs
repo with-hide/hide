@@ -885,7 +885,14 @@ fn a_thread_s_session_starts_in_the_project_its_words_name_else_its_bot_s() {
     let place = |runtime: &mut Runtime, thread: u64, branch: Option<&str>| {
         let asked =
             runtime.desk_bot_place(&crate::delivery::Actor::desk_thread(thread, node), None);
-        runtime.spawn_place(&crate::desk::desk_context(node), None, None, asked, branch)
+        runtime.spawn_place(
+            &crate::desk::desk_context(node),
+            None,
+            None,
+            asked,
+            branch,
+            false,
+        )
     };
 
     post(&mut runtime, Some("b1"), "deploy").unwrap();
@@ -1051,7 +1058,8 @@ fn a_made_bot_s_session_opens_in_its_folder_with_its_words_and_memory() {
     let folder = desk_folder(root.path()).join("bots").join("b1");
     {
         let mut guard = runtime.lock().unwrap();
-        guard.desk.stored.settings.threads_cap = Some(8);
+        // A thread per agent below, and the two posts after them.
+        guard.desk.stored.settings.threads_cap = Some(AdapterId::all().count() as u16 + 2);
         make(
             &mut guard,
             json!({"name": "Writer", "words": "Keep it short.", "memory": true}),
@@ -1576,6 +1584,17 @@ fn a_bot_s_folder_is_never_a_project() {
     let wire = |path: &Path| hide_platform::path::to_wire_lossy(path);
     let path = wire(&desk.join("bots").join("b1"));
     assert!(runtime.desk_folder_holds(&path));
+    assert_eq!(
+        runtime.spawn_place(
+            &crate::desk::desk_context(crate::node::TEST_NODE),
+            None,
+            None,
+            Some(path.clone()),
+            None,
+            true,
+        ),
+        Err("spawn_desk_folder".into())
+    );
     assert!(runtime.desk_folder_holds(&format!("{}/bots/../bots/b1/", wire(&desk))));
     assert!(!runtime.desk_folder_holds(&format!("{}-notes", wire(&desk))));
     // The folder with its links followed (`/private/var` for `/var` on
@@ -1607,6 +1626,107 @@ fn a_bot_s_folder_is_never_a_project() {
             .as_ref()
             .map(|error| error.kind.as_str()),
         Some("workspace.create_bot_folder")
+    );
+
+    // Even an innocent spelling is refused if the node follows a link to Desk.
+    use crate::node_access::{LinkAnswer, LinkError, NodeLink};
+    use std::time::Duration;
+    struct Alias(String);
+    impl NodeLink for Alias {
+        fn call(
+            &self,
+            call: hide_node_link::protocol::Call,
+            _: Duration,
+        ) -> Result<LinkAnswer, LinkError> {
+            assert!(matches!(
+                call,
+                hide_node_link::protocol::Call::Registrable { .. }
+            ));
+            Ok(LinkAnswer::Parsed(json!({"root": self.0, "is_git": false})))
+        }
+    }
+    runtime.own_node = Arc::new(Alias(path));
+    let core = Arc::new(Mutex::new(runtime));
+    assert_eq!(
+        crate::runtime::spawn_folder::prepare(
+            &core,
+            crate::node::TEST_NODE,
+            &wire(&root.path().join("notes")),
+            crate::coordination::FolderStart::Open,
+            Duration::from_secs(1)
+        )
+        .err(),
+        Some("spawn_desk_folder".into())
+    );
+}
+
+#[test]
+fn conversation_turns_do_not_count_as_work_starts() {
+    use super::super::seat::{SeatReport, TurnOutcome};
+    use crate::product_analytics::ThreadOpener;
+
+    let room = hide_kit::layout::DESK_CONVERSATION_BASE;
+    let root = tempfile::tempdir().unwrap();
+    let stats = Arc::new(RecordedStatistics::default());
+    let (mut runtime, rx) = started(root.path());
+    runtime.install_product_analytics(stats.clone());
+    let starts = || {
+        stats
+            .take()
+            .into_iter()
+            .filter(|e| matches!(e, Event::DeskThreadStarted { .. }))
+            .collect::<Vec<_>>()
+    };
+    for text in ["first", "second"] {
+        call(
+            &mut runtime,
+            json!({"send":{"text":text,"source":"conversation","intent":text}}),
+        )
+        .unwrap();
+        let talk = sent(&rx);
+        assert_eq!(talk.thread, room);
+        if text == "first" {
+            opened(&mut runtime, talk.adapter);
+        }
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: talk.tag,
+            outcome: TurnOutcome::Done,
+        });
+    }
+    drop(runtime);
+    assert!(
+        starts().is_empty(),
+        "conversation creation and continued talk count zero"
+    );
+
+    let (mut runtime, _rx) = started(root.path());
+    runtime.install_product_analytics(stats.clone());
+    let job = json!({"send":{"text":"write an outline","start":"new","intent":"outline"}});
+    for _ in 0..2 {
+        assert_eq!(call(&mut runtime, job.clone()).unwrap()["thread"], 1);
+    }
+    call(
+        &mut runtime,
+        json!({"send":{"text":"third","source":"conversation","intent":"third"}}),
+    )
+    .unwrap();
+    drop(runtime);
+    assert_eq!(
+        starts(),
+        [Event::DeskThreadStarted {
+            bot: DeskBotKind::Hide,
+            opener: ThreadOpener::Operator,
+            surface: Some(ActiveSurface::Desktop),
+        }]
+    );
+
+    let (mut runtime, _rx) = started(root.path());
+    runtime.install_product_analytics(stats.clone());
+    assert_eq!(call(&mut runtime, job).unwrap()["thread"], 1);
+    drop(runtime);
+    assert!(
+        starts().is_empty(),
+        "the restart and replay cannot add a start"
     );
 }
 
@@ -1795,7 +1915,7 @@ fn a_thread_is_made_unread_a_bot_s_threads_read_and_the_menu_names_their_bot() {
             .filter(|thread| thread.bot == "b1")
             .map(|thread| thread.number)
             .collect::<Vec<_>>(),
-        [3, 2]
+        [hide_kit::layout::DESK_CONVERSATION_BASE + 1, 3, 2]
     );
 }
 
@@ -1985,10 +2105,9 @@ fn each_bot_room_s_right_side_is_kept_per_bot_until_its_thread_or_bot_is_deleted
         json!({"hide": {"thread": 1, "session": "w1:p1"}})
     );
     assert_eq!(places(&runtime), json!([{"kind": "desk", "bot": "hide"}]));
-    // A room of a bot no longer kept brings the room's own desk forward and
-    // keeps no side.
-    assert!(front(&mut runtime, json!({"bot": "b1"})));
-    assert_eq!(runtime.desk.front, DeskSlot::Room);
+    // A deleted bot has no desk to bring forward.
+    assert!(!front(&mut runtime, json!({"bot": "b1"})));
+    assert_eq!(runtime.desk.front, DeskSlot::Thread(2));
     // 개요 unfolded with nothing open keeps no entry.
     assert!(front(&mut runtime, json!({"bot": "hide"})));
     assert!(sides(&runtime).is_null());
@@ -2067,12 +2186,74 @@ fn a_bot_keeps_an_agent_that_is_off_and_is_never_moved_to_one() {
     );
 }
 
+/// Verify round 1 of mission-164: a kind is any well-formed text now, so a
+/// new bot, an edit or a box's pick could name one no agent is listed for,
+/// also while this machine's agent check is still out, when every agent
+/// reads as being checked. None sets it, and a bot that names one already
+/// (its definition file went) keeps it through an edit of anything else.
+#[test]
+fn a_bot_is_never_moved_to_a_kind_no_agent_is_listed_for() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = started(root.path());
+    assert_eq!(
+        make(&mut runtime, json!({"name": "Release", "agent": "codex"})),
+        Ok(json!({"bot": "b1"}))
+    );
+    let refused = |runtime: &mut Runtime| {
+        assert_eq!(
+            call(
+                runtime,
+                json!({"bot_edit": {"id": "b1", "agent": "no-such-agent"}})
+            ),
+            Err("agent_not_offered".to_owned())
+        );
+        assert_eq!(
+            make(runtime, json!({"name": "Other", "agent": "no-such-agent"})),
+            Err("agent_not_offered".to_owned())
+        );
+        assert_eq!(bots(runtime).len(), 2, "no bot is made");
+        assert_eq!(bots(runtime)[1]["agent"], "codex");
+        let picked = runtime.desk.stored.selection.agent;
+        assert!(!event(
+            runtime,
+            "desk_select",
+            json!({"agent": "no-such-agent"})
+        ));
+        assert_eq!(runtime.desk.stored.selection.agent, picked);
+    };
+    refused(&mut runtime);
+    let node = runtime.node.to_string();
+    let found = runtime.kit_state(&node);
+    let mut checking = found.clone();
+    checking.busy = true;
+    checking.agents.clear();
+    runtime.kit_states.insert(node.clone(), checking);
+    refused(&mut runtime);
+    runtime.kit_states.insert(node, found);
+
+    let gone = AdapterId::named("gone-agent");
+    runtime.desk.bots.list.get_mut("b1").unwrap().agent = gone;
+    assert_eq!(
+        call(
+            &mut runtime,
+            json!({"bot_edit": {"id": "b1", "agent": "gone-agent", "name": "Shipping"}})
+        ),
+        Ok(json!({"bot": "b1"}))
+    );
+    let kept = &bots(&runtime)[1];
+    assert_eq!(
+        (&kept["name"], &kept["agent"]),
+        (&json!("Shipping"), &json!("gone-agent"))
+    );
+}
+
 /// The projects each of bot `bot`'s threads records, by number.
 fn thread_projects(runtime: &Runtime) -> Vec<(u64, Vec<String>)> {
     runtime
         .desk
         .threads
         .lines()
+        .filter(|line| !line.is_conversation())
         .map(|line| {
             (
                 line.number,
@@ -2203,6 +2384,21 @@ fn a_seat_s_hooks_are_answered_for_its_bot_s_default_project() {
         ("ws-app", "/work/app")
     );
 
+    runtime
+        .snapshot
+        .navigator
+        .workspaces
+        .push(crate::runtime::tests::workspace(
+            "other",
+            "other",
+            "/work/other",
+            vec![checkout("other", "/work/other")],
+        ));
+    runtime.snapshot.navigator.workspaces[0].device_id = "another-device".into();
+    assert_eq!(runtime.desk_seat_context(grant), None);
+    runtime.snapshot.navigator.workspaces.remove(0);
+    assert_eq!(runtime.desk_seat_context(grant), None);
+
     post(&mut runtime, None, "hi").unwrap();
     sent(&received);
     let grant = opened_in(&mut runtime, 1, AdapterId::CLAUDE);
@@ -2220,65 +2416,15 @@ fn a_seat_s_hooks_are_answered_for_its_bot_s_default_project() {
 #[test]
 fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_changes_none() {
     use crate::memory_command::{MemoryCommand, PreparedMemory};
-    use hide_memory::{AnalysisBatch, Candidate, CandidateKind, CandidateRelation, MemoryStore};
+    use hide_memory::MemoryStore;
     let root = tempfile::tempdir().unwrap();
     let (mut runtime, received) = started(root.path());
     runtime.desk.stored.settings.threads_cap = Some(8);
     // Each Memory holds one card, m1 in all three.
     let seed = |runtime: &Runtime, name: &str, text: &str, title: &str| {
-        let folder = root.path().join(name);
-        std::fs::create_dir_all(&folder).unwrap();
-        let folder = hide_platform::fs::identity::canonical(folder)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        let identity = crate::runtime::memory::project_identity(
-            runtime.own_node().as_ref(),
-            &runtime.node,
-            &folder,
-        )
-        .unwrap();
-        let mut store = MemoryStore::open(&runtime.memory_database_path()).unwrap();
-        store
-            .ensure_project(&identity.id, &identity.root, runtime.node.as_str())
-            .unwrap();
-        store.set_enabled(&identity.id, true, true).unwrap();
-        store
-            .apply_candidates(
-                &AnalysisBatch {
-                    id: format!("seed-{name}"),
-                    project_id: identity.id.clone(),
-                    provider: "codex".to_owned(),
-                    analysis_provider: "codex".to_owned(),
-                    session_id: "seed".to_owned(),
-                    content_hash: format!("seed-{name}"),
-                    created_at_unix_ms: 1,
-                },
-                &[Candidate {
-                    text: text.to_owned(),
-                    title: title.to_owned(),
-                    aliases: Vec::new(),
-                    kind: CandidateKind::Rule,
-                    confidence: 0.9,
-                    salience: 0.9,
-                    source_offsets: vec![1],
-                    human_offsets: vec![1],
-                    source_times: Default::default(),
-                    source_words: Default::default(),
-                    cited_paths: Vec::new(),
-                    relation: CandidateRelation::New,
-                }],
-            )
-            .unwrap();
-        (
-            folder,
-            crate::desk::bots::BotMemory {
-                id: identity.id,
-                root: hide_platform::path::to_wire_lossy(&identity.root),
-            },
-        )
+        seed_memory(runtime, root.path(), name, text, title)
     };
-    let (project, _) = seed(
+    let (project, project_memory) = seed(
         &runtime,
         "app",
         "Run tests with nextest before a merge",
@@ -2420,6 +2566,19 @@ fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_ch
         search(&runtime, plain, "merge"),
         Err("desk_bot_memory_off".to_owned())
     );
+    // Both switches are local to their source, even for the same number.
+    runtime.desk.bots.list.get_mut("b1").unwrap().memory = false;
+    assert_eq!(search(&runtime, ops, "merge"), Ok(vec!["m1".to_owned()]));
+    runtime.desk.bots.list.get_mut("b1").unwrap().memory = true;
+    MemoryStore::open(&runtime.memory_database_path())
+        .unwrap()
+        .set_enabled(&project_memory.id, false, true)
+        .unwrap();
+    assert_eq!(search(&runtime, ops, "merge"), Ok(vec!["b1:m1".to_owned()]));
+    MemoryStore::open(&runtime.memory_database_path())
+        .unwrap()
+        .set_enabled(&project_memory.id, true, true)
+        .unwrap();
     // A seat changes no card, its own bot's or its project's.
     assert_eq!(
         run(
@@ -2450,4 +2609,211 @@ fn a_seat_reads_its_bot_s_own_memory_and_its_project_s_by_the_card_s_name_and_ch
         show(&runtime, u64::MAX, "m1"),
         Err("desk_not_running".to_owned())
     );
+}
+
+/// ADR 0068: a seat's hooks give its bot's own Memory beside its project's,
+/// in the same answer and by the same reading, so a session start, a
+/// compaction's start and a prompt each carry both indexes or both cards;
+/// the bot's are named by the bot. Off, the bot's is not given and the
+/// project's still is; with no default project, the bot's alone.
+#[test]
+fn a_seat_s_hooks_give_its_bot_s_memory_beside_its_project_s() {
+    use crate::memory_hook::{Ask, Scope, seat_within};
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, received) = started(root.path());
+    runtime.desk.stored.settings.threads_cap = Some(8);
+    let (project, project_memory) = seed_memory(
+        &runtime,
+        root.path(),
+        "app",
+        "Run tests with nextest before a merge",
+        "Tests run with nextest",
+    );
+    let (_, ops_memory) = seed_memory(
+        &runtime,
+        root.path(),
+        "ops",
+        "Deploy only after a merge to the release branch",
+        "Deploys go from release",
+    );
+    let (_, hide_memory) = seed_memory(
+        &runtime,
+        root.path(),
+        "hide",
+        "Answer in Korean after a merge",
+        "Answers in Korean",
+    );
+    runtime.snapshot.navigator.workspaces = vec![crate::runtime::tests::workspace(
+        "ws-app",
+        "app",
+        &project,
+        vec![crate::runtime::tests::checkout(
+            "ws-app", "ws-app", &project, None,
+        )],
+    )];
+    make(&mut runtime, json!({"name": "Ops", "project": "ws-app"})).unwrap();
+    for (bot, memory) in [("b1", ops_memory), ("hide", hide_memory)] {
+        let bot = runtime.desk.bots.list.get_mut(bot).unwrap();
+        bot.memory = true;
+        bot.memory_project = Some(memory);
+    }
+    post(&mut runtime, Some("b1"), "deploy").unwrap();
+    sent(&received);
+    let ops = opened_in(&mut runtime, 0, AdapterId::CLAUDE);
+    post(&mut runtime, None, "hi").unwrap();
+    sent(&received);
+    let plain = opened_in(&mut runtime, 1, AdapterId::CLAUDE);
+    // The project's Memory as a pane of the seat's project reads it.
+    let (store, identity) = (
+        runtime.memory_database_path(),
+        project_memory.identity(&runtime.node).unwrap(),
+    );
+    let in_project = || Scope {
+        store: store.clone(),
+        project: identity.clone(),
+        task_context: None,
+        briefs: Vec::new(),
+        owner: None,
+    };
+    let start = Ask::from_wire(&json!({
+        "event": "SessionStart", "runtime": "claude", "session": "seat-session",
+    }))
+    .unwrap();
+    let prompt = Ask::from_wire(&json!({
+        "event": "UserPromptSubmit", "runtime": "claude", "session": "seat-session",
+        "prompt": "Tests run with nextest and deploys go from release after a merge?",
+    }))
+    .unwrap();
+    // What the seat's hook answers: its project's Memory, when it has one,
+    // and its bot's own beside it; with its bot's Memory off, the project's
+    // as a pane of it gets.
+    let hook = |project: Option<Scope>, bot: Option<Scope>, ask: &Ask| {
+        let answer = match &bot {
+            Some(bot) => seat_within(project.as_ref(), bot, ask, || || false),
+            None => crate::memory_hook::answer_joined(
+                project.as_ref(),
+                None,
+                ask,
+                std::time::Instant::now() + std::time::Duration::from_secs(60),
+            )
+            .unwrap(),
+        };
+        answer.context.unwrap_or_default()
+    };
+
+    let both = hook(Some(in_project()), runtime.desk_seat_memory(ops), &start);
+    let (project_index, bot_index) = (
+        both.find("Project Memory index").expect(&both),
+        both.find("Bot Memory index (source: bot `b1`'s own Memory")
+            .expect(&both),
+    );
+    assert!(project_index < bot_index, "{both}");
+    assert!(both.contains("\nm1 Tests run with nextest\n"), "{both}");
+    assert!(both.contains("\nb1:m1 Deploys go from release\n"), "{both}");
+    // Another bot's Memory is never this seat's.
+    assert!(!both.contains("hide:m1"), "{both}");
+    let cards = hook(Some(in_project()), runtime.desk_seat_memory(ops), &prompt);
+    assert!(cards.contains("\"id\":\"m1\""), "{cards}");
+    assert!(cards.contains("\"id\":\"b1:m1\""), "{cards}");
+    assert!(
+        cards.contains("Bot Memory entries below (source: bot `b1`'s own Memory"),
+        "{cards}"
+    );
+
+    // The bot's Memory off: the project's alone.
+    runtime.desk.bots.list.get_mut("b1").unwrap().memory = false;
+    assert!(runtime.desk_seat_memory(ops).is_none());
+    let project_only = hook(Some(in_project()), runtime.desk_seat_memory(ops), &start);
+    assert!(
+        project_only.contains("\nm1 Tests run with nextest\n"),
+        "{project_only}"
+    );
+    assert!(!project_only.contains("Bot Memory"), "{project_only}");
+    runtime.desk.bots.list.get_mut("b1").unwrap().memory = true;
+
+    // A default project on another device: no project Memory here, the
+    // bot's own still.
+    runtime.snapshot.navigator.workspaces[0].device_id = "another-device".into();
+    assert_eq!(runtime.desk_seat_context(ops), None);
+    let elsewhere = hook(None, runtime.desk_seat_memory(ops), &start);
+    assert!(
+        elsewhere.contains("\nb1:m1 Deploys go from release\n"),
+        "{elsewhere}"
+    );
+    assert!(!elsewhere.contains("Project Memory index"), "{elsewhere}");
+
+    // No default project: no project Memory, the bot's own alone.
+    assert_eq!(runtime.desk_seat_context(plain), None);
+    let bot_only = hook(None, runtime.desk_seat_memory(plain), &start);
+    assert!(
+        bot_only.contains("\nhide:m1 Answers in Korean\n"),
+        "{bot_only}"
+    );
+    assert!(!bot_only.contains("Project Memory index"), "{bot_only}");
+
+    // A grant no seat holds is given no bot's Memory.
+    assert!(runtime.desk_seat_memory(u64::MAX).is_none());
+}
+
+/// A Memory of its own in folder `name` under `root`, turned on, holding one
+/// card, m1: the folder and the Memory as a bot's switch names it.
+fn seed_memory(
+    runtime: &Runtime,
+    root: &std::path::Path,
+    name: &str,
+    text: &str,
+    title: &str,
+) -> (String, crate::desk::bots::BotMemory) {
+    use hide_memory::{AnalysisBatch, Candidate, CandidateKind, CandidateRelation, MemoryStore};
+    let folder = root.join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = hide_platform::fs::identity::canonical(folder)
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let identity = crate::runtime::memory::project_identity(
+        runtime.own_node().as_ref(),
+        &runtime.node,
+        &folder,
+    )
+    .unwrap();
+    let mut store = MemoryStore::open(&runtime.memory_database_path()).unwrap();
+    store
+        .ensure_project(&identity.id, &identity.root, runtime.node.as_str())
+        .unwrap();
+    store.set_enabled(&identity.id, true, true).unwrap();
+    store
+        .apply_candidates(
+            &AnalysisBatch {
+                id: format!("seed-{name}"),
+                project_id: identity.id.clone(),
+                provider: "codex".to_owned(),
+                analysis_provider: "codex".to_owned(),
+                session_id: "seed".to_owned(),
+                content_hash: format!("seed-{name}"),
+                created_at_unix_ms: 1,
+            },
+            &[Candidate {
+                text: text.to_owned(),
+                title: title.to_owned(),
+                aliases: Vec::new(),
+                kind: CandidateKind::Rule,
+                confidence: 0.9,
+                salience: 0.9,
+                source_offsets: vec![1],
+                human_offsets: vec![1],
+                source_times: Default::default(),
+                source_words: Default::default(),
+                cited_paths: Vec::new(),
+                relation: CandidateRelation::New,
+            }],
+        )
+        .unwrap();
+    (
+        folder,
+        crate::desk::bots::BotMemory {
+            id: identity.id,
+            root: hide_platform::path::to_wire_lossy(&identity.root),
+        },
+    )
 }

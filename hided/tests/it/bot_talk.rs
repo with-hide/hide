@@ -80,7 +80,29 @@ async fn a_bot_connection_reads_its_own_bots_threads_and_is_refused_another_bots
     };
     for (name, tool) in [("own", &own), ("local", &local)] {
         let listed = tool.run(&["thread", "list", "--json"]);
-        assert_eq!(numbers(&listed), [json!(1)], "{name}: {}", listed.out);
+        let room = hide_kit::layout::DESK_CONVERSATION_BASE;
+        assert_eq!(
+            numbers(&listed),
+            [json!(room), json!(1)],
+            "{name}: {}",
+            listed.out
+        );
+        let read_room = tool.run(&["bot", "read", &room.to_string(), "--json"]);
+        assert!(read_room.ok, "{name}: {}", read_room.out);
+        assert_eq!(read_room.json()["value"]["row"]["source"], "conversation");
+        let write = tool.run(&[
+            "bot",
+            "reply",
+            &room.to_string(),
+            "--body",
+            "test",
+            "--intent",
+            "room",
+            "--json",
+        ]);
+        write.refused(hide_core::access::BOT_TALK_ONLY);
+        assert!(write.out.contains("conversation is read-only"));
+        assert!(write.out.contains("hide bot send"));
         let read = tool.run(&["thread", "read", "1", "--json"]);
         assert!(read.ok, "{name}: {}", read.out);
         assert!(
@@ -89,6 +111,38 @@ async fn a_bot_connection_reads_its_own_bots_threads_and_is_refused_another_bots
             read.out
         );
     }
+    let search = ["thread", "search", "열린 PR", "--bot", "hide", "--json"];
+    own.run(&search).refused(hide_core::access::BOT_TALK_ONLY);
+    other.run(&search).refused(hide_core::access::BOT_TALK_ONLY);
+    let found = local.run(&search);
+    assert!(found.ok, "{}", found.out);
+    let value = found.json()["value"].clone();
+    assert_eq!(value["hits"][0]["thread"], 1);
+    assert_eq!(value["hits"][0]["item"], 2);
+    assert_eq!(value["hits"][0]["at_unix_ms"], 1001);
+    assert_eq!(value["hits"][0]["text"], "열린 PR은 두 개예요.");
+    let empty = local.run(&[
+        "thread",
+        "search",
+        "열린 PR",
+        "--bot",
+        "아침 정리",
+        "--json",
+    ]);
+    assert!(empty.ok, "{}", empty.out);
+    assert_eq!(empty.json()["value"]["hits"], json!([]));
+    assert!(empty.json()["value"]["next"].is_null());
+    local
+        .run(&[
+            "thread",
+            "search",
+            "열린 PR",
+            "--bot",
+            "hide",
+            "--device",
+            "elsewhere",
+        ])
+        .refused("thread_on_another_device");
     let listed = other.run(&["thread", "list", "--json"]);
     assert!(numbers(&listed).is_empty(), "{}", listed.out);
     let read = other.run(&["thread", "read", "1", "--json"]);
@@ -166,7 +220,17 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
             (&["thread", "read", "1"], &["bot", "read", "1"]),
             (&["thread", "list"], &["bot", "list", "hide"]),
         ] {
-            let (old_ran, new_ran) = (tool.run(old), tool.run(new));
+            // Hide's first check of its agents may land between the two and
+            // move the thread's `blocked`; the pair is then run again, so
+            // both words are read over one state.
+            let mut ran = (tool.run(old), tool.run(new));
+            for _ in 0..2 {
+                if ran.0.out == ran.1.out {
+                    break;
+                }
+                ran = (tool.run(old), tool.run(new));
+            }
+            let (old_ran, new_ran) = ran;
             assert!(
                 old_ran.ok && new_ran.ok,
                 "{name} {old:?}: {}\n{}",
@@ -201,7 +265,7 @@ async fn the_bot_words_answer_as_the_thread_words_and_a_bot_connection_runs_noth
         let refused = own.run(args);
         refused.refused(hide_core::access::BOT_TALK_ONLY);
         if args.contains(&"--from") {
-            assert!(refused.out.contains("omit --from"), "{}", refused.out);
+            assert!(refused.out.contains("Omit --from"), "{}", refused.out);
         }
     }
     // One code for a bot this machine does not have (B19, B28).
@@ -461,5 +525,76 @@ async fn hide_bot_is_on_at_a_new_daemon_and_its_switch_reaches_a_connection() {
         .find(|listed| listed.ok)
         .expect("answered once Hide Bot is on");
     assert!(on.json()["value"]["threads"].is_array(), "{}", on.out);
+    running.stop();
+}
+
+/// A wait was assigned 3 before reply 4 was placed. A missing range
+/// between this older part and the live tail must leave both readable.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_search_resumes_inside_an_archived_part_and_reads_around_a_hit_by_placement() {
+    use hide_kit::layout::{desk_store, desk_thread_parts, desk_threads_dir};
+    let root = tempfile::tempdir().unwrap();
+    let env = daemon_env(root.path());
+    let parts = desk_threads_dir(&env.state_dir).join(desk_thread_parts(1));
+    hide_platform::fs::private::create_dir_all(&parts).unwrap();
+    let mut store = older_conversation();
+    let conversation = &mut store["conversation"];
+    let message =
+        |id, text: &str| json!({"kind":"user","id":id,"text":text,"at_ms":1000+id,"mentions":[]});
+    let mut items = vec![
+        message(1, "회의"),
+        message(2, "결제 A 확정"),
+        message(4, "결제 B로 변경 확정"),
+        message(3, "결제 C 검토 중"),
+    ];
+    items.extend((5..=53).map(|id| message(id, "결제 내역")));
+    let ids: std::collections::BTreeMap<_, _> = (1..=53).map(|id| (id, 1)).collect();
+    std::fs::write(
+        parts.join("1.json"),
+        json!({"thread":1,"number":1,"items":items}).to_string(),
+    )
+    .unwrap();
+    std::fs::write(parts.join("ids-0.json"), serde_json::to_vec(&ids).unwrap()).unwrap();
+    conversation["items"] = json!([message(55, "결제 마감")]);
+    conversation["archive"] =
+        json!({"parts":2,"replies":0,"last_reply_part":0,"first_user":1,"pins":[]});
+    conversation["next_id"] = json!(56);
+    std::fs::write(desk_store(&env.state_dir), store.to_string()).unwrap();
+    let running = hided::start_daemon(env).await.unwrap();
+    let local = crate::access::Tool::new(root.path(), "local");
+    let run = |args: &[&str]| {
+        let result = local.run(args);
+        assert!(result.ok, "{}", result.out);
+        result.json()["value"].clone()
+    };
+    let args = ["thread", "search", "결제", "--bot", "hide", "--json"];
+    let first = run(&args);
+    assert_eq!(first["unreadable"], json!([1]), "{first}");
+    assert_eq!(first["hits"][0]["item"], 55);
+    let cursor = first["next"].as_str().unwrap();
+    let second = run(&[&args[..], &["--cursor", cursor]].concat());
+    assert!(second["next"].is_null());
+    let hits: Vec<_> = [&first, &second]
+        .into_iter()
+        .flat_map(|p| p["hits"].as_array().unwrap())
+        .map(|hit| hit["item"].as_u64().unwrap())
+        .collect();
+    let expected: Vec<_> = [55]
+        .into_iter()
+        .chain((5..=53).rev())
+        .chain([3, 4, 2])
+        .collect();
+    assert_eq!(hits, expected);
+    assert_eq!(
+        second["hits"][1],
+        json!({"thread":1,"item":4,"at_unix_ms":1004,"text":"결제 B로 변경 확정"})
+    );
+    let before = run(&["thread", "read", "1", "--before", "3", "--json"]);
+    assert_eq!(
+        before["items"].as_array().unwrap().last().unwrap()["text"],
+        "결제 B로 변경 확정"
+    );
+    let after = run(&["thread", "read", "1", "--after", "4", "--json"]);
+    assert_eq!(after["items"][0]["text"], "결제 C 검토 중");
     running.stop();
 }

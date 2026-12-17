@@ -66,24 +66,27 @@ test("a mission put away leaves the Missions screen's 내 차례 and its pane ch
     await expect(chip).toHaveAttribute("data-mission-chip-state", "turn");
     await screenshot(page, "notice-list-put-away-before");
 
-    // The operator puts the row away, as its menu does: the chip keeps the mission, without its `!`.
-    await withControl(daemon, async (control) => { control.send("mission_put_away", { mission: "mission-1" }); });
-    await expect(chip).not.toHaveAttribute("data-mission-chip-state", "turn");
-    await expect(chip).toBeVisible();
+    // The operator puts it away inside the question on its map, which keeps the decision to answer under no 내 차례 head.
+    await missionsScreen(page);
+    const row = page.locator('[data-mission-row="mission-1"]');
+    await expect(row).toHaveAttribute("data-mission-row-group", "turn");
+    await row.click();
+    const detail = page.locator('[data-mission-screen-detail="mission-1"]');
+    await detail.locator('[data-mission-banner="decision"] [data-mission-put-away]').click();
+    await expect(detail.locator("[data-mission-turn-head]")).toHaveCount(0);
+    await expect(detail.locator('[data-mission-banner="decision"]')).toBeVisible();
+    await screenshot(page, "notice-list-put-away-map");
 
     // The Missions screen lists it among the running ones, and holds no 내 차례 group.
     await missionsScreen(page);
-    const row = page.locator('[data-mission-row="mission-1"]');
     await expect(row).toHaveAttribute("data-mission-row-group", "running");
     await expect(page.locator('[data-mission-group="turn"]')).toHaveCount(0);
     await screenshot(page, "notice-list-put-away-after");
 
-    // Its map keeps the decision to answer, under no 내 차례 head.
-    await row.click();
-    const detail = page.locator('[data-mission-screen-detail="mission-1"]');
-    await expect(detail.locator('[data-mission-banner="decision"]')).toBeVisible();
-    await screenshot(page, "notice-list-put-away-map");
-    await expect(detail.locator("[data-mission-turn-head]")).toHaveCount(0);
+    // Back on its Conductor, the chip keeps the mission, without its `!`.
+    await page.locator(`nav[data-sidebar] [data-pane="${fixture.panes[0]}"] [data-agent-open]`).first().click();
+    await expect(chip).toBeVisible();
+    await expect(chip).not.toHaveAttribute("data-mission-chip-state", "turn");
   } finally {
     try { daemon?.stop(); } finally { fixture.stop(); }
   }

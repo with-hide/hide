@@ -15,17 +15,29 @@ use serde_json::{Value, json};
 
 use super::Runtime;
 use super::desk::DeskPosts;
-use crate::access::{Access, Call, Ended, Invite, Mode, Standing, Stored};
+use crate::access::{Access, BotRelayDemand, Call, Ended, Invite, Mode, Standing, Stored};
 use crate::latest_file::{LatestFile, read_capped};
 use crate::model::{AccessConnectionSnapshot, AccessInviteSnapshot, AccessSnapshot};
 
-#[derive(Default)]
 pub(crate) struct AccessRuntime {
     state: Access,
     store: Option<LatestFile<Stored>>,
     /// The bot list revision and the last one published to screens.
     edit: u64,
     composed: Option<u64>,
+    bot_relay_demand: tokio::sync::watch::Sender<BotRelayDemand>,
+}
+
+impl Default for AccessRuntime {
+    fn default() -> Self {
+        Self {
+            state: Access::default(),
+            store: None,
+            edit: 0,
+            composed: None,
+            bot_relay_demand: tokio::sync::watch::channel(BotRelayDemand::default()).0,
+        }
+    }
 }
 
 /// The connection list's file, read before the runtime lock is taken. A
@@ -116,7 +128,7 @@ fn invite_answer(invite: &Invite) -> Value {
         "id": invite.id,
         "name": invite.name,
         "mode": invite.mode,
-        "code": crate::access::spaced_code(invite.code()),
+        "code": invite.code(),
         "expires_ms": invite.expires_ms,
     })
 }
@@ -133,6 +145,7 @@ impl Runtime {
         self.access.state = Access::restored(stored);
         self.access.edit += 1;
         self.refresh_access();
+        self.publish_bot_relay_demand();
         // A bot deleted with no save of this list after it, Hide stopped
         // between the two, ends its connections now, as its delete would
         // have (PRD external-connections B29, review round 1 m9).
@@ -177,6 +190,22 @@ impl Runtime {
         }));
     }
 
+    /// The relay supervisor's live view of standing bot connections and invites.
+    pub(crate) fn bot_relay_demand(&self) -> tokio::sync::watch::Receiver<BotRelayDemand> {
+        self.access.bot_relay_demand.subscribe()
+    }
+
+    fn publish_bot_relay_demand(&self) {
+        let next = self.access.state.bot_relay_demand();
+        self.access.bot_relay_demand.send_if_modified(|current| {
+            if *current == next {
+                return false;
+            }
+            *current = next;
+            true
+        });
+    }
+
     /// The list changed: saved off the lock, and the section made again.
     fn access_changed(&mut self, save: bool) {
         if save && let Some(store) = &self.access.store {
@@ -184,6 +213,7 @@ impl Runtime {
         }
         self.access.edit += 1;
         self.refresh_access();
+        self.publish_bot_relay_demand();
     }
 
     /// One call hided makes for a tool. Whether the section moved goes
@@ -200,8 +230,13 @@ impl Runtime {
             Call::Join {
                 code,
                 key_sha256,
+                road,
                 program,
-            } => match self.access.state.join(&code, &key_sha256, program, now) {
+            } => match self
+                .access
+                .state
+                .join(&code, &key_sha256, road, program, now)
+            {
                 Ok(joined) => {
                     if let Standing::Connected(connection) = &joined.standing {
                         let kind = if joined.created {
@@ -263,8 +298,12 @@ impl Runtime {
                 .invite_code(&id, now)
                 .map(invite_answer)
                 .map_err(str::to_owned),
-            Call::JoinStatus { code, key_sha256 } => {
-                let standing = self.access.state.standing(&key_sha256);
+            Call::JoinStatus {
+                code,
+                key_sha256,
+                road,
+            } => {
+                let standing = self.access.state.standing(&key_sha256, road);
                 if standing == Standing::Unknown
                     && self.access.state.live_invite(&code, now).is_some()
                 {
@@ -272,10 +311,11 @@ impl Runtime {
                 }
                 standing_answer(&standing)
             }
-            Call::Status { key_sha256 } => {
-                standing_answer(&self.access.state.standing(&key_sha256))
+            Call::Status { key_sha256, road } => {
+                standing_answer(&self.access.state.standing(&key_sha256, road))
             }
-            Call::Prove { key_sha256 } => match self.access.state.standing(&key_sha256) {
+            Call::Prove { key_sha256, road } => match self.access.state.standing(&key_sha256, road)
+            {
                 Standing::Converted(key) => Ok(
                     json!({"id":format!("{}{}",crate::access::LOCAL,key.id),"name":key.name,"state":"operator"}),
                 ),
@@ -312,7 +352,8 @@ impl Runtime {
                 }
                 Ok(json!({"id": connection.id, "name": connection.name, "mode": connection.mode}))
             }
-            Call::Leave { key_sha256 } => match self.access.state.standing(&key_sha256) {
+            Call::Leave { key_sha256, road } => match self.access.state.standing(&key_sha256, road)
+            {
                 Standing::Connected(connection) => {
                     self.access
                         .state
@@ -617,13 +658,13 @@ mod tests {
     fn restore_rewrites_previous_files_without_waiting_for_a_new_connection() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("access.json");
-        for version in [1, 2, 3] {
+        for version in [1, 2, 3, 4] {
             let before = json!({"schema_version": version, "pending": [{}]});
             std::fs::write(&path, before.to_string()).unwrap();
             let (file, _) = super::restore(path.clone());
             drop(file); // The writer has flushed this upgrade.
             let saved: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-            assert_eq!(saved["schema_version"], 4);
+            assert_eq!(saved["schema_version"], 5);
             assert!(saved.get("pending").is_none());
         }
     }

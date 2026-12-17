@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("electron", () => ({ desktopCapturer: {} }));
-const { windowImage } = await import("./capture");
+const { readerArea, windowImage } = await import("./capture");
 
 type Stand = { cuts: string[]; getSize(): { width: number; height: number }; crop(rect: { x: number; y: number; width: number; height: number }): Stand; resize(size: { width: number; height: number }): Stand; toJPEG(): Buffer };
 /** A stand-in for a NativeImage of `width` by `height` that records what was cut from it and encodes to the bytes "jpeg". */
@@ -71,5 +71,16 @@ describe("a window's picture", () => {
       { x: 850, y: 50, width: 100, height: 40 },
     );
     expect(clipped).toMatchObject({ area: [850, 50, 50, 40], complete: false });
+  });
+});
+
+describe("where the reader's picture of a window stands", () => {
+  it("is the frame at the display's pixels on macOS, and the frame less its invisible border on Windows, else none", () => {
+    expect(readerArea({ width: 1400, height: 960 }, { x: 10, y: 20, width: 700, height: 480 }, 2, "darwin")).toEqual({ x: 10, y: 20, width: 700, height: 480 });
+    expect(readerArea({ width: 1380, height: 960 }, { x: 10, y: 20, width: 700, height: 480 }, 2, "darwin")).toBeNull();
+    // Windows 11 at 150%: 9 px left, right and below.
+    expect(readerArea({ width: 1032, height: 711 }, { x: 180, y: 210, width: 1050, height: 720 }, 1, "win32")).toEqual({ x: 189, y: 210, width: 1032, height: 711 });
+    expect(readerArea({ width: 1050, height: 720 }, { x: 180, y: 210, width: 1050, height: 720 }, 1, "win32")).toEqual({ x: 180, y: 210, width: 1050, height: 720 });
+    expect(readerArea({ width: 1032, height: 700 }, { x: 180, y: 210, width: 1050, height: 720 }, 1, "win32")).toBeNull();
   });
 });

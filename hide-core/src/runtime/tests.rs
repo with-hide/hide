@@ -18,6 +18,7 @@ mod agent_adopt;
 mod agent_areas;
 #[path = "tests/agent_asks.rs"]
 mod agent_asks;
+mod agent_background;
 #[path = "tests/agent_connection.rs"]
 mod agent_connection;
 #[path = "tests/agent_definitions.rs"]

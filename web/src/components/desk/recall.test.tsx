@@ -2,7 +2,7 @@
 import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { beforeEach, expect, it, onTestFinished, vi } from "vitest";
-import type { DeskDraft } from "../../ui";
+import type { DeskDraft } from "../../deskBoxes";
 import type { DeskItem, DeskThreadPage, DeskThreadRow } from "../../snapshot";
 import type { ThreadLine } from "../../desk";
 import { TooltipProvider } from "../ui/tooltip";

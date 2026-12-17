@@ -305,7 +305,7 @@ function AutomationCard({ automation, actions }: { automation: Automation; actio
     <div className={cn("relative flex min-w-0 flex-col gap-sm rounded-lg border border-border bg-card p-md", resting && "opacity-(--opacity-dimmed)")} data-automation-runner={runner ? "bot" : "agent"} data-automation-row={automation.id} data-automation-row-once={once ? "true" : undefined} data-automation-row-paused={automation.paused ? automation.paused.reason : undefined}>
       <RowOverlayButton className="rounded-lg" aria-label={t("automationScreen.open", { name: automation.name })} onClick={() => actions.openAutomation(automation.id)} data-automation-open={automation.id} />
       <span className="pointer-events-none relative flex min-w-0 items-center gap-xs">
-        {runner ? <RunnerFace runner={runner} /> : <AgentLogo agent={automation.agent.kind} label={agent} />}
+        {runner ? <RunnerFace runner={runner} /> : <AgentLogo agent={automation.agent.kind} />}
         <span className="min-w-0 truncate text-body font-semibold text-foreground" title={automation.name}>{automation.name}</span>
         {runner?.off ? <Badge data-automation-state="bot-off">{t("automationScreen.botOff")}</Badge> : null}
         {automation.unseen > 0 ? <span role="img" aria-label={t("automationScreen.unseen")} className="size-(--size-tab-status-dot) shrink-0 rounded-full bg-primary" data-automation-unseen={automation.unseen} /> : null}
@@ -570,7 +570,7 @@ function Facts({ automation, actions, place }: { automation: Automation; actions
       {/* Narrow: one column that scrolls as a whole (name, facts, the task cut short, runs). Wide: the runs in the left column and the facts with the task in the fixed right one, each scrolling on its own (operator choice 2026-12-02). */}
       <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto px-lg pb-lg missions-split:grid missions-split:grid-cols-[minmax(0,1fr)_var(--size-mission-list)] missions-split:grid-rows-[auto_minmax(0,1fr)] missions-split:gap-x-lg missions-split:overflow-hidden" data-automation-detail-body="true">
         <div className="flex min-w-0 shrink-0 items-start gap-md missions-split:col-start-1 missions-split:row-start-1" data-automation-detail-head="true">
-          <span className="flex pt-xxs">{runner ? <RunnerFace runner={runner} /> : <AgentLogo agent={automation.agent.kind} label={agentProductName(automation.agent.kind)} />}</span>
+          <span className="flex pt-xxs">{runner ? <RunnerFace runner={runner} /> : <AgentLogo agent={automation.agent.kind} />}</span>
           <div className="flex min-w-0 flex-1 flex-col gap-xs">
             <h1 className="flex min-w-0 items-center gap-xs">
               <span className="min-w-0 truncate text-headline font-semibold text-foreground" title={automation.name}>{automation.name}</span>

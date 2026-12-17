@@ -88,7 +88,16 @@ export function bindingProblemText(problem: BindingProblem, t: TFunction<"transl
     case "terminal_copy": return t("commands.binding.terminalCopy", { chord: problem.chord });
     case "terminal_paste": return t("commands.binding.terminalPaste", { chord: problem.chord });
     case "conflict": return t("commands.binding.conflict", { chord: problem.chord, command: commandTitle(problem.commandId, t) });
+    case "peek": return t("commands.binding.peek", { chord: problem.chord });
   }
+}
+
+/** Why a pressed chord was not taken: a rule's refusal, or AltGr, which types a character on Windows and Linux layouts. */
+export type ChordRefusal = BindingProblem | "altgr";
+
+/** A recorder's refusal in the operator's language. */
+export function chordRefusalText(refusal: ChordRefusal, t: TFunction<"translation">): string {
+  return refusal === "altgr" ? t("settings.shortcuts.altGr") : bindingProblemText(refusal, t);
 }
 
 function modifierText(modifier: Extract<BindingProblem, { code: "modifier" }>["modifier"], t: TFunction<"translation">): string {

@@ -8,11 +8,12 @@
 
 use std::path::PathBuf;
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use hide_agent_hooks::hook_request::install::{AccessAsk, PaneRequest};
 use hide_core::access::{
-    APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, BOT_UNKNOWN, CODE_ALPHABET, CODE_LEN, Call,
-    IN_FLIGHT, MODE_REQUIRED, NEEDS_AGENT, OPERATOR_ONLY, SPAWN_PARENT, key_hash, normalize_code,
-    valid_key,
+    APPROVAL_OPERATOR_ONLY, BOT_OFF, BOT_TALK_ONLY, BOT_UNKNOWN, Call, IN_FLIGHT,
+    INVITE_CODE_BYTES, KeyRoad, MODE_REQUIRED, NEEDS_AGENT, OPERATOR_ONLY, SPAWN_PARENT, key_hash,
+    valid_invite_code, valid_key,
 };
 use hide_core::engine::EngineHandle;
 use serde_json::{Value, json};
@@ -55,6 +56,13 @@ pub const REFUSALS: &[&str] = &[
     SPAWN_PARENT,
     "access_core_only",
     "access_unavailable",
+    "hide_offline",
+    "relay_unreachable",
+    "relay_answer_lost",
+    "relay_busy",
+    "bot_invite_stale",
+    "relay_version_mismatch",
+    "bot_files_unsupported",
     origin::UNAVAILABLE,
 ];
 
@@ -77,10 +85,10 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
             "Choose a different name in the bot overview or disconnect the existing connection there."
         }
         "access_code_invalid" => {
-            "The code is unknown, expired or used. On this computer run hide directly. For a bot connection get a new code from the bot overview and run hide bot join <code>."
+            "The code is incomplete, unknown, expired or used. On this computer run hide directly. For a bot connection copy the whole code again, or get a new one, from the bot overview and run hide bot join <code>."
         }
         "access_join_pending" => {
-            "This home has a join that did not finish; run the hide bot join command it names again to finish it, then run this one"
+            "This home has a join that did not finish; run hide bot join with that invite again to finish it, then run this one"
         }
         "access_key_exists" => {
             "This home already keeps another key under the bot's name; if that bot is no longer used run HIDE_BOT=<name> hide bot leave, or join from another home, then run the same hide bot join again"
@@ -125,6 +133,25 @@ pub fn next_action(reason: &str) -> Option<&'static str> {
         }
         "access_core_only" => "Run the tool on the machine where Hide's core runs",
         "access_unavailable" => "Start Hide on this machine, then run the same command again",
+        "hide_offline" => "Hide is off on that computer; send again once it is on.",
+        "relay_unreachable" => {
+            "Hide's relay could not be reached from this computer; check its network, then run the same command again"
+        }
+        "relay_answer_lost" => {
+            "The command was sent but its answer did not arrive. Run the same command again: a post with the same --intent is not sent twice"
+        }
+        "relay_busy" => {
+            "That computer's relay seats are taken, or this connection already runs a command there; run the same command again in a few seconds"
+        }
+        "bot_invite_stale" => {
+            "That computer's Hide no longer holds this connection's relay key; get a new code from the bot overview and run hide bot join <code>"
+        }
+        "relay_version_mismatch" => {
+            "This hide and that computer's Hide do not read each other; update both to the same version, then run the same command again"
+        }
+        "bot_files_unsupported" => {
+            "Sending files over the relay is not supported yet; omit --file and send text only."
+        }
         origin::UNAVAILABLE => "Reconnect Hide, then retry from a terminal outside Hide's panes",
         _ => return None,
     })
@@ -171,9 +198,8 @@ pub(crate) fn answer_bootstrap(
     request: &PaneRequest,
     ask: &AccessAsk,
     registry: &Registry,
-    core: &CoreHandle,
-    engine: Option<&EngineHandle>,
-    port: u16,
+    (core, engine): (&CoreHandle, Option<&EngineHandle>),
+    (port, relay_room): (u16, Option<&str>),
 ) -> (Value, Option<PathBuf>) {
     // An agent in a pane is never a tool, whatever its environment says
     // (D-08, B8): a peer that descends from a pane's program, of this
@@ -187,26 +213,34 @@ pub(crate) fn answer_bootstrap(
         return (refused("access_from_pane"), None);
     }
     let call = match ask {
+        AccessAsk::RelayRoom { room } => {
+            let ours = relay_room == Some(room.as_str());
+            return (json!({"ok": true, "access": {"ours": ours}}), None);
+        }
         AccessAsk::Join { code, key } if valid_key(key) => {
-            let Some(code) = normalize_code(code) else {
+            if !valid_invite_code(code) {
                 note("access.join_refused", None, "access_code_invalid");
                 return (refused("access_code_invalid"), None);
-            };
+            }
             Call::Join {
-                code,
+                code: code.clone(),
                 key_sha256: key_hash(key),
+                road: KeyRoad::Local,
                 program: program_of(peer),
             }
         }
         AccessAsk::JoinStatus { code, key } if valid_key(key) => Call::JoinStatus {
             code: code.clone(),
             key_sha256: key_hash(key),
+            road: KeyRoad::Local,
         },
         AccessAsk::Status { key } if valid_key(key) => Call::Status {
             key_sha256: key_hash(key),
+            road: KeyRoad::Local,
         },
         AccessAsk::Leave { key } if valid_key(key) => Call::Leave {
             key_sha256: key_hash(key),
+            road: KeyRoad::Local,
         },
         AccessAsk::Use { folder, .. } | AccessAsk::Local { folder } => {
             let key_sha256 = match ask {
@@ -283,6 +317,7 @@ pub(crate) fn pairing_caller(
     let proved = core
         .access(Call::Prove {
             key_sha256: key_hash(key),
+            road: KeyRoad::Local,
         })
         .map_err(|reason| refused(&reason))?;
     if proved["state"] == "operator" {
@@ -382,18 +417,12 @@ pub(crate) fn fresh_id() -> Option<String> {
     Some(hex::encode(bytes))
 }
 
-/// A made bot's one-time code: twelve characters of Crockford's base 32,
-/// each from five random bits (32 divides 256, so every character is as
-/// likely), sixty bits in all (`hide_core::access::CODE_LEN`).
+/// A made bot's one-time code: 16 random bytes in unpadded base64url (22
+/// characters, 128 bits, matching QR v2 and `hide_relay_protocol::bot`).
 pub(crate) fn fresh_code() -> Option<String> {
-    let mut bytes = [0u8; CODE_LEN];
+    let mut bytes = [0u8; INVITE_CODE_BYTES];
     getrandom::getrandom(&mut bytes).ok()?;
-    Some(
-        bytes
-            .iter()
-            .map(|byte| char::from(CODE_ALPHABET[usize::from(byte % 32)]))
-            .collect(),
-    )
+    Some(URL_SAFE_NO_PAD.encode(bytes))
 }
 
 /// The program joining with this code, for display only.

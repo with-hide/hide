@@ -34,6 +34,7 @@ Other asks keep the heading `미션이 묻는 것 · M140 · <how long ago>` and
 The map opens at the thread's left, as the head's mission chip does.
 A worker named by `터미널로 이동` opens at the thread's left too, with the thread still in view (operator, thread #94, 2026-12-11).
 Its decision is its question, the reason under it, the files and pages it shows (`decision_views`) as the mission screen's own `볼 자료` list (`DecisionViews`), each choice a row with the recommended one marked `추천` in the accent, the rows wrapping long words; a press sends that choice as the operator's own answer through the mission's one answer path (`answerView`, `mission_answer`), never through the bot.
+`치우기` at the card's top right says `모두 치우기` (`Put all away`) when two or more items await the operator, excluding answered decisions, and keeps its place; it is the sidebar mission row's own action with the same icon and event (`MissionPutAway`, `mission_put_away`; with-hide/hide#3995): the card leaves the thread and the mission leaves 내 차례 until something newer asks, and what it asks stays on its map to answer.
 The card always shows the map banner's `MissionAnswerInput`, including when there are no choices.
 Enter sends a written answer, which asks for a fix at a gate.
 A refusal or a disconnected device is shown on the question where the operator pressed.

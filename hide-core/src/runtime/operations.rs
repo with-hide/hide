@@ -515,7 +515,7 @@ impl Runtime {
     /// idle engine session must still turn an expired acknowledgement into an
     /// explicit unknown result at its deadline.
     pub(crate) fn tick_async_operations(&mut self, now_unix_ms: u64) -> bool {
-        self.drive_unreadable_letters();
+        self.drive_held_letters(now_unix_ms);
         self.drive_blocked_notes();
         self.drive_child_ends(now_unix_ms);
         self.drive_heal_letters(now_unix_ms);

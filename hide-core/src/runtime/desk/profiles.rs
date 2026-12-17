@@ -40,11 +40,13 @@ impl Runtime {
         let listed = profiles
             .profiles
             .iter()
-            .filter(|profile| profile.kind == agent.catalog().id)
+            .filter(|profile| profile.kind == agent.definition_id())
             .map(|profile| DeskAgentProfileSnapshot {
+                signed_in: profile.login == Some(ProfileLogin::SignedIn),
                 id: profile.id.clone(),
                 name: profile.name.clone(),
                 refused: refusal(agent, profile),
+                login_blocked: false,
             })
             .collect();
         Some(listed)
@@ -68,7 +70,7 @@ impl Runtime {
                 profiles
                     .profiles
                     .iter()
-                    .find(|profile| profile.kind == agent.catalog().id && profile.id == id)
+                    .find(|profile| profile.kind == agent.definition_id() && profile.id == id)
             });
         match listed {
             Some(profile) => refusal(agent, profile),
@@ -93,7 +95,7 @@ impl Runtime {
             profiles
                 .profiles
                 .iter()
-                .filter(|profile| profile.kind == agent.catalog().id)
+                .filter(|profile| profile.kind == agent.definition_id())
         };
         if ours().any(|profile| profile.id == given) {
             return Some(given);
@@ -188,7 +190,7 @@ pub(in crate::runtime::desk) mod tests {
     ) -> ListedProfile {
         ListedProfile {
             id: ProfileId(id.into()),
-            kind: agent.catalog().id.into(),
+            kind: agent.definition_id().into(),
             name: name.into(),
             account: None,
             program: None,
@@ -525,11 +527,11 @@ pub(in crate::runtime::desk) mod tests {
         assert_eq!(second.resume, None);
         assert!(
             second
-                .carried
+                .fresh_words(&runtime)
                 .as_deref()
                 .is_some_and(|carried| carried.contains("first")),
             "{:?}",
-            second.carried
+            second.fresh_words(&runtime)
         );
         assert_eq!(runtime.desk.test_seat().profile.as_deref(), Some("p-work"));
         let page = super::super::tests::page(&runtime);
@@ -593,6 +595,21 @@ pub(in crate::runtime::desk) mod tests {
             Some(false),
             "the built-in account reads as it did"
         );
+        // The bar says it of the refused profile, which its list reads signed in.
+        let bar_profile = |runtime: &Runtime| {
+            runtime
+                .snapshot
+                .desk
+                .as_ref()
+                .unwrap()
+                .agents
+                .iter()
+                .find(|agent| agent.id == AdapterId::CLAUDE)
+                .and_then(|agent| agent.profiles.as_ref())
+                .and_then(|profiles| profiles.iter().find(|one| one.id == "p-work"))
+                .map(|one| (one.refused, one.login_blocked))
+        };
+        assert_eq!(bar_profile(&runtime), Some((None, true)));
 
         // A thread in the built-in account is not held by the profile's sign-in.
         assert!(event(
@@ -606,12 +623,13 @@ pub(in crate::runtime::desk) mod tests {
 
         assert!(event(&mut runtime, "desk_restart", json!({"thread": 1})));
         assert_eq!(blocked(&runtime, 1), None);
+        assert_eq!(bar_profile(&runtime), Some((None, false)));
     }
 
-    /// Review round 1, O1: a reply's turn is judged as a post's, so a
-    /// thread whose profile signed out since opens no process in it.
+    /// A reply can wait for its account. A signed-out profile still
+    /// starts no process and never falls back to the default one.
     #[test]
-    fn a_reply_in_a_thread_whose_profile_signed_out_is_refused_before_any_process() {
+    fn a_reply_in_a_thread_whose_profile_signed_out_waits_for_that_profile() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         listed(
@@ -639,16 +657,31 @@ pub(in crate::runtime::desk) mod tests {
         );
         let call =
             serde_json::from_value(json!({"send": {"text": "second", "thread": 1}})).unwrap();
-        assert_eq!(
-            runtime
-                .desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop)
-                .err(),
-            Some("profile_signed_out".to_owned())
-        );
+        runtime
+            .desk_thread_call(call, crate::product_analytics::ActiveSurface::Desktop)
+            .unwrap();
+        assert_eq!(runtime.desk.threads.line(1).unwrap().queued, 1);
         assert!(received.try_iter().all(|order| !matches!(
             order,
             super::super::worker::Order::Seat(_, super::super::seat::SeatOrder::Send(_))
         )));
+        listed(
+            &mut runtime,
+            vec![ListedProfile {
+                login: Some(ProfileLogin::Unknown),
+                ..profile(AdapterId::CLAUDE, "p-work", "work")
+            }],
+        );
+        assert_eq!(runtime.desk.threads.line(1).unwrap().queued, 1);
+        listed(
+            &mut runtime,
+            vec![profile(AdapterId::CLAUDE, "p-work", "work")],
+        );
+        assert_eq!(sent(&received).text, "second");
+        assert_eq!(
+            runtime.desk.threads.line(1).unwrap().profile.as_deref(),
+            Some("p-work")
+        );
     }
 
     /// Review round 1, O3: before the machine's first list nothing is

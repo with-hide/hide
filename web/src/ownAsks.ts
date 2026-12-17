@@ -353,7 +353,7 @@ export function pressOwnAsk(actions: Pick<import("./actions").Actions, "openMiss
       return actions.openAutomation(own.ask.automation.id, own.ask.run?.number ?? own.ask.automation.look_run ?? null);
     case "desk":
     case "desk_thread":
-      return actions.openDeskThread(own.ask.thread, undefined, { reply: true });
+      return actions.openDeskThread(own.ask.thread);
     case "peer_update":
       return actions.showScreen(own.ask.peer);
   }

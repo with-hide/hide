@@ -293,7 +293,8 @@ fn tool_call(block: &Value, cwd: &str, thread: &mut Thread) {
         "todo" => return,
         "bash" => Call::new(id, name, ToolKind::Execute)
             .title(arguments["command"].as_str().unwrap_or_default())
-            .shell(HookDialect::Pi),
+            .shell(HookDialect::Pi)
+            .cwd(cwd),
         "read" => Call::new(id, name, ToolKind::Read).title(format!("Read {shown}")),
         "write" => {
             let mut call = Call::new(id, name, ToolKind::Edit).title(format!("Write {shown}"));

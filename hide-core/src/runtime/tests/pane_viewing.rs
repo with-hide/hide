@@ -164,3 +164,26 @@ fn a_pane_the_core_does_not_list_is_not_held() {
         "{controls:?}"
     );
 }
+
+/// A session read beside another is read as it is in its own tab: a turn that
+/// ends while a window shows its terminal outside its tab is no news, and one
+/// that ends after the window looked away is. The pane with the keyboard
+/// stays where the operator left it, keys typed into the one shown included.
+#[test]
+fn a_pane_shown_outside_its_tab_is_read_while_it_shows() {
+    use super::read_on_look::{T1, T2, local_two_tabs, two_finished_tabs};
+    use super::remote_views::{choose, row};
+    let path = "/private/tmp/hide-pane-viewing-read";
+    let mut runtime = two_finished_tabs(path);
+    choose(&mut runtime, T1, crate::runtime::look::LookScreen::Own);
+    viewing(&mut runtime, T2, true);
+    runtime.ingest_session(Ok(local_two_tabs(path, [1, 2])));
+    assert_eq!(row(&runtime, T2), (false, "seen".to_owned()));
+    typed_into(&mut runtime, T2, true);
+    assert_eq!(runtime.look.focus(), Some(T1), "no focus moved");
+    assert_eq!(runtime.snapshot.focused.pane_id.as_deref(), Some(T1));
+
+    viewing(&mut runtime, T2, false);
+    runtime.ingest_session(Ok(local_two_tabs(path, [1, 3])));
+    assert_eq!(row(&runtime, T2), (true, "done".to_owned()));
+}

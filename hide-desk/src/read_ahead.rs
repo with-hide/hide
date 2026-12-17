@@ -17,6 +17,12 @@
 //! What decides that a kept list is stale is [`mark`]: the program that
 //! answers and the skills folder the agent's definition names, which is
 //! what an agent's version and the operator's skills change.
+//!
+//! The same read is the test of an agent a definition file adds
+//! (`[acp] run`, mission-164): it takes any kind, starts what the kind's
+//! file names and says how far the agent came. A session that opened has
+//! passed, with a list or with none ([`Unread::NoList`]); one that did not
+//! says why ([`Unread::SignIn`], [`Unread::Failed`] with the reason).
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -68,8 +74,8 @@ pub enum Unread {
     SignIn,
     /// The session opened and the agent sent no list, or an empty one.
     NoList,
-    /// The process did not start, or its session did not open; the detail
-    /// is for the log.
+    /// The process did not start, or its session did not open, with why:
+    /// for the log, and for the operator who added the agent.
     Failed(String),
     /// The caller stopped it (Desk switched off, hided ending).
     Stopped,
@@ -321,6 +327,10 @@ pub fn mark(adapter: AdapterId, cli: Option<&Path>, skills: Option<&Path>) -> St
     if let Some(pin) = adapter.pin() {
         line.push_str(&format!("pin {}@{}\n", pin.package, pin.version));
     }
+    // An agent a definition file adds is started by its file's words.
+    if let Some(added) = adapter.added() {
+        line.push_str(&format!("run {:?} {:?}\n", added.program, added.args));
+    }
     if let Some(cli) = cli {
         line.push_str(&format!("cli {}\n", file_facts(cli)));
     }
@@ -395,5 +405,13 @@ mod tests {
         // An agent spoken to through a pinned adapter carries the pin.
         let claude = mark(AdapterId::CLAUDE, None, None);
         assert!(claude.starts_with("pin @agentclientprotocol/claude-agent-acp@"));
+
+        // One a definition file adds carries the words its file starts it
+        // with, so an edited `[acp] run` is read (and tested) again.
+        let echo = crate::adapter::tests::with_an_added_agent();
+        assert_eq!(
+            mark(echo, None, None),
+            "run \"echo-agent\" [\"--acp\", \"stdio\"]\n"
+        );
     }
 }

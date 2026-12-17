@@ -7,7 +7,7 @@
 // Desk). The sidebar column is a stand-in built from the shared row parts;
 // the real sidebar is not changed. Nothing leaves the page.
 import { DiamondIcon, FolderOpenIcon, PlayIcon } from "lucide-react";
-import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { createActions } from "../actions";
 import { SignInCommand } from "../settings/SignInCommand";
 import { AgentMark } from "../AgentMark";
@@ -21,11 +21,10 @@ import { HideBotFace } from "../components/bot-mark";
 import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-room";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
-import { botGlance, GlanceCrumb, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
+import { botGlance, GlanceCrumb, GlanceLine, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
 import { GlanceAutomations } from "../components/desk/glance-automations";
-import { GlanceConnections } from "../components/desk/glance-connections";
-import { AskBox } from "../ask/AskApp";
-import { ASK_WINDOW, type AskBundle, type AskUpdate } from "../hostAsk";
+import { AskBox, AskCard, AskHead } from "../ask/AskApp";
+import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked } from "../hostAsk";
 import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
 import { LineButton } from "../LinkSessions";
@@ -59,7 +58,7 @@ import { HIDE_FACE } from "../deskBots";
 import { SessionRow } from "../components/session-row";
 import { StatusMark } from "../components/status-mark";
 import { TooltipProvider } from "../components/ui/tooltip";
-import { outputKindOf, recordCard, threadLines, type DeskAgent, type DeskItem, type DeskJob, type DeskMention, type DeskQueuedMessage, type DeskOutput, type DeskSelection, type DeskSessionRef, type ThreadReadFailure, type WorkingPhase } from "../desk";
+import { outputKindOf, recordCard, threadLines, type DeskAgent, type DeskItem, type DeskJob, type DeskMention, type DeskQueuedMessage, type DeskOutput, type DeskSelection, type DeskSessionRef, type DeskTurnLine, type ThreadReadFailure, type WorkingPhase } from "../desk";
 import { commandRows, keepSent, mentionTree, type ComposerTray, type TrayFile } from "../deskComposer";
 import { useInterfaceTranslation } from "../i18n/client";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -69,7 +68,7 @@ import { useBrowserStore } from "../browserViews";
 import { DeskViewAreas } from "../ViewAreas";
 import { cn } from "../lib/utils";
 import { useShellStore } from "../store";
-import type { AccessConnection, DeskThreadRow, Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SessionThreadSection, SnapshotRest, ThreadChoice, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
+import type { Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SessionThreadSection, SnapshotRest, ThreadChoice, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
 import { agentAdapter } from "../agentAdapters";
 import type { ModelCatalog } from "../agentPicker";
 import { sessionBarSlots, switchCommand } from "../sessionInput";
@@ -116,9 +115,11 @@ export const DESK_SCENES = [
   { state: "command-unread", label: "/ 메뉴: 로그인이 필요해 목록을 못 읽음" },
   { state: "command-not-installed", label: "/ 메뉴: 이 컴퓨터에 설치되지 않음" },
   { state: "command-answers", label: "명령 답: 말 없이 끝난 명령 한 줄, Desk가 보내지 않는 명령" },
+  { state: "new-topic", label: "새 주제로 시작: 구분선, 그 뒤의 다음 메시지, 기본 대화에서 보내지 않은 재시작 명령" },
   { state: "composer-chips", label: "입력창 칩 · 보낸 말 칩 (B49)" },
   { state: "attachments", label: "첨부: 입력칸 타일, 20MB 넘는 파일, 올리는 중, 보낸 말 (desk-2-ui B41, B42)" },
-  { state: "ask-window", label: "단축키 작은 창: 읽는 중 · 고른 영역 · 권한 없음 · 칩 뺌 (mission-156 E1, Doop ①)" },
+  { state: "ask-window", label: "단축키 작은 창의 여덟 상태 · Mac (mission-156, Doop 리디자인 ②)" },
+  { state: "ask-window-windows", label: "단축키 작은 창의 여덟 상태 · Windows (mission-156, Doop 리디자인 ②)" },
   { state: "parts", label: "스레드 속 Hide 부품 (B26)" },
   { state: "pane", label: "터미널로 ⌘J, 나도 참여 중 (B35, B36)" },
   { state: "mission", label: "미션: 지도 + 워커 스레드 (B34)" },
@@ -489,13 +490,83 @@ const SCENE_BUNDLE: AskBundle = {
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "failed" },
 };
 
-/** The default bot's hotkey conversation, as 개요's `다른 곳에서 온 대화` lists it (mission-156, Doop ⑤). */
-const SCENE_HOTKEY = { number: 31, bot: "hide", source: "hotkey", title: "캘린더에 화 7시 저녁 넣기", unread: true, last_at_unix_ms: Date.now() - 60_000 } as DeskThreadRow;
+const SCENE_WORDS = "이 약속 캘린더에 넣어줘";
+const SCENE_ANSWER = "캘린더에 넣었어요. 12월 22일 화요일 오후 7시, 역 근처 식당이에요.";
+const SCENE_PICKED = "/state/attachments/6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c-0-메신저.png";
 
-const SCENE_CONNECTION: AccessConnection = { id: "scene-hermes", name: "Hermes", mode: { kind: "bot", bot: "hide" }, program: "/usr/local/bin/hermes", created_ms: 0, last_used_ms: Date.now() - 3 * 60_000, post_count: 4, agent_count: 0, mission_count: 0 };
+/** A messenger's window and a part of it as the press would have taken them, and its app's icon, drawn in the theme's own colours. */
+function sceneShots() {
+  const style = getComputedStyle(document.documentElement), color = (name: string) => style.getPropertyValue(name);
+  const draw = (width: number, height: number, type: string, paint: (on: CanvasRenderingContext2D) => void) => {
+    const canvas = document.createElement("canvas");
+    Object.assign(canvas, { width, height });
+    paint(canvas.getContext("2d")!);
+    return canvas.toDataURL(type);
+  };
+  const block = (on: CanvasRenderingContext2D, fill: string, x: number, y: number, width: number, height: number, round: number) => {
+    on.fillStyle = color(fill);
+    on.beginPath();
+    on.roundRect(x, y, width, height, round);
+    on.fill();
+  };
+  const talk = (on: CanvasRenderingContext2D, top: number, rows: number) => {
+    for (let at = 0; at < rows; at += 1) block(on, at % 3 === 1 ? "--selected" : "--raised", at % 3 === 1 ? 560 : 40, top + at * 84, at % 2 ? 300 : 420, 60, 24);
+  };
+  const base64 = (url: string) => url.slice(url.indexOf(",") + 1);
+  return {
+    window: base64(draw(900, 620, "image/jpeg", (on) => { block(on, "--card", 0, 0, 900, 620, 0); block(on, "--border", 0, 0, 900, 56, 0); talk(on, 90, 6); })),
+    region: base64(draw(900, 300, "image/jpeg", (on) => { block(on, "--card", 0, 0, 900, 300, 0); talk(on, 24, 3); })),
+    icon: draw(32, 32, "image/png", (on) => { block(on, "--primary", 0, 0, 32, 32, 8); block(on, "--primary-foreground", 8, 9, 16, 11, 5); }),
+  };
+}
+
+/** The small ask window in its eight states, in the order and words of Doop 리디자인 ② (mission-156 round 2). */
+function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
+  keepSent("6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c-0", "메신저.png", samplePicture());
+  const shots = useMemo(sceneShots, []);
+  const at = new Date().setHours(14, 14, 0, 0);
+  const pick = (over: Partial<AskPicked>): AskPicked => ({ session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "window", app: "메신저", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, bundle: null, failure: null, ...over });
+  const picture = (data: string): AskImage => ({ mime: "image/jpeg", data, width: 1, height: 1, area: [0, 0, 1, 1], scale: 1, source: "window", takenAt: 0, complete: true });
+  const read = (lines: number, data: string | null): AskBundle => ({ ...SCENE_BUNDLE, pieces: Array.from({ length: lines }, () => SCENE_BUNDLE.pieces[0]!), image: data === null ? null : picture(data) });
+  const mine: DeskItem = { kind: "user", id: 1, text: SCENE_WORDS, at_ms: at, mentions: [], attachments: [{ name: "메신저 · 고른 영역.jpg", bytes: 1, path: SCENE_PICKED }] };
+  const answer: DeskItem = { kind: "reply", id: 2, agent: "claude", text: SCENE_ANSWER, at_ms: at, state: "done", thought_ms: null, mentions: [], missions: [] };
+  const live = (text: string, lines: DeskTurnLine[] = []) => ({ text, lines, cut: 0, mentions: [], missions: [] });
+  // The steps an answer takes, drawn as the room draws them.
+  const call = (id: string, title: string, status: "completed" | "in_progress" = "completed"): DeskTurnLine => ({ kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: id, title, kind: "execute", status, rawInput: { command: title } } });
+  const steps: DeskTurnLine[] = [call("read", "hide app read"), { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "대화에서 날짜와 장소를 찾았어요." } } }, call("calendar", "gws calendar list")];
+  const region: Partial<AskPicked> = { target: { kind: "region", app: "메신저", title: "" }, bundle: read(3, shots.region) };
+  const states: { name: string; box: Partial<ComponentProps<typeof AskBox>>; talk?: Pick<ComponentProps<typeof DeskChat>, "items" | "live" | "working" | "named"> }[] = [
+    { name: "1 비어 있음", box: { update: pick({ bundle: read(24, shots.window) }) } },
+    { name: "2 쓰는 중", box: { update: pick(region), draft: SCENE_WORDS } },
+    { name: "3 창 읽는 중", box: { update: pick({ state: "reading", preview: picture(shots.window) }), draft: SCENE_WORDS, waiting: true, hint: "다 읽으면 보내요" } },
+    { name: "4 답 기다림", box: { talking: true }, talk: { items: [mine], live: live(""), working: { phase: "thinking", since: null } } },
+    { name: "5 답 쓰는 중", box: { talking: true }, talk: { items: [mine], live: live("다음 주 화요일 저녁 7시, 역 근처 식당으로 캘린더에", steps), working: { phase: "answering", since: null } } },
+    { name: "과정 보이기", box: { talking: true }, talk: { items: [mine], live: live("", [...steps, call("add", "gws calendar insert", "in_progress")]), working: { phase: "files", since: null } } },
+    { name: "6 답 끝", box: { talking: true }, talk: { items: [mine, answer] } },
+    { name: "7 읽지 못함", box: { update: pick({ state: "failed", failure: platform === "win32" ? "read" : "permission" }), draft: SCENE_WORDS } },
+    { name: "그림을 못 찍음", box: { update: pick({ bundle: read(24, null) }) } },
+    { name: "그림 없이 보냄", box: { talking: true }, talk: { items: [{ ...mine, attachments: [] }, answer], named: new Map([[1, "메신저 · 고른 영역"]]) } },
+    { name: "8 칩 지움", box: { talking: true, draft: "같은 날 오후 6시에 알림도 걸어줘" }, talk: { items: [answer] } },
+    { name: "로그인이 풀려 기다림", box: { talking: true, held: { words: "Claude Code 로그인이 풀렸어요 · 써 둔 말은 풀리면 가요", onOpen: noop } }, talk: { items: [mine] } },
+  ];
+  return (
+    <div className="grid grid-cols-4 items-start bg-card">
+      {states.map(({ name, box, talk }) => (
+        <div key={name} data-scene-state={name} style={{ width: ASK_WINDOW.width + CARD_SHADOW.side * 2 }}>
+          <p className="px-xl pt-lg text-subhead font-semibold text-foreground">{name}</p>
+          <AskCard platform={platform}>
+            <AskHead platform={platform} canOpen={talk !== undefined || Boolean(box.draft)} onMove={noop} onOpen={noop} onFold={noop} onClose={noop} />
+            {talk ? <div className="px-xs pt-sm pb-xs"><DeskChat size="window" jobs={{}} agents={[]} {...talk} {...CHAT_ACTIONS} /></div> : null}
+            <AskBox update={null} draft="" onChange={noop} onSend={noop} onRemove={noop} bar={<DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />} {...box} />
+          </AskCard>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; empty?: boolean }) {
-  const actions = useMemo(() => createActions(() => true), []);
+  const { t } = useInterfaceTranslation();
   const cards = Object.values(jobs).map((card, at) => ({ ...card, thread: 6 + at }));
   const files: DeskGlanceFile[] = [
     { ...OUTPUTS.compareLight, pane_id: jobs.gallery!.pane_id },
@@ -506,19 +577,15 @@ function SceneGlance({ jobs, empty = false }: { jobs: Record<string, DeskJob>; e
     ...[1, 2, 3, 4].map((at) => ({ ...OUTPUTS.light1, id: `light-${at}`, label: `light-${at}.png`, pane_id: jobs.gallery!.pane_id })),
   ].map((file, at) => ({ ...file, opened_at_unix_ms: Date.now() - (3 + at * 9) * 60_000 }));
   const glance = { files: empty ? [] : files } satisfies Pick<DeskGlance, "files">;
-  const titles = ["1.3.1 릴리스 준비됐어?", "Windows 설치 확인", "1.3.1 서명 확인", "TestFlight 빌드 번호 정리"];
-  const records = cards.flatMap(({ mission, project, thread }) => mission ? [{ ...mission, conductor: { thread: { thread } }, workspace_id: project.workspace_id ?? "", project: project.label }] : []);
-  const gathered = botGlance(glance, empty ? [] : cards, "hide", empty ? [] : records);
+  const gathered = botGlance(glance, empty ? [] : cards, "hide");
   return (
     <GlancePanel
       glance={gathered}
       week={<BotWeekLine read={{ state: "ready", week: null, failed: false }} onOpen={noop} />}
-      projects={sceneProjects(gathered)}
+      projects={sceneProjects()}
       start={empty ? <StartFolder projects={[{ id: "w-hide", label: "herdr-ide", path: "/Users/me/projects/herdr-ide" }]} error={null} onPick={noop} onAdd={noop} /> : null}
       automations={<GlanceAutomations automations={empty ? [] : sceneAutomations()} desk={null} onOpen={noop} newForm={null} onAction={noop} />}
-      connections={<GlanceConnections bot={{ id: "hide", face: { default: true, name: "Hide", look: null, photo: null } }} sources={empty ? [] : [SCENE_HOTKEY]} connections={empty ? [] : [SCENE_CONNECTION]} invites={[]} machine="Mac" own actions={actions} />}
-      threadLabel={(thread) => `#${thread} ${titles[thread % titles.length]}`}
-      onMission={noop}
+      lines={<><GlanceLine label={t("desk.threads.title")} count={12} onOpen={noop} /><GlanceLine label={t("ask.overview.titleNone")} count={empty ? null : 2} onOpen={noop} /></>}
       onFile={noop}
       onFold={noop}
     />
@@ -680,6 +747,19 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
       body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />)} />;
       break;
     }
+    case "new-topic": {
+      const items: DeskItem[] = [
+        { kind: "user", id: 90, text: "결제는 카드로 하고 청구서는 보내지 마", at_ms: now - 120_000, mentions: [] },
+        { kind: "reply", id: 91, agent: "claude", text: "카드 결제로 정리했어요. 청구서는 보내지 않을게요.", at_ms: now - 110_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+        { kind: "topic", id: 92, at_ms: now - 100_000 },
+        { kind: "user", id: 93, text: "다음 주 부산 여행 일정 짜 줘", at_ms: now - 60_000, mentions: [] },
+        { kind: "reply", id: 94, agent: "claude", text: "부산 2박 3일 일정을 짜 볼게요.", at_ms: now - 50_000, state: "done", thought_ms: null, mentions: [], missions: [] },
+        { kind: "user", id: 95, text: "/clear", at_ms: now - 10_000, mentions: [] },
+        { kind: "notice", id: 96, notice: "restart_in_room", agent: "claude", detail: null },
+      ];
+      body = <Room chat={chat(items, <ChatComposer selection={CLAUDE} />)} />;
+      break;
+    }
     case "composer-chips":
       body = <Room chat={chat(chipItems(now), <ChatComposer selection={CLAUDE} value={CHIP_TEXT} mentions={[CHIP_SESSION, CHIP_PROJECT]} />)} />;
       break;
@@ -700,21 +780,11 @@ export function DeskScene({ params }: { params: URLSearchParams }) {
         session={<ThreadColumn job={jobs.conductor!} updates={thread.updates} parts={thread.parts} draft="이 로그도 같이 봐 줘" files={[log]} />} />;
       break;
     }
-    case "ask-window": {
-      // Mission-156 E1 (Doop ①): the small window's box at its width, its chip in each state a pick goes through.
-      const pick = (state: "reading" | "ready" | "failed", kind: "window" | "region"): AskUpdate => ({ session: `${state}-${kind}`, picking: true, state, target: { kind, app: "카카오톡", title: "민지" }, bundle: state === "ready" ? SCENE_BUNDLE : null, failure: state === "failed" ? "permission" : null });
+    case "ask-window":
+    case "ask-window-windows":
       sidebar = null;
-      body = (
-        <div className="grid grid-cols-2 gap-xl p-xl">
-          {[pick("reading", "window"), pick("ready", "region"), pick("failed", "window"), null].map((update, index) => (
-            <div key={index} className="flex flex-col gap-sm rounded-lg border border-border bg-background p-sm" style={{ width: ASK_WINDOW.width }}>
-              <AskBox update={update} draft={index === 1 ? "캘린더에 넣어줘" : ""} platform="darwin" onChange={noop} onSend={noop} onRemove={noop} />
-            </div>
-          ))}
-        </div>
-      );
+      body = <AskWindowBoard platform={state === "ask-window" ? "darwin" : "win32"} />;
       break;
-    }
     case "rail-same": {
       const thread = railDeskThread(now);
       sidebar = null;
@@ -882,6 +952,13 @@ const BOT_PARENT_ITEMS: DeskItem[] = [
 ];
 
 /** The bot's question about one of its sessions, waiting. */
+/** Hide's own question before a step in another app that is hard to undo: a message, a form and a delete. */
+const CONFIRM_ASKS: DeskBotAsk[] = [
+  ["카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?\n\n내일 10시 회의 자료 올려 뒀어요.\n확인하고 의견 주세요!", "보내기"],
+  ["Chrome ‘시험 문의 양식’에서 ‘등록’ 버튼으로 이 내용을 제출할까요?\n\n이름: 김하나\n제목: 배송 날짜 문의\n내용: 금요일에 받을 수 있을까요?", "제출"],
+  ["Finder ‘여행 사진’에서 이 항목을 삭제할까요?\n\n해변 3.jpg · 2.4MB · 12월 3일", "삭제"],
+].map(([question, yes], at) => ({ kind: "ask", id: 101 + at, question: question!, choices: [yes!, "직접 할게요"], session: null, at_ms: 0, answer: null, screen: `s-1-${at}` }));
+
 const BOT_ASK: DeskBotAsk = {
   kind: "ask", id: 91, question: "record-now가 결제 화면 문구를 바꾸는 PR을 열었어요. 지금 머지할까요?", choices: ["머지", "리뷰 후 머지", "닫기"],
   session: { agent_id: "agent-3", pane_id: "w1:record-now", name: SESSIONS.recordNow.name }, at_ms: 0, answer: null,
@@ -912,6 +989,8 @@ function CardStates() {
         <h3 className="pt-sm text-micro text-muted-foreground">직접 답하기를 누르면 · 선택지 없이 물으면 처음부터 한 줄</h3>
         <DeskBotAskCard item={{ ...BOT_ASK, id: 92 }} onAnswer={() => Promise.resolve(true)} onSession={noop} defaultOwn="월요일 오전에 머지해 줘" />
         <DeskBotAskCard item={{ ...BOT_ASK, id: 93, choices: [], session: null, question: "배포 전에 확인할 사람이 있을까요?" }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
+        <h3 className="pt-sm text-micro text-muted-foreground">다른 앱에서 되돌리기 힘든 일: 무엇을 어디에, 함께 가는 글 전체, 그 일의 말과 직접 할게요</h3>
+        {CONFIRM_ASKS.map((item) => <div key={item.id} data-gallery-confirm={item.id}><DeskBotAskCard item={item} onAnswer={() => Promise.resolve(true)} /></div>)}
         <h3 className="pt-sm text-micro text-muted-foreground">답한 카드 · 봇이 다시 물어 바뀐 카드는 한 줄로 접힘</h3>
         <DeskBotAskCard item={{ ...BOT_ASK, id: 94, answer: { choice: 0, text: "머지", at_ms: 0, message: 95 } }} onAnswer={() => Promise.resolve(true)} onSession={noop} />
         <DeskBotAskCard item={{ ...BOT_ASK, id: 96, replaced: true, question: "이 폴더를 믿을지 세션 창에서 골라 주시겠어요?" }} onAnswer={() => Promise.resolve(true)} onSession={noop} />

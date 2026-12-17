@@ -75,6 +75,9 @@ pub fn next_action(code: &str) -> &'static str {
         "project_holds_home" | "workspace_create_refused_project_holds_home" => {
             "This folder is in a Git repository that holds your whole home folder; give a folder outside it"
         }
+        "outside_root" => {
+            "Choose a folder inside home that stays there when links are followed, on a local drive"
+        }
         "invalid_path" => "Check the path and its permissions, then retry",
         "workspace_create_refused_not_found" => "Check the path on that device: no folder is there",
         "workspace_create_refused_not_a_directory" => "Give a folder on that device, not a file",

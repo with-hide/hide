@@ -122,7 +122,7 @@ pub async fn serve(mut socket: WebSocket, mobile: Arc<Mobile>) {
     // The door answers only while the roads run (a phone paired, or the QR
     // window wanting a code), as the relay link does: no keys are made for
     // a caller when no phone could be served.
-    if !mobile.wanted() {
+    if !mobile.phone_roads_wanted() {
         refused("not_wanted");
         refuse(&mut socket, Refusal::DeviceOffline).await;
         return;
@@ -337,7 +337,7 @@ impl Mobile {
                 return;
             }
             (
-                inner.wanted(self.config.network),
+                inner.phone_roads_wanted(self.config.network),
                 inner.settings.serve.clone(),
             )
         };

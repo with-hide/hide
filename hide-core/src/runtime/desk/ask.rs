@@ -7,9 +7,12 @@
 
 use serde_json::{Value, json};
 
+use crate::agent_state::tally::phone::pathless;
 use crate::desk::thread_store::ThreadAsk;
 use crate::links::agent_asks::ThreadQuestion;
-use crate::model::{DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind};
+use crate::model::{
+    DeskAskAnswer, DeskAskSession, DeskItem, DeskThreadAskKind, ScreenAsk, ScreenConfirm,
+};
 use crate::runtime::Runtime;
 use crate::workspace_control::Caller;
 
@@ -71,6 +74,80 @@ impl Runtime {
         choices: &[String],
         session: Option<&str>,
     ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
+        self.desk_thread_ask_with(device, caller, question.trim(), choices, session, None)
+    }
+
+    /// Hide's question for using the screen (mission-156 takeover, T1):
+    /// the agent's `hide app` step came back `needs_physical`, and the
+    /// desktop host holds request `id` until the operator answers. It is
+    /// the caller's thread's question as `hide thread ask` puts one, so it
+    /// stands in Needs You and on the phone as any question does, with the
+    /// two answers the host's mini offers too: either answer settles both.
+    /// `line` is what the step will do, in the operator's language. With
+    /// `confirm` the step is one that is hard to undo: its card asks about
+    /// the act itself, holds everything that goes with it and offers the
+    /// act's own word in place of the allow, through the same answer path.
+    pub(crate) fn desk_thread_screen_ask_command(
+        &mut self,
+        device: &str,
+        caller: &str,
+        (id, host): (&str, &str),
+        ask: &ScreenAsk,
+    ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
+        let id = id.trim();
+        let confirm = ask.confirm.as_ref();
+        let line = ask.line.split_whitespace().collect::<Vec<_>>().join(" ");
+        if id.is_empty()
+            || id.len() > SCREEN_ID_MAX
+            || host.is_empty()
+            || host.len() > SCREEN_ID_MAX
+            || line.chars().count() > SCREEN_LINE_MAX
+            || confirm.is_some_and(|confirm| line.is_empty() || !confirm.valid())
+        {
+            return Err("invalid_request".into());
+        }
+        let language = ask.language.unwrap_or_else(|| self.interface_language());
+        let (title, allow, myself) = screen_ask_words(language);
+        if let Some(confirm) = confirm {
+            let choices = [confirm.yes.trim().to_owned(), myself.to_owned()];
+            let mut confirm = confirm.clone();
+            // A phone, and an outside connection, read a project's token
+            // without its path (`pathless`): where the words hold one, every
+            // screen says so, and the operator looks at this computer.
+            if pathless(&confirm.text) != confirm.text || pathless(&line) != line {
+                let hidden = screen_path_note(language);
+                confirm.note = format!("{} {hidden}", confirm.note.trim())
+                    .trim()
+                    .to_owned();
+            }
+            let question = confirm.question(&line);
+            return self.desk_thread_ask_with(
+                device,
+                caller,
+                &question,
+                &choices,
+                None,
+                Some((id, host)),
+            );
+        }
+        let question = if line.is_empty() {
+            title.to_owned()
+        } else {
+            format!("{title} {line}")
+        };
+        let choices = [allow.to_owned(), myself.to_owned()];
+        self.desk_thread_ask_with(device, caller, &question, &choices, None, Some((id, host)))
+    }
+
+    fn desk_thread_ask_with(
+        &mut self,
+        device: &str,
+        caller: &str,
+        question: &str,
+        choices: &[String],
+        session: Option<&str>,
+        screen: Option<(&str, &str)>,
+    ) -> Result<(Value, Option<crate::latest_file::Written>), String> {
         let Caller::Desk { grant } = Caller::parse(caller) else {
             return Err("desk_ask_not_bot".into());
         };
@@ -78,7 +155,9 @@ impl Runtime {
             return Err("desk_not_running".into());
         }
         let thread = self.desk_grant_thread(grant).ok_or("desk_not_running")?;
-        let question = question.trim();
+        if self.desk.threads.retry_full_history(thread) {
+            return Err("desk_ask_unsaved".into());
+        }
         let session = match session {
             Some(pane) => {
                 let work = self
@@ -104,6 +183,9 @@ impl Runtime {
             return Err("thread_not_found".into());
         };
         let waiting = line.ask.take();
+        // A screen question the new one takes the place of is answered no
+        // (the agent asks something else first), so its step never runs.
+        let replaced_screen = waiting.as_ref().and_then(|waiting| waiting.screen.clone());
         if let Some(waiting) = &waiting {
             line.unfold(waiting.item);
         }
@@ -128,10 +210,22 @@ impl Runtime {
             at_ms: crate::links::now_ms(),
             answer: None,
             replaced: false,
+            screen: screen.map(|(id, _)| id.to_owned()),
         };
-        line.ask = ThreadAsk::of(&card);
+        line.ask = ThreadAsk::of(&card).map(|ask| ThreadAsk {
+            screen_host: screen.map(|(_, host)| host.to_owned()),
+            ..ask
+        });
         body.conversation.push(card);
         self.desk_mark_item(thread, id);
+        if let Some(id) = replaced_screen {
+            self.desk_screen_settled(crate::model::ScreenAnswer {
+                id,
+                thread,
+                allow: false,
+                how: "replaced",
+            });
+        }
         let written = self.desk.threads.changed_written(thread);
         self.desk_changed();
         Ok((json!({"thread": thread, "item": id}), written))
@@ -148,7 +242,7 @@ impl Runtime {
         thread: u64,
         text: &str,
         message: u64,
-        way: Option<crate::model::DeskAnswerWay>,
+        (answered_way, on_card): (Option<crate::model::DeskAnswerWay>, bool),
         surface: Option<crate::product_analytics::ActiveSurface>,
         author: crate::model::DeskThreadOpener,
     ) -> Option<String> {
@@ -165,6 +259,7 @@ impl Runtime {
             .find(|item| item.id() == ask.item);
         let mut named = None;
         let mut chose = false;
+        let mut chosen = None;
         if let Some(DeskItem::Ask {
             choices,
             answer,
@@ -175,11 +270,12 @@ impl Runtime {
             named = session.as_ref().map(|session| session.name.clone());
             // Words of the operator's own stay theirs, even when they spell
             // a choice; a window that does not say is read by the words.
-            let choice = (way != Some(crate::model::DeskAnswerWay::Direct))
+            let choice = (answered_way != Some(crate::model::DeskAnswerWay::Direct))
                 .then(|| choices.iter().position(|choice| choice == text))
                 .flatten()
                 .and_then(|at| u32::try_from(at).ok());
             chose = choice.is_some();
+            chosen = choice;
             *answer = Some(DeskAskAnswer {
                 choice,
                 text: text.to_owned(),
@@ -209,6 +305,22 @@ impl Runtime {
                 .threads
                 .after_next_index(Box::new(move || sink.capture(event)));
         }
+        // Hide's own screen question: the desktop host holding the request
+        // runs its step only on `허락` pressed on this card (its number and a
+        // choice, from the card, Needs You, the phone or the mini); a reply
+        // in the box, an outside connection's reply or the operator's own
+        // words, whatever they spell, decline it (mission-156 takeover).
+        if let Some(id) = ask.screen.clone() {
+            let pressed = on_card
+                && answered_way == Some(crate::model::DeskAnswerWay::Choice)
+                && matches!(author, crate::model::DeskThreadOpener::Operator { .. });
+            self.desk_screen_settled(crate::model::ScreenAnswer {
+                id,
+                thread,
+                allow: pressed && chosen == Some(0),
+                how: if pressed { "choice" } else { "words" },
+            });
+        }
         let about = ask
             .pane()
             .map(str::to_owned)
@@ -236,6 +348,170 @@ impl Runtime {
     }
 }
 
+impl Runtime {
+    /// Tells the desktop host how screen request `answer.id` settled, once
+    /// the index holding the answer is on disk; nothing when no host listens.
+    pub(super) fn desk_screen_settled(&self, answer: crate::model::ScreenAnswer) {
+        if let Some(sink) = self.screen_answers.clone() {
+            self.desk
+                .threads
+                .after_next_index(Box::new(move || sink(answer)));
+        }
+    }
+
+    /// Takes down the screen questions still waiting whose requests no
+    /// desktop host instance in `live` (`hided`'s marks) holds
+    /// (`Core::desk_withdraw_screen_asks`): their host quit or crashed, so an
+    /// answer could run nothing.
+    /// Each card waits no more, as one a newer question replaced does. How
+    /// many went.
+    pub(crate) fn desk_withdraw_screen_asks(&mut self, live: &[String], before_ms: u64) -> usize {
+        // A question stays while the host instance that holds its request
+        // still runs here (`screen_host`), so a host that went takes down
+        // only its own questions, never a running one's, and a new host on
+        // a reused process id none of an old one's; only a question asked
+        // before `live` was read can go, so a host that registered after
+        // keeps its own (review S7).
+        let waiting: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| {
+                line.ask.as_ref().is_some_and(|ask| {
+                    ask.screen.is_some()
+                        && ask.at_ms < before_ms
+                        && !ask
+                            .screen_host
+                            .as_ref()
+                            .is_some_and(|host| live.contains(host))
+                })
+            })
+            .map(|line| line.number)
+            .collect();
+        self.desk_withdraw_screen_lines(&waiting)
+    }
+
+    /// Takes down screen request `id`'s question while it waits: the
+    /// desktop host no longer holds that request (it ended it, or never
+    /// heard of it), so an answer could run nothing (review S5, S6).
+    pub(crate) fn desk_withdraw_screen_ask(&mut self, id: &str) -> usize {
+        let waiting: Vec<u64> = self
+            .desk
+            .threads
+            .lines()
+            .filter(|line| {
+                line.ask
+                    .as_ref()
+                    .is_some_and(|ask| ask.screen.as_deref() == Some(id))
+            })
+            .map(|line| line.number)
+            .collect();
+        self.desk_withdraw_screen_lines(&waiting)
+    }
+
+    fn desk_withdraw_screen_lines(&mut self, waiting: &[u64]) -> usize {
+        for &thread in waiting {
+            if let Some(line) = self.desk.threads.line_mut(thread)
+                && let Some(ask) = line.ask.take()
+            {
+                line.unfold(ask.item);
+            }
+            self.desk.threads.changed(thread);
+        }
+        if !waiting.is_empty() {
+            crate::diagnostic!(json!({
+                "component": "desk",
+                "kind": "desk.screen_asks_withdrawn",
+                "count": waiting.len(),
+            }));
+            self.desk_changed();
+        }
+        waiting.len()
+    }
+
+    /// Where a settled screen question goes (`Core::on_screen_answer`).
+    pub(crate) fn set_screen_answers(
+        &mut self,
+        sink: Option<std::sync::Arc<dyn Fn(crate::model::ScreenAnswer) + Send + Sync>>,
+    ) {
+        self.screen_answers = sink;
+    }
+}
+
+impl ScreenConfirm {
+    fn valid(&self) -> bool {
+        let yes = self.yes.trim();
+        !yes.is_empty()
+            && yes.chars().count() <= SCREEN_YES_MAX
+            && self.note.chars().count() <= SCREEN_LINE_MAX
+            && !self.note.contains('\n')
+            && self.text.chars().count() <= SCREEN_TEXT_MAX
+    }
+
+    /// The card's question: the line and the note first, then, after one
+    /// empty line, the words as they are, which every screen draws apart
+    /// (`askedParts`, `web/src/components/desk/bot-ask-card.tsx`).
+    fn question(&self, line: &str) -> String {
+        let mut question = line.to_owned();
+        if !self.note.trim().is_empty() {
+            question.push('\n');
+            question.push_str(self.note.trim());
+        }
+        if !self.text.is_empty() {
+            question.push_str("\n\n");
+            question.push_str(&self.text);
+        }
+        question
+    }
+}
+
+/// The longest word of a confirmation's button, in characters.
+const SCREEN_YES_MAX: usize = 40;
+/// The most characters of the words a confirmation card holds: the desktop
+/// host cuts them at 16,000 and says so (`FINAL_TEXT_MAX`), the boxes' names
+/// beside them.
+const SCREEN_TEXT_MAX: usize = 20_000;
+/// The longest screen request id the desktop host hands in.
+const SCREEN_ID_MAX: usize = 64;
+/// The longest line of what a screen step will do, in characters.
+const SCREEN_LINE_MAX: usize = 200;
+
+/// The screen question's title and its two answers (Doop ③): allow, or the
+/// operator does the step themselves.
+fn screen_ask_words(
+    language: crate::model::InterfaceLanguage,
+) -> (&'static str, &'static str, &'static str) {
+    use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
+    match language {
+        Korean => ("화면 잠깐 써도 될까요?", "허락", "직접 할게요"),
+        Japanese => ("画面を少し使ってもいいですか？", "許可", "自分でやります"),
+        SimplifiedChinese => ("可以借用一下屏幕吗？", "允许", "我自己来"),
+        English => (
+            "May Hide use your screen for a moment?",
+            "Allow",
+            "I'll do it",
+        ),
+    }
+}
+
+/// What a confirmation card says when its words hold a project's token,
+/// whose path a phone is never sent.
+fn screen_path_note(language: crate::model::InterfaceLanguage) -> &'static str {
+    use crate::model::InterfaceLanguage::{English, Japanese, Korean, SimplifiedChinese};
+    match language {
+        Korean => {
+            "폰에서는 글 속 @project 표시의 경로를 가리고 보여 줘요. 이 컴퓨터에서 확인해 주세요."
+        }
+        Japanese => {
+            "スマートフォンでは文中の@projectのパスを隠して表示します。このパソコンで確認してください。"
+        }
+        SimplifiedChinese => "手机上会隐藏文中 @project 的路径。请在这台电脑上确认。",
+        English => {
+            "A phone shows the @project in this text without its path. Check it on this computer."
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use serde_json::{Value, json};
@@ -245,7 +521,7 @@ mod tests {
     use super::super::tests::{event, listed, opened, send, sent};
     use super::super::thread_call::tests::{call, rows, started};
     use crate::desk::AdapterId;
-    use crate::model::{DeskItem, DeskThreadAskKind, DeskThreadState};
+    use crate::model::{DeskItem, DeskThreadAskKind, DeskThreadState, ScreenAsk};
     use crate::runtime::Runtime;
     use crate::workspace_control::desk_caller_id;
 
@@ -271,6 +547,35 @@ mod tests {
             .find(|item| matches!(item, DeskItem::Ask { .. }))
             .cloned()
             .expect("the card")
+    }
+
+    /// Mission-163, C6: another agent chosen for a thread leaves its bot's
+    /// question where it is, on the thread's number: the card waits, the
+    /// thread still asks, and its answer goes as the thread's next message.
+    #[test]
+    fn a_bots_question_stays_its_threads_across_a_switch_of_agent() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "merge when green"})
+        ));
+        let (tag, _) = bot.sends().pop().expect("the turn went");
+        let caller = desk_caller_id(bot.grant);
+        ask_as(
+            &mut bot.runtime,
+            &caller,
+            &["Merge", "Not yet"],
+            Some(CHILD_PANE),
+        )
+        .unwrap();
+        ended(&mut bot.runtime, 0, tag);
+        let before = bot.asks();
+        assert!(!before.is_empty());
+        bot.runtime.test_thread_switch(1, AdapterId::PI);
+        assert_eq!(bot.asks(), before, "the card waits on the thread");
+        assert_eq!(bot.state(), DeskThreadState::Asking);
     }
 
     /// B18, B46: the bot's question is a card in its thread and one bot
@@ -326,6 +631,397 @@ mod tests {
             unreachable!()
         };
         assert_eq!(answer.map(|answer| answer.choice), Some(Some(0)));
+    }
+
+    /// Mission-156 takeover T1: Hide's screen question stands as the
+    /// thread's question, in the operator's language, with the request the
+    /// desktop's mini binds to; the choice pressed anywhere reaches the
+    /// agent as its next message, and a bad request is refused.
+    #[test]
+    fn a_screen_question_waits_as_the_threads_question_with_its_request() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        bot.runtime.snapshot.ui_state.interface_language = None;
+        bot.runtime
+            .set_system_language(Some(crate::model::InterfaceLanguage::English));
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "검색 눌러줘"})
+        ));
+        let (tag, _) = bot.sends().pop().expect("the turn went");
+        let caller = desk_caller_id(bot.grant);
+        let node = bot.runtime.node.as_str().to_owned();
+        for (id, line) in [("", "x"), (&"p".repeat(65)[..], "x")] {
+            assert_eq!(
+                bot.runtime
+                    .desk_thread_screen_ask_command(
+                        &node,
+                        &caller,
+                        (id, "41.1"),
+                        &ScreenAsk {
+                            line: line.into(),
+                            ..Default::default()
+                        }
+                    )
+                    .map(|_| ()),
+                Err("invalid_request".into())
+            );
+        }
+        let asked = bot
+            .runtime
+            .desk_thread_screen_ask_command(
+                &node,
+                &caller,
+                ("p-1", "41.1"),
+                &ScreenAsk {
+                    line: "카카오톡 '검색'을 직접 눌러야 해요".into(),
+                    language: Some(crate::model::InterfaceLanguage::Korean),
+                    confirm: None,
+                },
+            )
+            .map(|(asked, _)| asked["thread"].clone());
+        assert_eq!(asked, Ok(json!(1)));
+        ended(&mut bot.runtime, 0, tag);
+        let DeskItem::Ask {
+            question,
+            choices,
+            screen,
+            ..
+        } = the_ask(&bot.items())
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            question,
+            "화면 잠깐 써도 될까요? 카카오톡 '검색'을 직접 눌러야 해요"
+        );
+        assert_eq!(choices, ["허락", "직접 할게요"]);
+        assert_eq!(screen.as_deref(), Some("p-1"));
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "허락"})));
+        let sends = bot.sends();
+        assert_eq!(sends.len(), 1, "the answer woke the bot: {sends:?}");
+        assert!(sends[0].1.ends_with("허락"), "{}", sends[0].1);
+        let DeskItem::Ask { answer, screen, .. } = the_ask(&bot.items()) else {
+            unreachable!()
+        };
+        assert_eq!(answer.map(|answer| answer.choice), Some(Some(0)));
+        assert_eq!(
+            screen.as_deref(),
+            Some("p-1"),
+            "the answered card keeps its request"
+        );
+    }
+
+    /// A step that is hard to undo stands as the thread's question with
+    /// everything that goes with it exactly as it is, offers the act's own
+    /// word and the operator doing it themselves, shows Needs You its line
+    /// alone, and only that word pressed on the card allows it.
+    #[test]
+    fn a_hard_to_undo_step_is_asked_with_its_whole_text_and_its_own_word() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        // With no explicit choice the desktop and daemon can resolve different locales.
+        bot.runtime.snapshot.ui_state.interface_language = None;
+        bot.runtime
+            .set_system_language(Some(crate::model::InterfaceLanguage::English));
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = heard.clone();
+        bot.runtime
+            .set_screen_answers(Some(std::sync::Arc::new(move |answer| {
+                into.lock().unwrap().push(answer);
+            })));
+        let caller = desk_caller_id(bot.grant);
+        let node = bot.runtime.node.as_str().to_owned();
+        let confirm: crate::model::ScreenConfirm = serde_json::from_value(json!({
+            "text": "첫 줄\n\n  둘째 줄 ",
+            "note": "글을 전부 읽지 못했어요.",
+            "yes": "보내기",
+        }))
+        .unwrap();
+        let line = "카카오톡 ‘나와의 채팅’에 이 글을 보낼까요?";
+        let ask = |runtime: &mut Runtime, line: &str, confirm: &crate::model::ScreenConfirm| {
+            runtime
+                .desk_thread_screen_ask_command(
+                    &node,
+                    &caller,
+                    ("s-1-a", "41.1"),
+                    &ScreenAsk {
+                        line: line.into(),
+                        language: Some(crate::model::InterfaceLanguage::Korean),
+                        confirm: Some(confirm.clone()),
+                    },
+                )
+                .map(|_| ())
+        };
+        for bad in [
+            crate::model::ScreenConfirm {
+                yes: " ".into(),
+                ..confirm.clone()
+            },
+            crate::model::ScreenConfirm {
+                text: "가".repeat(super::SCREEN_TEXT_MAX + 1),
+                ..confirm.clone()
+            },
+        ] {
+            assert_eq!(
+                ask(&mut bot.runtime, line, &bad),
+                Err("invalid_request".into())
+            );
+        }
+        assert_eq!(
+            ask(&mut bot.runtime, "", &confirm),
+            Err("invalid_request".into())
+        );
+        ask(&mut bot.runtime, line, &confirm).unwrap();
+        let DeskItem::Ask {
+            id: card,
+            question,
+            choices,
+            ..
+        } = the_ask(&bot.items())
+        else {
+            unreachable!()
+        };
+        assert_eq!(
+            question,
+            format!("{line}\n글을 전부 읽지 못했어요.\n\n첫 줄\n\n  둘째 줄 ")
+        );
+        assert_eq!(choices, ["보내기", "직접 할게요"]);
+        assert_eq!(bot.asks(), [DeskThreadAskKind::Bot { line: line.into() }]);
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "보내기", "ask": card, "way": "choice"})
+        ));
+        assert!(send(
+            &mut bot.runtime,
+            Some(1),
+            json!({"text": "and then?"})
+        ));
+        assert_eq!(
+            heard
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|answer| answer.allow)
+                .collect::<Vec<_>>(),
+            [true]
+        );
+    }
+
+    /// Words that hold a project's token reach a phone without its path, so
+    /// the card itself says that what a phone shows is not all of it.
+    #[test]
+    fn a_card_whose_words_a_phone_shows_otherwise_says_so() {
+        for (text, told) in [
+            ("경로는 @project(/a/b b) 예요", true),
+            ("닫지 않은 @project(/a/b", true),
+            ("그냥 글", false),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            bot.runtime.snapshot.ui_state.interface_language = Some(json!("ko"));
+            let caller = desk_caller_id(bot.grant);
+            let node = bot.runtime.node.as_str().to_owned();
+            let confirm = crate::model::ScreenConfirm {
+                text: text.into(),
+                note: String::new(),
+                yes: "보내기".into(),
+            };
+            bot.runtime
+                .desk_thread_screen_ask_command(
+                    &node,
+                    &caller,
+                    ("s-1-a", "41.1"),
+                    &ScreenAsk {
+                        line: "보낼까요?".into(),
+                        language: None,
+                        confirm: Some(confirm),
+                    },
+                )
+                .unwrap();
+            let DeskItem::Ask { question, .. } = the_ask(&bot.items()) else {
+                unreachable!()
+            };
+            assert_eq!(question.contains("경로를 가리고"), told, "{question}");
+            assert!(question.ends_with(text), "this computer shows it as it is");
+        }
+    }
+
+    /// What every agent is told about a step that is hard to undo: Hide
+    /// confirms its own, `--final` adds one, and through an app's own
+    /// command the agent asks once itself.
+    #[test]
+    fn the_hotkey_prompt_says_how_a_hard_to_undo_step_goes() {
+        let prompt = crate::runtime::desk::with_context("보내줘", "field @s1:e2");
+        for phrase in [
+            "simply press its button",
+            "needs_confirm",
+            "`--final`",
+            "saying `done` once Hide pressed it",
+            "through a command or a connection ask the operator once",
+        ] {
+            assert!(prompt.contains(phrase), "missing {phrase:?} in:\n{prompt}");
+        }
+    }
+
+    /// Mission-156 takeover review O3: the desktop host learns how its
+    /// screen request settled from the core, once: 허락 allows, any other
+    /// answer (the other choice or the operator's own words) declines, and
+    /// the agent asking something else first declines it too.
+    #[test]
+    fn a_screen_question_tells_the_host_how_it_settled() {
+        use crate::model::ScreenAnswer;
+        let settled = |id: &str, allow, how| ScreenAnswer {
+            id: id.into(),
+            thread: 1,
+            allow,
+            how,
+        };
+        // Review S1 (astra): only 허락 pressed on this card allows; the same
+        // words typed in the box decline.
+        for (answer, pressed, expected) in [
+            ("허락", true, settled("p-1", true, "choice")),
+            ("직접 할게요", true, settled("p-1", false, "choice")),
+            ("허락", false, settled("p-1", false, "words")),
+            ("잠깐만", false, settled("p-1", false, "words")),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let mut bot = Bot::new(root.path());
+            bot.runtime.snapshot.ui_state.interface_language = Some(json!("ko"));
+            let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+            let into = heard.clone();
+            bot.runtime
+                .set_screen_answers(Some(std::sync::Arc::new(move |answer| {
+                    into.lock().unwrap().push(answer);
+                })));
+            let caller = desk_caller_id(bot.grant);
+            let node = bot.runtime.node.as_str().to_owned();
+            bot.runtime
+                .desk_thread_screen_ask_command(
+                    &node,
+                    &caller,
+                    ("p-1", "41.1"),
+                    &ScreenAsk::default(),
+                )
+                .unwrap();
+            assert!(
+                heard.lock().unwrap().is_empty(),
+                "nothing settles before an answer"
+            );
+            let DeskItem::Ask { id: card, .. } = the_ask(&bot.items()) else {
+                unreachable!()
+            };
+            let reply = if pressed {
+                json!({"text": answer, "ask": card, "way": "choice"})
+            } else {
+                json!({"text": answer})
+            };
+            assert!(send(&mut bot.runtime, Some(1), reply));
+            assert!(send(
+                &mut bot.runtime,
+                Some(1),
+                json!({"text": "and then?"})
+            ));
+            assert_eq!(*heard.lock().unwrap(), [expected], "{answer} {pressed}");
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let heard = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = heard.clone();
+        bot.runtime
+            .set_screen_answers(Some(std::sync::Arc::new(move |answer| {
+                into.lock().unwrap().push(answer);
+            })));
+        let caller = desk_caller_id(bot.grant);
+        let node = bot.runtime.node.as_str().to_owned();
+        bot.runtime
+            .desk_thread_screen_ask_command(&node, &caller, ("p-2", "41.1"), &ScreenAsk::default())
+            .unwrap();
+        ask_as(&mut bot.runtime, &caller, &["Merge"], None).unwrap();
+        assert!(send(&mut bot.runtime, Some(1), json!({"text": "Merge"})));
+        assert_eq!(*heard.lock().unwrap(), [settled("p-2", false, "replaced")]);
+    }
+
+    /// Mission-156 takeover review O3: once the desktop host that held a
+    /// screen request quit or started again, its question waits no more,
+    /// so Needs You and the phone keep no question an answer could not run;
+    /// the agent's own question stays.
+    #[test]
+    fn a_screen_question_goes_when_its_host_went() {
+        let root = tempfile::tempdir().unwrap();
+        let mut bot = Bot::new(root.path());
+        let caller = desk_caller_id(bot.grant);
+        let node = bot.runtime.node.as_str().to_owned();
+        bot.runtime
+            .desk_thread_screen_ask_command(
+                &node,
+                &caller,
+                ("s-41-a", "41.1"),
+                &ScreenAsk::default(),
+            )
+            .unwrap();
+        assert_eq!(bot.state(), DeskThreadState::Asking);
+        // Verify O-V5: read, it stays a turn until answered, as a call does.
+        let DeskItem::Ask { id: card, .. } = the_ask(&bot.items()) else {
+            unreachable!()
+        };
+        assert!(event(
+            &mut bot.runtime,
+            "desk_thread_seen",
+            json!({"thread": 1, "through": card})
+        ));
+        assert_eq!(
+            (bot.asks().len(), bot.resting().len()),
+            (1, 0),
+            "read, Hide's screen question stays in 내 차례"
+        );
+        // Review S7 (astra): while its host runs, another host's coming or
+        // going takes nothing of its question.
+        let live = |hosts: &[&str]| {
+            hosts
+                .iter()
+                .map(|host| (*host).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            bot.runtime
+                .desk_withdraw_screen_asks(&live(&["41.1", "4.1"]), u64::MAX),
+            0
+        );
+        // A question asked after the hosts were read stays: its host may
+        // have registered since.
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[], 0), 0);
+        // A new host on the same process id is another instance.
+        assert_eq!(
+            bot.runtime
+                .desk_withdraw_screen_asks(&live(&["41.2", "4.1"]), u64::MAX),
+            1
+        );
+        assert!(bot.asks().is_empty());
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[], u64::MAX), 0);
+
+        ask_as(&mut bot.runtime, &caller, &["Merge"], None).unwrap();
+        assert_eq!(bot.runtime.desk_withdraw_screen_asks(&[], u64::MAX), 0);
+        assert_eq!(bot.asks().len(), 1, "the agent's own question stays");
+
+        // Review S5, S6: a request its running host no longer holds takes
+        // its question down by its id, and no other.
+        bot.runtime
+            .desk_thread_screen_ask_command(
+                &node,
+                &caller,
+                ("s-41-b", "41.1"),
+                &ScreenAsk::default(),
+            )
+            .unwrap();
+        assert_eq!(bot.runtime.desk_withdraw_screen_ask("s-41-x"), 0);
+        assert_eq!(bot.runtime.desk_withdraw_screen_ask("s-41-b"), 1);
+        assert!(bot.asks().is_empty());
     }
 
     /// PRD Hide Bot 2 B52: a bot's question card answered counts once, by
@@ -893,7 +1589,7 @@ mod tests {
             pane_id: CHILD_PANE.into(),
             title: "child-fix".into(),
             device_id: None,
-            since_unix_ms: Some(3),
+            since_unix_ms: Some(3_000),
             own: true,
         });
     }
@@ -933,7 +1629,7 @@ mod tests {
         let page = super::super::tests::page(&bot.runtime);
         let first = page.question.map(|ask| ask.ask);
         assert_eq!(first, bot.asks().first().cloned(), "the sign-in first");
-        assert!(!page.question_folds);
+        assert!(page.question_folds);
         assert_eq!(page.held_question.map(|ask| ask.id), Some(id.clone()));
 
         assert!(fold(&mut bot, &id, "dismissed"));
@@ -967,11 +1663,11 @@ mod tests {
         assert_eq!(bot.state(), DeskThreadState::Asking);
     }
 
-    /// Review round 1, O1: what a session waits on a person for is a call,
-    /// no question: it stays in 내 차례 and in the tray, read or not
-    /// (with-hide/hide#3838), is not on the bot's list, and does not fold.
+    /// What a session waits on a person for stays in 내 차례 and in the tray
+    /// when read (with-hide/hide#3838), is not on the bot's list, and folds
+    /// with `×` (`dismissed`) until brought back with `되돌리기` (`open`).
     #[test]
-    fn a_step_its_session_waits_on_is_no_question_to_fold() {
+    fn a_step_its_session_waits_on_stays_until_folded_and_reopens() {
         let root = tempfile::tempdir().unwrap();
         let mut bot = Bot::new(root.path());
         bot.row(sign_in);
@@ -979,11 +1675,27 @@ mod tests {
         seen(&mut bot);
         assert!(signing_in(&bot), "read, it stays");
         let page = super::super::tests::page(&bot.runtime);
-        assert_eq!(page.question.map(|ask| ask.id).as_deref(), Some("desk:1:3"));
-        assert!(!page.question_folds);
+        assert_eq!(
+            page.question.map(|ask| ask.id).as_deref(),
+            Some("desk:1:3000")
+        );
+        assert!(page.question_folds);
         assert_eq!(given(&bot), None);
-        assert!(!fold(&mut bot, "desk:1:3", "dismissed"));
+
+        assert!(fold(&mut bot, "desk:1:3000", "dismissed"));
+        assert!(bot.asks().is_empty());
+        assert!(bot.resting().is_empty());
+        assert_eq!(super::super::tests::page(&bot.runtime).question, None);
+
+        assert!(fold(&mut bot, "desk:1:3000", "open"));
         assert!(signing_in(&bot));
+        assert_eq!(
+            super::super::tests::page(&bot.runtime)
+                .question
+                .map(|ask| ask.id)
+                .as_deref(),
+            Some("desk:1:3000")
+        );
     }
 
     /// Review round 1 (`desk_answer_ask`), decided: a folded question is

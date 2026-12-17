@@ -95,6 +95,12 @@ impl Runtime {
             let Some(temporary) = &registration.temporary else {
                 continue;
             };
+            // A guest may have joined a project opened by any agent here.
+            // Only this machine's rows need the daemon's complete first
+            // list. A device has its own session and no guest panes here.
+            if !self.guests_resumed && registration.device_id == self.node.as_str() {
+                continue;
+            }
             let Some(workspace) = self
                 .catalog_workspaces()
                 .find(|workspace| workspace.id == registration.id)
@@ -122,7 +128,18 @@ impl Runtime {
                 .iter()
                 .flat_map(|checkout| &checkout.tabs)
                 .any(|tab| !tab.panes.is_empty());
-            match (&temporary.opener, registered || open) {
+            // A supervised child on a paired machine runs in its guest's
+            // node. Its pane is reported by the tap, not our own engine.
+            let guest = registration.device_id == self.node.as_str()
+                && self
+                    .snapshot
+                    .navigator
+                    .guest_panes
+                    .iter()
+                    .flat_map(|guest| &guest.panes)
+                    .filter_map(|pane| pane.folder.as_deref())
+                    .any(|path| roots.iter().any(|root| holds(root, path)));
+            match (&temporary.opener, registered || open || guest) {
                 (Some(_), true) => started.push(registration.id.clone()),
                 (_, true) => {}
                 (Some(opener), false) if live(opener) => {}

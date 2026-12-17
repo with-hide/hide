@@ -3,14 +3,16 @@
 // can stay dimmed under the unreachable line (B23); the detail keeps the
 // agent it opened by id, never by name (D-17).
 
+import { standingFolds, type QuestionFolds } from "../deskBoxes";
 import type { ComposerFile, FileNotice } from "./uploads";
 import { useMemo } from "react";
 import { create } from "zustand";
 import { setAgentCopies } from "../agentAdapters";
 import type { PressedAnswer } from "../missionAnswer";
-import type { InputQueue, ThreadLeftover } from "../snapshot";
+import type { DeskAgentId, InputQueue, ThreadLeftover } from "../snapshot";
+import type { DeskQuote } from "../deskQuote";
 import type { NoticeStanding, PhoneNotices } from "./protocol";
-import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
+import type { AgentGroup, AgentKey, AutomationAction, Conversation, DetailTab, DetailView, LookRow, Notice, Notifications, OtherMachine, PhoneAgent, PhoneAsk, PhoneDevice, PhoneAutomation, PhoneItem, PhoneMission, PhonePr, PhonePrFeedback, PhonePrProject, PhoneThreadPage, PhoneThreadRow, QuickKey, Refusal, RowsState, Running, ServerFrame, StartCatalog } from "./protocol";
 import { askOf, askThread, keyTag, listedAgents, mergeConversation, missionsOnWire, ownListedOf, sameKey, type OwnListed } from "./protocol";
 import { resultContent, type LookContent } from "./lookContent";
 import { holds, prHostOf, prOf, type MergeConfirm } from "./prModel";
@@ -46,9 +48,18 @@ export type PhonePlace =
   | { kind: "mission"; id: string }
   | { kind: "pr"; key: string }
   | { kind: "automation"; id: string }
+  | BotPlace
+  | { kind: "agent"; key: AgentKey; view: DetailTab; offList?: string; under: Exclude<PhonePlace, { kind: "agent" }> };
+
+/**
+ * A page of a bot, one at a time (contract B21 on the phone): its lasting conversation, a thread, a new thread written from message
+ * `item` of the conversation and not sent yet, and the bot's threads.
+ */
+export type BotPlace =
   | { kind: "bot"; id: string }
   | { kind: "thread"; bot: string; thread: number }
-  | { kind: "agent"; key: AgentKey; view: DetailTab; offList?: string; under: Exclude<PhonePlace, { kind: "agent" }> };
+  | { kind: "start"; bot: string; item: number }
+  | { kind: "threads"; bot: string };
 
 /** The most screens the back record keeps; past it the oldest is dropped, so a long walk across tabs never grows it without end. */
 export const BACK_TRAIL_CAP = 16;
@@ -71,9 +82,14 @@ export type BotPage = {
   olderReading: boolean;
   olderFailed: boolean;
 };
+
+/** What a bot's box holds besides its files: the words, the message they answer, and the agent picked to go on with while its own is blocked (contract, Q-5). */
+export type BotDraft = { text: string; quote?: DeskQuote; next?: DeskAgentId };
+
 /**
- * A room's threads read by `list`, from the bot's newest back: `cursor` is the oldest thread the last answer carried, where the
- * next read starts, so a thread the frame left out is never skipped by starting below one it kept.
+ * The open bot's threads past the frame's rows: read by `list`, from the bot's newest back, or carried by the conversation's pages
+ * as the threads started from their messages. `cursor` is the oldest thread the last `list` answer carried, where the next read
+ * starts, so a thread the frame left out is never skipped by starting below one it kept; null before the first.
  */
 export type BotRoomOlder = {
   bot: string;
@@ -193,7 +209,13 @@ export type StartSheet = {
 
 export const CLOSED_SHEET: StartSheet = { open: false, text: "", choice: NO_CHOICE, pending: null, error: null };
 
-export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" | "interrupt" };
+export type PendingInput = { requestId: string; kind: "text" | "key" | "choice" | "interrupt" | "leftover" };
+
+/** The most keys that wait behind one on its way: past it the keys are drawn off until one is taken. */
+export const MAX_WAITING_KEYS = 8;
+
+/** What waits behind the input on its way, emptied: pressed for one pane on one connection, it goes to no other. */
+export const NOTHING_WAITS: { waitingKeys: readonly QuickKey[]; stopWaits: boolean } = { waitingKeys: [], stopWaits: false };
 
 /**
  * A choice picked on an agent's ask (`askIdentity`): sending, sent, or refused with why. `inTerminal` says nothing more is sent
@@ -245,7 +267,7 @@ export function withoutEnded(answers: Record<string, ChoiceState>, key: AgentKey
   return Object.fromEntries(Object.entries(answers).filter(([identity]) => !gone.has(identity)));
 }
 
-type PhoneState = {
+type PhoneState = QuestionFolds & {
   /** The sample host is open (demoSocket.ts): every host name is marked as sample data and nothing is stored. */
   demo: boolean;
   screen: Screen;
@@ -315,16 +337,18 @@ type PhoneState = {
    * a sent file as its name.
    */
   sentFiles: boolean;
+  /** Whether the open computer takes another agent for a Hide Bot thread's next turn and `새 주제로 시작` (`switch` in its hello on this page, mission-163); false until it says so, so a computer before it keeps a thread's agent fixed and no room menu. */
+  switches: boolean;
   /** Whether the open computer holds a pane's waiting words and takes ■ (`queue` in its hello on this page); false until it says so. */
   queues: boolean;
-  /** Whether the open computer takes Pin and Unpin on a session (`pin` in its hello on this page, with-hide/hide#3587); false until it says so. */
+  /** Whether the open computer takes Pin and Unpin on a session (`pin` in its hello on this page, issue 3587); false until it says so. */
   pins: boolean;
-  /** The files on the box they were picked in (`filesFor`), in the order they were picked (`uploads.ts`). */
+  /** Whether the open computer takes Tab, Shift+Tab, Left and Right (`terminal_keys` in its hello on this page); false until it says so, so one before it keeps the five keys. */
+  terminalKeys: boolean;
+  /** The files picked in every box, each naming its own (`ComposerFile.box`), in the order they were picked (`uploads.ts`). */
   files: ComposerFile[];
-  /** The box the files belong to: the open detail's reply bar (`REPLY_BAR`) or a bot's box (`boxKey`); null while there are none. */
-  filesFor: string | null;
-  /** The one line under them: what was left out, or why an upload stopped. */
-  fileNotice: FileNotice | null;
+  /** The one line under a box's files: what was left out, or why an upload stopped. */
+  fileNotices: Readonly<Record<string, FileNotice>>;
   /** The other machines the open computer opens that run work of their own, as its last meta frame named them (B56). */
   otherMachines: readonly OtherMachine[];
   missionOpen: string | null;
@@ -372,19 +396,24 @@ type PhoneState = {
   bots: PhoneBotsState | null;
   /** The screens a page opened from another tab returns to, newest last (`PhonePlace`); the bottom bar empties it. */
   backTrail: PhonePlace[];
-  /** The bot whose room is open on the 에이전트 tab, and the thread whose page is open in it. */
+  /** The bot open on the 에이전트 tab, and the one page open over its conversation: a thread, a new thread from a message (its item), or the bot's threads. */
   botOpen: string | null;
   threadOpen: number | null;
-  /** The room or thread the 에이전트 tab showed when another tab's page opened, which pressing the 에이전트 tab opens again (mission-135); kept in memory only. */
-  botKept: { bot: string; thread: number | null } | null;
+  startOpen: number | null;
+  threadsOpen: boolean;
+  /** A message the open conversation or thread goes to and lights once (`대화에서 보기`, a found word; contract B20, B23); taken when it went. */
+  talkSeek: { thread: number; item: number; press: number } | null;
+  /** The bot's page the 에이전트 tab showed when another tab's page opened, which pressing the 에이전트 tab opens again (mission-135); kept in memory only. */
+  botKept: BotPlace | null;
   /** Settings, opened from the top button of a list over the tab it was opened on (PRD Hide Bot 2 B35). */
   settingsOpen: boolean;
   /** The open thread's page as hided last answered it, and the items before it read since (`botThreads.ts`). */
   botPage: BotPage | null;
-  /** The open bot's threads older than the frame's rows, read with `list`, oldest first. */
+  /** The open bot's lasting conversation, read the same way and kept under the thread opened from it, so going back finds it as it was read. */
+  botTalk: BotPage | null;
   botRoomOlder: BotRoomOlder | null;
-  /** What was written in each box (`bot:<id>` a new post, `thread:<n>` a reply, `ask:<n>:<id>` a card's own answer), kept across a lost connection until the core takes it (B36). */
-  botDrafts: Record<string, string>;
+  /** What was written in each box (`bot:<id>` a bot's conversation, `thread:<n>` a thread, `start:<conversation>:<item>` a new thread, `ask:<n>:<id>` a card's own answer), kept across a lost connection until the core takes it (B36). */
+  botDrafts: Record<string, BotDraft>;
   /** The box whose words are on their way, and why the last send from a box was not taken. */
   botSending: { requestId: string; box: string } | null;
   botRefusal: { box: string; code: string } | null;
@@ -410,6 +439,10 @@ type PhoneState = {
   /** The deep link waiting for the first list (B32). */
   pendingOpen: AgentKey | null;
   pendingInput: PendingInput | null;
+  /** The keys tapped in the open detail's terminal behind the one on its way, in order: each is sent once the one before it was taken (`sendKey`). */
+  waitingKeys: readonly QuickKey[];
+  /** ■ was pressed while something was on its way: it goes as soon as that is answered, and no key waits beside it (`sendInterrupt`). */
+  stopWaits: boolean;
   inputError: Notice | null;
   /** The choices picked on agents' asks, by the ask each was picked on (`askIdentity`), kept across the detail closing and the link dropping. */
   answers: Record<string, ChoiceState>;
@@ -459,11 +492,12 @@ const initial: PhoneState = {
   answer: false,
   takesFiles: false,
   sentFiles: false,
+  switches: false,
   queues: false,
   pins: false,
+  terminalKeys: false,
   files: [],
-  filesFor: null,
-  fileNotice: null,
+  fileNotices: {},
   otherMachines: [],
   missionOpen: null,
   missions: null,
@@ -485,10 +519,15 @@ const initial: PhoneState = {
   bots: null,
   botOpen: null,
   threadOpen: null,
+  startOpen: null,
+  threadsOpen: false,
+  talkSeek: null,
   botKept: null,
   settingsOpen: false,
   botPage: null,
+  botTalk: null,
   botRoomOlder: null,
+  foldedQuestions: {},
   botDrafts: {},
   botSending: null,
   botRefusal: null,
@@ -504,6 +543,7 @@ const initial: PhoneState = {
   prDelegated: null,
   pendingOpen: null,
   pendingInput: null,
+  ...NOTHING_WAITS,
   inputError: null,
   answers: {},
   answering: {},
@@ -562,8 +602,10 @@ export function applyFrame(frame: ServerFrame): void {
         answer: frame.answer === true,
         takesFiles: frame.attachments === true,
         sentFiles: frame.sent_files === true,
+        switches: frame.switch === true,
         queues: frame.queue === true,
         pins: frame.pin === true,
+        terminalKeys: frame.terminal_keys === true,
       });
       return;
     case "queue":
@@ -609,14 +651,18 @@ export function applyFrame(frame: ServerFrame): void {
       return;
     }
     case "bots": {
-      const bots: PhoneBotsState = { bots: frame.bots, agents: frame.agents, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable };
+      const bots: PhoneBotsState = { bots: frame.bots, agents: frame.agents && frame.added_agents ? [...frame.agents, ...frame.added_agents] : frame.agents, rows: frame.rows, omitted: frame.omitted, asks: frame.asks, resting: frame.resting, unreadable: frame.unreadable };
       // A bot that left the list (deleted, or Hide Bot turned off) takes its room and its thread's page with it.
       const open = state.botOpen !== null && bots.bots.some((bot) => bot.id === state.botOpen) ? state.botOpen : null;
-      const thread = open === null ? null : state.threadOpen;
+      // A thread opened by its number before the bots were known may be the bot's conversation, which is no page of its own.
+      const talk = bots.bots.find((bot) => bot.id === open)?.conversation?.number;
+      const thread = open === null || state.threadOpen === talk ? null : state.threadOpen;
       patch({
         bots,
+        foldedQuestions: standingFolds(state.foldedQuestions, bots),
         botOpen: open,
         threadOpen: thread,
+        ...(open === null ? { startOpen: null, threadsOpen: false, talkSeek: null, botTalk: null } : {}),
         botPage: thread !== null && state.botPage?.thread === thread ? state.botPage : null,
         botRoomOlder: open !== null && state.botRoomOlder?.bot === open ? state.botRoomOlder : null,
       });
@@ -779,9 +825,8 @@ export function setTab(tab: PhoneTab): void {
 export function pressTab(tab: PhoneTab): void {
   const state = usePhone.getState();
   const kept = state.botKept;
-  if (tab === "agents" && state.tab !== "agents" && kept && state.bots?.bots.some((bot) => bot.id === kept.bot)) {
-    const to: PhonePlace = kept.thread === null ? { kind: "bot", id: kept.bot } : { kind: "thread", bot: kept.bot, thread: kept.thread };
-    usePhone.setState({ ...placeFields(state, to), backTrail: [] });
+  if (tab === "agents" && state.tab !== "agents" && kept && state.bots?.bots.some((bot) => bot.id === botOfPlace(kept))) {
+    usePhone.setState({ ...placeFields(state, kept), backTrail: [] });
     return;
   }
   setTab(tab);
@@ -810,7 +855,12 @@ function pageOf(state: PhoneState): Exclude<PhonePlace, { kind: "agent" }> {
   if (state.tab === "missions" && state.missionOpen !== null) return { kind: "mission", id: state.missionOpen };
   if (state.tab === "prs" && state.prOpen !== null) return { kind: "pr", key: state.prOpen };
   if (state.tab === "agents" && state.automationOpen !== null) return { kind: "automation", id: state.automationOpen };
-  if (state.tab === "agents" && state.botOpen !== null) return state.threadOpen !== null ? { kind: "thread", bot: state.botOpen, thread: state.threadOpen } : { kind: "bot", id: state.botOpen };
+  if (state.tab === "agents" && state.botOpen !== null) {
+    const bot = state.botOpen;
+    if (state.threadOpen !== null) return { kind: "thread", bot, thread: state.threadOpen };
+    if (state.startOpen !== null) return { kind: "start", bot, item: state.startOpen };
+    return state.threadsOpen ? { kind: "threads", bot } : { kind: "bot", id: bot };
+  }
   return { kind: "list", tab: state.tab };
 }
 
@@ -821,7 +871,17 @@ export function placeTab(place: PhonePlace): PhoneTab {
     case "agent": return placeTab(place.under);
     case "mission": return "missions";
     case "pr": return "prs";
-    case "automation": case "bot": case "thread": return "agents";
+    case "automation": case "bot": case "thread": case "start": case "threads": return "agents";
+  }
+}
+
+const botOfPlace = (place: BotPlace): string => (place.kind === "bot" ? place.id : place.bot);
+
+/** `place` as a bot's page, null for any other screen. */
+function botPlace(place: PhonePlace): BotPlace | null {
+  switch (place.kind) {
+    case "bot": case "thread": case "start": case "threads": return place;
+    default: return null;
   }
 }
 
@@ -840,20 +900,24 @@ function trailTo(state: PhoneState, to: PhonePlace): PhonePlace[] {
 function placeFields(state: PhoneState, place: PhonePlace): Partial<PhoneState> {
   const page = place.kind === "agent" ? place.under : place;
   // A room or thread left for another tab is kept for the 에이전트 tab's press (`pressTab`); any page of that tab replaces it.
-  const left = pageOf(state);
-  const botKept = placeTab(page) === "agents" ? null : left.kind === "bot" ? { bot: left.id, thread: null } : left.kind === "thread" ? { bot: left.bot, thread: left.thread } : state.botKept;
+  const botKept = placeTab(page) === "agents" ? null : botPlace(pageOf(state)) ?? state.botKept;
   const closed: Partial<PhoneState> = {
     botKept,
     tab: placeTab(page), settingsOpen: false, missionOpen: null, missionAnswerError: null, missionNetError: null, prOpen: null, prConfirm: null, prNotice: null, prDelegated: null,
-    automationOpen: null, automationNotice: null, botOpen: null, threadOpen: null, botPage: null, botRoomOlder: null, botRefusal: null, threadLooks: null,
+    automationOpen: null, automationNotice: null, botOpen: null, threadOpen: null, startOpen: null, threadsOpen: false, talkSeek: null, botPage: null, botTalk: null, botRoomOlder: null, botRefusal: null, threadLooks: null,
   };
+  // Every page of one bot keeps what was read of its conversation and its threads, so going back finds them as they stood.
+  const bot = botPlace(page);
+  if (bot && state.botOpen === botOfPlace(bot)) Object.assign(closed, { botTalk: state.botTalk, botRoomOlder: state.botRoomOlder });
   switch (page.kind) {
     case "list": return closed;
     case "mission": return { ...closed, missionOpen: page.id };
     case "pr": return { ...closed, prOpen: page.key };
     case "automation": return { ...closed, automationOpen: page.id, automationNotice: state.automationNotice?.id === page.id ? state.automationNotice : null };
-    case "bot": return { ...closed, botOpen: page.id, botRoomOlder: state.botRoomOlder?.bot === page.id ? state.botRoomOlder : null };
-    case "thread": return { ...closed, botOpen: page.bot, threadOpen: page.thread, botPage: state.botPage?.thread === page.thread ? state.botPage : null, botRoomOlder: state.botRoomOlder?.bot === page.bot ? state.botRoomOlder : null };
+    case "bot": return { ...closed, botOpen: page.id };
+    case "thread": return { ...closed, botOpen: page.bot, threadOpen: page.thread, botPage: state.botPage?.thread === page.thread ? state.botPage : null };
+    case "start": return { ...closed, botOpen: page.bot, startOpen: page.item };
+    case "threads": return { ...closed, botOpen: page.bot, threadsOpen: true };
   }
 }
 
@@ -866,8 +930,8 @@ export function popBack(): PhonePlace | null {
   const place = state.backTrail.at(-1);
   if (!place) return null;
   // Back closes the room or thread it leaves: the 에이전트 tab keeps nothing of it.
-  const left = pageOf(state).kind;
-  usePhone.setState({ ...placeFields(state, place), ...(left === "bot" || left === "thread" ? { botKept: null } : {}), backTrail: state.backTrail.slice(0, -1) });
+  const left = botPlace(pageOf(state));
+  usePhone.setState({ ...placeFields(state, place), ...(left ? { botKept: null } : {}), backTrail: state.backTrail.slice(0, -1) });
   return place;
 }
 
@@ -885,10 +949,57 @@ export function openBot(id: string): void {
   usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
 }
 
-/** Opens a thread's page in its bot's room, from the room, from 내 차례 or from a notice (B37). */
-export function openThread(bot: string, thread: number): void {
-  const to: PhonePlace = { kind: "thread", bot, thread };
+/** Where thread number `thread` of `bot` is shown: a thread's own page, or the bot's conversation for the number that is the conversation's. */
+function threadPlace(state: PhoneState, bot: string, thread: number): BotPlace {
+  return state.bots?.bots.find((one) => one.id === bot)?.conversation?.number === thread ? { kind: "bot", id: bot } : { kind: "thread", bot, thread };
+}
+
+/** `thread` goes to message `item` once its page stands. */
+const seekOf = (state: PhoneState, thread: number, item: number) => ({ thread, item, press: (state.talkSeek?.press ?? 0) + 1 });
+
+/** Opens a thread's page, from its line in the conversation, from the bot's threads, from 내 차례 or from a notice (B37); at message `item` where a search found its words. */
+export function openThread(bot: string, thread: number, item?: number): void {
+  usePhone.setState((state) => {
+    const to = threadPlace(state, bot, thread);
+    return { ...placeFields(state, to), backTrail: trailTo(state, to), ...(item === undefined ? {} : { talkSeek: seekOf(state, thread, item) }) };
+  });
+}
+
+/** Thread `thread`'s row wherever the phone holds it: the frame's, else one it read past the frame. */
+export function heldRow(state: Pick<PhoneState, "bots" | "botRoomOlder">, thread: number): PhoneThreadRow | null {
+  return state.bots?.rows.find((row) => row.number === thread) ?? state.botRoomOlder?.rows.find((row) => row.number === thread) ?? null;
+}
+
+/** Opens the new thread written from message `item` of the bot's conversation (contract B6), the same draft however often it is opened. */
+export function openStart(bot: string, item: number): void {
+  const to: PhonePlace = { kind: "start", bot, item };
   usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
+}
+
+/** A new thread's first message was taken: its page becomes thread `thread`'s in place, or the conversation while its number is not known. */
+export function startSent(bot: string, item: number, thread: number | null): void {
+  usePhone.setState((state) => {
+    if (state.botOpen !== bot || state.startOpen !== item) return {};
+    if (thread !== null) return placeFields(state, { kind: "thread", bot, thread });
+    const trail = state.backTrail.at(-1)?.kind === "bot" ? state.backTrail.slice(0, -1) : state.backTrail;
+    return { ...placeFields(state, { kind: "bot", id: bot }), backTrail: trail };
+  });
+}
+
+/** Opens the bot's threads, from the pill of its conversation. */
+export function openBotThreads(bot: string): void {
+  const to: PhonePlace = { kind: "threads", bot };
+  usePhone.setState((state) => ({ ...placeFields(state, to), backTrail: trailTo(state, to) }));
+}
+
+/** `대화에서 보기`: the bot's conversation `thread` at message `item`, lit once; a step back when it was opened from there, so back never walks in circles. */
+export function showInTalk(bot: string, thread: number, item: number): void {
+  usePhone.setState((state) => {
+    const to: PhonePlace = { kind: "bot", id: bot };
+    const before = state.backTrail.at(-1);
+    const back = before?.kind === "bot" && before.id === bot;
+    return { ...placeFields(state, to), backTrail: back ? state.backTrail.slice(0, -1) : trailTo(state, to), talkSeek: seekOf(state, thread, item) };
+  });
 }
 
 /**
@@ -902,10 +1013,10 @@ export function openBotAsk(id: string): void {
     const thread = ask?.thread ?? askThread(id);
     const bot = ask?.bot ?? state.bots.rows.find((row) => row.number === thread)?.bot;
     if (thread === null || !bot || !state.bots.bots.some((one) => one.id === bot)) {
-      return { tab: "agents", botNoticed: null, botOpen: null, threadOpen: null, botPage: null, settingsOpen: false };
+      return { ...placeFields(state, { kind: "list", tab: "agents" }), botNoticed: null };
     }
     // A notice waiting on the frame already recorded where it was tapped from.
-    const to: PhonePlace = { kind: "thread", bot, thread };
+    const to = threadPlace(state, bot, thread);
     const backTrail = state.botNoticed !== null ? state.backTrail : trailTo(state, to);
     return { ...placeFields(state, to), botNoticed: null, botRefusal: null, backTrail };
   });
@@ -916,18 +1027,23 @@ export function ownListed(state: Pick<PhoneState, "notices" | "bots">): OwnListe
   return ownListedOf(state.notices, state.bots ? state.bots.asks ?? [] : null);
 }
 
-export function closeThread(): void {
-  usePhone.setState({ threadOpen: null, botPage: null, botRefusal: null, threadLooks: null });
+/** Back from a page over a bot's conversation to the conversation, where no screen it was opened from is recorded. */
+export function closeOverTalk(): void {
+  usePhone.setState({ threadOpen: null, startOpen: null, threadsOpen: false, botPage: null, botRefusal: null, threadLooks: null });
 }
 
 export function closeBot(): void {
-  usePhone.setState({ botOpen: null, threadOpen: null, botPage: null, botRoomOlder: null, botRefusal: null, threadLooks: null });
+  usePhone.setState({ botOpen: null, threadOpen: null, startOpen: null, threadsOpen: false, talkSeek: null, botPage: null, botTalk: null, botRoomOlder: null, botRefusal: null, threadLooks: null });
 }
 
-export function setBotDraft(box: string, text: string): void {
+const NO_DRAFT: BotDraft = { text: "" };
+
+/** Changes what box `box` holds; one left with nothing is let go, so a new thread cleared leaves no line. */
+export function setBotDraft(box: string, change: Partial<BotDraft>): void {
   usePhone.setState((state) => {
+    const { text, quote, next } = { ...(state.botDrafts[box] ?? NO_DRAFT), ...change };
     const drafts = { ...state.botDrafts };
-    if (text) drafts[box] = text;
+    if (text || quote || next) drafts[box] = { text, ...(quote ? { quote } : {}), ...(next ? { next } : {}) };
     else delete drafts[box];
     return { botDrafts: drafts, botRefusal: state.botRefusal?.box === box ? null : state.botRefusal };
   });

@@ -32,7 +32,7 @@ use crate::address::CoreAddress;
 use crate::coordination::AgentRecord;
 use crate::core_calls::{
     Agent, Asked, Call, CoreItem, CoreLink, Forward, Keeping, Letter, NO_RECIPIENT, Outbox,
-    Outcome, Party, ProjectAsk, ProjectThere, Settle, Taking,
+    Outcome, Party, ProjectAsk, Settle, Taking,
 };
 use crate::delivery::ledger::{Ledger, State};
 use crate::delivery::worker::{Effect, Proven, Start};
@@ -584,8 +584,15 @@ impl Runtime {
                 Some(record) => Outcome::Taken {
                     recipient: agent_of(record),
                 },
+                // Why it came back travels with it: an agent in its
+                // background is not one that ended.
                 None => Outcome::Refused {
-                    reason: NO_RECIPIENT.into(),
+                    reason: if kept.ended_in_background() {
+                        crate::delivery::IN_BACKGROUND
+                    } else {
+                        NO_RECIPIENT
+                    }
+                    .into(),
                 },
             }));
         }
@@ -807,7 +814,18 @@ impl Runtime {
         device: &str,
         folder: &str,
     ) -> Result<Option<ProjectAsk>, String> {
-        if device == self.node.as_str() || self.checkout_kind(device, folder).is_some() {
+        if self.checkout_kind(device, folder).is_some() {
+            return Ok(None);
+        }
+        self.host_project_ask(device, folder)
+    }
+
+    pub(super) fn host_project_ask(
+        &self,
+        device: &str,
+        folder: &str,
+    ) -> Result<Option<ProjectAsk>, String> {
+        if device == self.node.as_str() {
             return Ok(None);
         }
         let Some(key) = self
@@ -831,25 +849,6 @@ impl Runtime {
             key: key.to_owned(),
             folder: folder.to_owned(),
         }))
-    }
-
-    /// What `command`'s path is among this machine's own projects, for the
-    /// paired machine `key` that opens it and starts an agent here with no
-    /// branch (with-hide/hide#3755).
-    pub(crate) fn core_project(
-        &mut self,
-        key: &str,
-        command: &serde_json::Value,
-    ) -> Result<serde_json::Value, String> {
-        access::project_admit(self.peer_keyed(key)?)?;
-        let path = command["path"].as_str().ok_or("invalid_request")?;
-        let node = self.node.to_string();
-        let kind = self.checkout_kind(&node, path).or_else(|| {
-            // Before this machine's own list is read, nothing is unheld.
-            self.projects_loading(&node)
-                .then_some(super::CheckoutKind::Unread)
-        });
-        serde_json::to_value(ProjectThere { kind }).map_err(|_| "invalid_response".to_owned())
     }
 
     /// What of a pane command another core runs for the agent in
@@ -933,6 +932,9 @@ fn note_body(recipient: &str, kind: &str, letter: &str, reason: &str) -> String 
         "capacity" => "that machine holds as many letters as it can",
         MACHINE_NOT_PERMITTED => "that machine does not let this one write to its agents first",
         NO_RECIPIENT => "its agent ended and no agent took its place",
+        crate::delivery::IN_BACKGROUND => {
+            "its agent moved its conversation to its own background session, outside its pane, where no letter reaches it"
+        }
         "target_unavailable" | "target_ambiguous" | "target_identity_changed" => {
             "that machine found no single agent by that id or name"
         }

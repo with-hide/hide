@@ -184,7 +184,7 @@ export function ImportableProjects({ list, hostLabel }: { list: ImportList; host
           </ToggleGroupItem>
           {filters.map((chip) => (
             <ToggleGroupItem key={chip.source} value={chip.source} variant="chip" className="text-caption" data-add-project-import-filter={chip.source}>
-              {sourceIsApp(chip.source) ? null : <AgentLogo agent={chip.source} label={sourceName(chip.source)} size="sm" />}
+              {sourceIsApp(chip.source) ? null : <AgentLogo agent={chip.source} size="sm" />}
               {sourceName(chip.source)}
               <span className="opacity-(--opacity-secondary)">{chip.count}</span>
             </ToggleGroupItem>
@@ -273,7 +273,7 @@ function ImportRow({
               </Badge>
             ) : (
               <span key={source} title={sourceName(source)} data-add-project-import-source={source}>
-                <AgentLogo agent={source} label={sourceName(source)} size="sm" />
+                <AgentLogo agent={source} size="sm" />
               </span>
             ),
           )}

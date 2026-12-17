@@ -1333,7 +1333,7 @@ test("the phone's PR tab lists a GitHub project's pull requests, refuses a merge
   }
 });
 
-test("a session pinned on the phone stands first in 고정, in pin order, and leaves it on Unpin (with-hide/hide#3587)", async ({ browser, page }) => {
+test("a session pinned on the phone stands first in 고정, in pin order, and leaves it on Unpin (issue 3587)", async ({ browser, page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const fixture = await startFixture();
   const relay = await startLoopbackRelay();

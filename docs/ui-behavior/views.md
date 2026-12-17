@@ -1,6 +1,6 @@
 # Views: areas, tabs, opening and comments
 
-- Code: `web/src/ViewAreas.tsx`, `hide-core/src/workspace_views.rs`, `hide-core/src/view_layout.rs`, `web/src/ViewComments.tsx`, `web/src/viewFeedback.ts`, `web/src/editor/comments.ts`
+- Code: `web/src/ViewAreas.tsx`, `web/src/stripClose.ts`, `web/src/SessionPaneCard.tsx`, `web/src/sessionCard.ts`, `hide-core/src/runtime/session_cards.rs`, `hide-core/src/workspace_views.rs`, `hide-core/src/view_layout.rs`, `web/src/ViewComments.tsx`, `web/src/viewFeedback.ts`, `web/src/editor/comments.ts`
 - Index: [UI_BEHAVIOR.md](../UI_BEHAVIOR.md)
 
 ## View areas
@@ -82,6 +82,23 @@ Web owner: the shell draws the snapshot projection of the desk on screen and ask
 Core owner: `hide-core/src/runtime/{view_sessions,view_callers,view_areas,workspace_control,workspace_view}.rs` and `hide-core/src/workspace_views.rs`.
 Regression owners are `runtime/tests/desk_views.rs`, `runtime/tests/unseen_views.rs`, `runtime/view_sessions.rs`, `web/e2e/right-lane.spec.ts` and `desktop/e2e/browser.spec.ts`.
 
+## A session as a View
+
+A session pressed inside another session or its mission opens as a tab of that session's desk, and the session it was pressed in stays where it is (operator decision 2026-12-15, replacing the 2026-12-11 rule that a child's line goes to the child's pane).
+The places are a child's line, under its mission or 작업, in the list beside the desk; a row of a pane head's children chip and a step's agent in its plan chip; a session named in a pane's conversation; and every `터미널` of a mission's map or a plan's steps open as a card on the desk.
+The sidebar, ⌘K, the mission screen and a pane band's Open still go to the session's own tab.
+The tab wears the session's state and its agent's mark before its name, and its body is the session's pane as its own tab draws it (`PaneView`, through `web/src/SessionPaneCard.tsx`): the same head, turn row, terminal and conversation (⌘J), sleep and reconnect, with ↗ (`원래 화면에서 보기`), which goes to its own tab, in place of ✕, the grip, ◧ and the zoom, which arrange that tab.
+A session has one terminal, so it is moved here while the tab is in front and fits this width, and takes its own tab's size back there.
+Opening it gives its terminal the keyboard, and typing there chooses no pane: the pane it was opened beside keeps its place, its sidebar row and the list beside the desk, and ⌘J, ⌘F and the text size act on the session in the tab while ⌘W closes the tab alone, the session running on.
+Escape there is the session's, never the lane's.
+What is pressed inside it, a session, a mission, a pull request or its record, opens on the same desk.
+A session already drawn in an Agent tab on screen is gone to instead of opened; one whose tab comes on screen after it was opened says so in the desk's tab, with a button that goes there.
+In focus mode the other panes of the tab are out of sight, so one of them opens as a tab too.
+The tab belongs to the pane it was opened beside (`owner_pane`), so focus mode keeps that pane at the left with the tab on its strip; that pane's `뷰 N` does not count it.
+The tab follows its session (`hide-core/src/runtime/session_cards.rs`): woken in another pane it shows that one, asleep with no pane it offers `에이전트 깨우기`, on a machine that is away it waits, and once its pane is gone the tab becomes its record.
+A connected device's session opens the same way.
+The tab is not kept across a restart of Hide, and it goes with its desk when that Agent tab closes rather than moving to the desk in front; the session itself runs on, one press away.
+
 ## Opening, preview, and Open to the side
 
 A single click on an Explorer file or a History row opens it in the active area's preview view (italic title), and the next single click replaces that preview in place, so browsing leaves one tab per area rather than a trail.
@@ -120,7 +137,7 @@ A drag never moves a view to another Workspace, never turns an Agent tab into a 
 
 ## The View tab menu
 
-A right-click on a View tab, or the menu key while the tab has focus, opens its menu with these items in order: New tab, Keep open, Split, Move, Copy path, Select in File Tree, the OS file manager's reveal, Close view.
+A right-click on a View tab, or the menu key while the tab has focus, opens its menu with these items in order: New tab, Keep open, Split, Move, Copy path, Select in File Tree, the OS file manager's reveal, Close view, Close all views.
 Split and Move open submenus ordered Right, Left, Up, Down; Move appears only when at least one neighbouring area exists.
 Keep open appears only on a preview view.
 Select in File Tree shows the Explorer with the file's row unfolded and selected and opens nothing; the reveal follows [the reveal rule](files.md#explorer-file-management), and a page has neither.
@@ -129,6 +146,9 @@ A Move item appears only toward an area that exists in that direction, and moves
 A Split direction the Workspace cannot make stays listed, disabled, with its reason under it; when every direction has the same refusal, the Split trigger shows that reason once and stays disabled.
 The labels say where the view goes, never "Move to Group".
 Close view closes the view and never the file on disk; the menu has no file deletion and never closes a pane or a tab.
+Close all views closes every tab the pressed strip draws, whatever each shows, as its own close would, in one event (`close_many`, `close_view_displays` in `hide-core/src/runtime/view_areas.rs`; with-hide/hide#3988): an agent's leaves its pane's list too, and the views of another area, and those focus mode folded out of the strip, stay.
+A document with unsaved changes, one typed into a moment ago included, stays open as it is, neither saved nor asked about, as does a run's summary card; closed on its own, such a document follows [a document's close](files.md#file-document-toolbar-and-markdown): its close carries the save, and a save that fails or meets a conflict leaves it open.
+When nothing in the strip can close, the item is disabled with the reason (`web/src/stripClose.ts`, which the press reads too).
 Opening the menu moves no focus and changes nothing, and Escape closes it.
 Next and previous View area focus and View area grow and shrink are chordless registry commands like the Agent area ones, and ⌘↵ on a ⌘P result opens that file to the side, so splits, moves, closes and resizes can all be done from the keyboard once the operator binds the area commands.
 

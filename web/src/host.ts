@@ -9,7 +9,7 @@
 
 import type { RecordUpdate, ReleaseFeed, WhatsNewRecord } from "./releases";
 import { revealLabel, type RevealHost } from "./revealExternal";
-import { holdsFieldModifier, keySystemOf, type KeySystem } from "./shortcuts";
+import { holdsFieldModifier, keySystemOf, type Chord, type KeySystem } from "./shortcuts";
 import type { DisplayPreferences } from "./displayPreferences";
 import { remoteBridge, type RemoteWork, type RemoteWorkResult, type ShownGuestPane } from "./remoteView";
 
@@ -188,6 +188,34 @@ export type ExternalBridge = {
 export type ExternalWakeFailure = "missing" | "changed" | "unreadable" | "full" | "gone";
 export type ExternalWake = { awake: true } | { failure: ExternalWakeFailure };
 
+/**
+ * Ask with a hotkey's one switch and its chord, which the desktop app keeps (`ask-hotkey.json` in its profile,
+ * `desktop/src/main/ask/hotkey.ts`): whether the chord is this app's now, the chord as this system writes it and its
+ * keys, whether it is the operator's own rather than the default, and the chord another app holds when the last turn
+ * on or change of chord could not take it (null otherwise).
+ */
+export type AskHotkeyStatus = { on: boolean; chord: string; keys: Chord; custom: boolean; taken: string | null };
+
+export type AskHotkeyBridge = {
+  /** Delivers the status at once and on every change; never, where this app has no Ask with a hotkey (Linux). Returns the unsubscribe. */
+  onStatus(listener: (status: AskHotkeyStatus) => void): () => void;
+  set(on: boolean): void;
+  /** The operator's chord, or null for the default; the app checks it again and answers with a status. */
+  choose(chord: Chord | null): void;
+  /** While the page records a chord (true) the app lets its chord go, so the key pressed reaches the page; false when the recording ends. */
+  pause(paused: boolean): void;
+};
+
+/** One app's notes (`desktop/src/main/ask/notes/`): its name, how many tries did not go through in the background, and the lines agents left, the newest first. */
+export type AppNotesRow = { key: string; name: string; tries: number; lines: string[] };
+
+export type AppNotesBridge = {
+  /** Delivers every app with notes, the one learned about last first, at once and on every change; none while Ask with a hotkey is off. Returns the unsubscribe. */
+  onList(listener: (apps: AppNotesRow[]) => void): () => void;
+  /** Forgets one app by its key, or all of them with none; false when it could not be deleted. */
+  forget(key?: string): Promise<boolean>;
+};
+
 export type HostBridge = {
   kind: "electron";
   /** Replays system use once, then reports transitions only; absent on an older host. */
@@ -274,6 +302,10 @@ export type HostBridge = {
   updates: UpdatesBridge;
   /** What each released version brought, from the file built into the app (`desktop/src/main/whatsNew.ts`). */
   whatsNew: WhatsNewBridge;
+  /** Settings › Labs' switch for Ask with a hotkey; absent from an older host. */
+  askHotkey?: AskHotkeyBridge;
+  /** What Ask with a hotkey learned about each app, for Settings › Labs; absent from an older host. */
+  appNotes?: AppNotesBridge;
 };
 
 /**

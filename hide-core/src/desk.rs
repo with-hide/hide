@@ -16,6 +16,8 @@ use crate::model::{
 };
 
 pub(crate) mod bots;
+pub(crate) mod carry;
+pub(crate) use carry::{Carry, Summary};
 pub(crate) mod thread_store;
 
 pub use hide_desk::AdapterId;
@@ -86,11 +88,11 @@ pub struct DeskPlaces {
     pub hide_dir: PathBuf,
 }
 
-/// Items other than child-session ends the conversation keeps.
+/// Items other than child-session ends in the live tail. Older items move to parts.
 pub(crate) const MAX_ITEMS: usize = 500;
 /// Child-session ends can arrive together when a thread's body loads, at
 /// most one per ledger registration. Keep room for that batch. Older ends
-/// go first beyond it, counted in the conversation's dropped items.
+/// move to parts first beyond it, retaining their placement.
 pub(crate) const MAX_END_ITEMS: usize = crate::coordination::AGENT_LIMIT;
 /// Text the conversation keeps, summed over its items.
 pub(crate) const MAX_TEXT_BYTES: usize = 2 * 1024 * 1024;
@@ -112,10 +114,8 @@ pub(crate) const MAX_TURN_LINES: usize = 100;
 /// The bytes one turn's lines hold, which the reply being written resends
 /// with each chunk (`desk_live`); past it the oldest go first.
 pub(crate) const MAX_TURN_LINE_BYTES: usize = 128 * 1024;
-/// Lines the whole conversation keeps besides its words, and their bytes:
-/// apart from the text cap, so a turn's calls never push the conversation's
-/// words out; past either the oldest turn's oldest lines go first, its
-/// words staying.
+/// Lines in the live tail and their bytes. Roll the oldest replies into parts
+/// with their lines intact before either total can grow further.
 pub(crate) const MAX_RECORD_LINES: usize = 1000;
 pub(crate) const MAX_RECORD_LINE_BYTES: usize = 1024 * 1024;
 /// A letter Desk sent or a thread received, as its band opens to it; a
@@ -886,13 +886,50 @@ impl TurnLines {
     }
 }
 
+/// Context carried into a newly opened thread, also when it first
+/// waits for a seat or its process must be opened again.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct Initial {
+    pub start: Option<u64>,
+    pub carried: Option<String>,
+}
+
+/// A durable receipt for a single completed turn. The result itself stays
+/// pending until a conversation turn ends normally. After the first attempt
+/// it rides an ordinary turn, without generating another wake.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+pub(crate) struct ThreadResult {
+    pub thread: u64,
+    pub reply: u64,
+    pub item: u64,
+    pub text: Option<String>,
+    pub attempted: bool,
+}
+
 /// The conversation as Desk keeps it.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct Conversation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<Summary>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary_retry: Option<carry::Retry>,
+    /// A conversation's received results. A present key with no text is a
+    /// receipt, kept across paging until the originating thread is removed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub results: Vec<ThreadResult>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial: Option<String>,
     pub generation: u64,
     pub items: Vec<DeskItem>,
+    /// Loss already reported by older builds, never incremented for paging.
     pub dropped: u64,
+    #[serde(default, skip_serializing_if = "thread_store::archive::Archive::empty")]
+    pub archive: thread_store::archive::Archive,
     pub next_id: u64,
+    /// How many of the operator's messages started a turn
+    /// ([`Self::next_turn`]).
+    #[serde(default)]
+    pub turns: u64,
 }
 
 /// Reads a conversation item by item: one this build does not know (a
@@ -903,15 +940,42 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
 ) -> Result<Conversation, D::Error> {
     #[derive(Deserialize)]
     struct Loose {
+        #[serde(default)]
+        summary: serde_json::Value,
+        #[serde(default)]
+        summary_retry: serde_json::Value,
+        #[serde(default)]
+        results: Vec<ThreadResult>,
+        #[serde(default)]
+        initial: Option<String>,
         generation: u64,
         items: Vec<serde_json::Value>,
         dropped: u64,
+        #[serde(default)]
+        archive: thread_store::archive::Archive,
         next_id: u64,
+        #[serde(default)]
+        turns: u64,
     }
     let loose = Loose::deserialize(deserializer)?;
-    let total = loose.items.len();
-    let items: Vec<DeskItem> = loose
-        .items
+    Ok(Conversation {
+        summary: Summary::read(loose.summary),
+        summary_retry: serde_json::from_value(loose.summary_retry).ok(),
+        results: loose.results,
+        initial: loose.initial,
+        generation: loose.generation,
+        items: decode_items(loose.items),
+        dropped: loose.dropped,
+        archive: loose.archive,
+        next_id: loose.next_id,
+        turns: loose.turns,
+    })
+}
+
+/// The live tail and older parts tolerate the same future item kinds.
+fn decode_items(values: Vec<serde_json::Value>) -> Vec<DeskItem> {
+    let total = values.len();
+    let items: Vec<DeskItem> = values
         .into_iter()
         .filter_map(|item| serde_json::from_value(item).ok())
         .collect();
@@ -921,12 +985,7 @@ pub(crate) fn conversation_leniently<'de, D: serde::Deserializer<'de>>(
             "dropped": total - items.len(),
         }));
     }
-    Ok(Conversation {
-        generation: loose.generation,
-        items,
-        dropped: loose.dropped,
-        next_id: loose.next_id,
-    })
+    items
 }
 
 impl Conversation {
@@ -955,8 +1014,22 @@ impl Conversation {
         self.next_id
     }
 
-    /// Adds an item and drops the oldest past either cap.
+    /// The place in the order turns start that a message takes when it
+    /// first starts one, and keeps when it is put back in line
+    /// (`DeskQueuedMessage::turn`): a message's number is given when it is
+    /// accepted and orders no turn, since one that waited may start after
+    /// a later one.
+    pub(crate) fn next_turn(&mut self) -> u64 {
+        self.turns += 1;
+        self.turns
+    }
+
+    /// Adds an item and stages older placements past a live cap.
     pub(crate) fn push(&mut self, item: DeskItem) {
+        if matches!(item, DeskItem::Topic { .. }) {
+            self.summary = None;
+            self.summary_retry = None;
+        }
         self.items.push(item);
         self.trim();
     }
@@ -969,35 +1042,11 @@ impl Conversation {
         self.push(item);
     }
 
-    /// Drops the oldest items past either cap. A question card that still
-    /// waits for the operator stays wherever it stands (PRD Hide Bot 2 B18):
-    /// the thread's Needs You line points at it, and the answer carries its
-    /// question to the agent.
+    /// Reserve live cards in place, then move complete older turns to
+    /// the writer. The pending copies remain readable until it succeeds.
     pub(crate) fn trim(&mut self) {
-        let mut bytes: usize = self.items.iter().map(DeskItem::text_bytes).sum();
-        let is_end = |item: &DeskItem| matches!(item, DeskItem::SessionEnd { .. });
-        let mut ends = self.items.iter().filter(|item| is_end(item)).count();
-        let mut others = self.items.len() - ends;
-        let before = self.items.len();
-        if ends > MAX_END_ITEMS || others > MAX_ITEMS || bytes > MAX_TEXT_BYTES {
-            self.items.retain(|item| {
-                let over_bytes = bytes > MAX_TEXT_BYTES && ends + others > 1;
-                let (count, limit) = if is_end(item) {
-                    (&mut ends, MAX_END_ITEMS)
-                } else {
-                    (&mut others, MAX_ITEMS)
-                };
-                if (*count > limit || over_bytes) && !item.waits_for_answer() {
-                    *count -= 1;
-                    bytes -= item.text_bytes();
-                    false
-                } else {
-                    true
-                }
-            });
-            self.dropped += (before - self.items.len()) as u64;
-        }
         self.trim_lines();
+        self.archive.split(&mut self.items);
     }
 
     /// Where background work started or ended, read from the agent's record
@@ -1032,18 +1081,13 @@ impl Conversation {
         *lines_cut = turn.cut;
         *compactions = turn.compactions;
         if changed {
-            self.trim_lines();
+            self.trim();
         }
         changed
     }
 
-    /// Keeps the replies' lines within the turn's caps and the record's
-    /// ([`MAX_TURN_LINES`], [`MAX_RECORD_LINES`] and their bytes): past one,
-    /// the oldest reply's oldest lines go first, each counted in its
-    /// `lines_cut`, while every reply keeps its words.
+    /// Apply the per-turn limits to older records as well as live turns.
     fn trim_lines(&mut self) {
-        let mut count = 0;
-        let mut bytes = 0;
         for item in &mut self.items {
             if let DeskItem::Reply {
                 lines,
@@ -1083,66 +1127,26 @@ impl Conversation {
                     *lines_cut = lines_cut.saturating_add(drop as u32);
                     line_prefix_gone(compactions, drop);
                 }
-                count += lines.len();
-                bytes += turn_bytes;
             }
-        }
-        for item in &mut self.items {
-            if count <= MAX_RECORD_LINES && bytes <= MAX_RECORD_LINE_BYTES {
-                return;
-            }
-            let DeskItem::Reply {
-                lines,
-                lines_cut,
-                compactions,
-                ..
-            } = item
-            else {
-                continue;
-            };
-            let mut drop = 0;
-            while drop < lines.len() && (count > MAX_RECORD_LINES || bytes > MAX_RECORD_LINE_BYTES)
-            {
-                bytes -= lines[drop].bytes();
-                count -= 1;
-                drop += 1;
-            }
-            lines.drain(..drop);
-            *lines_cut = lines_cut.saturating_add(drop as u32);
-            line_prefix_gone(compactions, drop);
         }
     }
 
     /// Takes an item out again, such as a message no agent received.
     pub(crate) fn remove(&mut self, id: u64) {
+        if self.summary.as_ref().is_some_and(|s| s.cover == id) {
+            self.summary = None;
+        }
+        if self.summary_retry.as_ref().is_some_and(|r| r.through == id) {
+            self.summary_retry = None;
+        }
         self.items.retain(|item| item.id() != id);
     }
 
-    /// The operator's messages and the replies, newest last, as the next
-    /// agent reads them; the oldest are left out past
-    /// [`MAX_CARRIED_BYTES`].
+    #[cfg(test)]
     pub(crate) fn carried(&self) -> Option<String> {
-        let mut lines = Vec::new();
-        let mut bytes = 0;
-        for item in self.items.iter().rev() {
-            let line = match item {
-                DeskItem::User { text, .. } => format!("Operator: {text}"),
-                DeskItem::Reply { agent, text, .. } if !item.holds_only_its_end() => {
-                    format!("{}: {text}", agent.label())
-                }
-                _ => continue,
-            };
-            if bytes + line.len() + 1 > MAX_CARRIED_BYTES {
-                break;
-            }
-            bytes += line.len() + 1;
-            lines.push(line);
-        }
-        if lines.is_empty() {
-            return None;
-        }
-        lines.reverse();
-        Some(lines.join("\n"))
+        let mut carry = self.carry();
+        carry.take(&self.items);
+        carry.finish(1)
     }
 }
 
@@ -1203,18 +1207,17 @@ pub(crate) struct Stored {
         deserialize_with = "named_leniently"
     )]
     pub named: Vec<NamedSession>,
-    /// Desk's own desk (PRD desk-own-desk D-02, D-10): its View areas, their
-    /// tabs and each area's tab in front, the same tree a Workspace's desk
-    /// keeps, each file naming its checkout (`Display::origin`). Read on its
-    /// own (`views_leniently`): a tree this build cannot read leaves Desk an
-    /// empty desk and the rest of the store as it was, and an older Hide
-    /// reads past the key.
+    /// Migration input only. Older builds left unowned tabs under `views`.
+    /// Never opened on directly, omitted once drained.
     #[serde(
         default,
         skip_serializing_if = "desk_views_empty",
         deserialize_with = "views_leniently"
     )]
     pub views: crate::view_layout::Layout,
+    /// Only while the first room has more old tabs than available places.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub views_owner: Option<u64>,
     /// Each Hide Bot thread's own desk (operator decision 2026-12-04), the
     /// same tree as `views` under the thread's own key ([`DeskSlot`]): what
     /// its bot, its sessions and the operator opened in that thread. Only a
@@ -1294,11 +1297,8 @@ fn desk_views_empty(layout: &crate::view_layout::Layout) -> bool {
     layout.display_count() == 0
 }
 
-/// Which of Hide Bot's desks a View folder names (operator decision
-/// 2026-12-04): the room's own, for what is opened outside any thread (개요,
-/// a session opened from it), or a thread's, for what its bot, its sessions
-/// and the operator opened in that thread. Every place that asks whether a
-/// key is a desk, and which, reads [`DeskSlot::of_path`].
+/// Desk paths on the wire. `Room` is the alias older windows use before
+/// the first message. All storage uses the conversation or thread number.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub enum DeskSlot {
     #[default]
@@ -1798,23 +1798,35 @@ fn leave_out_outside_files(stored: &mut Stored) -> usize {
         .sum()
 }
 
-/// Leaves out of a stored Desk, read as JSON, what names an agent this build
-/// does not speak with (one Hide stopped supporting, as OpenCode in 1.3.0,
-/// or one a newer build added), so the rest of the store reads as it was: the
-/// selection and the default agent fall back to none, that agent's last
-/// session and choices go, and so do the conversation's items that name it.
-/// Answers how many values it left out.
-fn leave_out_unknown_agents(file: &mut serde_json::Value) -> usize {
+/// The agents [`Stored`] keeps a last session and the choices of: more than
+/// one machine's definition files name (the built-in ones and
+/// `hide_agent_adapter::definition::MAX_USER_FILES` of the operator's), so
+/// only kinds no file names any more are ever past it.
+pub(crate) const MAX_AGENTS_KEPT: usize = 128;
+
+/// Keeps the [`MAX_AGENTS_KEPT`] entries written last; the oldest go first.
+pub(crate) fn keep_newest_agents<T>(entries: &mut Vec<T>) {
+    let excess = entries.len().saturating_sub(MAX_AGENTS_KEPT);
+    entries.drain(..excess);
+}
+
+/// Leaves out of a stored Desk, read as JSON, what names as an agent a text
+/// that is no kind at all (one a later build's rule allows, or a hand edit),
+/// so the rest of the store reads as it was: the selection and the default
+/// agent fall back to none, and that text's last session and choices go. A
+/// conversation item that names one is dropped on its own
+/// ([`decode_items`]). Answers how many values it left out.
+fn leave_out_what_is_no_kind(file: &mut serde_json::Value) -> usize {
     use serde_json::Value;
-    let unknown = |value: Option<&Value>| {
+    let no_kind = |value: Option<&Value>| {
         value
             .and_then(Value::as_str)
-            .is_some_and(|id| AdapterId::parse(id).is_none())
+            .is_some_and(|id| AdapterId::named(id).is_none())
     };
     let mut left_out = 0;
     for (section, key) in [("selection", "agent"), ("settings", "default_agent")] {
         if let Some(section) = file.get_mut(section).and_then(Value::as_object_mut)
-            && unknown(section.get(key))
+            && no_kind(section.get(key))
         {
             section.insert(key.to_owned(), Value::Null);
             left_out += 1;
@@ -1823,30 +1835,20 @@ fn leave_out_unknown_agents(file: &mut serde_json::Value) -> usize {
     for list in ["sessions", "choices"] {
         if let Some(entries) = file.get_mut(list).and_then(Value::as_array_mut) {
             let before = entries.len();
-            entries.retain(|entry| !unknown(entry.get(0)));
+            entries.retain(|entry| !no_kind(entry.get(0)));
             left_out += before - entries.len();
         }
-    }
-    if let Some(items) = file
-        .get_mut("conversation")
-        .and_then(|conversation| conversation.get_mut("items"))
-        .and_then(Value::as_array_mut)
-    {
-        let before = items.len();
-        items.retain(|item| {
-            !["agent", "from", "to"]
-                .into_iter()
-                .any(|key| unknown(item.get(key)))
-        });
-        left_out += before - items.len();
     }
     left_out
 }
 
 fn decode(bytes: &[u8]) -> Result<Stored, String> {
+    // An agent kind is kept as written, whether or not this build speaks
+    // with it: which kinds are agents is known only once the definition
+    // files are read, after this store, and is asked where one is used.
     let mut file: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| format!("could not be decoded: {error}"))?;
-    let left_out = leave_out_unknown_agents(&mut file);
+    let left_out = leave_out_what_is_no_kind(&mut file);
     if left_out > 0 {
         crate::diagnostic!(serde_json::json!({
             "component": "desk",
@@ -1882,7 +1884,7 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
         )
     });
     stored.conversation.trim();
-    stored.sessions.truncate(AdapterId::all().count());
+    keep_newest_agents(&mut stored.sessions);
     stored.queue.truncate(MAX_QUEUE);
     // A start is a fact of the thread running it, which no hided before
     // this one left behind: read from the file, it waits again, and asking
@@ -1936,7 +1938,7 @@ fn decode(bytes: &[u8]) -> Result<Stored, String> {
         .lane
         .bot_sides
         .retain(|_, side| *side != crate::model::DeskBotSide::default());
-    stored.choices.truncate(AdapterId::all().count());
+    keep_newest_agents(&mut stored.choices);
     for (_, choices) in &mut stored.choices {
         choices.models.truncate(hide_desk::session::MAX_CHOICES);
         choices.efforts.truncate(hide_desk::session::MAX_CHOICES);
@@ -1983,13 +1985,26 @@ pub(crate) fn restore(state_dir: &std::path::Path) -> Restored {
     // Hide Bot's threads, and the move of an older Desk's one conversation
     // into thread 1 (D-17).
     let threads_dir = layout::desk_threads_dir(state_dir);
-    let threads_restored = thread_store::restore(
+    let mut threads_restored = thread_store::restore(
         &threads_dir,
         &layout::desk_store(state_dir),
         &layout::desk_store_backup(state_dir),
         &mut stored,
         bots_restored.list.first_thread,
     );
+    if threads_restored.unreadable.is_none()
+        && let Err(reason) = thread_store::rooms::restore(
+            &threads_dir,
+            &bots_restored.list,
+            &stored.selection,
+            &mut threads_restored,
+        )
+    {
+        crate::diagnostic!(
+            serde_json::json!({"component":"desk","kind":"desk.rooms_unreadable","message":reason})
+        );
+        threads_restored.unreadable = Some(reason);
+    }
     Restored {
         folder: layout::desk_dir(state_dir),
         files: layout::desk_attachments(state_dir),
@@ -2135,13 +2150,17 @@ mod tests {
         );
     }
 
-    /// 1.3.0 stops supporting OpenCode: a store an earlier build wrote while
-    /// OpenCode was Desk's agent reads, with what names OpenCode left out
-    /// (the selection, the default agent, its session and choices, its
-    /// replies and the switch to it) and everything else kept, where a
-    /// whole store that failed to read would start Desk empty.
+    /// An agent's kind is the id of a definition file, which is read after
+    /// this store and can be gone the next start (mission-164): a store
+    /// naming a kind this build lists no agent for (OpenCode, which 1.3.0
+    /// stopped supporting, or an operator's file since removed) reads whole
+    /// and is written back naming it, so the agent is there again when its
+    /// file is. Only an item of a kind this build does not make (the switch
+    /// to it) is passed by, and nothing else with it.
     #[test]
-    fn a_store_naming_an_agent_desk_no_longer_speaks_with_reads_without_it() {
+    fn a_store_naming_a_kind_no_agent_is_listed_for_reads_and_writes_back_as_written() {
+        let opencode = AdapterId::named("opencode").expect("a well-formed kind");
+        assert!(!opencode.listed());
         let mut stored = Stored::default();
         stored.conversation.push(user(1, "kept"));
         stored.conversation.push(reply(2, Vec::new()));
@@ -2159,15 +2178,88 @@ mod tests {
         value["choices"]
             .as_array_mut()
             .unwrap()
-            .push(serde_json::json!(["opencode", {}]));
+            .push(serde_json::json!(["opencode", {
+                "model_config": null, "models": [], "effort_config": null, "efforts": []
+            }]));
         let items = value["conversation"]["items"].as_array_mut().unwrap();
         let mut theirs = items[1].clone();
+        theirs["id"] = 3.into();
         theirs["agent"] = "opencode".into();
-        theirs["compaction"] = serde_json::json!({"done": true});
         items.push(theirs);
         items.push(serde_json::json!({
             "kind": "switch", "id": 4, "from": "claude", "to": "opencode", "carried": "none"
         }));
+
+        let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the store reads");
+
+        assert_eq!(read.selection.agent, Some(opencode));
+        assert_eq!(read.settings.default_agent, Some(opencode));
+        assert_eq!(
+            read.sessions,
+            [
+                (AdapterId::CLAUDE, "claude-session".to_owned()),
+                (opencode, "ses_1".to_owned())
+            ]
+        );
+        assert_eq!(
+            read.choices.iter().map(|one| one.0).collect::<Vec<_>>(),
+            [opencode]
+        );
+        let agents: Vec<_> = read
+            .conversation
+            .items
+            .iter()
+            .map(|item| match item {
+                DeskItem::User { .. } => "operator",
+                DeskItem::Reply { agent, .. } => agent.as_str(),
+                other => panic!("an item the store did not hold: {other:?}"),
+            })
+            .collect();
+        assert_eq!(agents, ["operator", "claude", "opencode"]);
+
+        let written: serde_json::Value = serde_json::from_slice(&encode(&read).unwrap()).unwrap();
+        assert_eq!(written["selection"]["agent"], "opencode");
+        assert_eq!(written["settings"]["default_agent"], "opencode");
+        assert_eq!(
+            written["sessions"][1],
+            serde_json::json!(["opencode", "ses_1"])
+        );
+        assert_eq!(written["choices"][0][0], "opencode");
+        assert_eq!(written["conversation"]["items"][2]["agent"], "opencode");
+    }
+
+    /// Review round 1 of mission-164: a text that is no kind at all (a later
+    /// build's rule for an id, a hand edit) costs the store only what names
+    /// it. Read as a kind it failed the whole file, and the next save wrote
+    /// the operator's selection, settings and conversation over.
+    #[test]
+    fn a_store_naming_a_text_that_is_no_kind_leaves_only_that_out() {
+        assert!(AdapterId::named("Open Code!").is_none());
+        let mut stored = Stored::default();
+        stored.conversation.push(user(1, "kept"));
+        stored.conversation.push(reply(2, Vec::new()));
+        stored
+            .sessions
+            .push((AdapterId::CLAUDE, "claude-session".into()));
+        let mut value: serde_json::Value =
+            serde_json::from_slice(&encode(&stored).unwrap()).unwrap();
+        value["selection"]["agent"] = "Open Code!".into();
+        value["settings"]["default_agent"] = "Open Code!".into();
+        value["sessions"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(["Open Code!", "ses_1"]));
+        value["choices"]
+            .as_array_mut()
+            .unwrap()
+            .push(serde_json::json!(["Open Code!", {
+                "model_config": null, "models": [], "effort_config": null, "efforts": []
+            }]));
+        let items = value["conversation"]["items"].as_array_mut().unwrap();
+        let mut theirs = items[1].clone();
+        theirs["id"] = 3.into();
+        theirs["agent"] = "Open Code!".into();
+        items.push(theirs);
 
         let read = decode(&serde_json::to_vec(&value).unwrap()).expect("the store reads");
 
@@ -2178,9 +2270,24 @@ mod tests {
             [(AdapterId::CLAUDE, "claude-session".to_owned())]
         );
         assert!(read.choices.is_empty());
+        assert_eq!(read.conversation.items.len(), 2);
+    }
+
+    /// The sessions and choices kept per agent are bounded (the kinds are
+    /// open now): past the cap the ones written longest ago go.
+    #[test]
+    fn the_agents_a_store_keeps_a_session_of_are_capped_at_the_newest() {
+        let mut stored = Stored::default();
+        for n in 0..MAX_AGENTS_KEPT + 3 {
+            let kind = AdapterId::named(&format!("agent-{n}")).expect("a well-formed kind");
+            stored.sessions.push((kind, format!("s{n}")));
+        }
+        let read = decode(&encode(&stored).unwrap()).expect("the store reads");
+        assert_eq!(read.sessions.len(), MAX_AGENTS_KEPT);
+        assert_eq!(read.sessions[0].1, "s3");
         assert_eq!(
-            read.conversation.items,
-            [user(1, "kept"), reply(2, Vec::new())]
+            read.sessions.last().unwrap().1,
+            format!("s{}", MAX_AGENTS_KEPT + 2)
         );
     }
 
@@ -2679,18 +2786,35 @@ mod tests {
     }
 
     #[test]
-    fn the_oldest_items_are_dropped_past_the_item_cap() {
+    fn a_room_handover_bounds_utf8_and_keeps_the_latest_placed_words_and_read_address() {
+        let mut carry = super::Carry::default();
+        let latest = "가".repeat(24_000) + "끝";
+        assert!(!carry.take(&[user(8, "earlier"), user(5, &latest)]));
+        let text = carry.finish(123).unwrap();
+        assert!(text.len() <= 64 * 1024);
+        assert!(text.contains("hide thread read 123 --before 5"));
+        assert!(text.contains("partial") && text.contains("Operator: "));
+        assert!(text.ends_with("끝"));
+        assert!(!text.contains("earlier"));
+    }
+
+    #[test]
+    fn the_oldest_items_move_to_parts_past_the_item_cap() {
         let mut conversation = Conversation::default();
         for id in 0..(MAX_ITEMS as u64 + 3) {
             conversation.push(user(id, "hi"));
         }
-        assert_eq!(conversation.items.len(), MAX_ITEMS);
-        assert_eq!(conversation.dropped, 3);
-        assert_eq!(conversation.items[0].id(), 3);
+        assert!(conversation.items.len() <= MAX_ITEMS);
+        assert_eq!(conversation.dropped, 0);
+        assert_eq!(conversation.archive.parts, 1);
+        assert_eq!(
+            conversation.items.last().unwrap().id(),
+            MAX_ITEMS as u64 + 2
+        );
     }
 
     #[test]
-    fn the_oldest_items_are_dropped_past_the_text_cap_but_the_newest_stays() {
+    fn the_oldest_items_move_past_the_text_cap_but_the_newest_stays() {
         let mut conversation = Conversation::default();
         let big = "x".repeat(MAX_TEXT_BYTES / 2 + 1);
         conversation.push(user(1, &big));
@@ -3282,11 +3406,8 @@ mod tests {
         assert!(heavy.cut > 0);
     }
 
-    /// c2: the whole record keeps at most `MAX_RECORD_LINES` lines; past it
-    /// the oldest reply's oldest lines go first, counted in its
-    /// `lines_cut`, and every reply keeps its words.
     #[test]
-    fn the_record_past_its_line_cap_drops_the_oldest_turn_s_lines_first() {
+    fn the_record_past_its_line_cap_moves_whole_turns_first() {
         let mut conversation = Conversation::default();
         let turns = MAX_RECORD_LINES / MAX_TURN_LINES;
         for turn in 0..=turns {
@@ -3314,9 +3435,10 @@ mod tests {
                 _ => unreachable!(),
             })
             .collect();
-        assert_eq!(kept.len(), turns + 1, "no reply goes");
-        assert_eq!(kept[0], (0, MAX_TURN_LINES as u32));
-        assert!(kept[1..].iter().all(|turn| *turn == (MAX_TURN_LINES, 0)));
+        assert!(!kept.is_empty() && kept.len() <= turns);
+        assert!(kept.iter().all(|turn| *turn == (MAX_TURN_LINES, 0)));
+        assert!(conversation.archive.parts > 0);
+        assert_eq!(conversation.dropped, 0);
     }
 
     /// A reply a build before turn lines kept (`steps` counts, no `lines`)
@@ -3533,7 +3655,9 @@ mod tests {
             files: Vec::new(),
         });
         let carried = conversation.carried().unwrap();
-        assert_eq!(carried, "Operator: what runs now?\nCodex: two sessions");
+        assert!(carried.contains("hide thread read 1 --before 2"));
+        assert!(carried.ends_with("Operator: what runs now?\nCodex: two sessions"));
+        assert!(carried.contains("No summary") && carried.contains("before any external action"));
     }
 
     /// A queued spawn that names a profile is stored so that Desk 1.2.4
@@ -4353,6 +4477,8 @@ mod restart_tests {
             to_agent: None,
             author: Default::default(),
             intent: None,
+            hotkey: None,
+            turn: None,
         };
         let mut stored = Stored::default();
         stored
@@ -4388,6 +4514,8 @@ mod restart_tests {
             to_agent: None,
             author: Default::default(),
             intent: None,
+            hotkey: None,
+            turn: None,
         });
         stored.queued.push(crate::model::DeskQueuedMessage {
             id: 2,
@@ -4399,6 +4527,8 @@ mod restart_tests {
             to_agent: None,
             author: Default::default(),
             intent: None,
+            hotkey: None,
+            turn: None,
         });
         let read = decode(&encode(&stored).unwrap()).unwrap();
         assert_eq!(read.queued, stored.queued);

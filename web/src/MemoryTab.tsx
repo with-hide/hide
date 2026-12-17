@@ -267,7 +267,7 @@ function Header({ project, actions, busy }: { project: ProjectMemory; actions: A
         />
       </div>
       <span className={cn("flex w-fit items-center gap-xs rounded-sm bg-secondary px-xs py-xxs text-caption text-subtle-foreground", dim && "opacity-(--opacity-dimmed)")} data-memory-ai-chip={provider?.agent ?? "none"}>
-        {provider ? <AgentLogo agent={provider.agent} label={provider.label} /> : null}
+        {provider ? <AgentLogo agent={provider.agent} /> : null}
         {provider ? t("memory.hideAi", { agent: provider.label }) : t("memory.hideAiOnly")}
       </span>
     </div>

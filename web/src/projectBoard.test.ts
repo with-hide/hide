@@ -104,7 +104,7 @@ describe("checkoutAgentRows", () => {
   });
 });
 
-// with-hide/hide#3587: a project's pinned sessions stand first, in pin order.
+// issue 3587: a project's pinned sessions stand first, in pin order.
 describe("pinnedSessions", () => {
   it("lists a project's pinned root sessions once each, in the order they were pinned", () => {
     const row = (pane_id: string, pinned_at_unix_ms?: number) => ({ pane_id, pinned_at_unix_ms }) as AgentRow;

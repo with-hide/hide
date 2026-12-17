@@ -209,7 +209,7 @@ export function SearchPalette({ actions }: { actions: Actions }) {
         return entry.deviceId && entry.workspaceId && entry.checkoutId ? actions.openWorkspace(entry.deviceId, entry.workspaceId, entry.checkoutId) : undefined;
       case "thread":
         // A bot's ask opens its thread with the keyboard in its reply box, as its 내 차례 line does (letter 55650).
-        return entry.thread ? actions.openDeskThread(entry.thread.number, entry.thread.bot, { reply: entry.thread.reply }) : undefined;
+        return entry.thread ? actions.openDeskThread(entry.thread.number, entry.thread.bot) : undefined;
       case "issue":
       case "pr":
         if (entry.external && entry.url) return actions.openLink(entry.url, true);
