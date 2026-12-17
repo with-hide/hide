@@ -3147,6 +3147,64 @@ pub(super) mod tests {
         );
     }
 
+    /// Mission-163 after #4091: an agent a definition file adds (the
+    /// built-in `hermes.toml`'s) is picked, fails to open and is picked
+    /// again as one of the catalog's is: the thread stays on its agent and
+    /// session until the added agent's session opens, then moves to it.
+    #[test]
+    fn an_added_agent_is_picked_fails_and_takes_the_thread_once_it_opens() {
+        use crate::model::DeskAgentState;
+        let hermes = AdapterId::named("hermes").unwrap();
+        assert!(hermes.added().is_some(), "the built-in file adds it");
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        runtime
+            .desk
+            .agents
+            .insert(hermes, (DeskAgentState::Ready, None));
+        call(&mut runtime, json!({"send":{"text":"first"}})).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": 1, "agent": "hermes"})
+        ));
+        call(&mut runtime, json!({"send":{"thread":1,"text":"next"}})).unwrap();
+        let second = sent(&received);
+        assert_eq!(second.adapter, hermes);
+        runtime.test_seat_report(SeatReport::OpenFailed {
+            adapter: hermes,
+            error: hide_desk::session::OpenError::Failed("hermes could not start".into()),
+            turn: second.tag,
+        });
+        let line = runtime.desk.threads.line(1).unwrap();
+        assert_eq!(
+            (line.agent, line.session.as_deref(), line.switch.is_none()),
+            (Some(AdapterId::CLAUDE), Some("claude-session"), true)
+        );
+        // Picked again, its session opens and the thread moves to it.
+        assert!(event(
+            &mut runtime,
+            "desk_select",
+            json!({"thread": 1, "agent": "hermes"})
+        ));
+        // The held message goes with the new pick, at once or on `다시 시작`.
+        event(&mut runtime, "desk_restart", json!({"thread": 1}));
+        let again = sent(&received);
+        assert_eq!((again.adapter, again.text.as_str()), (hermes, "next"));
+        opened(&mut runtime, hermes);
+        let line = runtime.desk.threads.line(1).unwrap();
+        assert_eq!(
+            (line.agent, line.session.as_deref(), line.switch.is_none()),
+            (Some(hermes), Some("hermes-session"), true)
+        );
+    }
+
     #[test]
     fn a_question_in_ordinary_words_does_not_call_from_the_room_and_edits_leave_its_agent() {
         let root = tempfile::tempdir().unwrap();
