@@ -242,10 +242,11 @@ pub(super) struct Desk {
     /// account, mission-132): false once it refused Desk for its sign-in,
     /// true once a message turn in it was answered or the operator restarted
     /// a thread in it (`desk_signed_in`). Only a refusal holds messages
-    /// (`desk_login_blocked`); the bar's word for the built-in account is
-    /// this, else Hide AI's read, which can be wrong either way: a login file
-    /// can outlive its sign-in, and Hide AI asks in hided's own environment,
-    /// not the account's one the agent runs in. Kept for the run only.
+    /// (`desk_login_blocked`). The bar's word for the built-in account is
+    /// this alone: a sign-in Hide AI checked sets it true
+    /// (`desk_resume_accounts`), and its signed-out read never sets it false,
+    /// since it asks in hided's own environment, not the account's one the
+    /// agent runs in. Kept for the run only.
     sign_in: BTreeMap<(AdapterId, Option<String>), bool>,
     /// Why a read ahead of the operator brought no list, by agent, until a
     /// list comes; never stored, since the next start reads it again.
@@ -4774,7 +4775,7 @@ impl Runtime {
                     label: id.label().into_owned(),
                     state,
                     detail,
-                    signed_in: desk.sign_in.get(&(id, None)).copied().or(agent.signed_in),
+                    signed_in: self.desk_sign_in_word(id, None),
                     login_command: id.login_command(),
                     models: known
                         .models
@@ -4785,7 +4786,15 @@ impl Runtime {
                         })
                         .collect(),
                     efforts: known.efforts,
-                    profiles: agent.profiles,
+                    profiles: agent.profiles.map(|profiles| {
+                        profiles
+                            .into_iter()
+                            .map(|profile| crate::model::DeskAgentProfileSnapshot {
+                                login_blocked: self.desk_login_blocked(id, Some(&profile.id)),
+                                ..profile
+                            })
+                            .collect()
+                    }),
                 }
             })
             .collect();
@@ -8235,8 +8244,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_lists_every_agent_switched_on_in_the_catalog_with_its_sign_in_as_settings_reads_it()
-    {
+    fn the_bar_lists_every_agent_switched_on_and_hide_ai_never_reads_one_signed_out() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = runtime(root.path());
         // Switched off in Settings › Agents: Grok is left out.
@@ -8259,20 +8267,19 @@ mod tests {
         assert_eq!(
             bar,
             [
+                // A sign-in Hide AI checked releases that account's holds.
                 ("claude", "Claude Code", Some(true)),
                 ("codex", "Codex", Some(true)),
-                // Not read yet: nothing is claimed.
                 ("pi", "Pi", None),
-                // A read that could not check the sign-in claims none.
                 ("omp", "omp", None),
-                ("agy", "Antigravity", Some(false)),
+                // Hide AI reading it signed out is not its refusal.
+                ("agy", "Antigravity", None),
                 // One a built-in definition file adds, its program in
-                // place: after the catalog's, with no sign-in Hide reads.
+                // place: after the catalog's.
                 ("hermes", "Hermes", None),
             ]
         );
-        // An adapter in place is not a sign-in: Pi is ready and its sign-in
-        // still unknown.
+        // An adapter in place is not a sign-in: Pi is ready.
         let pi = desk
             .agents
             .iter()
