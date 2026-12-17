@@ -9037,12 +9037,11 @@ pub struct AgentDefinitionsSnapshot {
     /// and is drawn with the neutral mark.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub logos: std::collections::BTreeMap<String, String>,
-    /// The file Settings › Agents' 빼기 last moved aside, for the notice
-    /// with 되돌리기 it leaves; none once it is back, and after a restart.
-    pub removed: Option<RemovedDefinitionSnapshot>,
-    /// Every file 빼기 moved aside, as the last folder read found them,
-    /// each listed with 되돌리기, which outlasts the notice and a restart.
+    /// The files 빼기 moved aside, the newest first, as the last folder read
+    /// found them, each listed with 되돌리기, which outlasts a restart: at
+    /// most 64, `set_aside_total` counting them all.
     pub set_aside: Vec<SetAsideSnapshot>,
+    pub set_aside_total: usize,
 }
 
 /// A file 빼기 moved aside: where it is kept in `~/.hide/agents/removed`,
@@ -9087,15 +9086,6 @@ pub struct AddedTalkSnapshot {
     /// Why an `untested` one was not run, for the screen to word:
     /// `bot_off`, `program_missing`, `switched_off` or `no_acp`.
     pub cause: Option<&'static str>,
-}
-
-/// A file 빼기 moved aside: its name in the agent folder, the name it is
-/// kept under in `removed/`, and its agent's name.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct RemovedDefinitionSnapshot {
-    pub file: String,
-    pub kept: String,
-    pub name: String,
 }
 
 /// A copy (`based_on`) of a built-in agent, as the snapshot and the phone's

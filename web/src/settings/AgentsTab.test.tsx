@@ -499,7 +499,7 @@ it("draws each added agent's row by its test: the 대화 badge once it passed, t
 });
 
 it("opens ⋯ on an added agent with 파일 열기, 다시 시험 and 빼기 in red, 빼기 moves the file aside and 되돌리기 puts it back (mission-164)", async () => {
-  const removed = { ...ADDED, removed: { file: "muser.toml", kept: "2/muser.toml", name: "Muser" }, set_aside: [{ kept: "old.toml", file: "old.toml" }, { kept: "2/muser.toml", file: "muser.toml" }] };
+  const removed = { ...ADDED, set_aside: [{ kept: "2/muser.toml", file: "muser.toml" }, { kept: "old.toml", file: "old.toml" }], set_aside_total: 66 };
   const { q, events, click, unmount } = await mount(withDefinitions(removed));
   const more = q('[data-agent-added-more="agent:claw"]')!;
   more.focus();
@@ -509,13 +509,12 @@ it("opens ⋯ on an added agent with 파일 열기, 다시 시험 and 빼기 in 
   expect(items[2]!.outerHTML).toMatch(/destructive/);
   await click(items[2]!);
   expect(sent(events, "agent_definition_remove").map((event) => event.payload)).toEqual([{ file: "claw.toml" }]);
-  // The notice is the one Settings › Skills leaves for a deleted item, with 되돌리기 while it stands.
-  expect(q("[data-agents-removed]")?.textContent).toContain("Removed Muser. Its file is kept in ~/.hide/agents/removed.");
-  await click(q('[data-agents-undo="2/muser.toml"]'));
-  // Every file kept aside stays listed with 되돌리기, after the notice and a restart.
-  expect([...document.querySelectorAll("[data-agents-set-aside-row]")].map((row) => row.textContent)).toEqual(["old.tomlUndo", "muser.tomlUndo"]);
-  await click(q('[data-agents-restore="old.toml"]'));
-  expect(sent(events, "agent_definition_restore").map((event) => event.payload)).toEqual([{ kept: "2/muser.toml" }, { kept: "old.toml" }]);
+  // Every file kept aside stays listed, the newest first, with 되돌리기, and the fold says how many more there are.
+  const fold = q("[data-agents-set-aside]")!;
+  expect(fold.querySelector("summary")?.textContent).toBe("Removed files 66and 64 more in ~/.hide/agents/removed");
+  expect([...fold.querySelectorAll("[data-agents-set-aside-row]")].map((row) => row.textContent)).toEqual(["muser.tomlUndo", "old.tomlUndo"]);
+  await click(q('[data-agents-restore="2/muser.toml"]'));
+  expect(sent(events, "agent_definition_restore").map((event) => event.payload)).toEqual([{ kept: "2/muser.toml" }]);
   await unmount();
 });
 

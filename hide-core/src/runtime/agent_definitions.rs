@@ -22,7 +22,7 @@ use super::desk::AcpTest;
 use super::*;
 use crate::model::{
     AddedAgentSnapshot, AddedTalkSnapshot, AgentDefinitionsSnapshot, CopiedDefinitionSnapshot,
-    RejectedDefinitionSnapshot, RemovedDefinitionSnapshot, SetAsideSnapshot,
+    RejectedDefinitionSnapshot, SetAsideSnapshot,
 };
 use hide_agent_adapter::definition::{Catalog, Source};
 use hide_desk::AdapterId;
@@ -33,15 +33,13 @@ pub(super) struct AgentDefinitions {
     unreadable: Option<String>,
     /// A worker's read is running; a request meanwhile joins it.
     reading: bool,
-    /// The file 빼기 last moved aside, until 되돌리기 puts it back.
-    removed: Option<RemovedDefinitionSnapshot>,
 }
 
 /// One change to the folder Settings › Agents asks for, made on a worker
 /// before the read that follows it.
 enum FolderChange {
-    /// 빼기: the operator's file moved aside, named by its agent too.
-    Remove { file: String, name: String },
+    /// 빼기: the operator's file moved aside.
+    Remove { file: String },
     /// 되돌리기: a file kept aside moved back under its own name.
     Restore { kept: String },
 }
@@ -116,13 +114,11 @@ impl Runtime {
                 "reason": reason,
             }));
         }
-        let removed = before.and_then(|state| state.removed.clone());
         let state = AgentDefinitions {
             home,
             catalog,
             unreadable,
             reading: false,
-            removed,
         };
         let snapshot = Some(AgentDefinitionsSnapshot {
             rejected: state
@@ -163,7 +159,7 @@ impl Runtime {
                 .iter()
                 .filter_map(|(id, picture)| Some((id.clone(), picture.clone().ok()?)))
                 .collect(),
-            removed: state.removed.clone(),
+            set_aside_total: state.catalog.set_aside_total,
             set_aside: state
                 .catalog
                 .set_aside
@@ -281,36 +277,31 @@ impl Runtime {
 
     /// 빼기 on an operator's file in Settings › Agents: moved aside into
     /// `~/.hide/agents/removed/` and the folder read again, so its agent
-    /// leaves every list; the row of the move offers 되돌리기.
+    /// leaves every list; the group lists it kept aside with 되돌리기.
     pub(super) fn request_agent_definition_remove(&mut self, file: &str) -> bool {
         let Some(state) = self.agent_definitions.as_ref() else {
             return false;
         };
-        let name = state
+        let known = state
             .catalog
             .definitions
             .iter()
-            .find(|definition| definition.source == Source::User(file.to_owned()))
-            .map(|definition| definition.name.clone())
-            .or_else(|| {
-                state
-                    .catalog
-                    .rejected
-                    .iter()
-                    .any(|rejected| rejected.file == file)
-                    .then(|| file.to_owned())
-            });
-        let Some(name) = name else {
+            .any(|definition| definition.source == Source::User(file.to_owned()))
+            || state
+                .catalog
+                .rejected
+                .iter()
+                .any(|rejected| rejected.file == file);
+        if !known {
             self.set_error(
                 "agent_definitions.unknown_file",
                 format!("{file} is not one of the agent folder's files"),
                 false,
             );
             return true;
-        };
+        }
         self.read_definitions_after(Some(FolderChange::Remove {
             file: file.to_owned(),
-            name,
         }))
     }
 
@@ -400,52 +391,22 @@ impl Runtime {
         false
     }
 
-    /// What a move did: the file kept aside offers 되돌리기, one put back
-    /// offers nothing, and one that failed says why.
-    fn settle_folder_change(&mut self, changed: Result<Moved, String>) -> bool {
-        let removed = match changed {
-            Ok(Moved::Aside(removed)) => Some(removed),
-            // Putting back the file the notice names ends the notice; another
-            // one put back from the list leaves it.
-            Ok(Moved::Back(kept)) => self
-                .agent_definitions
-                .as_ref()
-                .and_then(|state| state.removed.clone())
-                .filter(|removed| removed.kept != kept),
-            Err(reason) => {
-                self.set_error("agent_definitions.move_failed", reason, false);
-                return true;
-            }
+    /// A move that failed says why; one that took is in the read after it.
+    fn settle_folder_change(&mut self, changed: Result<(), String>) -> bool {
+        let Err(reason) = changed else {
+            return false;
         };
-        if let Some(state) = self.agent_definitions.as_mut() {
-            state.removed = removed.clone();
-        }
-        match self.snapshot.status.agent_definitions.as_mut() {
-            Some(shown) if shown.removed != removed => {
-                shown.removed = removed;
-                true
-            }
-            _ => false,
-        }
+        self.set_error("agent_definitions.move_failed", reason, false);
+        true
     }
 }
 
-/// What a move did: a file kept aside, or the kept place of one put back.
-enum Moved {
-    Aside(RemovedDefinitionSnapshot),
-    Back(String),
-}
-
 /// Makes one change to the folder, off the lock.
-fn move_file(home: &std::path::Path, change: FolderChange) -> Result<Moved, String> {
+fn move_file(home: &std::path::Path, change: FolderChange) -> Result<(), String> {
     match change {
-        FolderChange::Remove { file, name } => {
-            let kept = hide_kit::agent_definitions::remove(home, &file)?.kept;
-            Ok(Moved::Aside(RemovedDefinitionSnapshot { file, kept, name }))
-        }
+        FolderChange::Remove { file } => hide_kit::agent_definitions::remove(home, &file).map(drop),
         FolderChange::Restore { kept } => {
-            hide_kit::agent_definitions::restore(home, &kept)?;
-            Ok(Moved::Back(kept))
+            hide_kit::agent_definitions::restore(home, &kept).map(drop)
         }
     }
 }

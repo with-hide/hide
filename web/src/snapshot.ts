@@ -3135,10 +3135,12 @@ export interface AgentDefinitions {
   added?: AddedAgent[];
   /** Each added agent's picture by its id, a `data:` address; absent when none has one. */
   logos?: Record<string, string>;
-  /** The file 빼기 last moved aside, for the notice with 되돌리기 it leaves; null once back. */
-  removed?: { file: string; kept: string; name: string } | null;
-  /** Every file 빼기 moved aside, `kept` its place in `~/.hide/agents/removed` (`<file>` or `<n>/<file>`), each with 되돌리기; absent from an older core. */
+  /**
+   * The files 빼기 moved aside, the newest first, `kept` the place in `~/.hide/agents/removed` (`<file>` or
+   * `<n>/<file>`), each with 되돌리기: at most 64, `set_aside_total` counting them all; absent from an older core.
+   */
   set_aside?: { kept: string; file: string }[];
+  set_aside_total?: number;
 }
 
 /**

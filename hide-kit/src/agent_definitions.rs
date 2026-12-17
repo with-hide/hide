@@ -44,7 +44,7 @@ pub fn read(home: &Path) -> Result<Catalog, String> {
     let folder = crate::layout::agent_definitions(home);
     let mut catalog = Catalog::read(files(&folder)?);
     catalog.logos = logos(&folder, &catalog.definitions);
-    catalog.set_aside = set_aside(home);
+    (catalog.set_aside, catalog.set_aside_total) = set_aside(home);
     Ok(catalog)
 }
 
@@ -161,6 +161,20 @@ pub fn remove(home: &Path, file: &str) -> Result<SetAside, String> {
             .map_err(|error| format!("{}: {error}", parent.display()))?;
     }
     move_file(&from, &to)?;
+    // A move keeps the file's own time, and the list reads the newest 빼기
+    // first by it, so it becomes the time of the move; a file that refuses
+    // it stays listed by its earlier time.
+    if let Err(error) = std::fs::File::options()
+        .append(true)
+        .open(&to)
+        .and_then(|moved| moved.set_modified(std::time::SystemTime::now()))
+    {
+        crate::store::log(
+            "agent_definitions.removed_time",
+            None,
+            &format!("{kept}: {error}"),
+        );
+    }
     Ok(SetAside {
         kept,
         file: file.to_owned(),
@@ -189,42 +203,46 @@ pub fn restore(home: &Path, kept: &str) -> Result<SetAside, String> {
     })
 }
 
-/// The files kept aside, in name order, the first [`MAX_USER_FILES`] of
-/// them: a folder that cannot be read lists none.
-pub fn set_aside(home: &Path) -> Vec<SetAside> {
+/// The files kept aside, the newest first by when each was moved there, at
+/// most [`MAX_USER_FILES`] of them, and how many there are in all: the
+/// folder grows with every 빼기, so a read lists its newest part and says
+/// how much more there is (engineering rule 15). A folder that cannot be
+/// read lists none.
+pub fn set_aside(home: &Path) -> (Vec<SetAside>, usize) {
     let removed = crate::layout::agent_definitions_removed(home);
-    let tomls = |folder: &Path| -> Vec<String> {
+    let tomls = |folder: &Path, slot: Option<usize>| -> Vec<(std::time::SystemTime, SetAside)> {
         let Ok(entries) = std::fs::read_dir(folder) else {
             return Vec::new();
         };
-        let mut names: Vec<String> = entries
+        entries
             .flatten()
-            .filter(|entry| entry.path().is_file())
-            .filter_map(|entry| entry.file_name().to_str().map(str::to_owned))
-            .filter(|name| name.ends_with(".toml"))
-            .collect();
-        names.sort();
-        names
+            .filter_map(|entry| {
+                let file = entry.file_name().to_str()?.to_owned();
+                let metadata = entry
+                    .metadata()
+                    .ok()
+                    .filter(|metadata| metadata.is_file())?;
+                file.ends_with(".toml").then(|| {
+                    let kept = slot.map_or_else(|| file.clone(), |slot| format!("{slot}/{file}"));
+                    (
+                        metadata.modified().unwrap_or(std::time::UNIX_EPOCH),
+                        SetAside { kept, file },
+                    )
+                })
+            })
+            .collect()
     };
-    let mut kept: Vec<SetAside> = tomls(&removed)
-        .into_iter()
-        .map(|file| SetAside {
-            kept: file.clone(),
-            file,
-        })
-        .collect();
+    let mut kept = tomls(&removed, None);
     for slot in 2..=REMOVED_SLOTS {
         let folder = removed.join(slot.to_string());
-        if !folder.is_dir() {
-            continue;
+        if folder.is_dir() {
+            kept.extend(tomls(&folder, Some(slot)));
         }
-        kept.extend(tomls(&folder).into_iter().map(|file| SetAside {
-            kept: format!("{slot}/{file}"),
-            file,
-        }));
     }
+    let total = kept.len();
+    kept.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.kept.cmp(&b.1.kept)));
     kept.truncate(MAX_USER_FILES);
-    kept
+    (kept.into_iter().map(|(_, one)| one).collect(), total)
 }
 
 fn move_file(from: &Path, to: &Path) -> Result<(), String> {
@@ -481,19 +499,24 @@ mod tests {
             remove(home.path(), "claw.toml").unwrap().kept,
             "2/claw.toml"
         );
+        // The newest first; the numbered subfolder is never read as a
+        // definition.
+        let (listed, total) = set_aside(home.path());
+        assert_eq!(total, 2);
         assert_eq!(
-            set_aside(home.path())
+            listed
                 .iter()
                 .map(|one| one.kept.as_str())
                 .collect::<Vec<_>>(),
-            ["claw.toml", "2/claw.toml"]
+            ["2/claw.toml", "claw.toml"]
         );
+        assert!(ids(home.path()).is_empty() && read(home.path()).unwrap().rejected.is_empty());
         assert_eq!(
             restore(home.path(), "2/claw.toml").unwrap().file,
             "claw.toml"
         );
         assert_eq!(ids(home.path()), ["claw"]);
-        assert_eq!(set_aside(home.path()).len(), 1);
+        assert_eq!(set_aside(home.path()).1, 1);
         // The folder holds that name again, so the other one waits.
         assert!(
             restore(home.path(), "claw.toml")

@@ -1020,6 +1020,10 @@ fn an_added_agent_s_switch_off_is_kept_and_reported_and_its_switch_on_forgets_it
     );
     assert_eq!(status(&fixture.target).added_off, ["claw", "opencode"]);
     assert!(off.agents.iter().all(|agent| agent.id != "claw"));
+    // The record keeps them under keys of their own, never as plain ids.
+    let record = crate::record::load(&fixture.target.home, &fixture.target.install).unwrap();
+    assert_eq!(record.agent_choice("opencode"), None);
+    assert_eq!(record.agent_choice("added:opencode"), Some(false));
 
     let on = apply(&fixture.target, &Scope::agents(["claw", "opencode"], []));
     assert!(on.added_off.is_empty());

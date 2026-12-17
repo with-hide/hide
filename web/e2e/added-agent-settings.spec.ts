@@ -117,7 +117,8 @@ test("직접 추가 lists each file's agent by its test with ⋯ and the ⓘ, �
     await expect(row("muser")).toHaveCount(0, { timeout: 30_000 });
     expect(fs.existsSync(path.join(agents, "removed", "muser.toml"))).toBe(true);
     await expect(group.locator('[data-agents-set-aside-row="muser.toml"]')).toHaveCount(1);
-    await page.locator('[data-agents-undo="muser.toml"]').click();
+    await group.locator("[data-agents-set-aside] summary").click();
+    await group.locator('[data-agents-restore="muser.toml"]').click();
     await expect(row("muser")).toHaveCount(1, { timeout: 30_000 });
     expect(fs.existsSync(path.join(agents, "muser.toml"))).toBe(true);
     await page.keyboard.press("Escape");
