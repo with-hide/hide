@@ -2926,6 +2926,33 @@ pub(super) mod tests {
         );
     }
 
+    /// Mission-163, review S4: a message with files, checked before its
+    /// files are kept, is admitted on the agent the next turn runs on: the
+    /// thread's own agent no longer starting does not refuse a send to the
+    /// ready agent chosen for it, and it is refused while none is chosen.
+    #[test]
+    fn a_message_with_files_is_admitted_on_the_agent_chosen_for_the_next_turn() {
+        use crate::model::DeskAgentState;
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(&mut runtime, json!({"send":{"text":"first"}})).unwrap();
+        let first = sent(&received);
+        opened(&mut runtime, AdapterId::CLAUDE);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        // Claude Code's Node went missing on this machine.
+        runtime
+            .desk
+            .agents
+            .insert(AdapterId::CLAUDE, (DeskAgentState::NodeMissing, None));
+        let staged = json!({"send": {"thread": 1, "text": "see the file", "staged": 1, "check": true}});
+        assert_eq!(call(&mut runtime, staged.clone()), Err("agent_not_ready".into()));
+        assert!(event(&mut runtime, "desk_select", json!({"thread": 1, "agent": "pi"})));
+        assert_eq!(call(&mut runtime, staged), Ok(json!({"thread": 1})));
+    }
+
     /// Mission-163, review S1: a choice dropped while its agent opened
     /// leaves that agent running the turn under the line's old one; its
     /// request is judged by its own 권한, never by the line's agent's Full.
