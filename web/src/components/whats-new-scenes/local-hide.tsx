@@ -3,7 +3,7 @@
 // Herdr), which run `hide` directly as the operator with no connection (`hide guide bots`), and a small Hide window,
 // its sidebar's 에이전트, 미션, 자동화 and 봇 beside the 투자 bot's room. As each tool's command lands, the part of Hide
 // it touched lights or gains its row: Claude starts an agent, Codex reads the agent list, Orca hands the 투자 bot work,
-// Herdr adds an automation. Outside the boundary stand the assistants on a bot connection: Pickle's line crosses into
+// the fourth adds an automation. Outside the boundary stand the assistants on a bot connection: Pickle's line crosses into
 // the 투자 bot's room alone, whose `개요 › 외부 대화` (`OutsideTalks`) lists Pickle's thread over Orca's; Muse and
 // Claude Duet stay muted. Parent and Conductor roles keep their own sessions, so none is drawn. Drawn from the room's
 // own parts and words (`DeskChatHead`, `GlancePageFrame`, `GlanceGroup`, `ThreadRowView`, `StatusMark`, `AgentLogo`,
@@ -39,7 +39,7 @@ import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
 /** One loop, in ms: the beats below fall inside it. */
 export const LOCAL_HIDE_LOOP_MS = 8_000;
-/** When each tool's command lands, in the tiles' order: Claude, Codex, Orca, Herdr. */
+/** When each tool's command lands, in the tiles' order. */
 const LANDS = [600, 1_200, 1_800, 2_400];
 /** How long the part a command touched stays lit: until the next command lands, so one part lights at a time. */
 const LIT_MS = 600;
@@ -100,7 +100,7 @@ export function LocalHideScene({ at }: SceneProps) {
   const told = useMemo(() => story(t), [t]);
   const scene = useRef<HTMLDivElement>(null);
   const link = useLink(scene, at);
-  const [claude, codex, orca, herdr] = told.tools as [Tool, Tool, Tool, Tool];
+  const [claude, codex, orca, fourth] = told.tools as [Tool, Tool, Tool, Tool];
   const reached = at >= PICKLE_SENDS;
   const talks = [told.outside, told.orca].filter((talk) => at >= talk.lands);
   return (
@@ -124,7 +124,7 @@ export function LocalHideScene({ at }: SceneProps) {
             </Part>
             <Part name={t("whatsNewScene.localHide.automations")} part="automations">
               <Row lead={<AutomationMark />} title={told.oldAutomation} />
-              {at >= herdr.lands ? <Row lead={<AutomationMark />} title={told.newAutomation} lit={litAt(at, herdr.lands)} added /> : null}
+              {at >= fourth.lands ? <Row lead={<AutomationMark />} title={told.newAutomation} lit={litAt(at, fourth.lands)} added /> : null}
             </Part>
             <Part name={t("whatsNewScene.localHide.bots")} part="bots">
               {told.bots.map((bot) => <Row key={bot.name} lead={<BotFace bot={bot} size="row" />} title={bot.name} lit={bot.name === told.invest.name && (litAt(at, orca.lands) || litAt(at, PICKLE_LANDS))} selected={bot.name === told.invest.name} />)}
