@@ -41,6 +41,10 @@ type FakeWorld = {
   /** What a box the read says nothing of answers when it is asked itself: its words, nothing (null), or it fails. */
   ownValue: "words" | "nothing" | "fails";
   asked: string[];
+  /** What an add at the end of a box does (`append.ts`): it adds, it does not run, or it may have run and is not told. */
+  appendMode: "added" | "not_run" | "unknown";
+  /** The words each add was given. */
+  appended: string[];
   scrolls: string[];
   /** Where each background wheel went. */
   wheelPoints: { x: number; y: number }[];
@@ -213,6 +217,8 @@ function makeWorld(overrides: Partial<FakeWorld> = {}): FakeWorld {
     writes: [],
     clears: [],
     ownValue: "nothing",
+    appendMode: "added",
+    appended: [],
     liveStates: ["focused"],
     getCost: 0,
     postMode: "kind",
@@ -541,6 +547,16 @@ function makeHarness(overrides: Partial<FakeWorld> = {}, platform: NodeJS.Platfo
     reader,
     stack: { read: async () => world.stack },
     winFallback,
+    appender: {
+      append: async (_window, _bounds, text) => {
+        world.appended.push(text);
+        if (world.appendMode === "not_run") return { outcome: "not_run", why: "kind" };
+        const before = world.fieldValue.length;
+        world.fieldValue += text;
+        return world.appendMode === "unknown" ? { outcome: "unknown", why: "write" } : { outcome: "added", before, after: world.fieldValue.length, units: text.length };
+      },
+      stop: async () => undefined,
+    },
     displays: () => [{ x: 0, y: 0, width: 1440, height: 900 }],
     log: { event: (name, fields) => events.push({ name, fields }) },
     sleep: async () => undefined,
@@ -2245,7 +2261,6 @@ describe("ActHost after a write and around drafts", () => {
     /** The composer as a box whose words are not read whole, from the `from`th read on. */
     const unread: Record<string, (box: AdNode) => void> = {
       "a box with a part cut": (box) => Object.assign(box, { children: [{ role: "statictext", value: "a" }], subtree_truncated: true }),
-      "a box that says nothing of what it holds": (box) => void delete box.value,
       "a box that holds a link": (box) => Object.assign(box, { value: "\n", children: [{ role: "link", name: "a" }] }),
     };
     /** The composer as a password box, as readers hand one. */
@@ -2257,8 +2272,8 @@ describe("ActHost after a write and around drafts", () => {
       "a box the system protects": (box) => Object.assign(box, { states: ["focused", "protected"] }),
     };
     /** Every way Hide writes, points a real step at a box or takes a key there. */
-    const tries = ({ world, events }: Harness) => [world.typeRefs, world.writes, world.clears, world.msaaBounds, world.focusCalls, world.pressCalls, events.filter((event) => event.fields.status === "needs_physical")];
-    const none = [[], [], [], [], [], [], []];
+    const tries = ({ world, events }: Harness) => [world.typeRefs, world.writes, world.clears, world.msaaBounds, world.focusCalls, world.pressCalls, world.appended, events.filter((event) => event.fields.status === "needs_physical")];
+    const none = [[], [], [], [], [], [], [], []];
     const writes = (world: FakeWorld) => world.typeRefs.length + world.writes.length + world.clears.length + world.msaaBounds.length;
 
     for (const [what, shape] of Object.entries(unread)) {
@@ -2339,12 +2354,42 @@ describe("ActHost after a write and around drafts", () => {
             const result = await harness.act({ ...conversation, action: action("@s1:e2") });
             return [result.status === "refused" ? result.code : result.status, harness.world.fieldValue, harness.world.writes.length + harness.world.typeRefs.length, harness.world.asked.length];
           };
-          expect(await say({ ownValue: "words" })).toEqual(["ok", "x", 1, 1]);
-          // It says nothing of itself, fails, or holds words the read did not give.
-          expect(await say({ ownValue: "nothing" })).toEqual(["read_failed", "", 0, 1]);
-          expect(await say({ ownValue: "fails" })).toEqual(["read_failed", "", 0, 1]);
+          // Asked before the write, and again with the write itself, in one turn of the reader's line.
+          expect(await say({ ownValue: "words" })).toEqual(["ok", "x", 1, 2]);
+          // It says nothing of itself, or fails: added at its end, never written over (the next test). It holds words the read did not give: it changed since.
+          expect(await say({ ownValue: "nothing" })).toEqual(["ok", "x", 0, 1]);
+          expect(await say({ ownValue: "fails" })).toEqual(["ok", "x", 0, 1]);
           expect(await say({ ownValue: "words", fieldValue: "초안" })).toEqual(["read_failed", "초안", 0, 1]);
         }
+      }
+    });
+
+    it("adds at the end of a box that does not tell what it holds, so a draft in it stays, and never writes over it, empties it or presses a key there", async () => {
+      for (const platform of ["darwin", "win32"] as const) {
+        const silent = (world: Partial<FakeWorld> = {}): Harness => makeHarness({ fieldValue: "쓰던 글", typeMode: "unsupported", setValueMode: "unsupported", msaaMode: "ok", ...world, change: (snapshot) => void delete composer(snapshot).value }, platform);
+        for (const action of [{ kind: "fill", ref: "@s1:e2", text: "시험" }, { kind: "type", ref: "@s1:e2", text: "시험" }, { kind: "type", text: "시험" }]) {
+          const harness = silent();
+          await readNow(harness);
+          expect(await harness.act({ ...conversation, action }), platform).toMatchObject({ status: "ok", via: "append_end" });
+          // The draft stays, the words come once at its end, and no other way wrote.
+          expect([harness.world.fieldValue, harness.world.appended, harness.world.writes, harness.world.typeRefs, harness.world.msaaBounds, harness.world.clears]).toEqual(["쓰던 글시험", ["시험"], [], [], [], []]);
+        }
+        // Nothing empties it, and no key that may write or erase is pressed into it.
+        for (const action of [{ kind: "fill", ref: "@s1:e2", text: "" }, { kind: "press", key: "backspace" }]) {
+          const harness = silent({ focus: "field" });
+          await readNow(harness);
+          expect(await harness.act({ ...conversation, action }), `${platform} ${JSON.stringify(action)}`).toMatchObject({ status: "refused", code: "read_failed" });
+          expect([harness.world.fieldValue, harness.world.appended, harness.world.pressCalls, harness.world.clears, harness.world.writes]).toEqual(["쓰던 글", [], [], [], []]);
+        }
+        // An add that did not run leaves the box to the operator; one that may have run is never tried again.
+        const notRun = silent({ appendMode: "not_run" });
+        await readNow(notRun);
+        expect(await notRun.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "시험" } })).toMatchObject({ status: "needs_physical" });
+        expect([notRun.world.fieldValue, notRun.world.writes, notRun.world.typeRefs, notRun.world.msaaBounds]).toEqual(["쓰던 글", [], [], []]);
+        const unknown = silent({ appendMode: "unknown" });
+        await readNow(unknown);
+        expect(await unknown.act({ ...conversation, action: { kind: "type", ref: "@s1:e2", text: "시험" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+        expect([unknown.world.appended, unknown.world.writes, unknown.world.typeRefs, unknown.world.msaaBounds]).toEqual([["시험"], [], [], []]);
       }
     });
 

@@ -144,7 +144,7 @@ describe("which steps are hard to undo", () => {
         button("전송"),
       ],
     });
-    for (const [title, preview] of [["나와의 채팅", "삭제했어요"], ["나와의 채팅", "보내기"], ["확인", "결제 완료"], ["삭제", "제출"], ["답장", "OK"], ["모임", "Send"]]) {
+    for (const [title, preview] of [["나와의 채팅", "삭제했어요"], ["나와의 채팅", "보내기"], ["확인", "결제 완료"], ["삭제", "제출"], ["답장", "OK"], ["모임", "Send"]] as const) {
       const tree = chat(title, preview);
       const parts = [...nodesOf(tree, "row"), ...nodesOf(tree, "cell"), ...nodesOf(tree, "textfield").filter((one) => one.states?.includes("readonly")), ...nodesOf(tree, "statictext")];
       for (const part of parts) {
