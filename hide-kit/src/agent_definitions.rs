@@ -425,34 +425,43 @@ mod tests {
                 .map(|definition| definition.id)
                 .collect()
         };
-        added(&folder, "claw", None);
-        remove(home.path(), "claw.toml").unwrap();
-        assert!(ids(home.path()).is_empty());
         added(&folder, "muser", None);
         remove(home.path(), "muser.toml").unwrap();
-        // A second file of a name already kept aside replaces the older copy:
-        // the newest removal is the one kept.
-        let newer = "schema = 1\nid = \"claw\"\nname = \"Claw again\"\nexecutables = [\"claw\"]\nhooks = \"none\"\n";
-        std::fs::write(folder.join("claw.toml"), newer).unwrap();
+        assert!(ids(home.path()).is_empty());
+        added(&folder, "claw", None);
         remove(home.path(), "claw.toml").unwrap();
         let removed = crate::layout::agent_definitions_removed(home.path());
+        // Removed a minute before the next 빼기, so the order below is the
+        // removals' and never a tie of two times a coarse clock reads alike.
+        std::fs::File::options()
+            .append(true)
+            .open(removed.join("claw.toml"))
+            .unwrap()
+            .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+            .unwrap();
+        // A second file of a name already kept aside replaces the older copy:
+        // the newest removal is the one kept.
+        let newer = "schema = 1\nid = \"muser\"\nname = \"Muser again\"\nexecutables = [\"muser\"]\nhooks = \"none\"\n";
+        std::fs::write(folder.join("muser.toml"), newer).unwrap();
+        remove(home.path(), "muser.toml").unwrap();
         assert_eq!(
-            std::fs::read_to_string(removed.join("claw.toml")).unwrap(),
+            std::fs::read_to_string(removed.join("muser.toml")).unwrap(),
             newer
         );
-        // The newest first, one per name, and never read as a definition.
+        // The newest removal first, ahead of a name that sorts before it, one
+        // per name, and never read as a definition.
         assert_eq!(
             set_aside(home.path()),
-            (vec!["claw.toml".to_owned(), "muser.toml".to_owned()], 2)
+            (vec!["muser.toml".to_owned(), "claw.toml".to_owned()], 2)
         );
         assert!(ids(home.path()).is_empty() && read(home.path()).unwrap().rejected.is_empty());
-        restore(home.path(), "claw.toml").unwrap();
-        assert_eq!(ids(home.path()), ["claw"]);
-        assert_eq!(set_aside(home.path()), (vec!["muser.toml".to_owned()], 1));
+        restore(home.path(), "muser.toml").unwrap();
+        assert_eq!(ids(home.path()), ["muser"]);
+        assert_eq!(set_aside(home.path()), (vec!["claw.toml".to_owned()], 1));
         // The folder holds that name again, so the copy kept aside waits.
-        added(&folder, "muser", None);
+        added(&folder, "claw", None);
         assert!(
-            restore(home.path(), "muser.toml")
+            restore(home.path(), "claw.toml")
                 .unwrap_err()
                 .contains("again")
         );
