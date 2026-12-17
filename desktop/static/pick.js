@@ -117,8 +117,9 @@ function clampPos(el, x, y) {
 }
 
 /**
- * Places the primary PickTag above the pick, inside a window that reaches the screen's top, and below an element or a
- * region whose small window stands above it (`tagBelow`) or that has no room above.
+ * Places the primary PickTag inside a picked window's bottom left, clear of the title and tool bars the pointer goes to
+ * next, as much of the window as this display shows; above an element or a region, and below one whose small window
+ * stands above it (`tagBelow`) or that has no room above.
  */
 function placeTargetTag(picked) {
   if (!targetTag) return;
@@ -131,10 +132,13 @@ function placeTargetTag(picked) {
   const rx = picked.rect.x - state.display.x;
   const ry = picked.rect.y - state.display.y;
   const height = tagHeight(targetTag);
+  if (picked.kind === "window") {
+    const bottom = Math.min(state.display.height, ry + picked.rect.height);
+    clampPos(targetTag, Math.max(0, rx) + TAG_GAP, bottom - height - TAG_GAP);
+    return;
+  }
   const above = !picked.tagBelow && ry - height - TAG_GAP >= EDGE_PAD;
-  // Inside a window's top left as much of it as this display shows.
-  if (picked.kind === "window" && !above) clampPos(targetTag, Math.max(0, rx) + TAG_GAP, Math.max(0, ry) + TAG_GAP);
-  else clampPos(targetTag, rx, above ? ry - height - TAG_GAP : ry + picked.rect.height + TAG_GAP);
+  clampPos(targetTag, rx, above ? ry - height - TAG_GAP : ry + picked.rect.height + TAG_GAP);
 }
 
 /** Places a window's quiet PickTag above it, or inside its top left where the screen ends above it. */

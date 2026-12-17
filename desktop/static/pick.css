@@ -4,8 +4,8 @@
      the pointer from the face's first frame, and all but the pick once there is one
    - Hovered window: --primary --pick-hover-edge border + --primary at --opacity-subtle-fill + quiet PickTag; a window
      that fills its display is tinted whole, its edge just inside the screen's
-   - Picked window: 2px --primary border around it, drawn inside the screen's edge where it reaches one (--radius-lg on macOS, --radius-md on Windows) + primary PickTag
-   - Hovered element of the picked window: a light dashed --pick-hover-edge line alone (--foreground at --opacity-dimmed), no fill and no tag
+   - Picked window: 2px --primary border around it, drawn inside the screen's edge where it reaches one (--radius-lg on macOS, --radius-md on Windows) + primary PickTag inside its bottom left
+   - Hovered element of the picked window: a light dashed --pick-hover-edge line alone (--primary at --opacity-dimmed), no fill and no tag
    - Dragging: live clear cutout with 2px dashed --primary border + quiet size PickTag
    Every color, radius, shadow and text size comes from generated tokens.css beside this file. */
 :root {
@@ -65,9 +65,10 @@ html[data-platform="win32"] #target[data-kind="window"] {
   pointer-events: none;
 }
 
-/* What a click inside the pick would narrow to, drawn apart from the pick's own --primary edge: it is not picked yet. */
+/* What a click inside the pick would narrow to, drawn apart from the pick's own solid --primary edge: it is not picked
+   yet. The pick's colour, not the OS theme's text, so it shows over an app of either theme. */
 #hover[data-kind="element"] {
-  border: var(--pick-hover-edge) dashed color-mix(in oklab, var(--foreground) calc(var(--opacity-dimmed) * 100%), transparent);
+  border: var(--pick-hover-edge) dashed color-mix(in oklab, var(--primary) calc(var(--opacity-dimmed) * 100%), transparent);
   border-radius: var(--radius-sm);
 }
 

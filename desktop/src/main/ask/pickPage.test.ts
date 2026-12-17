@@ -335,11 +335,14 @@ describe("the pick overlay page", () => {
       }
     });
 
-    it("picked app: its strong edge and its tag, all else dimmed, and no outline of its own over its blank space", () => {
+    it("picked app: its strong edge and its tag inside its bottom left, all else dimmed, and no outline of its own over its blank space", () => {
       const page = loadPage();
       page.state(state("p1", undefined, { pointer: { x: 300, y: 200 } }));
       const target = page.elements.get("target")!;
-      expect([target.hidden, target.dataset.kind, page.elements.get("target-tag")!.textContent]).toEqual([false, "window", "Chat · 앱 전체 · 고름"]);
+      const tag = page.elements.get("target-tag")!;
+      expect([target.hidden, target.dataset.kind, tag.textContent]).toEqual([false, "window", "Chat · 앱 전체 · 고름"]);
+      // The window is 100,100 400×300 and the tag 20 high: 6 in from its left and its bottom, clear of its title bar.
+      expect([tag.style.left, tag.style.top]).toEqual(["106px", "374px"]);
       expect(page.elements.get("hover")!.hidden).toBe(true);
       expect(dims(page)).toEqual(around);
     });
@@ -376,7 +379,8 @@ describe("the pick overlay page", () => {
     it("draws an element under the pointer dashed and unfilled, and the window it would pick lightly tinted", () => {
       const css = fs.readFileSync(path.join(__dirname, "../../../static/pick.css"), "utf8");
       const rule = (selector: string) => css.match(new RegExp(`\\n${selector.replace(/[[\]"]/g, "\\$&")} \\{([^}]*)\\}`))![1]!;
-      expect(rule('#hover[data-kind="element"]')).toMatch(/border: [^;]* dashed /);
+      // Dashed in the pick's own colour, lighter than its solid edge, so it shows over an app of either theme.
+      expect(rule('#hover[data-kind="element"]')).toMatch(/border: [^;]* dashed color-mix\(in oklab, var\(--primary\) calc\(var\(--opacity-dimmed\)/);
       expect(rule('#hover[data-kind="element"]')).not.toMatch(/background/);
       expect(rule('#hover[data-kind="window"]')).toMatch(/background: color-mix\(in oklab, var\(--primary\) calc\(var\(--opacity-subtle-fill\)/);
     });
@@ -433,8 +437,8 @@ describe("the pick overlay page", () => {
       const page = loadPage();
       page.state(state("p1", rect, { windows: [{ id: "w-1", rect: { x: rect[0], y: rect[1], width: rect[2], height: rect[3] }, app: "Chat", elements: [] }] }));
       expect(page.elements.get("target")!.style).toMatchObject({ left: "0px", top: "0px", width: "1280px", height: "800px" });
-      const { left, top } = page.elements.get("target-tag")!.style;
-      expect([Number.parseInt(left!), Number.parseInt(top!)].every((at) => at >= 4 && at <= 6)).toBe(true);
+      // Inside the screen's bottom left, which is the shown part's.
+      expect([page.elements.get("target-tag")!.style.left, page.elements.get("target-tag")!.style.top]).toEqual(["6px", "774px"]);
     }
     // With room around it the edge stands around the window, so it covers none of it.
     const page = loadPage();
