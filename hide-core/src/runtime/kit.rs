@@ -127,7 +127,9 @@ pub(crate) enum ProfilesRead {
     Unreadable(String),
 }
 
-/// What a device's kit call answered.
+/// What a device's kit call answered. A report is answered once per kit
+/// pass and moved straight into the runtime, so it is not boxed.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum DeviceKitAnswer {
     Report(Result<KitReport, String>),
     Store(super::kit_store::StoreAnswered),
