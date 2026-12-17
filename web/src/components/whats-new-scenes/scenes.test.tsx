@@ -189,6 +189,46 @@ describe("the Hide Bot scene", () => {
   });
 });
 
+describe("the local Hide scene", () => {
+  it("has Codex then Claude run hide bot send with --from, each thread joining 외부 대화 under its program, the newest first, and opens Codex's", async () => {
+    const beats = [];
+    for (const at of [0, 1_000, 2_000, 3_200, 4_200, 5_200, 6_000, SCENES["local-hide"].stillAt]) {
+      const scene = await draw("local-hide", at);
+      const ran = [...scene.querySelectorAll<HTMLElement>("[data-scene-program]")].map((one) => one.dataset.sceneProgramRan);
+      beats.push([scene.dataset.sceneBeat, ran.join(","), scene.querySelector<HTMLElement>("[data-scene-outside]")!.dataset.sceneOutside, scene.querySelector<HTMLElement>("[data-scene-open]")!.dataset.sceneOpen]);
+    }
+    expect(beats).toEqual([
+      ["still", "false,false", "", "conversation"],
+      ["codex-typing", "false,false", "", "conversation"],
+      ["codex-sent", "true,false", "Codex", "conversation"],
+      ["opened", "true,false", "Codex", "21"],
+      ["answered", "true,false", "Codex", "21"],
+      ["done", "true,false", "Codex", "21"],
+      ["claude-typing", "true,false", "Codex", "21"],
+      ["claude-sent", "true,true", "Claude,Codex", "21"],
+    ]);
+  });
+
+  it("runs the real command under the program's name and prints what hide prints", async () => {
+    const scene = await draw("local-hide", SCENES["local-hide"].stillAt);
+    expect(scene.querySelector('[data-scene-command="Codex"]')?.textContent).toBe(`$ hide bot send Investing --from Codex --intent news --body "Sum up this week's news on my watchlist"`);
+    expect(scene.querySelector('[data-scene-command="Claude"]')?.textContent).toBe(`$ hide bot send Investing --from Claude --intent brief --body "Add chips to tomorrow's morning briefing"`);
+    expect(scene.querySelector('[data-scene-printed="Codex"]')?.textContent).toBe("sent in thread #21, item 1; wait for its answer with hide bot read 21 --after 1 --wait");
+  });
+
+  it("heads the opened thread with the post under Me, the program's name muted beside it, and keeps it out of the bot's own conversation", async () => {
+    const before = await draw("local-hide", 2_000);
+    expect(before.querySelector('[data-scene-open="conversation"]')?.textContent).not.toContain("Sum up this week's news");
+    const scene = await draw("local-hide", SCENES["local-hide"].stillAt);
+    const thread = scene.querySelector('[data-scene-thread="21"]')!;
+    expect(thread.querySelector('[data-post-author="operator"]')?.textContent).toBe("Me · via Codex");
+    expect(thread.textContent).toContain("Sum up this week's news on my watchlist");
+    expect(thread.textContent).toContain("Done. Sorted by stock.");
+    const rows = [...scene.querySelectorAll<HTMLElement>("[data-scene-place] [data-desk-thread-row]")].map((row) => [row.dataset.deskThreadRow, row.closest<HTMLElement>("[data-scene-place]")!.dataset.scenePlace]);
+    expect(rows).toEqual([["22", "Claude"], ["21", "Codex"]]);
+  });
+});
+
 describe("the phone scene", () => {
   it("opens on every computer's 에이전트 list, opens an agent and puts its steps on the rail one at a time", async () => {
     // The phone's conversation is the desktop's, which draws the rows its viewport reaches: it is given one.
