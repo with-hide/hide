@@ -208,7 +208,9 @@ if name == 'playwright' and '--list' in args:
                          "contains(fromJSON('[\"success\",\"skipped\"]'), needs.build.result) && "
                          "contains(fromJSON('[\"success\",\"skipped\"]'), needs.build-web.result) }}")
         self.assertNotIn("continue-on-error", build)
-        self.assertEqual(build["runs-on"], e2e["runs-on"])
+        # The daemon builds on the lane's runner and the shell on Linux for every lane.
+        self.assertEqual(daemon["runs-on"], e2e["runs-on"])
+        self.assertEqual(build["runs-on"], "ubuntu-latest")
         self.assertEqual(build.get("env", {}), e2e.get("env", {}))
 
         def one(job, *, name=None, uses=None):
