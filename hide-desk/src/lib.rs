@@ -430,9 +430,9 @@ fn first_message(
     if let Some(block) = recent_block(recent) {
         text.push_str(&block);
     }
-    let carried = carried.and_then(|carried| match carried {
-        Carried::Before(words) => Some(("\nThe conversation so far in this thread, with the agent the operator used before you:\n<conversation>\n", words)),
-        Carried::Conversation(words) => Some(("\nHanded over from this bot's lasting conversation, up to where the operator started this work thread: its messages, not this thread's, and what was said or done there was said or done in the lasting conversation, not here.\n<conversation>\n", words)),
+    let carried = carried.map(|carried| match carried {
+        Carried::Before(words) => ("\nThe conversation so far in this thread, with the agent the operator used before you:\n<conversation>\n", words),
+        Carried::Conversation(words) => ("\nHanded over from this bot's lasting conversation, up to where the operator started this work thread: its messages, not this thread's, and what was said or done there was said or done in the lasting conversation, not here.\n<conversation>\n", words),
     });
     if let Some((head, words)) = carried.filter(|(_, words)| !words.is_empty()) {
         text.push_str(head);
