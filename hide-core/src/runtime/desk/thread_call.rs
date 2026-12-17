@@ -2928,7 +2928,7 @@ pub(super) mod tests {
 
     /// Mission-163, review S4: a message with files, checked before its
     /// files are kept, is admitted on the agent the next turn runs on: the
-    /// thread's own agent no longer starting does not refuse a send to the
+    /// thread's own agent not taking messages yet does not refuse a send to the
     /// ready agent chosen for it, and it is refused while none is chosen.
     #[test]
     fn a_message_with_files_is_admitted_on_the_agent_chosen_for_the_next_turn() {
@@ -2942,11 +2942,11 @@ pub(super) mod tests {
             tag: first.tag,
             outcome: TurnOutcome::Done,
         });
-        // Claude Code's Node went missing on this machine.
+        // Claude Code is not looked at yet on this machine.
         runtime
             .desk
             .agents
-            .insert(AdapterId::CLAUDE, (DeskAgentState::NodeMissing, None));
+            .insert(AdapterId::CLAUDE, (DeskAgentState::Checking, None));
         let staged =
             json!({"send": {"thread": 1, "text": "see the file", "staged": 1, "check": true}});
         assert_eq!(
