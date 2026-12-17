@@ -36,20 +36,20 @@
           "settings": null,
           "text": {
             "en": {
-              "title": "Call Hide from the Claude app, Codex or any terminal",
-              "line": "Agents on this computer run the hide command directly, no connection needed. Say \"ask the investing bot to sum up the news\" and a thread opens in the bot's Outside talks, naming the program."
+              "title": "Use Hide right from the other AI tools on your computer",
+              "line": "Claude, the Codex app, Orca, Herdr: AI tools on this computer call hide directly, no connection needed. Hand a bot work and its Outside talks show which app sent it."
             },
             "ko": {
-              "title": "Claude 앱, Codex 어디서든 Hide를 불러 보세요",
-              "line": "이 컴퓨터의 에이전트는 연결 없이 hide 명령을 바로 써요. \"투자 봇한테 뉴스 정리 맡겨 줘\"라고 하면 봇 개요의 외부 대화에 스레드가 열리고, 어느 프로그램에서 보냈는지도 보여요."
+              "title": "컴퓨터 안의 다른 AI에서도 바로 Hide를 써 보세요",
+              "line": "Claude, Codex 앱, Orca, Herdr처럼 이 컴퓨터의 다른 AI 도구에서 연결 없이 hide를 바로 불러요. 봇에게 일을 맡기면 개요의 외부 대화에 어느 앱이 보냈는지 함께 보여요."
             },
             "zh-CN": {
-              "title": "在 Claude 应用、Codex 或任何终端里呼叫 Hide 吧",
-              "line": "这台电脑上的智能体无需设置连接，直接使用 hide 命令。说一句“让投资机器人整理新闻”，机器人概览的外部对话里就会开一个线程，并显示是哪个程序发来的。"
+              "title": "在电脑里的其他 AI 工具中直接使用 Hide 吧",
+              "line": "Claude、Codex 应用、Orca、Herdr 等这台电脑上的 AI 工具无需连接，直接调用 hide。把工作交给机器人后，概览的外部对话里会显示是哪个应用发来的。"
             },
             "ja": {
-              "title": "Claude アプリや Codex、どこからでも Hide を呼びましょう",
-              "line": "このコンピューターのエージェントは接続の設定なしで hide コマンドを直接使います。「投資ボットにニュースをまとめてもらって」と言えば、ボットの概要の外部の会話にスレッドが開き、どのプログラムから送ったかも表示されます。"
+              "title": "コンピューターのほかの AI ツールから Hide をそのまま使いましょう",
+              "line": "Claude、Codex アプリ、Orca、Herdr など、このコンピューターの AI ツールから接続なしで hide を直接呼べます。ボットに仕事を任せると、概要の外部の会話にどのアプリから送ったかが表示されます。"
             }
           }
         },
