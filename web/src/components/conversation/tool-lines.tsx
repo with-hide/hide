@@ -85,34 +85,25 @@ function RunWords({ counts, thoughtMs, cut, tail = null }: { counts: RunCounts; 
 }
 
 /**
- * A run of tools between two pieces of the agent's words, as one gray line (mockup v3 section 2): its mark, its counts
- * by kind (`명령 10개 실행 · 1개 실패 · 파일 2개 읽음 · 파일 1개 고침 +182 −0`) and a chevron, right while folded and down
- * while its lines stand open under it. Pressing it opens or folds them in place. Without `onToggle` (the phone, whose
- * runs never open) it is the same mark and words alone, with no button and no chevron. `thoughtMs`, when the screen
- * knows how long the agent thought before the run (Desk's turn, mockup v3 section 8), says `생각 1분 40초` in the bare
- * 생각's place; `cut` is how many earlier lines a cap left out of the record, said last (`앞 3개 빠짐`). `lead={false}`
- * leaves the mark out, for a line whose place already marks it (a step on the activity rail, `RailRun`), and takes the
- * text size of the line it stands in.
+ * A run of tools between two pieces of the agent's words, as one quiet line (frame fXcC-a1HGH ②): its counts by kind
+ * (`명령 10개 실행 · 1개 실패 · 파일 2개 읽음 · 파일 1개 고침 +182 −0`) and a chevron, right while folded and down while
+ * its list stands open under it (`RunTrail`), in the text size of what it stands in, with no mark, dot or rule. Pressing
+ * it opens or folds the list in place. Without `onToggle` (a session's conversation on the phone, whose runs never open)
+ * it is the words alone, with no button and no chevron. `thoughtMs`, when the screen knows how long the agent thought
+ * before the run (Desk's turn, mockup v3 section 8), says `생각 1분 40초` in the bare 생각's place; `cut` is how many
+ * earlier lines a cap left out of the record, said last (`앞 3개 빠짐`).
  */
-/** A gray line's mark, held to its first line when the counts wrap. */
-function RunMark({ mark }: { mark: ToolMark }) {
-  return <LeadMark><ToolMarkIcon mark={mark} /></LeadMark>;
-}
-
-export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0, lead = true }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number; lead?: boolean }) {
-  const size = lead ? "text-body" : null;
+export function ToolRunLine({ run, open, onToggle, thoughtMs = null, cut = 0 }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number }) {
   if (!onToggle) {
     return (
-      <p className={cn("flex max-w-full min-w-0 items-baseline gap-xs self-start text-muted-foreground", size)} data-conversation-run="still">
-        {lead ? <RunMark mark={run.mark} /> : null}
+      <p className="flex max-w-full min-w-0 items-baseline gap-xs self-start text-muted-foreground" data-conversation-run="still">
         <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} />
       </p>
     );
   }
   const Chevron = open ? ChevronDownIcon : ChevronRightIcon;
   return (
-    <Button variant="text" size="inline" className={cn("max-w-full min-w-0 items-baseline self-start gap-xs whitespace-normal text-muted-foreground hover:text-foreground", size)} aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
-      {lead ? <RunMark mark={run.mark} /> : null}
+    <Button variant="text" size="inline" className="max-w-full min-w-0 items-baseline self-start gap-xs whitespace-normal text-muted-foreground hover:text-foreground" aria-expanded={open} data-conversation-run={open ? "open" : "folded"} onClick={onToggle}>
       <RunWords counts={run.counts} thoughtMs={thoughtMs} cut={cut} tail={<Chevron aria-hidden="true" className="ml-xs inline size-(--size-icon-sm) align-middle" />} />
     </Button>
   );
@@ -126,7 +117,7 @@ export function ThreadImage({ src, onOpen }: { src: string; onOpen?: () => void 
   return <Button variant="text" size="inline" className="max-w-full cursor-zoom-in rounded-sm" aria-label={t("desk.thread.imageOpen", { name: t("desk.thread.image") })} onClick={onOpen} data-desk-thread-image-open="true">{image}</Button>;
 }
 
-/** What a line says when it opens, set in under it on a thin rule: an opened background end's, a failed call's. */
+/** What an opened background end's line says, set in under it on a thin rule. */
 function LineDetail({ children, ...marks }: { children: ReactNode } & Record<`data-${string}`, string>) {
   return <div className="mt-xs ml-xxs flex min-w-0 flex-col gap-xs border-l border-border pl-sm" {...marks}>{children}</div>;
 }

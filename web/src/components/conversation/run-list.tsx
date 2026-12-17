@@ -201,7 +201,7 @@ function DiffBlock({ line }: { line: ToolLine }) {
 export function RunTrail({ run, open, onToggle, thoughtMs = null, cut = 0, size = "desktop", onCopy, other }: { run: ToolRun; open: boolean; onToggle?: () => void; thoughtMs?: number | null; cut?: number; size?: RunListSize; onCopy?: (text: string) => void; other?: (line: ThreadLine) => ReactNode }) {
   return (
     <div className={cn("flex min-w-0 flex-col gap-xs", size === "phone" ? "text-body" : "text-caption")} data-conversation-trail={open && onToggle ? "open" : "folded"}>
-      <ToolRunLine run={run} open={open} onToggle={onToggle} thoughtMs={thoughtMs} cut={cut} lead={false} />
+      <ToolRunLine run={run} open={open} onToggle={onToggle} thoughtMs={thoughtMs} cut={cut} />
       {open && onToggle ? <RunList lines={run.lines} thoughtMs={thoughtMs} size={size} onCopy={onCopy} other={other} /> : null}
     </div>
   );
