@@ -1355,7 +1355,8 @@ mod tests {
             "{text}"
         );
         assert!(
-            text.contains("comes as your next message") && text.contains("`done` means Hide pressed it once"),
+            text.contains("comes as your next message")
+                && text.contains("`done` means Hide pressed it once"),
             "{text}"
         );
 
