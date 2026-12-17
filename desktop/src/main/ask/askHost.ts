@@ -30,9 +30,9 @@
 // window that cannot be focused on Windows).
 
 import path from "node:path";
-import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type NativeImage, type Rectangle } from "electron";
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type NativeImage, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_TYPED_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import { ASK_WINDOW, readAskActivity, readCardBox, type AskActivity, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
@@ -46,8 +46,10 @@ import { follow, type Held } from "./follow";
 import { dragRegion, extractPickElements, MAX_PICK_ELEMENTS, inFrontOf, NO_WINDOW, pickable, regionWindow, targetRect, windowAt, type PickElement, type PickTargetState, type PickWindow, type Point } from "./pick";
 import { buildOverlayState } from "./pickPage";
 import type { AppNotes } from "./notes/appNotes";
-import { AskPill } from "./pill";
+import { KeyboardHome } from "./keyboardHome";
+import { AskPill, pillState } from "./pill";
 import { onScreen, type AskPlaces } from "./places";
+import { holds } from "./rect";
 import type { MacStack } from "./stack";
 import type { WindowFrames } from "./winFrames";
 
@@ -239,20 +241,34 @@ export class AskHost {
   private asked = false;
   /** The small window held by its handle: it follows the pointer until let go. */
   private held: Held | null = null;
-  /** The pill the small window leaves while the operator hid it and its conversation works. */
+  /** The pill the small window folds into. */
   private readonly pill: AskPill;
-  /** Whether its conversation works or asks now, as the page last said. */
-  private activity: AskActivity = { working: false, asking: null };
-  /** The operator hid the small window (`–` or Esc): the pill stands for it, and a question brings it back. */
-  private hidden = false;
-  /** Hide's own window was just brought forward on the conversation (`openHide`). */
-  private inHide = false;
+  /** Whether its conversation works, asks or holds an unread answer now, as the page last said. */
+  private activity: AskActivity = { working: false, asking: null, unread: false };
+  /** The operator folded the small window (`–`): the pill stands for it until its `×`, and a question brings it back. */
+  private folded = false;
+  /** Where the keyboard goes when a small window goes away: never to Hide's main window, which never comes forward for it. */
+  private readonly keyboard: KeyboardHome;
 
   constructor(private readonly deps: AskHostDeps) {
-    this.pill = new AskPill({ distDir: deps.distDir, places: deps.places, log: deps.log, t: () => deps.language().t, back: () => this.back(true) });
+    this.pill = new AskPill({ distDir: deps.distDir, places: deps.places, log: deps.log, t: () => deps.language().t, back: () => this.back(true), close: () => this.closePill(), pressed: () => this.keyboard.pressed(), moved: () => this.keyboard.away(() => undefined) });
+    this.keyboard = new KeyboardHome({
+      platform: process.platform,
+      app,
+      windows: () => BrowserWindow.getAllWindows(),
+      focused: () => BrowserWindow.getFocusedWindow(),
+      ours: (window) => this.isSmall(window) || this.overlays.some((overlay) => overlay.window === window),
+      pointerOnOurs: () => this.pointerOnOurs(),
+      unhide: () => Menu.sendActionToFirstResponder("unhideWithoutActivation"),
+      later: (run) => void setImmediate(run),
+      log: deps.log,
+    });
     ipcMain.on(ASK_MOVE_CHANNEL, (event, phase: unknown) => {
       if (!this.fromAsk(event)) return;
-      if (phase === "start") this.hold();
+      if (phase === "start") {
+        this.keyboard.pressed();
+        this.hold();
+      }
       else if (phase === "end") this.letGo();
     });
     ipcMain.on(ASK_ACTIVITY_CHANNEL, (event, value: unknown) => {
@@ -278,11 +294,12 @@ export class AskHost {
     ipcMain.on(ASK_CLOSE_CHANNEL, (event) => {
       if (this.fromAsk(event)) this.close("page");
     });
+    ipcMain.on(ASK_FOLD_CHANNEL, (event) => {
+      if (this.fromAsk(event)) this.fold();
+    });
+    // Hide's own window opens beside the small one, which stays as the operator left it.
     ipcMain.on(ASK_OPEN_HIDE_CHANNEL, (event) => {
-      if (!this.fromAsk(event)) return;
-      this.deps.openHide();
-      // The conversation is in Hide's own window now: the small window's close that follows leaves no pill.
-      this.inHide = true;
+      if (this.fromAsk(event)) this.deps.openHide();
     });
     ipcMain.on(ASK_OPEN_SETTINGS_CHANNEL, (event) => {
       if (!this.fromAsk(event) || process.platform !== "darwin") return;
@@ -292,7 +309,10 @@ export class AskHost {
     });
     ipcMain.on(ASK_CARD_CHANNEL, (event, value: unknown) => {
       const card = readCardBox(value);
-      if (this.fromAsk(event) && card) this.pointer?.card(card);
+      if (!this.fromAsk(event) || !card) return;
+      // A press on the card, which on macOS brings Hide in front (`keyboardHome.ts`).
+      if (card.held) this.keyboard.pressed();
+      this.pointer?.card(card);
     });
     ipcMain.on(ASK_HEIGHT_CHANNEL, (event, height: unknown) => {
       if (!this.fromAsk(event) || !this.ask) return;
@@ -308,6 +328,7 @@ export class AskHost {
       if (from && kind === "cleared") return void this.cleared.get(from)?.();
       if (!from || !this.session) return;
       if (![x, y].every((n) => typeof n === "number" && Number.isFinite(n))) return;
+      if (kind === "click" || kind === "drag") this.keyboard.pressed();
       const at = { x: x as number, y: y as number };
       // An outline and a click name what the overlay outlined there, its window's id and its element's, each or null.
       const id = (value: unknown) => (typeof value === "string" ? value : null);
@@ -322,6 +343,13 @@ export class AskHost {
   owns(window: BrowserWindow): boolean {
     if (this.overlays.some((overlay) => overlay.window === window) || this.pill.owns(window)) return true;
     return window === this.ask && !this.askOut();
+  }
+
+  /** Whether the pointer stands where a press is one of the hotkey's own: anywhere while a pick's overlay is up, else on the small window or the pill shown. */
+  private pointerOnOurs(): boolean {
+    if (this.session) return true;
+    const at = screen.getCursorScreenPoint();
+    return this.pill.under(at) || (this.askOut() && holds(this.ask!.getBounds(), at));
   }
 
   /** Whether `window` is the small window or the pill it leaves, which stand beside what was asked over and a background press goes through (`ActHostDeps.seeThrough`). */
@@ -585,7 +613,7 @@ export class AskHost {
     this.cool();
     this.dropHeld();
     this.pill.destroy();
-    this.hidden = false;
+    this.folded = false;
     this.dropAsk();
     this.deps.windowsChanged();
   }
@@ -962,7 +990,7 @@ export class AskHost {
    * pick (`park`), Escape is released, and the small window stays for the
    * answer (`sent`) or goes too (`close`).
    */
-  private endPicking(why: "sent" | "escape" | "page" | "settings" | "closed" | "failed" | "load_failed" | "page_gone" | "displays"): void {
+  private endPicking(why: "sent" | "escape" | "page" | "fold" | "settings" | "closed" | "failed" | "load_failed" | "page_gone" | "displays"): void {
     const session = this.session;
     this.session = null;
     clearTimeout(this.late);
@@ -976,8 +1004,8 @@ export class AskHost {
     this.deps.log.event("ask.pick_ended", { why, after_ms: Date.now() - session.capturedAt });
     if (this.last?.session === session.id) this.send({ ...this.last, picking: false });
     if (!this.ask || this.ask.isDestroyed()) return;
-    this.ask.setAlwaysOnTop(false);
-    // An answer stays in the Space it was asked in, full screen or not, and follows the operator into no other.
+    // An answer stays above every window while the operator moves to another app or opens Hide's own beside it, in the
+    // Space it was asked in, full screen or not, and follows the operator into no other.
     if (process.platform === "darwin") this.ask.setVisibleOnAllWorkspaces(false, { visibleOnFullScreen: true, skipTransformProcessType: true });
   }
 
@@ -1010,39 +1038,57 @@ export class AskHost {
     overlay.window.webContents.send(PICK_STATE_CHANNEL, null);
   }
 
+  /**
+   * The small window closes (`×`, Esc, or a part of it failing) and leaves no pill: the conversation goes on in the bot's
+   * room, and nothing of it comes back until the next press.
+   */
   private close(why: "escape" | "page" | "load_failed" | "page_gone" | "displays"): void {
     this.endPicking(why);
     this.letGo();
-    const inHide = this.inHide;
-    this.inHide = false;
+    this.closePill();
+    if (this.askOut()) this.putAway(this.ask!);
+  }
+
+  /** The operator folded the small window (`–`): the pill stands for it, saying what its conversation does, until its `×`. */
+  private fold(): void {
+    this.endPicking("fold");
+    this.letGo();
     if (!this.askOut()) return;
-    const where = screen.getDisplayMatching(this.ask!.getBounds()).workArea;
-    this.putAway(this.ask!);
-    // The operator hid it (`–`, Esc): the conversation goes on, and the pill stands for it while it works.
-    if ((why !== "escape" && why !== "page") || inHide) return;
-    this.hidden = true;
-    if (this.activity.working) this.pill.working(where);
+    const ask = this.ask!;
+    const where = screen.getDisplayMatching(ask.getBounds()).workArea;
+    this.keyboard.away(() => {
+      this.hideAsk(ask);
+      this.pill.show(pillState(this.activity), where);
+    });
+    this.folded = true;
+    this.deps.log.event("ask.window_folded", {});
+  }
+
+  /** The pill's `×`, or the small window closed: the pill goes and nothing brings the window back. */
+  private closePill(): void {
+    if (!this.folded) return;
+    this.folded = false;
+    this.keyboard.away(() => this.pill.hide());
+    this.deps.log.event("ask.pill_closed", {});
   }
 
   /**
-   * The page says whether its conversation works or asks now. While the operator hid the small window the pill follows
-   * the work, and a new question brings the window back, without the keyboard: the operator may be typing elsewhere.
+   * The page says what its conversation does now. While the operator folded the small window the pill says it, and a new
+   * question brings the window back, without the keyboard: the operator may be typing elsewhere.
    */
   private followActivity(next: AskActivity): void {
     const before = this.activity;
     this.activity = next;
-    if (!this.hidden) return;
+    if (!this.folded) return;
     if (next.asking !== null && next.asking !== before.asking) return this.back(false);
-    if (next.working && this.pill.showing !== "working" && this.ask && !this.ask.isDestroyed()) this.pill.working(screen.getDisplayMatching(this.ask.getBounds()).workArea);
-    else if (!next.working) this.pill.done();
+    this.pill.says(pillState(next));
   }
 
   /** The small window comes back where it was, from the pill (`focus`: the operator pressed it) or for a question. */
   private back(focus: boolean): void {
-    this.hidden = false;
-    this.pill.hide();
+    this.folded = false;
     const ask = this.ask;
-    if (!ask || ask.isDestroyed() || this.session) return;
+    if (!ask || ask.isDestroyed() || this.session) return this.keyboard.away(() => this.pill.hide());
     this.deps.log.event("ask.window_back", { focus });
     // It comes back with its conversation and no pick: a pick cancelled with it, read or not, is not brought back, while
     // the words typed stay in its box.
@@ -1060,6 +1106,9 @@ export class AskHost {
       ask.focus();
     } else ask.showInactive();
     ask.moveTop();
+    // Once the window has the keyboard, or not: the pill going first would hand it to Hide's main window.
+    if (focus) this.pill.hide();
+    else this.keyboard.away(() => this.pill.hide());
     this.pointer?.follow();
     this.deps.windowsChanged();
   }
@@ -1133,6 +1182,11 @@ export class AskHost {
    * stands topmost, measured 2026-12-15).
    */
   private putAway(ask: BrowserWindow): void {
+    this.keyboard.away(() => this.hideAsk(ask));
+  }
+
+  /** The small window out of sight, the keyboard where `putAway` or `fold` sends it. */
+  private hideAsk(ask: BrowserWindow): void {
     ask.setOpacity(0);
     if (process.platform === "win32") ask.minimize();
     else {
@@ -1336,7 +1390,7 @@ export class AskHost {
       this.ask = null;
       this.askUrl = null;
       this.dropHeld();
-      this.hidden = false;
+      this.folded = false;
       this.pill.hide();
       this.endPicking("closed");
       this.deps.windowsChanged();
@@ -1368,7 +1422,7 @@ export class AskHost {
    */
   private holdKeyboard(session: Session, url: string): void {
     // A press brings the small window back itself: the pill goes.
-    this.hidden = false;
+    this.folded = false;
     this.pill.hide();
     const ask = this.readyAsk(url);
     ask.setOpacity(0);
@@ -1393,8 +1447,8 @@ export class AskHost {
   /** The small window goes without its `closed` ending a later pick: it is no longer the small window when that fires. */
   private dropAsk(): void {
     this.dropHeld();
-    // With its page gone nothing tells the pill the work ended, and nothing would come back from it.
-    this.hidden = false;
+    // With its page gone nothing tells the pill what the conversation does, and nothing would come back from it.
+    this.folded = false;
     this.pill.hide();
     const ask = this.ask;
     this.ask = null;

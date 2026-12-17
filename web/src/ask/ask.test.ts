@@ -4,7 +4,7 @@ import { safeName } from "../attachments";
 import { askCall, askKey, bundleFiles, hotkeyActivity, talkFrom, targetWords } from "./ask";
 import type { DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 
-// Mission-156, E1 and E2 (the brief's decisions): ⌘Enter on macOS and Ctrl+Enter elsewhere opens Hide, Esc hides, the
+// Mission-156, E1 and E2 (the brief's decisions): ⌘Enter on macOS and Ctrl+Enter elsewhere opens Hide, Esc closes, the
 // chip says `<app> · 창` or `<app> · 고른 영역`, and one send carries the words, the picture as its file and the
 // bundle's lines as what the agent alone reads.
 
@@ -43,7 +43,7 @@ describe("askKey", () => {
   it("leaves plain Enter and Shift+Enter to the box, hides on Esc, and keeps an input method's keys", () => {
     expect(askKey(key({}), "darwin")).toBeNull();
     expect(askKey(key({ shiftKey: true, metaKey: true }), "darwin")).toBeNull();
-    expect(askKey(key({ key: "Escape" }), "linux")).toBe("hide");
+    expect(askKey(key({ key: "Escape" }), "linux")).toBe("close");
     expect(askKey(key({ key: "Escape", isComposing: true }), "darwin")).toBeNull();
     expect(askKey(key({ metaKey: true, isComposing: true }), "darwin")).toBeNull();
   });
@@ -146,12 +146,14 @@ describe("one send", () => {
   });
 });
 
-it("tells the host the hotkey conversation works while a turn runs or waits for a seat, and asks with its own card alone", () => {
-  const row = (state: DeskThreadRow["state"], blocked: DeskThreadRow["blocked"] = null) => ({ number: 4, state, blocked });
+it("tells the host the hotkey conversation works while a turn runs or waits for a seat, asks with its own card alone, and holds an unread answer", () => {
+  const row = (state: DeskThreadRow["state"], blocked: DeskThreadRow["blocked"] = null, unread = false) => ({ number: 4, state, blocked, unread });
   const ask = (id: string, thread: number, kind: "approval" | "bot" | "question" | "session", since: number) =>
     ({ id, thread, since_unix_ms: since, ask: kind === "approval" ? { kind, card: "command" } : kind === "session" ? { kind, name: "s", pane_id: "p", line: "" } : { kind, line: "" } }) as DeskThreadAsk;
-  expect(hotkeyActivity(null, true, [])).toEqual({ working: false, asking: null });
-  expect(hotkeyActivity(row("done"), true, [])).toEqual({ working: true, asking: null });
+  expect(hotkeyActivity(null, true, [])).toEqual({ working: false, asking: null, unread: false });
+  expect(hotkeyActivity(row("done"), true, [])).toEqual({ working: true, asking: null, unread: false });
+  // A finished answer the operator has not read yet is the core's read axis, as the room's rows say it.
+  expect(hotkeyActivity(row("done", null, true), false, [])).toEqual({ working: false, asking: null, unread: true });
   expect(["thinking", "working", "waiting"].map((state) => hotkeyActivity(row(state as DeskThreadRow["state"]), false, []).working)).toEqual([true, true, true]);
   // A seat line no agent can take now is no work going on, nor a finished or stopped turn.
   expect([hotkeyActivity(row("waiting", "signed_out"), false, []), hotkeyActivity(row("done"), false, []), hotkeyActivity(row("stopped"), false, [])].map((one) => one.working)).toEqual([false, false, false]);

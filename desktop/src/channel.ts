@@ -232,7 +232,7 @@ export const REMOTE_PAIRED_CHANNEL = "hide:remote-paired";
 /**
  * Ask with a hotkey's small window (`web/src/hostAsk.ts`): the pick's state,
  * main -> renderer on every change and once more when the page asks
- * (`ASK_GET_CHANNEL`); that it drew a press, the first typing of one, the page's end of the pick after it sent, its close,
+ * (`ASK_GET_CHANNEL`); that it drew a press, the first typing of one, the page's end of the pick after it sent, its close, its fold into the pill,
  * the height its content needs, its ask for Hide's own window, a press on its handle beginning and ending, and whether its
  * conversation works or asks now, renderer -> main. The main process hears
  * them only from the small window's own top frame on the daemon origin.
@@ -241,6 +241,7 @@ export const ASK_UPDATE_CHANNEL = "hide-ask:update";
 export const ASK_GET_CHANNEL = "hide-ask:get";
 export const ASK_END_PICKING_CHANNEL = "hide-ask:end-picking";
 export const ASK_CLOSE_CHANNEL = "hide-ask:close";
+export const ASK_FOLD_CHANNEL = "hide-ask:fold";
 export const ASK_HEIGHT_CHANNEL = "hide-ask:height";
 export const ASK_OPEN_HIDE_CHANNEL = "hide-ask:open-hide";
 export const ASK_OPEN_SETTINGS_CHANNEL = "hide-ask:open-settings";
@@ -251,12 +252,13 @@ export const ASK_MOVE_CHANNEL = "hide-ask:move";
 export const ASK_ACTIVITY_CHANNEL = "hide-ask:activity";
 
 /**
- * The pill a hidden small window leaves (`desktop/static/pill.html`): what it says, main -> renderer; where it stands in
- * its window and a press on it beginning and ending, renderer -> main.
+ * The pill a folded small window stands as (`desktop/static/pill.html`): what it says, main -> renderer; where it stands
+ * in its window, a press on it beginning and ending, and its `×`, renderer -> main.
  */
 export const PILL_STATE_CHANNEL = "hide-pill:state";
 export const PILL_CARD_CHANNEL = "hide-pill:card";
 export const PILL_PRESS_CHANNEL = "hide-pill:press";
+export const PILL_CLOSE_CHANNEL = "hide-pill:close";
 
 /**
  * The screen mini (`web/src/ask/hostMini.ts`, mission-156 takeover): what it

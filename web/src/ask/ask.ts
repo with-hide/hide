@@ -10,13 +10,13 @@ import type { DeskAgentId, DeskItem, DeskThreadAsk, DeskThreadRow } from "../sna
 import type { TFunction } from "i18next";
 import { composingKey } from "../keys";
 
-/** What a key in the box does beside Enter, which the box sends itself: ⌘Enter (Ctrl+Enter off macOS) sends and opens Hide, Esc hides the window. */
-export type AskKey = "open" | "hide";
+/** What a key in the box does beside Enter, which the box sends itself: ⌘Enter (Ctrl+Enter off macOS) sends and opens Hide, Esc closes the window. */
+export type AskKey = "open" | "close";
 
 /** The key's meaning in the small window, or null for one the box keeps; a key that ends an input method's composition is never one. */
 export function askKey(event: { key: string; metaKey: boolean; ctrlKey: boolean; shiftKey: boolean; altKey: boolean; isComposing: boolean; keyCode: number }, platform: string): AskKey | null {
   if (composingKey(event)) return null;
-  if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return "hide";
+  if (event.key === "Escape" && !event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey) return "close";
   const mod = platform === "darwin" ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
   if (event.key === "Enter" && mod && !event.altKey && !event.shiftKey) return "open";
   return null;
@@ -149,15 +149,16 @@ export function askCall({ bot, text, bundle, stages, intent, open, pick = null }
 export type AskPick = { agent: DeskAgentId | null; model: string | null; effort: string | null; profile?: string | null };
 
 /**
- * What the hotkey conversation does now, for the host while the operator hid the small window (`AskActivity`): it works
- * while a turn runs or waits for its seat, and it asks with a card of its own (a step hard to undo, the screen, its
- * agent's question), the newest of them; a reply only read as a question, a session's or a mission's ask brings nothing
- * back, since the conversation itself waits on none of them.
+ * What the hotkey conversation does now, for the host while the operator folded the small window into its pill
+ * (`AskActivity`): it works while a turn runs or waits for its seat, it asks with a card of its own (a step hard to undo,
+ * the screen, its agent's question), the newest of them, and it holds an answer not read yet (the core's read axis,
+ * `DeskThreadRow.unread`); a reply only read as a question, a session's or a mission's ask brings nothing back, since the
+ * conversation itself waits on none of them.
  */
-export function hotkeyActivity(row: Pick<DeskThreadRow, "number" | "state" | "blocked"> | null, live: boolean, asks: readonly Pick<DeskThreadAsk, "id" | "thread" | "ask" | "since_unix_ms">[]): AskActivity {
-  if (row === null) return { working: false, asking: null };
+export function hotkeyActivity(row: Pick<DeskThreadRow, "number" | "state" | "blocked" | "unread"> | null, live: boolean, asks: readonly Pick<DeskThreadAsk, "id" | "thread" | "ask" | "since_unix_ms">[]): AskActivity {
+  if (row === null) return { working: false, asking: null, unread: false };
   const working = live || row.state === "thinking" || row.state === "working" || (row.state === "waiting" && row.blocked === null);
   const own = asks.filter((one) => one.thread === row.number && (one.ask.kind === "approval" || one.ask.kind === "bot"));
   const newest = own.reduce<(typeof own)[number] | null>((last, one) => (last === null || one.since_unix_ms > last.since_unix_ms ? one : last), null);
-  return { working, asking: newest?.id ?? null };
+  return { working, asking: newest?.id ?? null, unread: row.unread };
 }

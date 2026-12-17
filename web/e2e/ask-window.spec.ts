@@ -28,6 +28,7 @@ async function standInHost(page: Page) {
       typed: () => host.calls.push("typed"),
       endPicking: () => host.calls.push("endPicking"),
       close: () => host.calls.push("close"),
+      fold: () => host.calls.push("fold"),
       openHide: () => host.calls.push("openHide"),
       card: () => undefined,
       setHeight: (height: number) => host.heights.push(height),
@@ -139,7 +140,7 @@ test("a question from the small window joins the hotkey conversation, answers th
     await box.fill("Put it in the calendar");
     await box.press("Meta+Enter");
     await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toContainText("Put it in the calendar");
-    await expect.poll(host.calls).toEqual(["endPicking", "endPicking", "openHide", "close"]);
+    await expect.poll(host.calls).toEqual(["endPicking", "endPicking", "openHide"]);
     await expect(page.locator("[data-desk-line]")).toHaveCount(0);
 
     // ⌘Enter on an empty box sends nothing and brings Hide's window to the conversation drawn there, though it shows
@@ -155,8 +156,8 @@ test("a question from the small window joins the hotkey conversation, answers th
     const sent = (await host.calls()).length;
     await box.press("Meta+Enter");
     await expect(page.locator(`[data-hide-bot-thread="${number}"]`)).toBeVisible();
-    // hided calls the windows before it answers the small window, which then shows Hide and hides itself.
-    await expect.poll(async () => (await host.calls()).slice(sent)).toEqual(["openHide", "close"]);
+    // hided calls the windows before it answers the small window, which then shows Hide beside itself and stays.
+    await expect.poll(async () => (await host.calls()).slice(sent)).toEqual(["openHide"]);
   } finally {
     daemon.stop();
     engine.stop();

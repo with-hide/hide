@@ -328,12 +328,12 @@ export type CardBox = { x: number; y: number; width: number; height: number; hel
  * of its own: a step hard to undo, the screen, its agent's question), or null: while the operator hid the small window,
  * the pill follows the work, and a new question brings the window back.
  */
-export type AskActivity = { working: boolean; asking: string | null };
+export type AskActivity = { working: boolean; asking: string | null; unread: boolean };
 
 /** The activity the host may trust, or null. */
 export function readAskActivity(value: unknown): AskActivity | null {
-  if (!isRecord(value) || typeof value.working !== "boolean" || !(value.asking === null || typeof value.asking === "string")) return null;
-  return { working: value.working, asking: value.asking };
+  if (!isRecord(value) || typeof value.working !== "boolean" || typeof value.unread !== "boolean" || !(value.asking === null || typeof value.asking === "string")) return null;
+  return { working: value.working, asking: value.asking, unread: value.unread };
 }
 
 /** What the small window's preload exposes; nothing else of the host reaches that page. */
@@ -346,11 +346,14 @@ export type HideAskBridge = {
   typed(): void;
   /** The question went out: close the overlay and keep the small window for the answer. */
   endPicking(): void;
-  /** Hide the small window and the overlay; the page keeps its draft for the next press. */
+  /** Close the small window and the overlay, leaving no pill (`×`, Esc); the page keeps its draft for the next press. */
   close(): void;
+  /** Fold the small window into its pill (`–`), which stays until the operator presses its `×`; the overlay goes. */
+  fold(): void;
   /**
    * Hide's own window, brought forward (made again when the operator closed it, as the Dock's or the tray's Open Hide
-   * makes it) and showing Hide Bot's room, where the conversation the small window asked in is kept (⌘Enter).
+   * makes it) and showing Hide Bot's room, where the conversation the small window asked in is kept (⌘Enter, `↗`); the
+   * small window stays as it is.
    */
   openHide(): void;
   /** macOS's Accessibility settings, for a pick that could not be read for want of it; the pick ends, since its overlay stands over every window. */
@@ -361,7 +364,7 @@ export type HideAskBridge = {
   setHeight(height: number): void;
   /** A press on the card's handle began or ended: the host moves the window with the pointer meanwhile, and keeps where it was let go. */
   move(phase: "start" | "end"): void;
-  /** Whether the conversation works or asks now, told on each change. */
+  /** Whether the conversation works, asks or holds an answer not read yet, told on each change. */
   activity(activity: AskActivity): void;
 };
 
