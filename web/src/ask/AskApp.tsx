@@ -386,7 +386,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         offline={!live}
         notice={notice}
         held={held ? { words: t(`desk.talk.blocked.${held.blocked}`, { agent: held.agent }), onOpen: () => void openHide(row?.number ?? null) } : null}
-        hint={choosing ? t("ask.pickFirst") : pending ? t("ask.waiting") : !live ? t("ask.connecting") : null}
+        hint={pending ? t("ask.waiting") : choosing ? t("ask.pickFirst") : !live ? t("ask.connecting") : null}
         bar={<AskAgentBar shown={hotkeyPick.shown} onChoose={hotkeyPick.choose} />}
         onChange={(words) => {
           edits.current += 1;

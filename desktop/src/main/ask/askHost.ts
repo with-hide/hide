@@ -526,9 +526,10 @@ export class AskHost {
     }
     const { target } = session;
     if (target?.kind === "region") session.target = { ...target, window: regionWindow(session.windows, target.from, target.region) };
-    // Nothing picked yet: the app in front when the key was pressed is. Electron cannot ask which window has the foreground;
-    // the list says it of the window that had it when it was read (Windows, while the small window has not taken it),
-    // else the first window not standing always on top, which Windows lists first, stands for it.
+    // Nothing picked yet: the app in front when the key was pressed is. Electron cannot ask which window had the
+    // foreground: a window of the list marked focused stands for it when the system kept the foreground off the small
+    // window, else the first window not standing always on top (Windows lists those first); an app in front that itself
+    // stands always on top is passed over for the next one, a known limit.
     const front = !early && !target && !session.dragging ? frontWindow(session.windows, session.topmost) : undefined;
     if (front) {
       session.target = { kind: "window", window: front };
