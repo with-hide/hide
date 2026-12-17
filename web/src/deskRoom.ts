@@ -229,7 +229,7 @@ export function showStart(room: DeskRoomWindow, start: ThreadStart, narrow: bool
 export function openStart(room: DeskRoomWindow, start: ThreadStart): DeskRoomWindow {
   const same = room.start !== null && room.start.conversation === start.conversation && room.start.item === start.item;
   if (same && sideTalks(room)) return inBox(room, "side", true);
-  return inBox(withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null, start }), "side", true);
+  return inBox(foldConversationDesk(withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null, start })), "side", true);
 }
 
 /** The new thread's first words taken: thread `thread` stands where they were written, the cursor staying in its box if it was there. */
@@ -298,7 +298,7 @@ export function openSession(room: DeskRoomWindow, pane: string, options: { answe
  * (`ui.botCreate`, mission-132), never in a room.
  */
 export function openSettings(room: DeskRoomWindow, open: BotSettingsOpen): DeskRoomWindow {
-  return withLeft(room, { ...room, ...RIGHT_CLEARED, bot: open.id, thread: null, settings: open });
+  return foldConversationDesk(withLeft(room, { ...room, ...RIGHT_CLEARED, bot: open.id, thread: null, settings: open }));
 }
 
 /**
@@ -412,12 +412,38 @@ export function findsIn(find: { bot?: BotConversation } | null | undefined, bot:
 
 /**
  * Something opened on the desk in front (B9-B11, B14): the left shows the desk with every tab it holds, in place of a
- * session there, its tree column staying.
+ * session there, its tree column staying. The conversation's desk with no tree stands at the right (`deskAtRight`), in
+ * place of the bot settings, an automation or a page of 개요 standing there, since the operator opened it.
  */
 export function showDesk(room: DeskRoomWindow): DeskRoomWindow {
   const left = room.left;
-  if (left !== null && left.session === null && !left.views) return room;
-  return { ...room, left: { ...(left ?? LEFT_OPENED), session: null, views: false }, answer: left?.session && room.answer === left.session.pane ? null : room.answer };
+  const shown = left !== null && left.session === null && !left.views ? room : { ...room, left: { ...(left ?? LEFT_OPENED), session: null, views: false }, answer: left?.session && room.answer === left.session.pane ? null : room.answer };
+  const right = conversationDesk(shown) && shown.left?.tree === null;
+  return right && (shown.settings !== null || shown.automation !== null || shown.page !== null) ? { ...shown, settings: null, automation: null, page: null } : shown;
+}
+
+/** Whether the room's right shows its bot's conversation and the desk of it: no thread, no new thread being written. */
+function conversationDesk(room: Pick<DeskRoomWindow, "thread" | "start">): boolean {
+  return room.thread === null && room.start === null;
+}
+
+/**
+ * Whether the desk shown stands at the right, in 개요's place (operator decision 2026-12-17, mockup views-right): the
+ * desk of the bot's conversation showing its tabs, with no session or tree at its left, while 개요 or a page of it would
+ * stand there. A thread's desk, and one beside the bot settings, an automation or a new thread, stand at the left.
+ */
+export function deskAtRight(room: DeskRoomWindow, tabs: number): boolean {
+  const left = room.left;
+  return deskShown(room, tabs) && conversationDesk(room) && room.settings === null && room.automation === null && left !== null && left.session === null && left.tree === null && !left.views;
+}
+
+/**
+ * The bot settings, an automation or a new thread came to the right in 개요's place: the conversation's desk standing
+ * there folds, its tabs kept, rather than float over the conversation at the left.
+ */
+export function foldConversationDesk(room: DeskRoomWindow): DeskRoomWindow {
+  const left = room.left;
+  return room.thread === null && left !== null && left.session === null && left.tree === null && !left.views ? hideDesk(room) : room;
 }
 
 /**
@@ -462,10 +488,14 @@ export function forgetFromList(room: DeskRoomWindow, keys: readonly string[]): D
 
 /**
  * A file the desk's own agent opened while this window shows the room (B35): it shows the desk, unless the operator
- * reads a session at the left, which it does not take away; the tab waits on its desk until something next opens there.
+ * reads a session at the left, which it does not take away, or the bot settings, an automation or a new thread stand
+ * at the right, which the bot's work does not move (operator decision 2026-12-17); the tab waits on its desk until
+ * something next opens there, and 개요's files mark it to look at.
  */
 export function agentShowDesk(room: DeskRoomWindow): DeskRoomWindow {
-  return room.left?.session ? room : showDesk(room);
+  if (room.left?.session) return room;
+  if (room.thread === null && (room.start !== null || room.settings !== null || room.automation !== null)) return room;
+  return showDesk(room);
 }
 
 /** `✕`, Escape or a press on the dimmed outside: the left folds, the desk's tabs staying and the thread at the right (B18). */
@@ -581,7 +611,7 @@ export function toTop(room: DeskRoomWindow): DeskRoomWindow {
  */
 export function openAutomationSide(room: DeskRoomWindow, automation: string): DeskRoomWindow {
   if (room.automation === automation) return room;
-  return withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null, automation });
+  return foldConversationDesk(withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null, automation }));
 }
 
 /** `편집` inside the room: the automation's form in a dialog over the bot's screen, or that dialog put away (`null`). */

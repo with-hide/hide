@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deskThread } from "./deskFront";
-import { agentShowDesk, clearFromList, closeLastTab, closeSide, DESK_ROOM_CLOSED, deskFindPlace, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, openBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, unfoldBox } from "./deskRoom";
+import { agentShowDesk, clearFromList, closeLastTab, closeSide, DESK_ROOM_CLOSED, deskAtRight, deskFindPlace, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, openBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, unfoldBox } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -590,5 +590,36 @@ describe("a thread's left with its list", () => {
     expect(roomWidths(1148, 340, kept, true, true, 48, measure).session).toBe(wide.session);
     // 개요 unfolded: the side opens in 개요's place at its width, as before.
     expect(roomWidths(1148, 0, kept, true, false, 48)).toMatchObject({ session: 714, sessionFloats: false });
+  });
+
+  // Operator decision 2026-12-17 (mockup views-right): the room never covers the conversation being talked in. The
+  // conversation's desk stands in 개요's place; a thread's, and one beside a session or a tree, stand at the left; the
+  // bot's work moves nothing standing at the right; what the operator opens there takes the place.
+  it("stands the conversation's desk in 개요's place, a thread's at the left, and lets the bot's opens move nothing at the right", () => {
+    const shown = showDesk(DESK_ROOM_CLOSED);
+    expect([deskAtRight(shown, 1), deskShown(shown, 1)]).toEqual([true, true]);
+    expect(deskAtRight(shown, 0), "a desk with no tab yet shows nowhere").toBe(false);
+    expect(deskAtRight(showDesk(openThread(DESK_ROOM_CLOSED, 4)), 1), "a thread's desk").toBe(false);
+    expect(deskAtRight(openSession(shown, "p1"), 1), "a session in its place").toBe(false);
+    expect(deskAtRight(toggleProjectFiles(shown, "repo", 1), 1), "with a project's tree").toBe(false);
+
+    // A thread opened over it keeps it, and closing the thread stands it again.
+    const back = closeSide(openThread(shown, 4));
+    expect(deskAtRight(back, 1)).toBe(true);
+
+    // The bot settings, an automation and a new thread take the place and fold it, its tabs kept on the desk.
+    expect(openSettings(shown, { id: "hide" }).left).toBeNull();
+    expect(openAutomationSide(shown, "auto-1").left).toBeNull();
+    expect(openStart(shown, { conversation: 1, item: 2 }).left).toBeNull();
+
+    // The bot's open while they stand moves nothing; one the operator makes takes their place.
+    const settings = openSettings(DESK_ROOM_CLOSED, { id: "hide" });
+    expect(agentShowDesk(settings)).toBe(settings);
+    expect(agentShowDesk(openStart(DESK_ROOM_CLOSED, { conversation: 1, item: 2 })).left).toBeNull();
+    const opened = showDesk(settings);
+    expect([opened.settings, deskAtRight(opened, 1)]).toEqual([null, true]);
+    expect(showDesk(openPage(DESK_ROOM_CLOSED, "week")).page).toBeNull();
+    // 개요 itself gives way to the bot's open, as the left did.
+    expect(deskAtRight(agentShowDesk(DESK_ROOM_CLOSED), 1)).toBe(true);
   });
 });
