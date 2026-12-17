@@ -26,10 +26,9 @@
 //! state, as a checkout file that is gone is.
 //!
 //! Content leaves as JSON text, so bytes travel as base64 chunks of one relay
-//! frame each (`CHUNK`). The relay drops a phone whose eight-frame queue
-//! fills, so the connection keeps at most `LOOK_FRAMES` of these frames that
-//! the phone has not confirmed (`look_ack`), whichever transfer sent them
-//! (`Pace`): a transfer is paced by the phone and never by a timer.
+//! frame each (`CHUNK`). A transfer is paced by the phone and never by a
+//! timer, through the connection's one ledger (`pace.rs`): with every other
+//! message for a phone that confirms every message, else by `look_ack` alone.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -37,15 +36,15 @@ use std::sync::Arc;
 use axum::extract::ws::Message;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use hide_core::agent_state::phone::FRAME_LIMIT;
 use hide_core::workspace_control::ExternalKind;
 use hide_core::{ChangedFileStatus, DisplayKind, LookChange, LookView, LookViews};
-use hide_relay_protocol::{frame::MAX_QUEUED_FRAMES, noise::CHUNK_DATA};
+use hide_relay_protocol::noise::CHUNK_DATA;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 
 use super::Mobile;
 use super::html_look::{self, Place};
+use super::pace::{Pace, Part};
 use super::page_shot;
 use super::projection::{AgentKey, PhoneMissions};
 use crate::server;
@@ -62,20 +61,8 @@ const CHUNK_FRAME_EXTRA: usize = 160;
 /// Raw bytes in one chunk: the most whose frame is one relay frame, in whole
 /// three-byte groups, so the phone joins the chunks' base64 as one text.
 const CHUNK: usize = (CHUNK_DATA - CHUNK_FRAME_EXTRA) / 4 * 3;
-/// The relay frames of View content a connection may have out that the phone
-/// has not confirmed: the socket's eight less the relay frames of the largest
-/// frame the phone is sent beside them (`FRAME_LIMIT`, five), so a list or a
-/// conversation page of any size still fits beside a transfer.
-/// That holds while the phone opens one View at a time. A View opened before
-/// the last one's chunk 0 was confirmed adds that transfer's head and chunk 0
-/// (`Ledger::may_send`): one such reopen leaves three frames, about 196 KiB,
-/// for the rest, and only a phone that opens three Views in a row without
-/// receiving anything can fill the queue (`docs/ARCHITECTURE.md`).
-const LOOK_FRAMES: u64 = (MAX_QUEUED_FRAMES - FRAME_LIMIT.div_ceil(CHUNK_DATA)) as u64;
 const _: () = assert!(CHUNK.is_multiple_of(3));
 const _: () = assert!(CHUNK.div_ceil(3) * 4 + CHUNK_FRAME_EXTRA <= CHUNK_DATA);
-// A head and a chunk 0 must fit, or a View could never start.
-const _: () = assert!(LOOK_FRAMES >= 2);
 /// Changed files a list names; the totals still count every file.
 const CHANGE_FILES: usize = 200;
 /// Characters of a name, an address or a folder one frame carries, so the
@@ -367,149 +354,6 @@ pub fn find(looks: &LookViews, view_id: &str) -> Option<LookView> {
         .iter()
         .find(|view| view.display_id == view_id)
         .cloned()
-}
-
-/// The View frames one phone connection has sent and not yet known to have
-/// left the relay's queue. One per connection, for its whole life, shared by
-/// every transfer it runs: a View the phone gave up, closed or replaced
-/// leaves its frames in the relay's queue ahead of the next one's, and the
-/// phone drops them without a confirmation.
-pub struct Pace {
-    ledger: watch::Sender<Ledger>,
-    /// Held while a frame is numbered and handed to the socket, so frames
-    /// reach the socket in the order they are numbered.
-    sending: tokio::sync::Mutex<()>,
-}
-
-#[derive(Default)]
-struct Ledger {
-    /// View frames numbered on this connection.
-    sent: u64,
-    /// Every frame numbered below this has left the relay's queue.
-    drained: u64,
-    /// The one transfer that may send; an earlier one stops at its next frame.
-    current: Option<Current>,
-}
-
-struct Current {
-    request_id: String,
-    /// The number of its chunk 0, once sent.
-    first_chunk: u64,
-    chunks_sent: u64,
-    /// Whether the phone confirmed any of its chunks.
-    confirmed: bool,
-}
-
-/// Which frame of a transfer is to be sent.
-#[derive(Clone, Copy, Eq, PartialEq)]
-enum Part {
-    Head,
-    Chunk,
-    End,
-}
-
-impl Ledger {
-    /// Whether `request_id` may send its next frame now; `None` once a later
-    /// transfer took its place.
-    fn may_send(&self, request_id: &str) -> Option<bool> {
-        let current = self
-            .current
-            .as_ref()
-            .filter(|current| current.request_id == request_id)?;
-        // Only a confirmed chunk of this transfer proves that what earlier
-        // ones left in the queue is gone (the relay keeps a socket's frames in
-        // order), so its head and chunk 0, or its end when it has none, go
-        // whatever is still out: holding them back could wait forever.
-        let opening = !current.confirmed && current.chunks_sent == 0;
-        Some(opening || self.sent - self.drained < LOOK_FRAMES)
-    }
-
-    /// Numbers the next frame of `request_id`; false once it is not current.
-    fn record(&mut self, request_id: &str, part: Part) -> bool {
-        let number = self.sent;
-        let Some(current) = self
-            .current
-            .as_mut()
-            .filter(|current| current.request_id == request_id)
-        else {
-            return false;
-        };
-        if part == Part::Chunk {
-            if current.chunks_sent == 0 {
-                current.first_chunk = number;
-            }
-            current.chunks_sent += 1;
-        }
-        self.sent += 1;
-        true
-    }
-}
-
-impl Default for Pace {
-    fn default() -> Self {
-        Self {
-            ledger: watch::channel(Ledger::default()).0,
-            sending: tokio::sync::Mutex::new(()),
-        }
-    }
-}
-
-impl Pace {
-    /// `request_id` becomes the one transfer that sends; the one before stops.
-    fn begin(&self, request_id: &str) {
-        self.ledger.send_modify(|ledger| {
-            ledger.current = Some(Current {
-                request_id: request_id.to_owned(),
-                first_chunk: 0,
-                chunks_sent: 0,
-                confirmed: false,
-            });
-        });
-    }
-
-    /// The phone received chunk `seq` of `request_id`, and with it every frame
-    /// sent before it. A confirmation of another request, or of a chunk not
-    /// sent, proves nothing and changes nothing.
-    pub fn ack(&self, request_id: &str, seq: u64) {
-        self.ledger.send_if_modified(|ledger| {
-            let Some(current) = ledger
-                .current
-                .as_mut()
-                .filter(|current| current.request_id == request_id && seq < current.chunks_sent)
-            else {
-                return false;
-            };
-            current.confirmed = true;
-            let drained = current.first_chunk + seq + 1;
-            let changed = drained > ledger.drained;
-            ledger.drained = ledger.drained.max(drained);
-            changed
-        });
-    }
-
-    /// Sends one frame of `request_id` once the ledger has room for it; false
-    /// when a later transfer took its place or the socket is gone.
-    async fn send(
-        &self,
-        request_id: &str,
-        part: Part,
-        frame: Value,
-        frames: &mpsc::Sender<Value>,
-    ) -> bool {
-        let mut ledger = self.ledger.subscribe();
-        let room = ledger
-            .wait_for(|ledger| ledger.may_send(request_id) != Some(false))
-            .await
-            .map(|ledger| ledger.may_send(request_id).is_some());
-        if !matches!(room, Ok(true)) {
-            return false;
-        }
-        let _sending = self.sending.lock().await;
-        let mut current = false;
-        self.ledger
-            .send_modify(|ledger| current = ledger.record(request_id, part));
-        current && frames.send(frame).await.is_ok()
-    }
 }
 
 /// A transfer in progress; it ends with the detail or with the next request.
@@ -1225,6 +1069,9 @@ pub fn seen_event(view: &LookView) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mobile::pace::LOOK_FRAMES;
+    use hide_core::agent_state::phone::FRAME_LIMIT;
+    use hide_relay_protocol::frame::MAX_QUEUED_FRAMES;
 
     fn view(label: &str, kind: DisplayKind) -> LookView {
         LookView {
@@ -1488,19 +1335,19 @@ mod tests {
             nothing_waiting(&mut sent).await,
             "a chunk left past the ledger"
         );
-        pace.ack("r-1", 6);
-        pace.ack("r-0", 0);
+        pace.look_ack("r-1", 6);
+        pace.look_ack("r-0", 0);
         assert!(
             nothing_waiting(&mut sent).await,
             "an ack of nothing sent made room"
         );
         // Chunk 0 confirmed: it and the head have left, so two more go.
-        pace.ack("r-1", 0);
+        pace.look_ack("r-1", 0);
         assert_eq!(sent_next(&mut sent).await["seq"], LOOK_FRAMES - 1);
         assert_eq!(sent_next(&mut sent).await["seq"], LOOK_FRAMES);
         assert!(nothing_waiting(&mut sent).await);
         for seq in LOOK_FRAMES..=6 {
-            pace.ack("r-1", seq);
+            pace.look_ack("r-1", seq);
         }
         let mut rest = Vec::new();
         while let Ok(frame) =
@@ -1508,7 +1355,7 @@ mod tests {
         {
             let frame = frame.expect("the transfer is still sending");
             if let Some(seq) = frame["seq"].as_u64() {
-                pace.ack("r-1", seq);
+                pace.look_ack("r-1", seq);
             }
             rest.push(frame);
             if rest.last().is_some_and(|frame| frame["type"] == "look_end") {
@@ -1622,7 +1469,7 @@ mod tests {
         let first = transfer(&pace, "r-1", vec![1; 10], &frames);
         assert_eq!(sent_next(&mut sent).await["type"], "look_head");
         assert_eq!(sent_next(&mut sent).await["seq"], 0);
-        pace.ack("r-1", 0);
+        pace.look_ack("r-1", 0);
         assert_eq!(sent_next(&mut sent).await["type"], "look_end");
         first.await.unwrap();
         // An empty View: a head and an end, nothing to confirm.
@@ -1638,7 +1485,7 @@ mod tests {
         loop {
             let frame = sent_next(&mut sent).await;
             if let Some(seq) = frame["seq"].as_u64() {
-                pace.ack("r-3", seq);
+                pace.look_ack("r-3", seq);
                 chunks += 1;
             }
             if frame["type"] == "look_end" {
@@ -1944,7 +1791,7 @@ mod tests {
         loop {
             let frame = sent_next(&mut sent).await;
             if let Some(seq) = frame["seq"].as_u64() {
-                pace.ack("r-1", seq);
+                pace.look_ack("r-1", seq);
             }
             let last = matches!(frame["type"].as_str(), Some("look_end" | "look_result"));
             got.push(frame);
@@ -2095,7 +1942,7 @@ mod tests {
             }
             assert_eq!(frame["request_id"], "s-1");
             joined.extend(STANDARD.decode(frame["data"].as_str().unwrap()).unwrap());
-            pace.ack("s-1", frame["seq"].as_u64().unwrap());
+            pace.look_ack("s-1", frame["seq"].as_u64().unwrap());
         }
         assert_eq!(joined, jpeg);
 
