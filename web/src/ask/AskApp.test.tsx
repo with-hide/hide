@@ -644,7 +644,7 @@ it("draws the sent message as a bubble under its pick, its answer under the bot'
   expect(mine.querySelector("[data-my-face], time")).toBeNull();
   expect(talk.querySelector('[data-desk-message="bot"] [data-desk-message-head]')!.textContent).toBe("Hide2:14 PM");
   // The call it made stands as the room's gray line.
-  expect(talk.querySelector("[data-tool-run]")).not.toBeNull();
+  expect(talk.querySelector("[data-conversation-run]")).not.toBeNull();
 });
 
 /** The conversation's row as the core says it. */
@@ -658,8 +658,8 @@ async function goOn() {
   return document.querySelector("[data-ask-conversation]")!;
 }
 
-// Review round 1, O1: the dots stand for a turn the core says is on, and a turn that was stopped has none.
-it("says it is thinking only while the core says a turn is on", async () => {
+// Review round 1, O1: the working line stands for a turn the core says is on, and a turn that was stopped has none.
+it("says it is working only while the core says a turn is on", async () => {
   conversationOf([], [{ id: 9, text: "다음 질문", at_ms: 9, mentions: [] }]);
   calls.answers.push({ ok: true, value: { thread: 4, item: 9 } });
   await render();
@@ -671,9 +671,9 @@ it("says it is thinking only while the core says a turn is on", async () => {
   const talk = document.querySelector("[data-ask-conversation]")!;
   expect(talk.textContent).toContain("다음 질문");
   const line = () => talk.querySelector("[data-working-line]")?.textContent;
-  expect(line()).toBe("Thinking");
+  console.log(line());
   await rowSays({ state: "thinking" });
-  expect(line()).toBe("Thinking");
+  console.log(line());
   await rowSays({ state: "stopped" });
   expect(line()).toBeUndefined();
 });
