@@ -1634,9 +1634,17 @@ fn memory_text(
     let text = |value: &serde_json::Value| value.as_str().unwrap_or_default().to_owned();
     match command {
         MemoryCommand::Show { .. } => {
+            // When the card was learned, and last changed when that differs.
+            let dated = match (text(&result["learned_at"]), text(&result["updated_at"])) {
+                (learned, _) if learned.is_empty() => String::new(),
+                (learned, updated) if updated.is_empty() || updated == learned => {
+                    format!(" · learned {learned}")
+                }
+                (learned, updated) => format!(" · learned {learned}, updated {updated}"),
+            };
             let mut lines = vec![
                 format!(
-                    "{} · {} · {} · {} sources, {} from the operator",
+                    "{} · {} · {} · {} sources, {} from the operator{dated}",
                     text(&result["card"]),
                     text(&result["kind"]),
                     text(&result["state"]).replace('_', " "),
@@ -5278,6 +5286,29 @@ mod tests {
         assert_eq!(
             shown,
             "m3 · rule · active · 2 sources, 1 from the operator\nTests run with nextest\n\nRun tests with nextest.\nFiles: docs/TESTING.md\n"
+        );
+        // Mission-163 fix ③: a card says when it was learned and changed.
+        let dated = |learned: &str, updated: &str| {
+            memory_text(
+                &MemoryCommand::Show {
+                    number: 1,
+                    bot: Some("b1".into()),
+                },
+                &serde_json::json!({
+                    "card": "b1:m1", "title": "Room", "kind": "rule", "state": "active",
+                    "body": "502", "sources": 1, "operator_sources": 1,
+                    "learned_at": learned, "updated_at": updated,
+                }),
+            )
+        };
+        assert!(
+            dated("2026-12-10 09:00", "2026-12-16 18:30").starts_with(
+                "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00, updated 2026-12-16 18:30\n"
+            )
+        );
+        assert!(
+            dated("2026-12-10 09:00", "2026-12-10 09:00")
+                .starts_with("b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00\n")
         );
         let compared = memory_text(
             &MemoryCommand::Show {

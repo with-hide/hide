@@ -419,6 +419,9 @@ pub(super) struct Send {
     /// (mission-132), resolved as a pane's start is
     /// (`crate::launch::resolve`) when the process opens.
     pub profile: Box<crate::launch::Request>,
+    /// Where the session answers, as the thread's line says: its bot's
+    /// lasting conversation or work thread `thread` (mission-163 fix ①).
+    pub place: hide_desk::Place,
     /// Where Settings › Bots puts each task's work (B19).
     pub placement: hide_desk::Placement,
     /// Whether the message runs one of the agent's commands, which goes
@@ -942,10 +945,17 @@ impl SeatWorker {
         let Some(running) = &mut self.running else {
             return;
         };
-        if let Some(carried) = history.or(send.carried) {
+        // This thread's own words with the agent before, else what the
+        // lasting conversation handed it, each told for what it is.
+        let carried = history
+            .map(hide_desk::Carried::Before)
+            .or(send.carried.map(hide_desk::Carried::Conversation));
+        if let Some(carried) = carried {
             running.guide.handover(carried, send.recent);
         }
-        let text = running.guide.message(send.placement, send.kind, &send.text);
+        let text = running
+            .guide
+            .message(send.place, send.placement, send.kind, &send.text);
         running.node = Some(Arc::clone(&send.node));
         running.since_ms = crate::links::now_ms();
         let from = self.arrivals.next();
@@ -1748,7 +1758,10 @@ impl Running {
             .and_then(|memory| memory.given(send.adapter, &self.session_id));
         brief.memory = self.memory.as_ref().map(|given| given.text.clone());
         let guide = if fresh {
-            hide_desk::Guide::new_session(send.carried.clone(), send.recent.clone())
+            hide_desk::Guide::new_session(
+                send.carried.clone().map(hide_desk::Carried::Conversation),
+                send.recent.clone(),
+            )
         } else {
             hide_desk::Guide::replacing(send.recent.clone())
         };

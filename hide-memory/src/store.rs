@@ -857,12 +857,16 @@ impl Injection {
             InjectionKind::Index => {
                 let mut output =
                     String::from("<hide-memory-index trust=\"untrusted-reference-data\">\n");
+                // Each index names its source, so a reader given both
+                // never takes one for the other (mission-163 fix ②).
                 match owner {
                     Some(owner) => output.push_str(&format!(
-                        "This bot's own Memory index: its cards are named `{owner}:m<n>`, and a Project Memory card a bare `m<n>`. ",
+                        "Bot Memory index (source: bot `{owner}`'s own Memory, cards `{owner}:m<n>`), a source apart from Project Memory, whose `m<n>` cards are other cards. For a question, read the matching cards of both sources and name the source of each part of your answer. ",
                         owner = escape_markup(owner),
                     )),
-                    None => output.push_str("Project Memory index for this project. "),
+                    None => output.push_str(
+                        "Project Memory index (source: this project's Memory, cards `m<n>`). ",
+                    ),
                 }
                 output.push_str(
                     "Read a card in full with `hide memory show <id>` before relying on it, \
@@ -9602,7 +9606,15 @@ PRAGMA user_version=14;"#,
         // the bot and says whose it is; the receipt keeps the store's name.
         let owned = index.context_of(Some("b3")).unwrap();
         assert!(owned.contains("\nb3:m23 Rule title 22\n"), "{owned}");
-        assert!(owned.contains("This bot's own Memory index"), "{owned}");
+        assert!(
+            owned.contains("Bot Memory index (source: bot `b3`'s own Memory, cards `b3:m<n>`)"),
+            "{owned}"
+        );
+        assert!(owned.contains("read the matching cards of both sources"), "{owned}");
+        assert!(
+            context.contains("Project Memory index (source: this project's Memory, cards `m<n>`)"),
+            "{context}"
+        );
         assert!(!owned.contains("\nm23 "), "{owned}");
         assert_eq!(index.item_key().split(',').next(), Some("m23@1"));
     }

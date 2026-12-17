@@ -2455,7 +2455,14 @@ impl Runtime {
         // A process opened before a draft knew neither its starting
         // message nor the limit that puts on its recent previews.
         let carried = opening.carried;
-        let sent = if opening.bot.brief.conversation && kind == hide_desk::commands::Kind::Message {
+        let place = if self.desk.threads.exempt(thread) {
+            hide_desk::Place::Conversation
+        } else {
+            hide_desk::Place::Thread(thread)
+        };
+        let sent = if place == hide_desk::Place::Conversation
+            && kind == hide_desk::commands::Kind::Message
+        {
             self.desk_with_changes(thread, sent, open || opening.resume.is_some())
         } else {
             sent
@@ -2571,6 +2578,7 @@ impl Runtime {
                 effort,
                 profile: opening.request,
                 kind,
+                place,
                 placement: match self.desk.stored.settings.location {
                     DeskLocation::Desk => hide_desk::Placement::PerTask,
                     DeskLocation::Worktree => hide_desk::Placement::Worktree,

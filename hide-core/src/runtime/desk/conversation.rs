@@ -332,9 +332,9 @@ impl Runtime {
         Ok(None)
     }
 
-    /// `새 주제로 시작` in bot room `room` (mission-163): from the room's
-    /// more menu, or its agent's `hide thread topic` in a turn that carries
-    /// the operator's message. While a turn runs the divider waits for it
+    /// `새 주제로 시작` in bot room `room` (mission-163), from the room's
+    /// more menu on a computer or a phone: the operator's alone, since the
+    /// agent has no command for it (operator decision 2026-12-17). While a turn runs the divider waits for it
     /// to end ([`ThreadLine::topic_due`]), so it stands after that reply and
     /// before the messages waiting behind it; asked again before it stands,
     /// or with nothing said since the last one, it changes nothing. Only
@@ -756,6 +756,86 @@ mod tests {
         )));
     }
 
+    /// Mission-163, N1: `새 주제로 시작` pressed while the room answers
+    /// stands after that answer and before the message that waited behind
+    /// it; the room's next session opens on the same agent carried nothing
+    /// from before it, and a second press with nothing said since places no
+    /// second divider. Only the operator starts a new topic: the agent has
+    /// no command for it (operator decision 2026-12-17).
+    #[test]
+    fn a_new_topic_pressed_while_the_room_answers_stands_after_the_answer_and_carries_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, rx) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"text":"pay by card, never send the invoice","source":"conversation"}}),
+        )
+        .unwrap();
+        let first = sent(&rx);
+        let room = first.thread;
+        opened(&mut runtime, first.adapter);
+        let topics = |runtime: &crate::runtime::Runtime| {
+            runtime
+                .desk
+                .threads
+                .body(room)
+                .unwrap()
+                .conversation
+                .items
+                .iter()
+                .filter(|item| matches!(item, DeskItem::Topic { .. }))
+                .count()
+        };
+        for _ in 0..2 {
+            assert_eq!(
+                call(&mut runtime, json!({"topic":{}})).unwrap(),
+                json!({"thread": room})
+            );
+        }
+        assert_eq!(topics(&runtime), 0, "it waits for the answer to end");
+        call(
+            &mut runtime,
+            json!({"send":{"text":"plan a trip","source":"conversation","intent":"trip"}}),
+        )
+        .unwrap();
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: first.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let next = sent(&rx);
+        assert_eq!(
+            (next.adapter, next.text.as_str()),
+            (first.adapter, "plan a trip")
+        );
+        assert!(next.resume.is_none(), "a new session");
+        assert!(
+            next.fresh_words(&runtime)
+                .is_none_or(|words| !words.contains("pay by card")),
+            "nothing of the earlier topic is carried"
+        );
+        assert!(next.recent.threads.is_empty());
+        let items = &runtime.desk.threads.body(room).unwrap().conversation.items;
+        let at = |find: &dyn Fn(&DeskItem) -> bool| items.iter().position(find);
+        let paid = at(
+            &|item| matches!(item, DeskItem::User { text, .. } if text.starts_with("pay by card")),
+        );
+        let divider = at(&|item| matches!(item, DeskItem::Topic { .. }));
+        let trip = at(&|item| matches!(item, DeskItem::User { text, .. } if text == "plan a trip"));
+        let reply = at(&|item| matches!(item, DeskItem::Reply { .. }));
+        assert!(
+            paid < divider && divider < trip && reply.is_none_or(|reply| Some(reply) < divider),
+            "{paid:?} {reply:?} {divider:?} {trip:?}"
+        );
+        assert_eq!(topics(&runtime), 1);
+        assert!(!runtime.desk.threads.line(room).unwrap().topic_due);
+        // Pressed again with nothing said since: still one divider.
+        assert_eq!(
+            call(&mut runtime, json!({"topic":{}})).unwrap(),
+            json!({"thread": room})
+        );
+        assert_eq!(topics(&runtime), 1);
+    }
+
     /// Mission-163: a divider asked for while the room answered and a
     /// restart before that answer ended still stands before the next
     /// message; after it, a restart and a change of agent carry nothing
@@ -811,6 +891,7 @@ mod tests {
             (trip.adapter, trip.text.as_str()),
             (AdapterId::PI, "plan a trip")
         );
+        assert_eq!(trip.place, hide_desk::Place::Conversation);
         assert!(
             trip.fresh_words(&runtime)
                 .is_none_or(|words| !words.contains("pay by card")),
@@ -843,8 +924,67 @@ mod tests {
         )
         .unwrap();
         let branch = sent(&received);
+        assert_eq!(branch.place, hide_desk::Place::Thread(branch.thread));
         let carried = branch.carried.expect("the branch's start");
         assert!(carried.contains("pay by card") && !carried.contains("plan a trip"));
+    }
+
+    /// Mission-163 fix ①: a post made beside the room is a work thread and
+    /// its turn says so, carrying the room's words as the room's; after a
+    /// restart the thread's next turn still says it is that work thread.
+    #[test]
+    fn a_post_from_the_room_answers_as_its_work_thread_before_and_after_a_restart() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"text":"never send the invoice","source":"conversation","intent":"room"}}),
+        )
+        .unwrap();
+        let room = sent(&received);
+        assert_eq!(room.place, hide_desk::Place::Conversation);
+        opened(&mut runtime, room.adapter);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: room.tag,
+            outcome: TurnOutcome::Done,
+        });
+        let post = call(
+            &mut runtime,
+            json!({"send":{"text":"add a line to the notes","intent":"post"}}),
+        )
+        .unwrap()["thread"]
+            .as_u64()
+            .unwrap();
+        let posted = sent(&received);
+        assert_eq!(
+            (posted.thread, posted.place),
+            (post, hide_desk::Place::Thread(post))
+        );
+        assert!(
+            posted
+                .carried
+                .as_deref()
+                .is_some_and(|words| words.contains("never send the invoice")),
+            "the room's words, which the seat tells as the room's"
+        );
+        opened(&mut runtime, posted.adapter);
+        runtime.test_seat_report(SeatReport::TurnEnded {
+            tag: posted.tag,
+            outcome: TurnOutcome::Done,
+        });
+        runtime.desk.threads.test_saved();
+        drop(runtime);
+        let (mut runtime, received) = started(root.path());
+        call(
+            &mut runtime,
+            json!({"send":{"thread":post,"text":"and one more","intent":"more"}}),
+        )
+        .unwrap();
+        let again = sent(&received);
+        assert_eq!(
+            (again.thread, again.place),
+            (post, hide_desk::Place::Thread(post))
+        );
     }
 
     #[test]
