@@ -2179,24 +2179,31 @@ export class ActHost {
     return sameBox(box.node, node) ? { node: box.node, held: now } : { stop: byHand() };
   }
 
-  /** What a box holds in one read; a read that stopped short may have left words of it out, whatever the box itself says, so none of its words are exact. */
+  /**
+   * What a box holds in one read, told by the box alone (`readBox`: its own
+   * value, or every run inside it, read whole). A read cut short elsewhere,
+   * a long chat's history, takes nothing from a box found for sure (`boxAt`:
+   * one box by its ref, inside the window); a box it could not find so is
+   * refused before its words are asked.
+   */
   private wordsOf(at: ReadSession, box: AdNode): BoxRead {
-    const words = readBox(box, inPage(at.snapshot.tree, box));
-    return { ...words, exact: words.exact && at.snapshot.complete };
+    return readBox(box, inPage(at.snapshot.tree, box));
   }
 
   /**
    * What a box holds, with the box itself asked when the window's read says
    * nothing of it (`saysNothing`): an empty one answers an empty text, one
    * that gives no value or fails stays unread, and one that answers words
-   * the read did not have has changed since.
+   * the read did not have has changed since. A read cut short elsewhere (a
+   * long chat) says nothing against a box it found for sure (`boxAt`: one
+   * box, inside the window), so that box is asked all the same.
    */
   private async heldIn(at: ReadSession, box: AdNode): Promise<BoxRead> {
     // A password box shows nothing of what it holds: a write there goes on what is written alone, and is never read back (`secretWrite`).
     // Once a write ran, a box that is a password box now may hold it, and that is not known.
     if (inSecure(at.snapshot.tree, box)) return this.acted ? { text: "", read: false, exact: false } : { text: "", read: true, exact: true, secret: true };
     const words = this.wordsOf(at, box);
-    if (words.exact || !at.snapshot.complete || !saysNothing(box)) return words;
+    if (words.exact || !saysNothing(box)) return words;
     // The box itself is asked now. One that does not tell is only added to at its end, before any write; once one ran it may hold what was written.
     const said = await this.wordsNow(at, box);
     if (said === null) return this.acted ? words : { text: "", read: false, exact: false, adds: true };
@@ -2208,15 +2215,17 @@ export class ActHost {
   /**
    * What the box `node` names in `at` holds now, for judging a step: its
    * words read exactly, or, when the read says nothing of them, what the box
-   * answers asked itself; null for a password box or one not told.
+   * answers asked itself; null for a password box or one not told. In a
+   * read cut short the box must stand inside the window too, where only the
+   * box itself tells its words.
    */
   private async wordsNow(at: ReadSession, node: AdNode): Promise<string | null> {
-    const box = findSameNode(at.snapshot.tree, node);
+    const box = findSameNode(at.snapshot.tree, node, at.snapshot.complete ? undefined : at.window.bounds);
     if (!box || inSecure(at.snapshot.tree, box)) return null;
-    // Whether the read is whole comes first: a read that stopped short tells no box's words for sure, an empty one's neither.
+    // A box found inside the window tells its own words (`wordsOf`); one that says nothing of them is asked itself.
     const words = this.wordsOf(at, box);
     if (words.exact) return normalizeFieldValue(words.text);
-    if (!at.snapshot.complete || !saysNothing(box) || !box.ref_id) return null;
+    if (!saysNothing(box) || !box.ref_id) return null;
     try {
       const value = await this.deps.reader!.actValue(box.ref_id, at.homeDir, this.stepMs());
       return value === null ? null : normalizeFieldValue(value);
