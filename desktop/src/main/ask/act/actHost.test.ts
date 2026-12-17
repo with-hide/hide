@@ -2410,6 +2410,32 @@ describe("ActHost after a write and around drafts", () => {
       }
     });
 
+    it("asks a box it found for sure though the window's read was cut short, as in a long chat, and keeps the same rule", async () => {
+      // macOS KakaoTalk with a long history: the window's read stops short, and its message box gives no value and no count to the reader.
+      for (const platform of ["darwin", "win32"] as const) {
+        for (const ownValue of ["nothing", "words"] as const) {
+          const write = async (fieldValue: string, action: Record<string, unknown>) => {
+            const harness = makeHarness({ fieldValue, ownValue, typeMode: "unsupported", setValueMode: ownValue === "words" ? "ok" : "unsupported", change: (snapshot) => void (Object.assign(snapshot, { complete: false }), delete composer(snapshot).value) }, platform);
+            const read = await readNow(harness);
+            expect(read.complete).toBe(false);
+            const result = await harness.act({ ...conversation, action: { ref: read.elements.find((one) => one.ref.endsWith(":e2"))!.ref, text: "시험", ...action } });
+            return { result, value: harness.world.fieldValue };
+          };
+          const at = `${platform} ${ownValue}`;
+          // An empty box is written, by fill and by type.
+          expect(await write("", { kind: "fill" }), at).toMatchObject({ result: { status: "ok" }, value: "시험" });
+          expect(await write("", { kind: "type" }), at).toMatchObject({ result: { status: "ok" }, value: "시험" });
+          if (ownValue === "words") continue;
+          // One that holds words is refused with how many, and adds after or replaces them only as told.
+          const held = await write("쓰던 글", { kind: "fill" });
+          expect(held, at).toMatchObject({ result: { status: "refused", code: "replaces_text" }, value: "쓰던 글" });
+          expect((held.result as { message: string }).message, at).toContain("4 characters");
+          expect(await write("쓰던 글", { kind: "fill", append: true }), at).toMatchObject({ result: { status: "ok" }, value: "쓰던 글시험" });
+          expect(await write("쓰던 글", { kind: "fill", replace: true }), at).toMatchObject({ result: { status: "ok" }, value: "시험" });
+        }
+      }
+    });
+
     it("checks the box live and writes in one turn of the reader's line, nothing read between", async () => {
       const plain = makeHarness({}, "win32");
       await readNow(plain);
