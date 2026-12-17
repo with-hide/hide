@@ -10,7 +10,7 @@ import { machineName, windowDeviceId, windowFirst } from "../screenMachine";
 import { useShellStore } from "../store";
 import { agentMachines, checkFailedReason, type AgentMachine } from "./agentRows";
 import { AgentRow, NotInstalledRow } from "./AgentRow";
-import { AgentFilesGroup } from "./AgentFilesGroup";
+import { AddedAgentsGroup } from "./AddedAgentsGroup";
 import { useMachineProfiles } from "./AgentProfiles";
 import { IdleAgentsGroup } from "./IdleAgentsGroup";
 import { StartingWorkGroup } from "./StartingWorkGroup";
@@ -104,7 +104,7 @@ function MachineAgents({ machine, actions }: { machine: AgentMachine; actions: A
       {machine.installed.length + machine.notInstalled.length > 0 ? (
         <>
           <Group
-            title={t("agents.installedCount", { count: machine.installed.length })}
+            title={t("agents.builtinCount", { count: machine.installed.length })}
             columns={!readOnly && machine.installed.length > 0 ? <ColumnHeads /> : undefined}
             note={!readOnly && machine.installed.length > 0 ? <PermissionScope /> : undefined}
             action={readOnly ? undefined :
@@ -154,7 +154,7 @@ function MachineAgents({ machine, actions }: { machine: AgentMachine; actions: A
         </>
       ) : null}
       {/* The core's machine reads the operator's agent files. */}
-      {device.kind !== "remote" ? <AgentFilesGroup actions={actions} /> : null}
+      {device.kind !== "remote" && !readOnly ? <AddedAgentsGroup device={device} actions={actions} /> : null}
     </div>
   );
 }

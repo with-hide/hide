@@ -530,8 +530,13 @@ function BarMenu({ name, hint, value, open, onOpenChange, highlight = false, wid
  * its `size`, a finger's height, and a computer that takes no pick from the
  * phone shows each value with why it changes only there (`still`).
  */
-export function DeskAgentBar({ agents, selection, choice, usage = null, open = null, fixed = false, fixedHint, pickFirst = false, size = "desktop", still = null, onAgent, onModel, onEffort }: {
+export function DeskAgentBar({ agents, unable = NO_UNABLE, selection, choice, usage = null, open = null, fixed = false, fixedHint, pickFirst = false, size = "desktop", still = null, onAgent, onModel, onEffort }: {
   agents: readonly DeskAgent[];
+  /**
+   * The agents definition files add that cannot talk here, each with why (mission-164, `unableAgents`): listed after
+   * the others, dimmed, the reason on a rest, never picked; one of `agents` named here is drawn so and not as its line.
+   */
+  unable?: readonly UnableAgent[];
   selection: DeskSelection;
   /**
    * A thread's model and effort with where each came from (`DeskThreadPage.choice`), which the slots show by a session
@@ -565,7 +570,7 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
   const shown = (one: ShownChoice) => one.label ?? t("desk.bar.default");
   const chosenWord = agent ? deskAgentWord(agent) : null;
   // A thread keeps its agent: its menu lists that agent's lines alone (mission-132).
-  const listed = fixed && agent ? [agent] : agents;
+  const listed = fixed && agent ? [agent] : agents.filter((one) => !unable.some((other) => other.id === one.id));
   const { lines, showLeft } = deskAgentLines(listed, usage);
   const chosenProfile = selection.profile ?? null;
   // A profile the machine no longer lists keeps its place as a missing one, never a guessed name (D-12); before the
@@ -615,6 +620,15 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
             const hint = line.refused ? PROFILE_REFUSED[line.refused].hint : word ? UNPICKABLE_HINT[word] : undefined;
             return !pickable && hint ? <Hint key={key} label={t(hint)} side="left"><span>{item}</span></Hint> : item;
           })}
+          {fixed ? null : unable.map((one) => (
+            <Hint key={`unable:${one.id}`} label={one.reason} side="left">
+              <span>
+                <DropdownMenuRadioItem value={`unable:${one.id}`} disabled indicator="check" data-desk-agent={one.id} data-desk-agent-unable={one.id}>
+                  <AgentItemLabel kind={one.id} label={one.label} profile={null} className="truncate" />
+                </DropdownMenuRadioItem>
+              </span>
+            </Hint>
+          ))}
         </DropdownMenuRadioGroup>
       </BarMenu>
       )}
@@ -632,6 +646,10 @@ export function DeskAgentBar({ agents, selection, choice, usage = null, open = n
     </div>
   );
 }
+
+/** An agent a definition file adds that a bot's agent menu lists dimmed, with why it cannot talk (mission-164). */
+export type UnableAgent = { id: string; label: string; reason: string };
+const NO_UNABLE: readonly UnableAgent[] = [];
 
 /** A slot of the bar that shows its value and cannot be changed here, with why on hover; no chevron, since it opens nothing. */
 function BarValue({ name, hint, touch = false, first = false, children, ...data }: { name: string; hint: string; touch?: boolean; /** Gives way before the others, as `BarMenu`'s. */ first?: boolean; children: ReactNode } & Record<`data-${string}`, string>) {

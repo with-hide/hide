@@ -19,9 +19,17 @@ for (const [path, url] of Object.entries(bundled)) {
 // A mark drawn dark on a transparent ground disappears on the dark theme, and a vendor's mark is never recoloured (docs/BRAND.md), so the manifest names the ones that sit on the plate.
 const PLATED = new Set(manifest.logos.filter((logo) => logo.plate).map((logo) => logo.id));
 
-/** The bundled logo of an agent, or null when the tile draws a monogram. */
+let added = new Map<string, string>();
+
+/** The pictures the operator's definition files name (`status.agent_definitions.logos`), by agent id; one hand-over, which replaces the whole set. */
+export function setAddedLogos(logos: Readonly<Record<string, string>> | undefined) {
+  added = new Map(Object.entries(logos ?? {}));
+}
+
+/** The bundled logo of an agent, or the picture its definition file names; null when the tile draws a monogram, or the neutral mark for an agent with no adapter. */
 export function agentLogo(id: string): string | null {
-  return LOGOS[agentAdapter(id)?.logo_id ?? id] ?? null;
+  const adapter = agentAdapter(id);
+  return adapter ? (LOGOS[adapter.logo_id] ?? null) : (added.get(id) ?? LOGOS[id] ?? null);
 }
 
 /**
@@ -33,7 +41,9 @@ export function agentLogo(id: string): string | null {
  */
 export function agentMarkOf(kind: string | null | undefined): { id: string; logo: string | null; label: string; plated: boolean } | null {
   const adapter = agentAdapter(kind ?? "");
-  if (!adapter) return null;
+  // An agent a definition file adds draws the picture its file names, else the neutral mark (mission-164).
+  const picture = kind ? added.get(kind) : undefined;
+  if (!adapter) return picture && kind ? { id: kind, logo: picture, label: kind, plated: false } : null;
   const logo = LOGOS[adapter.logo_id] ?? null;
   return { id: adapter.agent_cli, logo, label: agentProductName(kind ?? ""), plated: logo !== null && PLATED.has(adapter.logo_id) };
 }

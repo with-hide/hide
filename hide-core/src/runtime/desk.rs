@@ -187,7 +187,9 @@ impl Untested {
     /// The line `hide agent catalog` says.
     pub(in crate::runtime) fn reason(&self) -> String {
         match self {
-            Self::BotOff => "Hide Bot is off, and Hide starts an agent only while it is on".to_owned(),
+            Self::BotOff => {
+                "Hide Bot is off, and Hide starts an agent only while it is on".to_owned()
+            }
             Self::Missing(program) => format!("{program} is not on this machine"),
             Self::SwitchedOff => "it is switched off in Settings › Agents".to_owned(),
             Self::NoAcp => "its definition file names no [acp] any more".to_owned(),
@@ -6582,7 +6584,11 @@ mod tests {
             (missing.test, missing.cause, missing.reason.as_deref()),
             ("untested", Some("program_missing"), Some("echo-agent"))
         );
-        runtime.desk_report(Report::Availability(vec![(echo, DeskAgentState::Ready, None)]));
+        runtime.desk_report(Report::Availability(vec![(
+            echo,
+            DeskAgentState::Ready,
+            None,
+        )]));
 
         // Switched off, as the kit record keeps it: off the bar, untested,
         // and its row says so.
