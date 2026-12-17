@@ -59,7 +59,7 @@ const bundle: AskBundle = {
   image: { mime: "image/jpeg", data: btoa("jpeg"), width: 10, height: 10, area: [0, 0, 10, 10], scale: 1, source: "window", takenAt: 0, complete: true },
   completeness: { source: "accessibility", complete: true, lists: [], dropped: {}, text: "read", image: "captured" },
 };
-const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, height: null, picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
+const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, tail: null, height: null, picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
 let push: (update: AskUpdate) => void = () => undefined;
 let bridge: HideAskBridge & { resize: ReturnType<typeof vi.fn>; move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn>; pick: ReturnType<typeof vi.fn> };
@@ -144,7 +144,7 @@ it("sends a text-only pick (no image) without staging an empty file list (d2)", 
   };
   await act(async () =>
     push({
-      session: "p-no-img", pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, height: null,
+      session: "p-no-img", pick: 0, icon: null, preview: null, maxHeight: 640, tail: null, height: null,
       picking: true,
       folded: false,
       state: "ready",
@@ -195,10 +195,8 @@ it("drops the pick on Esc while picking, hides the window on the next, and keeps
   await render();
   await act(async () => push(ready("p1")));
   await type("쓰던 글");
-  expect(document.querySelector("[data-ask-keys]")!.textContent).toContain("EscDrop the pick");
   await press("Escape");
   expect([document.querySelector("[data-ask-target]"), bridge.close.mock.calls.length]).toEqual([null, 0]);
-  expect(document.querySelector("[data-ask-keys]")!.textContent).toContain("EscHide");
   await press("Escape");
   expect([bridge.pick.mock.calls.length, bridge.close.mock.calls.length, bridge.fold.mock.calls.length]).toEqual([0, 1, 0]);
   expect(bridge.openHide).not.toHaveBeenCalled();
@@ -220,7 +218,7 @@ it("sends with no attachment once the chip's × was pressed, until the next pres
 });
 
 /** A card folded while a drag is under way, nothing picked. */
-const folded = (session: string): AskUpdate => ({ session, pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, height: null, picking: true, folded: true, state: "choosing", target: null, bundle: null, failure: null });
+const folded = (session: string): AskUpdate => ({ session, pick: 0, icon: null, preview: null, maxHeight: 640, tail: null, height: null, picking: true, folded: true, state: "choosing", target: null, bundle: null, failure: null });
 const cardShown = () => document.querySelector("[data-window-card]")!.parentElement!.classList.contains("opacity-0") === false;
 
 // A drag under way folds the card until what it picks shows; the box keeps the keyboard and its words all along.
@@ -758,7 +756,7 @@ it("moves the window by its handle alone, opens with ↗ as ⌘Enter does, folds
   expect([...document.querySelectorAll("[data-ask-handle] button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Open in Hide", "Fold", "Close"]);
 });
 
-it("is the bot room's box with 앱 붙이기 and its agent bar over the default bot's own settings, with no files, no mentions and the keys under it", async () => {
+it("is the bot room's box with 앱 붙이기 and its agent bar over the default bot's own settings, with no files, no mentions and no keys under it", async () => {
   const claude = { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "", models: [], efforts: [] };
   const codex = { ...claude, id: "codex", label: "Codex" };
   useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", selection: { agent: "codex", model: null, effort: null } }] } as never });
@@ -769,16 +767,14 @@ it("is the bot room's box with 앱 붙이기 and its agent bar over the default 
   await act(async () => useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", agent: "claude", model: null, effort: null, selection: { agent: "codex", model: null, effort: null } }] } as never }));
   expect(document.querySelector("[data-desk-agent-bar] [data-desk-bar='agent']")?.textContent).toContain("Claude Code");
   expect(document.querySelector("[data-desk-composer-attach]")).toBeNull();
-  // Picking is on: 앱 붙이기 says so and turns it off, and the keys name the chord.
+  // Picking is on: 앱 붙이기 says so and turns it off; no keys stand under the box (operator, 2026-12-18).
   const attach = document.querySelector<HTMLButtonElement>("[data-ask-attach]")!;
   expect(attach.getAttribute("data-ask-attach")).toBe("picking");
   expect(document.querySelector("[data-window-card] > div")!.className).toContain("border-primary");
   await act(async () => attach.click());
   expect(bridge.pick).toHaveBeenCalledOnce();
-  // A window picked while picking: the next Esc drops it; picking off, it hides the window.
-  expect(document.querySelector("[data-ask-keys]")!.textContent).toBe("↵Send⇧⌘SpaceAttach appEscDrop the pick");
+  expect(document.querySelector("[data-ask-keys]")).toBeNull();
   await act(async () => push({ ...ready("p1"), picking: false }));
-  expect(document.querySelector("[data-ask-keys]")!.textContent).toBe("↵Send⇧⌘SpaceAttach appEscHide");
   expect(document.querySelector("[data-ask-attach]")!.getAttribute("data-ask-attach")).toBe("true");
   expect(document.querySelector("[data-desk-composer-send]")).not.toBeNull();
 });

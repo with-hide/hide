@@ -1056,7 +1056,7 @@ export class AskHost {
 
   private sendState(session: Session, state: Pick<AskUpdate, "state" | "target"> & Partial<AskUpdate>): void {
     const room = this.ask && !this.ask.isDestroyed() ? screen.getDisplayMatching(this.ask.getBounds()).workArea.height : ASK_WINDOW.maxHeight;
-    this.send({ session: session.id, pick: session.pick, picking: this.session === session, folded: session.place === null || session.dragging, maxHeight: Math.min(ASK_WINDOW.maxHeight, room), chord: this.deps.chord(), tail: null, height: null, icon: null, preview: null, bundle: null, failure: null, ...state });
+    this.send({ session: session.id, pick: session.pick, picking: this.session === session, folded: session.place === null || session.dragging, maxHeight: Math.min(ASK_WINDOW.maxHeight, room), tail: null, height: null, icon: null, preview: null, bundle: null, failure: null, ...state });
   }
 
   private send(given: AskUpdate): void {

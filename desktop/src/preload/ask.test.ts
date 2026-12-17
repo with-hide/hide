@@ -46,7 +46,7 @@ describe("the small window's preload", () => {
     const stop = api.onUpdate((update) => heard.push(update));
     expect(world.sent).toEqual([[ASK_GET_CHANNEL]]);
     const tell = (value: unknown) => world.channels.get(ASK_UPDATE_CHANNEL)?.forEach((listener) => listener({}, value));
-    const reading = { session: "p1", pick: 0, icon: null, preview: null, maxHeight: 640, chord: "⇧⌘Space", tail: null, height: null, picking: true, folded: false, state: "reading", target: { kind: "window", app: "Chat", title: "Chat" }, bundle: null, failure: null };
+    const reading = { session: "p1", pick: 0, icon: null, preview: null, maxHeight: 640, tail: null, height: null, picking: true, folded: false, state: "reading", target: { kind: "window", app: "Chat", title: "Chat" }, bundle: null, failure: null };
     tell(reading);
     tell({ ...reading, state: "ready" });
     // A press starts with nothing picked: a target beside that says two things at once.

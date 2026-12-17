@@ -23,7 +23,7 @@ import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
 import { botGlance, GlanceCrumb, GlanceLine, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
 import { GlanceAutomations } from "../components/desk/glance-automations";
-import { AskBox, AskCard, AskHead, AskKeys, AttachButton } from "../ask/AskApp";
+import { AskBox, AskCard, AskHead, AttachButton } from "../ask/AskApp";
 import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked } from "../hostAsk";
 import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
@@ -525,7 +525,7 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   keepSent("6f1d2c3b-4a5e-4f60-8a7b-9c0d1e2f3a4c-0", "메신저.png", samplePicture());
   const shots = useMemo(sceneShots, []);
   const at = new Date().setHours(14, 14, 0, 0);
-  const pick = (over: Partial<AskPicked>): AskPicked => ({ session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "window", app: "메신저", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, chord: "⇧⌘Space", tail: null, height: null, bundle: null, failure: null, ...over });
+  const pick = (over: Partial<AskPicked>): AskPicked => ({ session: "scene", pick: 1, picking: true, folded: false, state: "ready", target: { kind: "window", app: "메신저", title: "" }, icon: shots.icon, preview: null, maxHeight: ASK_WINDOW.maxHeight, tail: null, height: null, bundle: null, failure: null, ...over });
   const picture = (data: string): AskImage => ({ mime: "image/jpeg", data, width: 1, height: 1, area: [0, 0, 1, 1], scale: 1, source: "window", takenAt: 0, complete: true });
   const read = (lines: number, data: string | null): AskBundle => ({ ...SCENE_BUNDLE, pieces: Array.from({ length: lines }, () => SCENE_BUNDLE.pieces[0]!), image: data === null ? null : picture(data) });
   const mine: DeskItem = { kind: "user", id: 1, text: SCENE_WORDS, at_ms: at, mentions: [], attachments: [{ name: "메신저 · 고른 영역.jpg", bytes: 1, path: SCENE_PICKED }] };
@@ -561,7 +561,6 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
             <AskHead platform={platform} canOpen={talk !== undefined || Boolean(box.draft)} onMove={noop} onOpen={noop} onFold={noop} onClose={noop} />
             {talk ? <div className="px-xs pt-sm pb-xs"><DeskChat size="window" jobs={{}} agents={[]} {...talk} {...CHAT_ACTIONS} /></div> : null}
             <AskBox update={null} draft="" onChange={noop} onSend={noop} onRemove={noop} lead={<AttachButton picking={picking} onPress={noop} />} bar={<DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />} {...box} />
-            <AskKeys chord={platform === "darwin" ? "⇧⌘Space" : "Ctrl+Shift+Space"} />
           </AskCard>
         </div>
       ))}

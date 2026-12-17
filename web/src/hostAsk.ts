@@ -279,8 +279,6 @@ export type AskUpdate = {
   preview: AskImage | null;
   /** The most the card may take on the display it stands on, in CSS pixels. */
   maxHeight: number;
-  /** The chord that opens the window and turns picking on, as the operator reads it (`⇧⌘Space`), for the window's key hints. */
-  chord: string;
   /**
    * Where the desk Hide stands from the card, which a tail on the card's edge points at: `down` under the card or `up`
    * over it, `x` its middle from the card's left; null while no desk Hide stands beside it.
@@ -412,8 +410,8 @@ export function readCardBox(value: unknown): CardBox | null {
  */
 export function readAskUpdate(value: unknown): AskUpdate | null {
   if (!isRecord(value)) return null;
-  const { session, pick, picking, folded, state, target, icon, preview, maxHeight, chord, tail, bundle, failure } = value;
-  if (typeof session !== "string" || typeof picking !== "boolean" || typeof folded !== "boolean" || !isCount(pick) || typeof chord !== "string") return null;
+  const { session, pick, picking, folded, state, target, icon, preview, maxHeight, tail, bundle, failure } = value;
+  if (typeof session !== "string" || typeof picking !== "boolean" || typeof folded !== "boolean" || !isCount(pick)) return null;
   if (!(tail === null || (isRecord(tail) && (tail.side === "down" || tail.side === "up") && typeof tail.x === "number" && Number.isFinite(tail.x)))) return null;
   if (!(value.height === null || (typeof value.height === "number" && value.height > 0))) return null;
   if (!(icon === null || (typeof icon === "string" && icon.startsWith("data:image/png;base64,"))) || !isImage(preview) || (preview !== null && state !== "reading")) return null;
