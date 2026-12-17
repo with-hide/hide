@@ -84,11 +84,11 @@ function dimAround(clear) {
   return [[0, 0, w, y], [0, bottom, w, h - bottom], [0, y, x, bottom - y], [right, y, w - right, bottom - y]];
 }
 
+function undim() {
+  for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
+}
+
 function setDims(clear) {
-  if (clear === undefined) {
-    for (const dim of dims) Object.assign(dim.style, { width: "0px", height: "0px" });
-    return;
-  }
   dimAround(clear).forEach(([x, y, width, height], index) => {
     Object.assign(dims[index].style, {
       left: `${x}px`,
@@ -153,7 +153,7 @@ function placeHoverTag(rect) {
  * it was drawn until the host's next state.
  */
 function drawDims() {
-  if (!pickShown) return setDims(undefined);
+  if (!pickShown) return undim();
   if (!drag.hidden) return;
   const picked = state.target;
   if (picked) return setDims(overlaps(picked.rect) ? picked.rect : null);
@@ -275,7 +275,7 @@ function clear() {
   pickShown = false;
   hovered = null;
   for (const element of [target, targetTag, hover, hoverLabel, drag, dragLabel, face]) element.hidden = true;
-  setDims(undefined);
+  undim();
   window.requestAnimationFrame(() => window.requestAnimationFrame(() => window.hidePick.pointer("cleared", 0, 0)));
 }
 
