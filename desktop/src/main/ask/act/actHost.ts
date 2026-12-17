@@ -2179,10 +2179,15 @@ export class ActHost {
     return sameBox(box.node, node) ? { node: box.node, held: now } : { stop: byHand() };
   }
 
-  /** What a box holds in one read; a read that stopped short may have left words of it out, whatever the box itself says, so none of its words are exact. */
+  /**
+   * What a box holds in one read, told by the box alone (`readBox`: its own
+   * value, or every run inside it, read whole). A read cut short elsewhere,
+   * a long chat's history, takes nothing from a box found for sure (`boxAt`:
+   * one box by its ref, inside the window); a box it could not find so is
+   * refused before its words are asked.
+   */
   private wordsOf(at: ReadSession, box: AdNode): BoxRead {
-    const words = readBox(box, inPage(at.snapshot.tree, box));
-    return { ...words, exact: words.exact && at.snapshot.complete };
+    return readBox(box, inPage(at.snapshot.tree, box));
   }
 
   /**
@@ -2217,7 +2222,7 @@ export class ActHost {
   private async wordsNow(at: ReadSession, node: AdNode): Promise<string | null> {
     const box = findSameNode(at.snapshot.tree, node, at.snapshot.complete ? undefined : at.window.bounds);
     if (!box || inSecure(at.snapshot.tree, box)) return null;
-    // A read that stopped short tells no box's words for sure (`wordsOf`); a box it found that says nothing of them is asked itself.
+    // A box found inside the window tells its own words (`wordsOf`); one that says nothing of them is asked itself.
     const words = this.wordsOf(at, box);
     if (words.exact) return normalizeFieldValue(words.text);
     if (!saysNothing(box) || !box.ref_id) return null;

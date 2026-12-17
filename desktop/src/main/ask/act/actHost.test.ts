@@ -1664,9 +1664,9 @@ describe("ActHost", () => {
           }, press);
           expect([shaped.answer, shaped.world.clickCalls.length], String(shape)).toEqual(["unconfirmed", 1]);
         }
-        // What it does show is so for a press; a write is done only by a whole read of its box, so one cut short is not known.
+        // What it does show is so for a press; a write is done by a whole read of its box, which a cut elsewhere in the window takes nothing from.
         expect((await acting({}, 2, half, press)).answer).toBe("ok");
-        expect((await acting({}, 2, cut, fill)).answer).toBe(how === "a read that stopped short" ? "unconfirmed" : "ok");
+        expect((await acting({}, 2, cut, fill)).answer).toBe("ok");
       });
     }
 
@@ -2218,14 +2218,20 @@ describe("ActHost after a write and around drafts", () => {
       expect(await typeInto(harness)).toMatchObject({ status: "refused", code: "read_failed" });
       expect([harness.world.writes, harness.world.typeRefs, harness.world.fieldValue]).toEqual([[], [], "ab"]);
     }
-    // Nor one in a read that stopped short, its own words given or not, at the first write over it or at the next.
+    // Nor one cut so in a read that stopped short, at the first write over it or at the next; the box read whole in such a read is written as in a whole one.
     for (const from of ["typeRefs", "writes"] as const) {
-      const harness = await wroteFirst(makeHarness({}, "win32"), "ab", { typeMode: "unsupported", setValueMode: "unsupported" });
-      harness.world.change = (snapshot) => {
-        snapshot.complete = harness.world[from].length === 0;
-      };
-      expect(await typeInto(harness)).toMatchObject({ status: "refused", code: "unconfirmed" });
-      expect([harness.world.writes.length, harness.world.msaaBounds.length, harness.world.fieldValue]).toEqual([from === "writes" ? 1 : 0, 0, "ab"]);
+      for (const boxCut of [true, false]) {
+        const harness = await wroteFirst(makeHarness({}, "win32"), "ab", { typeMode: "unsupported", setValueMode: "unsupported" });
+        harness.world.change = (snapshot) => {
+          if (harness.world[from].length > 0) return;
+          snapshot.complete = false;
+          if (boxCut) composer(snapshot).subtree_truncated = true;
+        };
+        const result = await typeInto(harness);
+        if (boxCut) expect(result, from).toMatchObject({ status: "refused" });
+        else expect([result.status, harness.world.fieldValue], from).toEqual(["ok", "abz"]);
+        if (boxCut) expect(harness.world.fieldValue, from).toBe("ab");
+      }
     }
     // Nor one cut deeper, under a run the read did give.
     expect(readBox({ role: "edit", value: "\n", children: [{ role: "group", subtree_truncated: true, children: [{ role: "text", value: "a" }] }] })).toEqual({ text: "a", read: true, exact: false });
@@ -2433,6 +2439,22 @@ describe("ActHost after a write and around drafts", () => {
           expect(await write("쓰던 글", { kind: "fill", append: true }), at).toMatchObject({ result: { status: "ok" }, value: "쓰던 글시험" });
           expect(await write("쓰던 글", { kind: "fill", replace: true }), at).toMatchObject({ result: { status: "ok" }, value: "시험" });
         }
+        // A box that tells its own value, read whole, is exact by itself in a read cut short: the rest of the window's read takes nothing from it.
+        const told = async (fieldValue: string, kind: "fill" | "type") => {
+          const harness = makeHarness({ fieldValue, change: (snapshot) => void Object.assign(snapshot, { complete: false }) }, platform);
+          const read = await readNow(harness);
+          expect(read.complete).toBe(false);
+          const result = await harness.act({ ...conversation, action: { kind, ref: read.elements.find((one) => one.ref.endsWith(":e2"))!.ref, text: "시험" } });
+          return { result, value: harness.world.fieldValue };
+        };
+        for (const kind of ["fill", "type"] as const) {
+          // One that holds words is refused with those words, for the agent to ask the person, and keeps them.
+          const held = await told("쓰던 글", kind);
+          expect(held, `${platform} ${kind}`).toMatchObject({ result: { status: "refused", code: "replaces_text" }, value: "쓰던 글" });
+          expect((held.result as { message: string }).message, `${platform} ${kind}`).toContain("쓰던 글");
+          // A write into an empty one is confirmed by reading the box itself.
+          expect(await told("", kind), `${platform} ${kind}`).toMatchObject({ result: { status: "ok", changed: true }, value: "시험" });
+        }
       }
     });
 
@@ -2627,9 +2649,12 @@ describe("ActHost after a write and around drafts", () => {
     it("judges a key into a box as it judges a write: not known when the box does not show it whole, never handed to the keyboard", async () => {
       const silent = makeHarness({ fieldValue: "", pressMode: "silent_noop" });
       expect(await silent.act({ ...conversation, action: { kind: "press", key: "ctrl+v" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
-      // The key went in, but the read after it stopped short: not known, never `ok`.
-      const cut: Harness = makeHarness({ fieldValue: "", change: (snapshot) => void (cut.world.pressCalls.length > 0 && (snapshot.complete = false)) });
+      // The key went in, and the read after it shows the box cut: not known, never `ok`.
+      const cut: Harness = makeHarness({ fieldValue: "", change: (snapshot) => void (cut.world.pressCalls.length > 0 && Object.assign(composer(snapshot), { subtree_truncated: true })) });
       expect(await cut.act({ ...conversation, action: { kind: "press", key: "a" } })).toMatchObject({ status: "refused", code: "unconfirmed" });
+      // A read after it that stopped short elsewhere shows the box itself whole: the key is seen.
+      const long: Harness = makeHarness({ fieldValue: "", change: (snapshot) => void (long.world.pressCalls.length > 0 && (snapshot.complete = false)) });
+      expect(await long.act({ ...conversation, action: { kind: "press", key: "a" } })).toMatchObject({ status: "ok" });
     });
 
     it("gives Windows' fallback write only the act's time left", async () => {
@@ -2837,14 +2862,15 @@ describe("ActHost after a write and around drafts", () => {
   }
 
   it("writes over no box whose first read was short, though the later ones are whole and say the same", async () => {
-    for (const short of [(snapshot: AdSnapshot) => void (snapshot.complete = false), (snapshot: AdSnapshot) => void (composer(snapshot).subtree_truncated = true)]) {
+    // A box cut itself is unread; one read whole in a read that stopped short elsewhere holds the operator's words, which are asked about.
+    for (const [short, code] of [[(snapshot: AdSnapshot) => void (snapshot.complete = false), "replaces_text"], [(snapshot: AdSnapshot) => void (composer(snapshot).subtree_truncated = true), "read_failed"]] as const) {
       const harness = makeHarness({
         ...typesUnsupported,
         change: (snapshot) => {
           if (harness.world.typeRefs.length === 0) short(snapshot);
         },
       });
-      expect(await typeInto(harness)).toMatchObject({ status: "refused", code: "read_failed" });
+      expect(await typeInto(harness)).toMatchObject({ status: "refused", code });
       expect([harness.world.writes, harness.world.typeRefs, harness.world.fieldValue]).toEqual([[], [], "ab"]);
     }
   });
