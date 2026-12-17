@@ -121,23 +121,7 @@ export type AskImage = {
   complete: boolean;
 };
 
-/** A single picked UI or web element (inspector pick, mission-156 round 2). */
-export type AskPickedElement = {
-  /** agent-desktop's ref when the element itself is actionable. */
-  ref?: string;
-  /** Semantic role (e.g. `button`, `link`, `heading`, `paragraph`, `text`, `field`, `image`, `table`, `list`, `item`, `navigation`). */
-  role: string;
-  /** The element's own name or alt description, capped at `ASK_LIMITS.nameChars`; empty when unnamed. */
-  name: string;
-  /** The element's text subtree in reading order, capped at `ASK_LIMITS.textChars`. */
-  text: string;
-  /** Screen and window-relative bounds in `unit`. */
-  bounds: AskBounds;
-  /** True when the whole element lay inside the window and a display, unobstructed by any window in front at the press. */
-  fullyVisible: boolean;
-};
-
-/** The semantic role keys that map to localized labels in `web/src/i18n/resources/ask.ts` (`ask.role.<key>`). */
+/** The semantic role buckets an app note counts its tries by (`desktop/src/main/ask/notes/appNotes.ts`). */
 export type AskRoleKey =
   | "button"
   | "link"
@@ -200,24 +184,12 @@ const ROLE_KEYS: Readonly<Record<string, AskRoleKey>> = {
   landmark: "landmark",
 };
 
-/** An element's name inside a label stays this short, so the hover tag and the chip stay one short line. */
-const LABEL_NAME_CHARS = 24;
 
 /** An app's name as the operator knows it: Windows names a process with its `.exe`, which no screen shows. */
 export function shownAppName(name: string): string {
   return name.replace(/\.exe$/i, "");
 }
 
-/**
- * An element as the overlay's tag and the small window's chip both name it: the role word, and its short name
- * after it when it has one (`버튼 · 보내기`, `문단`, `글`). `t` is the interface's or the host's translation.
- */
-export function askElementLabel(element: { role: string; name: string }, t: (key: string, values?: Record<string, string>) => string): string {
-  const role = t(`ask.role.${askRoleKey(element.role)}`);
-  if (!element.name) return role;
-  const name = element.name.length <= LABEL_NAME_CHARS ? element.name : `${element.name.slice(0, LABEL_NAME_CHARS - 1)}…`;
-  return t("ask.target.elementNamed", { role, name });
-}
 
 /** The localized role bucket for an element's role as the bundle tells it (folded in `desktop/src/main/ask/roles.ts`), shared by the pick overlay and the small window's chip. */
 export function askRoleKey(role: string): AskRoleKey {
@@ -226,7 +198,7 @@ export function askRoleKey(role: string): AskRoleKey {
 
 export type AskBundle = {
   v: typeof ASK_BUNDLE_VERSION;
-  kind: "window" | "region" | "element";
+  kind: "window" | "region";
   /** `point` on macOS (the main display's top left is 0,0; a display to its left has negative x), `pixel` on Windows. */
   unit: "point" | "pixel";
   /** When the hotkey was pressed, in Unix milliseconds: the window list and the region's picture are the screen at that moment. */
@@ -258,8 +230,6 @@ export type AskBundle = {
   elements: AskElement[];
   /** Region picks only. */
   region?: { screen: AskRect; window: AskRect };
-  /** Element picks only. */
-  picked?: AskPickedElement;
   image: AskImage | null;
   completeness: {
     source: "accessibility";
@@ -279,12 +249,10 @@ export type AskBundle = {
 
 /** The chip's words for the pick, before the bundle is read. */
 export type AskTarget = {
-  kind: "window" | "region" | "element";
+  kind: "window" | "region";
   /** Empty for a region over no window, or before the press's window list says whose it is. */
   app: string;
   title: string;
-  /** Element picks only: role, short name (when distinct) and a short text snippet for the chip. */
-  element?: { role: string; name: string; snippet: string };
 };
 
 /**
@@ -313,8 +281,7 @@ export type AskUpdate = {
   maxHeight: number;
   bundle: AskBundle | null;
   /** Why the read failed: `permission` (macOS Accessibility missing), `read` (the reader answered with an error or nothing). */
-  /** `gone`: the element pointed at left its window's list before it was picked (a frame or a redraw crossed the click). */
-  failure: "permission" | "read" | "gone" | null;
+  failure: "permission" | "read" | null;
 };
 
 /** An update whose pick stands: what the box's chip draws. */
@@ -324,16 +291,16 @@ export type AskPicked = AskUpdate & { target: AskTarget };
 export type CardBox = { x: number; y: number; width: number; height: number; held: boolean };
 
 /**
- * Whether the hotkey conversation works now, and the question it waits on the operator for (`DeskThreadAsk.id`, a card
- * of its own: a step hard to undo, the screen, its agent's question), or null: while the operator hid the small window,
- * the pill follows the work, and a new question brings the window back.
+ * Whether the hotkey conversation works now, the question it waits on the operator for (`DeskThreadAsk.id`, a card of
+ * its own: a step hard to undo, the screen, its agent's question) or null, and whether an answer waits unread: while the
+ * operator folded the small window, its pill says them, and a new question brings the window back.
  */
-export type AskActivity = { working: boolean; asking: string | null };
+export type AskActivity = { working: boolean; asking: string | null; unread: boolean };
 
 /** The activity the host may trust, or null. */
 export function readAskActivity(value: unknown): AskActivity | null {
-  if (!isRecord(value) || typeof value.working !== "boolean" || !(value.asking === null || typeof value.asking === "string")) return null;
-  return { working: value.working, asking: value.asking };
+  if (!isRecord(value) || typeof value.working !== "boolean" || typeof value.unread !== "boolean" || !(value.asking === null || typeof value.asking === "string")) return null;
+  return { working: value.working, asking: value.asking, unread: value.unread };
 }
 
 /** What the small window's preload exposes; nothing else of the host reaches that page. */
@@ -342,15 +309,16 @@ export type HideAskBridge = {
   onUpdate(listener: (update: AskUpdate) => void): () => void;
   /** The page has drawn press `session`, so nothing of an earlier one is left in the window and it may show. */
   drawn(session: string): void;
-  /** The operator typed in the folded box: what the overlay outlines now is picked, and the card unfolds. */
-  typed(): void;
   /** The question went out: close the overlay and keep the small window for the answer. */
   endPicking(): void;
-  /** Hide the small window and the overlay; the page keeps its draft for the next press. */
+  /** Close the small window and the overlay, leaving no pill (`×`, Esc); the page keeps its draft for the next press. */
   close(): void;
+  /** Fold the small window into its pill (`–`), which stays until the operator presses its `×`; the overlay goes. */
+  fold(): void;
   /**
    * Hide's own window, brought forward (made again when the operator closed it, as the Dock's or the tray's Open Hide
-   * makes it) and showing Hide Bot's room, where the conversation the small window asked in is kept (⌘Enter).
+   * makes it) and showing Hide Bot's room, where the conversation the small window asked in is kept (⌘Enter, `↗`); the
+   * small window stays as it is.
    */
   openHide(): void;
   /** macOS's Accessibility settings, for a pick that could not be read for want of it; the pick ends, since its overlay stands over every window. */
@@ -361,7 +329,7 @@ export type HideAskBridge = {
   setHeight(height: number): void;
   /** A press on the card's handle began or ended: the host moves the window with the pointer meanwhile, and keeps where it was let go. */
   move(phase: "start" | "end"): void;
-  /** Whether the conversation works or asks now, told on each change. */
+  /** Whether the conversation works, asks or holds an answer not read yet, told on each change. */
   activity(activity: AskActivity): void;
 };
 
@@ -384,10 +352,6 @@ declare global {
 const isRect = (value: unknown): value is AskRect => Array.isArray(value) && value.length === 4 && value.every((n) => typeof n === "number" && Number.isFinite(n));
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-function isTargetElement(value: unknown): boolean {
-  return isRecord(value) && typeof value.role === "string" && typeof value.name === "string" && typeof value.snippet === "string";
-}
-
 /** The card's place the host may trust, or null. */
 export function readCardBox(value: unknown): CardBox | null {
   if (!isRecord(value) || typeof value.held !== "boolean") return null;
@@ -408,13 +372,12 @@ export function readAskUpdate(value: unknown): AskUpdate | null {
   if (!(icon === null || (typeof icon === "string" && icon.startsWith("data:image/png;base64,"))) || !isImage(preview) || (preview !== null && state !== "reading")) return null;
   if (typeof maxHeight !== "number" || !(maxHeight > 0)) return null;
   if (state === "choosing") return target === null && bundle === null && failure === null ? (value as AskUpdate) : null;
-  if (!isRecord(target) || (target.kind !== "window" && target.kind !== "region" && target.kind !== "element") || typeof target.app !== "string" || typeof target.title !== "string") return null;
-  if (target.kind === "element" ? !isTargetElement(target.element) : target.element !== undefined) return null;
+  if (!isRecord(target) || (target.kind !== "window" && target.kind !== "region") || typeof target.app !== "string" || typeof target.title !== "string") return null;
   // Each state carries exactly what it says: reading nothing yet, ready its bundle, failed its reason.
   if (state === "reading" && !(bundle === null && failure === null)) return null;
-  // A ready bundle is of the pick its chip names: an element chip over a whole window's bundle would send what it does not show.
+  // A ready bundle is of the pick its chip names: a region chip over a whole window's bundle would send what it does not show.
   if (state === "ready" && !(failure === null && isAskBundle(bundle) && bundle.kind === target.kind)) return null;
-  if (state === "failed" && !(bundle === null && (failure === "permission" || failure === "read" || failure === "gone"))) return null;
+  if (state === "failed" && !(bundle === null && (failure === "permission" || failure === "read"))) return null;
   if (state !== "reading" && state !== "ready" && state !== "failed") return null;
   return value as AskUpdate;
 }
@@ -455,33 +418,18 @@ function isCompleteness(value: unknown): boolean {
   return isRecord(value.dropped) && Object.values(value.dropped).every(isCount);
 }
 
-function isPickedElement(value: unknown): boolean {
-  return (
-    isRecord(value) &&
-    typeof value.role === "string" &&
-    typeof value.name === "string" &&
-    typeof value.text === "string" &&
-    typeof value.fullyVisible === "boolean" &&
-    optional(value.ref, isText) &&
-    isRecord(value.bounds) &&
-    isRect(value.bounds.screen) &&
-    isRect(value.bounds.window)
-  );
-}
-
 function isAskBundle(value: unknown): value is AskBundle {
   if (!isRecord(value) || value.v !== ASK_BUNDLE_VERSION) return false;
   const { kind, unit, app, window, focus, pieces, elements, completeness } = value;
-  if ((kind !== "window" && kind !== "region" && kind !== "element") || (unit !== "point" && unit !== "pixel")) return false;
+  if ((kind !== "window" && kind !== "region") || (unit !== "point" && unit !== "pixel")) return false;
   if (typeof value.capturedAt !== "number" || typeof value.readAt !== "number") return false;
   if (!isRecord(app) || typeof app.name !== "string" || typeof app.pid !== "number") return false;
   if (!isRecord(window) || typeof window.id !== "string" || typeof window.title !== "string" || !isRect(window.bounds) || (window.frame !== "visible" && window.frame !== "approximate") || (window.url !== null && typeof window.url !== "string")) return false;
   if (focus !== null && !(isRecord(focus) && typeof focus.ref === "string" && typeof focus.role === "string" && typeof focus.name === "string" && typeof focus.value === "string")) return false;
   if (!Array.isArray(pieces) || !pieces.every((piece) => isPiece(piece, kind === "region"))) return false;
   if (!Array.isArray(elements) || !elements.every(isElement)) return false;
-  // A region has its rectangle, an element its picked record, and a window pick neither.
+  // A region has its rectangle, and a window pick none.
   if (kind === "region" ? !(isRecord(value.region) && isRect(value.region.screen) && isRect(value.region.window)) : value.region !== undefined) return false;
-  if (kind === "element" ? !isPickedElement(value.picked) : value.picked !== undefined) return false;
   if (!isImage(value.image) || !optional(value.known, isStrings)) return false;
   // A bundle with neither text nor a picture says nothing; the host sends `failed` for it.
   if (isRecord(completeness) && completeness.text === "unavailable" && value.image === null) return false;
@@ -518,20 +466,7 @@ export function askBundleText(bundle: AskBundle): string {
   if (bundle.window.url) head.push(`url: ${bundle.window.url}`);
   if (bundle.window.frame === "approximate") head.push("(window coordinates include the window's invisible border)");
   if (bundle.region) head.push(`region (${bundle.unit}, screen): ${bundle.region.screen.join(", ")}`);
-  if (bundle.picked) {
-    const picked = bundle.picked;
-    const parts = [`element: ${picked.role}`];
-    if (picked.ref) parts.push(picked.ref);
-    if (picked.name) parts.push(JSON.stringify(picked.name));
-    parts.push(`screen(${bundle.unit}): ${picked.bounds.screen.join(", ")}`);
-    parts.push(`window(${bundle.unit}): ${picked.bounds.window.join(", ")}`);
-    if (!picked.fullyVisible) parts.push("[partially visible]");
-    head.push(parts.join(" "));
-  }
   const lines = bundle.pieces.map(askPieceLine);
-  if (bundle.picked && lines.every((line) => line.trim() === "") && bundle.picked.text) {
-    lines.push(bundle.picked.text);
-  }
   const notes: string[] = [];
   for (const list of bundle.completeness.lists) {
     if (list.range === "loaded") notes.push(`a ${list.role} holds only the ${list.shown} rows the app loaded`);

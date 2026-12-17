@@ -1,31 +1,40 @@
-// The pill a hidden small window leaves while its conversation works (Ask with
-// a hotkey): Hide's face, a dot while the work goes on, and its
-// words; the bottom right of the screen the small window was on until the
-// operator drags it elsewhere, where it then stands (`places.ts`). A press that
-// does not move it brings the small window back. Once the work ends it says so
-// and goes `PILL_DONE_MS` later. Its window never takes the keyboard (a
-// non-activating panel on macOS, a window that cannot be focused on Windows),
+// The pill the small window folds into (Ask with a hotkey, its `–`): Hide's
+// face, a dot and words for what its conversation does (`pillState`), and its
+// `×`; the bottom right of the screen the small window was on until the
+// operator drags it elsewhere, where it then stands (`places.ts`). It stays
+// until its `×` is pressed, whatever the conversation does; a press that does
+// not move it brings the small window back. It shows without the keyboard (a
+// panel shown inactive on macOS, a window that cannot be focused on Windows),
 // and its page is a static one of the host's own (`desktop/static/pill.*`).
 
 import path from "node:path";
 import { BrowserWindow, ipcMain, nativeTheme, screen, type IpcMainEvent, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { PILL_CARD_CHANNEL, PILL_PRESS_CHANNEL, PILL_STATE_CHANNEL } from "../../channel";
-import { readCardBox } from "../../../../web/src/hostAsk";
+import { PILL_CARD_CHANNEL, PILL_CLOSE_CHANNEL, PILL_PRESS_CHANNEL, PILL_STATE_CHANNEL } from "../../channel";
+import { readCardBox, type AskActivity } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
 import { cardOf, windowOf } from "./askWindow";
 import { CardPointer } from "./cardPointer";
 import { follow, type Held } from "./follow";
 import { onScreen, type AskPlaces, type Place } from "./places";
+import { holds } from "./rect";
 
-/** The pill's room in its window (the pill stands at its right) and its gap from the work area's corner, in DIPs. */
-export const PILL = { width: 168, height: 36, margin: 12 } as const;
-/** How long `끝났어요` stays. */
-export const PILL_DONE_MS = 3_000;
+/** The pill's room in its window (the pill stands at its right, as wide as its words) and its gap from the work area's corner, in DIPs. */
+export const PILL = { width: 264, height: 36, margin: 12 } as const;
 
-/** What the pill says: the work goes on, or it ended. */
-export type PillState = "working" | "done";
+/**
+ * What the pill says: the conversation asks with a card of its own (`asking`), else a turn runs (`working`), else an
+ * answer waits unread (`answered`), else nothing (`idle`: the face and `×` alone).
+ */
+export type PillState = "asking" | "working" | "answered" | "idle";
+
+/** The one thing the pill says for what the conversation does: what waits on the operator first. */
+export function pillState(activity: AskActivity): PillState {
+  if (activity.asking !== null) return "asking";
+  if (activity.working) return "working";
+  return activity.unread ? "answered" : "idle";
+}
 
 /** The pill's system window: where it was put, kept on the screen, else the bottom right of `workArea`; the room for its shadow may reach past it. */
 export function pillBounds(kept: Place | null, workArea: Rectangle, workAreas: readonly Rectangle[]): Rectangle {
@@ -45,6 +54,12 @@ export type AskPillDeps = {
   t: () => TFunction<"translation">;
   /** The pill was pressed: the small window comes back. */
   back: () => void;
+  /** The pill's `×` was pressed: it goes, and the small window stays closed. */
+  close: () => void;
+  /** A press on the pill began, which on macOS brings Hide in front (`keyboardHome.ts`). */
+  pressed: () => void;
+  /** The pill was dragged elsewhere: the keyboard, which a press on it may have taken, goes back. */
+  moved: () => void;
 };
 
 const displays = () => screen.getAllDisplays().map(({ bounds, scaleFactor }) => ({ bounds, scaleFactor }));
@@ -53,7 +68,6 @@ export class AskPill {
   private window: BrowserWindow | null = null;
   private pointer: CardPointer | null = null;
   private state: PillState | null = null;
-  private gone: NodeJS.Timeout | undefined;
   private held: Held | null = null;
 
   constructor(private readonly deps: AskPillDeps) {
@@ -63,8 +77,17 @@ export class AskPill {
     });
     ipcMain.on(PILL_PRESS_CHANNEL, (event, phase: unknown) => {
       if (!this.fromPill(event)) return;
-      if (phase === "start") this.press();
+      if (phase === "start") {
+        this.deps.pressed();
+        this.press();
+      }
       else if (phase === "end") this.release();
+    });
+    ipcMain.on(PILL_CLOSE_CHANNEL, (event) => {
+      if (!this.fromPill(event) || this.state === null) return;
+      // The press on the `×` brought Hide in front on macOS as any press on the pill does.
+      this.deps.pressed();
+      this.deps.close();
     });
   }
 
@@ -73,18 +96,23 @@ export class AskPill {
     return this.state;
   }
 
+  /** Whether the pill shows over `point`, its shadow's room included. */
+  under(point: { x: number; y: number }): boolean {
+    const window = this.window;
+    return this.state !== null && window !== null && !window.isDestroyed() && holds(window.getBounds(), point);
+  }
+
   /** Whether `window` is the pill's: it never keeps the app open (`index.ts`). */
   owns(window: BrowserWindow): boolean {
     return window === this.window;
   }
 
-  /** The work goes on while the small window is hidden: the pill shows, at its place or `workArea`'s bottom right. */
-  working(workArea: Rectangle): void {
+  /** The small window folded: the pill shows what its conversation does, at its place or `workArea`'s bottom right. */
+  show(state: PillState, workArea: Rectangle): void {
     const window = this.ready();
     if (!window) return;
-    clearTimeout(this.gone);
     if (this.state === null) window.setBounds(pillBounds(this.deps.places.of("pill", displays()), workArea, screen.getAllDisplays().map((one) => one.workArea)));
-    this.draw("working");
+    this.draw(state);
     // The mini's level: shown this way at `floating`, Windows left it without the topmost style, under Hide's own
     // window, where no press reached it (measured 2026-12-16).
     window.setAlwaysOnTop(true, "screen-saver");
@@ -92,15 +120,12 @@ export class AskPill {
     window.showInactive();
   }
 
-  /** The work ended: the pill says so and goes a moment later; nothing when it does not show. */
-  done(): void {
-    if (this.state !== "working") return;
-    this.draw("done");
-    this.gone = setTimeout(() => this.hide(), PILL_DONE_MS);
+  /** What the conversation does changed: the pill shown says so; nothing when it does not show. */
+  says(state: PillState): void {
+    if (this.state !== null && this.state !== state) this.draw(state);
   }
 
   hide(): void {
-    clearTimeout(this.gone);
     this.held?.cancel();
     this.held = null;
     this.state = null;
@@ -122,7 +147,7 @@ export class AskPill {
   private draw(state: PillState): void {
     this.state = state;
     const t = this.deps.t();
-    this.window?.webContents.send(PILL_STATE_CHANNEL, { dark: nativeTheme.shouldUseDarkColors, platform: process.platform, working: state === "working", words: t(`native.pill.${state}`) });
+    this.window?.webContents.send(PILL_STATE_CHANNEL, { dark: nativeTheme.shouldUseDarkColors, platform: process.platform, state, words: state === "idle" ? "" : t(`native.pill.${state}`), close: t("native.pill.close") });
   }
 
   private press(): void {
@@ -145,6 +170,7 @@ export class AskPill {
     if (!moved) return this.deps.back();
     const card = cardOf(bounds);
     this.deps.places.keep("pill", { x: card.x, y: card.y }, displays());
+    this.deps.moved();
   }
 
   /** The window, made at the first pill and kept; null when it cannot be made, which the log says. */
@@ -165,8 +191,11 @@ export class AskPill {
         maximizable: false,
         fullscreenable: false,
         skipTaskbar: true,
-        // Never the key window: the keyboard stays where the operator was typing.
-        focusable: false,
+        // Shown without the keyboard, which stays where the operator was typing. On Windows a window that cannot be focused
+        // is never activated by a press either. On macOS a press activates Hide whatever the panel says (`keyboardHome.ts`),
+        // and a pill that cannot take the keyboard then hands it to Hide's main window, which comes forward (measured
+        // 2026-12-17): there the pill takes it, until the small window does or `KeyboardHome` gives it back.
+        focusable: process.platform === "darwin",
         acceptFirstMouse: true,
         ...(process.platform === "darwin" ? { type: "panel" as const } : {}),
         webPreferences: { preload: path.join(this.deps.distDir, "pill-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false },

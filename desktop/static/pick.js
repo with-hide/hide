@@ -264,7 +264,7 @@ window.hidePick.onState((next) => {
     hideHover();
   }
   state = next;
-  if (next.choosing || next.target) pickShown = true;
+  if (next.shown) pickShown = true;
   faceWords.textContent = next.words.face;
   if (document.documentElement) {
     if (document.documentElement.classList) document.documentElement.classList.toggle("dark", Boolean(next.dark));

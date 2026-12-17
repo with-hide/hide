@@ -1114,8 +1114,8 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
   items: readonly DeskItem[];
   /**
    * The phone draws the conversation at its size (`RailSize`). `window`, the small ask window (Doop 리디자인 ②): the operator's
-   * messages are bubbles at the right with what was picked over them, an answer is one head line and its words, and the
-   * steps it took, with the count line over the replies, are left to Hide's own window.
+   * messages are bubbles at the right with what was picked over them, an answer is one head line over the rows the room
+   * draws, and only the count line over the replies is left to Hide's own window.
    */
   size?: DeskChatSize;
   /** What the small ask window's messages with no picture were about, by item. */

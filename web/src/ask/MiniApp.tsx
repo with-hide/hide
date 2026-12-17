@@ -125,7 +125,7 @@ export function MiniConfirmCard({ question, yes, myself, disabled = false, onAns
 /** Why nothing was pressed, where the person knows the reason by its own words; any other is only that it could not be. */
 const SAID: ReadonlySet<MiniWhy> = new Set(["window", "room", "text", "control", "around", "unread"]);
 
-/** Where a confirmed step ended, by what it was: done only when the screen showed it. */
+/** Where a confirmed step ended, by what it was: done when Hide pressed it once, whose effect the conversation reads from the window. */
 function finalTitle(outcome: MiniOutcome, kind: MiniFinalKind, why: MiniWhy | undefined, t: Translate): string {
   if (outcome === "done") return t(`ask.mini.final.done.${kind}`);
   if (outcome === "unconfirmed") return t(`ask.mini.final.check.${kind}`);
@@ -136,7 +136,7 @@ function finalTitle(outcome: MiniOutcome, kind: MiniFinalKind, why: MiniWhy | un
 
 const isFinal = (action: string): action is MiniFinalKind => action !== "click" && action !== "scroll";
 
-/** The title of a finished step: what Hide did with the screen (Conductor's answer: the act, not the work's result), or, for one that is hard to undo, whether the screen showed it done. */
+/** The title of a finished step: what Hide did with the screen (Conductor's answer: the act, not the work's result), or, for one that is hard to undo, that it was pressed, may have been, or was not. */
 export function doneTitle(view: Extract<MiniView, { kind: "done" }>, t: Translate): string {
   if (isFinal(view.action)) return finalTitle(view.outcome, view.action, view.why, t);
   if (view.outcome === "stopped") return t("ask.mini.stopped");

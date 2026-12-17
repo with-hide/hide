@@ -7,9 +7,8 @@
 
 import type { Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { askElementLabel } from "../../../../web/src/hostAsk";
 import type { Coords } from "./coords";
-import { targetRect, type PickElement, type PickTargetState, type PickWindow, type Point } from "./pick";
+import { targetRect, type PickTargetState, type PickWindow, type Point } from "./pick";
 import { holds } from "./rect";
 
 
@@ -20,11 +19,9 @@ export type OverlayWindow = {
 };
 
 export type OverlayTarget = {
-  kind: "window" | "region" | "element";
+  kind: "window" | "region";
   /** Empty for a region over no window. */
   windowId: string;
-  /** Present when `kind === "element"`. */
-  elementId?: string;
   rect: Rectangle;
   /** Primary pill text shown on the picked target (Doop ①). */
   tag: string;
@@ -41,6 +38,8 @@ export type OverlayState = {
   pointer: Point | null;
   /** Nothing is picked and the small window is folded: Hide's face stands beside the pointer. */
   choosing: boolean;
+  /** The pick shows: the screen dims from the press (on macOS once the screen's picture has begun), the windows outlined. */
+  shown: boolean;
   windows: OverlayWindow[];
   target: OverlayTarget | null;
   /** A window's outline's words after its app (`native.pick.window`) and the face's question. */
@@ -52,10 +51,8 @@ function overlayTarget(target: PickTargetState, tagBelow: boolean, coords: Coord
   const tag =
     target.kind === "region"
       ? app === "" ? t("ask.target.area") : t("ask.target.region", { app })
-      : target.kind === "element"
-        ? t("ask.target.element", { app, element: askElementLabel({ role: target.element.role, name: target.element.named ? target.element.name : "" }, t) })
-        : t("native.pick.windowPicked", { app });
-  return { kind: target.kind, windowId: target.window.id, ...(target.kind === "element" ? { elementId: target.element.id } : {}), rect: coords.toDip(targetRect(target)), tag, tagBelow };
+      : t("native.pick.windowPicked", { app });
+  return { kind: target.kind, windowId: target.window.id, rect: coords.toDip(targetRect(target)), tag, tagBelow };
 }
 
 export function buildOverlayState(input: {
@@ -67,15 +64,14 @@ export function buildOverlayState(input: {
   /** The pointer at the press, in screen DIPs. */
   pointer: Point;
   choosing: boolean;
+  shown: boolean;
   windows: readonly PickWindow[];
-  /** Handed in by the host until it stops reading windows' elements; the page picks whole windows only, so none is sent. */
-  elementsByWindow?: ReadonlyMap<string, readonly PickElement[]>;
   target: PickTargetState | null;
   /** Whether the small window stands above the element or region picked (`cardAbove`). */
   cardAbove: boolean;
   t: TFunction<"translation">;
 }): OverlayState {
-  const { session, display, dark, platform, coords, pointer, choosing, windows, target, cardAbove, t } = input;
+  const { session, display, dark, platform, coords, pointer, choosing, shown, windows, target, cardAbove, t } = input;
   return {
     session,
     display,
@@ -83,6 +79,7 @@ export function buildOverlayState(input: {
     platform,
     pointer: holds(display, pointer) ? pointer : null,
     choosing,
+    shown,
     windows: windows.map((window) => ({ id: window.id, rect: coords.toDip(window.bounds), app: window.app_name })),
     target: target && overlayTarget(target, cardAbove, coords, t),
     words: { window: t("native.pick.window"), face: t("native.pick.face") },
