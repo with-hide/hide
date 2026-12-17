@@ -190,42 +190,30 @@ describe("the Hide Bot scene", () => {
 });
 
 describe("the local Hide scene", () => {
-  it("has Claude then Orca hand the bot work from their tiles, each thread joining 외부 대화 under its tool, the newest first, and opens Claude's", async () => {
+  it("has Claude reach Hide as a whole and hand the bot work, then Pickle reach the bot alone over its connection", async () => {
     const beats = [];
-    for (const at of [0, 1_000, 2_000, 3_200, 4_200, 5_200, 6_000, SCENES["local-hide"].stillAt]) {
+    for (const at of [0, 500, 1_200, 3_000, SCENES["local-hide"].stillAt]) {
       const scene = await draw("local-hide", at);
       const lit = [...scene.querySelectorAll<HTMLElement>('[data-scene-tool-lit="true"]')].map((tile) => tile.dataset.sceneTool);
-      beats.push([scene.dataset.sceneBeat, lit.join(","), scene.querySelector<HTMLElement>("[data-scene-outside]")!.dataset.sceneOutside, scene.querySelector<HTMLElement>("[data-scene-open]")!.dataset.sceneOpen]);
+      const from = [...scene.querySelectorAll<HTMLElement>("[data-scene-from]")].map((line) => line.textContent);
+      beats.push([scene.dataset.sceneBeat, lit.join(","), scene.querySelector<HTMLElement>("[data-scene-hide]")!.dataset.sceneHide, scene.querySelector<HTMLElement>('[data-scene-assistant="pickle"]')!.dataset.sceneAssistantLit, from]);
     }
     expect(beats).toEqual([
-      ["still", "", "", "conversation"],
-      ["first-sending", "Claude", "", "conversation"],
-      ["first-sent", "Claude", "Claude", "conversation"],
-      ["opened", "Claude", "Claude", "21"],
-      ["answered", "Claude", "Claude", "21"],
-      ["done", "Claude", "Claude", "21"],
-      ["second-sending", "Orca", "Claude", "21"],
-      ["second-sent", "Orca", "Orca,Claude", "21"],
+      ["still", "", "still", "false", []],
+      ["local-sent", "Claude", "still", "false", []],
+      ["local-in", "Claude", "lit", "false", ["Me · via Claude"]],
+      ["outside-sent", "Claude", "lit", "true", ["Me · via Claude"]],
+      ["outside-in", "Claude", "lit", "true", ["Me · via Claude", "Pickle"]],
     ]);
   });
 
-  it("stands the four tools as tiles with their own marks, and says the command and the words the lit one sends", async () => {
+  it("stands four tools with their own marks on this computer's side and three assistants outside, under how each side reaches Hide", async () => {
     const scene = await draw("local-hide", SCENES["local-hide"].stillAt);
     expect([...scene.querySelectorAll<HTMLElement>("[data-scene-tool]")].map((tile) => [tile.dataset.sceneTool, tile.querySelector("img") !== null])).toEqual([["Claude", true], ["Codex", true], ["Orca", true], ["Herdr", true]]);
-    expect(scene.querySelector('[data-scene-command="Orca"]')?.textContent).toBe("hide bot send Investing --from Orca …");
-    expect(scene.querySelector('[data-scene-words="Orca"]')?.textContent).toBe("“Add chips to tomorrow's morning briefing”");
-  });
-
-  it("heads the opened thread with the post under Me, the tool's name muted beside it, and keeps it out of the bot's own conversation", async () => {
-    const before = await draw("local-hide", 2_000);
-    expect(before.querySelector('[data-scene-open="conversation"]')?.textContent).not.toContain("Sum up this week's news");
-    const scene = await draw("local-hide", SCENES["local-hide"].stillAt);
-    const thread = scene.querySelector('[data-scene-thread="21"]')!;
-    expect(thread.querySelector('[data-post-author="operator"]')?.textContent).toBe("Me · via Claude");
-    expect(thread.textContent).toContain("Sum up this week's news on my watchlist");
-    expect(thread.textContent).toContain("Done. Sorted by stock.");
-    const rows = [...scene.querySelectorAll<HTMLElement>("[data-scene-place] [data-desk-thread-row]")].map((row) => [row.dataset.deskThreadRow, row.closest<HTMLElement>("[data-scene-place]")!.dataset.scenePlace]);
-    expect(rows).toEqual([["22", "Orca"], ["21", "Claude"]]);
+    expect([...scene.querySelectorAll<HTMLElement>("[data-scene-assistant]")].map((one) => one.dataset.sceneAssistant)).toEqual(["pickle", "Muse", "Claude Duet"]);
+    expect(scene.querySelector('[data-scene-side-note="local"]')?.textContent).toBe("No connection · all of Hide");
+    expect(scene.querySelector('[data-scene-side-note="outside"]')?.textContent).toBe("Bot connection · With this bot only");
+    expect([...scene.querySelectorAll<HTMLElement>("[data-scene-part]")].map((part) => part.dataset.scenePart)).toEqual(["Agents", "Missions"]);
   });
 });
 

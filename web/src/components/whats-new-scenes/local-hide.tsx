@@ -1,229 +1,229 @@
-// What's new scene for calling Hide from the other AI tools on this computer: outside Hide's panes, a tool runs `hide`
-// directly as the operator, with no connection and no approval, and `hide bot send <bot> --from <name>` hands one of
-// its bots work under the tool's name (`hide guide bots`). Four tools stand over Hide's window as app tiles, Claude, the
-// Codex app, Orca and Herdr. Claude hands the 투자 bot work: its tile lights and the words it sends show under the
-// tiles; the thread joins `개요 › 외부 대화` under `Claude`, never the bot's own conversation; the pointer opens it, and
-// the thread heads with the post under `나`, the tool's name muted beside it (`AuthorName`), and the bot answers there
-// and works on it. Then Orca hands it work the same way, its place moving to the top of the list as the newest.
-// Drawn from the room's own parts and words (`DeskChatHead`, `ThreadHead`, `SceneTalk`, `GlancePageFrame`,
-// `GlanceGroup`, `ThreadRowView`); the tiles are the scene's own, each tool's own mark: Claude's and Codex's as Hide
-// bundles them (`agentLogo`), Orca's app icon and Herdr's logo as their repositories publish them, copied small beside
-// this file. The bot, the posts and the work are examples, never the operator's.
+// What's new scene for calling Hide from other AI tools, in two sides. Left, this computer: four AI tools (Claude, the
+// Codex app, Orca, Herdr) each reach Hide as a whole, its bots, agents and missions, with no connection, since a tool
+// outside Hide's panes runs `hide` directly as the operator (`hide guide bots`); Claude hands the 투자 bot work, and
+// the bot's row says where it came from as its post does (`AuthorName`: `나 · Claude에서`). Right, outside: AI
+// assistants joined to the 투자 bot alone through a bot connection (`봇 연결 · 이 봇하고만`), Pickle at work and Muse
+// and Claude Duet muted, as the connections scene draws them; Pickle hands the bot work, and the row adds the
+// connection's name. The tools' marks: Claude's and Codex's as Hide bundles them (`agentLogo`), Orca's app icon and
+// Herdr's logo as their repositories publish them, and the assistants' App Store icons, the same files the connections
+// scene uses, all copied small beside this file. The bot and the words are examples, never the operator's.
 
-import { useMemo, useRef } from "react";
-import { agentProductName } from "../../agentAdapters";
+import type { ReactNode } from "react";
+import { useMemo } from "react";
 import { agentLogo } from "../../agentLogos";
-import { nowParts } from "../../deskNow";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { cn } from "../../lib/utils";
-import type { DeskBot, DeskThreadRow } from "../../snapshot";
-import { rowWords } from "../../talkLines";
-import { ThreadHead } from "../desk/desk-thread-panel";
-import { DeskChatHead } from "../desk/desk-room";
-import { GlanceGroup, GlancePageFrame } from "../desk/glance-panel";
-import { ThreadMark } from "../desk/thread-mark";
-import { ThreadRowView } from "../desk/thread-row";
-import { sceneAnswer, SceneTalk, sceneThread, sceneSaid } from "./bot-talk";
-import herdrMark from "./herdr.svg";
-import orcaMark from "./orca.png";
-import { ScenePointer, usePointerAt } from "./pointer";
+import { LABEL } from "../../settings/DeviceWays";
+import "../../settings/deviceWays.css";
+import { BotFace, type DeskBotFaceOf } from "../bot-mark";
+import { AuthorName } from "../desk/post-author";
+import { StatusMark } from "../status-mark";
+import claudeDuetIcon from "./claude-duet.png";
+import herdrIcon from "./herdr.svg";
+import museIcon from "./muse.png";
+import orcaIcon from "./orca.png";
+import pickleIcon from "./pickle.png";
 import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
-/** One loop, in ms: the beats below fall inside it. */
-export const LOCAL_HIDE_LOOP_MS = 11_000;
-/** Claude's tile lights and its words come in a letter at a time, then are sent; its thread joins 외부 대화 under Claude. */
-const FIRST_TYPE = 300;
-const FIRST_TYPED = 1_500;
-const FIRST_SENT = 1_900;
-/** The pointer goes to the new row and opens the thread. */
-const POINT = 2_300;
-const PRESS = 2_900;
-const OPENED = 3_000;
-/** The bot answers in the thread and works on it, then is done. */
-const ANSWERED = 3_800;
-const DONE = 5_000;
-/** Orca hands the bot work the same way; its thread comes in at the top. */
-const SECOND_TYPE = 5_400;
-const SECOND_TYPED = 6_600;
-const SECOND_SENT = 7_000;
-/** The moment a still picture shows: both sent, Claude's thread answered and open, Orca's at work. */
-export const LOCAL_HIDE_STILL_MS = 9_000;
+/** One loop, in ms: Claude's work reaches the bot, then Pickle's. */
+export const LOCAL_HIDE_LOOP_MS = 7_000;
+/** Claude's tile lights and its words set off along its line into Hide. */
+const LOCAL_SENT = 300;
+/** They arrive: Hide lights as a whole, and the 투자 bot takes the work under Claude's name. */
+const LOCAL_IN = 900;
+/** Pickle's words set off along the bot connection, into the 투자 bot alone. */
+const OUTSIDE_SENT = 2_800;
+const OUTSIDE_IN = 3_400;
+/** How long words take along a line. */
+const TRAVEL = 600;
+/** The moment a still picture shows: both posts in the bot's row, Claude's tile and Pickle lit. */
+export const LOCAL_HIDE_STILL_MS = 5_200;
 
-const MINUTE = 60_000;
-const INVEST_ID = "invest";
-const FIRST_THREAD = 21;
-const SECOND_THREAD = 22;
-const SELECTION = { agent: "claude" as const, model: "opus", effort: "high" };
+/** The drawing's own coordinates; the stage scales it as one picture. */
+const VIEW = { w: 480, h: 350 };
+/** Hide in the middle, the bot's row inside it, and the two lines that reach them. */
+const HIDE = { x: 170, y: 70, w: 140, h: 250 };
+const BOT = { x: 180, y: 116, w: 120, h: 84 };
+const LOCAL_LINE = { from: 100, to: HIDE.x };
+const OUTSIDE_LINE = { from: BOT.x + BOT.w, to: 372, y: BOT.y + 22 };
+/** The tools down the left, each on its own line into Hide. */
+const TOOL_Y = [80, 146, 212, 278];
 
 type Translate = ReturnType<typeof useInterfaceTranslation>["t"];
-/** An AI tool on this computer, as its tile draws it: its name and its own mark. */
-type Tool = { name: string; mark: string | null };
-type Sender = Tool & {
-  body: string; title: string; thread: number; type: number; typed: number; sent: number;
-  /** When it posted, on the reader's own clock. */ at_ms: number;
-  /** What its thread's line says while the bot works on it. */ working: string;
-};
+type Tool = { name: string; icon: string | null };
 
-/** The scene's tools, bot and posts, in the reader's language: examples, never the operator's. */
+/** The scene's tools, assistants, bot and words, in the reader's language: examples, never the operator's. */
 function story(t: Translate) {
-  // Claude posts two minutes before the reader's now and Orca at it, so the times read the same in any still picture.
-  const now = Date.now();
-  const invest: DeskBot = {
-    id: INVEST_ID, name: t("whatsNewScene.hideBots.invest"), default: false, look: { animal: "fox", color: "mustard" }, look_picked: true, photo: null, agent: "claude", model: "opus", effort: "high",
-    selection: SELECTION, project: null, words: "", memory: true, memory_problem: null, threads: 0, running: 0,
-  };
-  const claude: Tool = { name: "Claude", mark: agentLogo("claude") };
-  const codex: Tool = { name: "Codex", mark: agentLogo("codex") };
-  const orca: Tool = { name: "Orca", mark: orcaMark };
-  const herdr: Tool = { name: "Herdr", mark: herdrMark };
-  const first: Sender = { ...claude, body: t("whatsNewScene.hideBots.post"), title: t("whatsNewScene.hideBots.session"), thread: FIRST_THREAD, type: FIRST_TYPE, typed: FIRST_TYPED, sent: FIRST_SENT, at_ms: now - 2 * MINUTE, working: t("whatsNewScene.hideBots.reading") };
-  const second: Sender = { ...orca, body: t("whatsNewScene.localHide.briefPost"), title: t("whatsNewScene.localHide.briefTitle"), thread: SECOND_THREAD, type: SECOND_TYPE, typed: SECOND_TYPED, sent: SECOND_SENT, at_ms: now, working: t("whatsNewScene.localHide.briefWorking") };
-  return {
-    now, invest, tools: [claude, codex, orca, herdr], first, second,
-    oldPost: t("whatsNewScene.hideBots.oldPost"), oldReply: t("whatsNewScene.hideBots.oldReply"),
-    started: t("whatsNewScene.localHide.started"), done: t("whatsNewScene.localHide.done"),
-  };
+  const tools: Tool[] = [
+    { name: "Claude", icon: agentLogo("claude") },
+    { name: "Codex", icon: agentLogo("codex") },
+    { name: "Orca", icon: orcaIcon },
+    { name: "Herdr", icon: herdrIcon },
+  ];
+  const invest: DeskBotFaceOf = { default: false, name: t("whatsNewScene.hideBots.invest"), look: { animal: "fox", color: "mustard" }, photo: null };
+  // Muse and Claude Duet read the same in every language; Pickle reads 피클 in Korean.
+  const pickle = t("whatsNewScene.localHide.pickle");
+  return { tools, invest, pickle, others: [{ name: "Muse", icon: museIcon }, { name: "Claude Duet", icon: claudeDuetIcon }], localWords: t("whatsNewScene.localHide.ask"), outsideWords: t("externalTools.dialog.bot.ask") };
 }
-type Story = ReturnType<typeof story>;
 
 /** Which beat `at` falls in, as the test and the gallery read it. */
 function beatOf(at: number): string {
-  if (at >= SECOND_SENT) return "second-sent";
-  if (at >= SECOND_TYPE) return "second-sending";
-  if (at >= DONE) return "done";
-  if (at >= ANSWERED) return "answered";
-  if (at >= OPENED) return "opened";
-  if (at >= FIRST_SENT) return "first-sent";
-  if (at >= FIRST_TYPE) return "first-sending";
+  if (at >= OUTSIDE_IN) return "outside-in";
+  if (at >= OUTSIDE_SENT) return "outside-sent";
+  if (at >= LOCAL_IN) return "local-in";
+  if (at >= LOCAL_SENT) return "local-sent";
   return "still";
 }
 
-/** The tool handing work over at `at`, from its first letter until the next one starts: none before the first. */
-function sending(told: Story, at: number): Sender | null {
-  return [told.second, told.first].find((one) => at >= one.type) ?? null;
-}
-
-/** The thread a tool's post opened, as its row and line read it at `at`: at work, then answered. */
-function threadOf(sender: Sender, at: number, told: Story): DeskThreadRow {
-  const part: Partial<DeskThreadRow> = { opener: { kind: "operator", from: sender.name }, origin: undefined, source: "program", sessions: 1 };
-  const done = sender === told.first && at >= DONE;
-  return sceneThread(sender.thread, INVEST_ID, sender.title, sender.at_ms, 1, done
-    ? { ...part, mark: "done", unread: true, replies: 2, preview: { kind: "text", text: told.done } }
-    : { ...part, state: "thinking", mark: "going", working_line: sender.working });
-}
+const LOCAL_CSS = `.wnsl-line { stroke: var(--muted-foreground); }
+.wnsl-wire { stroke: var(--muted-foreground); stroke-dasharray: 3 3; }
+.wnsl-used { stroke: var(--primary); }
+.wnsl-dot { fill: var(--foreground); }
+.wnsl-lit { fill: var(--primary); fill-opacity: 0.16; stroke: var(--primary); }
+.wnsl-ring { fill: none; stroke: var(--primary); }
+.wnsl-in { animation: wnsl-in ${TRAVEL}ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+.wnsl-back { animation: wnsl-back ${TRAVEL}ms cubic-bezier(0.4, 0, 0.2, 1) both; }
+.wnsl-light { transform-box: fill-box; transform-origin: center; animation: wnsl-light 0.45s cubic-bezier(0.2, 1, 0.3, 1) both; }
+@keyframes wnsl-in { from { transform: translateX(0); } to { transform: translateX(${LOCAL_LINE.to - LOCAL_LINE.from}px); } }
+@keyframes wnsl-back { from { transform: translateX(${OUTSIDE_LINE.to - OUTSIDE_LINE.from}px); } to { transform: translateX(0); } }
+@keyframes wnsl-light { from { opacity: 0; transform: scale(0.9); } }
+@media (prefers-reduced-motion: reduce) { .wnsl-in, .wnsl-back, .wnsl-light { animation: none; } }`;
 
 export function LocalHideScene({ at }: SceneProps) {
   const { t } = useInterfaceTranslation();
   const told = useMemo(() => story(t), [t]);
-  const scene = useRef<HTMLDivElement>(null);
-  const opened = at >= OPENED;
-  const point = usePointerAt(scene, at >= POINT ? `[data-desk-thread-row="${FIRST_THREAD}"]` : null, { left: 70, top: 70 }, at);
-  const now = sending(told, at);
-  // The places the bot's talk from outside came from, the one that moved last first.
-  const places = [told.second, told.first].filter((one) => at >= one.sent);
+  const localIn = at >= LOCAL_IN;
+  const outsideIn = at >= OUTSIDE_IN;
+  const centre = HIDE.x + HIDE.w / 2;
   return (
-    <div ref={scene} className={cn("relative flex flex-col overflow-hidden bg-background text-foreground", STAGE_SHAPE)} data-whats-new-scene="local-hide" data-scene-beat={beatOf(at)} aria-hidden inert>
-      <style>{SCENE_CSS}</style>
-      {/* The AI tools on this computer, outside Hide: each runs `hide` itself. */}
-      <div className="flex shrink-0 flex-col items-center gap-md px-lg pt-lg pb-md" data-scene-tools="true">
-        <div className="flex items-start justify-center gap-xxl">
-          {told.tools.map((tool) => <ToolTile key={tool.name} tool={tool} lit={now?.name === tool.name} />)}
-        </div>
-        <Handing sender={now} bot={told.invest.name} at={at} />
-      </div>
-      {/* Hide's window: the bot's room, its talk at the left and 개요 › 외부 대화 at the right. */}
-      <div className="flex min-h-0 flex-1 border-t border-border" data-scene-room={INVEST_ID}>
-        <div className="flex min-w-0 flex-1 flex-col" data-scene-open={opened ? FIRST_THREAD : "conversation"}>
-          {opened ? <FirstThread at={at} told={told} /> : <Conversation told={told} />}
-        </div>
-        <div className="flex w-(--size-sidebar-ideal) shrink-0 flex-col border-l border-border bg-sidebar" data-scene-outside={places.map((one) => one.name).join(",")}>
-          <GlancePageFrame title={t("ask.overview.titleNone")} onBack={noop} onFold={noop}>
-            <>
-              {places.length === 0 ? <p className="text-body text-muted-foreground">{t("externalTools.overview.empty")}</p> : null}
-              {places.map((one) => <Place key={one.name} sender={one} at={at} told={told} />)}
-            </>
-          </GlancePageFrame>
-        </div>
-      </div>
-      <ScenePointer {...point} shown={at >= POINT && at < OPENED + 600} pressed={at >= PRESS && at < PRESS + 250} />
+    <div className={cn("relative flex flex-col overflow-hidden bg-background p-lg text-foreground", STAGE_SHAPE)} data-whats-new-scene="local-hide" data-scene-beat={beatOf(at)} aria-hidden inert>
+      <style>{SCENE_CSS}{LOCAL_CSS}</style>
+      <svg viewBox={`0 0 ${VIEW.w} ${VIEW.h}`} className="min-h-0 w-full flex-1" data-scene-picture="local-hide">
+        {/* The two sides' names: this computer, with no connection and all of Hide; outside, a bot connection to one bot. */}
+        <Side x={14} name={t("whatsNewScene.localHide.thisComputer")} note={t("whatsNewScene.localHide.whole")} side="local" />
+        <Side x={VIEW.w - 6} name={t("externalTools.dialog.outside")} note={`${t("externalTools.mode.bot")} · ${t("whatsNewScene.connections.onlyBot")}`} side="outside" />
+
+        {/* Hide as a whole: its bots, the 투자 bot's row among them, its agents and its missions. */}
+        <g data-scene-hide={localIn ? "lit" : "still"}>
+          <rect className="dw-frame" x={HIDE.x} y={HIDE.y} width={HIDE.w} height={HIDE.h} rx="12" strokeWidth="1.3" />
+          {localIn && !outsideIn ? <rect key="whole" className="wnsl-ring wnsl-light" x={HIDE.x - 4} y={HIDE.y - 4} width={HIDE.w + 8} height={HIDE.h + 8} rx="15" strokeWidth="1.2" /> : null}
+          <text className="dw-name" x={centre} y={HIDE.y + 20} textAnchor="middle" fontSize={LABEL * 1.3}>{t("externalTools.dialog.hide")}</text>
+          <text className="dw-label" x={BOT.x} y={BOT.y - 6} fontSize={LABEL * 0.8}>{t("whatsNewScene.localHide.bots")}</text>
+          <BotRow at={at} bot={told.invest} pickle={told.pickle} />
+          <Part y={226} name={t("whatsNewScene.localHide.agents")} />
+          <Part y={270} name={t("whatsNewScene.localHide.missions")} />
+        </g>
+
+        {/* This computer: each tool on its own line into Hide; Claude's carries its words. */}
+        {told.tools.map((tool, index) => {
+          const y = TOOL_Y[index]!;
+          const sending = index === 0 && at >= LOCAL_SENT;
+          return (
+            <g key={tool.name} data-scene-tool={tool.name} data-scene-tool-lit={sending ? "true" : "false"}>
+              <Placed x={14} y={y} scale={1.2}><AppIcon src={tool.icon} /></Placed>
+              {sending ? <rect className="wnsl-ring wnsl-light" x="11" y={y - 3} width="30" height="30" rx="8" strokeWidth="1.2" /> : null}
+              <text className={sending ? "dw-name" : "dw-label"} x="46" y={y + 16} fontSize={LABEL}>{tool.name}</text>
+              <line className={sending && localIn ? "wnsl-used" : "wnsl-line"} x1={LOCAL_LINE.from} y1={y + 12} x2={LOCAL_LINE.to} y2={y + 12} strokeWidth="1.2" />
+            </g>
+          );
+        })}
+        {at >= LOCAL_SENT ? <Words x={LOCAL_LINE.from} y={TOOL_Y[0]! - 24} width={LOCAL_LINE.to - LOCAL_LINE.from} words={told.localWords} side="local" /> : null}
+        {at >= LOCAL_SENT && at < LOCAL_SENT + TRAVEL ? <circle className="wnsl-dot wnsl-in" cx={LOCAL_LINE.from} cy={TOOL_Y[0]! + 12} r="3.2" data-scene-traveling="local" /> : null}
+
+        {/* Outside: Pickle on a bot connection into the 투자 bot alone; Muse and Claude Duet muted below it. */}
+        <line className="wnsl-wire" x1={OUTSIDE_LINE.from} y1={OUTSIDE_LINE.y} x2={OUTSIDE_LINE.to} y2={OUTSIDE_LINE.y} strokeWidth="1.2" />
+        {at >= OUTSIDE_SENT ? <Words x={OUTSIDE_LINE.from} y={OUTSIDE_LINE.y - 30} width={OUTSIDE_LINE.to - OUTSIDE_LINE.from} words={told.outsideWords} side="outside" /> : null}
+        {at >= OUTSIDE_SENT && at < OUTSIDE_SENT + TRAVEL ? <circle className="wnsl-dot wnsl-back" cx={OUTSIDE_LINE.from} cy={OUTSIDE_LINE.y} r="3.2" data-scene-traveling="outside" /> : null}
+        <g data-scene-assistant="pickle" data-scene-assistant-lit={at >= OUTSIDE_SENT ? "true" : "false"}>
+          <rect className={at >= OUTSIDE_SENT ? "wnsl-lit" : "dw-frame"} x={OUTSIDE_LINE.to} y={OUTSIDE_LINE.y - 22} width="96" height="44" rx="10" strokeWidth="1.3" />
+          <Placed x={OUTSIDE_LINE.to + 8} y={OUTSIDE_LINE.y - 11} scale={1.1}><AppIcon src={pickleIcon} /></Placed>
+          <text className="dw-name" x={OUTSIDE_LINE.to + 36} y={OUTSIDE_LINE.y + 4} fontSize={LABEL * 1.1}>{told.pickle}</text>
+          {at >= OUTSIDE_SENT ? <AtWork x={OUTSIDE_LINE.to + 80} y={OUTSIDE_LINE.y - 18} /> : null}
+        </g>
+        {told.others.map((other, index) => (
+          <g key={other.name} className="opacity-(--opacity-dimmed)" data-scene-assistant={other.name}>
+            <Placed x={OUTSIDE_LINE.to + 8} y={OUTSIDE_LINE.y + 44 + index * 40} scale={1}><AppIcon src={other.icon} /></Placed>
+            <text className="dw-label" x={OUTSIDE_LINE.to + 34} y={OUTSIDE_LINE.y + 58 + index * 40} fontSize={LABEL}>{other.name}</text>
+          </g>
+        ))}
+      </svg>
     </div>
   );
 }
 
-/** A tool as an app tile: its own mark on the logo plate, its name under it; lit while it hands the bot work. */
-function ToolTile({ tool, lit }: { tool: Tool; lit: boolean }) {
+/** A side's name over it, and under it how it reaches Hide, held to the picture's outer edge. */
+function Side({ x, name, note, side }: { x: number; name: string; note: string; side: "local" | "outside" }) {
+  const anchor = side === "local" ? "start" : "end";
   return (
-    <div className="flex flex-col items-center gap-xs" data-scene-tool={tool.name} data-scene-tool-lit={lit ? "true" : "false"}>
-      <span key={lit ? "lit" : "still"} className={cn("flex size-(--size-touch-target) items-center justify-center overflow-hidden rounded-lg bg-(--logo-plate) shadow-raised", lit && "wns-pop ring-2 ring-primary")}>
-        {tool.mark ? <img src={tool.mark} alt="" className="size-full object-contain" /> : null}
-      </span>
-      <span className={cn("text-caption", lit ? "font-semibold text-foreground" : "text-muted-foreground")}>{tool.name}</span>
-    </div>
+    <g data-scene-side={side}>
+      <text className="dw-name" x={x} y="26" textAnchor={anchor} fontSize={LABEL * 1.1}>{name}</text>
+      <text className="dw-label" x={x} y="42" textAnchor={anchor} fontSize={LABEL * 0.8} data-scene-side-note={side}>{note}</text>
+    </g>
   );
 }
 
-/** What the lit tool hands the bot: the command it runs, cut short, and its words a letter at a time; kept until the next tool starts. */
-function Handing({ sender, bot, at }: { sender: Sender | null; bot: string; at: number }) {
-  const letters = Array.from(sender?.body ?? "");
-  const shown = sender ? letters.slice(0, Math.round(letters.length * Math.min(1, (at - sender.type) / (sender.typed - sender.type)))).join("") : "";
-  return (
-    <div className="flex min-h-[2lh] w-full max-w-(--size-editor-measure) flex-col items-center gap-xxs text-center" data-scene-handing={sender?.name ?? "none"}>
-      {sender ? (
-        <>
-          <span key={sender.name} className="wns-fade font-mono text-caption text-muted-foreground" data-scene-command={sender.name}>{`hide bot send ${bot} --from ${sender.name} …`}</span>
-          <span className="text-body text-foreground" data-scene-words={sender.name}>{`“${shown}”`}</span>
-        </>
-      ) : null}
-    </div>
-  );
-}
-
-/** The bot's own conversation before a thread is opened: what the operator said there, untouched by the tools' posts. */
-function Conversation({ told }: { told: Story }) {
-  // Earlier the same day, so its times read before the tools'.
-  const earlier = told.now - 40 * MINUTE;
-  return (
-    <>
-      <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md">
-        <DeskChatHead bot={told.invest} now={nowParts({ asking: 0, reads: 0, active: 0 })} />
-      </div>
-      <div className="flex min-h-0 flex-1 flex-col justify-end overflow-hidden">
-        <SceneTalk bot={told.invest} items={[sceneSaid(1, told.oldPost, earlier), sceneAnswer(2, "claude", told.oldReply, earlier + MINUTE)]} threads={[]} />
-      </div>
-    </>
-  );
-}
-
-/** Claude's thread, opened: its post under `나 · Claude에서`, then the bot's answers, at work until it is done. */
-function FirstThread({ at, told }: { at: number; told: Story }) {
-  const posted = told.first.at_ms;
-  const replies = [
-    ...(at >= ANSWERED ? [sceneAnswer(2, "claude", told.started, posted + MINUTE)] : []),
-    ...(at >= DONE ? [sceneAnswer(3, "claude", told.done, posted + 2 * MINUTE)] : []),
+/** The 투자 bot's row in Hide: its face and name, lit once work comes, and under it who each post came from, as its post says. */
+function BotRow({ at, bot, pickle }: { at: number; bot: DeskBotFaceOf; pickle: string }) {
+  const lit = at >= LOCAL_IN;
+  const from = [
+    ...(at >= LOCAL_IN ? [{ key: "local", author: { kind: "operator" as const, from: "Claude" } }] : []),
+    ...(at >= OUTSIDE_IN ? [{ key: "outside", author: { kind: "connection" as const, id: "pickle", name: pickle } }] : []),
   ];
-  const first = { item: 1, text: told.first.body, mentions: [], attachments: [], at_ms: posted, replies: replies.length, author: { kind: "operator" as const, from: told.first.name } };
   return (
-    <>
-      <ThreadHead thread={FIRST_THREAD} title={told.first.title} workspace={null} files={null} onClose={noop} panel={null} chips={null} />
-      <div className="flex min-h-0 flex-1 flex-col justify-start overflow-hidden pt-sm" data-scene-thread={FIRST_THREAD}>
-        <SceneTalk bot={told.invest} first={first} items={replies} threads={[]} working={at < DONE ? { phase: "thinking", since: null } : null} />
-      </div>
-    </>
+    <g data-scene-bot={lit ? "lit" : "still"}>
+      <rect className={lit ? "wnsl-lit" : "dw-frame"} x={BOT.x} y={BOT.y} width={BOT.w} height={BOT.h} rx="10" strokeWidth="1.2" />
+      <Placed x={BOT.x + 8} y={BOT.y + 6} scale={1.1}><BotFace bot={bot} size="row" /></Placed>
+      <text className="dw-name" x={BOT.x + 36} y={BOT.y + 21} fontSize={LABEL * 1.1}>{bot.name}</text>
+      {lit ? <AtWork x={BOT.x + BOT.w - 18} y={BOT.y + 8} /> : null}
+      <foreignObject x={BOT.x + 8} y={BOT.y + 32} width={BOT.w - 14} height={BOT.h - 34}>
+        <div className="flex size-full flex-col gap-xxs leading-tight" style={{ fontSize: LABEL * 0.8 }}>
+          {from.map((one) => <div key={one.key} className="wns-fade flex min-w-0 font-semibold text-foreground" data-scene-from={one.key}><AuthorName author={one.author} chip={false} /></div>)}
+        </div>
+      </foreignObject>
+    </g>
   );
 }
 
-/** One tool's place in 외부 대화: its name and how many threads came, over their rows. */
-function Place({ sender, at, told }: { sender: Sender; at: number; told: Story }) {
-  const { t } = useInterfaceTranslation();
-  const row = threadOf(sender, at, told);
-  const words = rowWords(row, { live: null, ask: null, resting: null, mission: null, agent: agentProductName(row.agent) ?? "", jobs: {} }, t);
+/** One of Hide's other parts, standing for the rest of it. */
+function Part({ y, name }: { y: number; name: string }) {
   return (
-    <GlanceGroup name={sender.name} end={<span className="shrink-0 tabular-nums">1</span>} label={sender.name} data-scene-place={sender.name}>
-      <div className="wns-rise">
-        <ThreadRowView number={row.number} title={row.title} mark={<ThreadMark row={row} />} words={words} row={row} onOpen={noop} />
-      </div>
-    </GlanceGroup>
+    <g data-scene-part={name}>
+      <rect className="dw-frame" x={BOT.x} y={y} width={BOT.w} height="26" rx="8" strokeWidth="1" strokeOpacity="0.6" />
+      <text className="dw-label" x={BOT.x + 10} y={y + 17} fontSize={LABEL * 0.9}>{name}</text>
+    </g>
   );
 }
 
-const noop = () => undefined;
+/** Words travelling along a line, set over it. */
+function Words({ x, y, width, words, side }: { x: number; y: number; width: number; words: string; side: "local" | "outside" }) {
+  return (
+    <foreignObject x={x} y={y} width={width} height="26" data-scene-words={side}>
+      <div className="wns-fade flex size-full items-end justify-center break-keep text-center font-semibold leading-tight text-subtle-foreground" style={{ fontSize: LABEL * 0.8 }}>{words}</div>
+    </foreignObject>
+  );
+}
+
+/** The product's at-work mark (`StatusMark`, grey and breathing), placed at (x, y). */
+function AtWork({ x, y }: { x: number; y: number }) {
+  return (
+    <foreignObject x={x} y={y} width="12" height="12" data-scene-at-work="true">
+      <div className="flex size-full items-center justify-center"><StatusMark mark="going" /></div>
+    </foreignObject>
+  );
+}
+
+/** An app's icon, rounded as the bot's face is (`BotFace` at `row`). */
+function AppIcon({ src }: { src: string | null }) {
+  return src ? <img src={src} alt="" className="size-(--size-icon-lg) rounded-sm" draggable={false} /> : null;
+}
+
+/** A screen part placed in the drawing at (x, y), 20 units square before `scale`. */
+function Placed({ x, y, scale, children }: { x: number; y: number; scale: number; children: ReactNode }) {
+  return (
+    <g transform={`translate(${x} ${y}) scale(${scale})`}>
+      <foreignObject width="20" height="20">
+        <div className="flex size-full items-center justify-center">{children}</div>
+      </foreignObject>
+    </g>
+  );
+}
