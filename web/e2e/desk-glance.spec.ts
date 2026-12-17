@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs";
 import path from "node:path";
+import { chord } from "./chords";
 import { startFixture, type AgentFixture } from "./engine-fixture";
 import { setAgentState } from "./fixture-agents";
 import { startHided, type Daemon } from "./hided-fixture";
@@ -71,6 +72,16 @@ test("개요 stands the lines of its pages, automations, projects, files and the
 
     await file.click();
     await expect(page.locator('[data-desk-tab-panel] [role="tab"][aria-selected="true"]')).toContainText("notes.md");
+    // It stands in 개요's place, nothing dimmed, under `‹ 개요`, which goes back with the tab kept (operator decision
+    // 2026-12-17, mockup views-right ⑥).
+    await expect(page.locator("aside [data-desk-tab-panel='right']")).toBeVisible();
+    await expect(page.locator("[data-desk-dim]")).toHaveCount(0);
+    await page.locator("[data-desk-tab-panel='right'] [data-desk-back] [data-desk-glance-back]").click();
+    await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
+    await expect(glance).toBeVisible();
+    await page.keyboard.press(chord("toggle_lane"));
+    await expect(page.locator('[data-desk-tab-panel="right"] [role="tab"][aria-selected="true"]')).toContainText("notes.md");
+    await page.locator('[data-desk-tab-panel="right"] [role="tab"][aria-selected="true"]').click();
     await page.keyboard.press("Escape");
     await expect(page.locator("[data-desk-tab-panel]")).toHaveCount(0);
     await expect(file).not.toHaveAttribute("data-desk-glance-unseen", "true");

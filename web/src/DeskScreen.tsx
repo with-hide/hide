@@ -17,7 +17,7 @@ import { answerPlace, fileCheckout, type AnswerPlace, type ThreadProject } from 
 import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, ENDED_JOB_STATES, laneCards, livePane, recordCard, type DeskRecord, type DeskJob, type DeskOutput, type DeskSessionRef } from "./desk";
-import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, followMoved, leftSession, openSession, glanceFolded, openBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type TalkSide } from "./deskRoom";
+import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskAtRight, deskShown, endTerminal, followMoved, leftSession, openSession, glanceFolded, openBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type TalkSide } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botOf, botThreads, handingCard, HIDE_FACE, roomProjects, rowBot, rowBotFace } from "./deskBots";
 import { botNowParts, nowSections } from "./deskNow";
@@ -367,7 +367,10 @@ function DeskRoomView({ actions, room, chat, unfolded }: { actions: Actions; roo
   const scopeDevice = useShellStore((s) => scopePlace(s.rest)?.device ?? null);
   const scope = useMemo<ExplorerScope | null>(() => (scopeCheckout && scopeDevice ? { device: scopeDevice, checkout: scopeCheckout } : null), [scopeCheckout, scopeDevice]);
   const deskActions = useDeskPartActions(actions, room, scope);
-  const shown = deskShown(place, view?.layout.display_count ?? 0);
+  const tabs = view?.layout.display_count ?? 0;
+  const shown = deskShown(place, tabs);
+  // The conversation's desk stands in 개요's place rather than over the conversation (operator decision 2026-12-17).
+  const atRight = deskAtRight(place, tabs);
   // What the thread at the right tells the left: its list, and the gone sessions it knows past the snapshot's caps (its
   // page's records), so one it names opens its record at the left too.
   const [known, setKnown] = useState<ThreadKnown | null>(null);
@@ -419,7 +422,7 @@ function DeskRoomView({ actions, room, chat, unfolded }: { actions: Actions; roo
   const views = here && place.left?.views ? <ThreadViews outputs={here.list.views?.all ?? NO_OUTPUTS} more={here.list.views?.more ?? false} origin={origin} onOpen={here.openOutput} /> : null;
   const narrow = useUiStore((s) => s.deskNarrow);
   const glanceKept = lane.bot_sides?.[place.bot]?.glance_folded ?? false;
-  const side = rightSide(place, glanceFolded(place, glanceKept, narrow));
+  const side = atRight ? null : rightSide(place, glanceFolded(place, glanceKept, narrow));
   const sideLook: BoxLook = narrow ? "only" : unfolded === "side" ? "open" : "folded";
   // A session at the left keeps Escape for itself (its ■, its terminal), so it is no Escape layer and Escape never folds
   // it (keyboard.ts); its `✕`, the dim and ⌘E do. The desk's tabs dim the rest and Escape hides them first; they are
@@ -436,20 +439,24 @@ function DeskRoomView({ actions, room, chat, unfolded }: { actions: Actions; roo
     opener.current = null;
     if (back?.isConnected) back.focus();
   }, [shown]);
+  const desk = shown ? (
+    <DeskDeskView view={view} actions={deskActions} scope={tree ? scope : null} treeHead={treeHead} column={column} rail={rail} lane={lane} onColumn={(change) => actions.deskListColumn(change)} expanded={place.left?.expanded ?? false} session={session} onBack={atRight ? () => actions.deskDeskBack() : null}>
+      {session ? <DeskSessionPanel key={session.pane} session={session} records={records} expanded={place.left?.expanded ?? false} actions={actions} deskActions={deskActions} room={room} /> : views}
+    </DeskDeskView>
+  ) : null;
   return (
     <>
     <DeskRoom
       chat={chat}
       widths={lane}
       expanded={place.left?.expanded ?? false}
+      cover={atRight && (place.left?.expanded ?? false)}
       glance={side === "glance"}
       folded={glanceKept}
-      side={side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "automation" && place.automation !== null ? <DeskAutomationSide key={place.automation} id={place.automation} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} look={sideLook} actions={actions} room={room} onThread={onThread} /> : side === "start" && place.start !== null ? <DeskStartView key={startBox(place.start)} start={place.start} botId={place.bot} look={sideLook} actions={actions} room={room} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} bot={place.bot} /> : null}
-      panel={shown ? (
-        <DeskDeskView view={view} actions={deskActions} scope={tree ? scope : null} treeHead={treeHead} column={column} rail={rail} lane={lane} onColumn={(change) => actions.deskListColumn(change)} expanded={place.left?.expanded ?? false} session={session}>
-          {session ? <DeskSessionPanel key={session.pane} session={session} records={records} expanded={place.left?.expanded ?? false} actions={actions} deskActions={deskActions} room={room} /> : views}
-        </DeskDeskView>
-      ) : null}
+      side={atRight ? (
+        <div className="flex min-h-0 min-w-0 flex-1" data-desk-tab-panel="right">{desk}</div>
+      ) : side === "settings" && place.settings ? <BotSettingsPanel key={place.settings.id} open={place.settings} actions={actions} onClose={() => actions.closeBotSettings(place.settings!)} standing={() => useUiStore.getState().deskRoom.settings === place.settings} /> : side === "automation" && place.automation !== null ? <DeskAutomationSide key={place.automation} id={place.automation} actions={actions} /> : side === "thread" && place.thread !== null ? <DeskThreadView key={place.thread} thread={place.thread} look={sideLook} actions={actions} room={room} onThread={onThread} /> : side === "start" && place.start !== null ? <DeskStartView key={startBox(place.start)} start={place.start} botId={place.bot} look={sideLook} actions={actions} room={room} /> : side === "glance" ? <DeskGlance key={place.bot} actions={actions} bot={place.bot} /> : null}
+      panel={shown && !atRight ? desk : null}
       strip={side === "thread" ? <ThreadStrip onBack={() => actions.deskHideDesk()} /> : null}
       onDim={() => actions.deskHideDesk()}
       onWidth={(panel, width) => actions.deskLaneWidth(panel, width)}
@@ -1063,9 +1070,9 @@ function useDeskLastTab() {
  * a Workspace's Agent tab's, kept by the core. The keyboard owner names the desk as Desk's (`DESK_SCREEN`), so ⌘W and
  * the area keys act on it, and never while a session stands in its place.
  */
-function DeskDeskView({ view, actions, scope, treeHead, column, rail, lane, onColumn, expanded, session, children }: { view: import("./snapshot").DeskViewSnapshot | null; actions: Actions; scope: ExplorerScope | null; /** The tree's head, over it in the column (`ListHead`). */ treeHead: ReactNode; /** A thread's list, in the column while no tree takes it. */ column: ReactNode; /** The list folded to its rail. */ rail: ReactNode; /** The column's width and fold, the core's. */ lane: import("./snapshot").DeskLane; onColumn: (change: ListColumnChange) => void; expanded: boolean; session: DeskLeftSession | null; /** One session, or 볼 것 all; none for the desk's View areas. */ children: ReactNode }) {
+function DeskDeskView({ view, actions, scope, treeHead, column, rail, lane, onColumn, expanded, session, onBack, children }: { view: import("./snapshot").DeskViewSnapshot | null; actions: Actions; scope: ExplorerScope | null; /** The tree's head, over it in the column (`ListHead`). */ treeHead: ReactNode; /** A thread's list, in the column while no tree takes it. */ column: ReactNode; /** The list folded to its rail. */ rail: ReactNode; /** The column's width and fold, the core's. */ lane: import("./snapshot").DeskLane; onColumn: (change: ListColumnChange) => void; expanded: boolean; session: DeskLeftSession | null; /** `‹ 개요` at the strip's start, while the desk stands in 개요's place. */ onBack: (() => void) | null; /** One session, or 볼 것 all; none for the desk's View areas. */ children: ReactNode }) {
   const { t } = useInterfaceTranslation();
-  const ends = useMemo(() => ({ onClose: () => actions.deskHideDesk(), expanded, onExpand: () => actions.deskToggleExpanded() }), [actions, expanded]);
+  const ends = useMemo(() => ({ onClose: () => actions.deskHideDesk(), expanded, onExpand: () => actions.deskToggleExpanded(), back: onBack }), [actions, expanded, onBack]);
   // A file the desk already shows reads `열림` in the tree, matched by its machine, checkout and path (`openedFiles`).
   const opened = useMemo(() => openedFiles(view, scope ? { device: scope.device, root: scope.checkout.path } : null), [view, scope]);
   return (
