@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import type { Actions } from "./actions";
 import { threadFolders, threadFoldersKey } from "./answerPaths";
+import { useAnswerTurn } from "./answerTurn";
 import { agentProductName } from "./agentAdapters";
 import { signInStart } from "./agentProfiles";
 import { AuthorFace, AuthorName, authorKey } from "./components/desk/post-author";
@@ -322,7 +323,9 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
   const asks = items.some((item) => item.kind === "approval" && item.state === "waiting");
   // What ↑ calls back into the box: the operator's messages the page holds.
   const sentWords = useMemo(() => threadSent(page, items), [page, items]);
-  const liveAnswer = useMemo(() => (live ? { text: live.text, lines: live.lines, cut: live.lines_cut, compactions: live.compactions, mentions: live.mentions, missions: live.missions, automations: live.automations } : null), [live]);
+  // The answer stays on its line from its last written word to the stored reply the page reads after the turn's end.
+  const answer = useAnswerTurn(thread, live, row?.rev ?? null, page?.row.rev ?? null);
+  const liveAnswer = useMemo(() => (answer ? { text: answer.text, lines: answer.lines, cut: answer.lines_cut, compactions: answer.compactions, mentions: answer.mentions, missions: answer.missions, automations: answer.automations } : null), [answer]);
   // The working line stands from the send to the turn's end, while a seat starts too, and goes while a card waits (feedback
   // 1 c3); waiting, it counts from the oldest message that waits, a reply's or a first one's (mission-132).
   const waitingSince = page?.queued[0]?.at_ms ?? (page && row?.replies === 0 ? page.head.at_unix_ms : null);
