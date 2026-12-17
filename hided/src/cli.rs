@@ -5306,10 +5306,9 @@ mod tests {
                 "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00, updated 2026-12-16 18:30\n"
             )
         );
-        assert!(
-            dated("2026-12-10 09:00", "2026-12-10 09:00")
-                .starts_with("b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00\n")
-        );
+        assert!(dated("2026-12-10 09:00", "2026-12-10 09:00").starts_with(
+            "b1:m1 · rule · active · 1 sources, 1 from the operator · learned 2026-12-10 09:00\n"
+        ));
         let compared = memory_text(
             &MemoryCommand::Show {
                 number: 9,

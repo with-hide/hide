@@ -30,7 +30,11 @@ pub const INSTRUCTIONS: &str = include_str!("instructions.md");
 /// the current instructions once ([`Guide::replacing`]). FNV-1a over the
 /// text, so any change of the words is a new name.
 pub fn instructions_digest() -> String {
-    digest(INSTRUCTIONS.bytes().chain(PLACE_WORDS.iter().flat_map(|words| words.bytes())))
+    digest(
+        INSTRUCTIONS
+            .bytes()
+            .chain(PLACE_WORDS.iter().flat_map(|words| words.bytes())),
+    )
 }
 
 fn digest(bytes: impl Iterator<Item = u8>) -> String {
@@ -222,7 +226,8 @@ impl Guide {
         });
         match &self.pending {
             Some((carried, recent, brief)) => {
-                let text = first_message(place, placement, carried.as_ref(), recent, brief, message);
+                let text =
+                    first_message(place, placement, carried.as_ref(), recent, brief, message);
                 if self.replaces {
                     format!("{INSTRUCTIONS_REPLACED}\n\n{text}")
                 } else {
@@ -541,7 +546,10 @@ mod tests {
                 ..Recent::default()
             },
         );
-        guide.handover(Carried::Conversation("early words".into()), Recent::default());
+        guide.handover(
+            Carried::Conversation("early words".into()),
+            Recent::default(),
+        );
         let sent = guide.message(HERE, Placement::Worktree, Kind::Message, "draft");
         assert!(sent.contains("early words") && !sent.contains("later title"));
         assert!(
@@ -624,7 +632,9 @@ mod tests {
     fn the_first_message_says_where_the_session_is_and_whose_conversation_it_carries() {
         let mut room = Guide::new_session(None, Recent::default());
         let first = room.message(Place::Conversation, Placement::PerTask, Kind::Message, "hi");
-        assert!(first.contains("Where you are, as Hide knows it: this bot's lasting conversation."));
+        assert!(
+            first.contains("Where you are, as Hide knows it: this bot's lasting conversation.")
+        );
         assert!(!first.contains("work thread #"));
 
         let mut posted = Guide::new_session(None, Recent::default());
@@ -632,11 +642,22 @@ mod tests {
             Carried::Conversation("Operator: never send the invoice".into()),
             Recent::default(),
         );
-        let first = posted.message(Place::Thread(101), Placement::PerTask, Kind::Message, "add a line");
-        let at = |words: &str| first.find(words).unwrap_or_else(|| panic!("{words} in {first}"));
+        let first = posted.message(
+            Place::Thread(101),
+            Placement::PerTask,
+            Kind::Message,
+            "add a line",
+        );
+        let at = |words: &str| {
+            first
+                .find(words)
+                .unwrap_or_else(|| panic!("{words} in {first}"))
+        };
         assert!(at("Where you are, as Hide knows it: work thread #101") < at("<conversation>"));
         assert!(first.contains("never run it here"));
-        assert!(at("Handed over from this bot's lasting conversation") < at("never send the invoice"));
+        assert!(
+            at("Handed over from this bot's lasting conversation") < at("never send the invoice")
+        );
         assert!(
             at("never send the invoice") < at("You are in work thread #101")
                 && at("You are in work thread #101") < at("The operator's message:")
@@ -644,10 +665,20 @@ mod tests {
         assert!(!first.contains("with the agent the operator used before you"));
 
         let mut switched = Guide::new_session(None, Recent::default());
-        switched.handover(Carried::Before("Operator: add a line".into()), Recent::default());
-        let first = switched.message(Place::Thread(101), Placement::PerTask, Kind::Message, "go on");
+        switched.handover(
+            Carried::Before("Operator: add a line".into()),
+            Recent::default(),
+        );
+        let first = switched.message(
+            Place::Thread(101),
+            Placement::PerTask,
+            Kind::Message,
+            "go on",
+        );
         assert!(first.contains("work thread #101"));
-        assert!(first.contains("The conversation so far in this thread, with the agent the operator used before you"));
+        assert!(first.contains(
+            "The conversation so far in this thread, with the agent the operator used before you"
+        ));
         assert!(!first.contains("Handed over from this bot's lasting conversation"));
 
         let mut loaded = Guide::replacing(Recent::default());
@@ -677,7 +708,10 @@ mod tests {
         ] {
             assert!(message.contains(command), "{command}");
         }
-        assert!(!message.contains("hide thread topic"), "the new topic is the operator's alone");
+        assert!(
+            !message.contains("hide thread topic"),
+            "the new topic is the operator's alone"
+        );
     }
 
     /// PRD Hide Bot 2 B9, B25, B26: a made bot's new session is told its
@@ -744,7 +778,10 @@ mod tests {
         assert!(!first.contains("<conversation>"), "{first}");
         assert!(first.ends_with("The operator's message:\ngo"), "{first}");
         guide.told();
-        assert_eq!(guide.message(HERE, Placement::PerTask, Kind::Message, "on"), "on");
+        assert_eq!(
+            guide.message(HERE, Placement::PerTask, Kind::Message, "on"),
+            "on"
+        );
         // A new session is told the instructions without the heading.
         let mut new = Guide::new_session(None, Recent::default());
         let told = new.message(HERE, Placement::PerTask, Kind::Message, "go");

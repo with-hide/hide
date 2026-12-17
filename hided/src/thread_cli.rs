@@ -766,7 +766,10 @@ mod tests {
         page["hits"].as_array_mut().unwrap().push(hit(8, 1));
         let text = draw_search(&page, &utc);
         assert!(text.contains(advice), "{text}");
-        assert!(text.contains("the earlier one briefly with its date"), "{text}");
+        assert!(
+            text.contains("the earlier one briefly with its date"),
+            "{text}"
+        );
         assert!(!text.contains("ask which applies"), "{text}");
     }
 
@@ -827,7 +830,8 @@ mod tests {
                     Spelling::Thread,
                     0,
                     &jiff::tz::TimeZone::UTC
-                ).trim(),
+                )
+                .trim(),
                 expected
             );
         }

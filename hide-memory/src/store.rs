@@ -9610,7 +9610,10 @@ PRAGMA user_version=14;"#,
             owned.contains("Bot Memory index (source: bot `b3`'s own Memory, cards `b3:m<n>`)"),
             "{owned}"
         );
-        assert!(owned.contains("read the matching cards of both sources"), "{owned}");
+        assert!(
+            owned.contains("read the matching cards of both sources"),
+            "{owned}"
+        );
         assert!(
             context.contains("Project Memory index (source: this project's Memory, cards `m<n>`)"),
             "{context}"
