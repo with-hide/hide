@@ -46,6 +46,8 @@ function Lines({ korean, platform }: { korean: boolean; platform: string }) {
     { name: "done-fading", node: <MiniLine platform={platform} tone="done" title={doneTitle(done("unconfirmed", "scroll"), t)} line={title} onExpand={() => undefined} faded /> },
     { name: "stopped", node: <MiniLine platform={platform} tone="stopped" title={doneTitle(done("stopped", "click"), t)} line={title} onExpand={() => undefined} /> },
     ...(korean ? CONFIRMS.map(({ name, question, yes }) => ({ name, node: <MiniConfirmCard platform={platform} question={question} yes={yes} myself={t("ask.mini.myself")} onAnswer={() => undefined} onExpand={() => undefined} /> })) : []),
+    // Unfolded from the folded small window's pill (Doop `Hide & Peek 최종 UI (12-17)`, 03 ②).
+    ...(korean ? [{ name: "confirm-at-pill", node: <MiniConfirmCard platform={platform} question={"ChatGPT에 이 글을 보낼까요?\n\n안녕하세요"} yes="보내기" myself={t("ask.mini.myself")} onAnswer={() => undefined} onExpand={() => undefined} onSmall={() => undefined} /> }] : []),
     { name: "final-doing", node: <MiniLine platform={platform} tone="using" title={t("ask.mini.final.doing.send")} line={title} onExpand={() => undefined} /> },
     ...([["final-done", ended("done", "send"), "done"], ["final-check", ended("unconfirmed", "send"), "asking"], ["final-changed", ended("failed", "send", "text"), "failed"], ["final-by-hand", ended("failed", "pay", "by_hand"), "failed"]] as const).map(([name, view, tone]) => ({ name, node: <MiniLine platform={platform} tone={tone} title={doneTitle(view, t)} line={title} onExpand={() => undefined} /> })),
     { name: "failed", node: <MiniLine platform={platform} tone="failed" title={doneTitle(done("failed", "click"), t)} line={title} onExpand={() => undefined} /> },
