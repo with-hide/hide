@@ -34,12 +34,12 @@ import { staticFile } from "../statusPage";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "./agentDesktop";
 import { askWindowAt, askWindowBounds, askWindowResized, askWindowUrl, cardAbove, cardOf, windowOf, type AskPlace } from "./askWindow";
 import { buildBundle } from "./bundle";
-import { captureScreens, captureWindowPictures, cropShot, iconUrl, windowImage, windowNumber, type ScreenShot, type WindowPictures } from "./capture";
+import { captureScreens, captureWindowPictures, cropShot, iconUrl, windowImage, windowNumber, windowThumb, type ScreenShot, type WindowPictures } from "./capture";
 import { CardPointer } from "./cardPointer";
 import { coordsFor, type Coords } from "./coords";
 import { follow, type Held } from "./follow";
 import { dragRegion, inFrontOf, NO_WINDOW, pickable, regionWindow, targetRect, windowAt, type PickTargetState, type PickWindow, type Point } from "./pick";
-import { buildOverlayState } from "./pickPage";
+import { buildOverlayState, type OverlayLook } from "./pickPage";
 import type { AppNotes } from "./notes/appNotes";
 import { AskPill, pillState } from "./pill";
 import { onScreen, type AskPlaces } from "./places";
@@ -121,6 +121,10 @@ type Session = {
   displays: AdRect[];
   /** What is picked; null while the operator still chooses. */
   target: Target | null;
+  /** The window under the pointer, as the overlay last told it; null over none. */
+  under: string | null;
+  /** What the pointer's label shows of each window it was over, by window id (`look`). */
+  looks: Map<string, OverlayLook>;
   /** Hide's face may show: on macOS once the screen's picture has begun (`FACE_AFTER_CAPTURE_MS`), at once on Windows. */
   face: boolean;
   /** A drag is under way: the card folds so nothing of it covers what is dragged over. */
@@ -170,6 +174,8 @@ function loggedCode(code: string): string {
 
 /** Windows a pick offers and reads at most, front to back: more would keep more trees and pictures than a pick needs; the rest are counted in the log. */
 const MAX_WINDOWS = 16;
+/** The height of a window's picture in the pointer's label, in pixels: twice what `pick.css` draws it at (`--pick-picture-height`). */
+const LOOK_PICTURE_PIXELS = 56;
 /**
  * macOS: the face shows this long after the screen's capture began, since the newest systems picture the overlay too.
  * With the overlay's own exclusion from captures off (macOS 15.1, a busy machine), a face shown at once was in 6 of 6
@@ -299,9 +305,10 @@ export class AskHost {
       if (!from || !this.session) return;
       if (![x, y].every((n) => typeof n === "number" && Number.isFinite(n))) return;
       const at = { x: x as number, y: y as number };
-      // A click names the window the overlay outlined there, or null.
+      // A click names the window under it as the overlay found it, or null, and the pointer's moves each window it comes over.
       const id = (value: unknown) => (typeof value === "string" ? value : null);
-      if (kind === "click") this.clicked(at, id(x2));
+      if (kind === "outline") this.over(this.session, id(x2));
+      else if (kind === "click") this.clicked(at, id(x2));
       else if (kind === "drag") this.dragging();
       else if (kind === "region" && [x2, y2].every((n) => typeof n === "number" && Number.isFinite(n))) this.dragged(at, { x: x2 as number, y: y2 as number });
     });
@@ -349,7 +356,7 @@ export class AskHost {
     const session: Session = {
       id: `ask-${capturedAt}-${(sessions += 1)}`, generation: this.generation, capturedAt, coords, pointer: screen.getCursorScreenPoint(),
       windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, displays: displays.map((display) => coords.toNative(display.bounds)),
-      target: null, face: false, dragging: false, place: null, above: false, pick: 0, turn: 0, seen: false, early: null, unseen: null, awaiting: new Set(["overlay", "page"]), reads: new Map(),
+      target: null, under: null, looks: new Map(), face: false, dragging: false, place: null, above: false, pick: 0, turn: 0, seen: false, early: null, unseen: null, awaiting: new Set(["overlay", "page"]), reads: new Map(),
     };
     this.session = session;
     this.late = setTimeout(() => this.neverReady(session), READY_DEADLINE_MS);
@@ -780,8 +787,33 @@ export class AskHost {
     this.pictured(session, "window");
   }
 
-  /** The displays' pictures came in, or the windows': a pick still being read shows its own, and one read already gets its app's icon. */
+  /**
+   * The pointer came over a window, or off every window: the label shows that window's picture and its app's icon, once
+   * each is in. macOS gives an app's icon only when asked, once a press per window, and the pictures come about 1.5 s
+   * after the press (measured 2026-12-17): until then the label shows what is in.
+   */
+  private over(session: Session, id: string | null): void {
+    session.under = id;
+    const window = id === null ? undefined : session.windows?.find((one) => one.id === id);
+    if (!window) return;
+    this.look(session, window);
+    void this.askIcon(session, window);
+  }
+
+  /** The label's look of `window` as it stands now; the overlay is drawn again when it changed. */
+  private look(session: Session, window: PickWindow): void {
+    const had = session.looks.get(window.id);
+    const picture = had?.picture ?? windowThumb(session.pictures.value ?? null, { id: window.id, bounds: session.listed.get(window.id) }, window.bounds, this.pixelsPerUnit(session, window.bounds), LOOK_PICTURE_PIXELS);
+    const icon = had?.icon ?? this.iconOf(session, window);
+    if (had && had.picture === picture && had.icon === icon) return;
+    session.looks.set(window.id, { picture, icon });
+    this.drawOverlays(session);
+  }
+
+  /** The displays' pictures came in, or the windows', or an app's icon: the label shows them, a pick still being read shows its own, and one read already gets its app's icon. */
   private pictured(session: Session, of: "region" | "window"): void {
+    const under = of === "window" && session.under !== null ? session.windows?.find((one) => one.id === session.under) : undefined;
+    if (under) this.look(session, under);
     const { target } = session;
     if (!target || this.last?.session !== session.id) return;
     if (this.last.state === "reading" && (target.kind === "region") === (of === "region") && this.pictureOf(session, target, target.window)) return this.sendReading(session, target);
@@ -1239,7 +1271,8 @@ export class AskHost {
         // The pick shows (the face and the dim) from the press: on macOS once the screen's picture has begun.
         shown: session.face || session.target !== null,
         windows: session.windows ?? [],
-        // An early click has no window to clear yet, so nothing dims for it.
+        looks: session.looks,
+        // An early click has no window to outline yet.
         target: session.early ? session.early.region : session.target,
         cardAbove: session.above,
         t: this.deps.language().t,

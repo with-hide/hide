@@ -173,7 +173,9 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
   const move = (phase: "start" | "end") => world.ipc.get(ASK_MOVE_CHANNEL)!(askEvent(), phase);
   const activity = (working: boolean, asking: string | null = null, unread = false) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, asking, unread });
   const openHide = () => world.ipc.get(ASK_OPEN_HIDE_CHANNEL)!(askEvent());
-  return { move, activity, openHide, fold, host, reads, order, frames, updates, drawn, click, drag, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
+  // The overlay tells the window under the pointer, as the page sends it.
+  const outline = (window: string | null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "outline", 300, 300, window);
+  return { move, activity, openHide, fold, host, reads, order, frames, updates, drawn, click, drag, outline, pageDrew, endPicking, closePick, openSettings, card, ask, logged };
 }
 
 const machine = process.platform;
@@ -268,6 +270,33 @@ describe("a press", () => {
     given.resolve(picture("icon") as never);
     await flush();
     expect(icon()).toBe("data:image/png;base64,icon");
+    host.cool();
+  });
+
+  // Operator 2026-12-17 (Doop "Hide & Peek 마우스 옆 이름표" A): the label at the pointer shows what a press attaches.
+  it("gives the label the picture of the window under the pointer and its app's icon, each once it is in, and asks once a window", async () => {
+    const asked: number[] = [];
+    const given = deferred<never>();
+    const taking = deferred<unknown[]>();
+    world.windowSources = taking.promise;
+    const listed = [{ ...CHAT, pid: 41 }, { ...BROWSER, pid: 42 }];
+    const { host, drawn, outline } = setup({ list: Promise.resolve(listed), noFrames: true, appIcon: (pid) => (asked.push(pid), pid === 41 ? given.promise : new Promise<never>(() => undefined)) });
+    await host.press();
+    await flush();
+    const looks = () => (drawn().at(-1) as unknown as { looks: Record<string, { picture: string | null; icon: string | null }> }).looks;
+    outline("w-1");
+    expect([asked, looks()]).toEqual([[41], { "w-1": { picture: null, icon: null } }]);
+    given.resolve(picture("icon") as never);
+    await flush();
+    expect(looks()["w-1"]).toEqual({ picture: null, icon: "data:image/png;base64,icon" });
+    taking.resolve([{ id: "window:1:0", thumbnail: picture("chat") }]);
+    await flush();
+    expect(looks()["w-1"]).toEqual({ picture: `data:image/jpeg;base64,${Buffer.from("chat").toString("base64")}`, icon: "data:image/png;base64,icon" });
+    // Off every window, back over the same one, then another: each window is asked for once.
+    outline(null);
+    outline("w-1");
+    outline("w-2");
+    expect([asked, Object.keys(looks())]).toEqual([[41, 42], ["w-1", "w-2"]]);
     host.cool();
   });
 

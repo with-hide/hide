@@ -1,9 +1,10 @@
 // What the host hands the pick overlay page (`desktop/static/pick.js`) on each
 // display: the theme, platform, where the pointer was at the press and whether
-// Hide's face still stands beside it, windows front-to-back in DIPs (none
-// before the press's list is in), and the picked target with its tag label,
-// once one is picked. The page outlines and picks whole windows only, so no
-// window's elements go to it. Pure, so tests pin the exact wire shape without Electron.
+// the pick shows yet, windows front-to-back in DIPs (none before the press's
+// list is in), what the pointer's label shows of the windows it was over
+// (`looks`), and the picked target, with a tag for a region, once one is picked.
+// The page labels and picks whole windows only, so no window's elements go to
+// it. Pure, so tests pin the exact wire shape without Electron.
 
 import type { Rectangle } from "electron";
 import type { TFunction } from "i18next";
@@ -18,13 +19,16 @@ export type OverlayWindow = {
   app: string;
 };
 
+/** What the pointer's label shows of one window: its picture at the press and its app's icon, as `data:` URLs, each null until it is in. */
+export type OverlayLook = { picture: string | null; icon: string | null };
+
 export type OverlayTarget = {
   kind: "window" | "region";
   /** Empty for a region over no window. */
   windowId: string;
   rect: Rectangle;
-  /** Primary pill text shown on the picked target (Doop ①). */
-  tag: string;
+  /** A picked region's primary tag; null for a window, which the pointer's label names. */
+  tag: string | null;
   /** The small window stands above the pick, so its tag goes below, where that covers nothing of it. */
   tagBelow: boolean;
 };
@@ -36,20 +40,19 @@ export type OverlayState = {
   platform: NodeJS.Platform;
   /** Where the pointer was at the press, when that was on this display: no move tells the page of a pointer that stands still. */
   pointer: Point | null;
-  /** The pick shows: Hide's face stands at the pointer and the screen dims a little from the press (on macOS once the screen's picture has begun), the windows outlined. */
+  /** The pick shows: the label stands at the pointer from the press (on macOS once the screen's picture has begun). */
   shown: boolean;
   windows: OverlayWindow[];
+  /** By window id, for the windows the pointer was over this press. */
+  looks: Record<string, OverlayLook>;
   target: OverlayTarget | null;
-  /** A window's outline's words after its app (`native.pick.window`) and the face's question. */
-  words: { window: string };
+  /** The word after a picked window's app in the label (`native.pick.picked`). */
+  words: { picked: string };
 };
 
 function overlayTarget(target: PickTargetState, tagBelow: boolean, coords: Coords, t: TFunction<"translation">): OverlayTarget {
   const app = target.window.app_name;
-  const tag =
-    target.kind === "region"
-      ? app === "" ? t("ask.target.area") : t("ask.target.region", { app })
-      : t("native.pick.windowPicked", { app });
+  const tag = target.kind === "region" ? (app === "" ? t("ask.target.area") : t("ask.target.region", { app })) : null;
   return { kind: target.kind, windowId: target.window.id, rect: coords.toDip(targetRect(target)), tag, tagBelow };
 }
 
@@ -63,12 +66,13 @@ export function buildOverlayState(input: {
   pointer: Point;
   shown: boolean;
   windows: readonly PickWindow[];
+  looks: ReadonlyMap<string, OverlayLook>;
   target: PickTargetState | null;
   /** Whether the small window stands above the element or region picked (`cardAbove`). */
   cardAbove: boolean;
   t: TFunction<"translation">;
 }): OverlayState {
-  const { session, display, dark, platform, coords, pointer, shown, windows, target, cardAbove, t } = input;
+  const { session, display, dark, platform, coords, pointer, shown, windows, looks, target, cardAbove, t } = input;
   return {
     session,
     display,
@@ -77,7 +81,8 @@ export function buildOverlayState(input: {
     pointer: holds(display, pointer) ? pointer : null,
     shown,
     windows: windows.map((window) => ({ id: window.id, rect: coords.toDip(window.bounds), app: window.app_name })),
+    looks: Object.fromEntries(looks),
     target: target && overlayTarget(target, cardAbove, coords, t),
-    words: { window: t("native.pick.window") },
+    words: { picked: t("native.pick.picked") },
   };
 }
