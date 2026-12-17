@@ -2919,13 +2919,17 @@ pub(super) mod tests {
     fn a_running_agent_s_request_is_judged_by_its_own_permission() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = started(root.path());
-        let full = json!({"schema_version": crate::SCHEMA_VERSION, "kind": "agent_permission_set",
-            "payload": {"device_id": crate::node::TEST_NODE, "agent": "claude-code", "mode": "full"}});
-        runtime.dispatch_json(full.to_string().as_bytes());
+        // Claude Code keeps the default full 권한; Pi asks.
+        let ask = json!({"schema_version": crate::SCHEMA_VERSION, "kind": "agent_permission_set",
+            "payload": {"device_id": crate::node::TEST_NODE, "agent": "pi", "mode": "ask"}});
+        runtime.dispatch_json(ask.to_string().as_bytes());
+        assert_eq!(
+            runtime.agent_permission(crate::node::TEST_NODE, "pi"),
+            crate::agent_permission::AgentPermission::Ask
+        );
         assert_eq!(
             runtime.agent_permission(crate::node::TEST_NODE, "claude-code"),
-            crate::agent_permission::AgentPermission::Full,
-            "Claude Code runs with full 권한"
+            crate::agent_permission::AgentPermission::Full
         );
         call(&mut runtime, json!({"send":{"text":"first"}})).unwrap();
         let first = sent(&received);
