@@ -147,7 +147,52 @@ pub(in crate::runtime) enum AcpTest {
     /// Its read is under way or waits its turn.
     Pending,
     /// Hide does not start it now, with why.
-    Untested(String),
+    Untested(Untested),
+}
+
+/// Why Hide did not test an added agent, which Settings › Agents words in
+/// the operator's language and `hide agent catalog` in one English line.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::runtime) enum Untested {
+    /// Hide Bot is off, and Hide starts an agent only while it is on.
+    BotOff,
+    /// Its program, by this name, is not on this machine.
+    Missing(String),
+    /// The operator switched it off in Settings › Agents.
+    SwitchedOff,
+    /// Its definition file names no `[acp]` any more.
+    NoAcp,
+}
+
+impl Untested {
+    /// The code a screen reads: `bot_off`, `program_missing`, `switched_off`
+    /// or `no_acp`.
+    pub(in crate::runtime) fn code(&self) -> &'static str {
+        match self {
+            Self::BotOff => "bot_off",
+            Self::Missing(_) => "program_missing",
+            Self::SwitchedOff => "switched_off",
+            Self::NoAcp => "no_acp",
+        }
+    }
+
+    /// The program a `program_missing` names.
+    pub(in crate::runtime) fn program(&self) -> Option<&str> {
+        match self {
+            Self::Missing(program) => Some(program),
+            _ => None,
+        }
+    }
+
+    /// The line `hide agent catalog` says.
+    pub(in crate::runtime) fn reason(&self) -> String {
+        match self {
+            Self::BotOff => "Hide Bot is off, and Hide starts an agent only while it is on".to_owned(),
+            Self::Missing(program) => format!("{program} is not on this machine"),
+            Self::SwitchedOff => "it is switched off in Settings › Agents".to_owned(),
+            Self::NoAcp => "its definition file names no [acp] any more".to_owned(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -4946,9 +4991,7 @@ impl Runtime {
     pub(in crate::runtime) fn acp_test(&self, agent: AdapterId) -> AcpTest {
         use crate::model::DeskCommandsUnread as Why;
         if !self.desk.stored.settings.enabled || self.desk.worker.is_none() {
-            return AcpTest::Untested(
-                "Hide Bot is off, and Hide starts an agent only while it is on".to_owned(),
-            );
+            return AcpTest::Untested(Untested::BotOff);
         }
         let detail = || {
             self.desk
@@ -4960,16 +5003,15 @@ impl Runtime {
             DeskAgentState::Ready => {}
             // Nothing was tried: there is no program to start.
             DeskAgentState::CliMissing => {
-                return AcpTest::Untested(format!(
-                    "{} is not on this machine",
-                    detail().unwrap_or_else(|| agent.as_str().to_owned())
+                return AcpTest::Untested(Untested::Missing(
+                    detail().unwrap_or_else(|| agent.as_str().to_owned()),
                 ));
             }
             DeskAgentState::Off if agent.listed() => {
-                return AcpTest::Untested("it is switched off in Settings › Agents".to_owned());
+                return AcpTest::Untested(Untested::SwitchedOff);
             }
             DeskAgentState::Off => {
-                return AcpTest::Untested("its definition file names no [acp] any more".to_owned());
+                return AcpTest::Untested(Untested::NoAcp);
             }
             DeskAgentState::Checking
             | DeskAgentState::NotFetched
@@ -6528,6 +6570,20 @@ mod tests {
             "agent_definitions.unknown_agent"
         );
 
+        // A program not on this machine was never started: the row names
+        // it for the screen to word.
+        runtime.desk_report(Report::Availability(vec![(
+            echo,
+            DeskAgentState::CliMissing,
+            Some("echo-agent".into()),
+        )]));
+        let missing = shown(runtime).added[0].talk.clone().unwrap();
+        assert_eq!(
+            (missing.test, missing.cause, missing.reason.as_deref()),
+            ("untested", Some("program_missing"), Some("echo-agent"))
+        );
+        runtime.desk_report(Report::Availability(vec![(echo, DeskAgentState::Ready, None)]));
+
         // Switched off, as the kit record keeps it: off the bar, untested,
         // and its row says so.
         let node = runtime.node.as_str().to_owned();
@@ -6536,10 +6592,7 @@ mod tests {
         runtime.set_kit_state(&node, kit);
         let row = shown(runtime).added[0].clone();
         assert!(!row.on);
-        assert_eq!(
-            row.talk.unwrap().reason.as_deref(),
-            Some("it is switched off in Settings › Agents")
-        );
+        assert_eq!(row.talk.unwrap().cause, Some("switched_off"));
         let bar = runtime.snapshot.desk.as_ref().unwrap();
         assert!(bar.agents.iter().all(|agent| agent.id != echo));
         // Its switch on again goes through the kit, as a built-in agent's.

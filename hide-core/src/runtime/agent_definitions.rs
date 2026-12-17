@@ -198,15 +198,23 @@ impl Runtime {
                     Source::Builtin => return None,
                 };
                 let talk = definition.acp_run.as_ref().map(|_| {
-                    let (test, reason) = match agent.map(|agent| self.acp_test(agent)) {
-                        Some(AcpTest::Passed) => ("passed", None),
-                        Some(AcpTest::Failed(why)) => ("failed", Some(why)),
-                        Some(AcpTest::Untested(why)) => ("untested", Some(why)),
+                    let (test, reason, cause) = match agent.map(|agent| self.acp_test(agent)) {
+                        Some(AcpTest::Passed) => ("passed", None, None),
+                        Some(AcpTest::Failed(why)) => ("failed", Some(why), None),
+                        Some(AcpTest::Untested(why)) => (
+                            "untested",
+                            Some(why.program().unwrap_or_default().to_owned()),
+                            Some(why.code()),
+                        ),
                         // A file just read is not Hide Bot's until the
                         // read is handed to it.
-                        Some(AcpTest::Pending) | None => ("pending", None),
+                        Some(AcpTest::Pending) | None => ("pending", None, None),
                     };
-                    AddedTalkSnapshot { test, reason }
+                    AddedTalkSnapshot {
+                        test,
+                        reason: reason.filter(|reason| !reason.is_empty()),
+                        cause,
+                    }
                 });
                 Some(AddedAgentSnapshot {
                     id: definition.id.clone(),

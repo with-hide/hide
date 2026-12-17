@@ -9068,8 +9068,13 @@ pub struct AddedAgentSnapshot {
 pub struct AddedTalkSnapshot {
     /// `passed`, `failed`, `pending` or `untested`.
     pub test: &'static str,
-    /// Why it did not pass or was not run, in one line.
+    /// Why a `failed` test did not pass, in the agent's or the session's
+    /// own words; for an `untested` one, the program `program_missing`
+    /// names.
     pub reason: Option<String>,
+    /// Why an `untested` one was not run, for the screen to word:
+    /// `bot_off`, `program_missing`, `switched_off` or `no_acp`.
+    pub cause: Option<&'static str>,
 }
 
 /// A file 빼기 moved aside: its name in the agent folder, the name it is
