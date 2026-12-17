@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdNode, AdRect, AdSnapshot } from "../agentDesktop";
 import { cardOf, changedFact, finalOf, openedOver, sameRoom, type Final, type FinalPress } from "./final";
+import { nodesWhere } from "./find";
 import { reachOf } from "./reach";
 import { confirmWords } from "../physical";
 import { MINI_TEXT_MAX } from "../../../../../web/src/ask/hostMini";
@@ -142,6 +143,7 @@ describe("which steps are hard to undo", () => {
         button("전송"),
       ],
     });
+    const nodesOf = (tree: AdNode, role: string): AdNode[] => nodesWhere(tree, (one) => one.role === role);
     for (const [title, preview] of [["나와의 채팅", "삭제했어요"], ["나와의 채팅", "보내기"], ["확인", "결제 완료"], ["삭제", "제출"], ["답장", "OK"], ["모임", "Send"]] as const) {
       const tree = chat(title, preview);
       const parts = [...nodesOf(tree, "row"), ...nodesOf(tree, "cell"), ...nodesOf(tree, "textfield").filter((one) => one.states?.includes("readonly")), ...nodesOf(tree, "statictext")];
