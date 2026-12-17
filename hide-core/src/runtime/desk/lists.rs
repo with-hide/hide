@@ -435,6 +435,32 @@ mod tests {
         assert!(schedule.due(PI, &mark));
     }
 
+    /// A failure is of a program that was in place: an agent whose program
+    /// went (its definition file names another one now, which is not on the
+    /// machine) is read afresh when one is found for it again, where a kept
+    /// failure of the first program's digest left a file edited back to it
+    /// unread, and its test waiting, with nothing said (mission-164).
+    #[test]
+    fn a_failure_is_forgotten_once_its_agent_s_program_is_gone() {
+        let mark = ReadMark::of("pi 1", 1);
+        let in_place = |ready: &[AdapterId]| Wanted::Look {
+            marks: ReadMarks::new(),
+            on: vec![PI, OMP],
+            ready: ready.to_vec(),
+            signed_out: Vec::new(),
+            retry: false,
+        };
+        let mut schedule = Schedule::default();
+        schedule.take(in_place(&[PI, OMP]));
+        schedule.read(PI, &mark, false);
+        schedule.take(in_place(&[PI, OMP]));
+        assert!(!schedule.due(PI, &mark), "the same look keeps it");
+
+        schedule.take(in_place(&[OMP]));
+        schedule.take(in_place(&[PI, OMP]));
+        assert!(schedule.due(PI, &mark));
+    }
+
     /// An adapter installed after the last look stays in place through a
     /// catalog change: `/` and a sign-in still read it, and switching it off
     /// and on again brings it back without another look.
