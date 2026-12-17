@@ -6494,6 +6494,7 @@ mod tests {
     #[test]
     fn settings_lists_each_added_agent_with_its_test_and_its_switch_reads_the_kit_record() {
         use hide_agent_adapter::definition::{Catalog, UserFile};
+        let _tables = crate::test_tables::own();
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         no_added_program(&mut runtime);
@@ -6636,6 +6637,7 @@ mod tests {
     #[test]
     fn an_added_agent_a_later_read_adds_or_puts_back_is_asked_for_its_test() {
         use hide_agent_adapter::definition::Catalog;
+        let _tables = crate::test_tables::own();
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, received) = runtime(root.path());
         no_added_program(&mut runtime);
