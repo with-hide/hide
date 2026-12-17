@@ -3,14 +3,13 @@
 // The press opens the small window at the pointer with the keyboard in its box
 // at once, and everything it reads comes in behind it: one picture of every
 // display, the window list, every window's own picture, then the text of the
-// window picked, each bundle saying when. What it asks about is the app in
-// front when the key was pressed, once the window list says which; the overlay
-// stays over the screen, and a click picks the app it outlined there, a drag a
-// region, each moving the small window there with its words; Escape closes both.
+// window picked, each bundle saying when. Nothing is picked at the press: words
+// sent before a pick go alone; the overlay stays over the screen, and a click
+// picks the app it outlined there, a drag a region, each moving the small window
+// there with its words; Escape closes both.
 //
 //   idle -> choosing   the hotkey; Escape is held from here
-//   choosing -> picked the window list (the app in front), a click or a drag;
-//                      the next one picks again
+//   choosing -> picked a click or a drag; the next one picks again
 //   any -> idle        Escape, the small window's close, its endPicking,
 //                      the switch going off, quit, or a part failing to show
 //
@@ -81,11 +80,6 @@ export type AskHostDeps = {
   showInactive: boolean;
 };
 
-/** The app in front at the press among the windows a pick can take, front to back: the one the list says had the keyboard, else the first not always on top, else the first. */
-export function frontWindow(windows: readonly PickWindow[], topmost: ReadonlySet<string>): PickWindow | undefined {
-  return windows.find((window) => window.is_focused) ?? windows.find((window) => !topmost.has(window.id)) ?? windows[0];
-}
-
 /** One display's overlay: loaded once (`ready`), and between picks drawn empty and put away (`parked`), then used again. */
 type Overlay = { window: BrowserWindow; display: Rectangle; ready: Promise<boolean>; parked: Promise<void> };
 
@@ -123,8 +117,6 @@ type Session = {
   icons: Map<number, NativeImage | string | null>;
   /** Windows' visible frames, asked for once the list is in; macOS's bounds are the frames. */
   frames: Promise<Map<string, AdRect>> | null;
-  /** Windows' windows that stand always on top, which the list puts before the app in front (`winFrames.ts`); none on macOS, whose list is the apps' layer alone. */
-  topmost: Set<string>;
   displays: AdRect[];
   /** What is picked; null while the operator still chooses. */
   target: Target | null;
@@ -382,7 +374,7 @@ export class AskHost {
     const none = coming<null>(Promise.resolve(null));
     const session: Session = {
       id: `ask-${capturedAt}-${(sessions += 1)}`, generation: this.generation, capturedAt, coords, pointer: screen.getCursorScreenPoint(),
-      windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, topmost: new Set(), displays: displays.map((display) => coords.toNative(display.bounds)),
+      windows: null, listed: new Map(), shots: none, pictures: none, icons: new Map(), frames: null, displays: displays.map((display) => coords.toNative(display.bounds)),
       target: null, face: false, dragging: false, place: null, above: false, pick: 0, turn: 0, seen: false, early: null, unseen: null, awaiting: new Set(["overlay", "page"]), reads: new Map(),
     };
     this.session = session;
@@ -472,10 +464,7 @@ export class AskHost {
     session.listed = new Map(windows.map((window) => [window.id, window.bounds]));
     this.deps.log.event("ask.windows", { windows: windows.length, left_out: all.length - windows.length, listed: listed.length, after_ms: Date.now() - session.capturedAt });
     if (this.deps.frames) {
-      session.frames = this.deps.frames.read(windows.map((window) => window.id)).then((read) => {
-        session.topmost = read.topmost;
-        return read.frames;
-      });
+      session.frames = this.deps.frames.read(windows.map((window) => window.id));
       // Windows' frames come later than the list; the outline and the hits follow them once they are in.
       void session.frames.then((map) => {
         if (this.session === session) this.deps.log.event("ask.frames", { frames: map.size, after_ms: Date.now() - session.capturedAt });
@@ -526,16 +515,7 @@ export class AskHost {
     }
     const { target } = session;
     if (target?.kind === "region") session.target = { ...target, window: regionWindow(session.windows, target.from, target.region) };
-    // Nothing picked yet: the app in front when the key was pressed is. Electron cannot ask which window had the
-    // foreground: a window of the list marked focused stands for it when the system kept the foreground off the small
-    // window, else the first window not standing always on top (Windows lists those first); an app in front that itself
-    // stands always on top is passed over for the next one, a known limit.
-    const front = !early && !target && !session.dragging ? frontWindow(session.windows, session.topmost) : undefined;
-    if (front) {
-      session.target = { kind: "window", window: front };
-      this.deps.log.event("ask.target", { kind: "front", after_ms: Date.now() - session.capturedAt });
-      void this.read(session);
-    } else if (early && !target) this.sendChoosing(session);
+    if (early && !target) this.sendChoosing(session);
     else if (early || target?.window === NO_WINDOW) void this.read(session);
     this.drawOverlays(session);
   }
@@ -672,9 +652,8 @@ export class AskHost {
   }
 
   /**
-   * The press opens the card at once, the keyboard in its box, at the pointer (or where the operator put it): what it asks
-   * about is the app in front, once the window list says which (`settle`), until a click picks another app or a drag a
-   * region (operator decision of 2026-12-17).
+   * The press opens the card at once, the keyboard in its box, at the pointer (or where the operator put it), with nothing
+   * picked: words sent now go alone, and a click picks an app or a drag a region (operator decisions of 2026-12-17).
    */
   private openAtPress(session: Session): void {
     this.stand(session, { pointer: session.pointer, beside: null });

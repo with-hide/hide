@@ -4,10 +4,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
-import type { PickWindow } from "./pick";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], openedHide: 0, topmost: new Set<string>(), shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], openedHide: 0, shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
 type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; level: string | undefined; focused: boolean; webContents: unknown };
 vi.mock("electron", () => {
   class BrowserWindow {
@@ -86,7 +85,7 @@ vi.mock("electron", () => {
     desktopCapturer: { getSources: (options: { types: string[] }) => (world.steps.push(`capture:${options.types[0]}`), (options.types[0] === "window" ? world.windowSources : world.screenSources) || Promise.resolve([])) },
   };
 });
-const { AskHost, frontWindow } = await import("./askHost");
+const { AskHost } = await import("./askHost");
 const { pillState } = await import("./pill");
 const { AskPlaces } = await import("./places");
 /** Each test's own folder for the kept places, removed once the file's tests end. */
@@ -139,7 +138,7 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
     log: { event: (event: string, fields: unknown) => void logged.push([event, fields]) },
     reader,
     // Windows alone reads its windows' visible frames.
-    frames: stops.noFrames ? null : { read: () => frames.promise.then((map) => ({ frames: map, topmost: world.topmost })), cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
+    frames: stops.noFrames ? null : { read: () => frames.promise, cancel: vi.fn(), stop: stops.frames ?? (() => Promise.resolve()) },
     stack: { windows: () => stops.list ?? Promise.resolve([CHAT, BROWSER]), cancel: vi.fn(), stop: () => Promise.resolve() },
     appIcon: stops.appIcon ?? null,
     notes: stops.known ? { known: stops.known } : null,
@@ -192,7 +191,6 @@ beforeEach(() => {
   world.notified = [];
   world.opened = [];
   world.openedHide = 0;
-  world.topmost = new Set();
   world.shortcuts.clear();
   world.cursor = { x: 0, y: 0 };
   world.windows.length = 0;
@@ -216,8 +214,8 @@ const picture = (words: string) => {
 };
 
 describe("a press", () => {
-  // Operator decision 2026-12-17: the press opens the card with the keyboard in its box at once, about the app in front.
-  it("opens the small window with the keyboard in its box at the press, about the app in front once the window list says which, and shows it once its page drew the press", async () => {
+  // Operator decisions 2026-12-17: the press opens the card with the keyboard in its box at once, and picks nothing.
+  it("opens the small window with the keyboard in its box at the press, picks nothing once the window list is in, and shows it once its page drew the press", async () => {
     const { host, ask, updates, drawn, order, pageDrew } = setup({ focus: true, noFrames: true });
     world.cursor = { x: 300, y: 250 };
     const pressing = host.press();
@@ -225,10 +223,10 @@ describe("a press", () => {
     expect(updates()[0]).toMatchObject({ state: "choosing", folded: false, picking: true, target: null, pick: 0 });
     await pressing;
     await flush();
-    // The window the list says had the keyboard is the app in front, read as a click on it would be.
-    expect(updates().at(-1)).toMatchObject({ state: "reading", pick: 0, target: { kind: "window", app: "Browser" } });
-    expect(drawn().at(-1)).toMatchObject({ choosing: false, pointer: { x: 300, y: 250 } });
-    expect(order).toEqual(["w-2"]);
+    // The list names the app in front, and nothing is picked or read for it: a click or a drag picks.
+    expect(updates().at(-1)).toMatchObject({ state: "choosing", pick: 0, target: null });
+    expect(drawn().at(-1)).toMatchObject({ choosing: false, target: null, pointer: { x: 300, y: 250 } });
+    expect(order).toEqual([]);
     pageDrew("an earlier press");
     expect(ask().opacity).toBe(0);
     pageDrew((updates()[0] as unknown as { session: string }).session);
@@ -251,28 +249,6 @@ describe("a press", () => {
     }
   });
 
-  // Review round 1, O2: the window the list says had the keyboard is the app in front, whatever stands always on top.
-  it("takes the window the list says had the keyboard as the app in front, else the first not always on top", () => {
-    const pip = { ...CHAT, id: "w-9", app_name: "Video" } as PickWindow;
-    const own = { ...BROWSER, is_focused: true } as PickWindow;
-    const others = [pip, CHAT as PickWindow, own];
-    expect(frontWindow(others, new Set(["w-9"]))?.app_name).toBe("Browser");
-    expect(frontWindow([pip, CHAT as PickWindow], new Set(["w-9"]))?.app_name).toBe("Chat");
-    expect(frontWindow([pip], new Set(["w-9"]))?.app_name).toBe("Video");
-  });
-
-  // Review round 1, O2: Windows lists the windows that stand always on top first; the app in front is the first of the rest.
-  it("picks the app in front at the press past a window of another app that stands always on top", async () => {
-    world.topmost = new Set(["w-1"]);
-    // No window of the list had the keyboard when it was read (the small window had taken it).
-    const { host, frames, updates } = setup({ list: Promise.resolve([CHAT, { ...BROWSER, is_focused: false }]) });
-    await host.press();
-    frames.resolve(new Map());
-    await flush();
-    expect(updates().at(-1)).toMatchObject({ pick: 0, target: { kind: "window", app: "Browser" } });
-    host.cool();
-  });
-
   it("asks macOS for the icon of the app picked alone, once a press, and gives it to the pick it belongs to", async () => {
     const asked: number[] = [];
     const given = deferred<never>();
@@ -280,13 +256,13 @@ describe("a press", () => {
     const { host, click, updates } = setup({ list: Promise.resolve(listed), noFrames: true, appIcon: (pid) => (asked.push(pid), pid === 41 ? given.promise : Promise.reject(new Error("gone"))) });
     await host.press();
     await flush();
-    // The app in front at the press is picked: its icon is asked for at once.
-    expect(asked).toEqual([42]);
+    // Nothing is picked at the press: no icon is asked for until a click.
+    expect(asked).toEqual([]);
     const icon = () => (updates().at(-1) as unknown as { icon: string | null }).icon;
     click(300, 300, "w-1");
     click(1000, 300, "w-2");
     click(300, 300, "w-1");
-    expect([asked, icon()]).toEqual([[42, 41], null]);
+    expect([asked, icon()]).toEqual([[41, 42], null]);
     given.resolve(picture("icon") as never);
     await flush();
     expect(icon()).toBe("data:image/png;base64,icon");
@@ -575,7 +551,7 @@ describe("a press", () => {
     await flush();
     click(300, 300, "w-1");
     const told = () => updates().filter((update) => update.state !== "choosing").map((update) => { const { pick, state, icon, preview } = update as unknown as { pick: number; state: string; icon: string | null; preview: { data: string } | null }; return [pick, state, icon, preview && Buffer.from(preview.data, "base64").toString()]; });
-    // Pick 0 is the app in front at the press; the click is pick 1.
+    // Pick 0 is the press, which picks nothing; the click is pick 1.
     expect(told().filter(([pick]) => pick !== 0)).toEqual([[1, "reading", "data:image/png;base64,icon", "window"]]);
     // With no picture of the displays, a region has its app's icon alone.
     drag(120, 120, 300, 200);
@@ -610,8 +586,8 @@ describe("a press", () => {
     await flush();
     const last = updates().at(-1) as unknown as { state: string; target: { app: string }; bundle: { window: { id: string }; image: { source: string } } };
     expect([last.state, last.target.app, last.bundle.window.id, last.bundle.image.source]).toEqual(["ready", "", "", "screen"]);
-    // Only the app in front at the press was read; nothing for the region.
-    expect(order).toEqual(["w-2"]);
+    // No window was read: the press picks nothing, and the region names none.
+    expect(order).toEqual([]);
     host.cool();
   });
 

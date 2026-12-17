@@ -234,30 +234,15 @@ it("draws nothing while folded, keeps the same box and its words as it unfolds, 
   expect(box().value).toBe("ㅎ");
 });
 
-// Review round 1, O1: the app in front is picked a moment after the press (on Windows once the frames are in); Enter
-// pressed before waits for that pick of the same press, and a click that picked another app instead drops it.
-it("asks for a pick while nothing is picked, and sends the words once the press's own pick is read, never with another", async () => {
+// Operator decision 2026-12-17: the press picks nothing; words sent before a click or a drag go alone, at once.
+it("sends the words alone, with no attachment and no hint, while nothing is picked", async () => {
   await render();
   await act(async () => push({ ...folded("p1"), folded: false }));
   await type("이거 뭐야?");
-  expect(document.querySelector("[data-desk-composer-hint]")?.textContent).toBe("Click or drag what to ask about");
+  expect(document.querySelector("[data-desk-composer-hint]")).toBeNull();
   await press("Enter");
-  expect(calls.sends).toEqual([]);
-  // The app in front, under the press's own pick number: read, then ready.
-  await act(async () => push({ ...ready("p1", "Slack", 0), state: "reading", bundle: null }));
-  expect(calls.sends).toEqual([]);
-  await act(async () => push(ready("p1", "Slack", 0)));
-  await settle();
-  expect(calls.sends).toHaveLength(1);
-  expect(calls.sends[0]).toMatchObject({ text: "이거 뭐야?", stages: ["r-0"] });
-
-  // Another press: Enter while nothing is picked, then a click picks another app (a new pick number): nothing goes.
-  await act(async () => push({ ...folded("p2"), folded: false }));
-  await type("둘째");
-  await press("Enter");
-  await act(async () => push(ready("p2", "KakaoTalk", 1)));
-  await settle();
-  expect(calls.sends).toHaveLength(1);
+  expect(calls.sends[0]).toEqual({ bot: "hide", text: "이거 뭐야?", mentions: [], source: "hotkey", intent: expect.any(String) });
+  expect(calls.staged).toEqual([]);
 });
 
 it("tells the host a press is drawn once its folded card is on the screen", async () => {

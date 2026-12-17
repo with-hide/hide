@@ -177,11 +177,10 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     ending,
   );
   const target = update?.target && !(update.session === spent?.press && update.pick <= spent.pick) ? (update as AskPicked) : null;
-  // Nothing is picked yet: a question waits for the operator to point at what it is about.
+  // Nothing is picked yet: words sent now go alone, until a click or a drag picks what they are about.
   const choosing = update?.picking === true && update.state === "choosing";
   const folded = update?.folded === true;
-  // While nothing is picked yet the press's own pick number stands for it: the app in front is picked under it a moment
-  // later (on Windows once the windows' frames are in), and a send pressed meanwhile waits for that one alone.
+  // While nothing is picked yet the press's own pick number stands for it, so a click or a drag moves it on.
   const pickKey = target ? `${target.session}:${target.pick}` : choosing && !folded && update ? `${update.session}:${update.pick}` : null;
   // The press and the pick the window shows now and how many times it hid, read when a send's answer comes: an answer
   // to a send from before any of them moved touches nothing of what is in front (review S1).
@@ -275,7 +274,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     if (text === "" && open && drawn !== null && !sending) return void openHide();
     if (text === "" || sending) return;
     const pressed = { text, pick: pickKey, open, agent: hotkeyPick.pick, edits: edits.current };
-    if (choosing || target?.state === "reading") return setPending(pressed);
+    if (target?.state === "reading") return setPending(pressed);
     void go(pressed);
   };
   // Pressed before the conversation was first read, it goes on what that read shows, never on a choice made after it.
@@ -386,7 +385,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
         offline={!live}
         notice={notice}
         held={held ? { words: t(`desk.talk.blocked.${held.blocked}`, { agent: held.agent }), onOpen: () => void openHide(row?.number ?? null) } : null}
-        hint={pending ? t("ask.waiting") : choosing ? t("ask.pickFirst") : !live ? t("ask.connecting") : null}
+        hint={pending ? t("ask.waiting") : !live ? t("ask.connecting") : null}
         bar={<AskAgentBar shown={hotkeyPick.shown} onChoose={hotkeyPick.choose} />}
         onChange={(words) => {
           edits.current += 1;
