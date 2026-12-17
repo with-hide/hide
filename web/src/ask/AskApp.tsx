@@ -8,12 +8,15 @@
 // hides the window. The host (`window.hideAsk`) owns the pick and the window;
 // the core owns the conversation, which this page only reads. The system window
 // is see-through: its card, corners, edge and shadow are drawn here. Its head is
-// Hide's face and name and a handle the window moves by, with ↗ (⌘Enter's
-// open), – (fold) and × (hide); the box is the bot room's own, without files or
-// mentions, with `앱 붙이기` and the room's agent bar under it, and the keys
-// under the box.
+// Hide's face and the conversation's name and a handle the window moves by,
+// with the clock (the bot's past Hide & Peek conversations), + (a new one,
+// ⌘N), ↗ (⌘Enter's open) and – (fold); a press continues the conversation
+// that moved in the last 30 minutes, else starts a new one with a line to go
+// back to it (Doop page `Hide & Peek 작은 창 · 이어지는 흐름`); the box is the
+// bot room's own, without files or mentions, with `앱 붙이기` and the room's
+// agent bar under it, and the keys under the box.
 
-import { ArrowUpRightIcon, CrosshairIcon, MinusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, ArrowUpRightIcon, CrosshairIcon, HistoryIcon, MinusIcon, PlusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { agentProductName } from "../agentAdapters";
 import { useAnswerTurn } from "../answerTurn";
@@ -36,7 +39,10 @@ import { DEFAULT_BOT } from "../deskRoom";
 import { callDeskThreads, configureDeskThreadCalls } from "../deskThreadCall";
 import { configureFileBytes } from "../fileBytes";
 import { resendKey, STAGE_LOST } from "../resendKey";
-import { sourceRow } from "../deskThreads";
+import { sourceRows, threadRow } from "../deskThreads";
+import { agoText } from "../externalTools";
+import { requireInterfaceLanguage } from "../i18n/locale";
+import { useMinuteClock } from "../components/elapsed";
 import { ASK_DOING_MAX, ASK_WINDOW, type AskPicked, type AskTail, type AskUpdate, type CardBox, type HideAskBridge } from "../hostAsk";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
@@ -47,7 +53,7 @@ import { useConversationFoot } from "../useConversationFoot";
 import { connectShell, type DispatchFn } from "../ws";
 import { layoutBox } from "./layoutBox";
 import { WindowCard } from "./WindowCard";
-import { askCall, askKey, bundleFiles, hotkeyActivity, lastExchangeStart, modKey, talkFrom, targetWords, type AskPick } from "./ask";
+import { askCall, askKey, bundleFiles, hotkeyActivity, lastExchangeStart, modKey, pressTalk, talkAbout, talkFrom, targetWords, type AskPick, type AskTalk } from "./ask";
 
 const NOTHING = () => undefined;
 
@@ -110,8 +116,8 @@ function useAskUpdate(bridge: HideAskBridge | null, onPress: () => void): AskUpd
   return held;
 }
 
-/** What one send carries, fixed when it was pressed (review S1): the words, the pick it goes with (or none), Hide opened after. */
-type Pressed = { text: string; pick: string | null; open: boolean; /** What the bar showed at Enter, which the message runs on even when it waits for a read; null when nothing was read to show yet. */ agent: AskPick | null; /** How many times the words had been edited at Enter (`edits`). */ edits: number };
+/** What one send carries, fixed when it was pressed (review S1): the conversation, the words, the pick it goes with (or none), Hide opened after. */
+type Pressed = { /** The conversation it continues; null starts a new one. */ thread: number | null; text: string; pick: string | null; open: boolean; /** What the bar showed at Enter, which the message runs on even when it waits for a read; null when nothing was read to show yet. */ agent: AskPick | null; /** How many times the words had been edited at Enter (`edits`). */ edits: number };
 
 const NO_NAMES: ReadonlyMap<number, string> = new Map();
 
@@ -121,7 +127,16 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const known = useAppearance();
   const live = useShellStore((s) => s.connection === "live");
   const section = useShellStore((s) => s.deskThreads);
-  const row = sourceRow(section, DEFAULT_BOT, "hotkey");
+  // The bot's Hide & Peek conversations, the one that moved last first, and the one the window shows (operator decision
+  // 2026-12-17): none is a new conversation, which its first message makes.
+  const rows = useMemo(() => sourceRows(section, DEFAULT_BOT, "hotkey"), [section]);
+  const rowsNow = useRef(rows);
+  rowsNow.current = rows;
+  const [talk, setTalk] = useState<AskTalk>({ thread: null, previous: null });
+  const row = talk.thread === null ? null : threadRow(talk.thread, section);
+  const [listing, setListing] = useState(false);
+  // The window went away since the last press (hidden, folded): the next press opens the conversation by the 30-minute rule.
+  const awayNow = useRef(true);
   const [visible, setVisible] = useState(typeof document === "undefined" || document.visibilityState === "visible");
   useEffect(() => {
     const seen = () => setVisible(document.visibilityState === "visible");
@@ -153,8 +168,34 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   const update = useAskUpdate(bridge, () => {
     setSpent(null);
     setNotice(null);
+    if (awayNow.current) {
+      setTalk(pressTalk(rowsNow.current, Date.now()));
+      setListing(false);
+    }
+    awayNow.current = false;
     requestAnimationFrame(() => textRef.current?.focus());
   });
+  // `작은 창에서 이어가기` in Hide's window: this conversation from now, whatever a press would open.
+  useEffect(
+    () =>
+      bridge?.onContinue((thread) => {
+        awayNow.current = false;
+        setTalk({ thread, previous: null });
+        setListing(false);
+      }),
+    [bridge],
+  );
+  // `+` and ⌘N: a new conversation, with the one shown to go back to.
+  const newTalk = () => {
+    setTalk((now) => (now.thread === null ? now : { thread: null, previous: { thread: now.thread, just: true } }));
+    setListing(false);
+    requestAnimationFrame(() => textRef.current?.focus());
+  };
+  const continueTalk = (thread: number) => {
+    setTalk({ thread, previous: null });
+    setListing(false);
+    requestAnimationFrame(() => textRef.current?.focus());
+  };
   const picking = update?.picking === true;
   const target = update?.target && !(update.session === spent?.press && update.pick <= spent.pick) ? (update as AskPicked) : null;
   // Nothing is picked yet: words sent now go alone, until a click or a drag picks what they are about.
@@ -173,6 +214,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const hidden = () => {
       if (document.visibilityState !== "hidden") return;
       now.current.hid += 1;
+      awayNow.current = true;
       setPending(null);
     };
     document.addEventListener("visibilitychange", hidden);
@@ -196,8 +238,8 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
       return setNotice(t("ask.refused", { reason: staged === null ? t("ask.connecting") : staged.refused }));
     }
     // The same words with the same pick are the same thing sent, Enter or ⌘Enter; another pick is another (review S10).
-    const intent = key.current.of(JSON.stringify([pressed.text, pressed.pick, pressed.agent]));
-    const answer = await callDeskThreads(askCall({ bot: DEFAULT_BOT, text: pressed.text, bundle, stages: staged.stages, intent, open: pressed.open, pick: pressed.agent }));
+    const intent = key.current.of(JSON.stringify([pressed.thread, pressed.text, pressed.pick, pressed.agent]));
+    const answer = await callDeskThreads(askCall({ bot: DEFAULT_BOT, thread: pressed.thread, text: pressed.text, bundle, stages: staged.stages, intent, open: pressed.open, pick: pressed.agent }));
     // Hided let its staging go (a restart): the same picture is staged again and goes with the same key, once.
     if (!answer.ok && answer.code === STAGE_LOST && bundle && !retried) return go(pressed, true, from);
     setSending(false);
@@ -210,7 +252,9 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     // nothing sends it a second time; words written since stay, and under the same pick only when they differ.
     if (untouched) setDraft("");
     else if (same) setDraft((words) => (words.trim() === pressed.text ? "" : words));
-    const { item } = answer.value as { thread: number; item?: number | null };
+    const { thread: answered, item } = answer.value as { thread: number; item?: number | null };
+    // A new conversation is the thread its first message made, wherever the window is now, unless another was chosen since.
+    if (pressed.thread === null) setTalk((shown) => (shown.thread === null ? { thread: answered, previous: null } : shown));
     // A message sent with a pick that had no picture says what it was about in its bubble.
     if (name !== null && !bundle!.image && item != null) setNamed((all) => new Map(all).set(item, name));
     // A new press or another pick came while it was on its way: the press in front keeps its pick.
@@ -247,7 +291,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     // round 1, finding 4), as Enter on an empty box does nothing at all.
     if (text === "" && open && drawn !== null && !sending) return void openHide();
     if (text === "" || sending) return;
-    const pressed = { text, pick: pickKey, open, agent: hotkeyPick.pick, edits: edits.current };
+    const pressed = { thread: talk.thread, text, pick: pickKey, open, agent: hotkeyPick.pick, edits: edits.current };
     if (target?.state === "reading") return setPending(pressed);
     void go(pressed);
   };
@@ -277,6 +321,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // The window goes, folded into the desk Hide (`–`, `×`, Esc): it shows the conversation no more.
   const away = (how: "fold" | "close") => {
     now.current.hid += 1;
+    awayNow.current = true;
     setPending(null);
     dispatch.current?.({ schema_version: 2, kind: "window_thread", payload: { thread: null } });
     if (how === "fold") bridge?.fold();
@@ -286,8 +331,10 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
     const meaning = askKey(event.nativeEvent, platform);
     if (meaning === null) return;
     event.preventDefault();
-    // Esc drops what is picked and picking goes on, else it hides the window, as the host's own Escape over the pick does.
-    if (meaning === "close") return picking && target ? setSpent({ press: target.session, pick: target.pick }) : away("close");
+    if (meaning === "new") return newTalk();
+    // Esc closes the list of past conversations, drops what is picked and picking goes on, else it hides the window, as
+    // the host's own Escape over the pick does.
+    if (meaning === "close") return listing ? setListing(false) : picking && target ? setSpent({ press: target.session, pick: target.pick }) : away("close");
     send(true);
   };
 
@@ -329,7 +376,12 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // Hide shows by its pose and the bubble over it.
   const liveTurn = useShellStore((s) => (row ? (s.deskLive?.threads?.[String(row.number)] ?? null) : null));
   const asks = section?.asks ?? NO_ASKS;
-  const { working, asking, unread } = hotkeyActivity(row, liveTurn !== null, asks);
+  // The desk Hide shows every Hide & Peek conversation of the bot, the one shown first: one that works, asks or holds an
+  // answer while another stands in the window still shows.
+  const { working, asking, unread } = useMemo(() => {
+    const each = [row, ...rows.filter((one) => one.number !== row?.number)].map((one) => hotkeyActivity(one, one !== null && one.number === row?.number && liveTurn !== null, asks));
+    return { working: each.some((one) => one.working), asking: each.find((one) => one.asking !== null)?.asking ?? null, unread: each.some((one) => one.unread) };
+  }, [row, rows, liveTurn, asks]);
   const turn = row ? threadTurnLine(liveTurn, row, asking !== null, null) : null;
   const doing = working && turn ? workingWords(t, turn.phase, turn.place, turn.line).slice(0, ASK_DOING_MAX) : null;
   // A conversation whose agent cannot take its messages now (signed out, off, not installed) says so under the box, as
@@ -343,8 +395,9 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
 
   return (
     <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} tail={update?.tail ?? null} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
-      <AskHead platform={platform} canOpen={!sending && (draft.trim() !== "" || drawn !== null)} onMove={(phase) => bridge?.move(phase)} onOpen={() => send(true)} onFold={() => away("fold")} onClose={() => away("close")} />
-      {row ? <AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} /> : null}
+      <AskHead platform={platform} title={row?.title || t("ask.keys.new")} listing={listing} canOpen={!sending && (draft.trim() !== "" || drawn !== null)} onMove={(phase) => bridge?.move(phase)} onHistory={() => setListing((open) => !open)} onNew={newTalk} onOpen={() => send(true)} onFold={() => away("fold")} />
+      {listing ? <AskHistory rows={rows} shown={talk.thread} onPick={continueTalk} /> : row ? <AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} /> : null}
+      {!listing && talk.thread === null && talk.previous ? <AskPrevious row={threadRow(talk.previous.thread, section)} just={talk.previous.just} onContinue={continueTalk} /> : null}
       <AskBox
         update={target}
         draft={draft}
@@ -471,12 +524,13 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
 }
 
 /**
- * The card's head (Doop `Hide & Peek 최종 UI`, 02): Hide's face, `Hide` and a muted `Hide & Peek`, then ↗, which opens
- * the conversation in Hide beside the window as ⌘Enter does, –, which folds the window into the desk Hide, and ×, which
- * closes it as Esc does when nothing is picked. Held anywhere but its buttons, the window moves with the pointer, the
- * host following it and keeping where it was let go. Drawn alone by the gallery.
+ * The card's head (Doop `Hide & Peek 최종 UI`, 02, and `Hide & Peek 작은 창 · 이어지는 흐름`): Hide's face, `Hide` and the
+ * conversation's name muted (`새 대화` before its first message), then the clock, which lists the bot's past Hide & Peek
+ * conversations, +, which starts a new one as ⌘N does, ↗, which opens the conversation in Hide beside the window as
+ * ⌘Enter does, and –, which folds the window into the desk Hide. Held anywhere but its buttons, the window moves with the
+ * pointer, the host following it and keeping where it was let go. Drawn alone by the gallery.
  */
-export function AskHead({ platform, canOpen, onMove, onOpen, onFold, onClose }: { platform: string; canOpen: boolean; onMove: (phase: "start" | "end") => void; onOpen: () => void; onFold: () => void; onClose: () => void }) {
+export function AskHead({ platform, title, listing = false, canOpen, onMove, onHistory, onNew, onOpen, onFold }: { platform: string; /** The conversation's name. */ title: string; /** The list of past conversations stands in the card. */ listing?: boolean; canOpen: boolean; onMove: (phase: "start" | "end") => void; onHistory: () => void; onNew: () => void; onOpen: () => void; onFold: () => void }) {
   const { t } = useInterfaceTranslation();
   const held = useRef(false);
   const end = () => {
@@ -502,19 +556,66 @@ export function AskHead({ platform, canOpen, onMove, onOpen, onFold, onClose }: 
       <HideBotFace className="size-(--size-icon-lg) rounded-sm" />
       <span className="flex min-w-0 flex-1 items-baseline gap-sm" data-ask-title="true">
         <b className="shrink-0 text-body font-semibold text-foreground">Hide</b>
-        <span className="truncate text-caption text-muted-foreground">{t("ask.source.hotkey")}</span>
+        <span className="truncate text-caption text-muted-foreground" data-ask-talk-title="true">{title}</span>
       </span>
       <span className="flex shrink-0 gap-xxs">
+        <Hint label={t("ask.keys.history")}>
+          <Button variant="ghost" size="icon-xs" className={cn("text-muted-foreground", listing && "bg-accent text-foreground")} aria-label={t("ask.keys.history")} aria-pressed={listing} onClick={onHistory} data-ask-history="true"><HistoryIcon /></Button>
+        </Hint>
+        <Hint label={t("ask.keys.new")} shortcut={`${modKey(platform)}N`}>
+          <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t("ask.keys.new")} onClick={onNew} data-ask-new="true"><PlusIcon /></Button>
+        </Hint>
         <Hint label={t("ask.keys.open")} shortcut={`${modKey(platform)}↵`}>
           <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t("ask.keys.open")} disabled={!canOpen} onClick={onOpen} data-ask-open="true"><ArrowUpRightIcon /></Button>
         </Hint>
         <Hint label={t("ask.keys.fold")}>
           <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t("ask.keys.fold")} onClick={onFold} data-ask-fold="true"><MinusIcon /></Button>
         </Hint>
-        <Hint label={t("ask.keys.close")}>
-          <Button variant="ghost" size="icon-xs" className="text-muted-foreground" aria-label={t("ask.keys.close")} onClick={onClose} data-ask-close="true"><XIcon /></Button>
-        </Hint>
       </span>
+    </div>
+  );
+}
+
+/**
+ * The line over a new conversation's box (Doop `Hide & Peek 작은 창 · 이어지는 흐름`, ② and ③): the conversation before it,
+ * by its name and when it last moved, and `이어가기`, which shows it again. Drawn alone by the gallery.
+ */
+export function AskPrevious({ row, just, onContinue }: { row: DeskThreadRow | null; /** It was the one shown when `+` was pressed (`방금 대화`). */ just: boolean; onContinue: (thread: number) => void }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const now = useMinuteClock();
+  if (row === null) return null;
+  return (
+    <Button variant="outline" size="sm" className="min-w-0 justify-start gap-xs text-left text-caption font-normal text-muted-foreground" onClick={() => onContinue(row.number)} data-ask-previous={row.number}>
+      <ArrowLeftIcon aria-hidden="true" className="size-(--size-icon-sm) shrink-0" />
+      <span className="shrink-0">{t(just ? "ask.talk.just" : "ask.talk.earlier")}</span>
+      <span className="min-w-0 truncate font-medium text-foreground">{row.title}</span>
+      {just ? null : <span className="shrink-0">· {agoText(row.last_at_unix_ms, now, t, requireInterfaceLanguage(i18n.language))}</span>}
+      <span className="ml-auto shrink-0 pl-sm text-primary">{t("ask.talk.continue")}</span>
+    </Button>
+  );
+}
+
+/**
+ * The bot's past Hide & Peek conversations, the one that moved last first (the head's clock): each its name, what it was
+ * about (its first picture's name, `<앱> · 고른 영역`) and when it last moved; a press continues it here. Drawn alone by the
+ * gallery.
+ */
+export function AskHistory({ rows, shown, onPick }: { rows: readonly DeskThreadRow[]; shown: number | null; onPick: (thread: number) => void }) {
+  const { t, i18n } = useInterfaceTranslation();
+  const now = useMinuteClock();
+  if (rows.length === 0) return <p className="px-xs py-sm text-caption text-muted-foreground" data-ask-history-empty="true">{t("ask.history.empty")}</p>;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-xxs" data-ask-history-list="true">
+      {rows.map((row) => {
+        const about = talkAbout(row);
+        return (
+          <Button key={row.number} variant="ghost" size="sm" className={cn("h-auto min-w-0 justify-start gap-sm px-xs py-xs text-left text-caption font-normal", row.number === shown && "bg-accent")} onClick={() => onPick(row.number)} data-ask-history-row={row.number}>
+            <span className="min-w-0 flex-1 truncate text-body text-foreground">{row.title}</span>
+            {about ? <span className="max-w-[45%] shrink truncate rounded-sm bg-secondary px-xs text-muted-foreground">{about}</span> : null}
+            <span className="shrink-0 tabular-nums text-muted-foreground">{agoText(row.last_at_unix_ms, now, t, requireInterfaceLanguage(i18n.language))}</span>
+          </Button>
+        );
+      })}
     </div>
   );
 }

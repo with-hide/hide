@@ -2830,8 +2830,10 @@ pub struct DeskThreadsSection {
     pub live_rows: Vec<DeskThreadRow>,
     /// Live rows left out past [`DESK_LIVE_ROWS`].
     pub live_more: u32,
-    /// Every bot's source conversations (mission-156, E3), at most one per
-    /// bot and source, by bot then source: never in `rows`, `live_rows` or
+    /// Every bot's source conversations (mission-156, E3), by bot then
+    /// source, one per bot and source but Hide & Peek's, of which a bot has
+    /// many, the one that moved last first, at most [`DESK_HOTKEY_ROWS`]
+    /// at rest: never in `rows`, `live_rows` or
     /// a `list` page, so the center list holds only threads a person started
     /// in Hide, while 개요's `외부 대화`, the sidebar's lists and
     /// every reader of a thread by its number still find them here.
@@ -2998,6 +3000,10 @@ pub const DESK_PART_THREADS: usize = 10;
 pub const DESK_THREAD_ROWS: usize = 50;
 /// The live rows past the newest the section carries.
 pub const DESK_LIVE_ROWS: usize = 200;
+
+/// A bot's Hide & Peek conversations `desk_threads.sources` holds, the
+/// newest; an older one that works, asks or has an answer to read stays.
+pub const DESK_HOTKEY_ROWS: usize = 20;
 
 /// One turn being written, per thread, in `desk_live.threads`.
 #[derive(Clone, Debug, Default, Eq, PartialEq, Serialize)]
@@ -3206,6 +3212,12 @@ pub struct DeskThreadSend {
     /// window's ⌘Enter). The core reads nothing of it.
     #[serde(default)]
     pub open: bool,
+    /// A Hide & Peek message that starts a new conversation of its bot's
+    /// (the small window's `+`, or its press 30 minutes after the last
+    /// message); one naming no thread without it joins the conversation
+    /// that moved last. Refused with a thread or another source.
+    #[serde(default)]
+    pub new_conversation: bool,
     #[serde(default)]
     pub check: bool,
     /// How many staged files the check stands for, which `files` holds

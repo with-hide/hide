@@ -29,7 +29,7 @@
 import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type NativeImage, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import { ASK_WINDOW, readAskActivity, readCardBox, type AskActivity, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
@@ -1192,6 +1192,18 @@ export class AskHost {
   /** What the screen mini shows now, which the desk Hide's pose follows; its card stands over Hide meanwhile. */
   screenShown(shown: DeskScreen): void {
     this.desk.screen(shown, shown !== "idle");
+  }
+
+  /**
+   * `작은 창에서 이어가기` on a Hide & Peek conversation in Hide's window: the small window shows that conversation and
+   * unfolds beside the desk Hide with the keyboard, or, never opened yet, opens as the chord does.
+   */
+  continueIn(thread: number): void {
+    const ask = this.ask;
+    if (!ask || ask.isDestroyed()) return;
+    this.deps.log.event("ask.continue", { thread });
+    ask.webContents.send(ASK_CONTINUE_CHANNEL, thread);
+    if (!this.askOut()) this.toggle();
   }
 
   /** `작은 창에서 보기` on a card over the desk Hide: the small window unfolds beside it with the keyboard. */

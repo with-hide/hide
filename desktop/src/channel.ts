@@ -138,6 +138,8 @@ export const ASK_HOTKEY_CHANNEL = "hide:ask-hotkey";
 export const ASK_HOTKEY_SET_CHANNEL = "hide:ask-hotkey-set";
 export const ASK_HOTKEY_CHOOSE_CHANNEL = "hide:ask-hotkey-choose";
 export const ASK_HOTKEY_PAUSE_CHANNEL = "hide:ask-hotkey-pause";
+/** A Hide & Peek conversation open in the main window, continued in the small window (`작은 창에서 이어가기`). */
+export const ASK_HOTKEY_CONTINUE_CHANNEL = "hide:ask-hotkey-continue";
 
 /**
  * What each released version brought (docs/UI_BEHAVIOR.md, What's new and
@@ -250,6 +252,8 @@ export const ASK_CARD_CHANNEL = "hide-ask:card";
 export const ASK_DRAWN_CHANNEL = "hide-ask:drawn";
 export const ASK_MOVE_CHANNEL = "hide-ask:move";
 export const ASK_ACTIVITY_CHANNEL = "hide-ask:activity";
+/** The host tells the small window which Hide & Peek conversation to show, one the main window asked it to continue. */
+export const ASK_CONTINUE_CHANNEL = "hide-ask:continue";
 
 /**
  * The desk Hide (`desktop/static/desk-hide.html`): its pose, its bubble and where its eyes look, main -> renderer; where

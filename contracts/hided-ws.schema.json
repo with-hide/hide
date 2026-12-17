@@ -1746,6 +1746,7 @@
                 "start": { "$ref": "#/$defs/deskThreadStart" },
                 "continue_with": { "type": "string" },
                 "open": { "type": "boolean" },
+                "new_conversation": { "type": "boolean" },
                 "context": { "type": "string" },
                 "picked": {
                   "type": "object", "additionalProperties": false, "required": ["app", "pid", "window_id", "title"],

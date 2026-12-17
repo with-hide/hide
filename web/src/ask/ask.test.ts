@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ASK_CONTEXT_BYTES, type AskBundle, type AskPicked } from "../hostAsk";
 import { safeName } from "../attachments";
-import { askCall, askKey, bundleFiles, hotkeyActivity, lastExchangeStart, talkFrom, targetWords } from "./ask";
+import { ASK_CONTINUE_MS, askCall, askKey, bundleFiles, hotkeyActivity, lastExchangeStart, pressTalk, talkAbout, talkFrom, targetWords } from "./ask";
 import type { DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
 
 // Mission-156, E1 and E2 (the brief's decisions): ⌘Enter on macOS and Ctrl+Enter elsewhere opens Hide, Esc closes, the
@@ -31,6 +31,13 @@ const update = (over: Partial<AskPicked>): AskPicked => ({ session: "s1", pick: 
 const t = ((words: string, values?: Record<string, unknown>) => (values ? `${words}:${JSON.stringify(values)}` : words)) as never;
 
 describe("askKey", () => {
+  it("starts a new conversation with ⌘N on macOS and Ctrl+N on Windows and Linux", () => {
+    expect(askKey(key({ key: "n", metaKey: true }), "darwin")).toBe("new");
+    expect(askKey(key({ key: "n", ctrlKey: true }), "darwin")).toBeNull();
+    expect(askKey(key({ key: "n", ctrlKey: true }), "win32")).toBe("new");
+    expect(askKey(key({ key: "n", metaKey: true, shiftKey: true }), "darwin")).toBeNull();
+  });
+
   it("opens Hide with ⌘Enter on macOS and Ctrl+Enter on Windows and Linux, never the other modifier", () => {
     expect(askKey(key({ metaKey: true }), "darwin")).toBe("open");
     expect(askKey(key({ ctrlKey: true }), "darwin")).toBeNull();
@@ -101,8 +108,26 @@ describe("one send", () => {
     // The window it was asked over goes with it, the default for `hide app` in that conversation.
     expect(call.send.picked).toEqual({ app: bundle.app.name, pid: bundle.app.pid, window_id: bundle.window.id, title: bundle.window.title });
     expect(call.send).not.toHaveProperty("open");
-    const bare = askCall({ bot: "hide", text: "이어서", bundle: null, stages: [], intent: "k2", open: true });
-    expect(bare.send).toEqual({ bot: "hide", text: "이어서", mentions: [], source: "hotkey", intent: "k2", open: true });
+    const bare = askCall({ bot: "hide", thread: 4, text: "이어서", bundle: null, stages: [], intent: "k2", open: true });
+    expect(bare.send).toEqual({ bot: "hide", thread: 4, text: "이어서", mentions: [], source: "hotkey", intent: "k2", open: true });
+    // With no conversation it asks for a new one, which its message makes.
+    expect(call.send).toMatchObject({ new_conversation: true });
+    expect(call.send).not.toHaveProperty("thread");
+  });
+});
+
+describe("the conversation a press opens", () => {
+  const now = 10 * ASK_CONTINUE_MS;
+  it("continues the conversation that moved last within 30 minutes, else starts a new one with that one to go back to", () => {
+    expect(pressTalk([], now)).toEqual({ thread: null, previous: null });
+    const rows = [{ number: 3, last_at_unix_ms: now - ASK_CONTINUE_MS - 1 }, { number: 5, last_at_unix_ms: now - ASK_CONTINUE_MS + 1 }];
+    expect(pressTalk(rows, now)).toEqual({ thread: 5, previous: null });
+    expect(pressTalk([rows[0]!], now)).toEqual({ thread: null, previous: { thread: 3, just: false } });
+  });
+
+  it("names what a conversation was about by its first picture", () => {
+    expect(talkAbout({ attachments: [{ name: "Mail · 고른 영역.jpg", bytes: 1, path: "p" }] })).toBe("Mail · 고른 영역");
+    expect(talkAbout({ attachments: [] })).toBeNull();
   });
 });
 

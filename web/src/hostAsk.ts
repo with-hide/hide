@@ -320,6 +320,8 @@ export function readAskActivity(value: unknown): AskActivity | null {
 export type HideAskBridge = {
   /** Registers, then asks for the current state, so a page that loads late still gets it. Returns the unsubscribe. */
   onUpdate(listener: (update: AskUpdate) => void): () => void;
+  /** The Hide & Peek conversation Hide's window asked to continue here (`작은 창에서 이어가기`), which the window shows from then. Returns the unsubscribe. */
+  onContinue(listener: (thread: number) => void): () => void;
   /** The page has drawn press `session`, so nothing of an earlier one is left in the window and it may show. */
   drawn(session: string): void;
   /** The question went out: close the overlay and keep the small window for the answer. */

@@ -76,7 +76,7 @@ export function outsideCount(own: Pick<DeskBotThreads, "outside" | "outside_more
 
 export function OutsideTalks({ bot, sources, connections, invites, own, connectable, jobs, presses, actions, onBack, onFold }: {
   bot: ConnectBot;
-  /** The bot's hotkey conversation (`desk_threads.sources`, mission-156). */
+  /** The bot's Hide & Peek conversations (`desk_threads.sources`, mission-156). */
   sources: readonly DeskThreadRow[];
   connections: readonly AccessConnection[];
   invites: readonly AccessInvite[];
@@ -106,7 +106,7 @@ export function OutsideTalks({ bot, sources, connections, invites, own, connecta
       {nothing ? <p className="text-body text-muted-foreground" data-desk-outside-empty="true">{t("externalTools.overview.empty")}</p> : null}
       {groups.map((place) => (
         <OutsideGroup key={`${place.place}:${place.id ?? place.name ?? ""}`} place={place} own={own} actions={actions}>
-          {rows.filter((row) => cameFrom(row, place)).map((row) => <ThreadRow key={row.number} thread={row.number} row={row} jobs={jobs} presses={presses} />)}
+          <PlaceRows rows={rows.filter((row) => cameFrom(row, place))} jobs={jobs} presses={presses} />
         </OutsideGroup>
       ))}
       {pages.state !== "ready" ? <ReadState pages={pages} empty={null} /> : null}
@@ -127,6 +127,27 @@ export function OutsideTalks({ bot, sources, connections, invites, own, connecta
   );
 }
 
+/** How many of a place's threads stand before `N개 더 보기` (Doop `Hide & Peek` › 외부 대화, 04otxqjufW): Hide & Peek's many conversations among them. */
+const PLACE_ROWS = 4;
+
+/** A place's threads, the one that moved last first, the first [`PLACE_ROWS`] and then all of them once asked. */
+function PlaceRows({ rows, jobs, presses }: { rows: readonly DeskThreadRow[]; jobs: Readonly<Record<string, DeskJob>>; presses: ThreadRowPresses }) {
+  const { t } = useInterfaceTranslation();
+  const [all, setAll] = useState(false);
+  const sorted = useMemo(() => [...rows].sort((a, b) => b.last_at_unix_ms - a.last_at_unix_ms), [rows]);
+  const shown = all ? sorted : sorted.slice(0, PLACE_ROWS);
+  return (
+    <>
+      {shown.map((row) => <ThreadRow key={row.number} thread={row.number} row={row} jobs={jobs} presses={presses} />)}
+      {shown.length < sorted.length ? (
+        <Button variant="text" size="inline" className="self-start text-caption text-subtle-foreground" onClick={() => setAll(true)} data-desk-outside-more-rows="true">
+          {t("ask.overview.more", { count: sorted.length - shown.length })}
+        </Button>
+      ) : null}
+    </>
+  );
+}
+
 /** One place's threads under its name with how many came; a live connection's name holds its `⋯`, whose `끊기` ends it at once. */
 function OutsideGroup({ place, own, actions, children }: { place: Place; own: boolean; actions: Actions; children: ReactNode }) {
   const { t, i18n } = useInterfaceTranslation();
@@ -134,8 +155,8 @@ function OutsideGroup({ place, own, actions, children }: { place: Place; own: bo
   const [menu, setMenu] = useState(false);
   const name = place.name ?? t(place.place === "terminal" ? "common.terminal" : "ask.source.hotkey");
   const data = { "data-desk-outside-place": place.place, "data-desk-outside-connection": place.connection?.id };
-  // The hotkey's is one conversation, so it says no number; a connection that has not talked says when it last came by.
-  const count = place.place === "hotkey" ? null : place.threads || null;
+  // A connection that has not talked says when it last came by.
+  const count = place.threads || null;
   const said = count === null && place.connection ? agoText(place.last_at_unix_ms, now, t, requireInterfaceLanguage(i18n.language)) : count;
   if (!place.connection || !own) return <GlanceGroup name={name} end={<span className="shrink-0 tabular-nums">{said}</span>} label={name} {...data}>{children}</GlanceGroup>;
   const { id } = place.connection;

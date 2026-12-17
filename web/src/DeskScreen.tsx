@@ -58,6 +58,7 @@ import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from
 import { outputTrayViews, SessionPrMark, SessionViews } from "./components/desk/output-shelf";
 import { AllThreads } from "./components/desk/all-threads";
 import { botGlance, GlanceCrumb, GlanceLine, GlancePanel } from "./components/desk/glance-panel";
+import { PeekContinueLine } from "./components/desk/peek-continue";
 import { NowGroups } from "./components/desk/glance-now";
 import { AutomationForm } from "./AutomationForm";
 import { AutomationDialog, botAutomations, GlanceAutomations } from "./components/desk/glance-automations";
@@ -648,7 +649,7 @@ function DeskThreadView({ thread, look, actions, room, onThread }: { thread: num
             <OriginQuote message={page.start ?? null} opened={origin.opened_by} bot={face.name} onShow={() => onStart?.()} />
             {page.head.author?.kind === "bot" && page.head.text ? <OpeningWords head={page.head} bot={face.name} /> : null}
           </>
-        ) : null}
+        ) : row?.source === "hotkey" ? <PeekContinueLine row={row} /> : null}
         replies={origin === null}
         posts={posts}
         box={box}
