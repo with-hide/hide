@@ -133,40 +133,6 @@ it("draws the pick as the box's chip and sends nothing on an empty Enter", async
   expect(bridge.endPicking).not.toHaveBeenCalled();
 });
 
-it("draws a picked element chip and sends its element header in context", async () => {
-  await render();
-  const elementBundle: AskBundle = {
-    ...bundle,
-    kind: "element",
-    picked: {
-      ref: "@s1:e2",
-      role: "button",
-      name: "Send",
-      text: "Send",
-      bounds: { screen: [120, 220, 60, 28], window: [120, 220, 60, 28] },
-      fullyVisible: true,
-    },
-    pieces: [{ role: "button", text: "Send", depth: 0, ref: "@s1:e2", bounds: { screen: [120, 220, 60, 28], window: [120, 220, 60, 28] }, visible: true }],
-  };
-  await act(async () =>
-    push({
-      session: "p-el", pick: 0, icon: null, preview: null, maxHeight: 640,
-      picking: true,
-      folded: false,
-      state: "ready",
-      target: { kind: "element", app: "Slack", title: "#general", element: { role: "button", name: "Send", snippet: "Send" } },
-      bundle: elementBundle,
-      failure: null,
-    }),
-  );
-  expect(document.querySelector("[data-ask-target]")?.getAttribute("data-ask-target")).toBe("element");
-  expect(document.querySelector("[data-ask-target-name]")?.textContent).toBe("Slack · Button · Send");
-  await type("What does this button do?");
-  await press("Enter");
-  expect(calls.sends).toHaveLength(1);
-  expect((calls.sends[0] as { context: string }).context).toContain('element: button @s1:e2 "Send"');
-});
-
 it("sends a text-only pick (no image) without staging an empty file list (d2)", async () => {
   await render();
   const textOnly: AskBundle = {

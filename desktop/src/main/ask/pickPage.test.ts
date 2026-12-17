@@ -49,6 +49,7 @@ const state = (session: string, target = [100, 100, 400, 300], extra: Record<str
   platform: "darwin",
   pointer: null as { x: number; y: number } | null,
   choosing: false,
+  shown: true,
   windows: [{ id: "w-1", rect: { x: 100, y: 100, width: 400, height: 300 }, app: "Chat" }],
   target: { kind: "window", windowId: "w-1", rect: { x: target[0], y: target[1], width: target[2], height: target[3] }, tag: "Chat · 앱 전체 · 고름" } as { kind: string; windowId: string; rect: object; tag: string } | null,
   words: { window: "누르면 앱 전체", face: "무엇을 볼까요?" },
@@ -247,7 +248,7 @@ describe("the pick overlay page", () => {
 
     it("before the face may show (macOS, while the screen's picture begins) draws no dim, since it would be in the picture", () => {
       const page = loadPage();
-      page.state(pressed({ choosing: false }));
+      page.state(pressed({ choosing: false, shown: false }));
       expect([dims(page), page.elements.get("face")!.hidden]).toEqual([[], true]);
       page.state(pressed());
       expect(dims(page)).toEqual([[0, 0, 1280, 800]]);
@@ -378,6 +379,7 @@ describe("the pick overlay page", () => {
       platform: "win32",
       coords: scale150,
       pointer: { x: 2000, y: 10 },
+      shown: true,
       choosing: false,
       windows: [win],
       target: { kind: "window", window: win },

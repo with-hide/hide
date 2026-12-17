@@ -56,51 +56,11 @@ describe("targetWords", () => {
     // Windows names a process with its `.exe`, which the chip leaves out.
     expect(targetWords(update({ state: "reading", bundle: null, target: { kind: "window", app: "Aside.exe", title: "" } }), t).name).toBe('ask.target.window:{"app":"Aside"}');
     expect(targetWords(update({ state: "failed", bundle: null, failure: "permission" }), t)).toMatchObject({ detail: "ask.target.failed", reason: "ask.target.permission", next: "settings" });
-    // The element pointed at left the window's list before it was picked: the chip asks to pick again.
-    expect(targetWords(update({ state: "failed", bundle: null, failure: "gone" }), t).detail).toBe("ask.target.gone");
     expect(targetWords(update({ state: "failed", bundle: null, failure: "read" }), t)).toMatchObject({ detail: "ask.target.failed", reason: "ask.target.noText", next: "drag" });
     expect(targetWords(update({ bundle: { ...bundle, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.pictureOnly");
     expect(targetWords(update({ bundle: { ...bundle, image: null, completeness: { ...bundle.completeness, text: "unavailable" } } }), t).detail).toBe("ask.target.failed");
   });
 
-  it("names a picked element by its role and short name or role alone, with a quoted text snippet", () => {
-    const pickedBundle: AskBundle = {
-      ...bundle,
-      kind: "element",
-      region: undefined,
-      picked: {
-        ref: "@s1:e4",
-        role: "button",
-        name: "보내기",
-        text: "보내기",
-        bounds: { screen: [120, 220, 60, 28], window: [20, 120, 60, 28] },
-        fullyVisible: true,
-      },
-    };
-    const named = targetWords(
-      update({
-        target: { kind: "element", app: "Slack", title: "#general", element: { role: "button", name: "보내기", snippet: "보내기" } },
-        bundle: pickedBundle,
-      }),
-      t,
-    );
-    expect(named).toEqual({
-      name: 'ask.target.element:{"app":"Slack","element":"ask.target.elementNamed:{\\"role\\":\\"ask.role.button\\",\\"name\\":\\"보내기\\"}"}',
-      detail: 'ask.target.elementQuote:{"text":"보내기"}',
-    });
-
-    const paragraph = targetWords(
-      update({
-        target: { kind: "element", app: "Aside", title: "Docs", element: { role: "paragraph", name: "", snippet: "다음 주 화요일 7시에 저녁 어때요?" } },
-        bundle: { ...pickedBundle, picked: { ...pickedBundle.picked!, role: "paragraph", name: "", text: "다음 주 화요일 7시에 저녁 어때요?" } },
-      }),
-      t,
-    );
-    expect(paragraph).toEqual({
-      name: 'ask.target.element:{"app":"Aside","element":"ask.role.paragraph"}',
-      detail: 'ask.target.elementQuote:{"text":"다음 주 화요일 7시에 저녁 어때요?"}',
-    });
-  });
 });
 
 describe("one send", () => {

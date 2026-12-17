@@ -797,8 +797,7 @@ export class AskHost {
   /** The chip's words for a target, before anything of it is read. */
   private chip(target: Target): AskTarget {
     const { app_name: app, title } = target.window;
-    if (target.kind !== "element") return { kind: target.kind, app, title };
-    return { kind: "element", app, title, element: { role: target.element.role, name: target.element.named ? target.element.name : "", snippet: target.element.snippet } };
+    return { kind: target.kind, app, title };
   }
 
   /** The pick while its text is still read, with the press's picture of it once that is in. */
@@ -882,13 +881,12 @@ export class AskHost {
       displays: session.displays,
       inFront: inFrontOf(session.windows, target.window.id),
       region: target.kind === "region" ? target.region : undefined,
-      picked: target.kind === "element" ? target.element : undefined,
       image,
       imageState: image ? "captured" : (target.kind === "region" ? session.shots.value : session.pictures.value) === null && process.platform === "darwin" ? "permission" : "failed",
       textState: read.snapshot ? "read" : "unavailable",
     });
     // After the region filter, nothing of the pick may be left (a region of empty desktop): that says nothing either.
-    if (bundle.pieces.length === 0 && bundle.elements.length === 0 && !bundle.focus && !bundle.picked && !bundle.image) {
+    if (bundle.pieces.length === 0 && bundle.elements.length === 0 && !bundle.focus && !bundle.image) {
       this.sendPick(session, window, { state: "failed", target: chip, failure: "read" });
       return;
     }
@@ -902,7 +900,7 @@ export class AskHost {
   /** The press's picture of a pick, null before it is in: a region's is cut from its display's, a window's or an element's from the window's own. */
   private pictureOf(session: Session, target: Target, window: PickWindow): AskImage | null {
     if (target.kind === "region") return session.shots.value ? cropShot(session.shots.value, session.coords.toDip(target.region), session.coords, session.capturedAt) : null;
-    return windowImage(session.pictures.value ?? null, { id: window.id, bounds: session.listed.get(window.id) }, window.bounds, this.pixelsPerUnit(session, window.bounds), session.capturedAt, target.kind === "element" ? target.element.bounds : undefined);
+    return windowImage(session.pictures.value ?? null, { id: window.id, bounds: session.listed.get(window.id) }, window.bounds, this.pixelsPerUnit(session, window.bounds), session.capturedAt);
   }
 
   /** A window's own pixels per bundle unit: 1 on Windows, whose unit is the pixel; its display's scale on macOS, whose unit is the point. */
@@ -1296,8 +1294,9 @@ export class AskHost {
         coords: session.coords,
         pointer: session.pointer,
         choosing: session.place === null && session.face,
+        // The pick shows (the dim) from the press: on macOS once the screen's picture has begun, as the face did.
+        shown: session.face || session.target !== null,
         windows: session.windows ?? [],
-        elementsByWindow: new Map(),
         // An early click has no window to clear yet, so nothing dims for it.
         target: session.early ? session.early.region : session.target,
         cardAbove: session.above,

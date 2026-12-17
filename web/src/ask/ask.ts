@@ -3,7 +3,7 @@
 // the chip says, and what one send carries to the bot's hotkey
 // conversation. The page (`AskApp.tsx`) draws them.
 
-import { askBundleText, askElementLabel, shownAppName, type AskActivity, type AskBundle, type AskPicked } from "../hostAsk";
+import { askBundleText, shownAppName, type AskActivity, type AskBundle, type AskPicked } from "../hostAsk";
 import type { AttachmentInput } from "../attachments";
 import type { DeskThreadCall } from "../deskThreadCall";
 import type { DeskAgentId, DeskItem, DeskThreadAsk, DeskThreadRow } from "../snapshot";
@@ -27,14 +27,8 @@ export function modKey(platform: string): string {
   return platform === "darwin" ? "⌘" : "Ctrl";
 }
 
-const CHIP_SNIPPET_CHARS = 28;
-const clipSnippet = (text: string): string => {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length <= CHIP_SNIPPET_CHARS ? flat : `${flat.slice(0, CHIP_SNIPPET_CHARS - 1)}…`;
-};
-
 /**
- * The chip's words (Doop ②): `<app> · 앱 전체`, `<app> · 고른 영역`, or `<app> · <요소>` (I4), then what was read of it, or
+ * The chip's words (Doop ②): `<app> · 앱 전체` or `<app> · 고른 영역`, then what was read of it, or
  * that nothing was; and why, for the line under the words, with what the operator can do about it (`next`): macOS's
  * settings when Accessibility is missing, or dragging an area of an app that gave nothing.
  */
@@ -42,24 +36,16 @@ export function targetWords(update: AskPicked, t: TFunction<"translation">): { n
   let name: string;
   if (update.target.app === "") {
     name = t("ask.target.area");
-  } else if (update.target.kind === "element" && update.target.element) {
-    name = t("ask.target.element", { app: shownAppName(update.target.app), element: askElementLabel(update.target.element, t) });
   } else {
     name = t(update.target.kind === "region" ? "ask.target.region" : "ask.target.window", { app: shownAppName(update.target.app) });
   }
   if (update.state === "reading") return { name, detail: t("ask.target.reading") };
   if (update.state === "failed" || !update.bundle) {
     if (update.failure === "permission") return { name, detail: t("ask.target.failed"), failed: true, reason: t("ask.target.permission"), next: "settings" };
-    // The element pointed at left the window's list before it was picked: the chip asks to pick again.
-    if (update.failure === "gone") return { name, detail: t("ask.target.gone"), failed: true };
     return { name, detail: t("ask.target.failed"), failed: true, reason: t("ask.target.noText"), next: "drag" };
   }
   // The text could not be read: the picture stands for the window, and with none either nothing was read (review S8).
   if (update.bundle.completeness.text === "unavailable") return update.bundle.image ? { name, detail: t("ask.target.pictureOnly") } : { name, detail: t("ask.target.failed"), failed: true };
-  if (update.target.kind === "element") {
-    const snippet = clipSnippet(update.target.element?.snippet || update.bundle.picked?.text || update.bundle.picked?.name || "");
-    if (snippet) return { name, detail: t("ask.target.elementQuote", { text: snippet }) };
-  }
   const count = update.bundle.pieces.filter((piece) => piece.text.trim() !== "").length;
   // The picture itself says there is one.
   return { name, detail: t("ask.target.read", { count }) };
