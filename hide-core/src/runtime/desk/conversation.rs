@@ -967,7 +967,8 @@ mod tests {
                 .is_some_and(|words| words.contains("never send the invoice")),
             "the room's words, which the seat tells as the room's"
         );
-        opened(&mut runtime, posted.adapter);
+        let seat = runtime.desk.seats.of(post).expect("the post's seat");
+        super::super::tests::opened_in(&mut runtime, seat, posted.adapter);
         runtime.test_seat_report(SeatReport::TurnEnded {
             tag: posted.tag,
             outcome: TurnOutcome::Done,
