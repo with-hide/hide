@@ -243,10 +243,10 @@ pub(super) struct Desk {
     /// true once a message turn in it was answered or the operator restarted
     /// a thread in it (`desk_signed_in`). Only a refusal holds messages
     /// (`desk_login_blocked`). The bar's word for the built-in account is
-    /// this alone, never Hide AI's read, which can be wrong either way: a
-    /// login file can outlive its sign-in, and Hide AI asks in hided's own
-    /// environment, not the account's one the agent runs in. Kept for the run
-    /// only.
+    /// this alone: a sign-in Hide AI checked sets it true
+    /// (`desk_resume_accounts`), and its signed-out read never sets it false,
+    /// since it asks in hided's own environment, not the account's one the
+    /// agent runs in. Kept for the run only.
     sign_in: BTreeMap<(AdapterId, Option<String>), bool>,
     /// Why a read ahead of the operator brought no list, by agent, until a
     /// list comes; never stored, since the next start reads it again.
@@ -8017,8 +8017,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_lists_every_agent_switched_on_in_the_catalog_and_claims_no_sign_in_from_hide_ai()
-    {
+    fn the_bar_lists_every_agent_switched_on_and_hide_ai_never_reads_one_signed_out() {
         let root = tempfile::tempdir().unwrap();
         let (mut runtime, _received) = runtime(root.path());
         // Switched off in Settings › Agents: Grok is left out.
@@ -8041,8 +8040,9 @@ mod tests {
         assert_eq!(
             bar,
             [
-                ("claude", "Claude Code", None),
-                ("codex", "Codex", None),
+                // A sign-in Hide AI checked releases that account's holds.
+                ("claude", "Claude Code", Some(true)),
+                ("codex", "Codex", Some(true)),
                 ("pi", "Pi", None),
                 ("omp", "omp", None),
                 // Hide AI reading it signed out is not its refusal.
@@ -9123,7 +9123,7 @@ mod tests {
                 .find(|agent| agent.id == AdapterId::CODEX)
                 .and_then(|agent| agent.signed_in)
         };
-        assert_eq!(word(&runtime), None);
+        assert_eq!(word(&runtime), Some(true));
         event(&mut runtime, "desk_select", json!({"agent": "codex"}));
         say(&mut runtime, json!({"text": "hi"}));
         let first = sent(&received);
