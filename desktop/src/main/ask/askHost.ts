@@ -1061,15 +1061,28 @@ export class AskHost {
   }
 
   /**
-   * The page says what its conversation does now. While the operator folded the small window the pill says it, and a new
-   * question brings the window back, without the keyboard: the operator may be typing elsewhere.
+   * The page says what its conversation does now. While the operator folded the small window the pill says it; a screen
+   * question unfolds in the pill's place (`pillSpot`), so the same question never stands in two places (Doop page
+   * `Hide & Peek 최종 UI (12-17)`, 03).
    */
   private followActivity(next: AskActivity): void {
-    const before = this.activity;
     this.activity = next;
-    if (!this.folded) return;
-    if (next.asking !== null && next.asking !== before.asking) return this.back(false);
-    this.pill.says(pillState(next));
+    if (this.folded) this.pill.says(pillState(next));
+  }
+
+  /** Where the folded small window's pill stands, which a screen question or the screen in use unfolds from; null while it is not folded. */
+  pillSpot(): Rectangle | null {
+    return this.folded ? this.pill.spot() : null;
+  }
+
+  /** A screen question or the screen in use stands in the pill's place (`true`), or ended and folds back into it (`false`). */
+  pillCovered(covered: boolean): void {
+    this.pill.cover(this.folded && covered);
+  }
+
+  /** `작은 창에서 보기` on what unfolded from the pill: the small window comes back with the keyboard. */
+  unfoldFromPill(): void {
+    if (this.folded) this.back(true);
   }
 
   /** The small window comes back where it was, from the pill (`focus`: the operator pressed it) or for a question. */

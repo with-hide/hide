@@ -238,6 +238,9 @@ if (!app.requestSingleInstanceLock()) {
           settle: (id, allow) => takeover?.settleFromMini(id, allow),
           stop: () => takeover?.stop(),
           expand: () => host.openHideBot(),
+          // While the small window is folded, the mini unfolds from its pill, in its place (Doop `Hide & Peek 최종 UI`, 03).
+          pill: () => ask?.pillSpot() ?? null,
+          small: () => ask?.unfoldFromPill(),
           // A mini gone while a step runs takes its 멈추기 with it: the step stops (review S8).
           gone: () => takeover?.stop(),
           toDip: (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point),
@@ -268,7 +271,10 @@ if (!app.requestSingleInstanceLock()) {
           confirmWords: (confirm) => confirmWords(confirm, language.t, language.language),
           journal: new FinalJournal(path.join(app.getPath("userData"), "ask-final.json"), (code) => log.event("ask.final_journal_failed", { code })),
           ended: (ids) => host.endScreenAsks(ids),
-          show: (view) => shownMini.show(view),
+          show: (view) => {
+            shownMini.show(view);
+            ask?.pillCovered(view.kind !== "idle");
+          },
           log,
         });
         screenControl = takeover;

@@ -68,6 +68,8 @@ export class AskPill {
   private pointer: CardPointer | null = null;
   private state: PillState | null = null;
   private held: Held | null = null;
+  /** A screen question or the screen in use stands in its place (`cover`): it keeps what it says, unseen, until that ends. */
+  private covered = false;
 
   constructor(private readonly deps: AskPillDeps) {
     ipcMain.on(PILL_CARD_CHANNEL, (event, value: unknown) => {
@@ -96,6 +98,32 @@ export class AskPill {
     return this.state !== null && window !== null && !window.isDestroyed() && holds(window.getBounds(), point);
   }
 
+  /** Where the pill's card stands while it is out, shown or covered; null while it is not. */
+  spot(): Rectangle | null {
+    const window = this.window;
+    return this.state !== null && window !== null && !window.isDestroyed() ? cardOf(window.getBounds()) : null;
+  }
+
+  /**
+   * A screen question or the screen in use unfolds in the pill's place (`true`), and the pill goes meanwhile; it folds back
+   * into the pill once that ends (`false`), saying what it said, or what it says by then.
+   */
+  cover(covered: boolean): void {
+    if (this.covered === covered) return;
+    this.covered = covered;
+    const window = this.window;
+    if (this.state === null || !window || window.isDestroyed()) return;
+    if (covered) {
+      this.held?.cancel();
+      this.held = null;
+      window.hide();
+      this.pointer?.rest();
+    } else {
+      this.pointer?.follow();
+      window.showInactive();
+    }
+  }
+
   /** Whether `window` is the pill's: it never keeps the app open (`index.ts`). */
   owns(window: BrowserWindow): boolean {
     return window === this.window;
@@ -110,6 +138,7 @@ export class AskPill {
     // The mini's level: shown this way at `floating`, Windows left it without the topmost style, under Hide's own
     // window, where no press reached it (measured 2026-12-16).
     window.setAlwaysOnTop(true, "screen-saver");
+    if (this.covered) return;
     this.pointer?.follow();
     window.showInactive();
   }
@@ -123,6 +152,7 @@ export class AskPill {
     this.held?.cancel();
     this.held = null;
     this.state = null;
+    this.covered = false;
     const window = this.window;
     if (!window || window.isDestroyed()) return;
     window.webContents.send(PILL_STATE_CHANNEL, null);

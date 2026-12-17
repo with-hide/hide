@@ -15,7 +15,7 @@
 // step, so either answer settles both. A request with no thread (a pane's
 // agent, or a thread that refused the question) is answered here alone.
 
-import { Maximize2Icon } from "lucide-react";
+import { AppWindowIcon, ArrowUpRightIcon, Maximize2Icon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useAppearance } from "../appearance";
 import { HideBotFace } from "../components/bot-mark";
@@ -94,12 +94,18 @@ export type MiniConfirmCardProps = {
   disabled?: boolean;
   onAnswer: (allow: boolean) => void;
   onExpand: () => void;
+  /** Unfolded from the folded small window's pill: `작은 창에서 보기` brings that window back, beside `Hide에서 열기`. */
+  onSmall?: () => void;
   platform: string;
   onCard?: (box: CardBox) => void;
 };
 
-/** A step that is hard to undo, asked once: what and where, everything that goes with it, and the word of what is done. Neither answer is the default. */
-export function MiniConfirmCard({ question, yes, myself, disabled = false, onAnswer, onExpand, platform, onCard }: MiniConfirmCardProps) {
+/**
+ * A step that is hard to undo, asked once: what and where, everything that goes with it, and the word of what is done.
+ * Neither answer is the default. Unfolded from the pill (`onSmall`), it ends in `작은 창에서 보기 · Hide에서 열기` where
+ * the expand arrow stood (Doop page `Hide & Peek 최종 UI (12-17)`, 03 ②).
+ */
+export function MiniConfirmCard({ question, yes, myself, disabled = false, onAnswer, onExpand, onSmall, platform, onCard }: MiniConfirmCardProps) {
   const { t } = useInterfaceTranslation();
   const { line, note, words } = askedParts(question);
   return (
@@ -107,17 +113,25 @@ export function MiniConfirmCard({ question, yes, myself, disabled = false, onAns
       <div className="flex min-w-0 items-start gap-sm" data-mini="confirm">
         <HideBotFace className="size-(--size-control) shrink-0 rounded-md" />
         <p className="min-w-0 flex-1 text-body font-semibold break-keep text-foreground" data-mini-title>{line}</p>
-        <Hint label={t("ask.mini.expand")}>
-          <Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground" aria-label={t("ask.mini.expand")} onClick={onExpand} data-mini-expand>
-            <Maximize2Icon aria-hidden="true" />
-          </Button>
-        </Hint>
+        {onSmall ? null : (
+          <Hint label={t("ask.mini.expand")}>
+            <Button variant="ghost" size="icon-sm" className="shrink-0 text-subtle-foreground" aria-label={t("ask.mini.expand")} onClick={onExpand} data-mini-expand>
+              <Maximize2Icon aria-hidden="true" />
+            </Button>
+          </Hint>
+        )}
       </div>
       <AskedWords note={note} words={words} />
       <div className="flex items-center justify-end gap-xs">
         <Button variant="secondary" size="sm" disabled={disabled} onClick={() => onAnswer(true)} data-mini-allow>{yes}</Button>
         <Button variant="ghost" size="sm" disabled={disabled} onClick={() => onAnswer(false)} data-mini-myself>{myself}</Button>
       </div>
+      {onSmall ? (
+        <div className="flex items-center gap-md border-t border-border pt-sm text-caption" data-mini-pill="true">
+          <Button variant="text" size="inline" className="gap-xs text-caption text-muted-foreground hover:text-foreground" onClick={onSmall} data-mini-small><AppWindowIcon aria-hidden="true" />{t("ask.mini.small")}</Button>
+          <Button variant="text" size="inline" className="gap-xs text-caption text-muted-foreground hover:text-foreground" onClick={onExpand} data-mini-open><ArrowUpRightIcon aria-hidden="true" />{t("ask.keys.open")}</Button>
+        </div>
+      ) : null}
     </WindowCard>
   );
 }
@@ -174,7 +188,8 @@ export function MiniApp({ bridge, platform }: { bridge: HideMiniBridge | null; p
   if (!view || view.kind === "idle") return null;
   return (
     // The card keeps to the corner the host put the window in: the top right on macOS, the bottom right on Windows.
-    <div className={cn("flex h-screen justify-end", !known && "opacity-0", platform === "win32" ? "items-end" : "items-start")}>
+    // Unfolded from the folded small window's pill it grows up from the pill's corner, the bottom right.
+    <div className={cn("flex h-screen justify-end", !known && "opacity-0", platform === "win32" || view.at === "pill" ? "items-end" : "items-start")}>
       {view.kind === "asking" && view.asked === "thread" && view.threadId !== null ? (
         <ThreadMini key={view.id} view={view} thread={view.threadId} bridge={bridge} platform={platform} />
       ) : (
@@ -230,6 +245,7 @@ function MiniBody({ view, card, thread, bridge, platform }: { view: Exclude<Mini
         disabled={sending || !ready}
         onAnswer={(allow) => void answer(allow)}
         onExpand={() => void expand()}
+        onSmall={view.at === "pill" ? () => bridge?.small() : undefined}
       />
     );
   }

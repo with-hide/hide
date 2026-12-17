@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { MINI_WINDOW } from "../../../../../web/src/ask/hostMini";
 import { CardPointer } from "../cardPointer";
-import { miniBounds, miniUnder, miniUrl } from "./placement";
+import { miniAtPill, miniBounds, miniUnder, miniUrl } from "./placement";
 
 const area = { x: 0, y: 25, width: 1512, height: 920 };
 
@@ -43,4 +43,12 @@ it("loads the shell's page with mini=1, keeping the token in the hash, for one o
   expect(Object.fromEntries(url.searchParams)).toEqual({ mini: "1", lang: "ko", host: "electron", platform: "darwin" });
   expect(url.hash).toBe("#token=abc");
   expect(miniUrl("http://127.0.0.1:4000/", "tlh", "darwin")).toBeNull();
+});
+
+it("unfolds from the folded small window's pill, its card's bottom right at the pill's, kept on the work area", () => {
+  const pill = { x: 1236, y: 897, width: 264, height: 36 };
+  expect(card(miniAtPill(pill, area))).toEqual({ x: 1500 - MINI_WINDOW.width, y: 933 - MINI_WINDOW.height, width: MINI_WINDOW.width, height: MINI_WINDOW.height });
+  expect(card(miniAtPill(pill, area, true))).toEqual({ x: 1500 - MINI_WINDOW.width, y: 933 - MINI_WINDOW.confirmHeight, width: MINI_WINDOW.width, height: MINI_WINDOW.confirmHeight });
+  // A pill dragged to the top left keeps the card on the screen.
+  expect(card(miniAtPill({ x: 0, y: 25, width: 264, height: 36 }, area))).toMatchObject({ x: 0, y: 25 });
 });

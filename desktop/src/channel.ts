@@ -273,6 +273,7 @@ export const MINI_SETTLE_CHANNEL = "hide-mini:settle";
 export const MINI_STOP_CHANNEL = "hide-mini:stop";
 export const MINI_CARD_CHANNEL = "hide-mini:card";
 export const MINI_EXPAND_CHANNEL = "hide-mini:expand";
+export const MINI_SMALL_CHANNEL = "hide-mini:small";
 export const MINI_SHOWN_CHANNEL = "hide-mini:shown";
 
 /**

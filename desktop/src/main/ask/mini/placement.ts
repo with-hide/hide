@@ -15,6 +15,18 @@ export function miniBounds(platform: NodeJS.Platform, workArea: Rectangle, tall 
   return windowOf({ x: Math.round(Math.max(workArea.x, x)), y: Math.round(Math.max(workArea.y, y)), width, height });
 }
 
+/**
+ * The mini unfolded from the folded small window's pill (Doop page `Hide & Peek 최종 UI (12-17)`, 03): its card's bottom
+ * right at the pill's, growing up and left from there, kept on `workArea`; the room for its shadow may reach past it.
+ */
+export function miniAtPill(pill: Rectangle, workArea: Rectangle, tall = false): Rectangle {
+  const width = Math.min(MINI_WINDOW.width, workArea.width);
+  const height = Math.min(tall ? MINI_WINDOW.confirmHeight : MINI_WINDOW.height, workArea.height);
+  const x = Math.min(Math.max(pill.x + pill.width - width, workArea.x), workArea.x + workArea.width - width);
+  const y = Math.min(Math.max(pill.y + pill.height - height, workArea.y), workArea.y + workArea.height - height);
+  return windowOf({ x: Math.round(x), y: Math.round(y), width, height });
+}
+
 /** The mini's address: the daemon URL with its token kept in the hash, `mini=1`, the language and the OS; null for a language that is not one of the four. */
 export function miniUrl(daemonUrl: string, language: unknown, platform: string): string | null {
   if (!isInterfaceLanguage(language)) return null;

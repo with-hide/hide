@@ -155,7 +155,7 @@ function setup(stops: { places?: string; reader?: () => Promise<void>; frames?: 
     keepBehind: (window) => void world.keptBehind.push(String(((window as unknown as FakeWindow).options.webPreferences as { preload?: string }).preload).replace("/app/dist/", "")),
   });
   const ask = () => world.windows.find((window) => String(window.options.webPreferences && (window.options.webPreferences as { preload: string }).preload).endsWith("ask-preload.js"))!;
-  const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { state: string; pick: number; folded: boolean; picking: boolean; target: { app: string; kind: string } | null; bundle: { pieces: { text: string }[] } | null });
+  const updates = () => ask().sent.filter(([channel]) => channel === ASK_UPDATE_CHANNEL).map(([, update]) => update as { session: string; state: string; pick: number; folded: boolean; picking: boolean; target: { app: string; kind: string } | null; bundle: { pieces: { text: string }[] } | null });
   const overlay = () => world.windows.filter((window) => String((window.options.webPreferences as { preload?: string }).preload).endsWith("pick-preload.js") && !window.destroyed).at(-1)!;
   const drawn = () => overlay().sent.filter(([channel]) => channel === PICK_STATE_CHANNEL).map(([, state]) => state as { windows: unknown[]; target: { kind: string; windowId: string } | null; pointer: unknown });
   // A click names the window the overlay outlined there, as the page sends it.
@@ -1099,21 +1099,24 @@ describe("folding the small window into its pill, and closing it", () => {
     host.cool();
   });
 
-  it("brings the window back without the keyboard for a question, and with it for a press on the pill, which moves without bringing it back when dragged", async () => {
+  // Doop page `Hide & Peek 최종 UI (12-17)`, 03: one thing floats; a screen question unfolds in the pill's place.
+  it("keeps the window folded for a question, gives the pill's place to a screen question, and brings the window back for a press on the pill, which moves without bringing it back when dragged", async () => {
     const { host, click, activity, fold, endPicking, ask } = setup({ focus: true });
     await host.press();
     click(300, 300, "w-1");
     endPicking();
     activity(true);
+    expect(host.pillSpot()).toBeNull();
     fold();
     expect(ask().visible).toBe(false);
     activity(true, "desk:4:9");
-    expect([ask().visible, ask().focused, ask().opacity, pill()!.visible]).toEqual([true, false, 1, false]);
-    expect([ask().onTop, ask().level]).toEqual([true, "screen-saver"]);
-    // Folded again, the same question does not bring it back twice: the pill says it waits.
-    fold();
-    activity(true, "desk:4:9");
     expect([ask().visible, said()]).toEqual([false, expect.objectContaining({ state: "asking", words: "native.pill.asking" })]);
+    // A screen question stands where the pill stood, which goes meanwhile and folds back once it ends.
+    expect(host.pillSpot()).toEqual(cardOf(pill()!.bounds));
+    host.pillCovered(true);
+    expect(pill()!.visible).toBe(false);
+    host.pillCovered(false);
+    expect([pill()!.visible, ask().visible]).toEqual([true, false]);
     world.cursor = { x: 1600, y: 1080 };
     world.ipc.get(PILL_PRESS_CHANNEL)!(pillEvent(), "start");
     world.cursor = { x: 800, y: 500 };
@@ -1125,17 +1128,15 @@ describe("folding the small window into its pill, and closing it", () => {
     host.cool();
   });
 
-  it("brings the window back on Windows without the keyboard for a question, restoring it from minimized", async () => {
+  it("keeps the window minimized on Windows for a question, the pill saying it asks", async () => {
     await onPlatform("win32", async () => {
       const { host, click, activity, fold, ask } = setup({ focus: true });
       await host.press();
       click(300, 300, "w-1");
       activity(true);
       fold();
-      expect(ask().minimized).toBe(true);
-      world.steps = [];
       activity(true, "desk:4:9");
-      expect([ask().visible, ask().minimized, ask().focused, world.steps.includes("focus")]).toEqual([true, false, false, false]);
+      expect([ask().minimized, said()]).toEqual([true, expect.objectContaining({ state: "asking" })]);
       host.cool();
     });
   });
@@ -1252,14 +1253,14 @@ describe("the small window held, hidden or brought back", () => {
     host.cool();
   });
 
-  it("comes back for a question with its conversation and no pick, a pick under way cancelled with the window", async () => {
+  it("comes back from its pill with its conversation and no pick, a pick under way cancelled with the window", async () => {
     const { host, click, activity, fold, updates } = setup();
     await host.press();
     click(300, 300, "w-1");
     expect(updates().at(-1)).toMatchObject({ state: "reading" });
     activity(true);
     fold();
-    activity(true, "desk:4:9");
+    host.unfoldFromPill();
     expect(updates().at(-1)).toMatchObject({ state: "choosing", target: null, folded: false, picking: false, bundle: null });
     host.cool();
   });
