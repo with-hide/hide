@@ -157,7 +157,7 @@ impl Runtime {
             "kind": "desk.switch_chosen",
             "thread": thread,
             "agent": agent.as_str(),
-            "from": line.agent.map(AdapterId::as_str),
+            "from": line.agent.as_ref().map(AdapterId::as_str),
         }));
         line.switch = Some(pick);
         self.desk.threads.changed(thread);
