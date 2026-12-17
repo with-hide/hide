@@ -94,9 +94,15 @@ describe("the connections scene", () => {
     ]);
   });
 
-  it("puts the AI's answer on its own line under the question it read, never on top of it", async () => {
+  it("stands Pickle, Muse and Claude Duet outside Hide, each with its app icon, and puts Pickle's answer on its own line under the question it read", async () => {
     const scene = await draw("connections", 4_500);
-    const [question, answer] = [...scene.querySelectorAll<SVGTextElement>("[data-scene-ai-line]")];
+    const assistants = [...scene.querySelectorAll<SVGGElement>("[data-scene-assistant]")];
+    expect(assistants.map((one) => [one.dataset.sceneAssistant, one.textContent, one.querySelector("img") !== null])).toEqual([
+      ["muse", "Muse", true],
+      ["claude-duet", "Claude Duet", true],
+      ["pickle", "PickleWhich stocks first?Chips first", true],
+    ]);
+    const [question, answer] = [...scene.querySelectorAll<SVGTextElement>('[data-scene-assistant="pickle"] [data-scene-ai-line]')];
     expect([question!.dataset.sceneAiLine, answer!.dataset.sceneAiLine]).toEqual(["question", "answer"]);
     expect(Number(answer!.getAttribute("y"))).toBeGreaterThan(Number(question!.getAttribute("y")));
   });

@@ -1,6 +1,7 @@
-// `봇 연결 · 이 봇하고만`: the AI outside Hide hands the 투자 bot work;
-// the bot lights up and puts an agent to work under it; the work raises a
-// question, which travels back and shows in the AI's box, since a bot
+// `봇 연결 · 이 봇하고만`: AI assistants outside Hide (Pickle, Muse, Claude
+// Duet, each with its own app icon) stand on the outside side, and Pickle hands
+// the 투자 bot work; the bot lights up and puts an agent to work under it; the
+// work raises a question, which travels back and shows in Pickle's box, since a bot
 // connection reads the bot's thread and answers its questions (`hide bot read
 // --wait` ends at `question`, `hide bot reply` answers the card; approvals
 // stay the operator's); the AI's short answer goes back in, on its own line
@@ -14,6 +15,9 @@ import { LABEL } from "../../settings/DeviceWays";
 import "../../settings/deviceWays.css";
 import { BotFace, type DeskBotFaceOf } from "../bot-mark";
 import { StatusMark } from "../status-mark";
+import claudeDuetIcon from "./claude-duet.png";
+import museIcon from "./muse.png";
+import pickleIcon from "./pickle.png";
 import { SCENE_CSS, STAGE_SHAPE, type SceneProps } from "./scene";
 
 /** One loop, in ms: from handing over work to answering. */
@@ -34,6 +38,15 @@ export const CONNECTIONS_STILL_MS = 4_500;
 const WIRE = { from: 120, to: 236, y: 98 };
 const RUN = WIRE.to - WIRE.from;
 type Translate = ReturnType<typeof useInterfaceTranslation>["t"];
+/**
+ * The outside assistants the bot connection works with, each its App Store icon at 128 px (retrieved 2026-12-18:
+ * Pickle, Inc.'s 피클, Meta's Muse, Anthropic's Claude Duet), named as each product names itself: Pickle's name is
+ * a word of the catalog, since it reads 피클 in Korean; Muse and Claude Duet read the same in every language.
+ */
+const OTHERS = [
+  { id: "muse", name: "Muse", icon: museIcon, y: 34 },
+  { id: "claude-duet", name: "Claude Duet", icon: claudeDuetIcon, y: 142 },
+] as const;
 type Message = { words: string; way: "in" | "back"; at: number };
 
 /** What the wire carries, in order: each message's words, its way, and when it sets off. */
@@ -69,7 +82,7 @@ export function ConnectionsScene({ at, name = "connections" }: SceneProps & { na
   const list = useMemo(() => messages(t), [t]);
   const wire = onWire(list, at);
   const travelling = wire && at < wire.at + TRAVEL ? wire : null;
-  // The AI's box under its name: the bot's question once it arrives, and from the reply its answer on its own line below, the question dimmed; never one on top of the other.
+  // Pickle's box under its icon and name: the bot's question once it arrives, and from the reply its answer on its own line below, the question dimmed; never one on top of the other.
   const asked = at >= ASKED && at < GOES_ON;
   const answered = asked && at >= REPLY;
   return (
@@ -81,14 +94,21 @@ export function ConnectionsScene({ at, name = "connections" }: SceneProps & { na
         {t("whatsNewScene.connections.onlyBot")}
       </p>
       <svg viewBox="0 0 416 240" className="min-h-0 w-full flex-1" data-scene-picture="bot">
-        {/* The AI outside Hide, under its name the question it reads, then its answer on the line below. */}
-        <g data-scene-ai="true">
+        {/* The assistants outside Hide: Pickle, wired to the bot, in its box, with under its name the question it reads, then its answer on the line below; Muse above it and Claude Duet below. */}
+        {OTHERS.map((other) => (
+          <g key={other.id} data-scene-assistant={other.id}>
+            <Placed x={25} y={other.y} scale={1}><AppIcon src={other.icon} /></Placed>
+            <text className="dw-label" x="52" y={other.y + 14} fontSize={LABEL}>{other.name}</text>
+          </g>
+        ))}
+        <g data-scene-assistant="pickle" data-scene-ai="true">
           <rect className="dw-frame" x="16" y="62" width="100" height="72" rx="10" strokeWidth="1.3" />
-          <text className="dw-name" x="66" y={asked ? 84 : 102.5} textAnchor="middle" fontSize={LABEL * 1.3}>{t("whatsNewScene.connections.ai")}</text>
+          <Placed x={24} y={asked ? 69 : 87} scale={1.1}><AppIcon src={pickleIcon} /></Placed>
+          <text className="dw-name" x="52" y={asked ? 84.5 : 102.5} fontSize={LABEL * 1.3}>{t("whatsNewScene.connections.pickle")}</text>
           {asked ? <text key="question" className={cn("wns-fade", answered ? "dw-label" : "dw-name")} x="66" y="104" textAnchor="middle" fontSize={LABEL * 0.8} data-scene-ai-line="question">{t("whatsNewScene.connections.question")}</text> : null}
           {answered ? <text key="answer" className="dw-name wns-fade" x="66" y="120" textAnchor="middle" fontSize={LABEL * 0.8} data-scene-ai-line="answer">{t("whatsNewScene.connections.answer")}</text> : null}
         </g>
-        <text className="dw-label" x="66" y="150" textAnchor="middle" fontSize={LABEL}>{t("externalTools.dialog.outside")}</text>
+        <text className="dw-label" x="66" y="210" textAnchor="middle" fontSize={LABEL}>{t("externalTools.dialog.outside")}</text>
         {/* The wire, the words it carries, and the dot carrying them. */}
         <line className="wnsc-wire" x1={WIRE.from} y1={WIRE.y} x2={WIRE.to} y2={WIRE.y} strokeWidth="1.2" />
         {wire ? (
@@ -133,6 +153,11 @@ function AtWork({ x, y }: { x: number; y: number }) {
       <div className="flex size-full items-center justify-center"><StatusMark mark="going" /></div>
     </foreignObject>
   );
+}
+
+/** An outside assistant's app icon, rounded as the bot's face is (`BotFace` at `row`). */
+function AppIcon({ src }: { src: string }) {
+  return <img src={src} alt="" className="size-(--size-icon-lg) rounded-sm" draggable={false} />;
 }
 
 /** A screen part placed in the drawing at (x, y), 20 units square before `scale`, as the picture places the bot's face. */
