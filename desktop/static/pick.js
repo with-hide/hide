@@ -114,9 +114,10 @@ function draw() {
   placeTargetTag(here ? picked : null);
 }
 
-/** The window under a point, front to back: what the label names there, and a click picks. */
+/** The window under a point, front to back: what the label names there, and a click picks; none over one of Hide's own, which covers what is behind it. */
 function windowAt(x, y) {
-  return state.windows.find((window) => holds(window.rect, x, y)) || null;
+  const hit = state.windows.find((window) => holds(window.rect, x, y));
+  return hit && !hit.own ? hit : null;
 }
 
 function screenPoint(event) {

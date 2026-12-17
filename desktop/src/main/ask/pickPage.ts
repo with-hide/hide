@@ -17,6 +17,8 @@ export type OverlayWindow = {
   id: string;
   rect: Rectangle;
   app: string;
+  /** One of Hide's own: it covers what stands behind it, and the pointer over it names and picks nothing. */
+  own?: true;
 };
 
 /** What the pointer's label shows of one window: its picture at the press and its app's icon, as `data:` URLs, each null until it is in. */
@@ -80,7 +82,7 @@ export function buildOverlayState(input: {
     platform,
     pointer: holds(display, pointer) ? pointer : null,
     shown,
-    windows: windows.map((window) => ({ id: window.id, rect: coords.toDip(window.bounds), app: window.app_name })),
+    windows: windows.map((window) => ({ id: window.id, rect: coords.toDip(window.bounds), app: window.app_name, ...(window.own ? { own: true as const } : {}) })),
     looks: Object.fromEntries(looks),
     target: target && overlayTarget(target, cardAbove, coords, t),
     words: { picked: t("native.pick.picked") },

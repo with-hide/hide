@@ -44,6 +44,7 @@ vi.mock("electron", () => {
     setVisibleOnAllWorkspaces() {}
     ignoring: unknown[] = [];
     page: Record<string, (...args: unknown[]) => void> = {};
+    getMediaSourceId() { return `window:${this.options.focusable === false ? 71 : 72}:0`; }
     getNativeWindowHandle() {
       const handle = Buffer.alloc(8);
       handle.writeBigUInt64LE(this.options.focusable === false ? 71n : 72n);

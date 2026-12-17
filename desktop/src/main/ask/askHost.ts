@@ -325,6 +325,21 @@ export class AskHost {
     return window === this.ask || this.pill.owns(window);
   }
 
+  /**
+   * The ids of Hide's windows a person sees as Hide (the main window, the screen mini), in the list's terms: the
+   * capturer's window number, which is the list's on macOS (CoreGraphics) and on Windows (the handle). The overlay, the
+   * small window and its pill are left out: the pointer is never over them where a pick is made.
+   */
+  private shownAsHide(): Set<string> {
+    const ids = new Set<string>();
+    for (const window of BrowserWindow.getAllWindows()) {
+      if (window.isDestroyed() || window === this.ask || this.pill.owns(window) || this.overlays.some((overlay) => overlay.window === window)) continue;
+      const number = /^window:(\d+):/.exec(window.getMediaSourceId())?.[1];
+      if (number) ids.add(`w-${number}`);
+    }
+    return ids;
+  }
+
   /** Windows keeps one click-through window per display between picks. During a pick it takes the mouse. */
   passesMouse(window: AdWindow): boolean {
     return process.platform === "win32" && !this.session && window.pid === process.pid &&
@@ -439,7 +454,7 @@ export class AskHost {
       return;
     }
     if (this.session !== session) return;
-    const all = pickable(listed, process.pid);
+    const all = pickable(listed, process.pid, this.shownAsHide());
     const windows = all.slice(0, MAX_WINDOWS);
     session.windows = windows;
     session.listed = new Map(windows.map((window) => [window.id, window.bounds]));
