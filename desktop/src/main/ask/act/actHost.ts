@@ -342,7 +342,7 @@ const replacesText = (held: { words: string } | { count: number }): ActResult =>
   return refused(
     "replaces_text",
     `The box already holds words that Hide did not write${what}; Hide writes only into an empty box unless told to add after them or replace them`,
-    "If what the operator asked already says to add after what is there or to replace it (a new search, an address, \"change it to\"), run the same fill with `--append` or `--replace`; otherwise ask them once which (`hide thread ask` with `--option` answers in a Hide Bot thread) and run the fill again the way they chose",
+    "If what the operator asked already says to add after what is there or to replace it (a new search, an address, \"change it to\"), run `hide app fill` on that box with `--append` or `--replace`; otherwise ask them once which (`hide thread ask` with `--option` answers in a Hide Bot thread) and run the fill the way they chose",
   );
 };
 
@@ -1579,8 +1579,10 @@ export class ActHost {
     const { session, node, held: first0 } = found;
     // A box that does not tell what it holds is written by its own count: only empty, unless the operator said to add after or replace what is there.
     if (first0.adds) return this.writeSilent("fill", session, node, first0, asked, how === "replace" ? "all" : how === "append" ? "end" : "empty", request);
+    // A password box shows nothing of what it holds, so nothing is added after it.
+    if (how === "append" && first0.secret) return refused("read_failed", "A password box shows nothing of what it holds, so nothing is added after its words", "Run the fill without `--append`, which writes the box whole, if that is what the operator asked");
     // Added after the words there: the whole box is then those words and the new ones.
-    const text = how === "append" && !first0.secret ? `${first0.text}${asked}` : asked;
+    const text = how === "append" ? `${first0.text}${asked}` : asked;
     const { window } = session;
     const ref = node.ref_id!;
     const id = request.conversationId;
@@ -2104,6 +2106,8 @@ export class ActHost {
     const typed = normalizeFieldValue(text);
     // Typed words are Hide's alone only where the box was empty or held Hide's own words.
     const owned = beforeText === "" || this.mine(request, session, node, held.text);
+    // Words a person wrote there are theirs: typed words go after them only as `fill --append`, once the operator said so.
+    if (!owned) return replacesText({ words: held.text });
     const attempts: ActStepAttempt[] = [];
     const typedJudge = async (after: ReadSession): Promise<string | null> => {
       const now = await this.wordsNow(after, node);
