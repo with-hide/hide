@@ -9037,19 +9037,12 @@ pub struct AgentDefinitionsSnapshot {
     /// and is drawn with the neutral mark.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub logos: std::collections::BTreeMap<String, String>,
-    /// The files 빼기 moved aside, the newest first, as the last folder read
-    /// found them, each listed with 되돌리기, which outlasts a restart: at
-    /// most 64, `set_aside_total` counting them all.
-    pub set_aside: Vec<SetAsideSnapshot>,
+    /// The names of the files 빼기 moved aside into `~/.hide/agents/removed`,
+    /// one per name, the newest first, as the last folder read found them,
+    /// each listed with 되돌리기, which outlasts a restart: at most 64,
+    /// `set_aside_total` counting them all.
+    pub set_aside: Vec<String>,
     pub set_aside_total: usize,
-}
-
-/// A file 빼기 moved aside: where it is kept in `~/.hide/agents/removed`,
-/// `<file>` or `<n>/<file>`, and the name it goes back under.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
-pub struct SetAsideSnapshot {
-    pub kept: String,
-    pub file: String,
 }
 
 /// One agent a definition file adds, as Settings › Agents lists it.

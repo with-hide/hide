@@ -3,7 +3,7 @@ import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import { agentLogo, monogram } from "./agentLogos";
+import { agentLogo } from "./agentLogos";
 import { appliedAgents, selection, tileSwitchable } from "./agentOnboardingRules";
 import { AgentLogo } from "./components/agent-logo";
 import type { KitAgent } from "./snapshot";
@@ -34,26 +34,17 @@ describe("the first-run agent choice", () => {
     expect(appliedAgents(agents, new Set(["claude-code", "codex", "antigravity"]))).toEqual([]);
   });
 
-  it("draws every mark the logo manifest lists, in whatever format it is bundled, and a monogram for the rest", () => {
+  it("draws every mark the logo manifest lists, in whatever format it is bundled", () => {
     type Entry = { id: string };
-    const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "assets/agents/manifest.json"), "utf8")) as Record<"logos" | "existing" | "monogram", Entry[]>;
+    const manifest = JSON.parse(fs.readFileSync(path.resolve(__dirname, "assets/agents/manifest.json"), "utf8")) as Record<"logos" | "existing", Entry[]>;
     const drawn = [...manifest.logos, ...manifest.existing].map(({ id }) => id);
     expect(drawn.filter((id) => agentLogo(id) === null)).toEqual([]);
-    expect(manifest.monogram.filter(({ id }) => agentLogo(id) !== null)).toEqual([]);
   });
 
   it("draws the neutral mark for an agent Hide has no adapter for, never an invented logo or made-up initials (mission-164)", () => {
-    const markup = renderToStaticMarkup(createElement(AgentLogo, { agent: "no-such-agent", label: "No Such Agent" }));
+    const markup = renderToStaticMarkup(createElement(AgentLogo, { agent: "no-such-agent" }));
     expect(markup).toContain('data-agent-mark="neutral"');
     expect(markup).toContain("&gt;_");
-    expect(markup).not.toContain("data-agent-monogram");
     expect(markup).not.toContain("<img");
-  });
-
-  it("makes a monogram from a name without drawing anything", () => {
-    expect(monogram("Gemini CLI")).toBe("GC");
-    expect(monogram("Kiro")).toBe("KI");
-    expect(monogram("Factory Droid")).toBe("FD");
-    expect(monogram("")).toBe("?");
   });
 });

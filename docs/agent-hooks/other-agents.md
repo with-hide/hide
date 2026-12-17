@@ -73,7 +73,7 @@ Then add it in this order.
 Each line says what to add, where, and the check that fails while it is missing; "no check" marks what only a person can see.
 `python3 -m unittest scripts/tests/test_agent_journey_contract.py` reads every piece a script or a guide holds and names, in one verdict per agent, all it still lacks; the lines below call it the journey contract.
 
-1. Vendor facts: the page that names the skills folder and the program the installer puts down, and a published mark (`docs/BRAND.md`) or a monogram; no check, so the row's `doc_url` cites that page.
+1. Vendor facts: the page that names the skills folder and the program the installer puts down, and a published mark (`docs/BRAND.md`), which `scripts/check-agent-logos.mjs` requires of every built-in agent; the page has no check, so the row's `doc_url` cites it.
    Note its ACP server too, from the registry or the CLI's help, in [ACP servers](#acp-servers); no check.
 2. Declaration: an `AgentId` variant and one row of `ADAPTERS` in `hide-agent-adapter/src/declarations.rs`, with a canonical id that stays stable across records, hook commands and device reports, and the aliases on the row; the compiler and `declarations_match_independent_support_samples`.
    Its definition file's `[account]` names its account's places and the variables that move them ([ARCHITECTURE.md, Agent profiles and accounts](../ARCHITECTURE.md#agent-profiles-and-accounts)); every reader and installer of those places asks `hide_agent_adapter::resolve`; the definition reader, `hide-agent-adapter/tests/it/account.rs` and `scripts/check-agent-folders.sh`.

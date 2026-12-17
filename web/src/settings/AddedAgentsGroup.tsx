@@ -71,9 +71,9 @@ export function AddedAgentsGroup({ device, actions }: { device: Device; actions:
             summary={(definitions.set_aside_total ?? 0) > setAside.length ? t("agents.added.setAsideMore", { count: (definitions.set_aside_total ?? 0) - setAside.length }) : undefined}
             data-agents-set-aside="true"
           >
-            {setAside.map((one) => (
-              <Row key={one.kept} label={<span className="font-mono">{one.file}</span>} data-agents-set-aside-row={one.kept}>
-                <Button variant="secondary" size="sm" onClick={() => { act(); actions.restoreAgentDefinition(one.kept); }} data-agents-restore={one.kept}>
+            {setAside.map((file) => (
+              <Row key={file} label={<span className="font-mono">{file}</span>} data-agents-set-aside-row={file}>
+                <Button variant="secondary" size="sm" onClick={() => { act(); actions.restoreAgentDefinition(file); }} data-agents-restore={file}>
                   {t("agents.added.restore")}
                 </Button>
               </Row>
@@ -115,7 +115,7 @@ function AddedAgentRow({ row, device, actions, onAct }: { row: AddedRow; device:
       label={
         <span className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs">
           <span className="flex min-w-0 items-center gap-sm">
-            {agent ? <AgentLogo agent={agent.id} label={agent.name} /> : <AgentLogo agent={`file:${name}`} label={name} />}
+            {agent ? <AgentLogo agent={agent.id} /> : <AgentLogo agent={`file:${name}`} />}
             <span className={agent ? "min-w-0 truncate font-semibold" : "min-w-0 truncate font-mono"}>{name}</span>
           </span>
           {state?.kind === "talk" ? (

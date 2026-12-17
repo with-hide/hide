@@ -55,7 +55,7 @@ export function RunSummary({ automation, run, going, actions, pressable }: { aut
           <span className={cn("truncate text-subhead font-semibold", shown.tone === "failed" && "text-destructive")} title={headline}>{headline}</span>
           <span className="flex min-w-0 flex-wrap items-center gap-x-md gap-y-xxs text-caption text-muted-foreground">
             <span className="tabular-nums">{when} · {how}</span>
-            <span className="flex min-w-0 items-center gap-xxs"><AgentLogo agent={automation.agent.kind} label={agentProductName(automation.agent.kind)} /><span className="truncate">{agent}</span></span>
+            <span className="flex min-w-0 items-center gap-xxs"><AgentLogo agent={automation.agent.kind} /><span className="truncate">{agent}</span></span>
           </span>
         </div>
       </div>

@@ -1547,11 +1547,11 @@ pub(super) struct AgentDefinitionRemovePayload {
     pub(super) file: String,
 }
 
-/// 되돌리기 on a file 빼기 kept aside as `kept`: it goes back under its own
-/// name.
+/// 되돌리기 on the file 빼기 kept aside under the name `file`: it goes back
+/// into the agent folder.
 #[derive(Debug, Deserialize)]
 pub(super) struct AgentDefinitionRestorePayload {
-    pub(super) kept: String,
+    pub(super) file: String,
 }
 
 /// 다시 시험 on an agent a definition file adds, by its kind.
@@ -2933,7 +2933,7 @@ impl Runtime {
                 self.request_agent_definition_remove(&payload.file)
             }
             Event::AgentDefinitionRestore(payload) => {
-                self.request_agent_definition_restore(&payload.kept)
+                self.request_agent_definition_restore(&payload.file)
             }
             Event::AgentAddedTest(payload) => self.request_added_agent_test(&payload.agent),
             Event::MachineProfilesList(_) => self.request_machine_profiles(),

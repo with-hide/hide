@@ -1,7 +1,8 @@
 // The logos every surface draws, by adapter id: the first-run grid, Settings,
 // Hide AI and the AgentMark on each pane, tab and row. Every file is listed in
-// `assets/agents/manifest.json` with its source and licence note, and an
-// agent with none draws a monogram (`scripts/check-agent-logos.mjs`).
+// `assets/agents/manifest.json` with its source and licence note, and every
+// built-in agent has one (`scripts/check-agent-logos.mjs`); an agent with none
+// draws the neutral `>_` mark.
 import { agentAdapter, agentProductName } from "./agentAdapters";
 import claudeMark from "./assets/agent-claude.png";
 import codexMark from "./assets/agent-codex.png";
@@ -26,7 +27,7 @@ export function setAddedLogos(logos: Readonly<Record<string, string>> | undefine
   added = new Map(Object.entries(logos ?? {}));
 }
 
-/** The bundled logo of an agent, or the picture its definition file names; null when the tile draws a monogram, or the neutral mark for an agent with no adapter. */
+/** The bundled logo of an agent, or the picture its definition file names; null for an agent with none, which draws the neutral `>_` mark. */
 export function agentLogo(id: string): string | null {
   const adapter = agentAdapter(id);
   return adapter ? (LOGOS[adapter.logo_id] ?? null) : (added.get(id) ?? LOGOS[id] ?? null);
@@ -35,9 +36,9 @@ export function agentLogo(id: string): string | null {
 /**
  * The agent an engine kind names, with its logo, for the mark on a pane, tab or
  * row; `logo` is null for an agent with no bundled mark, which draws the
- * monogram of `label` (design 10). Null for a plain shell and for a kind Hide
- * does not support, which draw the neutral mark: a retained history logo
- * does not make its name an active agent.
+ * neutral mark (design 10). Null for a plain shell and for a kind Hide does
+ * not support, which draw the neutral mark too: a retained history logo does
+ * not make its name an active agent.
  */
 export function agentMarkOf(kind: string | null | undefined): { id: string; logo: string | null; label: string; plated: boolean } | null {
   const adapter = agentAdapter(kind ?? "");
@@ -46,11 +47,4 @@ export function agentMarkOf(kind: string | null | undefined): { id: string; logo
   if (!adapter) return picture && kind ? { id: kind, logo: picture, label: kind, plated: false } : null;
   const logo = LOGOS[adapter.logo_id] ?? null;
   return { id: adapter.agent_cli, logo, label: agentProductName(kind ?? ""), plated: logo !== null && PLATED.has(adapter.logo_id) };
-}
-
-/** Up to two letters of a name: the monogram of an agent with no logo. */
-export function monogram(label: string): string {
-  const words = label.split(/[\s-]+/).filter(Boolean);
-  const letters = words.length > 1 ? words.slice(0, 2).map((word) => word[0]) : [...(words[0] ?? "?")].slice(0, 2);
-  return letters.join("").toUpperCase();
 }

@@ -192,7 +192,7 @@ export function WhoWords({ selection, choice, disabled, onChange }: { selection:
   const returnTo = () => line.current?.querySelector<HTMLElement>(`[data-phone-start-${opener.current}]`) ?? null;
   return (
     <div ref={line} className="-mx-sm flex min-w-0 flex-wrap items-center" data-phone-start-who="true">
-      <Word icon={<AgentLogo agent={selection.kind} label={kind?.label ?? selection.kind} size="sm" />} onPress={() => setList("kind")} disabled={disabled} data-phone-start-kind={selection.kind}>
+      <Word icon={<AgentLogo agent={selection.kind} size="sm" />} onPress={() => setList("kind")} disabled={disabled} data-phone-start-kind={selection.kind}>
         {kind?.label ?? selection.kind}
       </Word>
       {takesModel(selection.kind) ? (
@@ -213,7 +213,7 @@ export function WhoWords({ selection, choice, disabled, onChange }: { selection:
               className={ROW}
               data-phone-start-option={row.id}
             >
-              <AgentLogo agent={row.id} label={row.label} />
+              <AgentLogo agent={row.id} />
               <span className="min-w-0 flex-1 truncate">{row.label}</span>
               {row.id === selection.kind ? <Chosen /> : null}
             </CommandItem>

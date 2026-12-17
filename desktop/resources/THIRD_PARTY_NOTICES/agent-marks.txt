@@ -19,6 +19,7 @@ sponsors, or is affiliated with hide.
 No mark is used as hide's own branding, and none appears in the application
 icon.
 
-To remove a mark under web/src/assets/agents/, delete its file and move its
-manifest entry to the monogram list; the first-run choice then draws the
-agent's initials and nothing else changes.
+To remove a mark under web/src/assets/agents/, delete its file and its
+manifest entry; the agent then draws the neutral >_ mark beside its name.
+scripts/check-agent-logos.mjs requires a logo for every built-in agent, so
+that removal changes the check in the same change.
