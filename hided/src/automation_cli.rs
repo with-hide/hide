@@ -299,20 +299,26 @@ fn wait_of(
                 .ok_or("--wait-pr is the pull request's number, such as 1232")
         })
         .transpose()?;
-    Ok(Some(Wait {
-        target: hide_core::waits::WaitInput {
-            pr,
-            ci,
-            branch,
-            mission,
-            node,
-            run,
-            every,
-            timeout,
-            ..hide_core::waits::WaitInput::default()
-        },
-        repeat,
-    }))
+    let target = hide_core::waits::WaitInput {
+        pr,
+        ci,
+        branch,
+        mission,
+        node,
+        run,
+        every,
+        timeout,
+        ..hide_core::waits::WaitInput::default()
+    };
+    // Read as `hide wait` reads it, so a branch, key or span it would refuse
+    // is refused here, before anything is sent.
+    target.target().map_err(|refusal| match refusal {
+        hide_core::waits::InputRefusal::Run => {
+            format!("--wait-run is {}", hide_core::waits::RUN_FORM)
+        }
+        _ => "name one wait: --wait-pr <n> [--ci], --wait-branch <name>, --wait-mission <id> [--node <key>] or --wait-run <command>".to_owned(),
+    })?;
+    Ok(Some(Wait { target, repeat }))
 }
 
 /// When a bot automation ends by itself: through a day, or once a run
@@ -378,6 +384,7 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                 .ok_or_else(|| format!("{flag} needs a value"))?;
             let admitted = match *flag {
                 "--brief" => body(value),
+                "--wait-branch" | "--wait-mission" | "--node" => key(value),
                 _ => text(value),
             };
             if !admitted {
@@ -480,9 +487,6 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             let wait = wait_of(&mut take, &on)?;
             if schedule.is_some() && wait.is_some() {
                 return Err("give --schedule or a --wait-… option, not both".to_owned());
-            }
-            if schedule.is_none() && wait.is_none() && !draft {
-                return Err("hide automation add needs --name, --brief and --schedule, or a --wait-… option in place of --schedule".to_owned());
             }
             let agent = agent(
                 take("--kind"),
@@ -912,7 +916,7 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "automation_note_invalid" => "Give --note one line of at most 200 characters",
         "automation_schedule_missing" => {
-            "Give --schedule; only a draft (hide automation draft) leaves it for the operator to choose"
+            "Give --schedule, or for a bot automation a --wait-… option in its place; only a draft (hide automation draft) leaves it for the operator to choose"
         }
         "automation_draft_no_turn" => {
             "Only a bot puts a draft on the reply it is writing, from its thread while its turn goes; make the automation with --schedule instead"
@@ -1869,10 +1873,6 @@ mod tests {
                 "repeat": true,
             }))
         );
-        assert_eq!(
-            sent(&["--wait-run", "true", "--every", "5s"]),
-            Err("wait_run_invalid")
-        );
         let edit = call_json(&request(&["edit", "k3x9a2", "--wait-run", "true"])).unwrap();
         assert_eq!(edit["schedule"]["target"]["run"]["command"], "true");
         for refused in [
@@ -1885,13 +1885,15 @@ mod tests {
             &["--every", "1m"],
             &["--wait-pr", "1", "--timeout", "1m"],
             &["--repeat"],
+            &["--wait-run", "true", "--every", "5s"],
+            &["--wait-branch", "-x"],
         ] {
             assert!(parse(&words(&with(refused))).is_err(), "{refused:?}");
         }
-        assert!(
-            parse(&words(&base)).is_err(),
-            "neither a schedule nor a wait"
-        );
+        // Neither a schedule nor a wait: the core refuses it
+        // (`automation_schedule_missing`), naming both.
+        let none = call_json(&request(&base)).unwrap();
+        assert!(none.get("schedule").is_none(), "{none}");
     }
 
     #[test]
