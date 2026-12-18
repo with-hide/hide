@@ -3593,7 +3593,8 @@ pub(super) mod tests {
             })
         );
         left_on(&mut runtime, crate::model::PanelTab::Automations);
-        let again = json!({"send": {"text": "또 질문", "source": "hotkey", "bot": "hide", "open": true}});
+        let again =
+            json!({"send": {"text": "또 질문", "source": "hotkey", "bot": "hide", "open": true}});
         assert_eq!(call(&mut runtime, again).unwrap()["thread"], 1);
         assert_eq!(
             kept(&runtime),
