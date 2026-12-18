@@ -66,6 +66,13 @@ export function messageGroups<R, W extends MessageWriter = MessageWriter>(rows: 
  */
 export const JOINED_ROOM = "pt-sm";
 
+/**
+ * A message's own column that shrinks to what it holds (the operator's words and files, an approval's command): each
+ * part is held to the column's width, so a part kept to one line (a quote's head, a file's name) is cut there rather
+ * than widening the message past its conversation, which would then scroll sideways (operator report 2026-12-18).
+ */
+export const MESSAGE_COLUMN = "flex min-w-0 flex-col items-start *:max-w-full";
+
 function minute(at: number): number {
   return Math.floor(at / 60_000);
 }
