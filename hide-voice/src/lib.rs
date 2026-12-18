@@ -21,7 +21,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 pub use engine::{
-    EngineFailed, Event, Failure, IDLE_UNLOAD, Loader, Sink, Transcriber, Whisper, cpu_supported,
+    AUDIO_STALL, EngineFailed, Event, Failure, IDLE_UNLOAD, Loader, Sink, Transcriber, Whisper,
+    cpu_supported,
     language,
 };
 pub use model::{DICTATION, DownloadFailure, ModelSpec, ModelState, ModelStore};
