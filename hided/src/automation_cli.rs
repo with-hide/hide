@@ -320,7 +320,14 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
             on.contains("--no-until"),
         ) {
             (None, None, false) => None,
-            (Some(date), None, false) => Some(Some(Until::Date(date))),
+            (Some(date), None, false) => {
+                if hide_core::automations::Day::parse(&date).is_err() {
+                    return Err(
+                        "--until takes a day as YYYY-MM-DD, such as 2026-12-31".to_owned()
+                    );
+                }
+                Some(Some(Until::Date(date)))
+            }
             (None, Some(condition), false) => Some(Some(Until::Done(condition))),
             (None, None, true) => Some(None),
             _ => return Err("give one of --until, --until-done and --no-until".to_owned()),
@@ -1567,6 +1574,10 @@ mod tests {
             call_json(&request(&base)).unwrap()["bot"],
             json!({"id": "triage"})
         );
+        // A day is checked here, so a wrong one says how to write it.
+        let mut dated = base.to_vec();
+        dated.extend(["--until", "2026-13-40"]);
+        assert!(parse(&words(&dated)).is_err_and(|error| error.contains("YYYY-MM-DD")));
         // Which kinds Hide Bot talks with is the core's to say, since a
         // definition file adds one while Hide runs (mission-164): any kind
         // of the right shape is sent, one a file adds among them, and only

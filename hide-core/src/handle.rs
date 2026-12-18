@@ -1151,8 +1151,23 @@ impl Core {
         if !check_owner_thread(self, "automation.call") {
             return Err("automations_unavailable".into());
         }
-        let (answer, changed) = lock_recover(&self.runtime)
-            .on_screen(screen, |runtime| runtime.automation_call_by(call, caller));
+        // A draft card a registration names is read from its reply, whose
+        // thread's body is read in off the lock first (round-3 카드).
+        let card = match &call {
+            crate::automations::Call::Add(draft) => draft.card.as_ref().map(|card| card.thread),
+            _ => None,
+        };
+        let read = card.and_then(|thread| self.desk_thread_begin_call(Some(thread)));
+        let (answer, changed) = {
+            let mut runtime = lock_recover(&self.runtime);
+            let loaded = runtime.desk_thread_read_in(read);
+            let answered =
+                runtime.on_screen(screen, |runtime| runtime.automation_call_by(call, caller));
+            if card.is_some() {
+                runtime.desk_thread_end_call(loaded);
+            }
+            answered
+        };
         if changed {
             notify_change(self);
         }

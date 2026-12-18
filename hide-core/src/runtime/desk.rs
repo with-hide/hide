@@ -464,7 +464,7 @@ struct Turn {
     /// The files it opened for the operator, which its reply carries.
     files: Vec<crate::model::DeskReplyFile>,
     /// The automation drafts its agent put on its reply (`hide automation
-    /// add --draft`, round-3 카드), which its reply carries.
+    /// draft`, round-3 카드), which its reply carries.
     drafts: Vec<crate::automations::DraftCard>,
     /// ■ gave its message back to the box (`desk_stop`), so a second ■
     /// before the turn ends gives nothing more.
@@ -1639,20 +1639,7 @@ impl Runtime {
         if let Some(made) = self.desk.threads.by_intent(&post.intent, None) {
             return Ok(made);
         }
-        let bot = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();
-        let selection = self.desk_post_selection(&bot, post.selection);
-        let agent = selection.agent.ok_or("desk_agent_missing")?;
-        // A message waits in the seat line while its agent is still read or
-        // set up; one the machine cannot run is a person's to fix.
-        if !matches!(
-            self.desk_agent_state(agent),
-            DeskAgentState::Ready
-                | DeskAgentState::Checking
-                | DeskAgentState::NotFetched
-                | DeskAgentState::Preparing
-        ) {
-            return Err("desk_agent_missing");
-        }
+        let (bot, selection) = self.desk_automation_runner(&post)?;
         let thread = self.desk_thread_from_post(Post {
             bot: &bot,
             // The thread starts from the reply holding the automation's
@@ -1681,6 +1668,30 @@ impl Runtime {
         // As a window's post does: the room shows it and its seat line moves.
         self.desk_changed();
         Ok(thread)
+    }
+
+    /// The bot automation `post` writes to and the agent and profile its
+    /// run takes (`desk_post_selection`): refused `desk_bot_unknown` for a
+    /// bot that is gone and `desk_agent_missing` for an agent the machine
+    /// cannot run, a person's to fix; a message waits in the seat line while
+    /// its agent is still read or set up.
+    pub(in crate::runtime) fn desk_automation_runner(
+        &self,
+        post: &AutomationPost,
+    ) -> Result<(String, crate::model::DeskSelection), &'static str> {
+        let bot = self.desk.bots.live(Some(post.bot.as_str()))?.id.clone();
+        let selection = self.desk_post_selection(&bot, post.selection.clone());
+        let agent = selection.agent.ok_or("desk_agent_missing")?;
+        if !matches!(
+            self.desk_agent_state(agent),
+            DeskAgentState::Ready
+                | DeskAgentState::Checking
+                | DeskAgentState::NotFetched
+                | DeskAgentState::Preparing
+        ) {
+            return Err("desk_agent_missing");
+        }
+        Ok((bot, selection))
     }
 
     /// The agent a post to `bot` takes: `picked`, else the bot's own, else
@@ -4262,25 +4273,17 @@ impl Runtime {
                 // thread on its agent and session, held (mission-163 switch).
                 let switched =
                     thread.is_some_and(|thread| self.desk_switch_failed(thread, adapter));
-                let mut opened_by = None;
-                if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread)) {
-                    if !switched {
-                        line.stopped = Some(if error == OpenError::Login {
-                            ThreadStopped::SignIn
-                        } else {
-                            ThreadStopped::Process
-                        });
-                    }
-                    opened_by = line.opener.automation().map(|automation| {
-                        (
-                            automation.to_owned(),
-                            self.desk.bots.owner(line.bot.as_deref()).to_owned(),
-                        )
+                // A bot automation's run reads its thread's sign-in refusal
+                // when it follows the thread (`follow_bot_run`, B15).
+                if let Some(line) = thread.and_then(|thread| self.desk.threads.line_mut(thread))
+                    && !switched
+                {
+                    line.stopped = Some(if error == OpenError::Login {
+                        ThreadStopped::SignIn
+                    } else {
+                        ThreadStopped::Process
                     });
                 }
-                // An automation's post its agent refused for the sign-in
-                // stops that automation (PRD bot-automation B15), when it
-                // still writes to that bot with that agent.
                 // The account that refused: the seat's process opened in its
                 // thread's profile (mission-132).
                 let profile = self
@@ -4288,11 +4291,6 @@ impl Runtime {
                     .seats
                     .get(seat)
                     .and_then(|held| held.profile.clone());
-                if error == OpenError::Login
-                    && let Some((automation, bot)) = opened_by
-                {
-                    self.automation_post_signed_out(&automation, &bot, adapter, profile.as_deref());
-                }
                 if error == OpenError::Login {
                     self.desk.sign_in.insert((adapter, profile.clone()), false);
                 }

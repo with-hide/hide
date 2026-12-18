@@ -1393,7 +1393,7 @@ pub enum DeskItem {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         files: Vec<DeskReplyFile>,
         /// The automation drafts the agent put on the reply in its turn
-        /// (`hide automation add --draft`, round-3 카드): the card the
+        /// (`hide automation draft`, round-3 카드): the card the
         /// operator registers with one press, its blank filled; none in a
         /// reply kept before them, and an older phone draws the words alone.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]

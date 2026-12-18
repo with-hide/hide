@@ -4863,8 +4863,8 @@ fn core_answers() -> Value {
     map.insert("automation".into(), shape(&["automation"]));
     map.insert("automation_list".into(), shape(&["items"]));
     map.insert("automation_removed".into(), shape(&["removed"]));
-    // A draft card put on the bot's reply under way (`--draft`, round-3
-    // 카드): that reply's thread and item, and its place among the drafts.
+    // A draft card put on the bot's reply under way (`automation draft`,
+    // round-3 카드): that reply's thread and item, and its place among the drafts.
     map.insert("automation_draft".into(), shape(&["draft"]));
     map.insert(
         "automation_preview".into(),

@@ -461,7 +461,7 @@ pub struct Origin {
 }
 
 /// A bot automation's draft its bot put on a reply (round-3 카드, `hide
-/// automation add --draft`): every line of the card, `schedule` none while
+/// automation draft`): every line of the card, `schedule` none while
 /// 언제 is the blank the operator fills. The book holds nothing of it until
 /// the operator registers it, with one `add` naming it (`Draft::card`).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
@@ -1105,10 +1105,12 @@ impl Automation {
         due.filter(|due| local_date(*due, zone).is_some_and(|date| date <= day.date()))
     }
 
-    /// Whether the run that goes now is its last: it runs until a day, and
-    /// no time is left on or before it.
+    /// Whether the run that goes now is its last: it runs until a day, no
+    /// time is left on or before it, and it has not ended already (a run
+    /// made by hand after its end ends nothing).
     pub fn last_run(&self) -> bool {
         matches!(self.bot_run.until, Some(Until::Date(_)))
+            && self.bot_run.ended_at_unix_ms.is_none()
             && self.next_due_unix_ms.is_none()
             && self.bot_run.again_at_unix_ms.is_none()
     }
@@ -1511,7 +1513,10 @@ pub fn bot_prompt(
         .rev()
         .filter(|earlier| earlier.number < run)
         .filter_map(|earlier| {
-            let outcome = earlier.outcome?;
+            // A run that ended without a report counts as found (decision 11).
+            let outcome = earlier
+                .outcome
+                .or((earlier.state == RunState::Succeeded).then_some(Outcome::Found))?;
             let at = local_minute(earlier.ended_at_unix_ms?, zone);
             let note = earlier.note.as_deref().unwrap_or_default();
             Some(
@@ -1652,15 +1657,17 @@ pub struct Draft {
     #[serde(default)]
     pub bot: Option<BotRun>,
     /// A bot automation's notify, end and check (round-3); an agent
-    /// automation takes none of them.
+    /// automation takes none of them. Left out, a draft card's own are
+    /// taken, else the defaults (`found`, until it is turned off); `until:
+    /// null` is until it is turned off over the card's end.
     #[serde(default)]
-    pub notify: Notify,
-    #[serde(default)]
-    pub until: Option<Until>,
+    pub notify: Option<Notify>,
+    #[serde(default, with = "double_option")]
+    pub until: Option<Option<Until>>,
     #[serde(default)]
     pub method: Option<Method>,
     /// Put it on the reply under way as a draft card instead of making it
-    /// (`hide automation add --draft`, round-3 카드): only a bot's seat does.
+    /// (`hide automation draft`, round-3 카드): only a bot's seat does.
     #[serde(default)]
     pub draft: bool,
     /// The draft card the operator registers with this call (`Origin`
