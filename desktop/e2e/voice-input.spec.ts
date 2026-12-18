@@ -78,7 +78,8 @@ test("dictates into the bot room's box: words as they are heard, then in the box
     try {
       await enterWorkspace(page, "fixture");
       await page.locator('[data-sidebar-bot="hide"]').click();
-      const box = page.locator("[data-desk-composer]").filter({ has: page.locator("[data-voice-button]") }).first();
+      // The box by its words, which it keeps (hidden) while it listens; 🎤 gives way to the listening row then.
+      const box = page.locator("[data-desk-composer]").filter({ has: page.locator("[data-desk-composer-input]") }).first();
       const field = box.locator("[data-desk-composer-input]");
       const mic = box.locator("[data-voice-button]");
       await expect(mic).toBeVisible();

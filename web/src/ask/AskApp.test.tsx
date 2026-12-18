@@ -1090,6 +1090,25 @@ it("draws a press while its conversation's agent is not listed yet, and names th
   expect(document.body.textContent).toContain("Claude Code");
 });
 
+// Operator, 2026-12-18: sized by its edges away from the desk Hide, and standing at the height chosen.
+it("is sized by its outer edges away from Hide, and stands at the height the operator chose", async () => {
+  await render();
+  await act(async () => push({ ...ready("p1"), tail: { side: "down", x: 340 } }));
+  const grabs = () => [...document.querySelectorAll("[data-window-grab]")].map((one) => one.getAttribute("data-window-grab"));
+  expect(grabs()).toEqual(["left", "top", "top-left"]);
+  const corner = document.querySelector<HTMLElement>('[data-window-grab="top-left"]')!;
+  await act(async () => {
+    corner.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    corner.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+  });
+  expect(bridge.resize.mock.calls).toEqual([["start", "top-left"], ["end", "top-left"]]);
+  // The height the operator chose, which the card takes as its own.
+  const chosen = 480;
+  await act(async () => push({ ...ready("p1"), tail: { side: "up", x: 340 }, height: chosen }));
+  expect(grabs()).toEqual(["left", "bottom", "bottom-left"]);
+  expect(document.querySelector<HTMLElement>("[data-window-card]")!.style.height).toBe(`${chosen}px`);
+});
+
 it("dictates in its box as the room's does: the desktop's chord listens, ↵ fills the box unsent, esc cancels and keeps the window", async () => {
   // The small window is a desktop page: its preload gives it `hideAsk`, so it reads the desktop's chord.
   vi.stubGlobal("hideAsk", bridge);
@@ -1128,23 +1147,4 @@ it("dictates in its box as the room's does: the desktop's chord listens, ↵ fil
   expect(box().value).toBe("이 에러 무슨 뜻이야");
   expect(bridge.close).not.toHaveBeenCalled();
   expect(voice()).toEqual(["voice_model_read", "voice_start", "voice_stop", "voice_start", "voice_cancel"]);
-});
-
-// Operator, 2026-12-18: sized by its edges away from the desk Hide, and standing at the height chosen.
-it("is sized by its outer edges away from Hide, and stands at the height the operator chose", async () => {
-  await render();
-  await act(async () => push({ ...ready("p1"), tail: { side: "down", x: 340 } }));
-  const grabs = () => [...document.querySelectorAll("[data-window-grab]")].map((one) => one.getAttribute("data-window-grab"));
-  expect(grabs()).toEqual(["left", "top", "top-left"]);
-  const corner = document.querySelector<HTMLElement>('[data-window-grab="top-left"]')!;
-  await act(async () => {
-    corner.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
-    corner.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
-  });
-  expect(bridge.resize.mock.calls).toEqual([["start", "top-left"], ["end", "top-left"]]);
-  // The height the operator chose, which the card takes as its own.
-  const chosen = 480;
-  await act(async () => push({ ...ready("p1"), tail: { side: "up", x: 340 }, height: chosen }));
-  expect(grabs()).toEqual(["left", "bottom", "bottom-left"]);
-  expect(document.querySelector<HTMLElement>("[data-window-card]")!.style.height).toBe(`${chosen}px`);
 });

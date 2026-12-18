@@ -493,8 +493,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
                   <Button variant="ghost" size="icon-sm" className="-ml-xs text-muted-foreground" aria-label={t("desk.composer.attach")} onClick={() => picker.current?.click()} data-desk-composer-attach="true"><PaperclipIcon /></Button>
                 </Hint>
               ) : null}
-              {lead}
               {voiceButton ? <span className={cn("flex shrink-0", !tray && !lead && "-ml-xs")}>{voiceButton}</span> : null}
+              {lead}
               {/* The bar takes its own width before `준비 중` does (`flex-auto`, not `flex-1`), so the word gives way first; after
                   a lead it stands beside it, and send keeps the row's end. */}
               <span className={cn("flex min-w-0 flex-auto items-center", lead ? "justify-start" : "justify-end")}>{children}</span>
@@ -535,9 +535,6 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   );
 }
 
-/** What takes a press of its own inside a box: its words, which take the keyboard where pressed, and its controls. */
-const PRESSABLE = "button, a, input, label, [contenteditable='true'], [role='button']";
-
 /** The waveform of what the microphone hears now, drawn from the window's dictation (`Waveform`). */
 function HeardWave() {
   const levels = useVoiceStore((s) => s.levels);
@@ -574,6 +571,9 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
   if (typeof ref === "function") ref(value);
   else if (ref) (ref as { current: T | null }).current = value;
 }
+
+/** What takes a press of its own inside a box: its words, which take the keyboard where pressed, and its controls. */
+const PRESSABLE = "button, a, input, label, [contenteditable='true'], [role='button']";
 
 const AGENT_WORD: Record<DeskAgentWord, MessageKey> = {
   signed_in: "desk.agentState.signed_in",
