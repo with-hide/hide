@@ -1418,7 +1418,10 @@ impl Runtime {
             if let Err(code) = self.desk.bots.live(Some(bot)) {
                 return refused(code);
             }
-            if let Some(crate::model::DeskBotFilter::Project { id }) = filter
+            if let Some(crate::model::DeskBotFilter {
+                project: Some(crate::model::DeskProjectFilter::Project { id }),
+                ..
+            }) = filter
                 && !self
                     .catalog_workspaces()
                     .any(|workspace| &workspace.id == id)
@@ -1447,7 +1450,8 @@ impl Runtime {
         }
         lane.bots_folded = payload.bots_folded.unwrap_or(lane.bots_folded);
         if let Some(BotFilterPayload { bot, filter }) = payload.bot_filter {
-            match filter {
+            // A filter that takes every thread is no filter.
+            match filter.filter(|filter| !filter.is_empty()) {
                 Some(filter) => lane.bot_filters.insert(bot, filter),
                 None => lane.bot_filters.remove(&bot),
             };

@@ -1518,14 +1518,46 @@ impl Runtime {
     }
 }
 
-/// Whether the room's project filter lists `line`, as 모든 스레드
-/// draws it (`passesFilter` in `web/src/deskBots.ts`).
+/// Whether the room's project filter lists `line`, as the 스레드 tab
+/// draws it (`passesFilter` in `web/src/deskBots.ts`); where it was opened
+/// is [`opened_in`]'s.
 fn passes_filter(line: &ThreadLine, filter: Option<&crate::model::DeskBotFilter>) -> bool {
-    match filter {
+    match filter.and_then(|filter| filter.project.as_ref()) {
         None => true,
-        Some(crate::model::DeskBotFilter::NoProject) => line.projects.is_empty(),
-        Some(crate::model::DeskBotFilter::Project { id }) => {
+        Some(crate::model::DeskProjectFilter::NoProject) => line.projects.is_empty(),
+        Some(crate::model::DeskProjectFilter::Project { id }) => {
             line.projects.iter().any(|project| &project.id == id)
+        }
+    }
+}
+
+/// Whether `line`, one of a bot's threads other than its lasting
+/// conversation, was opened as `opened` says (`거르기 › 어디서 연 스레드`);
+/// none takes every one. A place outside is named as `DeskOutsidePlace`
+/// names it: a connection by its id, a program by its name.
+fn opened_in(line: &ThreadLine, opened: Option<&crate::model::DeskThreadsOpened>) -> bool {
+    use crate::model::{DeskThreadOpener, DeskThreadsOpened};
+    let automation = matches!(line.opener, DeskThreadOpener::Automation { .. });
+    match opened {
+        None => true,
+        Some(DeskThreadsOpened::Room) => line.source.is_none() && !automation,
+        Some(DeskThreadsOpened::Automation) => line.source.is_none() && automation,
+        Some(DeskThreadsOpened::Outside) => line.source.is_some(),
+        Some(DeskThreadsOpened::Place { place, id, name }) => {
+            line.source == Some(*place)
+                && match (&line.opener, place) {
+                    (
+                        DeskThreadOpener::Connection { id: own, .. },
+                        crate::model::DeskThreadSource::Connection,
+                    ) => id.as_ref() == Some(own),
+                    (_, crate::model::DeskThreadSource::Connection) => false,
+                    (
+                        DeskThreadOpener::Operator { from },
+                        crate::model::DeskThreadSource::Program,
+                    ) => from == name,
+                    (_, crate::model::DeskThreadSource::Program) => false,
+                    _ => true,
+                }
         }
     }
 }
@@ -4433,8 +4465,11 @@ pub(super) mod tests {
         // Filtered to a project, the post outside it is not searched.
         runtime.desk.stored.lane.bot_filters.insert(
             "hide".into(),
-            crate::model::DeskBotFilter::Project {
-                id: "/work/app".into(),
+            crate::model::DeskBotFilter {
+                project: Some(crate::model::DeskProjectFilter::Project {
+                    id: "/work/app".into(),
+                }),
+                opened: None,
             },
         );
         let found = find(&mut runtime);

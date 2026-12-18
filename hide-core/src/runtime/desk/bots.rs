@@ -1554,6 +1554,21 @@ impl Runtime {
             // (mission-156, E3; review S5). What was written from outside
             // is a row and counts in its place alone (bot contract B17).
             outside_by_bot[index].add(line, ai);
+            // The 스레드 tab's `거르기` counts by where each was opened, the
+            // hotkey's conversations among what came from outside.
+            let opened = &mut entry.opened;
+            match line.source {
+                Some(crate::model::DeskThreadSource::Conversation) => {}
+                Some(_) => opened.outside = opened.outside.saturating_add(1),
+                None if matches!(
+                    line.opener,
+                    crate::model::DeskThreadOpener::Automation { .. }
+                ) =>
+                {
+                    opened.automation = opened.automation.saturating_add(1);
+                }
+                None => opened.room = opened.room.saturating_add(1),
+            }
             if line.lasting() {
                 continue;
             }
@@ -1589,9 +1604,12 @@ impl Runtime {
                 .get(&entry.bot)
                 .and_then(|bot| bot.project.as_ref())
                 .map(|project| (project.id.as_str(), project.name.as_str()));
-            let picked = match filters.get(&entry.bot) {
-                Some(crate::model::DeskBotFilter::Project { id }) => Some(id.as_str()),
-                Some(crate::model::DeskBotFilter::NoProject) | None => None,
+            let picked = match filters
+                .get(&entry.bot)
+                .and_then(|filter| filter.project.as_ref())
+            {
+                Some(crate::model::DeskProjectFilter::Project { id }) => Some(id.as_str()),
+                Some(crate::model::DeskProjectFilter::NoProject) | None => None,
             };
             (entry.parts, entry.parts_more) =
                 parts.compose(start, picked, &self.desk.projects, self.agent_summary());

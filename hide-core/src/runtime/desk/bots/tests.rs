@@ -1983,18 +1983,35 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
     assert!(event(&mut runtime, "desk_lane", filter("b1", removed)));
     assert_eq!(
         runtime.desk.stored.lane.bot_filters.get("b1"),
-        Some(&crate::model::DeskBotFilter::Project {
-            id: "ws-gone".into()
+        Some(&crate::model::DeskBotFilter {
+            project: Some(crate::model::DeskProjectFilter::Project {
+                id: "ws-gone".into()
+            }),
+            opened: None,
         })
     );
     assert!(event(&mut runtime, "desk_lane", filter("b1", app.clone())));
+    // Mission-168 T1: the filter keeps where its threads were opened beside
+    // the project, a project alone as an older Hide sent it read the same.
+    let automated = json!({"project": {"kind": "no_project"}, "opened": {"kind": "automation"}});
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        filter("hide", automated.clone())
+    ));
     let lane = |runtime: &Runtime| {
         serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap()
     };
     assert_eq!(lane(&runtime)["bots_folded"], true);
     assert_eq!(
         lane(&runtime)["bot_filters"],
-        json!({"b1": app, "hide": {"kind": "no_project"}})
+        json!({"b1": {"project": app}, "hide": automated})
+    );
+    let older: crate::model::DeskLane =
+        serde_json::from_value(json!({"bot_filters": {"b1": app}})).unwrap();
+    assert_eq!(
+        older.bot_filters["b1"],
+        runtime.desk.stored.lane.bot_filters["b1"]
     );
     let saved = crate::desk::encode_for_test(&runtime.desk.stored);
     let restored = crate::desk::decode_for_test(&saved).unwrap();
@@ -2004,10 +2021,11 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
     );
 
     delete(&mut runtime, "b1").unwrap();
-    assert_eq!(
-        lane(&runtime)["bot_filters"],
-        json!({"hide": {"kind": "no_project"}})
-    );
+    assert_eq!(lane(&runtime)["bot_filters"], json!({"hide": automated}));
+    // A filter that takes every thread is kept as none.
+    assert!(event(&mut runtime, "desk_lane", filter("hide", json!({}))));
+    assert!(lane(&runtime).get("bot_filters").is_none());
+    assert!(event(&mut runtime, "desk_lane", filter("hide", automated)));
     assert!(event(
         &mut runtime,
         "desk_lane",
