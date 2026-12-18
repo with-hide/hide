@@ -96,9 +96,9 @@ function LineFrame({ first, last, selected, label, onOpen, arrived = false, chil
   const phone = useContext(ThreadLineReads).size === "phone";
   return (
     <div className={cn("group/line flex min-w-0", arrived && "motion-safe:animate-line-arrive")} {...data}>
-      <span aria-hidden="true" className={cn("pointer-events-none relative z-1 w-lg shrink-0 opacity-(--opacity-secondary)", first && "-mt-xs")}>
+      <span aria-hidden="true" className={cn("pointer-events-none relative z-1 w-lg shrink-0 opacity-(--opacity-secondary)", first && "-mt-[calc(var(--spacing-sm)+var(--spacing-xxs))]")}>
         {last ? null : <span className={cn("absolute inset-y-0 left-0 w-(--size-hairline) bg-lineage-rail", first && OUT_OF_WORDS)} />}
-        <span className={cn("absolute top-0 left-0 w-[calc(var(--spacing-lg)+var(--spacing-xs)+var(--spacing-xxs))]", first ? "h-[calc(var(--spacing-xs)*2+var(--size-hairline)+var(--size-icon-lg)/2)]" : "h-[calc(var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]", RAIL_ELBOW, first && OUT_OF_WORDS)} />
+        <span className={cn("absolute top-0 left-0 w-[calc(var(--spacing-lg)+var(--spacing-xs)+var(--spacing-xxs))]", first ? "h-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]" : "h-[calc(var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]", RAIL_ELBOW, first && OUT_OF_WORDS)} />
       </span>
       <div className={cn("relative isolate min-w-0 flex-1 rounded-sm py-[calc(var(--spacing-xs)+var(--size-hairline))] pr-sm pl-xs", phone && "min-h-(--size-touch-target)", selected ? "bg-accent ring-1 ring-border ring-inset" : "hover:bg-accent")} data-desk-line-selected={selected ? "true" : undefined}>
         {lit ? <span className="motion-reduce:hidden"><FoundWash press={1} onEnd={() => setLit(false)} /></span> : null}
@@ -215,7 +215,7 @@ export function ThreadLines({ rows, draft, open, openDraft, arrived, jobs, failu
   const { shown, folded } = shownLines(rows, open, unfolded);
   const more = folded > 0 || unfolded;
   return (
-    <div className="mt-xxs flex min-w-0 flex-col" data-desk-lines={rows.length}>
+    <div className="mt-sm flex min-w-0 flex-col" data-desk-lines={rows.length}>
       {shown.map((row, index) => (
         <ThreadLine key={row.number} row={row} first={index === 0} last={index === shown.length - 1 && !draft} selected={open === row.number} arrived={arrived} jobs={jobs} failure={failure?.thread === row.number ? failure.text : null} actions={actions} />
       ))}
