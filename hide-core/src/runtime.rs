@@ -127,6 +127,7 @@ mod project_open;
 mod project_settings;
 mod project_tasks;
 mod projects;
+mod seen_agents;
 pub(crate) mod spawn_folder;
 pub(crate) use projects::CheckoutKind;
 mod ps;
@@ -2129,6 +2130,10 @@ pub struct Runtime {
     /// What the last pass told parents of their children's ends
     /// (`child_ends.rs`); session-only, re-read from rows and the ledger.
     child_ends: child_ends::ChildEnds,
+    /// What this core saw of each registration's own agent in its pane
+    /// (`seen_agents.rs`): delivery records it, the end of a registration and
+    /// a parent's hearing of its child's end read it.
+    seen_agents: seen_agents::SeenAgents,
     /// Hide's own notices as one cell per subject, and what each agent saw
     /// of them (`status_cells.rs`).
     status_cells: status_cells::StatusCells,
@@ -2941,6 +2946,7 @@ impl Runtime {
             heal_letters: Default::default(),
             blocked_children: Default::default(),
             child_ends: Default::default(),
+            seen_agents: Default::default(),
             status_cells: Default::default(),
             pane_reopens: HashMap::new(),
             update_badges: HashMap::new(),

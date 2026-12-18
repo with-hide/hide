@@ -26,7 +26,8 @@ use std::time::Instant;
 use hide_agent_adapter::definition::{Asks, Catalog, Definition, Screen, Source};
 use hide_agent_hooks::hook_request::ExecProcess;
 use hide_node_link::holders::{
-    ForegroundProgram, PaneFacts, ProgramState, RuleSet, ScreenRead, ScreenRules, ScreenState,
+    ForegroundProgram, HolderError, PaneFacts, ProgramState, RuleSet, ScreenRead, ScreenRules,
+    ScreenState,
 };
 
 use super::shell_line::stripped_title;
@@ -678,7 +679,7 @@ pub(super) struct PaneLive {
 /// the background, which the terminal's foreground alone cannot tell
 /// apart. Until a look at its process ([`Applied::ask_left`]) says it ended,
 /// the pane may still run the agent, so the core ends no registration of it
-/// (`ProjectedPane::runs_no_agent`). An agent that shows in the pane again
+/// (`ProjectedPane::no_agent`). An agent that shows in the pane again
 /// (`fg`) takes its place; it goes with the pane, and is never saved.
 #[derive(Clone, Debug)]
 pub(super) struct Left {
@@ -691,6 +692,45 @@ pub(super) struct Left {
     pub(super) asking: bool,
     /// The looks this prompt made that the node could not answer.
     unanswered: u32,
+    /// The node refused the look for good ([`LeftAnswer::Refused`]): no
+    /// prompt asks it again, and the pane holds the agent until one shows
+    /// there or the pane goes.
+    refused: bool,
+}
+
+/// What the node answered a look at the process of an agent that left.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum LeftAnswer {
+    /// Whether the process still runs under the pane's shell.
+    Runs(bool),
+    /// The node did not answer now (not reached, busy, not connected, the
+    /// pane's program still starting): asked again a little later.
+    Unanswered,
+    /// The node refused the look for good: one that does not know it (an
+    /// older node), a pane it no longer has or whose program ended. Asking
+    /// again would answer the same.
+    Refused,
+}
+
+impl LeftAnswer {
+    /// The answer a node's reply to the look is.
+    pub(super) fn of(
+        reply: &Result<Option<hide_node_link::holders::HolderProcess>, HolderError>,
+    ) -> Self {
+        match reply {
+            Ok(process) => Self::Runs(process.is_some()),
+            Err(HolderError::Unreachable { .. }) => Self::Unanswered,
+            Err(HolderError::Refused { code, .. })
+                if matches!(
+                    code.as_str(),
+                    "node_not_connected" | "node_busy" | hide_node_link::holders::PANE_STARTING
+                ) =>
+            {
+                Self::Unanswered
+            }
+            Err(HolderError::Refused { .. } | HolderError::NoPane { .. }) => Self::Refused,
+        }
+    }
 }
 
 /// What a look at the process of an agent that left came to
@@ -711,10 +751,11 @@ pub(super) enum LeftLook {
 }
 
 /// The most looks one prompt makes at the process of an agent that left
-/// while the node cannot say, each bounded by the node's ask wait and the
-/// next after [`left_retry_wait`]: about half a minute in all, so a node
-/// that answers again soon after a failed look still ends the pane's agent
-/// with no key typed there.
+/// while the node does not answer, each bounded by the node's ask wait
+/// (15 s) and the next after [`left_retry_wait`]: 21 s of waits, and at most
+/// about 80 s with a node that never answers, so a node that answers again
+/// soon after a failed look still ends the pane's agent with no key typed
+/// there.
 pub(super) const LEFT_TRIES: u32 = 4;
 
 /// How long the look after `unanswered` unanswered ones waits: 1, 4, then
@@ -725,24 +766,28 @@ fn left_retry_wait(unanswered: u32) -> std::time::Duration {
 
 impl PaneLive {
     /// What a look at the process of the agent that left (`pid`) answered:
-    /// `Some(false)` it runs no more, so the pane runs nothing of it;
-    /// `Some(true)` it still runs under the pane's shell, looked at again
-    /// at once when the shell drew a prompt while the look was under way;
-    /// `None` the node could not say, looked at again up to [`LEFT_TRIES`]
-    /// times. An answer about another process than the one that left now
-    /// changes nothing.
-    pub(super) fn left_answered(&mut self, pid: u32, runs: Option<bool>) -> LeftLook {
+    /// it runs no more, so the pane runs nothing of it; it still runs under
+    /// the pane's shell, looked at again at once when the shell drew a
+    /// prompt while the look was under way; the node did not answer, looked
+    /// at again up to [`LEFT_TRIES`] times; the node refused for good, kept
+    /// with no look again. An answer about another process than the one
+    /// that left now changes nothing.
+    pub(super) fn left_answered(&mut self, pid: u32, answer: LeftAnswer) -> LeftLook {
         let prompts = self.facts.prompts;
         let shell = self.facts.shell_foreground;
         let Some(left) = self.left.as_mut().filter(|left| left.pid == pid) else {
             return LeftLook::Kept;
         };
-        let look = match runs {
-            Some(false) => {
+        let look = match answer {
+            LeftAnswer::Runs(false) => {
                 self.left = None;
                 return LeftLook::Gone;
             }
-            None => {
+            LeftAnswer::Refused => {
+                left.refused = true;
+                LeftLook::Kept
+            }
+            LeftAnswer::Unanswered => {
                 left.unanswered += 1;
                 if left.unanswered < LEFT_TRIES {
                     LeftLook::Retry(left_retry_wait(left.unanswered))
@@ -750,12 +795,12 @@ impl PaneLive {
                     LeftLook::Kept
                 }
             }
-            Some(true) if shell && prompts != left.prompts => {
+            LeftAnswer::Runs(true) if shell && prompts != left.prompts => {
                 left.prompts = prompts;
                 left.unanswered = 0;
                 LeftLook::Again
             }
-            Some(true) => LeftLook::Kept,
+            LeftAnswer::Runs(true) => LeftLook::Kept,
         };
         left.asking = matches!(look, LeftLook::Again | LeftLook::Retry(_));
         look
@@ -915,6 +960,7 @@ pub(super) fn apply(
                         prompts: facts.prompts,
                         asking: true,
                         unanswered: 0,
+                        refused: false,
                     });
                     applied.ask_left = Some(pid);
                 }
@@ -932,6 +978,7 @@ pub(super) fn apply(
         }
     } else if let Some(left) = live.left.as_mut()
         && !left.asking
+        && !left.refused
         && facts.shell_foreground
         && facts.prompts != left.prompts
     {
