@@ -2,12 +2,12 @@
 // `web/src/hostAsk.ts`): the pick's state in, that a press is drawn, the end of the pick, `앱 붙이기`, the close, the
 // fold into the desk Hide, Hide's own window, macOS's Accessibility settings, where its card stands, the height that needs,
 // a press on its handle or an edge, whether its conversation works or asks out, and a path its conversation names, probed
-// or opened by the system. No Node API, no other channel; the
+// or opened by the system; and the Hide & Peek conversation the main window asked it to continue. No Node API, no other channel; the
 // main process hears these only from that window's top frame on the daemon
 // origin (`ask/askHost.ts`).
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
 import { readAskUpdate, type AskActivity, type AskEdge, type AskUpdate, type CardBox, type HideAskBridge } from "../../../web/src/hostAsk";
 import type { ProbedPath } from "../../../web/src/host";
 
@@ -21,6 +21,13 @@ const bridge: HideAskBridge = {
     // Registered first, then asked: an update sent while the page loaded is not lost.
     ipcRenderer.send(ASK_GET_CHANNEL);
     return () => ipcRenderer.removeListener(ASK_UPDATE_CHANNEL, handler);
+  },
+  onContinue(listener: (thread: number) => void): () => void {
+    const handler = (_event: IpcRendererEvent, value: unknown) => {
+      if (Number.isSafeInteger(value) && (value as number) > 0) listener(value as number);
+    };
+    ipcRenderer.on(ASK_CONTINUE_CHANNEL, handler);
+    return () => ipcRenderer.removeListener(ASK_CONTINUE_CHANNEL, handler);
   },
   drawn(session: string): void {
     ipcRenderer.send(ASK_DRAWN_CHANNEL, session);

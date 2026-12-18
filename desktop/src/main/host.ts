@@ -19,7 +19,7 @@ import { keySystemOf, pageKeepsKeyboard, systemRegistry, type Chord } from "../.
 import { shellCheckAllowed, shellRequestAllowed } from "./pagePermissions";
 import { readAskChord } from "./ask/hotkey";
 import type { MenuCommand } from "./menu";
-import { APP_NOTES_CHANNEL, APP_NOTES_FORGET_CHANNEL, APP_NOTES_LIST_CHANNEL, ASK_HOTKEY_CHANNEL, ASK_HOTKEY_CHOOSE_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_PAUSE_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
+import { APP_NOTES_CHANNEL, APP_NOTES_FORGET_CHANNEL, APP_NOTES_LIST_CHANNEL, ASK_HOTKEY_CHANNEL, ASK_HOTKEY_CHOOSE_CHANNEL, ASK_HOTKEY_GET_CHANNEL, ASK_HOTKEY_CONTINUE_CHANNEL, ASK_HOTKEY_PAUSE_CHANNEL, ASK_HOTKEY_SET_CHANNEL, COMPUTER_USE_CHANNEL, COMPUTER_USE_GET_CHANNEL, BINDINGS_CHANNEL, COME_FORWARD_CHANNEL, DESK_CHANNEL, COMMAND_CHANNEL, EDITOR_AVAILABLE_CHANNEL, FIREWALL_ALLOW_CHANNEL, FIREWALL_STATE_CHANNEL, EDITOR_OPEN_CHANNEL, LANGUAGE_CHANNEL, NOTIFY_BADGE_CHANNEL, NOTIFY_CHANNEL, NOTIFY_OPEN_CHANNEL, NOTIFY_PERMISSION_CHANNEL, NOTIFY_PEER_STATE_CHANNEL, NOTIFY_SETTINGS_CHANNEL, NOTIFY_WITHDRAW_CHANNEL, OPEN_PATH_CHANNEL, EXTERNAL_DESCRIBE_CHANNEL, EXTERNAL_FORGOT_CHANNEL, EXTERNAL_LIVE_CHANNEL, EXTERNAL_OPEN_CHANNEL, EXTERNAL_READ_CHANNEL, EXTERNAL_REFUSED_CHANNEL, EXTERNAL_WAKE_CHANNEL, PICK_FOLDER_CHANNEL, PRACTICE_OPEN_CHANNEL, PROBE_PATHS_CHANNEL, REVEAL_CHANNEL, UPDATE_CHECK_CHANNEL, UPDATE_DISMISS_CHANNEL, UPDATE_PRERELEASE_CHANNEL, UPDATE_RESTART_CHANNEL, UPDATE_STATUS_CHANNEL, UPDATE_STATUS_GET_CHANNEL, WHATS_NEW_SAVE_CHANNEL, WHATS_NEW_STATE_CHANNEL, WHATS_NEW_STATE_GET_CHANNEL, WINDOW_CHROME_CHANNEL, WINDOW_CHROME_GET_CHANNEL, REMOTE_GO_CHANNEL, REMOTE_DIAGNOSTICS_CHANNEL, REMOTE_PAIRED_CHANNEL, REMOTE_SETTINGS_CHANNEL, REMOTE_SHOW_CHANNEL } from "../channel";
 import { ComputerUse } from "./computerUse";
 import { BrowserViews, PageRouteRefusal, type ResolvedPage } from "./browser";
 import { RemoteScreens, type Daemon } from "./remoteScreens";
@@ -824,9 +824,13 @@ export class DesktopHost {
    * Ask with a hotkey's switch for this window's page (Settings › Labs): its status asked for once and told on each change (`tell`), and the
    * operator's choice of on or off and of chord (`choose`, null for the default; `readAskChord` takes only a chord's shape, and the switch checks
    * it), and `pause` while the page records a chord. A pause ends when the page says so, and also when its window loses the keyboard, its page
-   * goes or loads again, or the window closes, so the chord never stays let go. Only the shell on the daemon origin is heard or told.
+   * goes or loads again, or the window closes, so the chord never stays let go; and `continueIn`, a Hide & Peek conversation the page shows,
+   * continued in the small window. Only the shell on the daemon origin is heard or told.
    */
-  serveAskHotkey(status: () => AskHotkeyStatus | null, set: (on: boolean) => void, choose: (chord: Chord | null) => void, pause: (paused: boolean) => void): { tell: (status: AskHotkeyStatus) => void } {
+  serveAskHotkey(status: () => AskHotkeyStatus | null, set: (on: boolean) => void, choose: (chord: Chord | null) => void, pause: (paused: boolean) => void, continueIn: (thread: number) => void = () => undefined): { tell: (status: AskHotkeyStatus) => void } {
+    ipcMain.on(ASK_HOTKEY_CONTINUE_CHANNEL, (event: IpcMainEvent, thread: unknown) => {
+      if (this.fromShell(event) && Number.isSafeInteger(thread) && (thread as number) > 0) continueIn(thread as number);
+    });
     let endPause: (() => void) | null = null;
     ipcMain.on(ASK_HOTKEY_PAUSE_CHANNEL, (event: IpcMainEvent, paused: unknown) => {
       if (!this.fromShell(event) || typeof paused !== "boolean") return;
