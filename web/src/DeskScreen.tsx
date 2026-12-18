@@ -414,9 +414,10 @@ function DeskRoomView({ actions, room, chat, unfolded }: { actions: Actions; roo
   // The tree's head: its open folder and what it lists, a project the thread touched (its name the pick of another when
   // the thread touched several) or the checkout of the session at the left, and the list icon that turns it back.
   const treeLabel = useShellStore((s) => (tree && scope ? ("project" in tree ? (catalogWorkspaces(s.rest).find((row) => row.id === tree.project)?.label ?? scope.checkout.label) : (scope.checkout.branch ?? scope.checkout.label)) : ""));
+  // The conversation's project tree has no list to turn back to, so its head has no list button; `‹ 개요` folds it.
   const treeBack = tree && "pane" in tree
     ? <Hint label={t("panes.lane.toList")} shortcut={files.chord ?? undefined}><FilesButton back open data-desk-list-files="true" onClick={() => actions.deskToggleExplorer()} /></Hint>
-    : headFiles;
+    : place.thread === null ? null : headFiles;
   const treeName = tree && "project" in tree && folders.length > 1 ? (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>

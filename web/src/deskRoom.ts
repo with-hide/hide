@@ -135,8 +135,12 @@ export type TalkSide = "centre" | "side";
 /** What the bot settings at the right edit: a new bot, or bot `id`, its name selected for `이름 바꾸기`. */
 export type BotSettingsOpen = { id: string; rename?: boolean };
 
-/** A left kept for its desk: the thread whose desk it is (null for the room's own) and what it showed. */
-export type KeptLeft = { thread: number | null; left: DeskLeft };
+/**
+ * A left kept for its desk: the thread whose desk it is (null for the room's own) and what it showed. `away` marks the
+ * conversation's left the operator put away (`‹ 개요`, ⌘E): only an open on it or ⌘E stands it again, never a move of the
+ * right side, so 개요 stays where the operator went back to it (operator decision 2026-12-18).
+ */
+export type KeptLeft = { thread: number | null; left: DeskLeft; away?: true };
 
 /** The lefts a window keeps; past it the one left longest ago comes back folded. */
 const KEPT_DESKS = 32;
@@ -157,10 +161,12 @@ export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null
  */
 function withLeft(room: DeskRoomWindow, next: DeskRoomWindow): DeskRoomWindow {
   if (room.thread === next.thread) return next;
-  // A folded left keeps what it was folded with (`foldConversationDesk`), which a left drawn replaces.
-  const others = room.kept.filter((kept) => kept.thread !== next.thread && (room.left === null || kept.thread !== room.thread));
+  // A folded left keeps what it was folded with (`foldConversationDesk`), which a left drawn replaces; one put away stays
+  // away (`KeptLeft.away`).
+  const there = room.kept.find((one) => one.thread === next.thread);
+  const back = there && !there.away ? there.left : null;
+  const others = room.kept.filter((kept) => (kept.thread !== next.thread || kept.away) && (room.left === null || kept.thread !== room.thread));
   const kept = room.left ? [...others, { thread: room.thread, left: room.left }].slice(-KEPT_DESKS) : others;
-  const back = room.kept.find((one) => one.thread === next.thread)?.left ?? null;
   return { ...next, left: back, kept };
 }
 
@@ -436,46 +442,60 @@ export function deskAtRight(room: DeskRoomWindow, tabs: number): boolean {
   return deskShown(room, tabs) && conversationDesk(room) && room.settings === null && room.automation === null;
 }
 
-/** The conversation's left folded under the right side (`foldConversationDesk`), while no thread stands there. */
-function folded(room: DeskRoomWindow): DeskLeft | null {
-  return room.thread === null ? (room.kept.find((one) => one.thread === null)?.left ?? null) : null;
+/** The conversation's left folded or put away, while no thread stands at the right. */
+function folded(room: DeskRoomWindow): KeptLeft | null {
+  return room.thread === null ? (room.kept.find((one) => one.thread === null) ?? null) : null;
 }
 
 /** `kept` with the conversation's folded left replaced by `left`, or dropped. */
-function keepFolded(kept: readonly KeptLeft[], left: DeskLeft | null): readonly KeptLeft[] {
+function keepFolded(kept: readonly KeptLeft[], left: KeptLeft | null): readonly KeptLeft[] {
   const others = kept.filter((one) => one.thread !== null);
-  return left === null ? (others.length === kept.length ? kept : others) : [...others, { thread: null, left }];
+  return left === null ? (others.length === kept.length ? kept : others) : [...others, left];
 }
 
-/**
- * The bot settings, an automation or a new thread came to the right in 개요's place, or ⌘E folded it (operator decision
- * 2026-12-18): the conversation's left standing there folds, its tabs, tree and session kept to come back when they go
- * (`unfoldConversation`), as a thread opened over it keeps it (`withLeft`).
- */
-export function foldConversationDesk(room: DeskRoomWindow): DeskRoomWindow {
+/** `room` with the conversation's left drawn folded into `kept`, put `away` or under what comes to the right. */
+function foldLeft(room: DeskRoomWindow, away: boolean): DeskRoomWindow {
   const left = room.left;
   // Nothing drawn: what was folded before stays folded.
   if (room.thread !== null || left === null) return room;
   const session = left.session?.pane ?? null;
-  return { ...room, left: null, kept: keepFolded(room.kept, left), answer: session !== null && room.answer === session ? null : room.answer };
+  return { ...room, left: null, kept: keepFolded(room.kept, { thread: null, left, ...(away ? { away: true as const } : {}) }), answer: session !== null && room.answer === session ? null : room.answer };
 }
 
-/** The conversation's left as it was folded, standing again where nothing stands drawn over it. */
-function unfoldConversation(room: DeskRoomWindow): DeskRoomWindow {
-  const left = folded(room);
-  if (left === null) return room;
-  return { ...room, left: room.left ?? left, kept: keepFolded(room.kept, null) };
+/**
+ * The bot settings, an automation or a new thread came to the right in 개요's place (operator decision 2026-12-18): the
+ * conversation's left standing there folds, its tabs, tree and session kept to stand again when they go (`closeSide`),
+ * as a thread opened over it keeps it (`withLeft`).
+ */
+export function foldConversationDesk(room: DeskRoomWindow): DeskRoomWindow {
+  return foldLeft(room, false);
+}
+
+/**
+ * `‹ 개요` at the start of the conversation's left, or ⌘E (operator decision 2026-12-18): 개요 stands again and the left
+ * is put away whole, its tabs, tree and session, until ⌘E or an open on it stands it again as it was, a `파일 n` row
+ * beside the tree it held and the same `📁 파일` closing that tree.
+ */
+export function putConversationAway(room: DeskRoomWindow): DeskRoomWindow {
+  return foldLeft(room, true);
+}
+
+/** The conversation's left as it was folded (`away` too, for an open on it or ⌘E), standing again with nothing drawn there. */
+function unfoldConversation(room: DeskRoomWindow, away: boolean): DeskRoomWindow {
+  const kept = folded(room);
+  if (kept === null || (kept.away && !away)) return room;
+  return { ...room, left: room.left ?? kept.left, kept: keepFolded(room.kept, null) };
 }
 
 /**
  * Something the operator opens on the conversation's left (a file, a project's tree, a session): it takes 개요's place
- * from the bot settings, an automation or a page of 개요 standing there, the left they folded coming back under it. A
- * thread's left leaves the right as it is.
+ * from the bot settings, an automation or a page of 개요 standing there, the left folded or put away standing again under
+ * it. A thread's left leaves the right as it is.
  */
 function takeRight(room: DeskRoomWindow): DeskRoomWindow {
   if (!conversationDesk(room)) return room;
   const cleared = room.settings !== null || room.automation !== null || room.page !== null ? { ...room, settings: null, automation: null, page: null } : room;
-  return unfoldConversation(cleared);
+  return unfoldConversation(cleared, true);
 }
 
 /**
@@ -496,8 +516,8 @@ export function showViews(room: DeskRoomWindow): DeskRoomWindow {
  */
 export function toggleLeft(room: DeskRoomWindow, tabs: number): DeskRoomWindow {
   if (room.thread === null && room.start === null) {
-    // The conversation's left folds whole and comes back as it was (operator decision 2026-12-18).
-    if (deskShown(room, tabs)) return foldConversationDesk(room);
+    // The conversation's left is put away whole and comes back as it was (operator decision 2026-12-18).
+    if (deskShown(room, tabs)) return putConversationAway(room);
     return folded(room) !== null || tabs > 0 ? showDesk(room) : room;
   }
   if (deskShown(room, tabs)) return hideDesk(room);
@@ -568,9 +588,11 @@ export function toggleExplorer(room: DeskRoomWindow): DeskRoomWindow {
  */
 export function toggleProjectFiles(was: DeskRoomWindow, project: string, tabs: number): DeskRoomWindow {
   if (was.settings !== null || was.automation !== null) return was;
+  // Only a tree drawn closes: one put away with the conversation's left stands again (`takeRight`).
+  const drawn = was.left?.tree ?? null;
+  const open = drawn !== null && "project" in drawn && drawn.project === project;
   const room = takeRight(was);
   const left = room.left ?? LEFT_OPENED;
-  const open = left.tree !== null && "project" in left.tree && left.tree.project === project;
   if (!open) {
     // The thread remembers the project it opened (mission-152), the newest last.
     const picks = [...room.picks.filter((one) => one.thread !== room.thread), { thread: room.thread, project }].slice(-KEPT_DESKS);
@@ -668,7 +690,7 @@ export function closeSide(room: DeskRoomWindow, keyboard = false): DeskRoomWindo
   const back = withLeft(room, { ...room, ...RIGHT_CLEARED, thread: null });
   // What the bot settings, an automation or a new thread folded comes back with them gone (operator decision 2026-12-18).
   const over = room.thread === null && (room.start !== null || room.settings !== null || room.automation !== null);
-  return inBox(over ? unfoldConversation(back) : back, "centre", keyboard);
+  return inBox(over ? unfoldConversation(back, false) : back, "centre", keyboard);
 }
 
 /** 개요 opened over the conversation of a narrow room, or folded again. */

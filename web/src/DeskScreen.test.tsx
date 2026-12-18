@@ -3584,14 +3584,22 @@ describe("Hide Bot's room", () => {
     expect(right()?.querySelector("[data-desk-tool-column='explorer']")).not.toBeNull();
     expect(covered()).toEqual([null, null]);
     expect(right()?.querySelector("[data-desk-list-head='tree'] [data-desk-glance-back]")).not.toBeNull();
-    // `‹ 개요` folds it and 개요 stands again.
+    // `‹ 개요` puts it away and 개요 stands again; the next open stands it again beside what that open shows.
     await press("[data-desk-list-head='tree'] [data-desk-glance-back]");
     expect([room().left, right()]).toEqual([null, null]);
+    expect(document.body.querySelector("[data-desk-glance]")).not.toBeNull();
 
-    // ② A session, on its terminal, under its strip led by `‹ 개요`.
+    // ② A session, on its terminal, beside the tree put away, `‹ 개요` leading the tree's head.
     await act(async () => actions.openDeskSession("w1:p2"));
     expect(right()?.querySelector("[data-desk-left-session='w1:p2'] [data-desk-session-terminal-panel='w1:p2']")).not.toBeNull();
+    expect(right()?.querySelector("[data-desk-tool-column='explorer']")).not.toBeNull();
     expect(covered()).toEqual([null, null]);
+    expect(right()?.querySelector("[data-desk-left-strip] [data-desk-glance-back]")).toBeNull();
+    // `✕` closes it all; opened again, the session alone leads its strip with `‹ 개요`.
+    await press("[data-desk-left-strip] [data-desk-panel-close]");
+    expect([room().left, room().kept, right()]).toEqual([null, [], null]);
+    await act(async () => actions.openDeskSession("w1:p2"));
+    expect(right()?.querySelector("[data-desk-tool-column]")).toBeNull();
     expect(right()?.querySelector("[data-desk-left-strip] [data-desk-glance-back]")).not.toBeNull();
     await press("[data-desk-left-strip] [data-desk-glance-back]");
     expect([room().left, right()]).toEqual([null, null]);

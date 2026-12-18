@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { deskThread } from "./deskFront";
-import { agentShowDesk, clearFromList, closeLastTab, closeSide, DESK_ROOM_CLOSED, deskAtRight, deskFindPlace, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, openBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, unfoldBox } from "./deskRoom";
+import { agentShowDesk, clearFromList, closeLastTab, closeSide, DESK_ROOM_CLOSED, deskAtRight, deskFindPlace, type DeskRoomWindow, deskShown, editAutomationOver, endTerminal, followMoved, forgetFromList, hideDesk, leaveRoom, leftSession, namesView, openAutomationSide, openBot, openBox, openPage, openSession, openSettings, openStart, openThread, outputNamed, putConversationAway, rightSide, roomWidths, sentStart, showDesk, showStart, showViews, takeAnswer, takeKeyboard, takeSeek, threadFilesPress, threadPick, toggleExpanded, toggleExplorer, toggleLeft, toggleProjectFiles, toggleTerminal, toTop, unfoldBox } from "./deskRoom";
 import type { DeskMoved, DeskOutput } from "./snapshot";
 import { hidePart } from "./threadView";
 
@@ -641,8 +641,17 @@ describe("a thread's left with its list", () => {
       expect(closeSide(over).left?.session).toEqual({ pane: "p1", terminal: true });
     }
     expect(closeSide(sentStart(openStart(tree, start), start, 9)).left?.tree, "a new thread sent, then closed").toEqual({ project: "repo" });
-    // Folded by the operator, it is not given back.
+    // Closed with ✕, it is gone; put away with `‹ 개요` or ⌘E, only ⌘E or an open on it stands it again, as it was.
     expect(closeSide(openSettings(hideDesk(session), { id: "hide" })).left).toBeNull();
+    const away = putConversationAway(tree);
+    expect(away.left).toBeNull();
+    expect(closeSide(openSettings(away, { id: "hide" })).left, "the settings closing go back to 개요").toBeNull();
+    expect(closeSide(openThread(away, 4)).left, "a thread closing goes back to 개요").toBeNull();
+    expect(toggleLeft(away, 0).left?.tree).toEqual({ project: "repo" });
+    expect(toggleLeft(tree, 0).left, "⌘E puts it away").toBeNull();
+    expect(showDesk(away).left?.tree, "a `파일 n` row opens beside the tree").toEqual({ project: "repo" });
+    expect(toggleProjectFiles(away, "repo", 0).left?.tree, "the same `📁 파일` stands it again").toEqual({ project: "repo" });
+    expect(hideDesk(toggleProjectFiles(away, "repo", 0)).kept).toEqual([]);
     // What the operator opens from the conversation takes the place of what stands there.
     const over = openSession(openSettings(DESK_ROOM_CLOSED, { id: "hide" }), "p2");
     expect([over.settings, deskAtRight(over, 0)]).toEqual([null, true]);
