@@ -35,7 +35,7 @@ A file may only go down: a new raw control fails, and a file with fewer than its
 | Several independent choices | `Checkbox` | |
 | One of a short list, shown as rows | `RadioGroup`, `RadioGroupItem` | |
 | One of a long list | `Select` | |
-| A text field | `Input`; `Textarea` for several lines | `start` puts a mark inside the field before the text (a search glass), `end` a small control after it (an `icon-xs` Button that picks a folder); `Textarea bare` inside a composer whose container is the frame. |
+| A text field | `Input`; `Textarea` for several lines | `start` puts a mark inside the field before the text (a search glass), `end` a small control after it (an `icon-xs` Button that picks a folder); `look="sunken"` draws it on the `--secondary` fill with no edge until focus, for a list's search over its rows (a bot room's `스레드 찾기`); `Textarea bare` inside a composer whose container is the frame. |
 | A range | `Slider` | |
 | A menu from a button | `DropdownMenu` | Hide's action menus are `EntryDropdown`, `EntryContextMenu` and `EntryPointMenu` in `components/entry-menu.tsx`. A choice among a few uses `DropdownMenuRadioItem`, whose dot marks the chosen row; one that picks what a `Select` picks elsewhere takes `indicator="check"`, the `Select` item's check at the row's end and its `trailing` words, as a bot box's agent menu draws the start panel's. |
 | A menu on right-click | `ContextMenu` | |

@@ -125,14 +125,14 @@ test("a bot's overview connects the bot, the program joins with the sentence's c
 
     // Its press lists its talk in the 스레드 tab, opening no settings.
     await row.locator("[data-desk-outside-open]").click();
-    await expect(page.locator("[data-room-panel='threads'] [data-desk-glance-crumb]")).toContainText("Hermes");
+    await expect(page.locator("[data-room-panel='threads'] [data-desk-threads-filter]")).toHaveText("Hermes");
     await expect(page.locator("[data-settings]")).toHaveCount(0);
     await openOutside(page);
     await row.hover();
     await row.locator("[data-desk-outside-more]").click();
     await expect(page.getByRole("menuitem")).toHaveText(["Disconnect"]);
     await page.keyboard.press("Escape");
-    await row.getByText("Hermes").click({ button: "right" });
+    await row.click({ button: "right" });
     await expect(page.getByRole("menuitem")).toHaveText(["Disconnect"]);
     await page.getByRole("menuitem").click();
     await expect(row).toHaveCount(0);
