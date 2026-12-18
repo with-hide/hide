@@ -6,7 +6,7 @@ import path from "node:path";
 import type { AdRect, AdSnapshot, AdWindow } from "./agentDesktop";
 
 // A stand-in Electron: windows that record what they are sent, the IPC handlers the host registers, one display.
-const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], openedHide: 0, keptBehind: [] as string[], shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, said: [] as [string, string | null][], displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
+const world = vi.hoisted(() => ({ windows: [] as FakeWindow[], ipc: new Map<string, (...args: unknown[]) => void>(), windowSources: null as Promise<unknown[]> | null, screenSources: null as Promise<unknown[]> | null, steps: [] as string[], displays: 1, overlayFailsAt: 0, overlaysMade: 0, overlaysFail: false, notified: [] as string[], opened: [] as string[], openedHide: 0, keptBehind: [] as string[], shortcuts: new Map<string, () => void>(), appEvents: new Map<string, (...args: unknown[]) => void>(), cursor: { x: 0, y: 0 }, said: [] as [string, string | null][], smallMoved: 0, displaysChanged: new Map<string, (event: unknown, display: unknown, changed: string[]) => void>() }));
 /** The pick overlay's windows, by their preload: the desk Hide cannot be focused either. */
 const isOverlay = (options: Record<string, unknown>): boolean => String((options.webPreferences as { preload?: string } | undefined)?.preload).endsWith("pick-preload.js");
 type FakeWindow = { page: Record<string, (...args: unknown[]) => void>; ignoring: unknown[]; heard: Record<string, () => void>; bounds: AdRect; options: Record<string, unknown>; sent: [string, unknown][]; visible: boolean; destroyed: boolean; opacity: number; minimized: boolean; onTop: boolean; level: string | undefined; focused: boolean; webContents: unknown };
@@ -151,6 +151,7 @@ function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: (
     openHide: () => void (world.openedHide += 1),
     notify: (id: string) => void world.notified.push(id),
     windowsChanged: () => undefined,
+    smallMoved: () => void (world.smallMoved += 1),
     distDir: "/app/dist",
     chord: () => "⇧⌘Space",
     showInactive: !stops.focus,
@@ -178,7 +179,7 @@ function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: (
   const card = (box: unknown) => world.ipc.get(ASK_CARD_CHANNEL)!(askEvent(), box);
   const pageDrew = (session: unknown) => world.ipc.get(ASK_DRAWN_CHANNEL)!(askEvent(), session);
   const move = (phase: "start" | "end") => world.ipc.get(ASK_MOVE_CHANNEL)!(askEvent(), phase);
-  const activity = (working: boolean, asking: string | null = null, unread = false, doing: string | null = null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, doing, asking, unread });
+  const activity = (working: boolean, asking: string | null = null, unread = false, doing: string | null = null, thread: number | null = null) => world.ipc.get(ASK_ACTIVITY_CHANNEL)!(askEvent(), { working, doing, asking, unread, thread });
   const openHide = () => world.ipc.get(ASK_OPEN_HIDE_CHANNEL)!(askEvent());
   // The overlay tells the window under the pointer, as the page sends it.
   const outline = (window: string | null) => world.ipc.get(PICK_POINTER_CHANNEL)!({ sender: overlay().webContents }, "outline", 300, 300, window);
@@ -198,6 +199,7 @@ beforeEach(() => {
   world.overlayFailsAt = 0;
   world.overlaysMade = 0;
   world.overlaysFail = false;
+  world.smallMoved = 0;
   world.notified = [];
   world.opened = [];
   world.openedHide = 0;
@@ -1037,7 +1039,7 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
   });
 
   it("poses for the most pressing of what goes on", () => {
-    const quiet = { working: false, doing: null, asking: null, unread: false };
+    const quiet = { working: false, doing: null, asking: null, unread: false, thread: null };
     expect([
       deskPose({ ...quiet, working: true, asking: "desk:4:9" }, true, "using"),
       deskPose({ ...quiet, working: true, asking: "desk:4:9" }, false, "using"),
@@ -1195,6 +1197,25 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     host.cool();
   });
 
+  // Operator, 2026-12-18: a question showed in the small window and in the screen mini over it at once.
+  it("says which thread the small window shows while it is out unfolded, and when that changes, for the screen mini", async () => {
+    const { host, updates, pageDrew, activity, fold } = setup({ focus: true });
+    host.warm();
+    pressDesk();
+    await flush();
+    pageDrew(updates().at(-1)!.session);
+    activity(false, null, false, null, 4);
+    const out = [updates().at(-1)!.folded, host.shownThread(), world.smallMoved];
+    fold();
+    const folded = [host.shownThread(), world.smallMoved];
+    host.unfoldBesideHide();
+    const back = [host.shownThread(), world.smallMoved];
+    // What the page tells again unchanged is told to no one.
+    activity(true, null, false, null, 4);
+    expect([out, folded, back, world.smallMoved]).toEqual([[false, 4, 1], [null, 2], [4, 3], 3]);
+    host.cool();
+  });
+
   // Operator, 2026-12-18: checked again, the desk Hide stood as an empty window, its page told nothing after the null.
   it("draws Hide again when it is put back on the screen", () => {
     const { host } = setup();
@@ -1203,6 +1224,25 @@ describe("the desk Hide, which the small window unfolds beside and folds into", 
     host.setDeskShown(true);
     const states = desk()!.sent.filter(([channel]) => channel === DESK_HIDE_STATE_CHANNEL).map(([, state]) => state as { pose: string } | null);
     expect(states.at(-1)?.pose).toBe("rest");
+    host.cool();
+  });
+
+  // Operator, 2026-12-18: the chord while the small window is out puts it away in one press, whatever stands in it.
+  it("hides the small window on the chord while it is out, a pick up or not, and brings it back on the next", async () => {
+    const { host, click, ask, updates } = setup();
+    host.warm();
+    host.chordPressed();
+    await flush();
+    click(300, 300, "w-1");
+    const picking = [ask().visible, updates().at(-1)!.picking];
+    host.chordPressed();
+    // The pick ended with it: Escape is let go.
+    const hidden = [ask().visible, world.shortcuts.has("Escape")];
+    host.chordPressed();
+    await flush();
+    const back = [ask().visible, updates().at(-1)!.picking];
+    host.chordPressed();
+    expect([picking, hidden, back, ask().visible]).toEqual([[true, true], [false, false], [true, true], false]);
     host.cool();
   });
 
