@@ -121,8 +121,9 @@ function WindowHead({ face, name, at, live }: { face: ReactNode; name: ReactNode
 
 /**
  * The operator's own message in a bot's conversation, its thread and on the phone (Doop 16, `MineBubble`): no face, name or
- * time, its words a bubble at the right (`DeskUserMessage`), held to 72% of the conversation's width so it never reaches
- * the left edge where the bot's messages stand, and the lines of the threads started from it hanging under it at the right.
+ * time, its words a bubble at the right (`DeskUserMessage`), held to 72% of the conversation's width (`MINE_WIDTH`) so it
+ * never reaches the left edge where the bot's messages stand, and the lines of the threads started from it hanging under it
+ * at the right, as wide as they need.
  */
 /**
  * The side of the message the lines of the threads started from it hang on (`ThreadLines`): the left of the words, and the
@@ -130,7 +131,10 @@ function WindowHead({ face, name, at, live }: { face: ReactNode; name: ReactNode
  */
 export const MessageSide = createContext<"left" | "right">("left");
 
-const MINE = "flex min-w-0 flex-col items-end px-lg *:max-w-[72%]";
+const MINE = "flex min-w-0 flex-col items-end px-lg *:max-w-full";
+
+/** How wide the operator's words and files may grow in `MINE`; the lines under them take what they need. */
+export const MINE_WIDTH = "max-w-[72%]";
 
 /**
  * A message: `face` in the face column, then `name` and `at` over `children`; `mine`, the operator's own, a bubble at the
