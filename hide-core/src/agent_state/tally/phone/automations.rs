@@ -546,8 +546,14 @@ mod tests {
                 .unwrap()
                 .clone()
         };
-        assert_eq!(item("w")["schedule"], json!({"kind": "wait", "target": {"pr": 4139}}));
-        assert_eq!(item("w")["woke"], json!({"at_unix_ms": 7, "outcome": "merged"}));
+        assert_eq!(
+            item("w")["schedule"],
+            json!({"kind": "wait", "target": {"pr": 4139}})
+        );
+        assert_eq!(
+            item("w")["woke"],
+            json!({"at_unix_ms": 7, "outcome": "merged"})
+        );
         assert!(item("a").get("woke").is_none());
     }
 }

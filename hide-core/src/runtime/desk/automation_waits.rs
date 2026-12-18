@@ -228,7 +228,11 @@ fn a_once_wait_whose_run_is_stopped_ends_and_never_wakes_again() {
     assert!(runtime.tick_automations(now + 2_000));
     settle(&mut runtime, now + 2_000);
     let run = records(&mut runtime, &id)[0]["number"].as_u64().unwrap();
-    automations(&mut runtime, json!({"call": "run_stop", "id": id, "run": run})).unwrap();
+    automations(
+        &mut runtime,
+        json!({"call": "run_stop", "id": id, "run": run}),
+    )
+    .unwrap();
     for at in [now + 4_000, now + 6_000, now + 8_000] {
         runtime.tick_automations(at);
         assert!(!waits(&runtime, &id), "a spent wait is not held again");
@@ -255,7 +259,10 @@ fn a_met_wait_is_not_held_twice_and_a_skipped_wake_keeps_the_last_one() {
     runtime.tick_automations(now);
     check_ends(&mut runtime, now, 0);
     automations(&mut runtime, json!({"call": "seen", "id": id})).unwrap();
-    assert!(!waits(&runtime, &id), "the end waits for the clock to wake it");
+    assert!(
+        !waits(&runtime, &id),
+        "the end waits for the clock to wake it"
+    );
     assert!(runtime.take_wait_runs(None, now + 1_000).start.is_empty());
 
     // A run by hand goes before the clock wakes the thread: the wake is a
@@ -267,7 +274,8 @@ fn a_met_wait_is_not_held_twice_and_a_skipped_wake_keeps_the_last_one() {
     assert!(
         records(&mut runtime, &id)
             .iter()
-            .any(|record| record["kind"] == "skipped" && record["reason"]["kind"] == "previous_running"),
+            .any(|record| record["kind"] == "skipped"
+                && record["reason"]["kind"] == "previous_running"),
         "{shown}"
     );
 }
