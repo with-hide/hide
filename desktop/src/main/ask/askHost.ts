@@ -34,7 +34,7 @@ import { ASK_WINDOW, readAskActivity, readAskEdge, readCardBox, type AskActivity
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "./agentDesktop";
-import { askCardSize, askWindowBeside, askWindowBounds, askWindowResized, askWindowUrl, cardAbove, cardOf, tailToward, windowOf, type AskPlace } from "./askWindow";
+import { askCardSize, askWindowBeside, askWindowBounds, askWindowResized, askWindowUrl, cardAbove, cardOf, tailToward, windowOf, type AskPlace, type StandingSize } from "./askWindow";
 import { buildBundle } from "./bundle";
 import { captureScreens, captureWindowPictures, cropShot, iconUrl, windowImage, windowNumber, windowThumb, type ScreenShot, type WindowPictures } from "./capture";
 import { CardPointer } from "./cardPointer";
@@ -364,8 +364,8 @@ export class AskHost {
       const resized = askWindowResized(this.ask.getBounds(), height, area);
       if (!resized) return;
       this.askHeight = height as number;
-      // A size the operator chose stands, whatever the card holds; it scrolls inside.
-      if (this.chosen) return;
+      // A height the operator chose stands while a conversation does, whatever it holds; it scrolls inside.
+      if (this.standing()?.height != null) return;
       // A window the operator holds is where the pointer puts it, and takes this height once let go (`letGo`).
       if (!this.held) this.fitAsk();
     });
@@ -1104,7 +1104,7 @@ export class AskHost {
   }
 
   private send(given: AskUpdate): void {
-    const update = { ...given, tail: this.tail(), height: this.chosen?.height ?? null };
+    const update = { ...given, tail: this.tail(), height: this.standing()?.height ?? null };
     this.last = update;
     if (this.ask && !this.ask.isDestroyed()) this.ask.webContents.send(ASK_UPDATE_CHANNEL, update);
     this.moved();
@@ -1209,9 +1209,24 @@ export class AskHost {
   /** The page says what its conversation does now, which the desk Hide shows by its pose and the bubble over it. */
   private followActivity(next: AskActivity): void {
     this.desk.follow(next);
+    const was = this.thread;
     this.thread = next.thread;
     this.about = next.about;
+    // A conversation came into the window, or left it for a new one: the height the operator chose stands, or goes.
+    if ((was === null) !== (next.thread === null) && this.chosen) {
+      this.fitAsk();
+      if (this.last) this.send(this.last);
+    }
     this.moved();
+  }
+
+  /**
+   * The size the small window stands at, as the operator chose it by its edges: its height while a conversation stands
+   * in it, and one with nothing in it yet fits what it holds at the chosen width, growing to that height with its first
+   * words (operator, 2026-12-18: a new conversation stood tall and empty); null with no size chosen.
+   */
+  private standing(): StandingSize | null {
+    return this.chosen && { width: this.chosen.width, height: this.thread === null ? null : this.chosen.height };
   }
 
   /**
@@ -1351,7 +1366,7 @@ export class AskHost {
   /** The small window beside the desk Hide (or the tray) at the height its page asked for; null with neither on the screen. */
   private besideHide(): Rectangle | null {
     const spot = this.spot();
-    return spot ? askWindowBeside(spot, screen.getDisplayMatching(spot).workArea, this.askHeight, this.chosen) : null;
+    return spot ? askWindowBeside(spot, screen.getDisplayMatching(spot).workArea, this.askHeight, this.standing()) : null;
   }
 
   /** Where the desk Hide stands from the small window's card, which the card's tail points at; none under the tray. */
@@ -1369,7 +1384,7 @@ export class AskHost {
     const ask = this.ask;
     if (!ask || ask.isDestroyed() || this.held) return;
     const area = screen.getDisplayMatching(ask.getBounds()).workArea;
-    const bounds = this.besideHide() ?? askWindowResized(ask.getBounds(), this.askHeight, area, this.chosen);
+    const bounds = this.besideHide() ?? askWindowResized(ask.getBounds(), this.askHeight, area, this.standing());
     if (bounds) ask.setBounds(bounds);
   }
 
