@@ -664,7 +664,7 @@ fn a_kit_download_that_stops_arriving_fails_naming_the_stall() {
         .unwrap()
     );
     assert!(
-        reason.contains("Nothing arrived from the release for 300ms"),
+        reason.contains("Nothing arrived from the server for 300ms"),
         "{reason}"
     );
     let root = cache_root(home.path());
