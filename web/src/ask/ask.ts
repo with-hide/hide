@@ -46,7 +46,12 @@ export function pressTalk(rows: readonly Pick<DeskThreadRow, "number" | "last_at
 /** What a Hide & Peek conversation was about, its first message's picture's name (`<앱> · 고른 영역`), when it had one. */
 export function talkAbout(row: Pick<DeskThreadRow, "attachments">): string | null {
   const name = row.attachments[0]?.name;
-  return name ? name.replace(/\.jpg$/, "") : null;
+  return name ? pickedWords(name) : null;
+}
+
+/** A pick's picture name as the chip's words it was made from (`fileName`): its name without the picture's extension. */
+export function pickedWords(name: string): string {
+  return name.endsWith(PICTURE_EXTENSION) ? name.slice(0, -PICTURE_EXTENSION.length) : name;
 }
 
 /** The modifier ⌘Enter is written with on this system: ⌘ on macOS, Ctrl on Windows and Linux. */

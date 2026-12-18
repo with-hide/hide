@@ -128,6 +128,8 @@ describe("the conversation a press opens", () => {
   it("names what a conversation was about by its first picture", () => {
     expect(talkAbout({ attachments: [{ name: "Mail · 고른 영역.jpg", bytes: 1, path: "p" }] })).toBe("Mail · 고른 영역");
     expect(talkAbout({ attachments: [] })).toBeNull();
+    // Only the picture's own extension goes: a name with a dot of its own keeps it (review m2).
+    expect(talkAbout({ attachments: [{ name: "Safari · v1.2.jpg", bytes: 1, path: "p" }] })).toBe("Safari · v1.2");
   });
 });
 
