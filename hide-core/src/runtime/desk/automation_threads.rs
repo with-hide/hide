@@ -305,14 +305,21 @@ impl Runtime {
         Some((line.agent, line.profile.clone()))
     }
 
-    /// Whether thread `thread` holds automation `id`'s call, open or folded
-    /// (불러 주기): its line keeps the call until it is answered.
-    pub(in crate::runtime) fn desk_automation_call_stands(&self, thread: u64, id: &str) -> bool {
+    /// Whether thread `thread` holds automation `id`'s call for the run
+    /// whose message is `item`, open or folded (불러 주기): its line keeps
+    /// the call until it is answered, and a call belongs to the run that
+    /// placed it, after that run's message.
+    pub(in crate::runtime) fn desk_automation_call_stands(
+        &self,
+        thread: u64,
+        item: u64,
+        id: &str,
+    ) -> bool {
         self.desk
             .threads
             .line(thread)
             .and_then(|line| line.ask.as_ref())
-            .is_some_and(|ask| ask.call.as_deref() == Some(id))
+            .is_some_and(|ask| ask.call.as_deref() == Some(id) && ask.item > item)
     }
 
     /// Whether thread `thread` puts a question to the operator: its

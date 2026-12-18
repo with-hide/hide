@@ -1124,7 +1124,7 @@ impl Runtime {
                     .map(|automation| {
                         (
                             automation.bot_run.again_at_unix_ms.is_some(),
-                            self.desk_automation_call_stands(post.number, &automation.id),
+                            self.desk_automation_call_stands(post.number, item, &automation.id),
                             (automation.id.clone(), automation.name.clone()),
                         )
                     });

@@ -1048,8 +1048,9 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
     assert!(shown["thread"].get("ask").is_none(), "{shown}");
 }
 
-/// Review S4, round 2: folding a call (×) ends its run as `했어` would,
-/// and no call stands or rings again over the folded one.
+/// Review S4, rounds 2 and 3: folding a call (×) ends its run as `했어`
+/// would, and no call stands or rings again over the folded one; the next
+/// run's call is its own and rings.
 #[test]
 fn a_folded_call_ends_its_run_and_rings_no_more() {
     let root = tempfile::tempdir().unwrap();
@@ -1092,6 +1093,17 @@ fn a_folded_call_ends_its_run_and_rings_no_more() {
     );
     let run = &records(&mut runtime, &id)[0];
     assert_eq!(run["state"], "succeeded", "{run}");
+
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    settle(&mut runtime, now + 30_000);
+    answer(&mut runtime, &received, None, now + 40_000);
+    runtime.compose_desk_threads();
+    let section = runtime.snapshot.desk_threads.clone().unwrap();
+    assert!(
+        section.asks.iter().any(|ask| ask.thread == 1),
+        "the next run's call rings: {:?}",
+        section.asks
+    );
 }
 
 /// Round-3 S20: a bot automation from before one thread per automation
