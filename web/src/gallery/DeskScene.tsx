@@ -23,7 +23,7 @@ import { DeskChatColumn, DeskChatHead, DeskRoom } from "../components/desk/desk-
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
 import { botGlance, GlanceBack, GlanceCrumb, GlanceLine, GlancePanel, sceneProjects } from "../components/desk/glance-panel";
 import { GlanceAutomations } from "../components/desk/glance-automations";
-import { AskBox, AskCard, AskHead, AttachButton } from "../ask/AskApp";
+import { AskBox, AskCard, AskHead, AskHistory, AskPrevious, AttachButton } from "../ask/AskApp";
 import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked } from "../hostAsk";
 import { StartFolder } from "../components/desk/start-folder";
 import { BotWeekLine } from "../components/desk/bot-week";
@@ -68,7 +68,7 @@ import { useBrowserStore } from "../browserViews";
 import { DeskViewAreas } from "../ViewAreas";
 import { cn } from "../lib/utils";
 import { useShellStore } from "../store";
-import type { Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, SessionPull, SessionThreadSection, SnapshotRest, ThreadChoice, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
+import type { Automation, DeskCommand, DeskGlance, DeskGlanceFile, DeskRecord, DeskThreadRow, SessionPull, SessionThreadSection, SnapshotRest, ThreadChoice, ViewDisplaySnapshot, ViewLayoutSnapshot } from "../snapshot";
 import { agentAdapter } from "../agentAdapters";
 import type { ModelCatalog } from "../agentPicker";
 import { sessionBarSlots, switchCommand } from "../sessionInput";
@@ -535,7 +535,14 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
   const call = (id: string, title: string, status: "completed" | "in_progress" = "completed"): DeskTurnLine => ({ kind: "tool", at: 0, call: { sessionUpdate: "tool_call", toolCallId: id, title, kind: "execute", status, rawInput: { command: title } } });
   const steps: DeskTurnLine[] = [call("read", "hide app read"), { kind: "tool", at: 0, call: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "대화에서 날짜와 장소를 찾았어요." } } }, call("calendar", "gws calendar list")];
   const region: Partial<AskPicked> = { target: { kind: "region", app: "메신저", title: "" }, bundle: read(3, shots.region) };
-  const states: { name: string; picking?: boolean; box: Partial<ComponentProps<typeof AskBox>>; talk?: Pick<ComponentProps<typeof DeskChat>, "items" | "live" | "working" | "named"> }[] = [
+  // A bot's Hide & Peek conversations, the one that moved last first, each about the picture it was sent with.
+  const now = Date.now();
+  const peek = (number: number, title: string, about: string, minutes: number): DeskThreadRow => ({
+    number, opener: { kind: "operator" }, at_unix_ms: now - minutes * 60_000, last_at_unix_ms: now - minutes * 60_000, agent: "claude", title, text: title, text_cut: false, files: 1,
+    attachments: [{ name: `${about}.jpg`, bytes: 1, path: "p" }], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, source: "hotkey", bot: "hide",
+  });
+  const past = [peek(9, "메일 정리", "메일 · 고른 영역", 4), peek(7, "캘린더에 저녁 약속", "메신저 · 앱 전체", 52), peek(5, "표를 엑셀로", "Safari · 고른 영역", 60 * 26)];
+  const states: { name: string; picking?: boolean; box: Partial<ComponentProps<typeof AskBox>>; talk?: Pick<ComponentProps<typeof DeskChat>, "items" | "live" | "working" | "named">; /** The head's title and what stands in the card in place of a conversation (Hide & Peek's history, 2026-12-17). */ title?: string; listing?: boolean; body?: ReactNode }[] = [
     { name: "① 누른 직후", picking: true, box: { talking: true }, talk: { items: [mine, answer] } },
     { name: "② 앱을 붙이고 쓰는 중", picking: true, box: { talking: true, update: pick({ bundle: read(24, shots.window) }), draft: SCENE_WORDS }, talk: { items: [mine, answer] } },
     { name: "③ 하는 중", box: { talking: true }, talk: { items: [mine], live: live("", steps), working: { phase: "files", since: null } } },
@@ -551,15 +558,17 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
     { name: "그림 없이 보냄", box: { talking: true }, talk: { items: [{ ...mine, attachments: [] }, answer], named: new Map([[1, "메신저 · 고른 영역"]]) } },
     { name: "8 칩 지움", box: { talking: true, draft: "같은 날 오후 6시에 알림도 걸어줘" }, talk: { items: [answer] } },
     { name: "로그인이 풀려 기다림", box: { talking: true, held: { words: "Claude Code 로그인이 풀렸어요 · 써 둔 말은 풀리면 가요", onOpen: noop } }, talk: { items: [mine] } },
+    { name: "지난 대화 목록", title: "메일 정리", listing: true, box: {}, body: <AskHistory rows={past} shown={9} more={2} onPick={noop} /> },
+    { name: "새 대화 · 방금 대화로", box: {}, body: <AskPrevious row={past[0]!} just onContinue={noop} /> },
   ];
   return (
     <div className="grid grid-cols-4 items-start bg-card">
-      {states.map(({ name, picking = false, box, talk }) => (
+      {states.map(({ name, picking = false, box, talk, title, listing = false, body }) => (
         <div key={name} data-scene-state={name} style={{ width: ASK_WINDOW.width + CARD_SHADOW.side * 2 }}>
           <p className="px-xl pt-lg text-subhead font-semibold text-foreground">{name}</p>
           <AskCard platform={platform} picking={picking}>
-            <AskHead platform={platform} canOpen={talk !== undefined || Boolean(box.draft)} onMove={noop} onOpen={noop} onFold={noop} onClose={noop} />
-            {talk ? <div className="px-xs pt-sm pb-xs"><DeskChat size="window" jobs={{}} agents={[]} {...talk} {...CHAT_ACTIONS} /></div> : null}
+            <AskHead platform={platform} title={title ?? (talk ? "메일 정리" : "새 대화")} listing={listing} canOpen={talk !== undefined || Boolean(box.draft)} onMove={noop} onHistory={noop} onNew={noop} onOpen={noop} onFold={noop} />
+            {body ?? (talk ? <div className="px-xs pt-sm pb-xs"><DeskChat size="window" jobs={{}} agents={[]} {...talk} {...CHAT_ACTIONS} /></div> : null)}
             <AskBox update={null} draft="" onChange={noop} onSend={noop} onRemove={noop} lead={<AttachButton picking={picking} onPress={noop} />} bar={<DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />} {...box} />
           </AskCard>
         </div>

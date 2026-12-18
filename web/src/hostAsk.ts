@@ -307,10 +307,13 @@ export type CardBox = { x: number; y: number; width: number; height: number; hel
  * question) or null, and whether an answer waits unread: the desk Hide shows them by its pose and the bubble over it.
  */
 /**
- * What the hotkey conversation does now (`hotkeyActivity`), and `thread`, the desk thread the small window shows, which
- * the screen mini steps aside for: a question of that thread stands in the small window alone (`miniWindow.ts`).
+ * What the hotkey conversations do now (`hotkeyActivity`); `thread`, the desk thread whose conversation the small window
+ * shows drawn, which the screen mini steps aside for: a question of that thread stands in the small window alone
+ * (`miniWindow.ts`), and none while its list of past conversations stands in its place; and `about`, the conversation
+ * the desk Hide's pose and bubble speak of, the one that asks, else the one with an answer not read yet, which its `보기`
+ * and a press on it show (review S1); null for neither.
  */
-export type AskActivity = { working: boolean; doing: string | null; asking: string | null; unread: boolean; thread: number | null };
+export type AskActivity = { working: boolean; doing: string | null; asking: string | null; unread: boolean; thread: number | null; about: number | null };
 
 /** The most of `doing` the host takes, a bubble's one line. */
 export const ASK_DOING_MAX = 120;
@@ -319,14 +322,17 @@ export const ASK_DOING_MAX = 120;
 export function readAskActivity(value: unknown): AskActivity | null {
   if (!isRecord(value) || typeof value.working !== "boolean" || typeof value.unread !== "boolean" || !(value.asking === null || typeof value.asking === "string")) return null;
   if (!(value.doing === null || (typeof value.doing === "string" && value.doing.length <= ASK_DOING_MAX))) return null;
-  if (!(value.thread === null || (typeof value.thread === "number" && Number.isInteger(value.thread) && value.thread > 0))) return null;
-  return { working: value.working, doing: value.doing, asking: value.asking, unread: value.unread, thread: value.thread };
+  const thread = (one: unknown): one is number | null => one === null || (typeof one === "number" && Number.isInteger(one) && one > 0);
+  if (!thread(value.thread) || !thread(value.about)) return null;
+  return { working: value.working, doing: value.doing, asking: value.asking, unread: value.unread, thread: value.thread, about: value.about };
 }
 
 /** What the small window's preload exposes; nothing else of the host reaches that page. */
 export type HideAskBridge = {
   /** Registers, then asks for the current state, so a page that loads late still gets it. Returns the unsubscribe. */
   onUpdate(listener: (update: AskUpdate) => void): () => void;
+  /** The Hide & Peek conversation Hide's window asked to continue here (`작은 창에서 이어가기`), which the window shows from then. Returns the unsubscribe. */
+  onContinue(listener: (thread: number) => void): () => void;
   /** The page has drawn press `session`, so nothing of an earlier one is left in the window and it may show. */
   drawn(session: string): void;
   /** The question went out: close the overlay and keep the small window for the answer. */
