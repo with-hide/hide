@@ -229,7 +229,14 @@ impl Runtime {
         item: u64,
     ) -> Option<AutomationTurn> {
         let line = self.desk.threads.line(thread)?;
-        let answered = line.last_reply.is_some_and(|reply| reply > item);
+        // Its turn ended: a reply after its message, or its message placed
+        // in the conversation (a turn that ended with no words leaves no
+        // reply), no longer waiting.
+        let placed = self.desk.threads.body(thread).is_some_and(|body| {
+            !body.queued.iter().any(|message| message.id == item)
+                && body.conversation.items.iter().any(|placed| placed.id() == item)
+        });
+        let answered = placed || line.last_reply.is_some_and(|reply| reply > item);
         Some(match self.desk_thread_state_of(thread) {
             Some(DeskThreadState::Asking) => AutomationTurn::Asking,
             Some(DeskThreadState::Stopped) => AutomationTurn::Stopped(line.stopped),
