@@ -1540,7 +1540,17 @@ fn a_usage_limit_skips_nothing_and_a_sign_in_refused_stops_it() {
     // one place that does, after the lists took the thread's new state.
     runtime.snapshot_delta_payload(0);
     runtime.tick_automations(due + 10_000);
-    assert_eq!(show(&mut runtime, &id)["paused"]["reason"], "login_expired");
+    let line = runtime
+        .desk
+        .threads
+        .line(1)
+        .map(|line| (line.stopped, line.agent, line.profile.clone()));
+    assert_eq!(
+        show(&mut runtime, &id)["paused"]["reason"],
+        "login_expired",
+        "{line:?} {:?}",
+        records(&mut runtime, &id)
+    );
     let run = &records(&mut runtime, &id)[0];
     assert_eq!(
         (&run["state"], &run["reason"]),

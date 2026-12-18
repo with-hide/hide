@@ -263,6 +263,11 @@ impl Runtime {
             )
         });
         let answered = (placed && !queued) || line.last_reply.is_some_and(|reply| reply > item);
+        // A line its process or its sign-in holds goes nowhere until the
+        // operator acts, whatever the lists read last.
+        if line.held() {
+            return Some(AutomationTurn::Stopped(line.stopped));
+        }
         Some(match self.desk_thread_state_of(thread) {
             Some(DeskThreadState::Asking) => AutomationTurn::Asking,
             Some(DeskThreadState::Stopped) => AutomationTurn::Stopped(line.stopped),
