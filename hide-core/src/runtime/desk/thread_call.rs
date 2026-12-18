@@ -1522,10 +1522,10 @@ impl Runtime {
 /// draws it (`passesFilter` in `web/src/deskBots.ts`); where it was opened
 /// is [`opened_in`]'s.
 fn passes_filter(line: &ThreadLine, filter: Option<&crate::model::DeskBotFilter>) -> bool {
-    match filter.and_then(|filter| filter.project.as_ref()) {
+    match filter {
         None => true,
-        Some(crate::model::DeskProjectFilter::NoProject) => line.projects.is_empty(),
-        Some(crate::model::DeskProjectFilter::Project { id }) => {
+        Some(crate::model::DeskBotFilter::NoProject) => line.projects.is_empty(),
+        Some(crate::model::DeskBotFilter::Project { id }) => {
             line.projects.iter().any(|project| &project.id == id)
         }
     }
@@ -4465,11 +4465,8 @@ pub(super) mod tests {
         // Filtered to a project, the post outside it is not searched.
         runtime.desk.stored.lane.bot_filters.insert(
             "hide".into(),
-            crate::model::DeskBotFilter {
-                project: Some(crate::model::DeskProjectFilter::Project {
-                    id: "/work/app".into(),
-                }),
-                opened: None,
+            crate::model::DeskBotFilter::Project {
+                id: "/work/app".into(),
             },
         );
         let found = find(&mut runtime);

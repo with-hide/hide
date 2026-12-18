@@ -205,10 +205,7 @@ impl Runtime {
             });
             (wanted, going)
         });
-        let opened = read
-            .filter
-            .as_ref()
-            .and_then(|filter| filter.opened.as_ref());
+        let opened = read.opened.as_ref();
         let mut lines: Vec<&ThreadLine> = self
             .desk
             .threads
@@ -1056,8 +1053,7 @@ mod tests {
         });
         runtime.compose_desk_threads();
 
-        let all =
-            |opened: Value| json!({"bot": "hide", "place": "all", "filter": {"opened": opened}});
+        let all = |opened: Value| json!({"bot": "hide", "place": "all", "opened": opened});
         let every = read(&mut runtime, json!({"bot": "hide", "place": "all"}));
         assert_eq!(
             numbers(&every),
@@ -1562,7 +1558,7 @@ mod tests {
         let every = json!({
             "bot": "hide", "place": "room", "filter": {"kind": "no_project"}, "find": "말",
             "from": {"at_unix_ms": 99, "thread": 99, "part": 1},
-            "since": 0, "unread": false, "ongoing": true,
+            "since": 0, "unread": false, "ongoing": true, "opened": {"kind": "outside"},
             "search": {"list": "list-1", "turn": 1},
         });
         assert_eq!(names(&every), names(&defs["deskThreadsRead"]["properties"]));
@@ -1572,7 +1568,7 @@ mod tests {
         // The 스레드 tab's read, its filter as this Hide keeps it.
         read(
             &mut runtime,
-            json!({"bot": "hide", "place": "all", "filter": {"project": {"kind": "no_project"}, "opened": {"kind": "place", "place": "connection", "id": "id-Hermes"}}}),
+            json!({"bot": "hide", "place": "all", "filter": {"kind": "no_project"}, "opened": {"kind": "place", "place": "connection", "id": "id-Hermes"}}),
         );
         let body = thread(&mut runtime, "제목", 200, |line| {
             line.text = "둘째 줄\n찾을 말".into();

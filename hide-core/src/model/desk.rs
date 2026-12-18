@@ -258,6 +258,15 @@ pub struct DeskLane {
         deserialize_with = "lane_field_leniently"
     )]
     pub bot_filters: std::collections::BTreeMap<String, DeskBotFilter>,
+    /// Where each bot room's 스레드 tab takes its threads from (mission-168
+    /// T1, `거르기 › 어디서 연 스레드`), by bot id, beside its project filter
+    /// so an older Hide reads that one as ever and passes this by; a bot
+    /// with no entry lists every one. An entry leaves with its bot.
+    #[serde(
+        skip_serializing_if = "std::collections::BTreeMap::is_empty",
+        deserialize_with = "lane_field_leniently"
+    )]
+    pub bot_opened: std::collections::BTreeMap<String, DeskThreadsOpened>,
     /// What stands at the right of each bot's room, by bot id, so a room
     /// comes back as it was left: after another bot's, another screen and a
     /// restart. A bot with no entry shows 개요, unfolded. An entry leaves
@@ -353,24 +362,12 @@ impl DeskLane {
     }
 }
 
-/// What a bot room's 스레드 tab lists (B11, mission-168 T1): the threads of
-/// one project or of none (`project`), opened in one way (`opened`); either
-/// absent takes every one. A filter an older Hide kept, a project alone
-/// (`{"kind": "project", "id": …}`), reads as that project.
-#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(from = "StoredBotFilter")]
-pub struct DeskBotFilter {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project: Option<DeskProjectFilter>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub opened: Option<DeskThreadsOpened>,
-}
-
-/// The threads whose sessions went to one registered project, or the
-/// threads none of whose sessions went to one.
+/// What a bot room's list shows (B11): the threads whose sessions went to
+/// one registered project, or the threads none of whose sessions went to
+/// one.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum DeskProjectFilter {
+pub enum DeskBotFilter {
     Project { id: String },
     NoProject,
 }
@@ -392,38 +389,6 @@ pub enum DeskThreadsOpened {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         name: Option<String>,
     },
-}
-
-/// A kept filter as either Hide wrote it.
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum StoredBotFilter {
-    Project(DeskProjectFilter),
-    Both {
-        #[serde(default)]
-        project: Option<DeskProjectFilter>,
-        #[serde(default)]
-        opened: Option<DeskThreadsOpened>,
-    },
-}
-
-impl From<StoredBotFilter> for DeskBotFilter {
-    fn from(stored: StoredBotFilter) -> Self {
-        match stored {
-            StoredBotFilter::Project(project) => Self {
-                project: Some(project),
-                opened: None,
-            },
-            StoredBotFilter::Both { project, opened } => Self { project, opened },
-        }
-    }
-}
-
-impl DeskBotFilter {
-    /// The filter that takes every thread, which the lane does not keep.
-    pub fn is_empty(&self) -> bool {
-        self.project.is_none() && self.opened.is_none()
-    }
 }
 
 /// 한눈에's two tabs.
@@ -3439,6 +3404,10 @@ pub struct DeskThreadsRead {
     pub place: DeskThreadsPlace,
     #[serde(default)]
     pub filter: Option<DeskBotFilter>,
+    /// Only the threads opened as this says (the 스레드 tab's kept
+    /// `bot_opened`); none takes every one the place holds.
+    #[serde(default)]
+    pub opened: Option<DeskThreadsOpened>,
     /// Words to find, in either case: in a thread's title, its first post,
     /// the line under its title or anything the operator and the bot wrote
     /// in it, or its number (`#12` finds 12 and 120).

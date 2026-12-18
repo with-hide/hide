@@ -1983,35 +1983,18 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
     assert!(event(&mut runtime, "desk_lane", filter("b1", removed)));
     assert_eq!(
         runtime.desk.stored.lane.bot_filters.get("b1"),
-        Some(&crate::model::DeskBotFilter {
-            project: Some(crate::model::DeskProjectFilter::Project {
-                id: "ws-gone".into()
-            }),
-            opened: None,
+        Some(&crate::model::DeskBotFilter::Project {
+            id: "ws-gone".into()
         })
     );
     assert!(event(&mut runtime, "desk_lane", filter("b1", app.clone())));
-    // Mission-168 T1: the filter keeps where its threads were opened beside
-    // the project, a project alone as an older Hide sent it read the same.
-    let automated = json!({"project": {"kind": "no_project"}, "opened": {"kind": "automation"}});
-    assert!(event(
-        &mut runtime,
-        "desk_lane",
-        filter("hide", automated.clone())
-    ));
     let lane = |runtime: &Runtime| {
         serde_json::to_value(&runtime.snapshot.desk.as_deref().unwrap().lane).unwrap()
     };
     assert_eq!(lane(&runtime)["bots_folded"], true);
     assert_eq!(
         lane(&runtime)["bot_filters"],
-        json!({"b1": {"project": app}, "hide": automated})
-    );
-    let older: crate::model::DeskLane =
-        serde_json::from_value(json!({"bot_filters": {"b1": app}})).unwrap();
-    assert_eq!(
-        older.bot_filters["b1"],
-        runtime.desk.stored.lane.bot_filters["b1"]
+        json!({"b1": app, "hide": {"kind": "no_project"}})
     );
     let saved = crate::desk::encode_for_test(&runtime.desk.stored);
     let restored = crate::desk::decode_for_test(&saved).unwrap();
@@ -2020,12 +2003,51 @@ fn the_bot_section_s_fold_and_each_room_s_filter_are_kept_with_the_lane() {
         "a restart keeps both"
     );
 
+    // Mission-168 T1: where the 스레드 tab takes its threads from is kept
+    // beside the project filter, which stays in the shape an older Hide
+    // reads, and leaves with its bot too.
+    let opened = |bot: &str, opened: Value| json!({"bot_opened": {"bot": bot, "opened": opened}});
+    let hermes = json!({"kind": "place", "place": "connection", "id": "c1"});
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        opened("b1", hermes.clone())
+    ));
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        opened("hide", json!({"kind": "automation"}))
+    ));
+    assert!(!event(
+        &mut runtime,
+        "desk_lane",
+        opened("b9", hermes.clone())
+    ));
+    assert_eq!(
+        lane(&runtime)["bot_filters"],
+        json!({"b1": app, "hide": {"kind": "no_project"}}),
+        "the project filter keeps its shape"
+    );
+    assert_eq!(
+        lane(&runtime)["bot_opened"],
+        json!({"b1": hermes, "hide": {"kind": "automation"}})
+    );
+    let saved = crate::desk::encode_for_test(&runtime.desk.stored);
+    let restored = crate::desk::decode_for_test(&saved).unwrap();
+    assert_eq!(restored.lane, runtime.desk.stored.lane);
+    assert!(event(
+        &mut runtime,
+        "desk_lane",
+        opened("hide", Value::Null)
+    ));
+    assert!(lane(&runtime)["bot_opened"].get("hide").is_none());
+
     delete(&mut runtime, "b1").unwrap();
-    assert_eq!(lane(&runtime)["bot_filters"], json!({"hide": automated}));
-    // A filter that takes every thread is kept as none.
-    assert!(event(&mut runtime, "desk_lane", filter("hide", json!({}))));
-    assert!(lane(&runtime).get("bot_filters").is_none());
-    assert!(event(&mut runtime, "desk_lane", filter("hide", automated)));
+    assert_eq!(
+        lane(&runtime)["bot_filters"],
+        json!({"hide": {"kind": "no_project"}})
+    );
+    assert!(lane(&runtime).get("bot_opened").is_none());
     assert!(event(
         &mut runtime,
         "desk_lane",

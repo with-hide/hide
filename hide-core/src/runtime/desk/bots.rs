@@ -1170,6 +1170,7 @@ impl Runtime {
         // `desk_changed` saves, and so does its room's place in the recent
         // order.
         self.desk.stored.lane.bot_filters.remove(&delete.id);
+        self.desk.stored.lane.bot_opened.remove(&delete.id);
         self.desk.stored.lane.bot_sides.remove(&delete.id);
         self.forget_bot_place(&delete.id);
         self.desk_bots_save();
@@ -1604,12 +1605,9 @@ impl Runtime {
                 .get(&entry.bot)
                 .and_then(|bot| bot.project.as_ref())
                 .map(|project| (project.id.as_str(), project.name.as_str()));
-            let picked = match filters
-                .get(&entry.bot)
-                .and_then(|filter| filter.project.as_ref())
-            {
-                Some(crate::model::DeskProjectFilter::Project { id }) => Some(id.as_str()),
-                Some(crate::model::DeskProjectFilter::NoProject) | None => None,
+            let picked = match filters.get(&entry.bot) {
+                Some(crate::model::DeskBotFilter::Project { id }) => Some(id.as_str()),
+                Some(crate::model::DeskBotFilter::NoProject) | None => None,
             };
             (entry.parts, entry.parts_more) =
                 parts.compose(start, picked, &self.desk.projects, self.agent_summary());

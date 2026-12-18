@@ -631,6 +631,17 @@ pub(super) struct LanePayload {
     /// A bot room's project filter picked, or cleared with `null` (B11).
     #[serde(default)]
     bot_filter: Option<BotFilterPayload>,
+    /// Where a bot room's 스레드 tab takes its threads from, or every
+    /// place with `null` (mission-168 T1).
+    #[serde(default)]
+    bot_opened: Option<BotOpenedPayload>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct BotOpenedPayload {
+    bot: String,
+    opened: Option<crate::model::DeskThreadsOpened>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1405,6 +1416,7 @@ impl Runtime {
             && payload.glance_group.is_none()
             && payload.bots_folded.is_none()
             && payload.bot_filter.is_none()
+            && payload.bot_opened.is_none()
             || !valid(payload.view_width)
             || !valid(payload.session_width)
             || !valid(payload.list_width)
@@ -1418,10 +1430,7 @@ impl Runtime {
             if let Err(code) = self.desk.bots.live(Some(bot)) {
                 return refused(code);
             }
-            if let Some(crate::model::DeskBotFilter {
-                project: Some(crate::model::DeskProjectFilter::Project { id }),
-                ..
-            }) = filter
+            if let Some(crate::model::DeskBotFilter::Project { id }) = filter
                 && !self
                     .catalog_workspaces()
                     .any(|workspace| &workspace.id == id)
@@ -1429,6 +1438,11 @@ impl Runtime {
             {
                 return refused("desk_bot_project_unknown");
             }
+        }
+        if let Some(BotOpenedPayload { bot, .. }) = &payload.bot_opened
+            && let Err(code) = self.desk.bots.live(Some(bot))
+        {
+            return refused(code);
         }
         if let Some(GlanceFoldPayload { bot, .. }) = &payload.glance_fold
             && let Err(code) = self.desk.bots.live(Some(bot))
@@ -1450,10 +1464,15 @@ impl Runtime {
         }
         lane.bots_folded = payload.bots_folded.unwrap_or(lane.bots_folded);
         if let Some(BotFilterPayload { bot, filter }) = payload.bot_filter {
-            // A filter that takes every thread is no filter.
-            match filter.filter(|filter| !filter.is_empty()) {
+            match filter {
                 Some(filter) => lane.bot_filters.insert(bot, filter),
                 None => lane.bot_filters.remove(&bot),
+            };
+        }
+        if let Some(BotOpenedPayload { bot, opened }) = payload.bot_opened {
+            match opened {
+                Some(opened) => lane.bot_opened.insert(bot, opened),
+                None => lane.bot_opened.remove(&bot),
             };
         }
         *lane != before
