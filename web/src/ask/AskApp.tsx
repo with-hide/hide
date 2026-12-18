@@ -548,7 +548,7 @@ export function AttachButton({ picking, onPress }: { picking: boolean; onPress: 
  * the room's agent bar (`bar`); it takes files by the room's own tray (`tray`), and no mentions. The page decides what a send and a key do; the keys are
  * told by the send button's and the head's tooltips. Drawn alone by the gallery.
  */
-export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, answering = false, voice = "ask", tray, onChange, onKeyDown, onSend, onStop, onRemove, onSettings }: {
+export function AskBox({ update, draft, textRef, talking = false, waiting = false, offline = false, notice = null, held = null, hint = null, lead = null, bar = null, answering = false, tray, voice = "ask", onChange, onKeyDown, onSend, onStop, onRemove, onSettings }: {
   update: AskPicked | null;
   draft: string;
   textRef?: RefObject<HTMLTextAreaElement | null>;
@@ -568,10 +568,10 @@ export function AskBox({ update, draft, textRef, talking = false, waiting = fals
   bar?: ReactNode;
   /** The bot answers: send gives way to the room's ■ (`onStop`), the one stop here; Esc in the box is the page's (`onKeyDown`). */
   answering?: boolean;
-  /** The box's dictation key (docs/ui-behavior/voice-input.md); the gallery names one per box it draws. */
-  voice?: string;
   /** The files the box takes, the room's own tray: its paperclip after `lead`, its chips over the words, a drop and a paste. */
   tray?: ComposerTray;
+  /** The box's dictation key (docs/ui-behavior/voice-input.md); the gallery names one per box it draws. */
+  voice?: string;
   onChange: (value: string) => void;
   onKeyDown?: (event: KeyboardEvent<HTMLElement>) => void;
   onSend: () => void;
