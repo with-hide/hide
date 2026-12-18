@@ -9,10 +9,10 @@
 
 use std::ffi::c_void;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long the model stays loaded after the last session ended.
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(5 * 60);
@@ -37,6 +37,8 @@ pub enum Failure {
     ModelFailed,
     /// The engine could not transcribe a phrase.
     TranscribeFailed,
+    /// No audio came for [`AUDIO_STALL`].
+    AudioStalled,
 }
 
 /// Where a session's events go. Answers false once no one reads them, which
@@ -90,17 +92,30 @@ pub(crate) struct Run {
     pub language: Option<&'static str>,
     pub cancelled: Arc<AtomicBool>,
     pub sink: Sink,
+    /// When the session started, and when its last audio came, in
+    /// milliseconds after that (`Session::audio`).
+    pub started: Instant,
+    pub heard_at: Arc<AtomicU64>,
+}
+
+/// The engine thread a service runs, while it runs.
+pub(crate) struct Engine {
+    /// Its own number, so an engine that ended late never clears its
+    /// successor's place.
+    pub id: u64,
+    pub jobs: Sender<Job>,
+    /// Answers once the thread has ended and dropped its model.
+    pub ended: Receiver<()>,
 }
 
 /// What the engine shares with the sessions that feed it.
 pub(crate) struct Slot {
-    /// The engine thread's queue, while it runs.
-    pub engine: Option<std::sync::mpsc::Sender<Job>>,
-    /// The session this machine runs, until the engine is done with it.
-    pub live: Option<u64>,
+    pub engine: Option<Engine>,
+    /// The session this machine runs and its cancel flag, until the engine
+    /// is done with it.
+    pub live: Option<(u64, Arc<AtomicBool>)>,
     pub next: u64,
-    /// Answers once the engine thread has ended and dropped its model.
-    pub ended: Option<std::sync::mpsc::Receiver<()>>,
+    pub engines: u64,
 }
 
 /// The slot and the signal that the machine's session ended.
@@ -116,23 +131,83 @@ pub(crate) fn lock(shared: &Shared) -> MutexGuard<'_, Slot> {
         .unwrap_or_else(|poison| poison.into_inner())
 }
 
+/// How long a session may go without audio before the engine ends it: a
+/// window whose microphone stalled, or that hung, would otherwise hold the
+/// machine's one session, and the model, until its socket closes.
+pub const AUDIO_STALL: Duration = Duration::from_secs(15);
+/// How long past [`crate::MAX_RECORDING_MS`] of time a session may run:
+/// the cap counts samples, and this bounds it by the clock as well.
+const RECORDING_GRACE: Duration = Duration::from_secs(30);
+/// How often the engine looks at the clock while a session runs.
+const TICK: Duration = Duration::from_secs(1);
+
+/// What the engine thread is given to run.
+pub(crate) struct Body {
+    pub shared: Arc<Shared>,
+    pub id: u64,
+    pub jobs: Receiver<Job>,
+    pub loader: Arc<Loader>,
+    pub idle: Duration,
+    pub stall: Duration,
+}
+
 /// The engine thread's body: runs until it has been idle with no session
 /// for `idle`, then drops the model it loaded.
-pub(crate) fn run(slot: Arc<Shared>, jobs: Receiver<Job>, loader: Arc<Loader>, idle: Duration) {
+pub(crate) fn run(body: Body) {
+    let Body {
+        shared,
+        id,
+        jobs,
+        loader,
+        idle,
+        stall,
+    } = body;
     let mut model: Option<Box<dyn Transcriber>> = None;
     let mut current: Option<(Run, Vec<String>)> = None;
     loop {
-        let job = match jobs.recv_timeout(idle) {
+        let wait = if current.is_some() { TICK.min(stall) } else { idle };
+        let job = match jobs.recv_timeout(wait) {
             Ok(job) => job,
-            Err(RecvTimeoutError::Timeout) => {
-                let mut slot = lock(&slot);
-                // A session's start sends its first job under this lock, so
-                // a session that began before it is seen here.
-                if slot.live.is_none() && current.is_none() {
-                    slot.engine = None;
-                    return;
+            Err(RecvTimeoutError::Timeout) if current.is_some() => {
+                if let Some((run, texts)) = current.as_mut() {
+                    let quiet = run.started.elapsed().saturating_sub(Duration::from_millis(
+                        run.heard_at.load(Ordering::Acquire),
+                    ));
+                    let over = run.started.elapsed()
+                        > Duration::from_millis(crate::MAX_RECORDING_MS as u64) + RECORDING_GRACE;
+                    if quiet >= stall || over {
+                        run.cancelled.store(true, Ordering::Release);
+                        let session = run.session;
+                        let event = if over {
+                            Event::Final {
+                                text: texts.join(" "),
+                                capped: true,
+                            }
+                        } else {
+                            Event::Failed(Failure::AudioStalled)
+                        };
+                        end(&shared, session);
+                        (run.sink)(event);
+                        current = None;
+                    }
                 }
                 continue;
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                let mut slot = lock(&shared);
+                // A session's start sends its first job under this lock, so
+                // a session that began before it is seen here.
+                if slot.live.is_some() {
+                    continue;
+                }
+                // The model is freed and the place given up under one hold
+                // of the lock: a start that comes meanwhile waits, then
+                // finds no engine and starts its own, never beside this one.
+                drop(model.take());
+                if slot.engine.as_ref().is_some_and(|engine| engine.id == id) {
+                    slot.engine = None;
+                }
+                return;
             }
             Err(RecvTimeoutError::Disconnected) => return,
         };
@@ -146,7 +221,7 @@ pub(crate) fn run(slot: Arc<Shared>, jobs: Receiver<Job>, loader: Arc<Loader>, i
                         }
                         Err(EngineFailed) => {
                             let mut begun = begun;
-                            end(&slot, begun.session);
+                            end(&shared, begun.session);
                             (begun.sink)(Event::Failed(Failure::ModelFailed));
                             continue;
                         }
@@ -181,14 +256,14 @@ pub(crate) fn run(slot: Arc<Shared>, jobs: Receiver<Job>, loader: Arc<Loader>, i
                     Err(EngineFailed) => {
                         // Free the machine before saying so, so a window
                         // that starts again on the news is not refused.
-                        end(&slot, session);
+                        end(&shared, session);
                         (run.sink)(Event::Failed(Failure::TranscribeFailed));
                         true
                     }
                 };
                 if ended {
                     current = None;
-                    end(&slot, session);
+                    end(&shared, session);
                 }
             }
             Job::UtteranceEnd { session } => {
@@ -197,12 +272,12 @@ pub(crate) fn run(slot: Arc<Shared>, jobs: Receiver<Job>, loader: Arc<Loader>, i
                     && !(run.sink)(Event::UtteranceEnd)
                 {
                     current = None;
-                    end(&slot, session);
+                    end(&shared, session);
                 }
             }
             Job::Finish { session, capped } => {
                 if let Some((mut run, texts)) = take(&mut current, session) {
-                    end(&slot, session);
+                    end(&shared, session);
                     if !run.cancelled.load(Ordering::Acquire) {
                         (run.sink)(Event::Final {
                             text: texts.join(" "),
@@ -213,7 +288,7 @@ pub(crate) fn run(slot: Arc<Shared>, jobs: Receiver<Job>, loader: Arc<Loader>, i
             }
             Job::Cancel { session } => {
                 if take(&mut current, session).is_some() {
-                    end(&slot, session);
+                    end(&shared, session);
                 }
             }
             Job::Quit => return,
@@ -221,18 +296,19 @@ pub(crate) fn run(slot: Arc<Shared>, jobs: Receiver<Job>, loader: Arc<Loader>, i
     }
 }
 
-/// Ends the engine of `slot`, if one runs, and waits up to `within` for it
-/// to drop its model.
-pub(crate) fn stop(slot: &Shared, within: Duration) {
-    let (jobs, ended) = {
-        let mut slot = lock(slot);
-        (slot.engine.take(), slot.ended.take())
+/// Ends the engine of `shared`, if one runs, stopping the phrase under way,
+/// and waits up to `within` for it to drop its model.
+pub(crate) fn stop(shared: &Shared, within: Duration) {
+    let engine = {
+        let mut slot = lock(shared);
+        if let Some((_, cancelled)) = &slot.live {
+            cancelled.store(true, Ordering::Release);
+        }
+        slot.engine.take()
     };
-    if let Some(jobs) = jobs {
-        let _ = jobs.send(Job::Quit);
-    }
-    if let Some(ended) = ended {
-        let _ = ended.recv_timeout(within);
+    if let Some(engine) = engine {
+        let _ = engine.jobs.send(Job::Quit);
+        let _ = engine.ended.recv_timeout(within);
     }
 }
 
@@ -282,19 +358,23 @@ fn take(current: &mut Option<(Run, Vec<String>)>, session: u64) -> Option<(Run, 
 /// Frees the machine's one session once the engine is done with it.
 fn end(shared: &Shared, session: u64) {
     let mut slot = lock(shared);
-    if slot.live == Some(session) {
+    if slot.live.as_ref().is_some_and(|(live, _)| *live == session) {
         slot.live = None;
         shared.freed.notify_all();
     }
 }
 
 /// Whether this processor runs the speech engine: the x86-64 build asks
-/// for AVX2, FMA and F16C (`GGML_NATIVE=OFF`, docs/build/voice.md), which
-/// a processor older than about 2013 lacks and would crash on.
+/// for SSE4.2, AVX, AVX2, BMI2, FMA and F16C (`.cargo/config.toml`,
+/// docs/build/voice.md), which a processor older than about 2013 lacks and
+/// would crash on.
 pub fn cpu_supported() -> bool {
     #[cfg(target_arch = "x86_64")]
     {
-        std::arch::is_x86_feature_detected!("avx2")
+        std::arch::is_x86_feature_detected!("sse4.2")
+            && std::arch::is_x86_feature_detected!("avx")
+            && std::arch::is_x86_feature_detected!("avx2")
+            && std::arch::is_x86_feature_detected!("bmi2")
             && std::arch::is_x86_feature_detected!("fma")
             && std::arch::is_x86_feature_detected!("f16c")
     }

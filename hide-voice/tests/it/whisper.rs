@@ -92,7 +92,7 @@ fn dictate(voice: &Voice, language: Option<&'static str>) -> Vec<Event> {
     for chunk in pcm(RECORDING).chunks(RATE / 10 * 2) {
         session.audio(chunk).unwrap();
     }
-    session.stop();
+    session.stop().unwrap();
     let mut seen = Vec::new();
     loop {
         let event = events
@@ -153,4 +153,54 @@ fn a_korean_recording_with_english_words_comes_out_phrase_by_phrase() {
             "{second}"
         );
     }
+}
+
+/// A stand-in engine, for the recording's split alone.
+struct Numbered(u32);
+
+impl hide_voice::Transcriber for Numbered {
+    fn transcribe(
+        &mut self,
+        _samples: &[f32],
+        _language: Option<&'static str>,
+        _abort: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Result<String, hide_voice::EngineFailed> {
+        self.0 += 1;
+        Ok(format!("phrase {}", self.0))
+    }
+}
+
+/// The real recording through the real phrase detector, on every system
+/// and with no model: a person's two sentences with a 1.3 s pause between
+/// them are two phrases and the end of an utterance.
+#[test]
+fn a_spoken_recording_splits_where_its_speaker_paused() {
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("stand-in.bin");
+    std::fs::write(&file, b"no model").unwrap();
+    let voice = Voice::with(
+        ModelStore::fixed(file, 8),
+        Box::new(|| Ok(Box::new(Numbered(0)) as Box<dyn hide_voice::Transcriber>)),
+        IDLE_UNLOAD,
+        true,
+    );
+    let events = dictate(&voice, Some("ko"));
+    assert_eq!(
+        events,
+        [
+            Event::Phrase {
+                index: 0,
+                text: "phrase 1".to_owned()
+            },
+            Event::UtteranceEnd,
+            Event::Phrase {
+                index: 1,
+                text: "phrase 2".to_owned()
+            },
+            Event::Final {
+                text: "phrase 1 phrase 2".to_owned(),
+                capped: false
+            },
+        ]
+    );
 }

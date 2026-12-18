@@ -55,7 +55,15 @@ impl Dictation {
         let (model, _) = watch::channel(ModelState::Missing);
         let told = model.clone();
         let voice = match test_model {
-            Some((path, size)) => Voice::over(hide_voice::ModelStore::fixed(path, size)),
+            Some((path, size)) => {
+                // The SHA-256 pin is off: said once, for whoever reads why a
+                // daemon dictated with another model.
+                hide_core::diagnostic!(json!({
+                    "component": "voice", "kind": "voice.test_model",
+                    "path": path.display().to_string(), "size": size,
+                }));
+                Voice::over(hide_voice::ModelStore::fixed(path, size))
+            }
             None => Voice::new(hide_kit::layout::voice_models(home), move |state| {
                 log_model(state);
                 told.send_replace(state);
@@ -77,7 +85,8 @@ impl Dictation {
             dictation: Arc::clone(self),
             results_tx,
             results,
-            session: None,
+            held: None,
+            starts: 0,
             ended: None,
             model: None,
         }
@@ -88,61 +97,72 @@ impl Dictation {
     }
 }
 
-/// One connection's dictation: its session while it runs, the session that
-/// just ended, whose late audio and stop are dropped, and whether it
-/// follows the model's state.
+/// One connection's dictation: its session until that session's last
+/// frame, the session that just ended, whose late audio and stop are
+/// dropped, and whether it follows the model's state.
 pub struct Connection {
     dictation: Arc<Dictation>,
-    results_tx: mpsc::Sender<(String, Event)>,
-    results: mpsc::Receiver<(String, Event)>,
-    session: Option<(String, hide_voice::Session)>,
+    results_tx: mpsc::Sender<(u64, Event)>,
+    results: mpsc::Receiver<(u64, Event)>,
+    held: Option<Held>,
+    /// The sessions this connection started, which number each one's
+    /// results: a result of a session it let go is dropped, whatever id
+    /// the window gave it.
+    starts: u64,
     ended: Option<String>,
     model: Option<watch::Receiver<ModelState>>,
+}
+
+/// The session a connection holds, from its start to its last frame.
+struct Held {
+    number: u64,
+    id: String,
+    session: hide_voice::Session,
 }
 
 impl Connection {
     /// Answers a voice event of `kind`; what to send this connection now.
     pub fn event(&mut self, kind: &str, payload: &Value) -> Vec<String> {
         match kind {
-            "voice_model_read" => {
+            "voice_model_read" | "voice_model_download" => {
+                // A processor the engine cannot run on gets no model to
+                // download.
+                if !self.dictation.voice.runs_here() {
+                    return vec![error_frame(None, Reason::CpuUnsupported)];
+                }
                 self.follow_model();
-                vec![self.dictation.model_frame()]
-            }
-            "voice_model_download" => {
-                self.follow_model();
-                self.dictation.voice.models().download();
+                if kind == "voice_model_download" {
+                    self.dictation.voice.models().download();
+                }
                 vec![self.dictation.model_frame()]
             }
             "voice_start" => self.start(payload).err().into_iter().collect(),
             "voice_stop" | "voice_cancel" => {
                 let Ok(SessionPayload { session }) = SessionPayload::deserialize(payload) else {
-                    return vec![error_frame(None, "invalid_request")];
+                    return vec![error_frame(None, Reason::InvalidRequest)];
                 };
                 if !valid_id(&session) {
-                    return vec![error_frame(None, "invalid_request")];
+                    return vec![error_frame(None, Reason::InvalidRequest)];
                 }
-                match self.session.take() {
-                    Some((id, running)) if id == session => {
-                        if kind == "voice_stop" {
-                            running.stop();
-                        } else {
-                            running.cancel();
-                            log_ended(&id, "cancelled");
-                        }
-                        self.ended = Some(id);
-                        Vec::new()
+                if !self.held.as_ref().is_some_and(|held| held.id == session) {
+                    if self.ended.as_deref() == Some(session.as_str()) {
+                        return Vec::new();
                     }
-                    other => {
-                        self.session = other;
-                        if self.ended.as_deref() == Some(session.as_str()) {
-                            Vec::new()
-                        } else {
-                            vec![error_frame(Some(&session), "unknown_session")]
-                        }
-                    }
+                    return vec![error_frame(Some(&session), Reason::UnknownSession)];
+                }
+                if kind == "voice_cancel" {
+                    // Its results still on their way are dropped with it.
+                    self.let_go();
+                    log_ended(&session, "cancelled");
+                    return Vec::new();
+                }
+                let stopped = self.held.as_mut().map(|held| held.session.stop());
+                match stopped {
+                    Some(Err(hide_voice::AudioError::EngineGone)) => self.engine_gone(&session),
+                    _ => Vec::new(),
                 }
             }
-            _ => vec![error_frame(None, "invalid_request")],
+            _ => vec![error_frame(None, Reason::InvalidRequest)],
         }
     }
 
@@ -153,38 +173,39 @@ impl Connection {
             return None;
         }
         let Some(session) = header.get("session").and_then(Value::as_str) else {
-            return Some(vec![error_frame(None, "invalid_request")]);
+            return Some(vec![error_frame(None, Reason::InvalidRequest)]);
         };
-        let Some((id, running)) = self.session.as_mut().filter(|(id, _)| id == session) else {
+        let Some(held) = self.held.as_mut().filter(|held| held.id == session) else {
             if self.ended.as_deref() == Some(session) {
                 return Some(Vec::new());
             }
-            return Some(vec![error_frame(Some(session), "unknown_session")]);
+            return Some(vec![error_frame(Some(session), Reason::UnknownSession)]);
         };
-        match running.audio(bytes) {
-            Ok(hide_voice::Heard::Listening) => Some(Vec::new()),
-            Ok(hide_voice::Heard::Capped) => {
-                // Its final follows from the engine; this connection keeps
-                // nothing of it but its id, for its late audio.
-                let id = id.clone();
-                self.session = None;
-                self.ended = Some(id);
-                Some(Vec::new())
+        // Audio sent before the window read of its stop or its cap is
+        // dropped by the session itself.
+        Some(match held.session.audio(bytes) {
+            Ok(_) => Vec::new(),
+            Err(hide_voice::AudioError::Invalid) => {
+                vec![error_frame(Some(session), Reason::InvalidRequest)]
             }
-            Err(hide_voice::InvalidAudio) => {
-                Some(vec![error_frame(Some(session), "invalid_request")])
-            }
-        }
+            Err(hide_voice::AudioError::EngineGone) => self.engine_gone(&session.to_owned()),
+        })
     }
 
     /// The next frame this connection's dictation has to send: a result of
     /// its session, or a change of the model's state once it follows it.
     /// Safe to drop before it finishes, as a `select!` branch.
     pub async fn next(&mut self) -> String {
-        tokio::select! {
-            Some((session, event)) = self.results.recv() => self.result(&session, event),
-            state = changed(&mut self.model) => {
-                model_frame(state, self.dictation.voice.models().spec().size)
+        loop {
+            tokio::select! {
+                Some((number, event)) = self.results.recv() => {
+                    if let Some(frame) = self.result(number, event) {
+                        return frame;
+                    }
+                }
+                state = changed(&mut self.model) => {
+                    return model_frame(state, self.dictation.voice.models().spec().size);
+                }
             }
         }
     }
@@ -197,82 +218,151 @@ impl Connection {
         }
     }
 
+    /// Lets this connection's session go, which cancels it unless its last
+    /// event came.
+    fn let_go(&mut self) {
+        if let Some(held) = self.held.take() {
+            self.ended = Some(held.id);
+        }
+    }
+
+    /// The engine ended on a failure the session learned of by sending to
+    /// it: the session is over.
+    fn engine_gone(&mut self, session: &str) -> Vec<String> {
+        self.let_go();
+        log_ended(session, Reason::TranscribeFailed.as_str());
+        vec![error_frame(Some(session), Reason::TranscribeFailed)]
+    }
+
     fn start(&mut self, payload: &Value) -> Result<(), String> {
-        let start =
-            StartPayload::deserialize(payload).map_err(|_| error_frame(None, "invalid_request"))?;
+        let start = StartPayload::deserialize(payload)
+            .map_err(|_| error_frame(None, Reason::InvalidRequest))?;
         if !valid_id(&start.session) {
-            return Err(error_frame(None, "invalid_request"));
+            return Err(error_frame(None, Reason::InvalidRequest));
         }
         let language = match start.language.as_deref() {
             None => None,
             Some(code) => Some(
                 hide_voice::language(code)
-                    .ok_or_else(|| error_frame(Some(&start.session), "invalid_request"))?,
+                    .ok_or_else(|| error_frame(Some(&start.session), Reason::InvalidRequest))?,
             ),
         };
-        if self.session.is_some() {
-            return Err(error_frame(Some(&start.session), "busy"));
+        if self.held.is_some() {
+            return Err(error_frame(Some(&start.session), Reason::Busy));
         }
+        self.starts += 1;
+        let number = self.starts;
         let results = self.results_tx.clone();
-        let id = start.session.clone();
         // The engine's thread waits here for room, never a socket's task.
-        let sink = Box::new(move |event| results.blocking_send((id.clone(), event)).is_ok());
+        let sink = Box::new(move |event| results.blocking_send((number, event)).is_ok());
         match self.dictation.voice.start(language, sink) {
-            Ok(running) => {
+            Ok(session) => {
                 hide_core::diagnostic!(json!({
                     "component": "voice", "kind": "voice.started",
                     "session": start.session, "language": language,
                 }));
-                self.session = Some((start.session, running));
+                self.held = Some(Held {
+                    number,
+                    id: start.session,
+                    session,
+                });
                 Ok(())
             }
             Err(refusal) => {
-                let reason = match refusal {
-                    StartRefusal::Busy => "busy",
-                    StartRefusal::ModelMissing => "model_missing",
-                    StartRefusal::CpuUnsupported => "cpu_unsupported",
-                    StartRefusal::EngineUnavailable => "model_failed",
-                };
+                let reason = Reason::refused(refusal);
                 hide_core::diagnostic!(json!({
                     "component": "voice", "kind": "voice.start_refused",
-                    "session": start.session, "reason": reason,
+                    "session": start.session, "reason": reason.as_str(),
                 }));
                 Err(error_frame(Some(&start.session), reason))
             }
         }
     }
 
-    /// A result of `session` as the frame that says it; an ended session is
-    /// let go.
-    fn result(&mut self, session: &str, event: Event) -> String {
-        let ends = matches!(event, Event::Final { .. } | Event::Failed(_));
-        if ends {
-            if self.session.as_ref().is_some_and(|(id, _)| id == session) {
-                self.session = None;
-            }
-            self.ended = Some(session.to_owned());
+    /// A result as the frame that says it, for the session this connection
+    /// holds; `None` for a session it let go. A last event lets the session
+    /// go.
+    fn result(&mut self, number: u64, event: Event) -> Option<String> {
+        let held = self.held.as_ref().filter(|held| held.number == number)?;
+        let session = held.id.clone();
+        if matches!(event, Event::Final { .. } | Event::Failed(_)) {
+            self.let_go();
         }
-        match event {
+        Some(match event {
             Event::Phrase { index, text } => frame(
                 "voice_phrase",
                 json!({"session": session, "index": index, "text": text}),
             ),
             Event::UtteranceEnd => frame("voice_utterance_end", json!({"session": session})),
             Event::Final { text, capped } => {
-                log_ended(session, if capped { "capped" } else { "stopped" });
+                log_ended(&session, if capped { "capped" } else { "stopped" });
                 frame(
                     "voice_final",
                     json!({"session": session, "text": text, "capped": capped}),
                 )
             }
             Event::Failed(failure) => {
-                let reason = match failure {
-                    Failure::ModelFailed => "model_failed",
-                    Failure::TranscribeFailed => "transcribe_failed",
-                };
-                log_ended(session, reason);
-                error_frame(Some(session), reason)
+                let reason = Reason::failed(failure);
+                log_ended(&session, reason.as_str());
+                error_frame(Some(&session), reason)
             }
+        })
+    }
+}
+
+/// Why a voice event failed, as `voiceError.reason` names it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Reason {
+    Busy,
+    ModelMissing,
+    ModelFailed,
+    CpuUnsupported,
+    InvalidRequest,
+    UnknownSession,
+    TranscribeFailed,
+    AudioStalled,
+}
+
+impl Reason {
+    #[cfg(test)]
+    const ALL: [Self; 8] = [
+        Self::Busy,
+        Self::ModelMissing,
+        Self::ModelFailed,
+        Self::CpuUnsupported,
+        Self::InvalidRequest,
+        Self::UnknownSession,
+        Self::TranscribeFailed,
+        Self::AudioStalled,
+    ];
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Busy => "busy",
+            Self::ModelMissing => "model_missing",
+            Self::ModelFailed => "model_failed",
+            Self::CpuUnsupported => "cpu_unsupported",
+            Self::InvalidRequest => "invalid_request",
+            Self::UnknownSession => "unknown_session",
+            Self::TranscribeFailed => "transcribe_failed",
+            Self::AudioStalled => "audio_stalled",
+        }
+    }
+
+    fn refused(refusal: StartRefusal) -> Self {
+        match refusal {
+            StartRefusal::Busy => Self::Busy,
+            StartRefusal::ModelMissing => Self::ModelMissing,
+            StartRefusal::CpuUnsupported => Self::CpuUnsupported,
+            StartRefusal::EngineUnavailable => Self::ModelFailed,
+        }
+    }
+
+    fn failed(failure: Failure) -> Self {
+        match failure {
+            Failure::ModelFailed => Self::ModelFailed,
+            Failure::TranscribeFailed => Self::TranscribeFailed,
+            Failure::AudioStalled => Self::AudioStalled,
         }
     }
 }
@@ -324,8 +414,11 @@ fn frame(kind: &str, payload: Value) -> String {
     json!({"type": kind, "payload": payload}).to_string()
 }
 
-fn error_frame(session: Option<&str>, reason: &str) -> String {
-    frame("voice_error", json!({"session": session, "reason": reason}))
+fn error_frame(session: Option<&str>, reason: Reason) -> String {
+    frame(
+        "voice_error",
+        json!({"session": session, "reason": reason.as_str()}),
+    )
 }
 
 fn model_frame(state: ModelState, size: u64) -> String {

@@ -43,6 +43,9 @@ pub const DICTATION: ModelSpec = ModelSpec {
 /// stops; the next request resumes it.
 const STALL: Duration = Duration::from_secs(30);
 const LOCK: &str = "download.lock";
+/// The longest a download waits for another daemon's download of the same
+/// model.
+const LOCK_WAIT: Duration = Duration::from_secs(60 * 60);
 
 /// Where the model stands on this machine.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -185,6 +188,8 @@ impl ModelStore {
                 };
                 store.set(end);
             });
+        // A thread the system refuses is out of resources, as a full disk
+        // is; the person's next try is the same either way.
         if spawned.is_err() {
             self.set(ModelState::Failed(DownloadFailure::Disk));
         }
@@ -235,8 +240,19 @@ impl ModelStore {
         let lock = hide_platform::fs::private::open_or_create_file(&self.dir.join(LOCK))
             .map_err(|_| DownloadFailure::Disk)?;
         // Another daemon of this account may be downloading the same file:
-        // wait for it, then find the model in place.
-        lock.lock().map_err(|_| DownloadFailure::Disk)?;
+        // wait for it, then find the model in place. Its download fails
+        // once nothing arrives for the stall bound, so a wait past
+        // [`LOCK_WAIT`] is a holder that hung, reported as the network.
+        let _held = match hide_platform::fs::lock::lock_file(
+            lock,
+            hide_platform::fs::lock::Mode::Exclusive,
+            LOCK_WAIT,
+            &|| false,
+        ) {
+            Ok(hide_platform::fs::lock::Waited::Locked(held)) => held,
+            Ok(_) => return Err(DownloadFailure::Network),
+            Err(_) => return Err(DownloadFailure::Disk),
+        };
         let finished = self.dir.join(self.spec.file);
         if fs::metadata(&finished).is_ok_and(|meta| meta.len() == self.spec.size) {
             return Ok(());

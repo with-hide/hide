@@ -154,7 +154,9 @@
       "title": "The speech engine's native build",
       "code": [
         "hide-voice/Cargo.toml",
-        ".cargo/config.toml"
+        "hide-voice/build.rs",
+        ".cargo/config.toml",
+        ".github/workflows/voice-engine.yml"
       ],
       "sections": [
         "What a build machine needs for dictation",

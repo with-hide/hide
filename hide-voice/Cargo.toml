@@ -17,7 +17,6 @@ hide-platform = { path = "../hide-platform" }
 # teardown (`engine::stop_at_exit`).
 libc = "=0.2.190"
 sha2 = "=0.10.9"
-ureq = { version = "=3.4.2", default-features = false, features = ["rustls"] }
 # CPU on Windows and Linux; Metal on macOS, below.
 whisper-rs = "=0.16.0"
 workspace-hack = { version = "0.1", path = "../workspace-hack" }
