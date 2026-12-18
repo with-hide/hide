@@ -28,17 +28,23 @@ export function microphoneSupported(): boolean {
   return typeof window !== "undefined" && window.isSecureContext && typeof navigator.mediaDevices?.getUserMedia === "function" && typeof AudioWorkletNode === "function";
 }
 
-/** The refusal a `getUserMedia` failure stands for: the operator's or the system's no, or no input device. */
-export function refusalOf(error: unknown): MicrophoneRefusal {
+/**
+ * The refusal a `getUserMedia` failure stands for: the operator's or the system's no, or no input device to read.
+ * Windows refuses an app its privacy settings keep out as a device it cannot read; elsewhere that is a device fault.
+ */
+export function refusalOf(error: unknown, windows = /win/i.test(typeof navigator === "undefined" ? "" : navigator.platform)): MicrophoneRefusal {
   const name = error instanceof DOMException || error instanceof Error ? error.name : "";
-  // Windows refuses an app the privacy setting has not let in as a device it cannot read.
-  if (name === "NotAllowedError" || name === "SecurityError" || name === "NotReadableError") return "denied";
+  if (name === "NotAllowedError" || name === "SecurityError") return "denied";
+  if (name === "NotReadableError") return windows ? "denied" : "missing";
   if (name === "NotFoundError" || name === "OverconstrainedError") return "missing";
   return "other";
 }
 
-/** Opens the microphone; each 16 kHz frame reaches `onFrame` with its loudness. Throws `MicrophoneError`. */
-export async function openMicrophone(onFrame: (frame: Int16Array, level: number) => void): Promise<Microphone> {
+/**
+ * Opens the microphone; each 16 kHz frame reaches `onFrame` with its loudness, and `onEnded` hears, once, a device
+ * that went away (unplugged) or an audio thread that failed. Throws `MicrophoneError`.
+ */
+export async function openMicrophone(onFrame: (frame: Int16Array, level: number) => void, onEnded: (why: string) => void = () => undefined): Promise<Microphone> {
   let stream: MediaStream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
@@ -59,6 +65,18 @@ export async function openMicrophone(onFrame: (frame: Int16Array, level: number)
     await context.audioWorklet.addModule(workletUrl);
     const source = context.createMediaStreamSource(stream);
     const node = new AudioWorkletNode(context, "hide-pcm16", { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: "explicit" });
+    node.onprocessorerror = () => {
+      if (closed) return;
+      close();
+      onEnded("the audio thread failed");
+    };
+    for (const track of stream.getAudioTracks()) {
+      track.addEventListener("ended", () => {
+        if (closed) return;
+        close();
+        onEnded("the device went away");
+      });
+    }
     node.port.onmessage = (event: MessageEvent<{ frame?: Int16Array; level?: number; flushed?: boolean }>) => {
       if (event.data.flushed) {
         flushed?.();

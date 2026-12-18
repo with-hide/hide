@@ -403,7 +403,10 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   // While the first session after a start waits for the model to load, the line says why no words come yet.
   const loading = dictating !== null && dictation?.model?.state === "loading" ? { words: t("voice.loading"), warns: false } : null;
   const spoken = loading ?? (dictation?.line ? voiceLine(dictation.line, dictation.model, { onDownload: dictation.download, onCancelDownload: dictation.cancelDownload }, t, i18n.language) : null);
-  const under = spoken ? <div role="status" className={cn(line, spoken.warns ? "text-warning" : "text-muted-foreground")} data-voice-line={loading ? "loading" : (dictation?.line ?? "")}>{spoken.words}</div> : notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
+  // The box's own warning (a send refused) outranks a line that only tells (the model's download); a voice warning
+  // outranks the quiet hint.
+  const voiceFirst = spoken !== null && (spoken.warns || notice === null);
+  const under = voiceFirst && spoken ? <div role="status" className={cn(line, spoken.warns ? "text-warning" : "text-muted-foreground")} data-voice-line={loading ? "loading" : (dictation?.line ?? "")}>{spoken.words}</div> : notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
   // A notice in the window's corner stands above the box, never over it.
   useNoticeFloor(box);
   // The frame goes as the box folds, and its blur with it, so the box forgets the keyboard itself.
@@ -546,8 +549,14 @@ function FillWash({ frame, start, end, onEnd }: { frame: RefObject<HTMLDivElemen
     const box = frame.current;
     const field = box?.querySelector<HTMLElement>("[data-desk-composer-input]");
     if (!box || !field) return;
+    // The field's place in the frame, in layout units: a frame drawn scaled (the small window's card as it opens)
+    // measures scaled, which its own layout width undoes.
     const origin = box.getBoundingClientRect();
-    setRects(wordRects(field, start, end).map((rect) => new DOMRect(rect.left - origin.left, rect.top - origin.top, rect.width, rect.height)));
+    const place = field.getBoundingClientRect();
+    const scale = box.offsetWidth > 0 ? origin.width / box.offsetWidth : 1;
+    const left = (place.left - origin.left) / scale;
+    const top = (place.top - origin.top) / scale;
+    setRects(wordRects(field, start, end).map((rect) => new DOMRect(left + rect.left, top + rect.top, rect.width, rect.height)));
   }, [frame, start, end]);
   return rects.map((rect, index) => (
     <span key={index} aria-hidden="true" className="pointer-events-none absolute -z-10 animate-quote-found rounded-xs" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} onAnimationEnd={index === 0 ? onEnd : undefined} data-voice-filled="true" />

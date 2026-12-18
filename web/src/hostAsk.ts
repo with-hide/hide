@@ -12,6 +12,11 @@ export type AskRect = [number, number, number, number];
 /** The search parameter that makes the shell's page the small window's (`?ask=1`, beside the token in the hash). */
 export const ASK_PARAM = "ask";
 
+/** Whether this page is the small window of Ask with a hotkey, whose preload gives it `window.hideAsk`: a page of the desktop app without its window bridge. */
+export function askPage(): boolean {
+  return typeof window !== "undefined" && "hideAsk" in window;
+}
+
 /** The bundle's format; a reader refuses another number rather than guess at its fields. */
 export const ASK_BUNDLE_VERSION = 2;
 

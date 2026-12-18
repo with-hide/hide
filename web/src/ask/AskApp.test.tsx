@@ -6,6 +6,7 @@ import type { AskBundle, AskUpdate, HideAskBridge } from "../hostAsk";
 import { TooltipProvider } from "../components/ui/tooltip";
 import { useShellStore } from "../store";
 import { AskApp } from "./AskApp";
+import { receiveVoiceFrame, useVoiceStore } from "../voice/dictation";
 
 // Mission-156, E1 (the brief's decisions): the box has the keyboard at once, with the pick as its chip once there is one; an empty Enter
 // sends nothing; Enter sends to the bot's hotkey conversation and keeps the window for the answer; ⌘Enter sends and
@@ -44,6 +45,13 @@ vi.mock("../attachments", async (original) => ({
     calls.staged.push(files);
     return { request_id: "r", stages: files.map((_, index) => `r-${index}`) };
   },
+}));
+
+// The microphone is the window's, which a test has none of: a fake one the test feeds (docs/ui-behavior/voice-input.md).
+vi.mock("../voice/microphone", async (original) => ({
+  ...(await original<typeof import("../voice/microphone")>()),
+  microphoneSupported: () => true,
+  openMicrophone: async () => ({ finish: async () => undefined, close: () => undefined }),
 }));
 
 const bundle: AskBundle = {
@@ -1040,4 +1048,44 @@ it("draws a press while its conversation's agent is not listed yet, and names th
   const claude = { id: "claude", label: "Claude Code", state: "ready", signed_in: true, models: [], efforts: [] };
   await act(async () => useShellStore.setState({ desk: { selection: { agent: null, model: null, effort: null }, agents: [claude], bots: [] } as never }));
   expect(document.body.textContent).toContain("Claude Code");
+});
+
+it("dictates in its box as the room's does: the desktop's chord listens, ↵ fills the box unsent, esc cancels and keeps the window", async () => {
+  // The small window is a desktop page: its preload gives it `hideAsk`, so it reads the desktop's chord.
+  vi.stubGlobal("hideAsk", bridge);
+  // jsdom lays nothing out: the words just filled are measured as no rects.
+  Range.prototype.getClientRects = () => [] as unknown as DOMRectList;
+  Object.defineProperty(navigator, "platform", { value: "MacIntel", configurable: true });
+  await render();
+  await act(async () => push(ready("p1")));
+  await act(async () => receiveVoiceFrame({ type: "voice_model", payload: { state: "ready", percent: null, reason: null, size_bytes: 1 } }));
+  expect(document.querySelector("[data-voice-button]")).not.toBeNull();
+  const voice = () => (calls.dispatched as { kind: string }[]).map((event) => event.kind).filter((kind) => kind.startsWith("voice_"));
+  expect(voice()).toEqual(["voice_model_read"]);
+  await type("이 에러");
+  await press("KeyS", { code: "KeyS", metaKey: true, shiftKey: true });
+  await act(async () => new Promise((done) => setTimeout(done, 0)));
+  const session = useVoiceStore.getState().session!;
+  expect(session).toMatchObject({ box: "ask", phase: "listening" });
+  await act(async () => receiveVoiceFrame({ type: "voice_phrase", payload: { session: session.id, index: 0, text: "무슨 뜻이야" } }));
+  expect(document.querySelector("[data-voice-words]")!.textContent).toBe("무슨 뜻이야");
+  const frame = document.querySelector<HTMLElement>("[data-desk-composer-frame]")!;
+  await act(async () => {
+    frame.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    await new Promise((done) => setTimeout(done, 0));
+  });
+  await act(async () => receiveVoiceFrame({ type: "voice_final", payload: { session: session.id, text: "무슨 뜻이야", capped: false } }));
+  expect(box().value).toBe("이 에러 무슨 뜻이야");
+  expect(calls.sends).toEqual([]);
+  // The chord again, then esc: the box keeps its words and the window stays.
+  await press("KeyS", { code: "KeyS", metaKey: true, shiftKey: true });
+  await act(async () => new Promise((done) => setTimeout(done, 0)));
+  expect(useVoiceStore.getState().session?.phase).toBe("listening");
+  await act(async () => {
+    document.querySelector<HTMLElement>("[data-desk-composer-frame]")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  });
+  expect(useVoiceStore.getState().session).toBeNull();
+  expect(box().value).toBe("이 에러 무슨 뜻이야");
+  expect(bridge.close).not.toHaveBeenCalled();
+  expect(voice()).toEqual(["voice_model_read", "voice_start", "voice_stop", "voice_start", "voice_cancel"]);
 });

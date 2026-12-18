@@ -23,6 +23,8 @@ const shellSent = vi.hoisted(() => [] as { channel: string; value: unknown }[]);
 const shellHandlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => void>());
 /** Ends each page load the host started, in order. */
 const loads = vi.hoisted(() => [] as (() => void)[]);
+/** The permission handlers each isolated session was given, by partition. */
+const permissions = vi.hoisted(() => new Map<string, { request?: (contents: unknown, permission: string, callback: (allowed: boolean) => void, details: Record<string, unknown>) => void; check?: (contents: unknown, permission: string, origin: string, details: Record<string, unknown>) => boolean }>());
 /** Electron's registered page loader, by isolated session partition. */
 const pageLoads = vi.hoisted(() => new Map<string, (request: { url: string }) => Promise<Response>>());
 vi.mock("electron", () => {
@@ -40,7 +42,14 @@ vi.mock("electron", () => {
     session: {
       fromPartition: (partition: string) => {
         partitions.push(partition);
-        return { ...fakeSession, protocol: { handle: (_scheme: string, handler: (request: { url: string }) => Promise<Response>) => pageLoads.set(partition, handler) } };
+        const held = permissions.get(partition) ?? {};
+        permissions.set(partition, held);
+        return {
+          ...fakeSession,
+          setPermissionRequestHandler: (handler: typeof held.request) => (held.request = handler),
+          setPermissionCheckHandler: (handler: typeof held.check) => (held.check = handler),
+          protocol: { handle: (_scheme: string, handler: (request: { url: string }) => Promise<Response>) => pageLoads.set(partition, handler) },
+        };
       },
     },
     WebContentsView: function WebContentsView() {
@@ -159,6 +168,37 @@ function screensOn(port: number, log: { event: ReturnType<typeof vi.fn> }, now?:
 function fromPage(view: (typeof views)[number]) {
   return { sender: view.webContents, senderFrame: { parent: null, url: pageAddress(DEVICE) } };
 }
+
+describe("a remote screen's permissions", () => {
+  // docs/ui-behavior/voice-input.md: another machine's screen is Hide's own page and may dictate, sound only.
+  it("lets the screen's own page record sound and nothing else, and no other page anything", () => {
+    const log = { event: vi.fn() };
+    const screens = screensOn(1, log);
+    try {
+      screens.show({ device: DEVICE, key: KEY, rect: RECT, name: null, display: null });
+      const own = permissions.get(`hide-remote-${DEVICE}-${KEY}`)!;
+      const page = `hide-remote://${DEVICE}/`;
+      const asked = (permission: string, details: Record<string, unknown>) => {
+        let answer: boolean | null = null;
+        own.request!({}, permission, (allowed) => (answer = allowed), details);
+        return answer;
+      };
+      expect(asked("media", { requestingUrl: page, mediaTypes: ["audio"] })).toBe(true);
+      expect(asked("media", { requestingUrl: page, mediaTypes: ["video"] })).toBe(false);
+      expect(asked("media", { requestingUrl: page, mediaTypes: ["audio", "video"] })).toBe(false);
+      expect(asked("media", { requestingUrl: "https://example.com/", mediaTypes: ["audio"] })).toBe(false);
+      expect(asked("clipboard-read", { requestingUrl: page })).toBe(false);
+      expect(asked("notifications", { requestingUrl: page })).toBe(false);
+      expect(log.event).toHaveBeenCalledWith("remote.permission_refused", { device: DEVICE, permission: "notifications" });
+      expect(own.check!({}, "media", page, { mediaType: "audio" })).toBe(true);
+      expect(own.check!({}, "media", page, { mediaType: "video" })).toBe(false);
+      expect(own.check!({}, "media", "https://example.com", { mediaType: "audio" })).toBe(false);
+    } finally {
+      screens.show(null);
+      screens.closeAll();
+    }
+  });
+});
 
 describe("a remote screen's socket", () => {
   it("opens a replacement key without reporting a failure for the page it was asked to replace", async () => {
