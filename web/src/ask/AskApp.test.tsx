@@ -1,3 +1,4 @@
+import { Blob as NodeBlob } from "node:buffer";
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot } from "react-dom/client";
@@ -185,6 +186,55 @@ it("sends a text-only pick (no image) without staging an empty file list (d2)", 
   expect(calls.sends[0]).toMatchObject({ bot: "hide", text: "요약해 줘", source: "hotkey" });
   expect(calls.sends[0]).not.toHaveProperty("stages");
   expect((calls.sends[0] as { context: string }).context).toContain('"배포 몇 시?"');
+});
+
+// Operator, 2026-12-18: ⌘W in the small window closes it as an ordinary window's close does, Ctrl+W on Windows and Linux.
+it("folds the window on ⌘W on macOS and Ctrl+W elsewhere, from the box or the conversation, and never closes it", async () => {
+  for (const [platform, keys] of [["darwin", { metaKey: true }], ["win32", { ctrlKey: true }]] as const) {
+    bridge.fold.mockClear();
+    bridge.close.mockClear();
+    await render(platform);
+    await act(async () => push(ready("p1")));
+    await press("w", { code: "KeyW", ...keys });
+    await act(async () => box().blur());
+    await act(async () => void document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "w", code: "KeyW", bubbles: true, cancelable: true, ...keys })));
+    // The other system's modifier is a key like any other.
+    await press("w", { code: "KeyW", ...(platform === "darwin" ? { ctrlKey: true } : { metaKey: true }) });
+    expect([platform, bridge.fold.mock.calls.length, bridge.close.mock.calls.length]).toEqual([platform, 2, 0]);
+    await act(async () => root!.unmount());
+  }
+});
+
+/** A file of `bytes` as the system hands it to the box, read through its stream as a browser's is. */
+function systemFile(name: string, bytes: number[]): File {
+  const file = new File([new Uint8Array(bytes)], name);
+  file.stream = () => new NodeBlob([new Uint8Array(bytes)]).stream() as ReadableStream<Uint8Array<ArrayBuffer>>;
+  return file;
+}
+const tiles = () => [...document.querySelectorAll("[data-desk-composer-frame] [data-desk-attachment]")].map((tile) => [tile.getAttribute("data-desk-attachment"), tile.textContent]);
+
+// Operator, 2026-12-18: the small window takes files as the bot room's box does.
+it("takes a file by the room's paperclip and a drop on the card, and sends each with the words and the pick's picture", async () => {
+  await render();
+  await act(async () => push(ready("p1")));
+  // The paperclip stands after 앱 붙이기, named as the room's.
+  const named = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((one) => one.getAttribute("aria-label") === name)!;
+  expect(named("Picking").compareDocumentPosition(named("Attach")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  const input = document.querySelector<HTMLInputElement>("[data-desk-composer] input[type=file]")!;
+  Object.defineProperty(input, "files", { value: [systemFile("notes.txt", [1, 2, 3])], configurable: true });
+  await act(async () => void input.dispatchEvent(new Event("change", { bubbles: true })));
+  // A drop anywhere on the card lands in the box too.
+  const drop = new Event("drop", { bubbles: true, cancelable: true });
+  Object.defineProperty(drop, "dataTransfer", { value: { types: ["Files"], files: [systemFile("plan.md", [4])] } });
+  await act(async () => void document.querySelector("[data-window-card]")!.dispatchEvent(drop));
+  await vi.waitFor(() => expect(tiles().map(([state]) => state)).toEqual(["ready", "ready"]));
+  expect(tiles().map(([, words]) => words)).toEqual([expect.stringContaining("notes.txt"), expect.stringContaining("plan.md")]);
+  await type("이거 같이 봐 줘");
+  await press("Enter");
+  // The pick's picture first, then the files, staged at once and sent with the message as the room's are.
+  expect((calls.staged[0] as { name: string }[]).map((one) => one.name)).toEqual(["Slack · whole app.jpg", "notes.txt", "plan.md"]);
+  expect(calls.sends[0]).toMatchObject({ text: "이거 같이 봐 줘", source: "hotkey", stages: ["r-0", "r-1", "r-2"] });
+  await vi.waitFor(() => expect(tiles()).toEqual([]));
 });
 
 it("sends the words with the picture and the read to the hotkey conversation on Enter, and keeps the window for the answer", async () => {
@@ -804,7 +854,7 @@ it("moves the window by its handle alone, names its conversation, opens with ↗
   expect([...document.querySelectorAll("[data-ask-handle] button")].map((button) => button.getAttribute("aria-label"))).toEqual(["Past conversations", "New conversation", "Open in Hide", "Fold"]);
 });
 
-it("is the bot room's box with 앱 붙이기 and its agent bar over the default bot's own settings, with no files, no mentions and no keys under it", async () => {
+it("is the bot room's box with 앱 붙이기, its paperclip and its agent bar over the default bot's own settings, with no mentions and no keys under it", async () => {
   const claude = { id: "claude", label: "Claude Code", state: "ready", detail: null, signed_in: true, login_command: "", models: [], efforts: [] };
   const codex = { ...claude, id: "codex", label: "Codex" };
   useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", selection: { agent: "codex", model: null, effort: null } }] } as never });
@@ -814,16 +864,18 @@ it("is the bot room's box with 앱 붙이기 and its agent bar over the default 
   // The bot's own agent, which the hotkey conversation runs on, stands before the box's pick for the room's next post.
   await act(async () => useShellStore.setState({ desk: { selection: { agent: "claude", model: null, effort: null }, agents: [claude, codex], bots: [{ id: "hide", agent: "claude", model: null, effort: null, selection: { agent: "codex", model: null, effort: null } }] } as never }));
   expect(document.querySelector("[data-desk-agent-bar] [data-desk-bar='agent']")?.textContent).toContain("Claude Code");
-  expect(document.querySelector("[data-desk-composer-attach]")).toBeNull();
-  // Picking is on: 앱 붙이기 says so and turns it off; no keys stand under the box (operator, 2026-12-18).
-  const attach = document.querySelector<HTMLButtonElement>("[data-ask-attach]")!;
-  expect(attach.getAttribute("data-ask-attach")).toBe("picking");
+  expect(document.querySelector("[data-desk-composer-attach]")).not.toBeNull();
+  // 앱 붙이기 is an icon in the paperclip's place, named by its label (operator option A, 2026-12-18); picking is on, so it
+  // stands pressed, named for picking, and turns it off; no keys stand under the box (operator, 2026-12-18).
+  const button = (name: string) => [...document.querySelectorAll<HTMLButtonElement>("button")].find((one) => one.getAttribute("aria-label") === name) ?? null;
+  const attach = button("Picking")!;
+  expect([attach.getAttribute("aria-pressed"), attach.textContent]).toEqual(["true", ""]);
   expect(document.querySelector("[data-window-card] > div")!.className).toContain("border-primary");
   await act(async () => attach.click());
   expect(bridge.pick).toHaveBeenCalledOnce();
   expect(document.querySelector("[data-ask-keys]")).toBeNull();
   await act(async () => push({ ...ready("p1"), picking: false }));
-  expect(document.querySelector("[data-ask-attach]")!.getAttribute("data-ask-attach")).toBe("true");
+  expect([button("Attach app")?.getAttribute("aria-pressed"), button("Picking")]).toEqual(["false", null]);
   expect(document.querySelector("[data-desk-composer-send]")).not.toBeNull();
 });
 
@@ -831,22 +883,25 @@ it("tells the host whether the hotkey conversation works and what it does, asks 
   withConversation();
   await render();
   await act(async () => push(ready("p1")));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: false, thread: 4, about: null });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: false, thread: 4, about: null, talking: true });
   await act(async () => useShellStore.setState({ deskLive: { threads: { "4": { text: "", lines: [], lines_cut: 0, mentions: [], missions: [] } } } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: "Thinking", asking: null, unread: false, thread: 4, about: null });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: "Thinking", asking: null, unread: false, thread: 4, about: null, talking: true });
   const section = useShellStore.getState().deskThreads!;
   await act(async () => useShellStore.setState({ deskThreads: { ...section, asks: [{ id: "desk:4:9", thread: 4, title: "t", since_unix_ms: 1, ask: { kind: "bot", line: "" } }] } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: null, asking: "desk:4:9", unread: false, thread: 4, about: 4 });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: true, doing: null, asking: "desk:4:9", unread: false, thread: 4, about: 4, talking: true });
   // The answer ended unread: the pill says so until it is read.
   await act(async () => useShellStore.setState({ deskLive: { threads: {} } as never, deskThreads: { ...section, asks: [], sources: (section.sources ?? []).map((row) => ({ ...row, unread: true })) } as never }));
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: 4, about: 4 });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: 4, about: 4, talking: true });
   const told = bridge.activity.mock.calls.length;
   await act(async () => useShellStore.setState({ connection: "live" }));
   expect(bridge.activity.mock.calls.length).toBe(told);
   // Its list of past conversations in the conversation's place shows none, so the screen mini asks for it (review S2);
   // Hide still speaks of the one that answered.
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-history]")!.click());
-  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: null, about: 4 });
+  expect(bridge.activity).toHaveBeenLastCalledWith({ working: false, doing: null, asking: null, unread: true, thread: null, about: 4, talking: true });
+  // A new conversation is chosen in none yet: the size chosen by the window's edges stands at its height only with one.
+  await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-new]")!.click());
+  expect(bridge.activity).toHaveBeenLastCalledWith(expect.objectContaining({ thread: null, talking: false }));
 });
 
 /** What the host says once it brought the window back from its pill: its press with no pick (`AskHost.back`). */

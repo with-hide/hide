@@ -34,7 +34,7 @@ import { ASK_WINDOW, readAskActivity, readAskEdge, readCardBox, type AskActivity
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
 import { AgentDesktopError, type AdRect, type AdSnapshot, type AdWindow, type AgentDesktop } from "./agentDesktop";
-import { askCardSize, askWindowBeside, askWindowBounds, askWindowResized, askWindowUrl, cardAbove, cardOf, tailToward, windowOf, type AskPlace } from "./askWindow";
+import { askCardSize, askWindowBeside, askWindowBounds, askWindowResized, askWindowUrl, cardAbove, cardOf, tailToward, windowOf, type AskPlace, type StandingSize } from "./askWindow";
 import { buildBundle } from "./bundle";
 import { captureScreens, captureWindowPictures, cropShot, iconUrl, windowImage, windowNumber, windowThumb, type ScreenShot, type WindowPictures } from "./capture";
 import { CardPointer } from "./cardPointer";
@@ -276,6 +276,8 @@ export class AskHost {
   private last: AskUpdate | null = null;
   /** The desk thread the small window's page shows, as it last said (`AskActivity.thread`). */
   private thread: number | null = null;
+  /** Whether a conversation is chosen in the small window, drawn or not (`AskActivity.talking`): the chosen height stands meanwhile. */
+  private talking = false;
   /** The conversation the desk Hide's pose speaks of, as the page last said (`AskActivity.about`). */
   private about: number | null = null;
   /** `shownThread` as `smallMoved` last told it. */
@@ -364,8 +366,8 @@ export class AskHost {
       const resized = askWindowResized(this.ask.getBounds(), height, area);
       if (!resized) return;
       this.askHeight = height as number;
-      // A size the operator chose stands, whatever the card holds; it scrolls inside.
-      if (this.chosen) return;
+      // A height the operator chose stands while a conversation does, whatever it holds; it scrolls inside.
+      if (this.standing()?.height != null) return;
       // A window the operator holds is where the pointer puts it, and takes this height once let go (`letGo`).
       if (!this.held) this.fitAsk();
     });
@@ -1104,7 +1106,7 @@ export class AskHost {
   }
 
   private send(given: AskUpdate): void {
-    const update = { ...given, tail: this.tail(), height: this.chosen?.height ?? null };
+    const update = { ...given, tail: this.tail(), height: this.standing()?.height ?? null };
     this.last = update;
     if (this.ask && !this.ask.isDestroyed()) this.ask.webContents.send(ASK_UPDATE_CHANNEL, update);
     this.moved();
@@ -1209,9 +1211,25 @@ export class AskHost {
   /** The page says what its conversation does now, which the desk Hide shows by its pose and the bubble over it. */
   private followActivity(next: AskActivity): void {
     this.desk.follow(next);
+    const was = this.talking;
     this.thread = next.thread;
     this.about = next.about;
+    this.talking = next.talking;
+    // A conversation was chosen in the window, or left for a new one: the height the operator chose stands, or goes.
+    if (was !== next.talking && this.chosen) {
+      this.fitAsk();
+      if (this.last) this.send(this.last);
+    }
     this.moved();
+  }
+
+  /**
+   * The size the small window stands at, as the operator chose it by its edges: its height while a conversation is chosen
+   * in it (its list or a switch to another drawing nothing meanwhile), and one with nothing in it yet fits what it holds at the chosen width, growing to that height with its first
+   * words (operator, 2026-12-18: a new conversation stood tall and empty); null with no size chosen.
+   */
+  private standing(): StandingSize | null {
+    return this.chosen && { width: this.chosen.width, height: this.talking ? this.chosen.height : null };
   }
 
   /**
@@ -1290,6 +1308,18 @@ export class AskHost {
   }
 
   /**
+   * An app-menu command while the small window holds the keyboard: its close (`close_tab`, `close_pane`: ⌘W, Ctrl+W, and
+   * with ⇧) folds it as the chord does, whatever stands in it, and goes no further, so it never closes a tab of Hide's main
+   * window (operator, 2026-12-18); whether it took the command.
+   */
+  menuCommand(id: string): boolean {
+    const ask = this.ask;
+    if (!ask || ask.isDestroyed() || !ask.isFocused() || (id !== "close_tab" && id !== "close_pane")) return false;
+    this.fold();
+    return true;
+  }
+
+  /**
    * `작은 창에서 이어가기` on a Hide & Peek conversation in Hide's window: the small window shows that conversation and
    * unfolds beside the desk Hide with the keyboard, or, never opened yet, opens as the chord does.
    */
@@ -1339,7 +1369,7 @@ export class AskHost {
   /** The small window beside the desk Hide (or the tray) at the height its page asked for; null with neither on the screen. */
   private besideHide(): Rectangle | null {
     const spot = this.spot();
-    return spot ? askWindowBeside(spot, screen.getDisplayMatching(spot).workArea, this.askHeight, this.chosen) : null;
+    return spot ? askWindowBeside(spot, screen.getDisplayMatching(spot).workArea, this.askHeight, this.standing()) : null;
   }
 
   /** Where the desk Hide stands from the small window's card, which the card's tail points at; none under the tray. */
@@ -1357,7 +1387,7 @@ export class AskHost {
     const ask = this.ask;
     if (!ask || ask.isDestroyed() || this.held) return;
     const area = screen.getDisplayMatching(ask.getBounds()).workArea;
-    const bounds = this.besideHide() ?? askWindowResized(ask.getBounds(), this.askHeight, area, this.chosen);
+    const bounds = this.besideHide() ?? askWindowResized(ask.getBounds(), this.askHeight, area, this.standing());
     if (bounds) ask.setBounds(bounds);
   }
 
@@ -1751,6 +1781,7 @@ export class AskHost {
     this.last = null;
     this.askHeight = ASK_WINDOW.initialHeight;
     this.thread = null;
+    this.talking = false;
     if (ask && !ask.isDestroyed()) ask.destroy();
     this.moved();
   }

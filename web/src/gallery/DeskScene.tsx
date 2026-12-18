@@ -22,7 +22,7 @@ import { JobMark, OutputMark } from "../components/desk/desk-job-card";
 import { DeskChatColumn, DeskChatHead, DeskRoom, DeskRoomHead } from "../components/desk/desk-room";
 import { RoomPanel } from "../components/desk/room-panel";
 import { SessionAskCard, SessionHead, SessionRecordFoot } from "../components/desk/desk-session";
-import { GlanceBack, GlanceCrumb, GlancePanel } from "../components/desk/glance-panel";
+import { GlanceCrumb, GlancePanel } from "../components/desk/glance-panel";
 import { NextAutomationPart, type AutomationPresses } from "../components/desk/glance-automations";
 import { AskBox, AskCard, AskHead, AskHistory, AskPrevious, AttachButton } from "../ask/AskApp";
 import { standInDesktop, TALKING, useVoiceScene, VOICE_SCENES, type VoiceSceneState } from "./voiceScene";
@@ -596,7 +596,7 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
     attachments: [{ name: `${about}.jpg`, bytes: 1, path: "p" }], preview: null, summary: null, replies: 1, sessions: 0, state: "done", wait: null, unread: false, mark: "quiet", mark_read: false, blocked: null, rev: 1, source: "hotkey", bot: "hide",
   });
   const past = [peek(9, "메일 정리", "메일 · 고른 영역", 4), peek(7, "캘린더에 저녁 약속", "메신저 · 앱 전체", 52), peek(5, "표를 엑셀로", "Safari · 고른 영역", 60 * 26)];
-  const states: { name: string; picking?: boolean; box: Partial<ComponentProps<typeof AskBox>>; talk?: Pick<ComponentProps<typeof DeskChat>, "items" | "live" | "working" | "named">; /** The head's title and what stands in the card in place of a conversation (Hide & Peek's history, 2026-12-17). */ title?: string; listing?: boolean; body?: ReactNode }[] = [
+  const states: { name: string; picking?: boolean; box: Partial<ComponentProps<typeof AskBox>>; selection?: DeskSelection; talk?: Pick<ComponentProps<typeof DeskChat>, "items" | "live" | "working" | "named">; /** The head's title and what stands in the card in place of a conversation (Hide & Peek's history, 2026-12-17). */ title?: string; listing?: boolean; body?: ReactNode }[] = [
     { name: "① 누른 직후", picking: true, box: { talking: true }, talk: { items: [mine, answer] } },
     { name: "② 앱을 붙이고 쓰는 중", picking: true, box: { talking: true, update: pick({ bundle: read(24, shots.window) }), draft: SCENE_WORDS }, talk: { items: [mine, answer] } },
     { name: "③ 하는 중", box: { talking: true }, talk: { items: [mine], live: live("", steps), working: { phase: "files", since: null } } },
@@ -611,19 +611,22 @@ function AskWindowBoard({ platform }: { platform: "darwin" | "win32" }) {
     { name: "그림을 못 찍음", box: { update: pick({ bundle: read(24, null) }) } },
     { name: "그림 없이 보냄", box: { talking: true }, talk: { items: [{ ...mine, attachments: [] }, answer], named: new Map([[1, "메신저 · 고른 영역"]]) } },
     { name: "8 칩 지움", box: { talking: true, draft: "같은 날 오후 6시에 알림도 걸어줘" }, talk: { items: [answer] } },
+    // Operator, 2026-12-18: a model and an effort chosen, the bar's names were cut beside `앱 붙이기`'s words.
+    { name: "파일 붙임", box: { talking: true, draft: "이 메모도 같이 봐 줘", tray: sceneTray([{ id: "f1", name: "회의 메모.txt", size: 2_048, preview: null, state: "ready", read: 2_048 }]) }, selection: { agent: CLAUDE_BOT.id, model: "sonnet", effort: "high", profile: null }, talk: { items: [mine, answer] } },
+    { name: "모델과 노력 고름", box: { talking: true }, selection: { agent: CLAUDE_BOT.id, model: "sonnet", effort: "high", profile: null }, talk: { items: [mine, answer] } },
     { name: "로그인이 풀려 기다림", box: { talking: true, held: { words: "Claude Code 로그인이 풀렸어요 · 써 둔 말은 풀리면 가요", onOpen: noop } }, talk: { items: [mine] } },
     { name: "지난 대화 목록", title: "메일 정리", listing: true, box: {}, body: <AskHistory rows={past} shown={9} more={2} onPick={noop} /> },
     { name: "새 대화 · 방금 대화로", box: {}, body: <AskPrevious row={past[0]!} just onContinue={noop} /> },
   ];
   return (
     <div className="grid grid-cols-4 items-start bg-card">
-      {states.map(({ name, picking = false, box, talk, title, listing = false, body }) => (
+      {states.map(({ name, picking = false, box, selection = { agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }, talk, title, listing = false, body }) => (
         <div key={name} data-scene-state={name} style={{ width: ASK_WINDOW.width + CARD_SHADOW.side * 2 }}>
           <p className="px-xl pt-lg text-subhead font-semibold text-foreground">{name}</p>
           <AskCard platform={platform} picking={picking}>
             <AskHead platform={platform} title={title ?? (talk ? "메일 정리" : "새 대화")} listing={listing} canOpen={talk !== undefined || Boolean(box.draft)} onMove={noop} onHistory={noop} onNew={noop} onOpen={noop} onFold={noop} />
             {body ?? (talk ? <div className="px-xs pt-sm pb-xs"><DeskChat size="window" jobs={{}} agents={[]} {...talk} {...CHAT_ACTIONS} /></div> : null)}
-            <AskBox update={null} draft="" onChange={noop} onSend={noop} onRemove={noop} lead={<AttachButton picking={picking} onPress={noop} />} bar={<DeskAgentBar agents={[CLAUDE_BOT]} selection={{ agent: CLAUDE_BOT.id, model: null, effort: null, profile: null }} onAgent={noop} onModel={noop} onEffort={noop} />} {...box} />
+            <AskBox update={null} draft="" onChange={noop} onSend={noop} onRemove={noop} lead={<AttachButton picking={picking} onPress={noop} />} bar={<DeskAgentBar agents={[CLAUDE_BOT]} selection={selection} onAgent={noop} onModel={noop} onEffort={noop} />} {...box} />
           </AskCard>
         </div>
       ))}
@@ -1166,10 +1169,6 @@ function ThreadLeftStates() {
         ))}
         <div className="w-(--size-list-min) shrink-0 border border-border bg-sidebar">
           <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name="hide" label="hide · /repo" files={<ThreadFilesButton folders={LIST_HEAD_FOLDERS[1]!} shown="w1" chord="⇧⌘E" picking={false} onPicking={noop} onPress={() => false} onPick={noop} />} />
-        </div>
-        {/* The conversation's project tree in 개요's place (operator decision 2026-12-18): `‹ 개요` leads, no list to go back to. */}
-        <div className="w-(--size-list-min) shrink-0 border border-border bg-sidebar" data-desk-scene-list-head-glance="true">
-          <ListHead lead={<GlanceBack onBack={noop} />} mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name="hide" label="hide · /repo" files={null} />
         </div>
       </div>
       <div className="flex h-(--size-desk-shelf-list) min-h-0 gap-0 border border-border">

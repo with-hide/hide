@@ -314,11 +314,13 @@ export type CardBox = { x: number; y: number; width: number; height: number; hel
 /**
  * What the hotkey conversations do now (`hotkeyActivity`); `thread`, the desk thread whose conversation the small window
  * shows drawn, which the screen mini steps aside for: a question of that thread stands in the small window alone
- * (`miniWindow.ts`), and none while its list of past conversations stands in its place; and `about`, the conversation
+ * (`miniWindow.ts`), and none while its list of past conversations stands in its place; `about`, the conversation
  * the desk Hide's pose and bubble speak of, the one that asks, else the one with an answer not read yet, which its `보기`
- * and a press on it show (review S1); null for neither.
+ * and a press on it show (review S1); null for neither; and `talking`, whether a conversation is chosen in the window,
+ * drawn or not (its list standing, its page still read), which the size chosen by its edges stands at the height of: a
+ * new one with nothing in it yet fits what it holds.
  */
-export type AskActivity = { working: boolean; doing: string | null; asking: string | null; unread: boolean; thread: number | null; about: number | null };
+export type AskActivity = { working: boolean; doing: string | null; asking: string | null; unread: boolean; thread: number | null; about: number | null; talking: boolean };
 
 /** The most of `doing` the host takes, a bubble's one line. */
 export const ASK_DOING_MAX = 120;
@@ -328,8 +330,8 @@ export function readAskActivity(value: unknown): AskActivity | null {
   if (!isRecord(value) || typeof value.working !== "boolean" || typeof value.unread !== "boolean" || !(value.asking === null || typeof value.asking === "string")) return null;
   if (!(value.doing === null || (typeof value.doing === "string" && value.doing.length <= ASK_DOING_MAX))) return null;
   const thread = (one: unknown): one is number | null => one === null || (typeof one === "number" && Number.isInteger(one) && one > 0);
-  if (!thread(value.thread) || !thread(value.about)) return null;
-  return { working: value.working, doing: value.doing, asking: value.asking, unread: value.unread, thread: value.thread, about: value.about };
+  if (!thread(value.thread) || !thread(value.about) || typeof value.talking !== "boolean") return null;
+  return { working: value.working, doing: value.doing, asking: value.asking, unread: value.unread, thread: value.thread, about: value.about, talking: value.talking };
 }
 
 /** What the small window's preload exposes; nothing else of the host reaches that page. */
