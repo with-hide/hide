@@ -224,7 +224,7 @@ const FACE_AFTER_CAPTURE_MS = 40;
  * Electron says nothing when the front app changes, so this light read is the sign: macOS's list takes about 0.03 s,
  * Windows' (agent-desktop's) about 0.5 s, read less often. Pictures are taken again only when it changed.
  */
-const RESTACK_MS = process.platform === "darwin" ? 600 : 1_500;
+const restackMs = (): number => (process.platform === "darwin" ? 600 : 1_500);
 /** A page that has not said it drew nothing by then is put away all the same; it is drawn again before it shows. */
 const PARK_DEADLINE_MS = 400;
 /**
@@ -560,7 +560,7 @@ export class AskHost {
     this.drawOverlays(session);
     // From here on picking follows the screen: the list is read again, and what changed is taken again (`restack`).
     clearInterval(session.restacking);
-    session.restacking = setInterval(() => void this.restack(session), RESTACK_MS);
+    session.restacking = setInterval(() => void this.restack(session), restackMs());
   }
 
   /**

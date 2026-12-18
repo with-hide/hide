@@ -158,7 +158,7 @@ function setup(stops: { stackNow?: () => AdWindow[]; places?: string; reader?: (
     distDir: "/app/dist",
     chord: () => "⇧⌘Space",
     showInactive: !stops.focus,
-    keepBehind: (window) => void world.keptBehind.push(String(((window as unknown as FakeWindow).options.webPreferences as { preload?: string }).preload).replace("/app/dist/", "")),
+    keepBehind: (window) => void world.keptBehind.push(String(((window as unknown as FakeWindow).options.webPreferences as { preload?: string }).preload).replace(/^.*[\\/]/, "")),
     menu: () => void world.steps.push("menu"),
     trayAnchor: () => null,
     said: (pose: string, doing: string | null) => void world.said.push([pose, doing]),
