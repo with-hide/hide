@@ -3687,6 +3687,19 @@ describe("Hide Bot's room", () => {
     expect(room()).toMatchObject({ tab: "threads", thread: 1, left: { session: { pane: "w1:p2" } } });
     expect(document.body.querySelector("[data-desk-thread-left='1'] [data-desk-thread-left-head='1']")?.textContent).toBe("Opened in #1 first post");
     expect(document.body.querySelector("[data-desk-thread-left='1'] [data-desk-left-session='w1:p2']")).not.toBeNull();
+
+    // A web address and a View pressed in the conversation land in 파일 on the conversation's desk, thread 1 set aside
+    // in 스레드, never at its left (design.md rule 2, S15).
+    useUiStore.getState().setDeskRoom((now) => ({ ...now, left: null }));
+    await act(async () => actions.openClickedLink("https://example.com/plan", false, undefined, "room"));
+    expect(room()).toMatchObject({ tab: "files", thread: null, shelf: { thread: 1 }, back: "threads" });
+    expect(sent("browser_open").at(-1)).toMatchObject({ url: "https://example.com/plan", workspace: { path: `hide:desk/thread/${TALK}` } });
+    await pressTab("threads");
+    expect(room()).toMatchObject({ tab: "threads", thread: 1 });
+    const view = { id: "v9", kind: "doc" as const, label: "plan.md", thumb: null, seen: true, pr_state: null, device_id: "local", checkout: "/work/repo-home", path: "/work/repo-home/plan.md", url: null };
+    await act(async () => actions.deskOpen({ kind: "output", output: view, listed: true }, { from: "room" }));
+    expect(room()).toMatchObject({ tab: "files", thread: null, shelf: { thread: 1 } });
+    expect(sent("desk_view_open").at(-1)).toMatchObject({ thread: TALK, id: "v9" });
   });
 
   // Operator, thread #94, 2026-12-11: closing a thread's last tab left its list and an empty desk standing. A left opened

@@ -10,7 +10,7 @@ import { livePane } from "./desk";
 import type { ThreadStart } from "./deskBoxes";
 import type { DeskPicture } from "./deskDesk";
 import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput, DeskOutsidePlace } from "./snapshot";
-import { absolutePathRoot, fileAddressPath, normalize, underFolder } from "./terminalLinks";
+import { absolutePathRoot, fileAddressPath, normalize, underFolder, windowsPath, wireKey } from "./terminalLinks";
 
 /** The session the left shows: its pane, and whether it shows its terminal (`터미널 ⌘J`) in place of its conversation. */
 export type DeskLeftSession = { pane: string; terminal: boolean };
@@ -584,10 +584,11 @@ export function findsIn(find: { bot?: BotConversation } | null | undefined, bot:
 
 /**
  * Something opened on the desk in front (B9-B11, B14): the left shows the desk with every tab it holds, in place of a
- * session there, its tree column staying. The conversation's desk stands in 파일 (`takeRight`).
+ * session there, its tree column staying. Pressed in the room (`from`) the conversation's desk stands in 파일, a thread
+ * there set aside (`takeRight`).
  */
-export function showDesk(was: DeskRoomWindow): DeskRoomWindow {
-  const room = takeRight(was);
+export function showDesk(was: DeskRoomWindow, from: PressPlace = pressPlace(was)): DeskRoomWindow {
+  const room = takeRight(was, from);
   const left = room.left;
   return left !== null && left.session === null && !left.views ? room : { ...room, left: { ...(left ?? LEFT_OPENED), session: null, views: false }, answer: left?.session && room.answer === left.session.pane ? null : room.answer };
 }
@@ -935,11 +936,10 @@ export function leaveRoom(was: DeskRoomWindow): DeskRoomWindow {
  */
 export function namesView(made: DeskOutput, written: string): boolean {
   if (made.path === null) return false;
-  const windows = /^[A-Za-z]:\//u.test(made.path) || made.path.startsWith("//");
+  const windows = windowsPath(made.path);
   const wire = windows ? written.replaceAll("\\", "/") : written;
   if (!absolutePathRoot(wire)) return false;
-  const full = normalize(wire);
-  return windows ? full.toLowerCase() === made.path.toLowerCase() : full === made.path;
+  return wireKey(normalize(wire)) === wireKey(made.path);
 }
 
 /** An address that names its scheme, so it is the same page whatever folder the call ran in. */

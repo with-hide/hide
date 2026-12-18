@@ -2,7 +2,8 @@
 // `DeskTalk`'s, as a thread's are; what is the centre's own is the threads started from its messages, each a line under
 // the one it started from (`ThreadLines`), and a bot never talked to, which offers first tasks in its place.
 
-import { useCallback, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { LinkOpenContext, type LinkOpener } from "./linkOpen";
 import type { Actions } from "./actions";
 import { AnswerFolders } from "./components/desk/file-path-chip";
 import { DeskAgentBar } from "./components/desk/desk-composer";
@@ -46,7 +47,10 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
   const face = bot ?? HIDE_FACE;
   const conversation = useShellStore((s) => conversationRow(s.deskThreads, botId)?.number ?? null);
   const unreadable = useShellStore((s) => s.deskThreads?.unreadable ?? false);
-  const talk = useTalkPage(conversation, undefined, actions);
+  const talk = useTalkPage(conversation, undefined, actions, "room");
+  // A web address pressed in the conversation opens where `tabFor` puts the room's presses: in 파일, a thread in 스레드 kept.
+  const roomLinks = useContext(LinkOpenContext);
+  const links = useMemo<LinkOpener | null>(() => (roomLinks ? { ...roomLinks, open: (url, modifier) => actions.openClickedLink(url, modifier, undefined, "room") } : null), [roomLinks, actions]);
   const page = talk.read.page;
   const started = useStartedThreads(botId, conversation, page);
   const box = useRef<MentionInputHandle>(null);
@@ -65,6 +69,7 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
   const findPlace = useMemo(() => ({ bot: conversation === null ? { room: botId } : { thread: conversation } }), [botId, conversation]);
   const to = t("desk.talk.to", { name: face.name });
   return (
+    <LinkOpenContext.Provider value={links}>
     <AnswerFolders.Provider value={talk.folders}>
       <GoneThreads.Provider value={talk.gone}>
         <DeskTalk
@@ -88,6 +93,7 @@ export function DeskConversation({ bot, botId, look, actions, room }: { bot: Des
         {dialog}
       </GoneThreads.Provider>
     </AnswerFolders.Provider>
+    </LinkOpenContext.Provider>
   );
 }
 

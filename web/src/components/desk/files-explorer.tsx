@@ -12,6 +12,7 @@ import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { RowButton } from "../ui/row-button";
 import { Hint } from "../ui/tooltip";
+import { commandLabel } from "../../shortcutLabels";
 import { ListHead } from "./list-head";
 
 /** A row of the column, as tall and as inset as the tree's own rows, so the projects and the files under them line up. */
@@ -39,14 +40,14 @@ export function FilesExplorer({ projects, unfolded, tree, made, start, onProject
   const { t } = useInterfaceTranslation();
   const head = projects.length > 0 ? t("desk.files.projects", { count: projects.length }) : t("desk.files.projectsNone");
   const search = (
-    <Hint label={t("explorer.filter")}>
-      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t("explorer.filter")} onClick={onSearch} data-desk-files-search="true"><SearchIcon /></Button>
+    <Hint label={t("commands.open_file")} shortcut={commandLabel("open_file")}>
+      <Button variant="ghost" size="icon-sm" className="text-muted-foreground" aria-label={t("commands.open_file")} onClick={onSearch} data-desk-files-search="true"><SearchIcon /></Button>
     </Hint>
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-desk-files-explorer="true">
       <ListHead name={<span className="min-w-0 truncate font-normal text-muted-foreground">{head}</span>} label={head} files={search} data-desk-list-head="projects" />
-      <div className="flex min-h-0 flex-1 flex-col py-xs">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto py-xs">
         {projects.length === 0 ? <div className="px-sm py-xs">{start}</div> : null}
         {projects.map((row) => {
           const open = row.project.id === unfolded;
@@ -69,9 +70,9 @@ export function FilesExplorer({ projects, unfolded, tree, made, start, onProject
           </RowButton>
         ) : null}
         {made.length > 0 ? (
-          <div className="flex min-h-0 shrink flex-col pt-md" data-desk-files-made={made.length}>
+          <div className="flex max-h-1/3 shrink-0 flex-col pt-md" data-desk-files-made={made.length}>
             <p className="shrink-0 px-sm pb-xxs text-caption text-muted-foreground">{t("desk.files.made")}</p>
-            <div className="min-h-0 overflow-auto">
+            <div className="min-h-0 overflow-y-auto">
               {made.map((file) => (
                 <RowButton key={`${file.device_id}:${file.path ?? file.url ?? file.id}`} className={ROW} title={file.path ?? file.url ?? file.label} onClick={() => onMade(file)} data-desk-files-made-row={file.id} data-desk-glance-unseen={file.seen ? undefined : "true"}>
                   <span className="min-w-0 flex-1 truncate text-foreground">{file.label}</span>

@@ -373,7 +373,7 @@ function EditorHeader({
       {file && workspace && isHtmlFile(display.path) ? (
         <DocumentFormSwitch formatted={false} hint={t("documents.pageHint")} unavailable={document?.dirty ? t("documents.pageUnsaved") : null} onChange={() => actions.showViewAs(workspace, display.id, "page")} />
       ) : null}
-      {display.kind === "diff" || (file && editable) ? (
+      {display.kind === "diff" || (file && editable && !(place && isMarkdown && tab.markdown_live)) ? (
         <Hint label={t("documents.wrapLines")}>
           <Button
             variant="ghost"
@@ -390,7 +390,8 @@ function EditorHeader({
       {file && place === undefined && (document?.document_kind === "image" || document?.document_kind === "pdf") && !isVideoPath(display.path) ? (
         <RegionCommentButton displayId={display.id} kind={document.document_kind} />
       ) : null}
-      {file ? (
+      {/* A bot room's head keeps to frame 3's tools; ⌘F finds there as anywhere. */}
+      {file && !place ? (
         <Hint label={t("documents.findHint")} shortcut={commandLabel("find_in_pane")}>
           <Button variant="ghost" size="sm" className="text-muted-foreground" disabled={!editable} onClick={() => actions.requestEditorFind(display.id)}>
             {t("documents.find")}
@@ -411,7 +412,7 @@ function EditorHeader({
 }
 
 /** A bot room's file head's ends (frame 3): copy its path, and open it in another app while it is on this computer. */
-function DeskFileTools({ path, here, actions }: { path: string; here: boolean; actions: Actions }) {
+export function DeskFileTools({ path, here, actions }: { path: string; here: boolean; actions: Actions }) {
   const { t } = useInterfaceTranslation();
   return (
     <>

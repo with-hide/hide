@@ -3,7 +3,7 @@
 // centre (`DeskConversation`), at the right one panel of named tabs
 // (`RoomPanel`): 개요 (`DeskGlance`), 스레드 (`ThreadsTab`: a thread read with
 // `desk_thread_call` and written live through `desk_live.threads`, or the
-// list), 파일 (`FilesTab`, the conversation's own desk) and 자동화
+// list), 파일 (the conversation's own desk beside its explorer, `RoomFiles`) and 자동화
 // (`DeskAutomations`); and a thread's desk or a session floating at the
 // panel's left edge (`DeskRoom`). The core
 // decides every state, the desk's tabs included; this screen keeps what the
@@ -24,7 +24,7 @@ import { useFileSource, useImageFile } from "./imageFile";
 import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, filesProject, filesShown, followMoved, leftSession, openSession, panelFolded, activeBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type DeskRoomWindow, type DeskTree, type TalkSide } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botOf, botThreads, handingCard, HIDE_FACE, roomProjects, rowBot, rowBotFace } from "./deskBots";
-import { madeFiles, madeMarks, wireKey } from "./filesTab";
+import { madeFiles, madeMarks, type MadeFile } from "./filesTab";
 import { FilesExplorer } from "./components/desk/files-explorer";
 import { botNowParts, nowSections } from "./deskNow";
 import { threadRow } from "./deskThreads";
@@ -96,7 +96,7 @@ import { useEscapeLayer } from "./components/ui/layer";
 import { useInterfaceTranslation } from "./i18n/client";
 import { machineName } from "./screenMachine";
 import type { TFunction } from "i18next";
-import { catalogOf, catalogWorkspaces, checkoutOfPane, localDeviceId, paneRowOf, type AgentRow, type DeskJobsSection, type DetailItem, type ViewDisplaySnapshot, type DeskBotPart, type DeskGlanceFile, type DeskMention, type DeskThreadMade, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
+import { catalogOf, catalogWorkspaces, checkoutAtRoot, checkoutOfPane, localDeviceId, paneRowOf, type AgentRow, type DeskJobsSection, type DetailItem, type ViewDisplaySnapshot, type DeskBotPart, type DeskGlanceFile, type DeskMention, type DeskThreadMade, type DeskThreadRow, type SessionPull, type SleepingSession, type SnapshotRest } from "./snapshot";
 import { askingSession } from "./sessionWork";
 import { taskListWord } from "./agentRow";
 import { jobStateWords } from "./components/desk/desk-job-card";
@@ -563,9 +563,12 @@ function ThreadLeft({ thread, children }: { thread: number; children: ReactNode 
   const name = row ? `#${thread} ${row.title}` : `#${thread}`;
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col" data-desk-thread-left={thread}>
-      <div className="flex h-(--size-tab-strip) shrink-0 items-center gap-xs border-b border-border px-md text-caption text-muted-foreground" data-desk-thread-left-head={thread}>
-        {row ? <ThreadMark row={row} /> : null}
-        <span className="min-w-0 truncate">{t("desk.room.openedIn", { thread: name })}</span>
+      {/* As tall as the panel's head beside it (`RoomPanel`), so the line under both runs straight across. */}
+      <div className="flex shrink-0 items-center border-b border-border py-sm pr-sm pl-md text-caption text-muted-foreground" data-desk-thread-left-head={thread}>
+        <span className="flex h-(--size-control) min-w-0 items-center gap-xs">
+          {row ? <ThreadMark row={row} /> : null}
+          <span className="min-w-0 truncate">{t("desk.room.openedIn", { thread: name })}</span>
+        </span>
       </div>
       {children}
     </div>
@@ -594,7 +597,7 @@ function RoomPictureView({ picture, actions }: { picture: DeskPicture; actions: 
   useEffect(() => {
     if (read === "failed") useShellStore.getState().noteDiagnostic("desk picture: the file could not be read");
   }, [read]);
-  const images = useMemo(() => [{ src: read === "failed" ? null : read, name: picture.name }], [read, picture.name]);
+  const images = useMemo(() => [read === "failed" ? { src: null, name: picture.name, failed: true as const } : { src: read, name: picture.name }], [read, picture.name]);
   return <ImagePreview images={images} at={0} onAt={(at) => { if (at === null) actions.deskClosePicture(); }} />;
 }
 
@@ -1063,13 +1066,15 @@ function ThreadsTabList({ bot, outside, actions }: { bot: string; outside: DeskR
 function RoomFiles({ bot, start, unfolded, scope, view, actions, deskActions }: { bot: string; start: string | null; unfolded: string | null; scope: ExplorerScope | null; view: import("./snapshot").DeskViewSnapshot | null; actions: Actions; deskActions: Actions }) {
   const parts = useShellStore((s) => botThreads(s.deskThreads, bot)?.parts ?? NO_PARTS);
   const conversation = useShellStore((s) => botThreads(s.deskThreads, bot)?.conversation?.number ?? null);
-  const files = useShellStore((s) => s.deskJobs?.glance.files ?? NO_GLANCE_FILES);
-  const made = useMemo(() => madeFiles(files, bot, conversation), [files, bot, conversation]);
+  const jobs = useShellStore((s) => s.deskJobs);
+  const made = useMemo(() => madeFiles(jobs?.glance.files ?? NO_GLANCE_FILES, bot, conversation, jobs), [jobs, bot, conversation]);
   const rest = useShellStore((s) => s.rest);
   // A project only a made file, or the tree the operator unfolded (one just added), lies in stands too, after the core's.
   const projects = useMemo(() => {
     const listed = catalogWorkspaces(rest);
-    const lies = [...made.map((file) => listed.find((one) => file.checkout !== null && one.device_id === file.device_id && wireKey(one.path) === wireKey(file.checkout)) ?? null), unfolded === null ? null : (listed.find((one) => one.id === unfolded) ?? null)];
+    // A made file's project is the one whose checkout (a worktree too) holds it, as the core names its root.
+    const of = (file: MadeFile) => (file.checkout === null || file.device_id === null ? null : checkoutAtRoot(rest, file.device_id, file.checkout)?.workspace ?? null);
+    const lies = [...made.map(of), unfolded].flatMap((id) => (id === null ? [] : (listed.find((one) => one.id === id) ?? [])));
     return roomProjects(parts, lies);
   }, [parts, made, unfolded, rest]);
   const marks = useMemo(() => (scope ? madeMarks(made, scope.device, scope.checkout.path) : undefined), [made, scope]);

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { fileOpener, madeFiles, madeMarks, projectCrumbs, wireKey } from "./filesTab";
-import type { DeskGlanceFile } from "./snapshot";
+import type { DeskJob } from "./desk";
+import { fileOpener, madeFiles, madeMarks, projectCrumbs } from "./filesTab";
+import { wireKey } from "./terminalLinks";
+import type { DeskGlanceFile, DeskJobsSection } from "./snapshot";
 
+const NO_JOBS: DeskJobsSection = { jobs: [], workers: [], named: [], records: [], moved: [], glance: { sessions: [], files: [] } };
 const file = (over: Partial<DeskGlanceFile>): DeskGlanceFile => ({ id: "v", kind: "doc", label: "a.md", thumb: null, seen: true, pr_state: null, device_id: "mac", checkout: "/repo", path: "/repo/a.md", url: null, pane_id: null, thread: 31, bot: "hide", opened_at_unix_ms: 1000, ...over });
 
 // mission-168, frames 3 and 22 (design.md 파일 tab, Settled 5): what the 파일 tab reads of the core's record of Views.
@@ -14,7 +17,14 @@ describe("the 파일 tab's record of what threads opened", () => {
       file({ id: "4", path: "/repo/c.md", thread: 31, bot: "other" }),
       file({ id: "5", path: "/repo/d.md", thread: null }),
     ];
-    expect(madeFiles(files, "hide", 9).map((one) => [one.id, one.thread, one.seen])).toEqual([["1", 31, false]]);
+    expect(madeFiles(files, "hide", 9, NO_JOBS).map((one) => [one.id, one.thread, one.seen])).toEqual([["1", 31, false]]);
+  });
+
+  it("names the thread of a View a thread's session opened by that session's card, a mission's worker's too", () => {
+    const card = (pane: string, thread: number) => ({ pane_id: pane, thread, bot: "hide" }) as unknown as DeskJob;
+    const jobs = { ...NO_JOBS, jobs: [card("p1", 40)], workers: [card("w1", 41)] };
+    const files = [file({ id: "1", path: "/repo/a.md", thread: null, pane_id: "p1" }), file({ id: "2", path: "/repo/b.md", thread: null, pane_id: "w1" }), file({ id: "3", path: "/repo/c.md", thread: null, pane_id: "gone" })];
+    expect(madeFiles(files, "hide", null, jobs).map((one) => [one.id, one.thread])).toEqual([["1", 40], ["2", 41]]);
   });
 
   it("marks a tree's file with the thread that opened it, on Unix and on Windows, whatever slash or case the path is spelled in", () => {
@@ -22,7 +32,7 @@ describe("the 파일 tab's record of what threads opened", () => {
       file({ id: "1", path: "/repo/기획/구성안.md", thread: 31 }),
       file({ id: "2", device_id: "win", checkout: "C:/Users/me/hide-app", path: "C:/Users/me/hide-app/docs/plan.md", thread: 30 }),
       file({ id: "3", device_id: "mac", checkout: "/other", path: "/other/x.md", thread: 20 }),
-    ], "hide", null);
+    ], "hide", null, NO_JOBS);
     const mac = madeMarks(made, "mac", "/repo");
     expect([mac("/repo/기획/구성안.md"), mac("/repo/기획/자막.md"), mac("/other/x.md")]).toEqual(["#31", null, null]);
     const win = madeMarks(made, "win", "c:\\Users\\me\\hide-app");
@@ -33,9 +43,14 @@ describe("the 파일 tab's record of what threads opened", () => {
   });
 
   it("names the newest thread that opened a file, and none for a file no thread opened", () => {
-    const made = madeFiles([file({ id: "1", thread: 20, opened_at_unix_ms: 10 }), file({ id: "2", thread: 31, opened_at_unix_ms: 20 })], "hide", null);
-    expect(fileOpener(made, "mac", "/repo/a.md")).toEqual({ thread: 20, at: 10 });
-    expect(fileOpener(madeFiles([file({ id: "2", thread: 31, opened_at_unix_ms: 20 }), file({ id: "1", path: "/repo/z.md" })], "hide", null), "mac", "/repo/a.md")).toEqual({ thread: 31, at: 20 });
+    // The core lists an unread View first: an older unread open of a file comes before its newer read one.
+    const made = madeFiles([file({ id: "1", thread: 20, opened_at_unix_ms: 10, seen: false }), file({ id: "2", thread: 31, opened_at_unix_ms: 20 })], "hide", null, NO_JOBS);
+    expect(made.map((one) => [one.thread, one.seen])).toEqual([[31, false]]);
+    expect(fileOpener(made, "mac", "/repo/a.md")).toEqual({ thread: 31, at: 20 });
+    expect(madeMarks(made, "mac", "/repo")("/repo/a.md")).toBe("#31");
+    // A Windows file spelled two ways is one file.
+    const windows = madeFiles([file({ id: "1", device_id: "win", path: "C:/w/a.md", thread: 20, opened_at_unix_ms: 30 }), file({ id: "2", device_id: "win", path: "c:\\w\\A.md", thread: 31, opened_at_unix_ms: 20 })], "hide", null, NO_JOBS);
+    expect(windows.map((one) => one.thread)).toEqual([20]);
     expect(fileOpener(made, "mac", "/repo/none.md")).toBeNull();
     expect(fileOpener(made, "win", "/repo/a.md"), "another machine's file of the same path").toBeNull();
   });

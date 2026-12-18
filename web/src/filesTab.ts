@@ -4,31 +4,38 @@
 // Paths are compared as the wire spells them, `/` between names on every system; a Windows path's drive letter and
 // names in either case, and a backslash read as `/` (docs/ARCHITECTURE.md, The platform layer).
 
+import { laneCards } from "./desk";
 import { startedBy } from "./deskBots";
-import { oneRowPerShown } from "./deskThreads";
-import type { DeskGlanceFile } from "./snapshot";
+import type { DeskGlanceFile, DeskJobsSection } from "./snapshot";
+import { wireKey } from "./terminalLinks";
 
 /** A file or page one of the bot's threads opened, with the number of that thread. */
 export type MadeFile = DeskGlanceFile & { thread: number };
 
-/** Whether `path` is a Windows path: a drive letter, or a share's `//`, in either slash. */
-function windowsPath(path: string): boolean {
-  return /^[A-Za-z]:[\\/]/u.test(path) || /^[\\/]{2}/u.test(path);
-}
-
-/** `path` as two spellings of one file compare: `/` between names, and on Windows in one case. */
-export function wireKey(path: string): string {
-  if (!windowsPath(path)) return path;
-  return path.replaceAll("\\", "/").toLowerCase();
-}
+/** The file or page a View shows, as two spellings of it compare: its machine and its path (`wireKey`), else its address. */
+const fileKey = (file: DeskGlanceFile) => `${file.device_id}:${file.path === null ? (file.url ?? `${file.checkout}:${file.id}`) : wireKey(file.path)}`;
 
 /**
- * What bot `bot`'s threads opened, each file once (`oneRowPerShown`), the newest first as the core lists them: a View
- * of a thread of the bot, not of its lasting conversation (`conversation`), whose opens stand in 파일 already.
+ * What bot `bot`'s threads opened, each file once with its newest open, unread while any open of it is, newest first: a
+ * View the bot's agent opened in a thread names that thread (`thread`), and one a thread's session opened names none, its
+ * session's card naming the thread (`laneCards`); the bot's lasting conversation (`conversation`), whose opens stand
+ * in 파일 already, is left out.
  */
-export function madeFiles(files: readonly DeskGlanceFile[], bot: string, conversation: number | null): MadeFile[] {
-  const made = files.filter((file): file is MadeFile => startedBy(file) === bot && file.thread != null && file.thread !== conversation);
-  return oneRowPerShown(made);
+export function madeFiles(files: readonly DeskGlanceFile[], bot: string, conversation: number | null, jobs: DeskJobsSection | null | undefined): MadeFile[] {
+  // A session's card, a mission's worker's and a named one's alike, as the core's record finds the session (`glance.rs`).
+  const cards = new Map(laneCards(jobs).flatMap((card) => (card.pane_id ? [[card.pane_id, card] as const] : [])));
+  const rows = new Map<string, MadeFile>();
+  for (const file of files) {
+    if (startedBy(file) !== bot) continue;
+    const thread = file.thread ?? (file.pane_id === null ? null : (cards.get(file.pane_id)?.thread ?? null));
+    if (thread === null || thread === conversation) continue;
+    const key = fileKey(file);
+    const kept = rows.get(key);
+    const newer = kept === undefined || (file.opened_at_unix_ms ?? 0) > (kept.opened_at_unix_ms ?? 0);
+    const seen = (kept?.seen ?? true) && file.seen;
+    rows.set(key, kept === undefined || newer ? { ...file, thread, seen } : { ...kept, seen });
+  }
+  return [...rows.values()].sort((a, b) => (b.opened_at_unix_ms ?? 0) - (a.opened_at_unix_ms ?? 0));
 }
 
 /** The `#n` a tree of the checkout at `root` on `device` shows beside a file a thread opened, by its path; null for none. */
