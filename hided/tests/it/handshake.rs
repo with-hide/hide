@@ -11,7 +11,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::header::ORIGIN;
 
-fn test_env(keep_alive: bool) -> (tempfile::TempDir, Env) {
+pub(crate) fn test_env(keep_alive: bool) -> (tempfile::TempDir, Env) {
     let dir = tempfile::tempdir().unwrap();
     let env = Env {
         home: dir.path().to_path_buf(),
@@ -38,6 +38,7 @@ fn test_env(keep_alive: bool) -> (tempfile::TempDir, Env) {
         peer_relay: None,
         peer_relay_only: false,
         screen_net_hosts: Default::default(),
+        voice_test_model: None,
         search_path: None,
     };
     (dir, env)
@@ -49,7 +50,7 @@ async fn start() -> (tempfile::TempDir, hided::RunningDaemon) {
     (dir, running)
 }
 
-async fn connect(
+pub(crate) async fn connect(
     port: u16,
     origin: Option<&str>,
 ) -> tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>> {

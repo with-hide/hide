@@ -545,6 +545,9 @@ export function installKeyboard(actions: Actions): () => void {
       case "explorer_paste":
         // The Explorer's own chords: the tree answers them while it holds the keyboard.
         return;
+      case "voice_input":
+        // The message box that holds the keyboard answers it (`useVoiceBox`).
+        return;
       default: {
         const never: never = id;
         useShellStore.getState().noteDiagnostic(`shortcut without an action: ${String(never)} (${event?.code ?? "menu"})`);

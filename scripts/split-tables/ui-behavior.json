@@ -237,6 +237,16 @@
       "sections": []
     },
     {
+      "name": "voice-input",
+      "title": "Dictation in a message box",
+      "code": [
+        "web/src/voice/",
+        "web/src/components/desk/voice-parts.tsx",
+        "desktop/src/main/pagePermissions.ts"
+      ],
+      "sections": []
+    },
+    {
       "name": "session-thread",
       "title": "The session thread and its waiting line",
       "code": [

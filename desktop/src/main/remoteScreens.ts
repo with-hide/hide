@@ -6,7 +6,8 @@
 // over the connection to that machine, and its one socket is opened here,
 // with this computer's token, only while the shell shows that screen: a
 // hidden screen's socket closes and the host keeps nothing of it. The page
-// may go nowhere, ask for no permission and reach no network; what it writes
+// may go nowhere, ask for no permission but the microphone for dictation
+// (`pagePermissions.ts`) and reach no network; what it writes
 // to the clipboard and the app menu's commands come through the bridge.
 
 import path from "node:path";
@@ -18,6 +19,7 @@ import type { InterfaceLanguage } from "../../../web/src/i18n/locale";
 import { HAND_WITHIN_MS, type RemoteWorkResult } from "../../../web/src/remoteView";
 import { matchHost, type Command } from "../../../web/src/shortcuts";
 import { COMMAND_CHANNEL, REMOTE_BROWSER_CAPTURE_CHANNEL, REMOTE_BROWSER_COMMAND_CHANNEL, REMOTE_BROWSER_CYCLE_END_CHANNEL, REMOTE_BROWSER_SYNC_CHANNEL, REMOTE_CLIPBOARD_CHANNEL, REMOTE_MENU_CHANNEL, REMOTE_SOCKET_CLOSE_CHANNEL, REMOTE_SOCKET_EVENT_CHANNEL, REMOTE_SOCKET_OPEN_CHANNEL, REMOTE_SOCKET_SEND_CHANNEL, REMOTE_VIEWER_CHANNEL, REMOTE_STATE_CHANNEL, REMOTE_VISIBLE_CHANNEL, REMOTE_PAGE_SHOWING_CHANNEL, REMOTE_SHOWING_CHANNEL, REMOTE_WORK_CHANNEL, REMOTE_WORK_DONE_CHANNEL, REMOTE_WORK_RESULT_CHANNEL } from "../channel";
+import { shellCheckAllowed, shellRequestAllowed } from "./pagePermissions";
 import { PRESS_WITHIN_MS, toBounds } from "./browserSync";
 import type { BrowserRect } from "../../../web/src/host";
 import { isLocalNetworkHost } from "../../../web/src/loopbackHost";
@@ -617,11 +619,15 @@ export class RemoteScreens {
     if (this.sessions.has(partition)) return pageSession;
     this.sessions.add(partition);
     pageSession.protocol.handle(REMOTE_SCHEME, (request) => this.fetchPage(request.url, device, key));
-    pageSession.setPermissionRequestHandler((_contents, permission, callback) => {
-      this.deps.log.event("remote.permission_refused", { device, permission });
-      callback(false);
+    // Another machine's screen is Hide's own page too, so it may dictate: its sound goes to this computer's daemon,
+    // which transcribes it here (`hided/src/voice.rs`). Nothing else is granted, and nothing to any other page.
+    const ownPage = (url: string) => url.startsWith(`${REMOTE_SCHEME}:`);
+    pageSession.setPermissionRequestHandler((_contents, permission, callback, details) => {
+      const allowed = ownPage(details.requestingUrl) && permission === "media" && shellRequestAllowed(permission, details);
+      if (!allowed) this.deps.log.event("remote.permission_refused", { device, permission });
+      callback(allowed);
     });
-    pageSession.setPermissionCheckHandler(() => false);
+    pageSession.setPermissionCheckHandler((_contents, permission, origin, details) => ownPage(origin) && permission === "media" && shellCheckAllowed(permission, details));
     pageSession.webRequest.onBeforeRequest((details, callback) => {
       const allowed = requestAllowed(details.url, device);
       if (!allowed) this.deps.log.event("remote.request_refused", { device, scheme: details.url.split(":", 1)[0] ?? "" });
