@@ -680,6 +680,7 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
         json!({"thread": ROOM, "item": item, "draft": 0}),
         "{shown}"
     );
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
     settle(&mut runtime, super::super::unix_milliseconds());
     let thread = show(&mut runtime, &id)["thread"]["number"].as_u64().unwrap();
     let origin = runtime.desk.threads.line(thread).unwrap().origin.unwrap();
