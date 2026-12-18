@@ -137,9 +137,20 @@ test("each thread keeps its own desk: a file opened in one stands only on its de
       await expect(left).toHaveCount(0);
       await page.keyboard.press(chord("toggle_lane"));
       await expect(left).toHaveCount(1);
-      await page.locator(`[data-room-panel-tab="${other}"]`).click();
+      // 자동화 by the keyboard: the arrow lands on it picking nothing, Enter opens it and the keyboard stays there.
+      const tab = page.locator(`[data-room-panel-tab="${other}"]`);
+      if (other === "automations") {
+        await page.locator('[data-room-panel-tab="files"]').focus();
+        await page.keyboard.press("ArrowRight");
+        await expect(tab).toBeFocused();
+        await expect(front).toHaveAttribute("data-room-panel", "threads");
+        await page.keyboard.press("Enter");
+      } else {
+        await tab.click();
+      }
       await expect(front).toHaveAttribute("data-room-panel", other);
       await expect(left).toHaveCount(0);
+      await expect(tab).toBeFocused();
     }
     await page.locator('[data-room-panel-tab="threads"]').click();
     await expect(left).toHaveCount(1);
