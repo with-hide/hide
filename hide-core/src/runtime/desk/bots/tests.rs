@@ -2157,7 +2157,8 @@ fn each_bot_room_s_panel_tab_is_kept_with_its_side_and_written_only_when_it_is_n
         "개요 is written as no side at all"
     );
     assert!(
-        !front(&mut runtime, room("hide", Value::Null, Some("views"))),
+        super::super::DeskEvent::decode("desk_front", room("hide", Value::Null, Some("views")))
+            .is_none(),
         "a tab this Hide does not know is refused"
     );
 
