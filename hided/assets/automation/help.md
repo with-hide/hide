@@ -48,7 +48,7 @@ hide automation report found|nothing|unchecked|done [--note <text>]
   `--notify` is where a run's finding goes: `found` (the default) has the bot say it in its conversation when a run found something, `collect` keeps every run in its thread and only a question reaches the operator, and `call` calls the operator at each run, with done and again in 30 minutes as its answers.
   `--until <YYYY-MM-DD>` ends it after that day, and `--until-done <condition>` once a run reports `done`; without either it runs until it is paused.
   `--method <line>` and `--method-step <step>` say how a run checks, as the operator reads it on the automation's card.
-- A bot automation's 언제 can be a wait in place of `--schedule`, when the operator names a moment rather than a time ("when #4139 merges, add a line to the release notes"): Hide waits on it as `hide wait` does and wakes the automation's thread when it ends, with what it saw in the run's first lines.
+- A bot automation's when can be a wait in place of `--schedule`, when the operator names a moment rather than a time ("when #4139 merges, add a line to the release notes"): Hide waits on it as `hide wait` does and wakes the automation's thread when it ends, with what it saw in the run's first lines.
   - `--wait-pr <n>`: the pull request merges (or closes without a merge, which wakes it with that reason).
   - `--wait-pr <n> --ci`: the checks on its newest push end, passed or failed; with `--repeat` it wakes again for each newer push's checks, and ends once the pull request merges or closes.
   - `--wait-branch <name>`: the branch's own work reaches its default branch.
