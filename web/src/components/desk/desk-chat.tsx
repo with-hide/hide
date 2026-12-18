@@ -42,6 +42,7 @@ import { RuleLine } from "../conversation/rule-line";
 import { MissionAnswerLine, type MissionAnswerLook } from "../conversation/mission-answer-line";
 import { CompactionLine } from "../conversation/compaction-line";
 import { TurnEndLine } from "../conversation/turn-end-line";
+import { pickedWords } from "../../ask/ask";
 import { JOINED_ROOM, MESSAGE_COLUMN, MINE_WIDTH, messageGroups, ThreadMessage, useMessageHover, type MessageWriter } from "../conversation/thread-message";
 import { NewSessionLine } from "../conversation/new-session-line";
 import { onRail, RailEnd, RailItem, RailLetter, RailLetterLine, railLinks, RailProgress, RailRun, standsApart, type RailLink, type RailSize } from "../conversation/rail";
@@ -327,7 +328,7 @@ function PickedWith({ attachments, name }: { attachments: readonly DeskAttachmen
   return files.map((file, index) => (
     <div key={`${index}-${file.name}`} className="flex min-w-0 max-w-full items-center gap-xs" data-ask-picked={file.name}>
       {file.preview ? <PickedThumb src={file.preview} /> : null}
-      {said(file.name.replace(/\.[^.]+$/, ""))}
+      {said(pickedWords(file.name))}
     </div>
   ));
 }

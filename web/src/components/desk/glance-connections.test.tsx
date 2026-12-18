@@ -53,7 +53,7 @@ const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement
 const groups = () => all("[data-desk-outside-place]").map((group) => [group.querySelector("h3")!.textContent, all(`[data-desk-outside-place][aria-label="${group.getAttribute("aria-label")}"] [data-desk-thread-row]`).map((line) => Number(line.dataset.deskThreadRow))]);
 const items = () => all("[role='menuitem']").map((item) => item.textContent);
 
-it("groups the talk by where it came from, the hotkey's first with no number, and a press opens the thread", async () => {
+it("groups the talk by where it came from, Hide & Peek's first, and a press opens the thread", async () => {
   const muse = row(30, "메모 정리", 500, { source: "program", opener: { kind: "operator", from: "Muse" } });
   const shell = row(31, "셸에서", 900, { source: "terminal" });
   const cut = row(32, "옛 연결", 2_000, { source: "connection", opener: { kind: "connection", id: "c0", name: "Hermes" } });
@@ -61,7 +61,7 @@ it("groups the talk by where it came from, the hotkey's first with no number, an
     outside: [place("hotkey"), place("connection", { id: "c1", name: "Hermes", threads: 2 }), place("program", { name: "Muse" }), place("terminal"), place("connection", { id: "c0", name: "Hermes old" })],
     rows: [hermes(12, "이번 주 조회수 보내 줘", 60), muse, shell, cut, hermes(11, "다음 공개일 확인", 1_500), row(40, "Hide에서 연 스레드", 1, {})], sources: [hotkey], connections: [connection("c1", "Hermes")],
   });
-  expect(groups()).toEqual([["Hide & Peek", [9]], ["Hermes2", [12, 11]], ["Muse1", [30]], ["Terminal1", [31]], ["Hermes old1", [32]]]);
+  expect(groups()).toEqual([["Hide & Peek1", [9]], ["Hermes2", [12, 11]], ["Muse1", [30]], ["Terminal1", [31]], ["Hermes old1", [32]]]);
   expect(all("[data-desk-thread-row='9'] [data-desk-thread-row-number]")).toHaveLength(0);
   expect(all("[data-desk-thread-row='12'] [data-desk-thread-row-number]")[0]!.textContent).toBe("#12");
   expect(all("[data-desk-thread-row='12'] [data-desk-thread-row-end]")[0]!.textContent).toBe("1h");
@@ -77,10 +77,10 @@ it("groups a thread whose place the core did not list by where it says it came f
   const later = row(33, "메모 하나 더", 90, { source: "program", opener: { kind: "operator", from: "Muse" } });
   const shell = row(31, "빌드 로그 봐 줘", 200, { source: "terminal" });
   await render({ outside: [place("hotkey"), place("connection", { id: "c1", name: "Hermes", threads: 1 })], rows: [hermes(12, "이번 주 조회수 보내 줘", 60), muse, later], sources: [hotkey], connections: [connection("c1", "Hermes")] });
-  expect(groups()).toEqual([["Hide & Peek", [9]], ["Hermes1", [12]], ["Muse2", [33, 30]]]);
+  expect(groups()).toEqual([["Hide & Peek1", [9]], ["Hermes1", [12]], ["Muse2", [33, 30]]]);
   const rows = [hermes(12, "이번 주 조회수 보내 줘", 60), muse, shell];
   await render({ outside: null, rows, sources: [hotkey], connections: [connection("c1", "Hermes")] });
-  expect(groups()).toEqual([["Hide & Peek", [9]], ["Hermes1", [12]], ["Muse1", [30]], ["Terminal1", [31]]]);
+  expect(groups()).toEqual([["Hide & Peek1", [9]], ["Hermes1", [12]], ["Muse1", [30]], ["Terminal1", [31]]]);
   expect(outsideCount(null, outsideRows(useShellStore.getState().deskThreads, "b1"), [connection("c1", "Hermes")])).toBe(4);
 });
 

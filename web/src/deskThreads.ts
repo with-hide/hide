@@ -36,9 +36,14 @@ export function threadRow(number: number, section: Pick<DeskThreadsSection, "row
   return section.rows.find(has) ?? section.live_rows.find(has) ?? section.sources?.find(has) ?? section.bots?.find((one) => one.conversation?.number === number)?.conversation ?? older.find(has) ?? null;
 }
 
-/** Bot `bot`'s source conversation from `source` (mission-156): the one thread its small window's questions join; null before the first. */
+/** Bot `bot`'s source conversation from `source` (mission-156), of Hide & Peek's many the one that moved last; null before the first. */
 export function sourceRow(section: Pick<DeskThreadsSection, "sources"> | null, bot: string, source: DeskThreadSource): DeskThreadRow | null {
-  return section?.sources?.find((row) => rowBot(row) === bot && row.source === source) ?? null;
+  return sourceRows(section, bot, source)[0] ?? null;
+}
+
+/** Bot `bot`'s source conversations from `source`, the one that moved last first: Hide & Peek's many, every other place's one. */
+export function sourceRows(section: Pick<DeskThreadsSection, "sources"> | null, bot: string, source: DeskThreadSource): DeskThreadRow[] {
+  return (section?.sources ?? []).filter((row) => rowBot(row) === bot && row.source === source).sort((a, b) => b.last_at_unix_ms - a.last_at_unix_ms);
 }
 
 /**

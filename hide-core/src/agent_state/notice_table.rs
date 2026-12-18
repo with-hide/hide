@@ -537,7 +537,9 @@ pub fn row(kind: NoticeKind) -> Row {
             ..row(BotThreadAsks)
         },
         // The desk Hide and the tray show a thread's own question, work and
-        // unread reply only for Hide & Peek's conversations (`hotkeyActivity`).
+        // unread reply only for Hide & Peek's conversations (`hotkeyActivity`),
+        // every one of the default bot's, the one shown or not, and Hide's
+        // `보기` opens the one that asks or answered (`AskActivity.about`).
         BotThreadAsks => Row {
             sidebar: NEEDS_YOU,
             tasks: NEEDS_YOU,

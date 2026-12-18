@@ -29,7 +29,7 @@
 import path from "node:path";
 import { BrowserWindow, globalShortcut, ipcMain, nativeTheme, screen, shell, systemPreferences, type Display, type IpcMainEvent, type IpcMainInvokeEvent, type NativeImage, type Rectangle } from "electron";
 import type { TFunction } from "i18next";
-import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_CONTINUE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PICK_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_RESIZE_CHANNEL, ASK_UPDATE_CHANNEL, PICK_POINTER_CHANNEL, PICK_STATE_CHANNEL } from "../../channel";
 import { ASK_WINDOW, readAskActivity, readAskEdge, readCardBox, type AskActivity, type AskEdge, type AskImage, type AskTarget, type AskUpdate } from "../../../../web/src/hostAsk";
 import { loadFailureFields, type LogFields } from "../log";
 import { staticFile } from "../statusPage";
@@ -276,6 +276,8 @@ export class AskHost {
   private last: AskUpdate | null = null;
   /** The desk thread the small window's page shows, as it last said (`AskActivity.thread`). */
   private thread: number | null = null;
+  /** The conversation the desk Hide's pose speaks of, as the page last said (`AskActivity.about`). */
+  private about: number | null = null;
   /** `shownThread` as `smallMoved` last told it. */
   private toldThread: number | null = null;
   private watchingDisplays = false;
@@ -1192,11 +1194,15 @@ export class AskHost {
 
   /**
    * A press on the desk Hide, or its bubble's `보기`: the small window folds into it when it is out, else unfolds beside it
-   * with its conversation, or opens as the chord does when no conversation stood in it yet.
+   * with the conversation Hide's pose speaks of (the one that asks or answered, `about`, review S1), or the one it showed,
+   * or opens as the chord does when no conversation stood in it yet.
    */
   private toggle(): void {
     if (this.askOut()) return this.fold();
-    if (this.ask && !this.ask.isDestroyed() && this.last && !this.session) return this.back(true);
+    if (this.ask && !this.ask.isDestroyed() && this.last && !this.session) {
+      if (this.about !== null && this.about !== this.thread) this.ask.webContents.send(ASK_CONTINUE_CHANNEL, this.about);
+      return this.back(true);
+    }
     void this.press();
   }
 
@@ -1204,6 +1210,7 @@ export class AskHost {
   private followActivity(next: AskActivity): void {
     this.desk.follow(next);
     this.thread = next.thread;
+    this.about = next.about;
     this.moved();
   }
 
@@ -1280,6 +1287,18 @@ export class AskHost {
    */
   otherWindowFocused(): void {
     if (this.askOut()) this.fold();
+  }
+
+  /**
+   * `작은 창에서 이어가기` on a Hide & Peek conversation in Hide's window: the small window shows that conversation and
+   * unfolds beside the desk Hide with the keyboard, or, never opened yet, opens as the chord does.
+   */
+  continueIn(thread: number): void {
+    const ask = this.ask;
+    if (!ask || ask.isDestroyed()) return;
+    this.deps.log.event("ask.continue", { thread });
+    ask.webContents.send(ASK_CONTINUE_CHANNEL, thread);
+    if (!this.askOut()) this.toggle();
   }
 
   /** `작은 창에서 보기` on a card over the desk Hide: the small window unfolds beside it with the keyboard. */
