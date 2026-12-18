@@ -34,8 +34,8 @@ describe("the small window's preload", () => {
     api.move("start");
     api.move("end");
     api.resize("start", "top-left");
-    api.activity({ working: true, doing: null, asking: "desk:4:9", unread: false });
-    expect(world.sent).toEqual([[ASK_DRAWN_CHANNEL, "p1"], [ASK_END_PICKING_CHANNEL], [ASK_PICK_CHANNEL], [ASK_CLOSE_CHANNEL], [ASK_FOLD_CHANNEL], [ASK_OPEN_HIDE_CHANNEL], [ASK_OPEN_SETTINGS_CHANNEL], [ASK_CARD_CHANNEL, box], [ASK_HEIGHT_CHANNEL, 300], [ASK_MOVE_CHANNEL, "start"], [ASK_MOVE_CHANNEL, "end"], [ASK_RESIZE_CHANNEL, "start", "top-left"], [ASK_ACTIVITY_CHANNEL, { working: true, doing: null, asking: "desk:4:9", unread: false }]]);
+    api.activity({ working: true, doing: null, asking: "desk:4:9", unread: false, thread: 4 });
+    expect(world.sent).toEqual([[ASK_DRAWN_CHANNEL, "p1"], [ASK_END_PICKING_CHANNEL], [ASK_PICK_CHANNEL], [ASK_CLOSE_CHANNEL], [ASK_FOLD_CHANNEL], [ASK_OPEN_HIDE_CHANNEL], [ASK_OPEN_SETTINGS_CHANNEL], [ASK_CARD_CHANNEL, box], [ASK_HEIGHT_CHANNEL, 300], [ASK_MOVE_CHANNEL, "start"], [ASK_MOVE_CHANNEL, "end"], [ASK_RESIZE_CHANNEL, "start", "top-left"], [ASK_ACTIVITY_CHANNEL, { working: true, doing: null, asking: "desk:4:9", unread: false, thread: 4 }]]);
   });
 
   it("hands on only a conversation number the main window asked the window to continue", async () => {

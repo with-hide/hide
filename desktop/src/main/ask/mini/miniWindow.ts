@@ -36,23 +36,38 @@ export type MiniDeps = {
   anchor: () => Rectangle | null;
   /** `작은 창에서 보기`: the small window unfolds beside the desk Hide. */
   small: () => void;
-  /** The window or its page went while a request showed: the running step stops (review S8). */
+  /** The window or its page went while a request showed: the running step stops (review S8). Stepping aside is not going. */
   gone: () => void;
+  /** The desk thread whose conversation the small window shows now (`AskHost.shownThread`); null while it shows none. */
+  smallThread: () => number | null;
   /** A point in agent-desktop's unit, where Electron draws it. */
   toDip: (point: { x: number; y: number }) => { x: number; y: number };
 };
+
+/**
+ * Whether the small window already shows `view`, so the mini steps aside for it (operator, 2026-12-18: one question
+ * stands in one window): a question asked in a thread (`asked: "thread"`) while the small window shows that thread, its
+ * card in the conversation. A question asked in the mini alone, or of another conversation, stays here, and so do the
+ * screen in use (its `멈추기` is the mini's alone, and a step runs only once it stands, review S8) and a step's
+ * finished line, which no conversation shows.
+ */
+export function shownInSmall(view: HostMiniView, smallThread: number | null): boolean {
+  return view.kind === "asking" && view.asked === "thread" && view.threadId !== null && view.threadId === smallThread;
+}
 
 export class MiniWindow {
   private window: BrowserWindow | null = null;
   private pointer: CardPointer | null = null;
   private url: string | null = null;
-  private view: MiniView = { kind: "idle" };
+  private view: HostMiniView = { kind: "idle" };
   /** The display a request's mini stands on, picked once when it first shows (review m4): a step that moves the pointer never moves the mini. */
   private placed: { id: string; workArea: Rectangle; flipped: boolean } | null = null;
   /** What the page last said it drew: a request's view (`asking`, `using`, `done`) and its id. */
   private drawn: string | null = null;
   /** Those waiting for the page to draw a view (`showing`). */
   private readonly waiting = new Set<() => void>();
+  /** The view stands in the small window, so the mini's window is hidden, its request still waiting (`shownInSmall`). */
+  private aside = false;
 
   constructor(private readonly deps: MiniDeps) {
     ipcMain.on(MINI_GET_CHANNEL, (event) => {
@@ -124,9 +139,29 @@ export class MiniWindow {
     return window === this.window;
   }
 
-  /** Shows `view`, or hides the mini for `idle`. */
+  /**
+   * The small window came out, folded, hid or moved to another conversation: the mini steps aside for a question the
+   * small window shows now, or comes back over the desk Hide once it no longer does.
+   */
+  smallMoved(): void {
+    if (this.view.kind === "idle" || shownInSmall(this.view, this.deps.smallThread()) === this.aside) return;
+    // Where it pops out of is found again (`show`): the small window, or the desk Hide it folded into.
+    this.show(this.view);
+  }
+
+  /** Shows `view`, or hides the mini for `idle` and while the small window shows it (`shownInSmall`). */
   show(view: HostMiniView): void {
     this.view = view;
+    this.aside = view.kind !== "idle" && shownInSmall(view, this.deps.smallThread());
+    if (this.aside) {
+      // Hidden, not gone: the request waits, answered in the small window, or here once the mini comes back.
+      if (this.window && !this.window.isDestroyed() && this.window.isVisible()) {
+        this.window.hide();
+        this.pointer?.rest();
+        this.deps.log.event("ask.mini_aside", {});
+      }
+      return;
+    }
     if (view.kind === "idle") {
       // The page draws nothing too, so the next request never shows the last one's line for a moment.
       if (this.window && !this.window.isDestroyed()) {
@@ -151,10 +186,10 @@ export class MiniWindow {
     const anchor = this.placed.flipped ? null : this.deps.anchor();
     const tall = view.kind === "asking" && view.confirm !== undefined;
     const bounds = anchor ? miniAbove(anchor, screen.getDisplayMatching(anchor).workArea, tall) : tall ? miniBounds(process.platform, this.placed.workArea, true) : miniOtherEdge(process.platform, this.placed.workArea, this.placed.flipped);
-    if (anchor) {
-      view = { ...view, at: "hide" };
-      this.view = view;
-    }
+    view = { ...view };
+    if (anchor) view.at = "hide";
+    else delete view.at;
+    this.view = view;
     if (!this.window) {
       this.window = this.make(url, bounds);
       this.pointer = new CardPointer(this.window, () => screen.getCursorScreenPoint());

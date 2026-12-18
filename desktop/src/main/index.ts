@@ -277,6 +277,8 @@ if (!app.requestSingleInstanceLock()) {
           small: () => ask?.unfoldBesideHide(),
           // A mini gone while a step runs takes its 멈추기 with it: the step stops (review S8).
           gone: () => takeover?.stop(),
+          // A question the small window shows stands there alone: the mini steps aside for it (`shownInSmall`).
+          smallThread: () => ask?.shownThread() ?? null,
           toDip: (point) => (process.platform === "win32" ? screen.screenToDipPoint(point) : point),
         });
         const shownMini = mini;
@@ -330,6 +332,7 @@ if (!app.requestSingleInstanceLock()) {
           language: () => ({ code: language.language, t: language.t }),
           notify: (id, title, body) => host.notifyHost(id, title, body),
           windowsChanged: lastWindowCheck,
+          smallMoved: () => mini?.smallMoved(),
           distDir: __dirname,
           chord: () => {
             if (!askSwitch) throw new Error("the ask host speaks of the chord before the switch is made");

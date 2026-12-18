@@ -430,9 +430,11 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // never waits unseen (engineering principle 10).
   const agents = useShellStore((s) => s.desk?.agents);
   const held = row?.blocked ? { blocked: row.blocked, agent: agents?.find((one) => one.id === row.agent)?.label ?? agentProductName(row.agent) ?? "" } : null;
+  // Which thread it shows, so the screen mini never asks again what this window asks already.
+  const thread = row?.number ?? null;
   useEffect(() => {
-    bridge?.activity({ working, doing, asking, unread });
-  }, [bridge, working, doing, asking, unread]);
+    bridge?.activity({ working, doing, asking, unread, thread });
+  }, [bridge, working, doing, asking, unread, thread]);
 
   return (
     <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} tail={update?.tail ?? null} height={update?.height ?? null} onResize={(phase, edge) => bridge?.resize(phase, edge)} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
