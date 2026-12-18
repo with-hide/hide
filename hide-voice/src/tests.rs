@@ -94,7 +94,7 @@ fn rig() -> Rig {
     rig_with(Duration::from_secs(60), true, true, false)
 }
 
-fn sink() -> (Sink, Receiver<Event>) {
+fn events_sink() -> (Sink, Receiver<Event>) {
     let (tx, rx) = mpsc::channel();
     (Box::new(move |event| tx.send(event).is_ok()), rx)
 }
@@ -140,7 +140,7 @@ fn phrase(index: u32, text: &str) -> Event {
 fn start_when_free(voice: &Voice) -> (Session, Receiver<Event>) {
     let deadline = Instant::now() + Duration::from_secs(10);
     loop {
-        let (sink, events) = sink();
+        let (sink, events) = events_sink();
         match voice.start(None, sink) {
             Ok(session) => return (session, events),
             Err(StartRefusal::Busy) if Instant::now() < deadline => {
@@ -154,7 +154,7 @@ fn start_when_free(voice: &Voice) -> (Session, Receiver<Event>) {
 #[test]
 fn each_phrase_comes_out_as_its_pause_is_heard_and_stop_sends_the_joined_text() {
     let rig = rig();
-    let (sink, events) = sink();
+    let (sink, events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
     send(&mut session, &hush(300));
     send(&mut session, &speech(1_000));
@@ -179,7 +179,7 @@ fn each_phrase_comes_out_as_its_pause_is_heard_and_stop_sends_the_joined_text() 
 #[test]
 fn a_long_silence_after_speech_ends_the_utterance_after_its_phrase() {
     let rig = rig();
-    let (sink, events) = sink();
+    let (sink, events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
     send(&mut session, &speech(600));
     send(&mut session, &hush(UTTERANCE_PAUSE_MS + 100));
@@ -194,9 +194,9 @@ fn a_long_silence_after_speech_ends_the_utterance_after_its_phrase() {
 #[test]
 fn one_session_runs_per_machine_until_the_engine_is_done_with_it() {
     let rig = rig();
-    let (sink, _events) = sink();
+    let (sink, _events) = events_sink();
     let session = rig.voice.start(None, sink).unwrap();
-    let (other, _) = self::sink();
+    let (other, _) = events_sink();
     assert_eq!(rig.voice.start(None, other).err(), Some(StartRefusal::Busy));
     session.stop();
     let (_next, _) = start_when_free(&rig.voice);
@@ -207,7 +207,7 @@ fn a_cancel_stops_the_phrase_under_way_sends_nothing_more_and_frees_the_machine(
     let rig = rig();
     let (release, gate) = mpsc::channel();
     *rig.gate.lock().unwrap() = Some(gate);
-    let (sink, events) = sink();
+    let (sink, events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
     send(&mut session, &speech(600));
     send(&mut session, &hush(600));
@@ -222,7 +222,7 @@ fn a_cancel_stops_the_phrase_under_way_sends_nothing_more_and_frees_the_machine(
 #[test]
 fn dropping_a_session_is_its_cancel() {
     let rig = rig();
-    let (sink, events) = sink();
+    let (sink, events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
     send(&mut session, &speech(600));
     drop(session);
@@ -233,7 +233,7 @@ fn dropping_a_session_is_its_cancel() {
 #[test]
 fn a_sink_no_one_reads_ends_the_session() {
     let rig = rig();
-    let (sink, events) = sink();
+    let (sink, events) = events_sink();
     drop(events);
     let mut session = rig.voice.start(None, sink).unwrap();
     send(&mut session, &speech(600));
@@ -247,7 +247,7 @@ fn a_sink_no_one_reads_ends_the_session() {
 #[test]
 fn two_minutes_of_audio_end_the_session_with_what_was_heard() {
     let rig = rig();
-    let (sink, events) = sink();
+    let (sink, events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
     // Two minutes less a phrase of quiet, then a phrase that runs past the
     // cap: the cap cuts it and the session ends.
@@ -272,7 +272,7 @@ fn two_minutes_of_audio_end_the_session_with_what_was_heard() {
 #[test]
 fn audio_that_is_not_whole_samples_or_too_long_is_refused() {
     let rig = rig();
-    let (sink, _events) = sink();
+    let (sink, _events) = events_sink();
     let mut session = rig.voice.start(None, sink).unwrap();
     assert_eq!(session.audio(&[1, 2, 3]), Err(InvalidAudio));
     assert_eq!(session.audio(&vec![0; MAX_CHUNK_BYTES + 2]), Err(InvalidAudio));
@@ -282,13 +282,13 @@ fn audio_that_is_not_whole_samples_or_too_long_is_refused() {
 #[test]
 fn a_start_is_refused_without_the_model_or_on_a_processor_the_engine_cannot_run_on() {
     let missing = rig_with(Duration::from_secs(60), true, false, false);
-    let (sink, _) = sink();
+    let (sink, _) = events_sink();
     assert_eq!(
         missing.voice.start(None, sink).err(),
         Some(StartRefusal::ModelMissing)
     );
     let old = rig_with(Duration::from_secs(60), false, true, false);
-    let (sink, _) = sink();
+    let (sink, _) = events_sink();
     assert_eq!(
         old.voice.start(None, sink).err(),
         Some(StartRefusal::CpuUnsupported)
@@ -299,7 +299,7 @@ fn a_start_is_refused_without_the_model_or_on_a_processor_the_engine_cannot_run_
 #[test]
 fn a_model_that_cannot_load_fails_the_session_and_frees_the_machine() {
     let rig = rig_with(Duration::from_secs(60), true, true, true);
-    let (sink, events) = sink();
+    let (sink, events) = events_sink();
     let _session = rig.voice.start(None, sink).unwrap();
     assert_eq!(next(&events), Event::Failed(Failure::ModelFailed));
     let (_next, _) = start_when_free(&rig.voice);
