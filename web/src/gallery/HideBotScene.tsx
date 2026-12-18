@@ -15,7 +15,7 @@ import { ThreadDeleteDialog } from "../components/desk/thread-row-menu";
 import { TooltipProvider } from "../components/ui/tooltip";
 import type { DeskItem, DeskJob } from "../desk";
 import { configureDeskThreadCalls, receiveDeskThreadResult, type DeskThreadCall } from "../deskThreadCall";
-import { DEFAULT_BOT, openBot, openPage, openSettings, openThread, DESK_ROOM_CLOSED } from "../deskRoom";
+import { DEFAULT_BOT, openBot, openPage, openSettings, openThread, DESK_ROOM_CLOSED, selectTab } from "../deskRoom";
 import { botBox, EMPTY_BOX } from "../deskBoxes";
 import type { DeskQuote } from "../deskQuote";
 import { requireInterfaceLanguage } from "../i18n/locale";
@@ -61,13 +61,14 @@ export const HIDE_BOT_SCENES = [
   { state: "projects-none", label: "개요 C: a bot with no start folder works as well; its threads stand under 프로젝트 없음" },
   { state: "bot-settings", label: "⑪ ③: ⚙ bot settings at the room's right under ‹ 개요, 시작 폴더 (선택) with its one line" },
   { state: "bot-settings-gone", label: "⑪ ③ / ⑫ 4: the settings of a bot whose start folder Hide no longer lists" },
-  { state: "overview-first", label: "개요 ②: a first bot with no start folder; its projects part says what one does and offers 시작 폴더 정하기, whose menu lists Hide's projects and 프로젝트 추가… (mission-134)" },
-  { state: "overview-zero", label: "개요 ⑤: no project in Hide; the button is 프로젝트 추가, which opens Add a project for this bot (mission-134)" },
+  { state: "overview-first", label: "파일 탭 ②: a first bot with no start folder; with nothing open the tab says what one does and offers 시작 폴더 정하기, whose menu lists Hide's projects and 프로젝트 추가… (mission-134, mission-168)" },
+  { state: "overview-zero", label: "파일 탭 ⑤: no project in Hide; the button is 프로젝트 추가, which opens Add a project for this bot (mission-134, mission-168)" },
   { state: "overview-connections", label: "개요 탭의 바깥에서 온 대화: Hermes connected with no talk yet, its last use beside it, and a code that waits for its AI (PRD external-connections B1, B5; mission-168 frame 17)" },
-  { state: "overview-busy", label: "개요: a bot at work; automations with their ⋯, a row per project, files, then 최근 7일 (mission-134, contract B19)" },
+  { state: "overview-busy", label: "개요 탭 (Doop 17): 지금 n, the next automation's card, 바깥에서 온 대화 with Hermes and a waiting code, 최근 7일 at the foot (mission-168)" },
+  { state: "automations-tab", label: "자동화 탭 (Doop 8): 자동화 n, ＋ 새 자동화, a card per automation with its switch, last run and thread, next time, 지금 실행 and ⋯; the paused one dimmed (mission-168)" },
   { state: "overview-week", label: "개요 › 최근 7일: the week's amount, days, four figures, by model, by project and the costliest threads (mission-134, Doop dneUQ8rc5r)" },
   { state: "overview-now", label: "개요 at its top (contract B19): the head's one pill, ● 2 ● 1 ● 2, and the same threads unfolded in 내 차례, 읽을 것 and 작업 중, the core's groups in the sidebar's order" },
-  { state: "overview-idle", label: "개요: a bot with no session in seven days; automations with only ＋, 최근 7일 dimmed with example figures (mission-134)" },
+  { state: "overview-idle", label: "개요: a bot with no session in seven days; 다음 자동화 with its line and ＋, 최근 7일 dimmed with example figures (mission-134)" },
 ] as const;
 
 type SceneState = (typeof HIDE_BOT_SCENES)[number]["state"];
@@ -289,10 +290,11 @@ function projectCase(state: SceneState): ProjectCase | null {
     case "overview-zero":
       return { bot: { ...creatorBot(null), id: "research", name: "리서치", look: { animal: "otter", color: "teal" }, threads: 0 }, listed: state === "overview-zero" ? [] : CASE_PROJECTS, rows: [], parts: [] };
     case "overview-busy":
+    case "automations-tab":
     case "overview-week":
     case "overview-connections":
       return {
-        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, work: true, week: true, automations: true, weekOpen: state === "overview-week", connections: state === "overview-connections",
+        bot: creatorBot({ id: CREATOR.id, name: "creator", gone: false }), listed: CASE_PROJECTS, work: true, week: true, automations: true, weekOpen: state === "overview-week", connections: state === "overview-connections" || state === "overview-busy", now: state === "overview-busy",
         rows: [["강의 썸네일 시안 세 개 뽑아 줘", [CREATOR]], ["링크드인 글 하나 써보려고…", [CREATOR]], ["Hide 강의 데모 버그 고쳐줘", [CREATOR, APP]], ["기존 인프런 강의 준비 이어서…", [CREATOR]]], parts: [CREATOR, APP, null],
       };
     case "overview-now":
@@ -619,7 +621,8 @@ export function HideBotScene({ params }: { params: URLSearchParams }) {
         automations: { items: shown.automations ? caseAutomations(shown.bot, now) : [] },
       } as never);
       const front = openBot(DESK_ROOM_CLOSED, shown.bot.id);
-      useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { id: shown.bot.id }) : shown.weekOpen ? openPage(front, "week") : front } as never);
+      const tab = state === "automations-tab" ? selectTab(front, "automations") : state === "overview-first" || state === "overview-zero" ? selectTab(front, "files") : front;
+      useUiStore.setState({ screen: { kind: "desk" }, overviewOpen: false, deskRoom: state.startsWith("bot-settings") ? openSettings(front, { id: shown.bot.id }) : shown.weekOpen ? openPage(front, "week") : tab } as never);
       document.documentElement.classList.toggle("dark", theme === "dark");
       document.documentElement.classList.toggle("light", theme === "light");
       return () => void configureDeskThreadCalls(null);
