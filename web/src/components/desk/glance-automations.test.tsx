@@ -73,7 +73,7 @@ it("lists the rows in 할 말 있음, 지켜보는 중, 예정 and folded 끝남
         automation({ id: "quiet", name: "유튜브 댓글", thread: thread(), outcomes: { last: { at_unix_ms: now, outcome: "nothing" }, quiet: 18, found_at_unix_ms: now - 48 * HOUR } }),
         automation({ id: "off", name: "강의 새소식 초안", thread: thread(), paused: { reason: "operator", at_unix_ms: now } }),
         automation({ id: "new", name: "아침 정리", next_run_at_unix_ms: now + HOUR }),
-        automation({ id: "ended", name: "#4139 챙기기", thread: thread(), ended_at_unix_ms: now }),
+        automation({ id: "ended", name: "PR 4139 챙기기", thread: thread(), ended_at_unix_ms: now }),
       ]}
     />,
   );
