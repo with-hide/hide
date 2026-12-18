@@ -3537,6 +3537,10 @@ pub(crate) enum PaneGone {
     /// and did not resume the agent that ran in it, and no resume will be
     /// typed (`ProjectionState::not_resumed`).
     NotResumed,
+    /// The pane is there and its engine reads it as its shell alone: the
+    /// agent's program ended in it, cleanly or with a failure, and left the
+    /// shell (`ProjectedPane::runs_no_agent`).
+    AgentExited,
 }
 
 impl PaneGone {
@@ -3545,6 +3549,7 @@ impl PaneGone {
             Self::Left => "pane_left",
             Self::Absent => "pane_absent",
             Self::NotResumed => "agent_not_resumed",
+            Self::AgentExited => "agent_exited",
         }
     }
 }
@@ -3563,20 +3568,40 @@ pub(crate) struct PaneRead {
     pub(crate) floor: Option<u64>,
     /// `None` until the snapshot's first publish.
     pub(crate) panes: Option<std::collections::HashSet<String>>,
+    /// The panes of [`Self::panes`] the engine reads as its shell alone,
+    /// running nothing of an agent (`ProjectedPane::runs_no_agent`), but
+    /// one a sleep record holds asleep, whose wake resumes its agent there.
+    pub(crate) shells: std::collections::HashSet<String>,
 }
 
 /// The live registrations on `device` whose panes the new read lacks, given
 /// the panes of the read before it. A registration made after the snapshot
 /// was asked for, whose pane no read has listed yet, is left alone: its pane
-/// may be one the read has not heard about.
+/// may be one the read has not heard about. A registration whose pane the
+/// read lists as its shell alone ([`PaneRead::shells`]) has no agent running
+/// there and is ended too ([`PaneGone::AgentExited`]), once that is known to
+/// be after its agent ran there: it was made before the snapshot was asked
+/// for, or the core saw its agent leave the pane (`seen_leave`). A read
+/// projected before a spawn's agent started and laid after the spawn
+/// registered it lists that pane as a fresh shell, and ends nothing. So a
+/// registration made after the snapshot whose agent no read ever listed
+/// does not end in a shell, only when its pane goes.
 pub(crate) fn gone_registrations(
     ledger: &Ledger,
     device: &str,
     read: &PaneRead,
     previous: Option<&std::collections::HashSet<String>>,
+    seen_leave: impl Fn(&AgentRecord) -> bool,
 ) -> Vec<(String, PaneGone)> {
     let Some(panes) = &read.panes else {
         return Vec::new();
+    };
+    let before_read = |record: &AgentRecord| {
+        record
+            .id
+            .strip_prefix("agent-")
+            .and_then(|value| value.parse::<u64>().ok())
+            .is_some_and(|sequence| read.floor.is_some_and(|floor| sequence < floor))
     };
     ledger
         .agents
@@ -3589,19 +3614,17 @@ pub(crate) fn gone_registrations(
                     .host_scope
                     .as_ref()
                     .is_none_or(|scope| *scope == record.host_scope)
-                && !panes.contains(&record.pane)
         })
         .filter_map(|record| {
+            if panes.contains(&record.pane) {
+                return (read.shells.contains(&record.pane)
+                    && (before_read(record) || seen_leave(record)))
+                .then(|| (record.id.clone(), PaneGone::AgentExited));
+            }
             if previous.is_some_and(|previous| previous.contains(&record.pane)) {
                 return Some((record.id.clone(), PaneGone::Left));
             }
-            let sequence = record
-                .id
-                .strip_prefix("agent-")
-                .and_then(|value| value.parse::<u64>().ok())?;
-            read.floor
-                .is_some_and(|floor| sequence < floor)
-                .then(|| (record.id.clone(), PaneGone::Absent))
+            before_read(record).then(|| (record.id.clone(), PaneGone::Absent))
         })
         .collect()
 }
@@ -6847,8 +6870,9 @@ mod tests {
                     host_scope: Some(scope.clone()),
                     floor: Some(ledger.next_id),
                     panes: Some([caller.pane_id.clone()].into()),
+                    shells: Default::default(),
                 };
-                let gone = gone_registrations(&ledger, device, &read, None)
+                let gone = gone_registrations(&ledger, device, &read, None, |_| false)
                     .into_iter()
                     .collect();
                 assert_eq!(end_gone(&mut ledger, &gone, 1).len(), 1);
@@ -6882,8 +6906,9 @@ mod tests {
                     host_scope: Some(scope),
                     floor: Some(ledger.next_id),
                     panes: Some([child_actor.pane_id.clone()].into()),
+                    shells: Default::default(),
                 };
-                let gone = gone_registrations(&ledger, device, &read, None)
+                let gone = gone_registrations(&ledger, device, &read, None, |_| false)
                     .into_iter()
                     .collect();
                 assert_eq!(end_gone(&mut ledger, &gone, 1).len(), 1);

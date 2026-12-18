@@ -459,6 +459,72 @@ fn a_pane_that_goes_mid_turn_hands_the_store_its_exit() {
     }
 }
 
+/// Review of #4135 (O3): a child whose program ended mid-turn in a pane that
+/// stays is told to its parent as exited, like one whose pane went: its exit
+/// is read from its row as its agent left the pane, though the engine finds
+/// the pane its shell alone only on a later read, the row gone by then. One
+/// stopped there (Ctrl+Z) that comes back and rests before it quits tells no
+/// exit.
+#[test]
+fn a_child_whose_program_ended_mid_turn_in_its_pane_is_told_its_exit() {
+    fn read(family: &mut Family, agents: &[(&str, &str)], shells: &[&str]) {
+        let _ = family.runtime.observe_delivery(
+            NODE,
+            &foreground_read(&[PARENT, CHILD], agents, shells),
+            None,
+            None,
+        );
+    }
+    let exit = |family: &Family| {
+        family
+            .runtime
+            .delivery_child_ends()
+            .get(&family.child_id)
+            .filter(|end| end.end == SessionEnd::Exited)
+            .map(|end| end.turn)
+    };
+    let mut family = Family::new();
+    let working = row(CHILD, &family.child, None, 30);
+    family.runtime.snapshot.navigator.agents.push(working);
+    read(&mut family, &[(CHILD, "child-session")], &[]);
+    // Its agent leaves the pane; the engine still looks at its process.
+    read(&mut family, &[], &[]);
+    family
+        .runtime
+        .snapshot
+        .navigator
+        .agents
+        .retain(|row| row.pane_id != CHILD);
+    assert_eq!(exit(&family), None, "it may only be stopped");
+    read(&mut family, &[], &[CHILD]);
+    assert_eq!(exit(&family), Some(30));
+    family.settle();
+    let told = family.told();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].lines().next().unwrap().ends_with("(exited)"));
+
+    let mut family = Family::new();
+    let working = row(CHILD, &family.child, None, 30);
+    family.runtime.snapshot.navigator.agents.push(working);
+    read(&mut family, &[(CHILD, "child-session")], &[]);
+    read(&mut family, &[], &[]);
+    // `fg`: it comes back and rests; then it quits.
+    read(&mut family, &[(CHILD, "child-session")], &[]);
+    let rested = row(CHILD, &family.child, Some(TurnEnd::Done), 30);
+    let rows = &mut family.runtime.snapshot.navigator.agents;
+    rows.retain(|row| row.pane_id != CHILD);
+    rows.push(rested);
+    read(&mut family, &[], &[]);
+    family
+        .runtime
+        .snapshot
+        .navigator
+        .agents
+        .retain(|row| row.pane_id != CHILD);
+    read(&mut family, &[], &[CHILD]);
+    assert_eq!(exit(&family), None, "it quit at rest");
+}
+
 /// A full set of cells refuses the end's cell; it is posted, alone, on the
 /// first pass after a cell is taken back, with no other change to read it
 /// again (engineering #15).
@@ -612,7 +678,7 @@ fn foreground_read(
     }))
     .unwrap();
     for pane in &mut read.panes {
-        pane.shell_foreground = shells.contains(&pane.pane_id.as_str());
+        pane.runs_no_agent = shells.contains(&pane.pane_id.as_str());
     }
     read
 }
