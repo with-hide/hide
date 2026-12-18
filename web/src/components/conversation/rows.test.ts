@@ -403,6 +403,11 @@ describe("a turn's steps on one rail", () => {
     expect(steps(rowsFor({ working: true }))).toEqual(["user", "run:1", "progress", "run:2:under:now", "text", "foot"]);
   });
 
+  it("draws a working turn's one step with no rail, its line alone, and the working line off the rail under it", () => {
+    const one = conversationRows(conversationTurns(threadLines([say("user_message_chunk", "봐 줘", "u"), run("c1", "ls", "in_progress"), run("c2", "pwd")])), { working: true, open: new Set(), handed: false, foot: true });
+    expect(steps(one)).toEqual(["user", "run:1:bare", "foot"]);
+  });
+
   it("folds a finished turn's steps into one line over its answer, which opens to them", () => {
     const folded = rowsFor({ working: false });
     expect(steps(folded)).toEqual(["user", "trail:3", "text"]);

@@ -102,6 +102,26 @@ function foldReply(rows: DeskRow[], start: number, source: DeskTurnSource, open:
   rows.splice(start, own.length, { key, kind: "trail", source, summary, open: unfolded }, ...kept);
 }
 
+/**
+ * A reply being written, whose pieces each shaped their own steps: across them all its one step stands alone off the
+ * rail (`bare`), and from two steps on the newest is `now` on the rail, whichever piece holds it.
+ */
+function settleLive(rows: readonly DeskRow[], start: number, source: DeskTurnSource): void {
+  const segments = rows.slice(start).flatMap((row) => (row.kind === "segment" ? [row.segment] : []));
+  const items = rows.slice(start).filter((row) => row.kind === "item" && row.turn === source.key && stepItem(row.item)).length;
+  const steps = segments.flatMap((segment) => segment.rows.filter(isStep));
+  const last = steps.at(-1);
+  const one = steps.length + items === 1;
+  for (const segment of segments) {
+    segment.rows = segment.rows.map((row) => {
+      if (row.kind !== "run" && row.kind !== "progress") return row;
+      const rest: ConversationRow = { ...row, bare: false, now: false };
+      if (row !== last) return rest;
+      return one ? { ...rest, bare: true } : { ...rest, now: true };
+    });
+  }
+}
+
 /** The item a part or a letter row stands for, by the line (a session Desk started) or the letter's peer (one it sent). */
 export type DeskRowItems = WeakMap<object, DeskItem>;
 
@@ -332,6 +352,7 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
       segment.lastWords = lastWords;
     }
     if (!source.live && fold) foldReply(rows, start, source, open);
+    if (source.live) settleLive(rows, start, source);
     if (firstRun === null && source.cut > 0) rows.splice(start, 0, { key: `${source.key}~cut`, kind: "cut", source });
     if (source.end && !source.live) {
       const steps = pieces.flatMap((piece) => (Array.isArray(piece) ? piece.filter((line) => line.kind === "tool" || line.kind === "thought" || line.kind === "plan") : []));

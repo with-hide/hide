@@ -357,10 +357,11 @@ type RowOf =
   | { kind: "end"; end: SessionEnd }
   | { kind: "text"; line: AgentLine; live: boolean }
   /** Words before a later call: a step's title on the rail; `now` while it is the running turn's newest step. */
-  | { kind: "progress"; line: AgentLine; now?: boolean }
+  | { kind: "progress"; line: AgentLine; now?: boolean; /** The running turn's one step: its line alone, no rail. */ bare?: boolean }
   /**
    * A run's line: a step of its own on the rail, or hung under the words right before it (`under`), the running turn's
-   * newest step `now`; `bare` when a finished turn did nothing else, so it stands off the rail as the turn's one line.
+   * newest step `now`; `bare` when the turn has no other step, working or finished, so it stands off the rail as its
+   * one line (a rail starts at two steps).
    */
   | { kind: "run"; run: ToolRun; open: boolean; under?: boolean; now?: boolean; bare?: boolean }
   /**
@@ -382,7 +383,7 @@ type RowOf =
    */
   | { kind: "turn_end"; line: TurnEndLine; workedMs: number | null; steps: ThreadLine[]; open: boolean }
   /** Where the working line and the question card stand; `live` is the running turn's call still running, drawn under the owl. */
-  | { kind: "foot"; live: ToolLine | null; /** The session works: the working line stands under its newest step, on the rail. */ working: boolean };
+  | { kind: "foot"; live: ToolLine | null };
 
 /**
  * What a finished turn's one line says (`TrailLine`): its calls counted as a run's line counts them, how long it
@@ -435,7 +436,7 @@ export function hangRuns<Row extends ConversationRow>(rows: readonly Row[]): Row
 
 /**
  * A turn's agent rows as its rail draws them (frame dqk_SRhC8M): a run right after words hangs under them, and while
- * the turn works (`working`) its newest step is `now`. A finished turn's steps fold into one line (`trail`, keyed
+ * the turn works (`working`) its newest step is `now`, or with no other step `bare`, off the rail. A finished turn's steps fold into one line (`trail`, keyed
  * `<key>~trail`, open while `open` holds the key) at the first step's place, unless its one step is a run, which then
  * stands as that line itself (`bare`).
  */
@@ -444,7 +445,9 @@ export function shapeSteps(rows: readonly ConversationRow[], { working, open, ke
   const steps = shaped.filter(isStep);
   if (working) {
     const last = steps.at(-1);
-    return last && (last.kind === "run" || last.kind === "progress") ? shaped.map((row) => (row === last ? { ...row, now: true } : row)) : shaped;
+    if (!last || (last.kind !== "run" && last.kind !== "progress")) return shaped;
+    // One step draws no rail, no dot and no line: its line alone, the working line under it (operator 2026-12-18).
+    return shaped.map((row) => (row === last ? (steps.length === 1 ? { ...row, bare: true } : { ...row, now: true }) : row));
   }
   return foldSteps(lastWordsAsAnswer(shaped), open, key);
 }
@@ -597,7 +600,7 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
     const own = rows.slice(itemsAt);
     rows.splice(itemsAt, own.length, ...(fold || current ? shapeSteps(own, { working: current, open, key: turn.key }) : hangRuns(own)));
   });
-  if (foot) rows.push({ key: "~foot", turn: "", gap: rows.length ? "foot" : "none", kind: "foot", live, working });
+  if (foot) rows.push({ key: "~foot", turn: "", gap: rows.length ? "foot" : "none", kind: "foot", live });
   return rows;
 }
 

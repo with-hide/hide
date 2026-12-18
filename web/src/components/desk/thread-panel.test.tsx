@@ -1526,10 +1526,14 @@ it("names a command still running under any input word and a read by its file, a
   const running = (call: object) => shown({ record: "r1", start: 0, updates: [operator("찾아줘"), shell("r", "rg old-step"), { status: "in_progress", ...call }], parts: {}, sessions: {} } as ThreadPage);
   const live = () => container.querySelector("[data-conversation-live]")?.textContent;
   // A command, where a reader keeps it under another input word or none, titling the call by it (Codex, Antigravity).
-  for (const shape of [{ rawInput: { command: "pnpm test" } }, { rawInput: { cmd: "pnpm test" } }, { rawInput: { CommandLine: "pnpm test" } }, {}]) {
-    await running({ sessionUpdate: "tool_call", toolCallId: "m", kind: "execute", title: "pnpm test", ...shape });
+  for (const shape of [{ rawInput: { command: "pnpm test" } }, { rawInput: { cmd: "pnpm test" } }, { rawInput: { cmd: ["pnpm", "test"] } }, { rawInput: { CommandLine: "pnpm test" } }]) {
+    await running({ sessionUpdate: "tool_call", toolCallId: "m", kind: "execute", title: "Terminal", ...shape });
     expect(live()).toBe("pnpm test");
   }
+  // A call whose input keeps no command shows none: its title may be a tool's own word (`Terminal`), never a command
+  // (operator 2026-12-18); the working line says a command runs.
+  await running({ sessionUpdate: "tool_call", toolCallId: "m", kind: "execute", title: "Terminal" });
+  expect(live()).toBeUndefined();
   // A search stands in no inset line: the working line's word says it (frame fXcC-a1HGH ①).
   await running({ sessionUpdate: "tool_call", toolCallId: "g", kind: "search", title: "grep", rawInput: { pattern: "needle", path: "src" } });
   expect(live()).toBeUndefined();

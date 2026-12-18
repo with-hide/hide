@@ -576,9 +576,18 @@ function emptyInput(raw: unknown): boolean {
   return typeof raw === "object" && raw !== null && !Array.isArray(raw) && Object.keys(raw).length === 0;
 }
 
+/** The input words a shell call's command is kept under: Claude Code's and most readers' `command`, Codex's `cmd`, Antigravity's `CommandLine`. */
+const COMMAND_KEYS = ["command", "cmd", "CommandLine"] as const;
+
+/** A shell call's command as its input keeps it, a word list joined by spaces; null where the input keeps none. */
 function commandOf(raw: unknown): string | null {
   if (typeof raw === "string") return raw;
-  if (typeof raw === "object" && raw !== null && "command" in raw && typeof (raw as { command: unknown }).command === "string") return (raw as { command: string }).command;
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  for (const key of COMMAND_KEYS) {
+    const value = (raw as Record<string, unknown>)[key];
+    if (typeof value === "string") return value;
+    if (Array.isArray(value) && value.every((word) => typeof word === "string")) return value.join(" ");
+  }
   return null;
 }
 

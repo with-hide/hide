@@ -5,7 +5,6 @@
 
 import { BotIcon, ChevronDownIcon, ChevronRightIcon, CircleHelpIcon, ClockIcon, FilePenIcon, FileSearchIcon, GlobeIcon, SquareTerminalIcon, WrenchIcon, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { callName } from "../../desk";
 import { useInterfaceTranslation } from "../../i18n/translator";
 import { requireInterfaceLanguage } from "../../i18n/locale";
 import { cn } from "../../lib/utils";
@@ -130,16 +129,18 @@ function LineDetail({ children, ...marks }: { children: ReactNode } & Record<`da
 
 /**
  * The call the session runs now, in one quiet inset line under the working line (frame fXcC-a1HGH ①): a command as it
- * was typed, or the file it reads, in mono on the code block's fill, its first line cut with `…`, never what came out.
- * Any other call, and a thought, has none, since the working line's word already says it; a call whose input has not
- * come yet draws nothing, so a stand-in title (`Terminal`) never shows before the command does.
+ * was typed (its input), or the path of the file it reads, in mono on the code block's fill, its first line cut with
+ * `…`, never what came out. It draws only a real command or path: a call whose input or path has not come, any other
+ * call and a thought have none, so a tool's own title (`Terminal`, `Read`) never stands in for a command (operator
+ * 2026-12-18); the working line's word says what runs.
  */
 export function LiveToolLine({ line }: { line: ToolLine }) {
-  if (line.awaitingInput || (line.toolKind !== "execute" && line.toolKind !== "read")) return null;
-  const title = callName(line);
+  const shown = line.awaitingInput ? null : line.toolKind === "execute" ? line.input : line.toolKind === "read" ? line.subject : null;
+  const first = shown?.trim().split("\n", 1)[0]?.trim();
+  if (!first) return null;
   return (
-    <p className="min-w-0 truncate rounded-sm bg-code-block px-sm py-xxs font-mono text-caption text-subtle-foreground" title={title} data-conversation-live={line.id}>
-      {title.trim().split("\n", 1)[0]}
+    <p className="min-w-0 truncate rounded-sm bg-code-block px-sm py-xxs font-mono text-caption text-subtle-foreground" title={shown!.trim()} data-conversation-live={line.id}>
+      {first}
     </p>
   );
 }

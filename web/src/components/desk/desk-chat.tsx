@@ -1043,7 +1043,7 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
   const { actions } = context;
   switch (row.kind) {
     case "progress":
-      return <RailProgress link={link} size={size} now={row.now}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
+      return <RailProgress link={link} size={size} now={row.now} bare={row.bare}><DeskReplyWords text={row.line.text} size="body" live={source.live} mentions={source.mentions} missions={source.missions} onMention={actions.onMention} onMission={actions.onMission} onFile={actions.onFile} found={context.found?.row === row.key ? context.found.term : null} /></RailProgress>;
     case "text": {
       const menu = context.post(source.key);
       const words = (
@@ -1084,8 +1084,8 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
           {row.live ? <LiveToolLine line={row.live} /> : null}
         </div>
       );
-      // Under the newest step it stands on the turn's rail (frame dqk_SRhC8M ②).
-      return link.above ? <RailItem mark="none" link={link} size={size} className="opacity-100" data-rail-foot="true">{working}</RailItem> : working;
+      // Under the steps, off their rail, at the reply's own left edge (operator 2026-12-18), as A's working line stood.
+      return working;
     }
     default:
       // Desk's turns hold no operator's words, views or questions of their own (`deskRows`).
