@@ -1340,6 +1340,10 @@ pub struct Runtime {
     /// store to end; an entry leaves once the published ledger shows it
     /// ended.
     registrations_gone: std::collections::BTreeMap<String, crate::coordination::PaneGone>,
+    /// The panes of the live registrations, as the ledger last read holds
+    /// them: what a pane read's shells alone are narrowed to, so a shell no
+    /// registration names moves nothing (`observe_registration_panes`).
+    registered_panes: delivery::RegisteredPanes,
     /// Registrations a sleeping session's wake continues, for the delivery
     /// store to point at the woken pane; an entry leaves once the published
     /// ledger shows the registration moved.
@@ -2642,6 +2646,7 @@ impl Runtime {
             delivery_connected: HashSet::new(),
             delivery_panes: HashMap::new(),
             registrations_gone: std::collections::BTreeMap::new(),
+            registered_panes: delivery::RegisteredPanes::default(),
             registration_rebinds: std::collections::BTreeMap::new(),
             registration_successions: std::collections::BTreeMap::new(),
             archive_deletes_sent: HashSet::new(),

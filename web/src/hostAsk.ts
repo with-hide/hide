@@ -6,6 +6,8 @@
 // preload exposes. This file is the contract both sides compile against:
 // the page owns the input, the chip and the answer; the host owns the read.
 
+import type { ProbedPath } from "./host";
+
 /** A rectangle as `[x, y, width, height]` in the bundle's `unit`. */
 export type AskRect = [number, number, number, number];
 
@@ -359,6 +361,10 @@ export type HideAskBridge = {
   resize(phase: "start" | "end", edge: AskEdge): void;
   /** Whether the conversation works, asks or holds an answer not read yet, told on each change. */
   activity(activity: AskActivity): void;
+  /** Which of these paths of this computer exist and what they are, as the main window's host answers (`HostBridge.probePaths`): what the conversation's file chips are found by. */
+  probePaths(paths: string[]): Promise<ProbedPath[]>;
+  /** A path of this computer the conversation names, handed to the system as the main window's ⌘-click hands it (`HostBridge.openPath`): the small window has no Views to open it in. */
+  openPath(path: string): void;
 };
 
 /**

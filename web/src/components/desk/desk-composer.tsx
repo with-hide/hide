@@ -1,6 +1,6 @@
 import { ArrowUpIcon, ChevronDownIcon, CircleAlertIcon, LoaderCircleIcon, PaperclipIcon, SquareIcon, XIcon } from "lucide-react";
 import { useUnableAgents } from "../../addedAgents";
-import { useContext, useEffect, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
+import { useContext, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode, type Ref, type UIEvent } from "react";
 import { MAX_BATCH_BYTES, MAX_FILE_BYTES, MAX_FILES } from "../../attachments";
 import type { DeskAgent, DeskAgentId, DeskAgentWord, DeskChoice, DeskSelection } from "../../desk";
 import { agentPickable, deskAgentLines, deskAgentWord, deskLineKey } from "../../desk";
@@ -35,7 +35,6 @@ import { composingKey } from "../../keys";
 import { keySystem } from "../../host";
 import { holdsFieldModifier } from "../../shortcuts";
 import { fieldLabel } from "../../shortcutLabels";
-import { RowOverlayButton } from "../ui/row-button";
 import { useNoticeFloor } from "../../noticeFloor";
 import type { DeskDraft } from "../../deskBoxes";
 import type { DeskContextUsage } from "../../snapshot";
@@ -174,7 +173,7 @@ export function WaitRing({ className }: { className: string }) {
   return <span aria-hidden="true" className={cn("shrink-0 rounded-full border-[length:calc(var(--size-hairline)*1.5)] border-border motion-safe:animate-spin", className)} />;
 }
 
-export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, lead = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, folded = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
+export function DeskComposer({ value, draft, inputRef, textRef, label, placeholder, tray, kept = NO_KEPT, target = null, inline = false, waiting = false, answering = false, preparing = false, stopHint, escapeStops = true, focused = false, held = false, notice = null, hint = null, lead = null, menu = null, menuOpen = false, menuEmpty = false, menuIds = null, context = null, sent = NO_SENT, to = null, dimmed = null, onChange, onCaret, onRecall, onKeyDown, onSend, onSendApart, onStop, onMenuOpenChange, waits = null, children }: {
   value: string;
   /** Desk's draft: its mentions are drawn as chips in the box. */
   draft?: DeskDraft;
@@ -227,8 +226,12 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   sent?: readonly Recalled[];
   /** Where the words go, on a line over them, while another box stands on screen (contract B21, drawing 00). */
   to?: string | null;
-  /** The box folded to one line while the cursor is in the screen's other box: what that line says and the press that unfolds it. */
-  folded?: FoldedBox | null;
+  /**
+   * The cursor is in the screen's other box (contract B21): this one keeps its size and everything in it, dimmed. A press
+   * in it that reaches no control calls this, for the box to give its words the cursor where they were left; its ■ stops
+   * the turn and leaves the cursor where it was.
+   */
+  dimmed?: (() => void) | null;
   /** The words changed, and where the caret stands in them. */
   onChange: (value: string, caret: number) => void;
   /** ↑ or ↓ called back `words`, chips and all, with the caret after them; a plain box takes them as `onChange` with the caret at their end. */
@@ -304,7 +307,7 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
           <span className="flex gap-xs">{t("desk.talk.sendThread")}<span className="text-muted-foreground">{fieldLabel("Enter")}</span></span>
         </span>
       ) : undefined}
-      contentClassName={onSendApart && !waits ? "max-w-none" : undefined}
+      contentClassName={onSendApart && !waits ? "max-w-max" : undefined}
     >
       {inline ? (
         // At rest it is a quiet round fill, not a dimmed button: the box holds nothing to send yet, which is no fault to show.
@@ -322,19 +325,19 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   const under = notice ? <p role="status" className={cn(line, "text-warning")} data-desk-composer-notice="true">{notice}</p> : hint ? <p role="status" className={cn(line, "text-muted-foreground")} data-desk-composer-hint="true">{hint}</p> : null;
   // A notice in the window's corner stands above the box, never over it.
   useNoticeFloor(box);
-  // The frame goes as the box folds, and its blur with it, so the box forgets the keyboard itself.
-  const isFolded = folded !== null;
-  useEffect(() => {
-    if (isFolded) setInside(false);
-  }, [isFolded]);
   const stopButton = (
     <Hint label={stopHint ?? t("desk.composer.stopHint")}>
-      <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.stop")} data-desk-composer-stop="true" onClick={onStop}><SquareIcon className="fill-current" /></Button>
+      <Button variant="secondary" size="icon-sm" className="rounded-full" aria-label={t("desk.composer.stop")} data-desk-composer-stop="true" onMouseDown={dimmed ? (event) => event.preventDefault() : undefined} onClick={onStop}><SquareIcon className="fill-current" /></Button>
     </Hint>
   );
-  if (folded) return <div ref={box} data-desk-composer={answering ? "answering" : "idle"}><FoldedLine folded={folded} over={over} stop={answering ? stopButton : null} /></div>;
   return (
-    <div ref={box} className="flex min-w-0 flex-col gap-xs" data-desk-composer={answering ? "answering" : "idle"}>
+    <div
+      ref={box}
+      className={cn("flex min-w-0 flex-col gap-xs transition-opacity", dimmed && "cursor-text opacity-(--opacity-dimmed)")}
+      data-desk-composer={answering ? "answering" : "idle"}
+      data-desk-composer-dimmed={dimmed ? "true" : undefined}
+      onClick={dimmed ? (event) => { if (!(event.target as Element).closest(PRESSABLE)) dimmed(); } : undefined}
+    >
       <Popover open={menuOpen} onOpenChange={onMenuOpenChange}>
         <PopoverAnchor asChild>
           <div
@@ -416,29 +419,8 @@ export function DeskComposer({ value, draft, inputRef, textRef, label, placehold
   );
 }
 
-/** A box folded to one line: whose it is (`lead`), what it says, and whether those are words written there and not sent. */
-export type FoldedBox = { lead: ReactNode; words: string; written: boolean; label: string; onUnfold: () => void };
-
-/**
- * The box the cursor is not in (contract B21, drawing 00): one line as tall as it needs, with what was being written there, or
- * where its words would go; a press, or Tab reaching it, unfolds it where the words were left. Its ■ stands here too, so a
- * turn is stopped without unfolding.
- */
-function FoldedLine({ folded, over, stop }: { folded: FoldedBox; over: boolean; stop: ReactNode }) {
-  const { t } = useInterfaceTranslation();
-  return (
-    <div className={cn("relative flex h-xxxl min-w-0 items-center gap-sm rounded-xl border pr-sm pl-md text-body", over ? "border-ring" : "border-border hover:border-input")} data-desk-composer-frame={over ? "drop" : "folded"}>
-      {/* The press unfolds on its click; focus alone, from Tab, does the same, and the press's own focus is left out. */}
-      <RowOverlayButton hover={false} className="cursor-text rounded-xl" aria-label={folded.label} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} onClick={folded.onUnfold} onFocus={folded.onUnfold} data-desk-composer-unfold="true" />
-      <span className="pointer-events-none relative flex min-w-0 flex-1 items-center gap-sm">
-        {folded.lead}
-        {folded.written ? <span className="shrink-0 text-caption text-muted-foreground" data-desk-composer-written="true">{t("desk.talk.draft")}</span> : null}
-        <span className={cn("min-w-0 truncate", folded.written ? "text-subtle-foreground" : "text-muted-foreground")} data-desk-composer-folded-words="true">{folded.words}</span>
-      </span>
-      {stop ? <span className="relative flex shrink-0">{stop}</span> : null}
-    </div>
-  );
-}
+/** What takes a press of its own inside a box: its words, which take the keyboard where pressed, and its controls. */
+const PRESSABLE = "button, a, input, label, [contenteditable='true'], [role='button']";
 
 const AGENT_WORD: Record<DeskAgentWord, MessageKey> = {
   signed_in: "desk.agentState.signed_in",

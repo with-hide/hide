@@ -3763,7 +3763,7 @@ pub enum SessionEnd {
     Error,
     /// The account's usage limit refused the turn.
     Limit,
-    /// Its program ended and its pane went with it.
+    /// Its program ended: its pane went with it, or stays as a shell.
     Exited,
 }
 

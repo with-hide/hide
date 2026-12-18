@@ -88,6 +88,10 @@ for (const file of files) {
   if (paired) failures.push(`${rel}: a wrap class beside break-keep \`${paired}\`; break-keep already breaks a run that would overflow (index.css)`);
   const byHand = KEEP_BY_HAND.exec(source);
   if (byHand && !KEEP_BY_HAND_ALLOWED.has(rel.split(path.sep).join('/'))) failures.push(`${rel}: \`${byHand[0]}\`; write break-keep, the one spelling of keeping Korean words whole`);
+  // The spacing scale's `none` (0) takes Tailwind's `none` keyword in a size cap, so `max-w-none` is a cap of 0, never
+  // no cap: a hint drawn with it was a bare 16 px bubble its words spilled out of (operator report 2026-12-18).
+  const capped = /(?<![\w-])max-[wh]-none(?![\w-])/.exec(source);
+  if (capped) failures.push(`${rel}: \`${capped[0]}\` is a cap of 0 here, since the spacing token \`none\` takes the keyword; use max-w-max, max-w-full or a --size-* token`);
   const breakpoint = VAR_BREAKPOINT.exec(source);
   if (breakpoint) failures.push(`${rel}: query variant on a custom property \`${breakpoint[0]}\` never applies; add a variant to scripts/gen-tokens.mjs, as pane-wide is`);
 }

@@ -10,7 +10,9 @@
 // is see-through: its card, corners, edge and shadow are drawn here. Its head is
 // Hide's face and name and a handle the window moves by, with ↗ (⌘Enter's
 // open), – (fold) and × (hide); the box is the bot room's own, without files or
-// mentions, with `앱 붙이기` and the room's agent bar under it.
+// mentions, with `앱 붙이기` and the room's agent bar under it. A link or a file
+// the conversation names opens outside Hide: the small window has no Views to
+// open it in.
 
 import { ArrowUpRightIcon, CrosshairIcon, MinusIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from "react";
@@ -36,9 +38,12 @@ import { configureFileBytes } from "../fileBytes";
 import { resendKey, STAGE_LOST } from "../resendKey";
 import { sourceRow } from "../deskThreads";
 import { ASK_DOING_MAX, ASK_WINDOW, type AskEdge, type AskPicked, type AskTail, type AskUpdate, type CardBox, type HideAskBridge } from "../hostAsk";
+import { holdsCommandKey } from "../host";
 import { useInterfaceTranslation } from "../i18n/translator";
+import { LinkOpenContext, type LinkOpener } from "../linkOpen";
 import { cn } from "../lib/utils";
 import { deskSendRefusal } from "../deskBox";
+import type { FoundAnswerPath } from "../answerPaths";
 import type { DeskItem, DeskJob, DeskSection, DeskThreadAsk, DeskThreadPage, DeskThreadRow } from "../snapshot";
 import { useShellStore } from "../store";
 import { useUiStore } from "../ui";
@@ -358,6 +363,11 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   // Told only while the window is out and its bar shows what the conversation runs on now, which is what opens ahead:
   // another agent or profile opens at its message's own turn.
   const typed = useDeskTyping({ thread: row?.number ?? 0 }, draft, actions.deskTyping, visible && row !== null && live && hotkeyPick.runs);
+  // A link the conversation names goes to the default browser and a file to its default app, as ⌘-click sends them
+  // from Hide's window: the small window has no Views to open them in, and Hide's window coming forward would cover what
+  // the operator asked over (operator 2026-12-18).
+  const links = useMemo<LinkOpener>(() => ({ open: (url) => actions.openLink(url, true), modifier: holdsCommandKey }), [actions]);
+  const openFile = (file: FoundAnswerPath) => bridge?.openPath(file.path);
 
   // Whether the conversation works and what it does in a few words, asks or holds an answer not read yet, which the desk
   // Hide shows by its pose and the bubble over it.
@@ -382,7 +392,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   return (
     <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} tail={update?.tail ?? null} height={update?.height ?? null} onResize={(phase, edge) => bridge?.resize(phase, edge)} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
       <AskHead platform={platform} canOpen={!sending && (draft.trim() !== "" || drawn !== null)} onMove={(phase) => bridge?.move(phase)} onOpen={() => send(true)} onFold={() => away("fold")} onClose={() => away("close")} />
-      {row ? <AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} /> : null}
+      {row ? <LinkOpenContext.Provider value={links}><AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} onFile={openFile} /></LinkOpenContext.Provider> : null}
       <AskBox
         update={target}
         draft={draft}
@@ -675,7 +685,7 @@ const NOT_BEGUN: DeskLiveAnswer = { text: "", lines: [], cut: 0, mentions: [], m
  * first drew it, on through everything after it, its answer being written included and a message that waits for the
  * turn before it. A press keeps it.
  */
-function AskConversation({ row, named, dispatch, press, onOpenHide }: { row: DeskThreadRow; named: ReadonlyMap<number, string>; dispatch: RefObject<DispatchFn | null>; press: string | null; onOpenHide: () => void }) {
+function AskConversation({ row, named, dispatch, press, onOpenHide, onFile }: { row: DeskThreadRow; named: ReadonlyMap<number, string>; dispatch: RefObject<DispatchFn | null>; press: string | null; onOpenHide: () => void; onFile: (file: FoundAnswerPath) => void }) {
   const { t } = useInterfaceTranslation();
   const sweep = useShellStore((s) => s.deskThreads?.sweep_rev ?? null);
   const read = useDeskThreadPage(row.number, row.rev, sweep);
@@ -712,8 +722,8 @@ function AskConversation({ row, named, dispatch, press, onOpenHide }: { row: Des
   const writer = useMemo(() => ({ face, name: face.name || t("desk.name"), agent: read.page?.agent ?? row.agent }), [face, read.page?.agent, row.agent, t]);
   const scroller = useRef<HTMLDivElement>(null);
   useConversationFoot(scroller, `ask:${row.number}`, true);
-  // The bot's question is answered here as in its thread, a reply that answers that card; anything else a press would
-  // open is Hide's, which comes forward on this conversation (review S9).
+  // The bot's question is answered here as in its thread, a reply that answers that card; a file it names opens outside
+  // Hide; anything else a press would open is Hide's, which comes forward on this conversation (review S9).
   const actions: DeskChatActions = {
     onAsk: async (card, text, way) => {
       const answer = await callDeskThreads({ send: { thread: row.number, text, mentions: [], ask: card, way } });
@@ -729,6 +739,7 @@ function AskConversation({ row, named, dispatch, press, onOpenHide }: { row: Des
     onMission: onOpenHide,
     onAutomation: onOpenHide,
     onHanded: onOpenHide,
+    onFile,
   };
   return (
     <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto px-xs pt-sm pb-xs" data-ask-conversation={row.number}>

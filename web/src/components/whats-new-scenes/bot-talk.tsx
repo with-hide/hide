@@ -30,19 +30,22 @@ export function sceneThread(number: number, bot: string, title: string, at: numb
   };
 }
 
-/** The conversation at one moment: its messages, oldest first, and each thread's line under the message it started from; `asks` are the threads' questions. */
-export function SceneTalk({ bot, items, threads, asks = [], working = null }: { bot: DeskBot; items: readonly DeskItem[]; threads: readonly DeskThreadRow[]; asks?: readonly DeskThreadAsk[]; /** The bot answers in the conversation now. */ working?: ThreadTurnLine | null }) {
+/**
+ * The conversation at one moment: its messages, oldest first, and each thread's line under the message it started from;
+ * `asks` are the threads' questions. With `first` it is a thread's, headed by the post that opened it.
+ */
+export function SceneTalk({ bot, items, threads, asks = [], working = null, first = null }: { bot: DeskBot; items: readonly DeskItem[]; threads: readonly DeskThreadRow[]; asks?: readonly DeskThreadAsk[]; /** The bot answers in the conversation now. */ working?: ThreadTurnLine | null; first?: ComponentProps<typeof DeskChat>["first"] }) {
   const lines = useMemo(() => ({
     under: (item: number) => {
       const rows = threads.filter((row) => row.origin?.item === item);
       if (rows.length === 0) return null;
       return (
         <div className="mt-xxs flex min-w-0 flex-col">
-          {rows.map((row, index) => <ThreadLineView key={row.number} row={row} last={index === rows.length - 1} jobs={NO_JOBS} facts={{ live: null, ask: asks.find((ask) => ask.thread === row.number) ?? null, resting: null }} actions={NO_PRESS} />)}
+          {rows.map((row, index) => <ThreadLineView key={row.number} row={row} first={index === 0} last={index === rows.length - 1} jobs={NO_JOBS} facts={{ live: null, ask: asks.find((ask) => ask.thread === row.number) ?? null, resting: null }} actions={NO_PRESS} />)}
         </div>
       );
     },
     tail: null,
   }), [threads, asks]);
-  return <DeskChat items={items} bot={{ face: bot, name: bot.name, agent: bot.agent }} lines={lines} live={working ? NOTHING_YET : null} working={working} jobs={NO_JOBS} agents={[]} {...SILENT} />;
+  return <DeskChat items={items} first={first} bot={{ face: bot, name: bot.name, agent: bot.agent }} lines={lines} live={working ? NOTHING_YET : null} working={working} jobs={NO_JOBS} agents={[]} {...SILENT} />;
 }

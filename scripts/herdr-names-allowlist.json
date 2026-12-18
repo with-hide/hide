@@ -11,7 +11,8 @@
     "prd-slug": "a PRD slug that names the decision in a comment",
     "to-rewrite": "a comment, doc sentence, prompt or string that explains current behaviour by what Herdr did; rewrite it and remove the entry",
     "guard": "the gate itself: its check, its documentation and the workflow line that runs it",
-    "release-history": "a published version's release text that tells what that version changed about Herdr or its import"
+    "release-history": "a published version's release text that tells what that version changed about Herdr or its import",
+    "outside-tool": "an AI tool outside Hide that runs hide on this computer, named with its own mark in a What's new picture (operator decision 2026-12-18)"
   },
   "files": {
     ".github/actions/vt-cache/action.yml": {"max": 1, "reason": "attribution"},
@@ -405,6 +406,9 @@
     "web/src/agentPicker.test.ts": {"max": 1, "reason": "test"},
     "web/src/agentReference.test.ts": {"max": 1, "reason": "test"},
     "web/src/agentRow.test.ts": {"max": 1, "reason": "test"},
+    "web/src/components/whats-new-scenes/herdr.svg": {"max": 1, "reason": "outside-tool"},
+    "web/src/components/whats-new-scenes/local-hide.tsx": {"max": 4, "reason": "outside-tool"},
+    "web/src/components/whats-new-scenes/scenes.test.tsx": {"max": 4, "reason": "test"},
     "web/src/coreError.ts": {"max": 1, "reason": "old-value"},
     "web/src/diskCleanup.test.ts": {"max": 4, "reason": "test"},
     "web/src/gallery/AddProjectScene.tsx": {"max": 4, "reason": "old-value"},
@@ -419,7 +423,7 @@
     "web/src/importProjects.ts": {"max": 3, "reason": "old-value"},
     "web/src/navigation.test.ts": {"max": 6, "reason": "test"},
     "web/src/overviewGraph.css": {"max": 1, "reason": "to-rewrite"},
-    "web/src/releases.json": {"max": 28, "reason": "release-history"},
+    "web/src/releases.json": {"max": 32, "reason": "release-history"},
     "web/src/remote.test.ts": {"max": 2, "reason": "test"},
     "web/src/search.test.ts": {"max": 4, "reason": "test"},
     "web/src/search.ts": {"max": 1, "reason": "old-value"},

@@ -310,8 +310,13 @@ impl Runtime {
         }
         let check = send.check;
         let sent = self.desk_thread_send(send, None)?;
-        if !local && !check && !again {
-            self.access_posted(&talker.id);
+        if !check && !again {
+            if local {
+                // A program on this computer ran `hide` as the operator.
+                self.note_feature_used(crate::product_analytics::Feature::LocalHide);
+            } else {
+                self.access_posted(&talker.id);
+            }
         }
         Ok((
             serde_json::to_value(sent).map_err(|e| e.to_string())?,
@@ -690,6 +695,64 @@ mod tests {
             json!({"send":{"text":"still from the window"}}),
         )
         .unwrap();
+    }
+
+    /// A program on this computer that runs `hide bot send` or `hide bot
+    /// reply` as the operator is counted as `local_hide` once a day, its
+    /// name never sent; a bot connection's post is counted as its own event.
+    #[test]
+    fn a_local_programs_post_counts_local_hide_once_a_day() {
+        use crate::product_analytics::{Event, Feature};
+        let root = tempfile::tempdir().unwrap();
+        let (mut runtime, _received) = started(root.path());
+        let statistics = std::sync::Arc::new(crate::runtime::tests::RecordedStatistics::default());
+        runtime.install_product_analytics(statistics.clone());
+        let counted = || -> Vec<Event> {
+            statistics
+                .take()
+                .into_iter()
+                // Only the feature notes: a thread's own events can land a moment later.
+                .filter(|event| matches!(event, Event::FeatureUsed { .. }))
+                .collect()
+        };
+        counted();
+        let local = access_caller_id(crate::access::LOCAL, None);
+        let sent = talk_from(
+            &mut runtime,
+            &local,
+            json!({"text": "this week's news", "intent": "news-1"}),
+            Some("Codex"),
+        )
+        .unwrap();
+        assert_eq!(
+            counted(),
+            [Event::FeatureUsed {
+                feature: Feature::LocalHide
+            }]
+        );
+        let thread = sent["thread"].as_u64().expect("its thread");
+        talk_from(
+            &mut runtime,
+            &local,
+            json!({"text": "and tomorrow's", "thread": thread, "intent": "news-2"}),
+            Some("Claude"),
+        )
+        .unwrap();
+        assert!(counted().is_empty(), "once a day");
+
+        let tool = bot_connection(&mut runtime, "hide");
+        talk(
+            &mut runtime,
+            &tool,
+            json!({"text": "from the relay", "intent": "r-1"}),
+        )
+        .unwrap();
+        assert!(
+            !counted().contains(&Event::FeatureUsed {
+                feature: Feature::LocalHide
+            }),
+            "a bot connection is no local program"
+        );
     }
 
     #[test]

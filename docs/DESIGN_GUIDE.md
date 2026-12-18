@@ -112,6 +112,7 @@ The phone app (`web/src/mobile`) builds its screens from the same parts and toke
 
 - Text, small to large: `text-micro`, `text-caption`, `text-body`, `text-subhead`, `text-title`, `text-headline`, `text-display`.
 - Spacing: `xxs`, `xs`, `sm`, `md`, `lg`, `xl`, `xxl`, `xxxl` (`gap-sm`, `px-xs`, ...).
+  The scale's `none` is 0 and takes Tailwind's own `none` keyword wherever a utility reads the scale, so `max-w-none` is a cap of 0, not no cap, and `check-web-tokens.mjs` refuses it and `max-h-none`; a part as wide as its one line is `max-w-max`.
 - Radius: `rounded-xs` to `rounded-xl`, with `rounded-dialog` for centered Dark modals.
 - Text color by weight: `text-foreground`, then `text-subtle-foreground`, then `text-muted-foreground`.
 - Surfaces: `bg-background`, `bg-card`, `bg-popover`, `bg-popover-nested`, `bg-dialog` are opaque; `bg-secondary`, `bg-accent` (hover) and `bg-code-block` are see-through fills over them.

@@ -227,10 +227,14 @@ pub enum Feature {
     /// A mission or one of its nodes renamed by a person, from the map or
     /// `hide mission rename` (with-hide/hide#3465).
     MissionRename,
+    /// A post or reply a program on this computer, outside Hide's panes,
+    /// gave a bot by running `hide bot send` or `hide bot reply` as the
+    /// operator (with-hide/hide#3970).
+    LocalHide,
 }
 
 impl Feature {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 9] = [
         Self::PaneConversation,
         Self::Focus,
         Self::SkillsMcp,
@@ -239,6 +243,7 @@ impl Feature {
         Self::PhoneAnswer,
         Self::PhoneAttachments,
         Self::MissionRename,
+        Self::LocalHide,
     ];
 
     fn name(self) -> &'static str {
@@ -251,6 +256,7 @@ impl Feature {
             Self::PhoneAnswer => "phone_answer",
             Self::PhoneAttachments => "phone_attachments",
             Self::MissionRename => "mission_rename",
+            Self::LocalHide => "local_hide",
         }
     }
 }
@@ -329,6 +335,8 @@ pub struct ActiveDays {
     pane_conversation: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     mission_rename: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    local_hide: Option<u64>,
 }
 
 impl ActiveDays {
@@ -348,6 +356,7 @@ impl ActiveDays {
             Daily::Feature(Feature::PhoneAttachments) => &mut self.phone_attachments,
             Daily::Feature(Feature::PaneConversation) => &mut self.pane_conversation,
             Daily::Feature(Feature::MissionRename) => &mut self.mission_rename,
+            Daily::Feature(Feature::LocalHide) => &mut self.local_hide,
         };
         if *recorded == Some(day) {
             return false;

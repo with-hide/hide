@@ -21,7 +21,7 @@ import { RowOverlayButton } from "../components/ui/row-button";
 import { useInterfaceTranslation } from "../i18n/translator";
 import { cn } from "../lib/utils";
 import { deskAskLine, deskReadSince } from "../ownAsks";
-import { threadWorkWords } from "../deskThreads";
+import { threadRowName, threadWorkWords } from "../deskThreads";
 import { BotFace } from "./BotFace";
 import { botTilesOf, computerChip, type BotFaceOf, type BotTileOf, type GatheredHost } from "./gather";
 import { DeviceTag, MissionRowChip } from "./parts";
@@ -174,8 +174,7 @@ export function BotReadRow({ row, bot, work = false, computer, room, onMission, 
   const { t } = useInterfaceTranslation();
   const since = useElapsed(work ? row.moved_at_unix_ms ?? row.last_at_unix_ms : deskReadSince(row));
   const reply = work ? null : threadLine(row, t);
-  // A bot's lasting conversation has no number for people: its row's title is the bot's name.
-  const title = row.source === "conversation" ? row.title : `#${row.number} ${row.title}`;
+  const title = threadRowName(row);
   return (
     <li className="relative" {...{ [work ? "data-phone-bot-work" : "data-phone-bot-read"]: row.number }}>
       <RowOverlayButton aria-label={[title, bot.name, work ? threadWorkWords(row, t) : reply, computer].filter(Boolean).join(", ")} hover={false} className="active:bg-accent" onClick={onOpen} />

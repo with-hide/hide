@@ -50,6 +50,7 @@ const PHONE_LINES: ThreadLineSource = {
     const key = startBox(start);
     return { words: usePhone((s) => s.botDrafts[key]?.text ?? ""), files: usePhone((s) => s.files.filter((file) => file.box === key).length) };
   },
+  useLogos: () => true,
 };
 
 /** What a press on a line does: its thread's page, and a pull request's the phone's PR list holds. A line has no menu and takes nothing back here. */
