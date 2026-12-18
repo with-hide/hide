@@ -1109,8 +1109,11 @@ it("starts a new conversation on + and ⌘N with a line back to the one before, 
   expect(calls.sends[0]).toMatchObject({ text: "새 질문", new_conversation: true });
   expect(calls.sends[0]).not.toHaveProperty("thread");
   // The clock lists the conversations; a press continues one, which the next message goes to.
+  // A list its cap cut says how many older ones it left out (review O7).
+  await act(async () => useShellStore.setState({ deskThreads: { ...useShellStore.getState().deskThreads!, sources_more: { hide: 3 } } as never }));
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-history]")!.click());
   expect(document.querySelectorAll("[data-ask-history-row]")).toHaveLength(1);
+  expect(document.querySelector("[data-ask-history-more]")?.textContent).toBe("3 older conversations left this list");
   await act(async () => document.querySelector<HTMLButtonElement>("[data-ask-history-row='4']")!.click());
   expect(document.querySelector("[data-ask-history-list]")).toBeNull();
   expect(document.querySelector("[data-ask-talk-title]")!.textContent).toBe("t");

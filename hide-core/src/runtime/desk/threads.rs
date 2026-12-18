@@ -2184,13 +2184,14 @@ impl Runtime {
             ))
         });
         let mut kept: HashMap<String, usize> = HashMap::new();
+        let mut sources_more: BTreeMap<String, u32> = BTreeMap::new();
         sources.retain(|row| {
             if row.source != Some(crate::model::DeskThreadSource::Hotkey) {
                 return true;
             }
             let held = kept.entry(row.bot.clone()).or_default();
             *held += 1;
-            *held <= crate::model::DESK_HOTKEY_ROWS
+            let stays = *held <= crate::model::DESK_HOTKEY_ROWS
                 || row.unread
                 || matches!(
                     row.state,
@@ -2198,7 +2199,11 @@ impl Runtime {
                         | DeskThreadState::Thinking
                         | DeskThreadState::Waiting
                         | DeskThreadState::Working
-                )
+                );
+            if !stays {
+                *sources_more.entry(row.bot.clone()).or_default() += 1;
+            }
+            stays
         });
         // Past the cap, rows that only read unread or ask leave first,
         // oldest first; a row with work never leaves.
@@ -2251,6 +2256,7 @@ impl Runtime {
             live_rows: live.into_iter().map(|(_, row)| row).collect(),
             live_more,
             sources,
+            sources_more,
             sweep_rev: threads.sweep_rev(),
             counts,
             asking,
@@ -3771,6 +3777,11 @@ mod tests {
         let mut expected = (3..=total).rev().collect::<Vec<_>>();
         expected.push(1);
         assert_eq!(listed, expected);
+        // The list says what it left out.
+        assert_eq!(
+            section.sources_more,
+            std::collections::BTreeMap::from([("hide".to_owned(), 1)])
+        );
         assert!(
             runtime.desk.threads.line(2).is_some(),
             "still a thread of the room"

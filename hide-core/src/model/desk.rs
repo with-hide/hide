@@ -2838,6 +2838,11 @@ pub struct DeskThreadsSection {
     /// in Hide, while 개요's `외부 대화`, the sidebar's lists and
     /// every reader of a thread by its number still find them here.
     pub sources: Vec<DeskThreadRow>,
+    /// A bot's Hide & Peek conversations at rest left out of `sources` past
+    /// [`DESK_HOTKEY_ROWS`], by bot, a bot with none left out not named: the
+    /// list of them says so, since a list cut at a cap says it was cut.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub sources_more: std::collections::BTreeMap<String, u32>,
     /// Moves each time threads are swept, so a window reads again every
     /// thread it holds in neither list.
     pub sweep_rev: u64,

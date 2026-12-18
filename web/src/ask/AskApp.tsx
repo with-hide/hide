@@ -449,7 +449,7 @@ export function AskApp({ bridge, platform }: { bridge: HideAskBridge | null; pla
   return (
     <AskCard cardRef={page} platform={platform} known={known} folded={folded} picking={picking} tail={update?.tail ?? null} height={update?.height ?? null} onResize={(phase, edge) => bridge?.resize(phase, edge)} maxHeight={update?.maxHeight} onCard={(box) => bridge?.card(box)}>
       <AskHead platform={platform} title={row?.title || t("ask.keys.new")} listing={listing} canOpen={!sending && (draft.trim() !== "" || drawn !== null)} onMove={(phase) => bridge?.move(phase)} onHistory={() => setListing((open) => !open)} onNew={newTalk} onOpen={() => send(true)} onFold={() => away("fold")} />
-      {listing ? <AskHistory rows={rows} shown={talk.thread} onPick={continueTalk} /> : row ? <LinkOpenContext.Provider value={links}><AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} onFile={openFile} onDrawn={setThread} /></LinkOpenContext.Provider> : null}
+      {listing ? <AskHistory rows={rows} shown={talk.thread} more={section?.sources_more?.[DEFAULT_BOT] ?? 0} onPick={continueTalk} /> : row ? <LinkOpenContext.Provider value={links}><AskConversation key={row.number} row={row} named={named} dispatch={dispatch} press={press} onOpenHide={() => void openHide()} onFile={openFile} onDrawn={setThread} /></LinkOpenContext.Provider> : null}
       {!listing && talk.thread === null && talk.previous ? <AskPrevious row={threadRow(talk.previous.thread, section)} just={talk.previous.just} onContinue={continueTalk} /> : null}
       <AskBox
         update={target}
@@ -644,7 +644,7 @@ export function AskPrevious({ row, just, onContinue }: { row: DeskThreadRow | nu
  * about (its first picture's name, `<앱> · 고른 영역`) and when it last moved; a press continues it here. Drawn alone by the
  * gallery.
  */
-export function AskHistory({ rows, shown, onPick }: { rows: readonly DeskThreadRow[]; shown: number | null; onPick: (thread: number) => void }) {
+export function AskHistory({ rows, shown, more = 0, onPick }: { rows: readonly DeskThreadRow[]; shown: number | null; /** Older ones at rest the list's cap left out (`sources_more`), which its last line counts. */ more?: number; onPick: (thread: number) => void }) {
   const { t, i18n } = useInterfaceTranslation();
   const now = useMinuteClock();
   if (rows.length === 0) return <p className="px-xs py-sm text-caption text-muted-foreground" data-ask-history-empty="true">{t("ask.history.empty")}</p>;
@@ -660,6 +660,7 @@ export function AskHistory({ rows, shown, onPick }: { rows: readonly DeskThreadR
           </Button>
         );
       })}
+      {more > 0 ? <p className="px-xs py-xs text-caption text-muted-foreground" data-ask-history-more={more}>{t("ask.history.more", { count: more })}</p> : null}
     </div>
   );
 }
