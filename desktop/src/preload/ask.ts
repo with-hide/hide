@@ -1,13 +1,14 @@
 // The small window's whole view of the host (Ask with a hotkey,
 // `web/src/hostAsk.ts`): the pick's state in, that a press is drawn, the end of the pick, the close, the
-// fold into the pill, Hide's own window, macOS's Accessibility settings, where its card stands, the height that needs, a press on its handle and
-// whether its conversation works or asks out. No Node API, no other channel; the
+// fold into the pill, Hide's own window, macOS's Accessibility settings, where its card stands, the height that needs, a press on its handle,
+// whether its conversation works or asks out, and a path its conversation names, probed or opened by the system. No Node API, no other channel; the
 // main process hears these only from that window's top frame on the daemon
 // origin (`ask/askHost.ts`).
 
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from "electron";
-import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
+import { ASK_ACTIVITY_CHANNEL, ASK_CARD_CHANNEL, ASK_CLOSE_CHANNEL, ASK_DRAWN_CHANNEL, ASK_END_PICKING_CHANNEL, ASK_FOLD_CHANNEL, ASK_GET_CHANNEL, ASK_HEIGHT_CHANNEL, ASK_MOVE_CHANNEL, ASK_OPEN_HIDE_CHANNEL, ASK_OPEN_PATH_CHANNEL, ASK_OPEN_SETTINGS_CHANNEL, ASK_PROBE_PATHS_CHANNEL, ASK_UPDATE_CHANNEL } from "../channel";
 import { readAskUpdate, type AskActivity, type AskUpdate, type CardBox, type HideAskBridge } from "../../../web/src/hostAsk";
+import type { ProbedPath } from "../../../web/src/host";
 
 const bridge: HideAskBridge = {
   onUpdate(listener: (update: AskUpdate) => void): () => void {
@@ -49,6 +50,12 @@ const bridge: HideAskBridge = {
   },
   activity(activity: AskActivity): void {
     ipcRenderer.send(ASK_ACTIVITY_CHANNEL, activity);
+  },
+  probePaths(paths: string[]): Promise<ProbedPath[]> {
+    return ipcRenderer.invoke(ASK_PROBE_PATHS_CHANNEL, paths) as Promise<ProbedPath[]>;
+  },
+  openPath(path: string): void {
+    ipcRenderer.send(ASK_OPEN_PATH_CHANNEL, path);
   },
 };
 

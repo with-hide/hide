@@ -500,6 +500,14 @@ export function hostBridge(): HostBridge | null {
 }
 
 /**
+ * What finds and opens this computer's paths: the main window's host, or the small ask window's (`window.hideAsk`), whose
+ * probe and open are the same checks on the same machine; none in a browser tab.
+ */
+export function pathHost(): Pick<HostBridge, "probePaths" | "openPath"> | null {
+  return hostBridge() ?? (typeof window !== "undefined" ? (window.hideAsk ?? null) : null);
+}
+
+/**
  * The keyboard convention of the machine the operator types on: the desktop
  * app's OS, or the browser's. The shell's chords, their glyphs and its
  * field chords all follow it (`shortcuts.ts`).

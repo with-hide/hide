@@ -62,7 +62,7 @@ const bundle: AskBundle = {
 const ready = (session: string, app = "Slack", pick = 0): AskUpdate => ({ session, pick, icon: null, preview: null, maxHeight: 640, picking: true, folded: false, state: "ready", target: { kind: "window", app, title: "#general" }, bundle: { ...bundle, app: { name: app, pid: 1 } }, failure: null });
 
 let push: (update: AskUpdate) => void = () => undefined;
-let bridge: HideAskBridge & { move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn> };
+let bridge: HideAskBridge & { move: ReturnType<typeof vi.fn>; activity: ReturnType<typeof vi.fn>; drawn: ReturnType<typeof vi.fn>; endPicking: ReturnType<typeof vi.fn>; close: ReturnType<typeof vi.fn>; fold: ReturnType<typeof vi.fn>; openHide: ReturnType<typeof vi.fn>; openPath: ReturnType<typeof vi.fn> };
 let root: ReturnType<typeof createRoot> | null = null;
 const saved = useShellStore.getState();
 
@@ -91,6 +91,8 @@ beforeEach(() => {
     setHeight: () => undefined,
     move: vi.fn(),
     activity: vi.fn(),
+    probePaths: async () => [],
+    openPath: vi.fn(),
   };
   useShellStore.setState({ connection: "live" });
 });
@@ -610,6 +612,29 @@ it("draws the sent message as a bubble under its pick, its answer under the bot'
   expect(talk.querySelector('[data-desk-message="bot"] [data-desk-message-head]')!.textContent).toBe("Hide2:14 PM");
   // The call it made stands as the room's gray line.
   expect(talk.querySelector("[data-conversation-run]")).not.toBeNull();
+});
+
+// Operator 2026-12-18: the small window has no Views and Hide's window coming forward would cover what was asked over,
+// so a link the conversation names goes to the default browser and a file to its default app, at once.
+it("opens a link the conversation names in the default browser and a file it names in its default app", async () => {
+  const page = "https://www.ydp.go.kr/kiosk";
+  const file = "/Users/me/Downloads/guide.pdf";
+  const opened = vi.fn();
+  vi.stubGlobal("open", opened);
+  bridge.probePaths = async (paths) => paths.map((path) => (path === file ? { real: path, kind: "file" as const } : null));
+  // The page finds a path through the host the preload gave it, as it does in Hide's window.
+  vi.stubGlobal("hideAsk", bridge);
+  conversationOf([
+    { kind: "reply", id: 3, agent: "claude", text: `안내문은 ${file} 에 있어요.`, at_ms: 3, state: "done", thought_ms: null, mentions: [], missions: [] },
+    { kind: "user", id: 4, text: `이것도 봐 ${page}`, at_ms: 4, mentions: [], attachments: [] },
+  ]);
+  const talk = await goOn();
+  await act(async () => talk.querySelector<HTMLElement>(`a[href="${page}"]`)!.click());
+  expect(opened).toHaveBeenCalledWith(page, "_blank", "noopener,noreferrer");
+  await vi.waitFor(() => expect(talk.querySelector("[data-desk-file-chip='outside']")).not.toBeNull());
+  await act(async () => talk.querySelector<HTMLElement>("[data-desk-file-chip='outside']")!.click());
+  expect(bridge.openPath).toHaveBeenCalledWith(file);
+  expect(bridge.openHide).not.toHaveBeenCalled();
 });
 
 /** The conversation's row as the core says it. */

@@ -34,6 +34,8 @@ async function standInHost(page: Page) {
       move: (phase: string) => host.calls.push(`move:${phase}`),
       activity: () => undefined,
       openSettings: () => host.calls.push("openSettings"),
+      probePaths: async (paths: string[]) => paths.map(() => null),
+      openPath: () => host.calls.push("openPath"),
     };
   });
   return {
