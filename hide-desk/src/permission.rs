@@ -257,8 +257,18 @@ pub enum RunsUnread {
 /// which a card asks, never answers. On Windows the line is read in both
 /// shells' syntax, as [`hide_line`] reads it.
 pub fn hide_runs(line: &str, folder: &str, place: &Place<'_>) -> Result<Runs, RunsUnread> {
+    hide_runs_in(line, folder, place, Syntax::ON_THIS_SYSTEM)
+}
+
+/// [`hide_runs`] read in each of `syntaxes`, as [`hide_line_in`] reads a line.
+fn hide_runs_in(
+    line: &str,
+    folder: &str,
+    place: &Place<'_>,
+    syntaxes: &[Syntax],
+) -> Result<Runs, RunsUnread> {
     let mut runs = Runs::default();
-    for syntax in Syntax::ON_THIS_SYSTEM {
+    for syntax in syntaxes {
         for words in hide_shell::shell_line(line, *syntax).commands {
             let Some((program, rest)) = words.split_first() else {
                 continue;

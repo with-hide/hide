@@ -3578,6 +3578,38 @@ mod tests {
         assert_eq!(done, Until::Done("#4139가 머지되면".into()));
     }
 
+    /// mission-169: a repeating wait waits again after a CI end or a check
+    /// command's exit 0, and a merge or a close ends a repeating CI wait for
+    /// good; a wait that wakes once never waits again once it woke.
+    #[test]
+    fn a_wait_waits_again_only_when_it_repeats_and_its_target_can_end_again() {
+        use crate::waits::{WaitOutcome, WaitTarget};
+        let made = at("2026-12-18T21:40");
+        let mut ci = bot_automation(made);
+        ci.schedule = Schedule::Wait {
+            target: WaitTarget::Ci(12),
+            repeat: true,
+        };
+        let woke = |outcome| {
+            Some(Woke {
+                at_unix_ms: made,
+                outcome,
+                head: None,
+            })
+        };
+        assert!(ci.waits_again(), "before its first wake");
+        ci.bot_run.woke = woke(WaitOutcome::CiFailed { checks: Vec::new() });
+        assert!(ci.waits_again());
+        ci.bot_run.woke = woke(WaitOutcome::Merged);
+        assert!(!ci.waits_again(), "a merged pull request has no more CI");
+        let mut once = bot_automation(made);
+        once.schedule = Schedule::Wait {
+            target: WaitTarget::Pr(12),
+            repeat: false,
+        };
+        assert!(!once.waits_again());
+    }
+
     /// Round-3 decisions 4, 11, 12: a run that reported nothing counts as
     /// found; a quiet run keeps no record and is counted until one finds
     /// something; three in a row that could not check stop the automation

@@ -213,3 +213,92 @@ fn a_wait_it_cannot_hold_is_refused_when_made() {
         assert_eq!(make(&mut runtime, schedule, bot.clone()), code);
     }
 }
+
+/// Review round 1, finding 1: a wait that wakes once is spent by its wake,
+/// however its run ends; one stopped by the operator ends the automation
+/// rather than hold the same met wait and wake it again and again.
+#[test]
+fn a_once_wait_whose_run_is_stopped_ends_and_never_wakes_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = core(root.path());
+    let now = crate::runtime::unix_milliseconds();
+    let id = add_wait(&mut runtime, check(false));
+    runtime.tick_automations(now);
+    check_ends(&mut runtime, now, 0);
+    assert!(runtime.tick_automations(now + 2_000));
+    settle(&mut runtime, now + 2_000);
+    let run = records(&mut runtime, &id)[0]["number"].as_u64().unwrap();
+    automations(&mut runtime, json!({"call": "run_stop", "id": id, "run": run})).unwrap();
+    for at in [now + 4_000, now + 6_000, now + 8_000] {
+        runtime.tick_automations(at);
+        assert!(!waits(&runtime, &id), "a spent wait is not held again");
+    }
+    let shown = show(&mut runtime, &id);
+    assert!(shown["ended_at_unix_ms"].is_u64(), "{shown}");
+    assert_eq!(shown["running"], false);
+    let runs = records(&mut runtime, &id)
+        .iter()
+        .filter(|record| record["kind"] == "run")
+        .count();
+    assert_eq!(runs, 1, "woken once");
+}
+
+/// Review round 1, findings 2 and 4: a wait that ended and has not yet
+/// woken its thread is not held again by a call that comes between, and a
+/// wake its time skips (a run by hand going) keeps what the last wake saw.
+#[test]
+fn a_met_wait_is_not_held_twice_and_a_skipped_wake_keeps_the_last_one() {
+    let root = tempfile::tempdir().unwrap();
+    let (mut runtime, _received) = core(root.path());
+    let now = crate::runtime::unix_milliseconds();
+    let id = add_wait(&mut runtime, check(true));
+    runtime.tick_automations(now);
+    check_ends(&mut runtime, now, 0);
+    automations(&mut runtime, json!({"call": "seen", "id": id})).unwrap();
+    assert!(!waits(&runtime, &id), "the end waits for the clock to wake it");
+    assert!(runtime.take_wait_runs(None, now + 1_000).start.is_empty());
+
+    // A run by hand goes before the clock wakes the thread: the wake is a
+    // time skipped, and `woke` stays as it was.
+    automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
+    runtime.tick_automations(now + 2_000);
+    let shown = show(&mut runtime, &id);
+    assert_eq!(shown["woke"], Value::Null, "{shown}");
+    assert!(
+        records(&mut runtime, &id)
+            .iter()
+            .any(|record| record["kind"] == "skipped" && record["reason"]["kind"] == "previous_running"),
+        "{shown}"
+    );
+}
+
+/// Review round 1, finding 3: a check command of an automation registered
+/// with a project runs there or nowhere; once the project is gone it is
+/// refused, which stops the automation for a person, and it never falls
+/// back to the bot's own folder, which only a project-less one takes.
+#[test]
+fn a_check_whose_project_is_gone_runs_nowhere_else() {
+    let root = tempfile::tempdir().unwrap();
+    let (runtime, _received) = core(root.path());
+    let target = crate::waits::WaitTarget::Run(
+        crate::waits::RunAsk::read("test -f done", None, None).unwrap(),
+    );
+    let bot = |project: Option<&str>| crate::automations::BotRun {
+        id: "hide".into(),
+        agent: None,
+        project: project.map(str::to_owned),
+    };
+    assert_eq!(
+        runtime.automation_place(&target, &bot(Some("/gone/project"))),
+        Err("wait_run_folder_unknown")
+    );
+    assert_eq!(
+        runtime.automation_place(&target, &bot(None)),
+        Ok((None, runtime.desk_bot_work_path("hide")))
+    );
+    let ci = crate::waits::WaitTarget::Ci(12);
+    assert_eq!(
+        runtime.automation_place(&ci, &bot(Some("/gone/project"))),
+        Err("wait_project_unknown")
+    );
+}

@@ -501,6 +501,21 @@ fn an_automation_with_a_check_command_is_asked_as_a_wait_run_is() {
         !answered && card.runs.contains(&"true".to_owned()),
         "{card:?}"
     );
+    // Windows reads the line in both shells' syntax on every system here: a
+    // check command PowerShell quotes with its backtick is read whole.
+    let windows = hide_runs_in(
+        "hide automation edit q --wait-run \"if (Test-Path done) { Write-Output `\"ok`\" }\"",
+        WORK,
+        &place(),
+        WINDOWS,
+    )
+    .unwrap();
+    assert!(
+        windows
+            .here
+            .contains(&"if (Test-Path done) { Write-Output \"ok\" }".to_owned()),
+        "{windows:?}"
+    );
     for line in [
         "hide automation add --name q --brief b --bot hobot --schedule 'daily 09:00'",
         "hide automation add --name q --brief b --bot hobot --wait-pr 4139 --ci --repeat",

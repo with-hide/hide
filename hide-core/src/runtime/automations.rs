@@ -1220,6 +1220,8 @@ impl Runtime {
         for key in &keys {
             self.thread_gone(key, now);
         }
+        // The wait it held goes with it now (decision 24).
+        self.sync_automation_waits(now);
         self.automations_changed(true);
     }
 
@@ -1340,6 +1342,7 @@ impl Runtime {
                 "component": "automations", "kind": "automation.bot_deleted",
                 "bot": bot, "automations": stopped,
             }));
+            self.sync_automation_waits(now);
             self.automations_changed(true);
         }
     }
@@ -3803,6 +3806,11 @@ impl Runtime {
         }
         if timed {
             automation.bot_run.ended_at_unix_ms = None;
+            // A wait whose one wake was spent waits again once given a new
+            // end or a new 언제.
+            if automation.bot_run.woke.is_some() && !automation.waits_again() {
+                automation.bot_run.woke = None;
+            }
             if automation.on() {
                 automation.next_due_unix_ms = automation.next_due_from(now, &zone);
                 if automation.next_due_unix_ms.is_some() {
