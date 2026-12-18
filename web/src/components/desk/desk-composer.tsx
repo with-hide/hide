@@ -539,9 +539,9 @@ function HeardWave() {
 }
 
 /**
- * The words dictation just put in the box, lit once with the found message's fill (`FoundWash`, the accent at
- * `--opacity-subtle-fill` fading over `--motion-quote-found`) behind them, wherever they wrap; the frame holds it as
- * `relative isolate`, so it lies over the frame's surface and under the words.
+ * The words dictation just put in the box, lit once behind them wherever they wrap: the accent at
+ * `--opacity-dictated-fill`, fading over `--motion-quote-found` as a found message's does (`animate-dictated`); the
+ * frame holds it as `relative isolate`, so it lies over the frame's surface and under the words.
  */
 function FillWash({ frame, start, end, onEnd }: { frame: RefObject<HTMLDivElement | null>; start: number; end: number; onEnd: () => void }) {
   const [rects, setRects] = useState<DOMRect[]>([]);
@@ -559,7 +559,7 @@ function FillWash({ frame, start, end, onEnd }: { frame: RefObject<HTMLDivElemen
     setRects(wordRects(field, start, end).map((rect) => new DOMRect(left + rect.left, top + rect.top, rect.width, rect.height)));
   }, [frame, start, end]);
   return rects.map((rect, index) => (
-    <span key={index} aria-hidden="true" className="pointer-events-none absolute -z-10 animate-quote-found rounded-xs" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} onAnimationEnd={index === 0 ? onEnd : undefined} data-voice-filled="true" />
+    <span key={index} aria-hidden="true" className="pointer-events-none absolute -z-10 animate-dictated rounded-xs" style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }} onAnimationEnd={index === 0 ? onEnd : undefined} data-voice-filled="true" />
   ));
 }
 

@@ -303,3 +303,18 @@ describe("every way a dictation can stall (review round 1)", () => {
     expect(useVoiceStore.getState().line).toEqual({ box: "room", kind: "mic_missing" });
   });
 });
+
+it("stops a dictation when its window is hidden and fills what was heard, unsent", async () => {
+  receiveVoiceFrame(ready);
+  pressVoice("ask");
+  await flush();
+  const id = useVoiceStore.getState().session!.id;
+  Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await flush();
+  Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+  // The last part frame goes out before the stop, as on any stop.
+  expect(kinds(sent)).toEqual(["voice_start", "audio", "voice_stop"]);
+  receiveVoiceFrame({ type: "voice_final", payload: { session: id, text: "들은 말", capped: false } });
+  expect(useVoiceStore.getState().filled).toMatchObject({ box: "ask", text: "들은 말" });
+});

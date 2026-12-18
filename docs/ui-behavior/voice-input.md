@@ -16,7 +16,7 @@ The sound goes to the Hide that serves the window, which turns it into text on t
 Hovering it says `말로 쓰기` with the chord the registry gives on this system: `⇧⌘S` on macOS, `Alt+Shift+S` on Windows and Linux by the rule, since `Ctrl+Shift+S` is Save file's there ([navigation.md](navigation.md#keyboard-shortcuts-per-system)).
 The chord is the registry's `voice_input`, listed in Settings › Shortcuts and rebound there, and answered only by the box that holds the keyboard (`passthrough: "message_box"`): the window never runs it and the app menu carries no accelerator for it, so in a terminal the keys reach the program as before.
 The small window reads the desktop app's stored chord, as the main window does.
-The approved mockup's second ⇧⌘Space press to start listening in the small window is not built: the brief settled one chord, ⇧⌘S, in every box; a second press of Hide & Peek's chord is left for later.
+The approved mockup's second ⇧⌘Space press to start listening in the small window is superseded by ⇧⌘S in every box (operator, 2026-12-18), so it is not built.
 A page that cannot record (no secure page, no media or worklet interface) draws no 🎤.
 
 ## Listening
@@ -34,12 +34,12 @@ The frame holds the keyboard while it listens, so ↵, esc and the chord reach i
 
 After a stop, the last phrase turns into text, with a small spinner and `마지막 말 글자로 바꾸는 중` in the bar, in under a second on a Mac and later on a processor without a GPU.
 The window waits for it 30 seconds with no news, counted once the model is loaded and again from each phrase the engine sends after the stop; past that it cancels the session on the engine, so the next press is not refused as busy, and the line under the box says `마지막 말을 글자로 바꾸지 못했어요. 다시 눌러 주세요.`
-Then the words go in at the caret, the words written before kept, with a space where they meet other words, and the caret after them; the inserted words light once with the found message's fill, fading over `--motion-quote-found` (`FillWash`, the same motion as `FoundWash`).
+Then the words go in at the caret, the words written before kept, with a space where they meet other words, and the caret after them; the inserted words light once in the accent at `--opacity-dictated-fill` (22%, the approved mockup's, stronger than a found message's since it marks a few words), fading over `--motion-quote-found` as `FoundWash` does (`FillWash`, `animate-dictated`).
 Nothing is sent: the box holds the words for the person to edit and send.
 esc ends it with nothing inserted and the box as it was, while it listens and while the last phrase is still being turned into text.
 One recording is at most two minutes: the engine ends it there, the words heard go in, and the line under the box says `2분이 지나 여기까지 글자로 바꿨어요`.
 The microphone and the session end on every way out: a stop, a cancel, a refusal, the box going (unmounted or folded), the window hidden, the small window put away, another machine's screen whose tile goes away (its page is never hidden to itself, so `ws.ts` ends it on the desktop's visibility message), a device unplugged or an audio thread that failed (said as `마이크를 찾지 못했어요`), and the connection lost (`releaseVoiceBox`, `loseVoiceConnection`, the `visibilitychange` listener in `web/src/voice/dictation.ts`).
-A window hidden discards what was heard rather than fill the box with it; whether a hidden window should keep the words is the operator's call.
+A window hidden, the small one put away, or another machine's tile gone stops as `다 말했어요` does: what was heard fills the box, unsent, since losing someone's words is worse than a filled box they can clear; esc is the only way to discard them (operator decision 2026-12-18).
 One session runs on a computer at a time, whichever window started it.
 
 ## The line under the box

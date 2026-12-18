@@ -379,9 +379,11 @@ function end(): void {
 }
 
 if (typeof document !== "undefined") {
-  // A hidden window, the small one put away included, listens to nobody. Another machine's screen in the desktop
-  // window is never hidden to its page; its tile's own visibility ends it (`ws.ts`).
+  // A hidden window, the small one put away included, listens to nobody: the microphone stops and what was heard
+  // fills the box, unsent, since losing someone's words is worse than a filled box they can clear; esc is the only
+  // discard (operator decision 2026-12-18). Another machine's screen in the desktop window is never hidden to its
+  // page; its tile's own visibility does the same (`ws.ts`).
   document.addEventListener("visibilitychange", () => {
-    if (document.visibilityState === "hidden") cancelVoice();
+    if (document.visibilityState === "hidden") stopVoice();
   });
 }
