@@ -1835,13 +1835,14 @@ mod tests {
     #[test]
     fn a_wait_takes_the_schedules_place_with_the_target_hide_wait_names() {
         let base = ["add", "--name", "n", "--brief", "t", "--bot", "hobot"];
-        let with = |more: &[&str]| {
+        let with = |more: &[&'static str]| -> Vec<&'static str> {
             let mut all = base.to_vec();
             all.extend_from_slice(more);
             all
         };
-        let sent =
-            |more: &[&str]| call_json(&request(&with(more))).map(|call| call["schedule"].clone());
+        let sent = |more: &[&'static str]| {
+            call_json(&request(&with(more))).map(|call| call["schedule"].clone())
+        };
         assert_eq!(
             sent(&["--wait-pr", "#4139"]),
             Ok(json!({"kind": "wait", "target": {"pr": 4139}}))
