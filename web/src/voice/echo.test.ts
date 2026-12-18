@@ -72,6 +72,12 @@ describe("talk mode's echo test", () => {
     expect(isEcho("I can open it for you", ["I found the file.", "I can open it for you."], ENDED)).toBe(true);
   });
 
+  it("drops a short sentence that is not the answer's last when a processor without a GPU writes it down after the end", () => {
+    expect(isEcho("네 맞아요", ["네, 맞아요.", "그 파일은 웹 폴더 아래 보이스 안에 있어요."], ENDED)).toBe(true);
+    expect(isEcho("세 개예요", ["파일을 찾았어요.", "세 개예요.", "어느 걸 열어 드릴까요?"], ENDED)).toBe(true);
+    expect(isEcho("Yes, it passed.", ["Yes, it passed.", "The run took twelve minutes and every lane was green."], ENDED)).toBe(true);
+  });
+
   it("takes a short reply as the person's once the reading has ended unless it is the answer's end", () => {
     const choice = ["A안과 B안 중 어느 걸로 할까요?"];
     expect(isEcho("B안", choice, READS)).toBe(true);

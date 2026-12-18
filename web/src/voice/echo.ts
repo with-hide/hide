@@ -14,9 +14,10 @@ export const ECHO_SHARE = 0.5;
  * A phrase of fewer units than this, counting every word, or of fewer than `CONTENT_UNITS` once the common words are
  * left out, is short: a share of so few units says little, so it is judged by what it is. While the voice reads it is
  * the echo when it stands whole in what is read, or when more than half of its units are there (the engine may spell
- * one word of it another way, `세 개예요` for `3개예요`). Once the reading has ended it is the echo only when it is the
- * end of the answer just read, which the engine writes down after the voice stopped (`완료했어요.`, `Done`); a short reply
- * quoting a choice from the middle (`B안`) or reusing the answer's words is the person's.
+ * one word of it another way, `세 개예요` for `3개예요`). Once the reading has ended it is the echo only when it ends one
+ * of the sentences just read, which the engine may write down after the voice stopped, on a processor without a GPU
+ * several seconds late (`네, 맞아요.`, `완료했어요.`, `Done`); a short reply quoting from the middle of a sentence
+ * (`B안`) or reusing the answer's words is the person's.
  */
 export const SHORT_UNITS = 6;
 export const CONTENT_UNITS = 3;
@@ -59,7 +60,8 @@ export function isEcho(phrase: string, reading: readonly string[], reads: boolea
   const all = units(phrase, false);
   const content = units(phrase, true);
   if (all.length < SHORT_UNITS || content.length < CONTENT_UNITS) {
-    if (!reads) return read.endsWith(said);
+    // After the end: the close of any sentence read, where the voice paused and the engine cut its phrase.
+    if (!reads) return reading.some((_, at) => reading.slice(0, at + 1).map(letters).join("").endsWith(said));
     return read.includes(said) || share(content, new Set(units(reading.join(" "), true))) > ECHO_SHARE;
   }
   return share(content, new Set(units(reading.join(" "), true))) >= ECHO_SHARE;
