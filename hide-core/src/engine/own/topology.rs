@@ -1172,6 +1172,10 @@ impl Topology {
                             .as_ref()
                             .map(|program| program.name.clone()),
                         shell_foreground: pane.live.facts.shell_foreground,
+                        runs_no_agent: pane.live.facts.shell_foreground
+                            && listed.is_none()
+                            && pane.live.left.is_none()
+                            && !matches!(pane.restored, Some(Restored::Resume(_))),
                         agent_status: listed
                             .map_or(Status::Unknown, |agent| agent.live.status)
                             .screen(),
@@ -1863,6 +1867,13 @@ impl Topology {
     /// not the pane's any more and is saved as nothing, and the session
     /// names it until an agent shows in the pane (`ProjectionState::not_resumed`).
     /// Answers whether the pane is there to say it.
+    /// Lays what a look at the process of the agent that left `pane`
+    /// ([`agents::Left`]) answered; whether the pane now runs no agent.
+    pub(super) fn left_answered(&mut self, pane: &str, pid: u32, runs: Option<bool>) -> bool {
+        self.pane_mut(pane)
+            .is_ok_and(|held| held.live.left_answered(pid, runs))
+    }
+
     pub(super) fn not_resumed(&mut self, pane: &str, left: NotResumed) -> bool {
         self.restore_leaves(pane, Restored::NotResumed(left))
     }

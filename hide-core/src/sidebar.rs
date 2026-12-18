@@ -327,6 +327,10 @@ pub struct SessionPanePayload {
     /// The engine read the shell alone in the foreground of this pane.
     #[serde(skip)]
     pub(crate) shell_foreground: bool,
+    /// The engine reads the pane as its shell alone, running nothing of an
+    /// agent (`ProjectedPane::runs_no_agent`).
+    #[serde(skip)]
+    pub(crate) runs_no_agent: bool,
     pub pane_id: String,
     #[serde(default)]
     pub tokens: BTreeMap<String, Value>,
