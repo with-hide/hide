@@ -74,9 +74,9 @@ function hasRun(automation: AutoFacts): boolean {
   return automation.thread != null || automation.outcomes?.last != null || ranBefore(automation);
 }
 
-/** Runs its book keeps from before reports (S20): one made before one thread per automation. */
+/** Runs its book keeps from before reports (S20): one made before one thread per automation, which has no thread yet. */
 function ranBefore(automation: AutoFacts): boolean {
-  return automation.records?.some((record) => record.kind === "run") ?? false;
+  return automation.thread == null && (automation.records?.some((record) => record.kind === "run") ?? false);
 }
 
 /**
@@ -149,6 +149,7 @@ export function lastText(automation: AutoFacts, words: Words): string {
   const { t, language, zone, now } = words;
   if (automation.thread?.ask?.call) return t("autoCard.last.calling");
   if (automation.again_at_unix_ms != null) return t("autoCard.last.again", { when: whenText(automation.again_at_unix_ms, now, zone, language, t) });
+  if (automation.running && !automation.outcomes?.last) return t("automation.next.running");
   const last = automation.outcomes?.last;
   if (last) return t("autoCard.last.at", { note: last.note || outcomeText(last.outcome, t), when: whenText(last.at_unix_ms, now, zone, language, t) });
   if (ranBefore(automation)) return t("autoCard.last.update");

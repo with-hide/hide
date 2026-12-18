@@ -61,6 +61,8 @@ describe("the card's lines", () => {
     expect(lastText(facts({ outcomes: { last: { at_unix_ms: NOW, outcome: "found", note: "게시판 열림 · 미답변 3개" } } }), words)).toBe("게시판 열림 · 미답변 3개 · 오늘 00:00");
     expect(lastText(facts({ records: [{ kind: "run" }] }), words), "one made before reports (S20)").toBe("업데이트 뒤 아직 안 돌았어요");
     expect(lastText(facts(), words)).toBe("아직 안 돌았어요 · 첫 회차 오늘 09:00");
+    // Its first run since one thread per automation goes now: not one from before the update (seen on the candidate).
+    expect(lastText(facts({ running: true, thread: thread(), records: [{ kind: "run" }] }), words)).toBe("도는 중");
   });
 });
 
