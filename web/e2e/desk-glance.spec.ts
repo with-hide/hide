@@ -134,8 +134,10 @@ test("a session opened from the room stands in 파일 under a strip naming it wi
     await expect(strip).toHaveCount(0);
     await tab(page, "files");
     await expect(strip).toContainText("Agent one");
+    // Chosen by its tab, 파일 stays on its explorer once the session's ✕ takes it away.
     await strip.locator("[data-desk-panel-close]").click();
-    await expect(page.locator("[data-desk-files-empty]")).toBeVisible();
+    await expect(panel(page)).toHaveAttribute("data-room-panel", "files");
+    await expect(page.locator("[data-desk-files-explorer]")).toBeVisible();
   } finally {
     daemon.stop();
     engine.stop();
