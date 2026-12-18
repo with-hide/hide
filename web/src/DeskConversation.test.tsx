@@ -354,7 +354,7 @@ describe("a bot's lasting conversation", () => {
       // The keyboard reaching the dimmed box (a press on its words, Tab) gives it the cursor where it landed.
       await act(async () => input(SIDE).focus());
       expect([useUiStore.getState().deskRoom.box, find(`${CENTRE} [data-desk-composer-dimmed]`) !== null]).toEqual(["side", true]);
-      await press(`${SIDE} [data-desk-thread-close]`);
+      await press(`${SIDE} [data-desk-thread-back]`);
       expect(document.activeElement, "closed, the cursor is in the conversation").toBe(input(CENTRE));
       expect(box(threadBox(7))?.draft.text, "the thread's words stay for its next open").toBe("실제 사례로");
     });
@@ -408,7 +408,7 @@ describe("a bot's lasting conversation", () => {
       await type("[data-hide-bot-start]", "제목 세 개만 뽑아 줘");
       expect(find("[data-desk-line-draft='2'] [data-desk-line-words]")?.textContent).toBe("쓰던 말 · 제목 세 개만 뽑아 줘");
       // Closed and pressed again, the words are there; 지우기 lets it go.
-      await press("[data-hide-bot-start] [data-desk-thread-close]");
+      await press("[data-hide-bot-start] [data-desk-thread-back]");
       expect(find("[data-hide-bot-start]")).toBeNull();
       await press("[data-desk-line-draft='2'] [data-desk-line-open]");
       expect(input("[data-hide-bot-start]").textContent).toBe("제목 세 개만 뽑아 줘");
@@ -470,7 +470,7 @@ describe("a bot's lasting conversation", () => {
     it("drops an erased start on leaving even when its first answer was lost", async () => {
       await lostStart();
       await type(at, "");
-      await press(at + " [data-desk-thread-close]");
+      await press(at + " [data-desk-thread-back]");
       expect(box(startBox(START))).toBeUndefined();
       expect(find("[data-desk-line='7']")).not.toBeNull();
       await start();
@@ -989,7 +989,7 @@ describe("a bot's lasting conversation", () => {
     await settle();
     expect(input(SIDE)).not.toBeNull();
     expect(find(`${CENTRE} [data-desk-composer-frame]`)).toBeNull();
-    await press(`${SIDE} [data-desk-thread-close]`);
+    await press(`${SIDE} [data-desk-thread-back]`);
     expect(input(CENTRE).textContent).toBe("8분 안쪽으로");
   });
 });

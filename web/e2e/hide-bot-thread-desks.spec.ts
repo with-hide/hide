@@ -129,7 +129,7 @@ test("each thread keeps its own desk: a file opened in one stands only on its de
     // With no thread at the right the room's desk is the bot's conversation's, its own too: a file opened there stands on
     // it alone, and ⌘E folds and shows it (Q-11). The stack's bot has a conversation the threads were started from.
     const closedAt = frames.length;
-    await page.locator('[data-hide-bot-thread="1"] [data-desk-thread-close]').click();
+    await page.locator('[data-hide-bot-thread="1"] [data-desk-thread-back]').click();
     await expect(page.locator("[data-hide-bot-thread]")).toHaveCount(0);
     const conversation = `"path":"hide:desk/thread/${2 ** 52}"`;
     await expect.poll(() => frames.slice(closedAt).some((frame) => frame.includes(conversation))).toBe(true);

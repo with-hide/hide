@@ -128,9 +128,11 @@ test("a question from the small window joins the hotkey conversation, answers th
     // it in the 스레드 tab, which opens it with its picture (mission-168, frame 17).
     await expect(page.locator("[data-desk-line]")).toHaveCount(0);
     await page.locator('[data-desk-glance-part="outside"] [data-desk-outside-place="hotkey"] [data-desk-outside-open]').click();
-    const source = page.locator('[data-room-panel="threads"] [data-desk-outside-place="hotkey"]');
-    await expect(source).toContainText("Hide & Peek");
-    await source.locator("[data-desk-thread-row]").click();
+    const source = page.locator('[data-room-panel="threads"] [data-desk-threads-list] [data-desk-thread-row]');
+    await expect(page.locator("[data-desk-threads-filter]")).toHaveText("Hide & Peek");
+    await expect(source).toHaveCount(1);
+    await expect(source).toContainText("From Hide & Peek");
+    await source.click();
     const thread = page.locator("[data-hide-bot-thread]");
     await expect(thread).toContainText("What does this ask?");
     await expect(thread.locator('[data-desk-attachment-open="Slack · whole app.jpg"], [role="img"][aria-label="Slack · whole app.jpg"]')).toHaveCount(1);

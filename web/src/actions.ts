@@ -72,6 +72,7 @@ import {
   type Checkout,
   type DeskAgentId,
   type DeskBotFilter,
+  type DeskThreadsOpened,
   type DeskLocation,
   type EditorDocumentSnapshot,
   type EditorTabSnapshot,
@@ -107,7 +108,7 @@ import { threadRow } from "./deskThreads";
 import { boxOf, conversationBot, EMPTY_BOX, givenBack, type ThreadStart } from "./deskBoxes";
 import { conversationRow } from "./talkLines";
 import { deskThreadNow } from "./deskFront";
-import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, closeOutside, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type OutsideListing, type PanelTab, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
+import { DEFAULT_BOT, clearFromList, forgetFromList, showViews, toggleLeft, closeThread, closeSettings, closePage, closeAutomation, leaveThreadsList, leftSession, hideDesk, openConversation, openSession as openDeskSession, openStart, openThread as openDeskThread, openOutside, showPanel, selectTab, showStart, enterBox, type TalkSide, showDesk, tabFor, toggleExpanded as toggleDeskExpanded, toggleWide, toggleExplorer as toggleDeskExplorer, toggleTerminal as toggleDeskTerminal, toggleProjectFiles, openSettings as openDeskSettings, openPage, toTop, type GlancePage, type PanelTab, type ThreadsListPlace, openAutomationSide, editAutomationOver, deskFindPlace, sameDeskFind, type BotSettingsOpen, type DeskFind } from "./deskRoom";
 import { focusedPlace } from "./escapeStops";
 import { deskOpenSend, deskTabCount, deskViewAt, deskViewOf, deskWorkspaceOf, DESK_SCREEN, isDeskWorkspace, type DeskOpen, type DeskOpenOptions } from "./deskDesk";
 import { useShellStore } from "./store";
@@ -3164,6 +3165,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_lane", payload: { bot_filter: { bot, filter } } });
     },
 
+    /** Where a room's 스레드 tab takes its threads from (`거르기 › 어디서 연 스레드`, mission-168 T1), or every place; kept per bot by the core. */
+    deskBotOpened(bot: string, opened: DeskThreadsOpened | null) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bot_opened: { bot, opened } } });
+    },
+
     /** `모두 읽음으로 표시` on a bot's tile (B12): every thread of that bot read, in one event. */
     deskBotSeen(bot: string) {
       dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { bot } });
@@ -3312,14 +3318,19 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       ui().setDeskRoom((room) => selectTab(room, tab));
     },
 
-    /** 개요's `바깥에서 온 대화`: a place's row or `모두 n` lists that talk in the 스레드 tab (design.md settled 4). */
-    deskOpenOutside(listing: OutsideListing) {
-      ui().setDeskRoom((room) => openOutside(room, listing));
+    /**
+     * 개요's `바깥에서 온 대화` (design.md settled 4): a place's row or `모두 n` lists that talk in the 스레드 tab, the tab's
+     * `거르기` kept on it by the core (`deskBotOpened`) and its project filter let go, so every thread from there stands.
+     */
+    deskOpenOutside(bot: string, opened: DeskThreadsOpened) {
+      this.deskBotOpened(bot, opened);
+      this.deskBotFilter(bot, null);
+      ui().setDeskRoom(openOutside);
     },
 
-    /** The `‹` over the talk from outside in the 스레드 tab: its list holds the room's threads again. */
-    deskOutsideBack() {
-      ui().setDeskRoom(closeOutside);
+    /** Where the 스레드 tab's list was left as a thread opens over it or another tab comes in front (frame 20). */
+    deskThreadsListLeave(place: ThreadsListPlace) {
+      ui().setDeskRoom((room) => leaveThreadsList(room, place));
     },
 
     /** The automation's detail `‹` in the 자동화 tab, or its automation gone: its cards stand again. */

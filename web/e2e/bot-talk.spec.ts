@@ -166,7 +166,7 @@ test("a thread pressed on its line opens at the right with the conversation's bo
     await page.keyboard.type("제목 세 개만 뽑아 줘");
     await expect(message.locator("[data-desk-line-draft] [data-desk-line-words]")).toContainText("제목 세 개만 뽑아 줘");
     await screenshot(page, "bot-talk-07");
-    await start.locator("[data-desk-thread-close]").click();
+    await start.locator("[data-desk-thread-back]").click();
     await expect(start).toHaveCount(0);
     await expect(message.locator("[data-desk-line-draft]")).toBeVisible();
 

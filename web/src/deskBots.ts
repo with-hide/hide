@@ -13,7 +13,7 @@ import { DIGITS, type Digit } from "./shortcuts";
 import type { DeskBotEdit } from "./deskThreadCall";
 import { botWorking, type Notices } from "./notices";
 import type { SnapshotRest } from "./snapshot";
-import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
+import type { DeskAgentId, DeskBot, DeskBotFilter, DeskBotLook, DeskThreadsOpened, DeskBotPart, DeskBotThreads, DeskJob, DeskJobsSection, DeskSection, DeskThreadProject, DeskThreadRow, DeskThreadsSection } from "./snapshot";
 
 const NO_BOTS: readonly DeskBot[] = [];
 
@@ -92,6 +92,31 @@ export function passesFilter(row: Pick<DeskThreadRow, "projects">, filter: DeskB
   if (filter === null) return true;
   const projects = row.projects ?? [];
   return filter.kind === "no_project" ? projects.length === 0 : projects.some((project) => project.id === filter.id);
+}
+
+/** How many threads the 스레드 tab lists with nothing picked: every one, from a core that counts by where each was opened, else those started in Hide; none before either. */
+export function threadCount(own: Pick<DeskBotThreads, "listed" | "opened"> | null): number | null {
+  if (own?.opened) return own.opened.room + own.opened.automation + own.opened.outside;
+  return own?.listed ?? null;
+}
+
+/**
+ * Whether a row was opened as `opened` says (mission-168 T1, `거르기 › 어디서 연 스레드`), as the core's `threads` read
+ * judges it (`opened_in` in `hide-core/src/runtime/desk/thread_call.rs`): in the room by the operator or the bot, by an
+ * automation, from outside, or in one place outside, a connection by its id and a program by its name; none takes every
+ * one.
+ */
+export function openedIn(row: Pick<DeskThreadRow, "source" | "opener">, opened: DeskThreadsOpened | null): boolean {
+  const outside = row.source !== undefined && row.source !== null;
+  const automation = row.opener.kind === "automation";
+  if (opened === null) return true;
+  if (opened.kind === "room") return !outside && !automation;
+  if (opened.kind === "automation") return !outside && automation;
+  if (opened.kind !== "place") return outside;
+  if (row.source !== opened.place) return false;
+  if (opened.place === "connection") return row.opener.kind === "connection" && row.opener.id === opened.id;
+  if (opened.place === "program") return row.opener.kind === "operator" && row.opener.from === opened.name;
+  return true;
 }
 
 /**

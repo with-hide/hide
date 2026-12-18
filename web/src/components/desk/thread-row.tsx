@@ -20,6 +20,7 @@ import { ThreadFace, useFaceAction, useThreadFacts, type FaceAction, type Thread
 import { talkAbout } from "../../ask/ask";
 import { ThreadMark } from "./thread-mark";
 import { AgentMark } from "../../AgentMark";
+import { placeName } from "./glance-connections";
 import { threadRowMenu, type ThreadRowAction } from "./thread-row-menu";
 
 /** The line of a thread a find's words stand in, and the words, lit in it. */
@@ -90,12 +91,24 @@ export function ThreadRow({ thread, row, ask: asked = null, jobs, numbered = tru
   return <HeldRow row={row} ask={ask} live={live} resting={resting} mission={mission} jobs={jobs} numbered={numbered} found={found} projects={projects} presses={presses} />;
 }
 
+/**
+ * A row's line led by where its thread was opened when that is not the room (mission-168 frame 11): `Hermes에서 · …` for
+ * talk from outside, the hotkey's and a terminal's by those names, and `자동화가 열었어요 · …` for an automation's. A line
+ * that shows the turn its agent runs keeps the turn alone.
+ */
+function openedWords(row: DeskThreadRow, words: LineWords, t: ReturnType<typeof useInterfaceTranslation>["t"]): LineWords {
+  if (words.turn !== null || row.source === "conversation") return words;
+  const named = row.opener.kind === "connection" ? row.opener.name : row.opener.kind === "operator" ? row.opener.from : undefined;
+  const from = row.source ? t("desk.row.from", { place: placeName({ place: row.source, name: named }, t) }) : row.opener.kind === "automation" ? t("desk.row.byAutomation") : null;
+  return from === null ? words : { ...words, text: words.text ? `${from} · ${words.text}` : from };
+}
+
 /** The row of a thread the window holds. */
 function HeldRow({ row, ask, live, resting, mission, jobs, numbered, found, projects, presses }: ThreadFacts & { row: DeskThreadRow; mission: Mission | null; jobs: Readonly<Record<string, DeskJob>>; numbered: boolean; found: ThreadRowFound | null; projects?: readonly DeskThreadProject[]; presses: ThreadRowPresses }) {
   const { t } = useInterfaceTranslation();
   const thread = row.number;
   const action = useFaceAction(row, presses);
-  const words = rowWords(row, { live, ask, resting, mission, agent: agentProductName(row.agent) ?? "", jobs }, t);
+  const words = openedWords(row, rowWords(row, { live, ask, resting, mission, agent: agentProductName(row.agent) ?? "", jobs }, t), t);
   return (
     <EntryContextMenu label={t("deskBots.row.menu")} title={row.title} items={() => threadRowMenu(row, t)} onSelect={(picked) => presses.onMenu(row, picked)} data-desk-thread-menu={String(thread)}>
       <ThreadRowView

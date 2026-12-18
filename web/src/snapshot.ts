@@ -6,7 +6,7 @@ import type { ProjectSettings, ProjectSettingsWrite } from "./projectSettings";
 // layout. Every selector is a lookup: the snapshot carries every tab's layout,
 // so a tab switch never draws a waiting state (PRD S2 B3).
 
-import type { AgentLogoMode, DeskMentionThread, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadsPage as WireThreadsPage, DeskOutsidePlace, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
+import type { AgentLogoMode, DeskMentionThread, DeskThreadHeadFlags, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadsPage as WireThreadsPage, DeskThreadsRead, DeskOutsidePlace, LinkOpen, PaneTurnRowMode, ThreadSource, UsagePreferences } from "./generated/hided-ws";
 
 export type { DeskOutsidePlace, DeskThreadHit, DeskThreadSpot, DeskThreadsRead, DeskThreadsSearch, DeskThreadOpener, DeskThreadOrigin, DeskThreadPlace, DeskThreadStart, ThreadSource } from "./generated/hided-ws";
 
@@ -3790,6 +3790,8 @@ export type DeskLane = {
   bots_folded?: boolean;
   /** Each bot room's project filter, by bot id (B11); a bot with none shows every project. */
   bot_filters?: Record<string, DeskBotFilter>;
+  /** Where each bot room's 스레드 tab takes its threads from (mission-168 T1, `거르기 › 어디서 연 스레드`), by bot id; a bot with none lists every one. */
+  bot_opened?: Record<string, DeskThreadsOpened>;
 };
 /** The mission a Conductor job runs, as its `미션 k/n` chip (B34). */
 /** What of an open mission waits on the operator, as every mission chip marks it: its decision, or a node raised to the operator (a stall among them). */
@@ -4077,7 +4079,7 @@ export type DeskThreadCounts = { asking: number; reads: number; active: number }
  * One bot's threads over all of them (B2, B7): its tile's dots, its room's head and 개요's groups
  * (`counts`) and its 개요's parts, which the core composes from every thread of the bot (absent from a core before them).
  */
-export type DeskBotThreads = { bot: string; desk?: number; rows_rev?: number; conversation?: DeskThreadRow | null; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number; /** How many threads `모든 스레드` lists, every one started in Hide; a core that sends it takes `threads` (contract B20). */ listed?: number; /** Where talk from outside came from (`외부 대화`, contract B17), its hotkey first, then the one that moved last first. */ outside?: DeskOutsidePlace[]; outside_more?: number; /** A thread from outside has an answer not read yet; it counts in no group but 내 차례 (`counts`), so 외부 대화's line says it. */ outside_unread?: boolean };
+export type DeskBotThreads = { bot: string; desk?: number; rows_rev?: number; conversation?: DeskThreadRow | null; unread: boolean; turn: boolean; counts: DeskThreadCounts; more: boolean; parts?: DeskBotPart[]; parts_more?: number; /** How many threads it started in Hide, the room's and automations'; a core that sends it takes `threads` (contract B20). */ listed?: number; /** Its threads by where each was opened, as the 스레드 tab's `거르기` counts them; absent from a core before it. */ opened?: DeskOpenedCounts; /** Where talk from outside came from (`외부 대화`, contract B17), its hotkey first, then the one that moved last first. */ outside?: DeskOutsidePlace[]; outside_more?: number; /** A thread from outside has an answer not read yet; it counts in no group but 내 차례 (`counts`), so 외부 대화's line says it. */ outside_unread?: boolean };
 
 /**
  * A project a thread worked in as every screen names it (operator 2026-12-04, drawing ⑫): the catalog's name while
@@ -4098,6 +4100,10 @@ export type DeskBotPart = { project: DeskThreadProject | null; start: boolean; t
 
 /** What a bot room's list shows (B11): one registered project's threads, or the threads that went to none. */
 export type DeskBotFilter = { kind: "project"; id: string } | { kind: "no_project" };
+/** Where a thread was opened (`거르기 › 어디서 연 스레드`): in the room, by an automation, from outside, or in one place outside as `DeskOutsidePlace` names it. */
+export type DeskThreadsOpened = NonNullable<DeskThreadsRead["opened"]>;
+/** A bot's threads by where each was opened (`desk_threads.bots[].opened`): the hotkey's conversations count as outside. */
+export type DeskOpenedCounts = { room: number; automation: number; outside: number };
 
 /**
  * The `desk_view` rest section (PRD desk-own-desk D-01, D-02): Hide Bot's desk in front, the room's own or a

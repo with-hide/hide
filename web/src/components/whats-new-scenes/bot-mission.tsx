@@ -163,9 +163,10 @@ export function BotMissionScene({ at }: SceneProps) {
       <ThreadHead
         thread={THREAD}
         title={told.title}
+        row={null}
         workspace={null}
-        files={null}
-        onClose={noop}
+        more={null}
+        onBack={noop}
         panel={<ThreadPanelToggle open={false} count={at >= STARTED ? 1 : 0} asks={asking} unseen={false} chord={null} onToggle={noop} />}
         chips={chip ? <span key={done ? "done" : "running"} className="wns-pop flex min-w-0" data-scene-chip={`${doneAt(at)}/${STEPS}`}>{chip}</span> : null}
       />

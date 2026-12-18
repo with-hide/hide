@@ -8,7 +8,7 @@
 
 import { livePane } from "./desk";
 import type { ThreadStart } from "./deskBoxes";
-import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput, DeskOutsidePlace } from "./snapshot";
+import type { BotConversation, DeskBotSide, DeskMoved, DeskOutput } from "./snapshot";
 import { absolutePathRoot, fileAddressPath, normalize, underFolder } from "./terminalLinks";
 
 /** The session the left shows: its pane, and whether it shows its terminal (`터미널 ⌘J`) in place of its conversation. */
@@ -115,10 +115,11 @@ export type DeskRoomWindow = {
    */
   shelf: { thread: number | null; start: ThreadStart | null } | null;
   /**
-   * The talk from outside the 스레드 tab lists (개요's `바깥에서 온 대화`, design.md settled 4): one place's, `all` of it,
-   * or null for the room's threads.
+   * Where the 스레드 tab's list was left (mission-168 T1, frame 20): its words and its scroll, which it comes back to when
+   * `‹` closes a thread over it or its tab comes in front again; another room's starts at its top. What it lists, its
+   * filters, the core keeps per bot.
    */
-  outside: OutsideListing | null;
+  threadsList: ThreadsListPlace;
   /** The page of 개요 that stands in its tab (`최근 7일`); null for 개요 itself. Its `‹` and leaving the room close it. */
   page: GlancePage | null;
   /** Grows with each press of the head's counts (contract B19), which brings 개요 to its top wherever it was scrolled to. */
@@ -148,8 +149,11 @@ export type GlancePage = "week";
 export const PANEL_TABS = ["overview", "threads", "files", "automations"] as const;
 export type PanelTab = (typeof PANEL_TABS)[number];
 
-/** The talk from outside the 스레드 tab lists: every place's, or one place's, named as the core names it. */
-export type OutsideListing = "all" | Pick<DeskOutsidePlace, "place" | "id" | "name">;
+/** Where the 스레드 tab's list was left: the words it finds and how far it was scrolled. */
+export type ThreadsListPlace = { find: string; scroll: number };
+
+/** The 스레드 tab's list at its top, finding nothing. */
+export const LIST_TOP: ThreadsListPlace = { find: "", scroll: 0 };
 
 /**
  * What a press opens in the right panel, by kind (design.md, Where a press opens): a thread or a new thread, the talk from
@@ -185,7 +189,7 @@ export type KeptPick = { thread: number | null; project: string };
 export const DEFAULT_BOT = "hide";
 
 /** A bot's room as it starts, or as another bot's room finds it: 개요 in front, nothing set aside, nothing open in a tab. */
-const ROOM_FRESH = { tab: "overview", shelf: null, outside: null, page: null, automation: null, settings: null, shown: false, wide: false } as const;
+const ROOM_FRESH = { tab: "overview", shelf: null, threadsList: LIST_TOP, page: null, automation: null, settings: null, shown: false, wide: false } as const;
 
 export const DESK_ROOM_CLOSED: DeskRoomWindow = { bot: DEFAULT_BOT, thread: null, start: null, left: null, answer: null, box: "centre", boxes: {}, keyboard: "centre", seek: null, kept: [], picks: [], top: 0, editing: null, ...ROOM_FRESH };
 
@@ -421,7 +425,7 @@ export function openThread(room: DeskRoomWindow, thread: number, bot: string = r
   const seek = options.item === undefined ? null : { thread, item: options.item, ...(options.exact ? { exact: true as const } : {}) };
   const here = room.thread === thread && room.bot === bot && room.settings === null;
   const fresh = roomOf(room, bot);
-  const next = here ? { ...room, seek: seek ?? room.seek, shown: true } : withLeft(fresh, { ...fresh, ...RIGHT_CLEARED, tab: tabFor("thread"), shelf: null, outside: null, thread, seek, box: room.bot === bot ? room.box : (room.boxes[bot] ?? "centre") });
+  const next = here ? { ...room, seek: seek ?? room.seek, shown: true } : withLeft(fresh, { ...fresh, ...RIGHT_CLEARED, tab: tabFor("thread"), shelf: null, thread, seek, box: room.bot === bot ? room.box : (room.boxes[bot] ?? "centre") });
   return reply ? inBox(next, "side", true) : next;
 }
 
@@ -763,15 +767,15 @@ export function toTop(room: DeskRoomWindow): DeskRoomWindow {
 
 /**
  * 개요's `바깥에서 온 대화` pressed (design.md settled 4): a place's row, or `모두 n`, lists that talk in the 스레드 tab, a
- * thread open there going back to the list.
+ * thread open there going back to the list at its top; the filter that picks the talk is the core's (`deskBotOpened`).
  */
-export function openOutside(room: DeskRoomWindow, outside: OutsideListing): DeskRoomWindow {
-  return { ...closeThread(toTab(room, tabFor("outside"))), outside, shown: true };
+export function openOutside(room: DeskRoomWindow): DeskRoomWindow {
+  return { ...closeThread(toTab(room, tabFor("outside"))), threadsList: LIST_TOP, shown: true };
 }
 
-/** The 스레드 tab's list back on the room's own threads, the talk from outside no longer picked. */
-export function closeOutside(room: DeskRoomWindow): DeskRoomWindow {
-  return room.outside === null ? room : { ...room, outside: null };
+/** Where the 스레드 tab's list is left, as it leaves the screen. */
+export function leaveThreadsList(room: DeskRoomWindow, place: ThreadsListPlace): DeskRoomWindow {
+  return room.threadsList.find === place.find && room.threadsList.scroll === place.scroll ? room : { ...room, threadsList: place };
 }
 
 /**
@@ -824,7 +828,7 @@ export function showPanel(room: DeskRoomWindow, shown: boolean): DeskRoomWindow 
  */
 export function leaveRoom(was: DeskRoomWindow): DeskRoomWindow {
   const room = closeSettings(was);
-  return { ...room, left: null, answer: null, keyboard: sideTalks(room) ? room.box : "centre", seek: null, kept: [], picks: [], page: null, top: 0, outside: null, automation: null, editing: null };
+  return { ...room, left: null, answer: null, keyboard: sideTalks(room) ? room.box : "centre", seek: null, kept: [], picks: [], page: null, top: 0, automation: null, editing: null };
 }
 
 /**

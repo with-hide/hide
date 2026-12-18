@@ -4,21 +4,23 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Actions } from "../../actions";
 import type { DeskThreadCall } from "../../deskThreadCall";
-import type { DeskBotFilter, DeskThreadRow, DeskThreadsPage, DeskThreadsRead } from "../../snapshot";
+import type { DeskBotFilter, DeskThreadRow, DeskThreadsOpened, DeskThreadsPage, DeskThreadsRead } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { TooltipProvider } from "../ui/tooltip";
-import { AllThreads } from "./all-threads";
+import { ThreadsList } from "./threads-list";
 
-// Contract B20 and drawing 10: every thread of the bot, the one that moved last first under its day, 50 at a time; found
-// by title, words written in it or #n, or kept to one project. The core's answers are given here as it answers
-// `threads`; what the section carries is never asked for again.
+// Mission-168 T1 (Doop frame 11), contract B20: every thread of the bot, in `진행 중` and `끝남`, the one that moved last
+// first, 50 at a time; found by title, words written in it or #n, or kept to where it was opened and one project. The
+// core's answers are given here as it answers `threads`, one read per group; what the section carries is never asked
+// for again. The groups' reads go side by side, so a test's answer is the `끝남` read's, the `진행 중` one finding none.
 
 const calls = vi.hoisted(() => ({ made: [] as unknown[], answer: (call: unknown): unknown => call }));
 vi.mock("../../deskThreadCall", async (load) => ({
   ...(await load<typeof import("../../deskThreadCall")>()),
   callDeskThreads: (call: unknown) => {
     calls.made.push(call);
-    return Promise.resolve(calls.answer(call));
+    const read = (call as { threads?: DeskThreadsRead }).threads;
+    return Promise.resolve(read?.ongoing === true ? { ok: true, value: { rows: [], hits: [], next: null, rev: 1, unreadable: [] } } : calls.answer(call));
   },
 }));
 
@@ -34,21 +36,26 @@ const row = (number: number, hours: number, extra: Partial<DeskThreadRow> = {}):
 let root: Root;
 let opened: unknown[][];
 let filters: unknown[][];
+let left: unknown[];
 const presses = { onOpen: (thread: number) => void opened.push([thread]), onMenu: () => undefined };
-const actions = { openDeskThread: (...given: unknown[]) => void opened.push(given), deskBotFilter: (...given: unknown[]) => void filters.push(given) } as unknown as Actions;
+const actions = { openDeskThread: (...given: unknown[]) => void opened.push(given), deskBotFilter: (...given: unknown[]) => void filters.push(["filter", ...given]), deskBotOpened: (...given: unknown[]) => void filters.push(["opened", ...given]) } as unknown as Actions;
 
-const section = (rows: DeskThreadRow[], { more = false, rev = 1, sweep = 0, filter = null, listed = 44 }: { more?: boolean; rev?: number; sweep?: number; filter?: DeskBotFilter | null; listed?: number | null } = {}) => act(async () => useShellStore.setState({
-  desk: { lane: { bot_filters: filter ? { b1: filter } : {} }, bots: [{ id: "b1", name: "마케팅", project: { id: START.id, name: START.label, gone: false } }] } as never,
+const section = (rows: DeskThreadRow[], { more = false, rev = 1, sweep = 0, filter = null, opened: from = null, going = [], sources = [], listed = 44 }: { more?: boolean; rev?: number; sweep?: number; filter?: DeskBotFilter | null; opened?: DeskThreadsOpened | null; going?: number[]; sources?: DeskThreadRow[]; listed?: number | null } = {}) => act(async () => useShellStore.setState({
+  desk: { lane: { bot_filters: filter ? { b1: filter } : {}, bot_opened: from ? { b1: from } : {} }, bots: [{ id: "b1", name: "마케팅", project: { id: START.id, name: START.label, gone: false } }] } as never,
   deskThreads: {
-    rows, live_rows: [], asks: [], resting: [], sweep_rev: sweep,
-    bots: [{ bot: "b1", rows_rev: rev, more, ...(listed === null ? {} : { listed }), parts: [{ project: START, start: true, threads: 40, recent: [] }, { project: null, start: false, threads: 4, recent: [] }] }],
+    rows, live_rows: [], sources, asks: [], resting: [], sweep_rev: sweep, asking: [], reads: going, active: [],
+    bots: [{
+      bot: "b1", rows_rev: rev, more, ...(listed === null ? {} : { listed, opened: { room: 36, automation: 2, outside: 5 } }),
+      outside: [{ place: "connection", id: "c", name: "Hermes", threads: 3, last_at_unix_ms: 1 }, { place: "hotkey", threads: 2, last_at_unix_ms: 1 }],
+      parts: [{ project: START, start: true, threads: 40, recent: [] }, { project: null, start: false, threads: 4, recent: [] }],
+    }],
   } as never,
 }));
-const render = () => act(async () => root.render(<TooltipProvider><AllThreads bot="b1" jobs={{}} presses={presses} actions={actions} /></TooltipProvider>));
+const render = (kept = { find: "", scroll: 0 }) => act(async () => root.render(<TooltipProvider><ThreadsList bot="b1" jobs={{}} presses={presses} actions={actions} kept={kept} onLeave={(place) => void left.push(place)} /></TooltipProvider>));
 const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)];
 const listed = () => all("[data-desk-thread-row]").map((one) => Number(one.dataset.deskThreadRow));
-const days = () => all("[data-desk-threads-day]").map((day) => [day.getAttribute("aria-label"), day.querySelector("[data-desk-glance-group-count]")?.textContent ?? null]);
+const groups = () => all("[data-desk-threads-group]").map((group) => [group.getAttribute("aria-label"), group.querySelector("[data-desk-glance-group-count]")?.textContent ?? null]);
 const type = async (words: string) => {
   const field = document.body.querySelector<HTMLInputElement>("[data-desk-threads-find]")!;
   await act(async () => {
@@ -57,7 +64,8 @@ const type = async (words: string) => {
   });
   await settle(250);
 };
-const reads = () => calls.made.flatMap((call) => ("threads" in (call as object) ? [(call as Extract<DeskThreadCall, { threads: unknown }>).threads] : []));
+/** The `끝남` group's reads, whose answers a test gives. */
+const reads = () => calls.made.flatMap((call) => ("threads" in (call as object) && (call as Extract<DeskThreadCall, { threads: unknown }>).threads.ongoing === false ? [(call as Extract<DeskThreadCall, { threads: unknown }>).threads] : []));
 const spotOf = (one: DeskThreadRow) => ({ at_unix_ms: one.last_at_unix_ms, thread: one.number });
 const page = (rows: DeskThreadRow[], extra: Partial<DeskThreadsPage> = {}) => ({ ok: true, value: { rows, hits: [], next: null, rev: 1, unreadable: [], ...extra } });
 /** The calls that end a search under way, apart from the reads. */
@@ -73,6 +81,7 @@ beforeEach(() => {
   root = createRoot(host);
   opened = [];
   filters = [];
+  left = [];
   calls.made.length = 0;
   calls.answer = () => { throw new Error("nothing is asked"); };
 });
@@ -84,13 +93,17 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it("lists what the section holds under the day each last moved, newest first, without asking the core, and never an outside thread", async () => {
-  await section([row(1, 1), row(2, 30), row(3, 3, { projects: [START, APP] }), row(4, 80), row(5, 0.5, { source: "connection", opener: { kind: "connection", id: "c", name: "Hermes" } }), row(6, 2, { bot: "other" })]);
+it("lists what the section holds in what goes on and what is over, newest first, without asking the core, the outside threads and the hotkey's talk among them", async () => {
+  const hermes = row(5, 0.5, { source: "connection", opener: { kind: "connection", id: "c", name: "Hermes" } });
+  const peek = row(7, 40, { source: "hotkey" });
+  await section([row(1, 1), row(2, 30), row(3, 3, { projects: [START, APP] }), row(4, 80), hermes, row(6, 2, { bot: "other" })], { going: [3], sources: [peek] });
   await render();
-  expect(days()).toEqual([["Today", "2"], ["Yesterday", "1"], ["December 12", "1"]]);
-  expect(listed()).toEqual([1, 3, 2, 4]);
-  expect(all("[data-desk-thread-row-number]").map((one) => one.textContent)).toEqual(["#1", "#3", "#2", "#4"]);
-  expect(all("[data-desk-thread-row-end]").map((end) => end.textContent)).toEqual(["1h", "3h", "Yesterday", "Dec 12"]);
+  expect(groups()).toEqual([["In progress", "1"], ["Done", "5"]]);
+  expect(listed()).toEqual([3, 5, 1, 2, 7, 4]);
+  expect(all("[data-desk-thread-row-number]").map((one) => one.textContent)).toEqual(["#3", "#5", "#1", "#2", "#4"]);
+  expect(all("[data-desk-thread-row-end]").map((end) => end.textContent)).toEqual(["3h", "30m", "1h", "Yesterday", "Dec 13", "Dec 12"]);
+  // Where a thread from outside came from leads its line (frame 11).
+  expect(all("[data-desk-thread-row='5'] [data-desk-thread-row-words], [data-desk-thread-row='7'] [data-desk-thread-row-words]").map((one) => one.textContent)).toEqual(["From Hermes · 답 5", "From Hide & Peek · 답 7"]);
   // Inventory Q-21: a thread names the projects it worked in besides its bot's start folder, here alone.
   expect(all("[data-desk-thread-row-projects]").map((one) => one.textContent)).toEqual(["hide-app"]);
   await act(async () => document.body.querySelector<HTMLElement>("[data-desk-thread-row='3'] [data-desk-thread-row-open]")!.click());
@@ -108,7 +121,7 @@ it("keeps working time live across midnight while a finished thread turns to yes
   expect(times()).toEqual(["2m", "Yesterday"]);
 });
 
-it("reads the rest 50 at a time as the list nears its end, counting a day only once it is whole", async () => {
+it("reads the rest 50 at a time as the list nears its end, counting a group only once it is whole", async () => {
   const everyone = Array.from({ length: 120 }, (_, at) => row(200 - at, at + 1));
   // A thread opened long ago that moved just now is past the section's rows, so only the core can place it.
   const old = row(1, 0.2);
@@ -127,16 +140,16 @@ it("reads the rest 50 at a time as the list nears its end, counting a day only o
     await render();
     await settle();
     expect(listed()).toEqual(order.slice(0, 50).map((one) => one.number));
-    expect(days().at(-1)![1], "the last day goes on past what was read").toBeNull();
+    expect(groups().at(-1)![1], "the group goes on past what was read").toBeNull();
     const box = document.body.querySelector<HTMLElement>("[data-desk-glance-page-scroll]")!;
     const toEnd = async () => { await act(async () => { box.scrollTop = 4_400; box.dispatchEvent(new Event("scroll", { bubbles: true })); box.scrollTop = 0; }); await settle(); };
     await toEnd();
     expect(listed()).toHaveLength(100);
     await toEnd();
     expect(listed()).toEqual(order.map((one) => one.number));
-    expect(days().every(([, count]) => count !== null)).toBe(true);
+    expect(groups().every(([, count]) => count !== null)).toBe(true);
     await toEnd();
-    expect(reads().map((read) => [read.bot, read.place, read.from?.thread ?? null])).toEqual([["b1", "room", null], ["b1", "room", order[49]!.number], ["b1", "room", order[99]!.number]]);
+    expect(reads().map((read) => [read.bot, read.place, read.from?.thread ?? null])).toEqual([["b1", "all", null], ["b1", "all", order[49]!.number], ["b1", "all", order[99]!.number]]);
 
     // A row the section holds moves at once; one only a page brought is read again once a thread of the bot moved.
     order[110] = { ...order[110]!, title: "새 이름", rev: 2 };
@@ -163,7 +176,7 @@ it("finds a thread by the words written in it, asking on until the core read eve
   };
   await type("썸네일");
   expect([listed(), document.body.querySelector("[data-desk-threads-state]")?.textContent]).toEqual([[2], "Searching…"]);
-  expect(reads()).toEqual([{ bot: "b1", place: "room", filter: null, find: "썸네일", from: null, search: { list: expect.any(String), turn: 1 } }, { bot: "b1", place: "room", filter: null, find: "썸네일", from: { at_unix_ms: 9, thread: 9, part: 3 }, search: reads()[0]!.search }]);
+  expect(reads()).toEqual([{ bot: "b1", place: "all", filter: null, ongoing: false, find: "썸네일", from: null, search: { list: expect.any(String), turn: 1 } }, { bot: "b1", place: "all", filter: null, ongoing: false, find: "썸네일", from: { at_unix_ms: 9, thread: 9, part: 3 }, search: reads()[0]!.search }]);
   await act(async () => answer(page([found], { hits: [{ thread: 40, item: 17, text: "지난 썸네일은 글자가 작았어요" }] })));
   await settle();
   expect([listed(), document.body.querySelector("[data-desk-threads-state]")]).toEqual([[2, 40], null]);
@@ -192,20 +205,60 @@ it("drops the answer to words changed since, says when nothing matches, and clea
   expect([listed(), document.activeElement?.getAttribute("data-desk-threads-find")]).toEqual([[1, 2], "true"]);
 });
 
-it("keeps one project's threads by the chip picked, the core's filter, its number the threads it lists", async () => {
-  const rows = [row(1, 1), row(2, 2, { projects: [] })];
+const openFilter = () => act(async () => document.body.querySelector("[data-desk-threads-filter]")!.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 })));
+const items = (mark: string) => all(`[data-desk-threads-${mark}]`).map((item) => [item.textContent, item.getAttribute("data-state")]);
+
+it("picks where the threads were opened and one project from 거르기, each the core's to keep, with how many each holds", async () => {
+  const rows = [row(1, 1), row(2, 2, { projects: [] }), row(3, 3, { opener: { kind: "automation", id: "a", name: "새 댓글", day: "12-18" } })];
   await section(rows);
   await render();
-  const chips = () => all("[data-desk-threads-filter] button");
-  expect(chips().map((chip) => [chip.textContent, chip.dataset.state])).toEqual([["All44", "on"], ["video-studio40", "off"], ["No project4", "off"]]);
-  await act(async () => chips()[2]!.click());
-  expect(filters).toEqual([["b1", { kind: "no_project" }]]);
-  await section(rows, { filter: { kind: "no_project" } });
-  expect([listed(), chips().map((chip) => chip.dataset.state)]).toEqual([[2], ["off", "off", "on"]]);
-  await section([rows[0]!], { filter: { kind: "no_project" } });
-  expect(document.body.querySelector("[data-desk-threads-empty='filter']")?.textContent).toBe("No thread of this project hereShow all projects");
+  expect(document.body.querySelector("[data-desk-threads-filter]")?.textContent).toBe("All");
+  await openFilter();
+  expect(items("opened")).toEqual([["All43", "checked"], ["In this room36", "unchecked"], ["Automations2", "unchecked"], ["Outside talk (Hermes, Hide & Peek)5", "unchecked"]]);
+  expect(items("project")).toEqual([["All projects", "checked"], ["video-studio40", "unchecked"], ["No project4", "unchecked"]]);
+  await act(async () => document.body.querySelector<HTMLElement>("[data-desk-threads-opened='automation']")!.click());
+  expect(filters).toEqual([["opened", "b1", { kind: "automation" }]]);
+  await section(rows, { opened: { kind: "automation" } });
+  expect([listed(), document.body.querySelector("[data-desk-threads-filter]")?.textContent]).toEqual([[3], "Automations"]);
+  await openFilter();
+  await act(async () => document.body.querySelector<HTMLElement>("[data-desk-threads-project='none']")!.click());
+  expect(filters.at(-1)).toEqual(["filter", "b1", { kind: "no_project" }]);
+  // Both narrow the list, and its button names both.
+  await section(rows, { opened: { kind: "room" }, filter: { kind: "no_project" } });
+  expect([listed(), document.body.querySelector("[data-desk-threads-filter]")?.textContent]).toEqual([[2], "In this room · No project"]);
+  await section([rows[0]!], { opened: { kind: "room" }, filter: { kind: "no_project" } });
+  expect(document.body.querySelector("[data-desk-threads-empty='filter']")?.textContent).toBe("No thread matches the filterShow every thread");
   await act(async () => document.body.querySelector<HTMLElement>("[data-desk-threads-clear]")!.click());
-  expect(filters.at(-1)).toEqual(["b1", null]);
+  expect(filters.slice(-2)).toEqual([["filter", "b1", null], ["opened", "b1", null]]);
+});
+
+it("names one place outside 개요 picked in 거르기, and lists only what came from there", async () => {
+  const hermes = row(5, 0.5, { source: "connection", opener: { kind: "connection", id: "c", name: "Hermes" } });
+  const muse = row(6, 1, { source: "program", opener: { kind: "operator", from: "Muse" } });
+  await section([row(1, 1), hermes, muse], { opened: { kind: "place", place: "connection", id: "c", name: "Hermes" } });
+  await render();
+  expect([listed(), document.body.querySelector("[data-desk-threads-filter]")?.textContent]).toEqual([[5], "Hermes"]);
+  await openFilter();
+  expect(items("opened").at(-1)).toEqual(["Hermes", "checked"]);
+});
+
+it("comes back to the words and the scroll it was left at, and says where it is left", async () => {
+  Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => 5_000 });
+  Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => 500 });
+  try {
+    calls.answer = () => page([row(2, 2, { title: "썸네일 문구" })]);
+    await section([row(1, 1), row(2, 2, { title: "썸네일 문구" })]);
+    await render({ find: "썸네일", scroll: 320 });
+    await settle(250);
+    const box = document.body.querySelector<HTMLElement>("[data-desk-glance-page-scroll]")!;
+    expect([document.body.querySelector<HTMLInputElement>("[data-desk-threads-find]")!.value, box.scrollTop, listed()]).toEqual(["썸네일", 320, [2]]);
+    await act(async () => { box.scrollTop = 140; box.dispatchEvent(new Event("scroll", { bubbles: true })); });
+    await act(async () => root.render(<></>));
+    expect(left).toEqual([{ find: "썸네일", scroll: 140 }]);
+  } finally {
+    delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
+    delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
+  }
 });
 
 it("says a page could not be read where it would stand, and reads on from there when asked again", async () => {

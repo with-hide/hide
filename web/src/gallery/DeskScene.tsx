@@ -31,7 +31,7 @@ import { ASK_WINDOW, CARD_SHADOW, type AskBundle, type AskImage, type AskPicked 
 import { BotWeekLine } from "../components/desk/bot-week";
 import { LineButton } from "../LinkSessions";
 import { SessionPrMark, SessionViews } from "../components/desk/output-shelf";
-import { ThreadFilesButton, ThreadHead, ThreadPanelToggle } from "../components/desk/desk-thread-panel";
+import { ThreadFilesButton, ThreadHead, ThreadMoreMenu, ThreadPanelToggle } from "../components/desk/desk-thread-panel";
 import { ListHead } from "../components/desk/list-head";
 import { ThreadList, threadViews, type ThreadListActions } from "../components/desk/thread-list";
 import { ThreadListRail } from "../components/desk/thread-list-rail";
@@ -1152,7 +1152,7 @@ function ThreadLeftStates() {
   const model = threadList({ outputs, more: false, stamps: new Map(), missions: [mission], started: sessions.map((one) => one.pane), opened: [], lines: new Map(sessions.map((one) => [one.pane, one])), cleared: new Set(), pulls, desk: { device_id: "local", path: "hide:desk/thread/62", displays: tabs } });
   const chips = <><MissionChipOf mission={mission} listed={false} lines={1} onOpen={noop} /><AgentPrMark agent={null} pulls={pulls} side="bottom" onOpen={noop} /></>;
   const head = (open: boolean, asks: boolean) => (
-    <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen chord="⌘E" onToggle={noop} />} files={<ThreadFilesButton folders={[{ id: "w1", label: "hide", path: "/repo" }]} shown={null} chord="⇧⌘E" picking={false} onPicking={noop} onPress={() => false} onPick={noop} />} chips={open ? chips : null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onClose={noop} />
+    <ThreadHead thread={62} title="이슈 레이징 여기다 좀 할 예정" row={null} panel={<ThreadPanelToggle open={open} count={model.count} asks={asks} unseen chord="⌘E" onToggle={noop} />} more={<ThreadMoreMenu row={null} folders={[{ id: "w1", label: "hide", path: "/repo" }]} chord="⇧⌘E" picking={false} onPicking={noop} onFiles={noop} onPick={noop} onMenu={noop} />} chips={open ? chips : null} workspace={{ lines: [], onOpen: noop, onSession: noop }} onBack={noop} />
   );
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-lg overflow-y-auto p-xl" data-desk-scene-thread-left="true">
@@ -1161,11 +1161,11 @@ function ThreadLeftStates() {
       <div className="flex w-(--size-settings-sheet-w) max-w-full gap-sm" data-desk-scene-list-heads="true">
         {LIST_HEAD_FOLDERS.map((folders, at) => (
           <div key={at} className="w-(--size-list-min) shrink-0 border border-border bg-sidebar">
-            <ListHead name="이 스레드" label="이 스레드" files={<ThreadFilesButton back folders={folders} shown={null} chord="⇧⌘E" picking={folders.length > 1} onPicking={noop} onPress={() => false} onPick={noop} />} />
+            <ListHead name="이 스레드" label="이 스레드" files={<ThreadFilesButton folders={folders} shown={null} chord="⇧⌘E" picking={folders.length > 1} onPicking={noop} onPress={() => false} onPick={noop} />} />
           </div>
         ))}
         <div className="w-(--size-list-min) shrink-0 border border-border bg-sidebar">
-          <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name="hide" label="hide · /repo" files={<ThreadFilesButton back folders={LIST_HEAD_FOLDERS[1]!} shown="w1" chord="⇧⌘E" picking={false} onPicking={noop} onPress={() => false} onPick={noop} />} />
+          <ListHead mark={<FolderOpenIcon aria-hidden="true" className="size-(--size-icon) text-muted-foreground" />} name="hide" label="hide · /repo" files={<ThreadFilesButton folders={LIST_HEAD_FOLDERS[1]!} shown="w1" chord="⇧⌘E" picking={false} onPicking={noop} onPress={() => false} onPick={noop} />} />
         </div>
         {/* The conversation's project tree in 개요's place (operator decision 2026-12-18): `‹ 개요` leads, no list to go back to. */}
         <div className="w-(--size-list-min) shrink-0 border border-border bg-sidebar" data-desk-scene-list-head-glance="true">
