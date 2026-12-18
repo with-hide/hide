@@ -7,20 +7,21 @@ import type { DeskThreadCall } from "../../deskThreadCall";
 import type { DeskBotFilter, DeskThreadRow, DeskThreadsOpened, DeskThreadsPage, DeskThreadsRead } from "../../snapshot";
 import { useShellStore } from "../../store";
 import { TooltipProvider } from "../ui/tooltip";
-import { ThreadsList } from "./threads-list";
+import { ThreadsList, type ThreadsListPages } from "./threads-list";
 
 // Mission-168 T1 (Doop frame 11), contract B20: every thread of the bot, in `진행 중` and `끝남`, the one that moved last
 // first, 50 at a time; found by title, words written in it or #n, or kept to where it was opened and one project. The
 // core's answers are given here as it answers `threads`, one read per group; what the section carries is never asked
 // for again. The groups' reads go side by side, so a test's answer is the `끝남` read's, the `진행 중` one finding none.
 
-const calls = vi.hoisted(() => ({ made: [] as unknown[], answer: (call: unknown): unknown => call }));
+const calls = vi.hoisted(() => ({ made: [] as unknown[], answer: (call: unknown): unknown => call, going: null as ((call: unknown) => unknown) | null }));
 vi.mock("../../deskThreadCall", async (load) => ({
   ...(await load<typeof import("../../deskThreadCall")>()),
   callDeskThreads: (call: unknown) => {
     calls.made.push(call);
     const read = (call as { threads?: DeskThreadsRead }).threads;
-    return Promise.resolve(read?.ongoing === true ? { ok: true, value: { rows: [], hits: [], next: null, rev: 1, unreadable: [] } } : calls.answer(call));
+    if (read?.ongoing === true) return Promise.resolve(calls.going ? calls.going(call) : { ok: true, value: { rows: [], hits: [], next: null, rev: 1, unreadable: [] } });
+    return Promise.resolve(calls.answer(call));
   },
 }));
 
@@ -38,12 +39,12 @@ let opened: unknown[][];
 let filters: unknown[][];
 let left: unknown[];
 const presses = { onOpen: (thread: number) => void opened.push([thread]), onMenu: () => undefined };
-const actions = { openDeskThread: (...given: unknown[]) => void opened.push(given), deskBotFilter: (...given: unknown[]) => void filters.push(["filter", ...given]), deskBotOpened: (...given: unknown[]) => void filters.push(["opened", ...given]) } as unknown as Actions;
+const actions = { openDeskThread: (...given: unknown[]) => void opened.push(given), deskBotFilter: (...given: unknown[]) => void filters.push(["filter", ...given]), deskBotOpened: (...given: unknown[]) => void filters.push(["opened", ...given]), deskBotPicks: (...given: unknown[]) => void filters.push(["picks", ...given]) } as unknown as Actions;
 
-const section = (rows: DeskThreadRow[], { more = false, rev = 1, sweep = 0, filter = null, opened: from = null, going = [], sources = [], listed = 44 }: { more?: boolean; rev?: number; sweep?: number; filter?: DeskBotFilter | null; opened?: DeskThreadsOpened | null; going?: number[]; sources?: DeskThreadRow[]; listed?: number | null } = {}) => act(async () => useShellStore.setState({
+const section = (rows: DeskThreadRow[], { more = false, rev = 1, sweep = 0, filter = null, opened: from = null, going = [], sources = [], sourcesMore = 0, listed = 44 }: { more?: boolean; rev?: number; sweep?: number; filter?: DeskBotFilter | null; opened?: DeskThreadsOpened | null; going?: number[]; sources?: DeskThreadRow[]; sourcesMore?: number; listed?: number | null } = {}) => act(async () => useShellStore.setState({
   desk: { lane: { bot_filters: filter ? { b1: filter } : {}, bot_opened: from ? { b1: from } : {} }, bots: [{ id: "b1", name: "마케팅", project: { id: START.id, name: START.label, gone: false } }] } as never,
   deskThreads: {
-    rows, live_rows: [], sources, asks: [], resting: [], sweep_rev: sweep, asking: [], reads: going, active: [],
+    rows, live_rows: [], sources, ...(sourcesMore > 0 ? { sources_more: { b1: sourcesMore } } : {}), asks: [], resting: [], sweep_rev: sweep, asking: [], reads: going, active: [],
     bots: [{
       bot: "b1", rows_rev: rev, more, ...(listed === null ? {} : { listed, opened: { room: 36, automation: 2, outside: 5 } }),
       outside: [{ place: "connection", id: "c", name: "Hermes", threads: 3, last_at_unix_ms: 1 }, { place: "hotkey", threads: 2, last_at_unix_ms: 1 }],
@@ -51,7 +52,7 @@ const section = (rows: DeskThreadRow[], { more = false, rev = 1, sweep = 0, filt
     }],
   } as never,
 }));
-const render = (kept = { find: "", scroll: 0 }) => act(async () => root.render(<TooltipProvider><ThreadsList bot="b1" jobs={{}} presses={presses} actions={actions} kept={kept} onLeave={(place) => void left.push(place)} /></TooltipProvider>));
+const render = (kept = { find: "", scroll: 0 }, pages?: ThreadsListPages) => act(async () => root.render(<TooltipProvider><ThreadsList bot="b1" jobs={{}} presses={presses} actions={actions} kept={kept} pages={pages} onLeave={(place) => void left.push(place)} /></TooltipProvider>));
 const settle = (ms = 0) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
 const all = (selector: string) => [...document.body.querySelectorAll<HTMLElement>(selector)];
 const listed = () => all("[data-desk-thread-row]").map((one) => Number(one.dataset.deskThreadRow));
@@ -84,6 +85,7 @@ beforeEach(() => {
   left = [];
   calls.made.length = 0;
   calls.answer = () => { throw new Error("nothing is asked"); };
+  calls.going = null;
 });
 afterEach(async () => {
   await act(async () => root.unmount());
@@ -229,7 +231,7 @@ it("picks where the threads were opened and one project from 거르기, each the
   await section([rows[0]!], { opened: { kind: "room" }, filter: { kind: "no_project" } });
   expect(document.body.querySelector("[data-desk-threads-empty='filter']")?.textContent).toBe("No thread matches the filterShow every thread");
   await act(async () => document.body.querySelector<HTMLElement>("[data-desk-threads-clear]")!.click());
-  expect(filters.slice(-2)).toEqual([["filter", "b1", null], ["opened", "b1", null]]);
+  expect(filters.at(-1), "one event clears both").toEqual(["picks", "b1", { filter: null, opened: null }]);
 });
 
 it("names one place outside 개요 picked in 거르기, and lists only what came from there", async () => {
@@ -259,6 +261,50 @@ it("comes back to the words and the scroll it was left at, and says where it is 
     delete (HTMLElement.prototype as { scrollHeight?: number }).scrollHeight;
     delete (HTMLElement.prototype as { clientHeight?: number }).clientHeight;
   }
+});
+
+// Review round 1, finding 10: what the list read stands again under ‹, rows past the first page with it, read no further.
+it("stands on the pages it had read when it comes back, past the first one, without reading them again", async () => {
+  const older = Array.from({ length: 30 }, (_, at) => row(100 - at, at + 2));
+  calls.answer = () => page(older);
+  const pages: ThreadsListPages = { going: { current: null }, over: { current: null } };
+  await section([row(200, 1)], { more: true });
+  await render(undefined, pages);
+  await settle();
+  const shown = listed();
+  expect(shown).toHaveLength(31);
+  const asked = reads().length;
+  await act(async () => root.render(<></>));
+  await render(undefined, pages);
+  expect([listed(), reads().length]).toEqual([shown, asked]);
+});
+
+// Review round 1, finding 2: the section holds only the newest of the hotkey's conversations.
+it("asks the core for every thread while the section left Hide & Peek conversations out, and counts by its answer", async () => {
+  const peek = row(7, 40, { source: "hotkey" });
+  const older = row(3, 300, { source: "hotkey" });
+  calls.answer = () => page([peek, older], { total: 2 } as Partial<DeskThreadsPage>);
+  await section([], { sources: [peek], sourcesMore: 1 });
+  await render();
+  await settle();
+  expect(reads().map((read) => read.place)).toEqual(["all"]);
+  expect([listed(), groups()]).toEqual([[7, 3], [["Done", "2"]]]);
+});
+
+// Review round 1, finding 3: 다시 시도 reads again each group that failed or left threads unread, 진행 중 too.
+it("tries again the group that could not read every thread, whichever it is", async () => {
+  const goingReads: unknown[] = [];
+  calls.going = (call) => { goingReads.push(call); return page([], { unreadable: [9] }); };
+  calls.answer = () => page([]);
+  await section([row(1, 1)]);
+  await render();
+  await type("썸네일");
+  expect(unreadable()).toBe("Couldn't read 1 thread whole");
+  const before = goingReads.length;
+  calls.going = (call) => { goingReads.push(call); return page([]); };
+  await act(async () => document.body.querySelector<HTMLElement>("[data-desk-threads-retry]")!.click());
+  await settle();
+  expect([goingReads.length > before, unreadable()]).toEqual([true, null]);
 });
 
 it("says a page could not be read where it would stand, and reads on from there when asked again", async () => {

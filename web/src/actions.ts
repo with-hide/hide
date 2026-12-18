@@ -3170,6 +3170,11 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
       dispatch({ schema_version: 2, kind: "desk_lane", payload: { bot_opened: { bot, opened } } });
     },
 
+    /** Both of a room's picks at once (개요's source row, `모든 스레드 보기`): one event, so no frame lists by one and not the other. */
+    deskBotPicks(bot: string, picks: { filter: DeskBotFilter | null; opened: DeskThreadsOpened | null }) {
+      dispatch({ schema_version: 2, kind: "desk_lane", payload: { bot_filter: { bot, filter: picks.filter }, bot_opened: { bot, opened: picks.opened } } });
+    },
+
     /** `모두 읽음으로 표시` on a bot's tile (B12): every thread of that bot read, in one event. */
     deskBotSeen(bot: string) {
       dispatch({ schema_version: 2, kind: "desk_thread_seen", payload: { bot } });
@@ -3323,14 +3328,13 @@ export function createActions(send: DispatchFn, clipboard?: Clipboard) {
      * `거르기` kept on it by the core (`deskBotOpened`) and its project filter let go, so every thread from there stands.
      */
     deskOpenOutside(bot: string, opened: DeskThreadsOpened) {
-      this.deskBotOpened(bot, opened);
-      this.deskBotFilter(bot, null);
+      this.deskBotPicks(bot, { filter: null, opened });
       ui().setDeskRoom(openOutside);
     },
 
-    /** Where the 스레드 tab's list was left as a thread opens over it or another tab comes in front (frame 20). */
-    deskThreadsListLeave(place: ThreadsListPlace) {
-      ui().setDeskRoom((room) => leaveThreadsList(room, place));
+    /** Where bot `bot`'s 스레드 tab list was left as a thread opens over it or another tab comes in front (frame 20). */
+    deskThreadsListLeave(bot: string, place: ThreadsListPlace) {
+      ui().setDeskRoom((room) => leaveThreadsList(room, bot, place));
     },
 
     /** The automation's detail `‹` in the 자동화 tab, or its automation gone: its cards stand again. */

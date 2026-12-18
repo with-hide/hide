@@ -140,7 +140,7 @@ export type RoomProject = { project: DeskThreadProject; start: boolean; count: n
  * 개요's projects: the core's parts of the bot (`desk_threads.bots[].parts`, composed from every thread of the bot) in
  * its order, then a project only a file lies in (`lies`), which no thread of the bot recorded yet, by name. Such a
  * project is one Hide lists, since a file's checkout is found only among listed ones, so it is never gone. The threads
- * that worked in no project are no row of it (drawings 01, 09): `모든 스레드` keeps them under `프로젝트 없음`.
+ * that worked in no project are no row of it (drawings 01, 09): the 스레드 tab's `거르기` keeps them under `프로젝트 없음`.
  */
 export function roomProjects(parts: readonly DeskBotPart[], lies: readonly ({ id: string; label: string } | null)[]): RoomProject[] {
   const rows = new Map(parts.flatMap(({ project, start, threads }) => (project ? [[project.id, { project, start, count: threads }] as const] : [])));

@@ -161,9 +161,9 @@ A list whose connection closed is read again from its top once it is back.
 Another word or leaving the page ends the search at the part under way, and closing the window does too.
 If the search encounters a gap, the list ends in `스레드 n개는 다 읽지 못했어요` even when another part of the same thread matches.
 Each thread counts once across pages. `다시 시도` searches again from the top with a fresh count.
-Beside the field, `거르기` (its button naming what is picked, `전체` while nothing is) opens a menu of `어디서 연 스레드`, `전체`, `이 방에서`, `자동화가` and `외부 대화 (<places>)` with how many threads each holds (`bots[].opened`), and of `프로젝트`, `모든 프로젝트`, each project the bot's threads worked in and `프로젝트 없음` with theirs; both picks are the room's, kept by the core per bot beside each other (`desk.lane.bot_opened`, `desk.lane.bot_filters`), and narrow the list and its counts.
+Beside the field, `거르기` (its button naming what is picked, `전체` while nothing is) opens a menu of `어디서 연 스레드`, `전체`, `이 방에서`, `자동화가` and `외부 대화 (<places>)` with how many threads each holds (`bots[].opened`), and of `프로젝트`, `모든 프로젝트`, each project the bot's threads worked in and `프로젝트 없음` with theirs, every thread the tab lists counted (`bots[].parts`); both picks are the room's, kept by the core per bot beside each other (`desk.lane.bot_opened`, `desk.lane.bot_filters`), and narrow the list and its counts.
 개요's `바깥에서 온 대화` keeps the first on one place, which the menu then names ([external-connections.md](../external-connections.md#a-bots-외부-대화)).
-`‹` on a thread opened from the list, a tab switch in between too, brings the list back with its words and its scroll as it was left (`deskRoom.threadsList`); another room's starts at its top.
+`‹` on a thread opened from the list, a tab switch in between too, brings the list back with its words and its scroll as it was left (`deskRoom.threadsList`), and while the thread stood over it the rows it had read too, so its scroll lands past the first page; another room's starts at its top.
 With nothing found the page offers `찾기 지우기`, with nothing under the picks `모든 스레드 보기`, and with no thread at all says so; a page that could not be read says so with `다시 시도` under the rows that came.
 A core before this call sends no `listed`: the tab then says no number, and the list reads its older threads by number (`list`) and finds in their titles and lines.
 

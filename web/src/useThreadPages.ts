@@ -3,7 +3,7 @@
 // it was sent. The window's section is what it holds, so a bot whose every thread is among its rows makes no call.
 
 import { useMemo, useState } from "react";
-import { rowSays, useActivityPages, type PageRead, type ThreadPages } from "./activityPages";
+import { rowSays, useActivityPages, type KeptPages, type PageRead, type ThreadPages } from "./activityPages";
 import { botThreads, openedIn, passesFilter, rowBot } from "./deskBots";
 import { fromOutside } from "./deskNow";
 import { callDeskThreads, type CallAnswer } from "./deskThreadCall";
@@ -20,8 +20,8 @@ export type ThreadsPlace = "room" | "outside" | "all";
 /** The threads in 읽을 것, as the core lists them now. */
 const toRead = (): ReadonlySet<number> => new Set(useShellStore.getState().deskThreads?.reads);
 
-/** The threads that go on, in 내 차례, 읽을 것 or 작업 중, as the core lists them in `section`. */
-function goingOn(section: DeskThreadsSection | null): ReadonlySet<number> {
+/** The threads that go on, in 내 차례, 읽을 것 or 작업 중, as the core lists them in `section`: the 스레드 tab's `진행 중`. */
+export function goingOn(section: DeskThreadsSection | null): ReadonlySet<number> {
   return new Set([...(section?.asking ?? []), ...(section?.reads ?? []), ...(section?.active ?? [])]);
 }
 
@@ -46,13 +46,13 @@ async function olderRows(bot: string, from: DeskThreadSpot | null, keep: (row: D
 }
 
 /** What a list asks for: its bot and place, its project filter, where its threads were opened, whether they go on, its words, and 읽을 것 alone. */
-export type ThreadsAsk = { bot: string; place?: ThreadsPlace; filter?: DeskBotFilter | null; opened?: DeskThreadsOpened | null; ongoing?: boolean | null; find?: string; unread?: boolean; on?: boolean };
+export type ThreadsAsk = { bot: string; place?: ThreadsPlace; filter?: DeskBotFilter | null; opened?: DeskThreadsOpened | null; ongoing?: boolean | null; find?: string; unread?: boolean; on?: boolean; /** What the list had read when it last left the screen, which it stands on again. */ kept?: KeptPages<DeskThreadRow> };
 
 /**
  * The list `ask` names, read while `on`, and `total`, how many threads it takes before every page was read, its words
  * aside (the core's count; null for a find and from a core before it).
  */
-export function useThreadPages({ bot, place = "room", filter = null, opened = null, ongoing = null, find = "", unread = false, on = true }: ThreadsAsk): ThreadPages & { total: number | null } {
+export function useThreadPages({ bot, place = "room", filter = null, opened = null, ongoing = null, find = "", unread = false, on = true, kept }: ThreadsAsk): ThreadPages & { total: number | null } {
   const section = useShellStore((s) => s.deskThreads);
   const words = find.trim();
   const own = botThreads(section, bot);
@@ -68,9 +68,11 @@ export function useThreadPages({ bot, place = "room", filter = null, opened = nu
   // The hotkey's conversations stand in the section's `sources`, never among its rows.
   const held = useMemo(() => [...(section?.rows ?? NO_ROWS), ...(section?.live_rows ?? NO_ROWS), ...(place === "all" ? (section?.sources ?? NO_ROWS) : NO_ROWS)].filter(keep), [section, keep, place]);
   const [counted, setCounted] = useState<{ want: string; total: number } | null>(null);
-  const asks = on && own !== null && (legacy ? own.more : words !== "" || unread || own.more);
+  // The section holds the newest of the hotkey's conversations alone (`sources_more` counts the rest), so every one is the core's to list.
+  const sourcesLeft = place === "all" && (section?.sources_more?.[bot] ?? 0) > 0;
+  const asks = on && own !== null && (legacy ? own.more : words !== "" || unread || own.more || sourcesLeft);
   const pages = useActivityPages({
-    want, words, held, waits, says, asks,
+    want, words, held, waits, says, asks, kept,
     rev: own?.rows_rev ?? 0,
     sweep: section?.sweep_rev ?? 0,
     // None while the socket or a screen's link to its core is down; another core can stand behind the same socket too.

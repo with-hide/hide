@@ -138,7 +138,7 @@ export function MoreLine({ label, open, onToggle, data }: { label: string; open:
 
 /**
  * The way back over what stands in another's place in the panel: `‹ <back> › <title>` (a page of 개요, an automation's
- * detail, the bot settings, the talk from outside in 스레드). Escape does not go back.
+ * detail, the bot settings). Escape does not go back.
  */
 export function GlanceCrumb({ title, lead = null, back, onBack }: { title: string; lead?: ReactNode; /** What `‹` goes back to, 개요 unless said. */ back?: string; onBack: () => void }) {
   const { t, i18n } = useInterfaceTranslation();

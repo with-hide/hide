@@ -1,7 +1,7 @@
 // One thread as a row of a list (contract B17, B19, B20; drawings 01, 10, 18): its face (`thread-face.tsx`), and at its
-// end how long it has been at work or how long ago it last moved. 개요's groups, `모든 스레드` and `외부 대화`
-// draw every thread through it, on the phone too (`size`), so a thread reads the same wherever it is listed. A press
-// anywhere opens it.
+// end how long it has been at work or how long ago it last moved, its line led by where it was opened when that is not
+// the room. 개요's `지금` and the 스레드 tab's list draw every thread through it, on the phone too (`size`), so a thread
+// reads the same wherever it is listed. A press anywhere opens it.
 
 import type { ReactNode } from "react";
 import { agentProductName } from "../../agentAdapters";

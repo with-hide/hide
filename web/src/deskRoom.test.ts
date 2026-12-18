@@ -674,14 +674,16 @@ describe("the panel's tabs", () => {
     expect(closeThread(away, false, 4).shelf).toBeNull();
     expect(closeThread(away, false, 7)).toBe(away);
     // 개요's outside rows list their talk in 스레드, the thread there going back to the list, at its top.
-    const scrolled = leaveThreadsList(thread, { find: "썸네일", scroll: 300 });
+    const scrolled = leaveThreadsList(thread, "hide", { find: "썸네일", scroll: 300 });
     expect(openOutside(scrolled)).toMatchObject({ tab: "threads", thread: null, shelf: null, threadsList: { find: "", scroll: 0 } });
   });
 
   // Frame 20: ‹ comes back to the list where it was left, a tab switch in between too; another room's starts at its top.
   it("keeps where the 스레드 tab's list was left across a thread opened over it and another tab", () => {
-    const left = leaveThreadsList(selectTab(DESK_ROOM_CLOSED, "threads"), { find: "썸네일", scroll: 300 });
-    expect(leaveThreadsList(left, { find: "썸네일", scroll: 300 })).toBe(left);
+    const left = leaveThreadsList(selectTab(DESK_ROOM_CLOSED, "threads"), "hide", { find: "썸네일", scroll: 300 });
+    expect(leaveThreadsList(left, "hide", { find: "썸네일", scroll: 300 })).toBe(left);
+    // A list leaving as another bot's room came in front keeps nothing there: that room's list starts at its top.
+    expect(leaveThreadsList(openBot(left, "b2"), "hide", { find: "썸네일", scroll: 300 }).threadsList).toEqual({ find: "", scroll: 0 });
     const back = closeThread(selectTab(selectTab(openThread(left, 4), "files"), "threads"), true);
     expect(back).toMatchObject({ tab: "threads", thread: null, threadsList: { find: "썸네일", scroll: 300 } });
     expect(openBot(back, "b2").threadsList).toEqual({ find: "", scroll: 0 });

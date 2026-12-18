@@ -369,7 +369,7 @@ function BackButton({ onBack }: { onBack: () => void }) {
   const { t } = useInterfaceTranslation();
   return (
     <Hint label={t("desk.panel.back")}>
-      <Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.back")} data-desk-thread-back="true" onClick={onBack}><ChevronLeftIcon /></Button>
+      <Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={t("desk.panel.back")} data-desk-thread-back="true" onClick={onBack}><ChevronLeftIcon /></Button>
     </Hint>
   );
 }
@@ -415,7 +415,7 @@ export function ThreadMoreMenu({ row, folders, chord, picking, onPicking, onFile
       onOpenChange={(next) => { setOpen(next); if (!next) onPicking(false); }}
       onSelect={(id) => (id === "files" ? onFiles() : id.startsWith("files:") ? onPick(id.slice("files:".length)) : onMenu(id as Exclude<ThreadRowAction, "open">))}
       data-desk-thread-more-menu={String(row?.number ?? "")}
-      trigger={<Button variant="ghost" size="icon-sm" className="shrink-0 text-muted-foreground" aria-label={label} data-desk-thread-more="true" data-desk-thread-files={String(folders.length)}><EllipsisIcon /></Button>}
+      trigger={<Button variant="ghost" size="icon" className="shrink-0 text-muted-foreground" aria-label={label} data-desk-thread-more="true" data-desk-thread-files={String(folders.length)}><EllipsisIcon /></Button>}
     />
   );
 }

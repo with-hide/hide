@@ -19,7 +19,7 @@ import { answerPlace, type AnswerPlace, type ThreadProject } from "./answerPaths
 import { threadPost, threadTabPlace } from "./threadTabs";
 import { tabSurface } from "./recent";
 import { deskOn, ENDED_JOB_STATES, laneCards, livePane, recordCard, type DeskRecord, type DeskJob, type DeskOutput, type DeskSessionRef } from "./desk";
-import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, filesShown, followMoved, LEFT_OPENED, leftSession, openSession, panelFolded, activeBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type DeskRoomWindow, type TalkSide } from "./deskRoom";
+import { agentShowDesk, closeLastTab, DEFAULT_BOT, deskShown, endTerminal, filesShown, followMoved, LEFT_OPENED, leftSession, openSession, panelFolded, activeBox, outputNamed, rightSide, sideTalks, takeAnswer, threadFilesPress, threadPick, type DeskLeftSession, type DeskRoomWindow, type TalkSide, type ThreadsListPlace } from "./deskRoom";
 import { DeskFindBar } from "./Overlays";
 import { botOf, botThreads, handingCard, HIDE_FACE, rowBot, rowBotFace, threadCount } from "./deskBots";
 import { botNowParts, nowSections } from "./deskNow";
@@ -58,7 +58,7 @@ import { LineButton } from "./LinkSessions";
 import { resumeBlock, resumeCheckout } from "./linkPanel";
 import { resumeFailureText, resumeReason, resumeRequest, useSessionResume } from "./useSessionResume";
 import { outputTrayViews, SessionPrMark, SessionViews } from "./components/desk/output-shelf";
-import { ThreadsList } from "./components/desk/threads-list";
+import { ThreadsList, type ThreadsListPages } from "./components/desk/threads-list";
 import { GlanceCrumb, GlancePanel } from "./components/desk/glance-panel";
 import { PeekContinueLine } from "./components/desk/peek-continue";
 import { NowList } from "./components/desk/glance-now";
@@ -987,11 +987,18 @@ function DeskGlance({ actions, bot }: { actions: Actions; bot: string }) {
  * which comes back where it was left (`deskRoom.threadsList`) when the thread's `‹` closes it.
  */
 function ThreadsTab({ place, look, actions, room, onThread }: { place: DeskRoomWindow; look: BoxLook; actions: Actions; room: RoomActions; onThread: (known: ThreadKnown) => void }) {
-  const jobs = useDeskJobs();
-  const { finds, dialog } = useRoomThreadPresses(actions, place.bot);
+  // What the list had read, kept while a thread stands over it, so `‹` finds its rows and scroll past the first page.
+  const pages = useRef<ThreadsListPages>({ going: { current: null }, over: { current: null } });
   if (place.thread !== null) return <DeskThreadView key={place.thread} thread={place.thread} look={look} actions={actions} room={room} onThread={onThread} />;
   if (place.start !== null) return <DeskStartView key={startBox(place.start)} start={place.start} botId={place.bot} look={look} actions={actions} room={room} />;
-  return <>{dialog}<ThreadsList key={place.bot} bot={place.bot} jobs={jobs} presses={finds} actions={actions} kept={place.threadsList} onLeave={(left) => actions.deskThreadsListLeave(left)} /></>;
+  return <ThreadsTabList key={place.bot} bot={place.bot} kept={place.threadsList} pages={pages.current} actions={actions} />;
+}
+
+/** The 스레드 tab's list with its rows' presses and the delete question they can raise. */
+function ThreadsTabList({ bot, kept, pages, actions }: { bot: string; kept: ThreadsListPlace; pages: ThreadsListPages; actions: Actions }) {
+  const jobs = useDeskJobs();
+  const { finds, dialog } = useRoomThreadPresses(actions, bot);
+  return <>{dialog}<ThreadsList bot={bot} jobs={jobs} presses={finds} actions={actions} kept={kept} pages={pages} onLeave={(left) => actions.deskThreadsListLeave(bot, left)} /></>;
 }
 
 /**

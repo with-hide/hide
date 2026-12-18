@@ -783,8 +783,9 @@ export function openOutside(room: DeskRoomWindow): DeskRoomWindow {
   return { ...closeThread(toTab(room, tabFor("outside"))), threadsList: LIST_TOP, shown: true };
 }
 
-/** Where the 스레드 tab's list is left, as it leaves the screen. */
-export function leaveThreadsList(room: DeskRoomWindow, place: ThreadsListPlace): DeskRoomWindow {
+/** Where bot `bot`'s 스레드 tab list is left, as it leaves the screen; a list leaving as another bot's room came in front keeps nothing. */
+export function leaveThreadsList(room: DeskRoomWindow, bot: string, place: ThreadsListPlace): DeskRoomWindow {
+  if (room.bot !== bot) return room;
   return room.threadsList.find === place.find && room.threadsList.scroll === place.scroll ? room : { ...room, threadsList: place };
 }
 
@@ -808,7 +809,7 @@ export function editAutomationOver(room: DeskRoomWindow, automation: string | nu
 }
 
 /**
- * A thread's `✕`, its new thread cleared, or a thread no longer kept (B44): it goes from the 스레드 tab, whose list stands
+ * A thread's `‹`, its new thread cleared, or a thread no longer kept (B44): it goes from the 스레드 tab, whose list stands
  * again, with the left of its desk kept, and the conversation's box is the one open (contract B21), taking the cursor
  * when the operator closed it (`keyboard`). `thread` names the one that went, which goes from the shelf too while another
  * tab is in front; with none, whatever stands there goes.

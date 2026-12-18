@@ -6,14 +6,14 @@
 
 import { ListFilterIcon, SearchIcon } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { laterFirst, type ThreadPages } from "../../activityPages";
+import { laterFirst, type KeptPages, type ThreadPages } from "../../activityPages";
 import type { Actions } from "../../actions";
 import { botOf, botThreads, rowProjectNames, threadCount } from "../../deskBots";
 import type { ThreadsListPlace } from "../../deskRoom";
 import { useInterfaceTranslation } from "../../i18n/client";
 import type { DeskBotFilter, DeskBotPart, DeskJob, DeskOutsidePlace, DeskThreadRow, DeskThreadsOpened } from "../../snapshot";
 import { useShellStore } from "../../store";
-import { useThreadPages } from "../../useThreadPages";
+import { goingOn, useThreadPages } from "../../useThreadPages";
 import { Button } from "../ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Input } from "../ui/input";
@@ -41,8 +41,11 @@ const openedValue = (opened: DeskThreadsOpened | null): string => (opened === nu
 /** The threads that go on now, in 내 차례, 읽을 것 or 작업 중, as the core lists them. */
 function useGoingOn(): ReadonlySet<number> {
   const section = useShellStore((s) => s.deskThreads);
-  return useMemo(() => new Set([...(section?.asking ?? []), ...(section?.reads ?? []), ...(section?.active ?? [])]), [section]);
+  return useMemo(() => goingOn(section), [section]);
 }
+
+/** What the list's two reads had read when it last left the screen (`useActivityPages`'s `kept`), held by the tab while a thread stands over it. */
+export type ThreadsListPages = { going: KeptPages<DeskThreadRow>; over: KeptPages<DeskThreadRow> };
 
 /**
  * Each group's rows from both reads, each thread once, where the core lists it now: a thread that went on or ended since
@@ -58,6 +61,17 @@ function groups(going: readonly DeskThreadRow[], over: readonly DeskThreadRow[],
   return { going: rows.filter((row) => now.has(row.number)), over: rows.filter((row) => !now.has(row.number)) };
 }
 
+/**
+ * The list's two reads as one for what stands at its foot: reading while either reads, failed while either failed, the
+ * threads neither could read whole counted together, and `다시 시도` reading again each that failed or left threads unread.
+ */
+function bothReads(going: ThreadPages, over: ThreadPages): ThreadPages {
+  const reads = [going, over];
+  const state = reads.some((pages) => pages.state === "reading") ? "reading" : reads.some((pages) => pages.state === "failed") ? "failed" : "ready";
+  const onRetry = () => reads.filter((pages) => pages.state === "failed" || pages.unreadable > 0).forEach((pages) => pages.onRetry());
+  return { rows: [...going.rows, ...over.rows], hits: over.hits, more: going.more || over.more, unreadable: going.unreadable + over.unreadable, state, onMore: over.onMore, onRetry };
+}
+
 /** A group's count: what it lists once read whole, else the core's count; none while a find still reads. */
 const counted = (pages: ThreadPages & { total: number | null }, rows: number): number | null => (pages.more || pages.state !== "ready" ? pages.total : rows);
 
@@ -65,7 +79,7 @@ const counted = (pages: ThreadPages & { total: number | null }, rows: number): n
  * The 스레드 tab's list. `kept` is where the operator left it (its words and scroll, `deskRoom.threadsList`), which it
  * starts from, and `onLeave` hears where it is left when a thread opens over it or another tab comes in front.
  */
-export function ThreadsList({ bot, jobs, presses, actions, kept, onLeave }: { bot: string; jobs: Readonly<Record<string, DeskJob>>; presses: ThreadRowPresses; actions: Actions; kept: ThreadsListPlace; onLeave: (place: ThreadsListPlace) => void }) {
+export function ThreadsList({ bot, jobs, presses, actions, kept, pages, onLeave }: { bot: string; jobs: Readonly<Record<string, DeskJob>>; presses: ThreadRowPresses; actions: Actions; kept: ThreadsListPlace; pages?: ThreadsListPages; onLeave: (place: ThreadsListPlace) => void }) {
   const { t } = useInterfaceTranslation();
   const [find, setFind] = useState(kept.find);
   const words = find.trim();
@@ -75,8 +89,8 @@ export function ThreadsList({ bot, jobs, presses, actions, kept, onLeave }: { bo
   const filter = useShellStore((s) => s.desk?.lane.bot_filters?.[bot] ?? null);
   const opened = useShellStore((s) => s.desk?.lane.bot_opened?.[bot] ?? null);
   const ask = { bot, place: "all" as const, filter, opened, find };
-  const going = useThreadPages({ ...ask, ongoing: true });
-  const over = useThreadPages({ ...ask, ongoing: false });
+  const going = useThreadPages({ ...ask, ongoing: true, kept: pages?.going });
+  const over = useThreadPages({ ...ask, ongoing: false, kept: pages?.over });
   const now = useGoingOn();
   const rows = useMemo(() => groups(going.rows, over.rows, now), [going.rows, over.rows, now]);
   const hits = useMemo(() => new Map([...going.hits, ...over.hits]), [going.hits, over.hits]);
@@ -107,8 +121,7 @@ export function ThreadsList({ bot, jobs, presses, actions, kept, onLeave }: { bo
       field.current?.focus();
       return;
     }
-    if (filter !== null) actions.deskBotFilter(bot, null);
-    if (opened !== null) actions.deskBotOpened(bot, null);
+    actions.deskBotPicks(bot, { filter: null, opened: null });
   };
   const row = (one: DeskThreadRow) => {
     const hit = words === "" ? undefined : hits.get(one.number);
@@ -137,7 +150,7 @@ export function ThreadsList({ bot, jobs, presses, actions, kept, onLeave }: { bo
     >
       {rows.going.length > 0 ? <GlanceGroup name={<GroupName name={goingName} count={counted(going, rows.going.length)} />} label={goingName} data-desk-threads-group="going">{rows.going.map(row)}</GlanceGroup> : null}
       {rows.over.length > 0 ? <GlanceGroup name={<GroupName name={overName} count={counted(over, rows.over.length)} />} label={overName} data-desk-threads-group="over">{rows.over.map(row)}</GlanceGroup> : null}
-      <ReadState pages={going.state !== "ready" ? going : over} finding={words !== ""} unreadable={going.unreadable + over.unreadable} empty={empty ? (
+      <ReadState pages={bothReads(going, over)} finding={words !== ""} empty={empty ? (
         <span className="flex min-w-0 flex-wrap items-center gap-sm" data-desk-threads-empty={words ? "find" : filtered ? "filter" : "none"}>
           {t(words ? "desk.threads.none" : filtered ? "desk.threads.filtered" : "desk.threads.empty")}
           {words || filtered ? <Button variant="text-link" size="inline" onClick={clear} data-desk-threads-clear="true">{t(words ? "desk.threads.clear" : "desk.threads.showAll")}</Button> : null}
@@ -216,7 +229,8 @@ function ThreadsFilter({ bot, filter, opened, actions }: { bot: string; filter: 
  * What stands at a list's foot while it reads, could not read, holds nothing (`empty`) or found all it could but in
  * `unreadable` threads, whose record the core could not read whole, so nothing found there is no answer.
  */
-export function ReadState({ pages, finding = false, unreadable = pages.unreadable, empty }: { pages: ThreadPages; finding?: boolean; unreadable?: number; empty: ReactNode }) {
+export function ReadState({ pages, finding = false, empty }: { pages: ThreadPages; finding?: boolean; empty: ReactNode }) {
+  const unreadable = pages.unreadable;
   const { t } = useInterfaceTranslation();
   const unread = pages.state === "ready" && unreadable > 0;
   if (pages.state === "ready" && !unread && (empty === null || pages.rows.length > 0 || pages.more)) return null;
