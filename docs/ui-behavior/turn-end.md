@@ -5,10 +5,10 @@
 
 ## Rule
 
-A turn cut short stands in the session's conversation as one gray divider, its caption first and the rule after it (`TurnEndLine` on `RuleLine`, operator decision 2026-12-06): `중단됨 · 1초 일함 ›` for the operator's stop, `차례 끊김 · 오류 · 4분 일함 ›` or `차례 끊김 · 사용 한도 · …` for a refusal.
+A turn cut short stands in the session's conversation as one gray divider, its caption first and the rule after it (`TurnEndLine` on `RuleLine`, operator decision 2026-12-06): `중단됨 · 1초 일함` for the operator's stop, `차례 끊김 · 오류 · 4분 일함` or `차례 끊김 · 사용 한도 · …` for a refusal.
 The reason stands in the warning colour, and the time runs from the turn's message to the end, shown only where the records say both.
 It stands in no one's message, as the compaction's divider does, beside Desk, in a pane's conversation mode, in a Hide Bot thread and on the phone, which all draw it through the same part and the same row rule (`conversationRows`).
-Pressed, it unfolds the turn's calls, thoughts and plan changes under it as a run's list (`RunList`, each row opening in place), and folds them on the next press; a turn with none, and the phone, which opens no run, have nothing to press.
+It opens nothing: the turn's steps fold into its one line above it, which opens them (`TrailLine`, [the work trail](session-thread/thread.md)), or into its one run's line, so no two lines open the same calls.
 
 Its words are a session's end's (`useEndParts` in `session-end-line.tsx`), so the delegated session's end line and node (`SessionEndLine`, `RailEnd`) say `중단됨` for the same stop, and `차례 끊김 · 오류` or `· 사용 한도` for the same refusal.
 

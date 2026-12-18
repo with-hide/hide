@@ -49,8 +49,8 @@ export type DeskRow =
   | { key: string; kind: "segment"; segment: DeskSegment }
   /** A turn with no words or calls, its finished command said alone. */
   | { key: string; kind: "end"; source: DeskTurnSource }
-  /** Where a turn was stopped or its program ended: one end line, no one's, that unfolds the turn's steps (operator 2026-12-06). */
-  | { key: string; kind: "turn_end"; source: DeskTurnSource; steps: ThreadLine[] }
+  /** Where a turn was stopped or its program ended: one end line, no one's (operator 2026-12-06); its steps open from the reply's one line. */
+  | { key: string; kind: "turn_end"; source: DeskTurnSource }
   /**
    * A finished reply's steps, its pieces' and the items that came inside it alike, folded into one line over its answer
    * (Doop frame dqk_SRhC8M ③): its counts, and while `open` the steps stand under it as they were drawn while it worked.
@@ -353,8 +353,7 @@ export function deskRows(all: readonly DeskItem[], live: DeskTurnSource | null, 
     if (source.live) settleLive(rows, start, source);
     if (firstRun === null && source.cut > 0) rows.splice(start, 0, { key: `${source.key}~cut`, kind: "cut", source });
     if (source.end && !source.live) {
-      const steps = pieces.flatMap((piece) => (Array.isArray(piece) ? piece.filter((line) => line.kind === "tool" || line.kind === "thought" || line.kind === "plan") : []));
-      rows.push({ key: `${source.key}~turn_end`, kind: "turn_end", source, steps });
+      rows.push({ key: `${source.key}~turn_end`, kind: "turn_end", source });
     } else if (lastWords === null && !source.live && source.lines.length === 0) rows.push({ key: `${source.key}~end`, kind: "end", source });
     return start;
   };

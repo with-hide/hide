@@ -381,7 +381,7 @@ type RowOf =
    * end, where both are known; `steps` the turn's calls, thoughts and plan changes in order, which it unfolds under it
    * while `open`.
    */
-  | { kind: "turn_end"; line: TurnEndLine; workedMs: number | null; steps: ThreadLine[]; open: boolean }
+  | { kind: "turn_end"; line: TurnEndLine; workedMs: number | null }
   /** Where the working line and the question card stand; `live` is the running turn's call still running, drawn under the owl. */
   | { kind: "foot"; live: ToolLine | null };
 
@@ -605,8 +605,8 @@ export function conversationRows(turns: readonly ConversationTurn[], { working, 
           const sent = turn.user?.atMs ?? null;
           const ended = item.line.atMs;
           const workedMs = sent !== null && ended !== null && ended >= sent ? ended - sent : null;
-          const steps = turn.items.flatMap((one) => (one.kind === "run" ? one.run.lines : []));
-          push({ key, kind: "turn_end", line: item.line, workedMs, steps, open: steps.length > 0 && open.has(key) });
+          // The turn's steps open from its one line (`trail`) or its one run's, never a second time from here.
+          push({ key, kind: "turn_end", line: item.line, workedMs });
           return;
         }
         case "question":
@@ -647,8 +647,6 @@ export function rowEstimate(row: ConversationRow | undefined): number {
       return gap + 22 + (row.live ? 22 : 0);
     case "background":
       return gap + 22 + (row.open ? 22 * Math.max(2, (row.line.output ?? "").split("\n").length) : 0);
-    case "turn_end":
-      return gap + 22 + (row.open ? 22 * row.steps.length : 0);
     default:
       return gap + 22;
   }

@@ -45,7 +45,7 @@ import { messagePictures, PicturePreview, threadImageSource, useOpenPicture } fr
 import { useSentPictures } from "../../sentPictures";
 import { bringToMiddle } from "../conversation/bring-to-middle";
 import { BackgroundEndLine, LiveToolLine, ThreadImage } from "../conversation/tool-lines";
-import { RunList, RunTrail, TrailLine } from "../conversation/run-list";
+import { RunTrail, TrailLine } from "../conversation/run-list";
 import { defaultRangeExtractor, useVirtualizer, type Range, type VirtualItem, type Virtualizer } from "@tanstack/react-virtual";
 
 /** The agent's own todo list (ACP `plan`): each entry in its state, the current one in the working mark. */
@@ -266,11 +266,7 @@ function RowBody({ row, writer, link, words, lit, found, actions, open, onToggle
     case "compaction":
       return <CompactionLine />;
     case "turn_end":
-      return (
-        <TurnEndLine reason={row.line.reason} workedMs={row.workedMs} open={opens && row.open} onToggle={opens && row.steps.length ? () => onToggle(row.key) : undefined}>
-          <RunList lines={row.steps} size={size} onCopy={(text) => void words.copy(text, "command")} other={(line) => <WorkLine line={line} actions={actions} />} />
-        </TurnEndLine>
-      );
+      return <TurnEndLine reason={row.line.reason} workedMs={row.workedMs} />;
     case "foot":
       return foot(row.live);
   }
@@ -796,7 +792,7 @@ export function ThreadView<C extends RunningChild = AgentRow>({ job, agent = job
   // is forgotten with it.
   useEffect(() => {
     if (!settled || open.size === 0) return;
-    const held = new Set(turns.flatMap((turn) => [`${turn.key}~trail`, ...(turn.user ? [turn.user.id, noticesKey(turn.user.id)] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" || item.kind === "turn_end" ? [item.line.at] : []))]));
+    const held = new Set(turns.flatMap((turn) => [`${turn.key}~trail`, ...(turn.user ? [turn.user.id, noticesKey(turn.user.id)] : []), ...turn.items.flatMap((item) => (item.kind === "run" ? runKeys(item.run) : item.kind === "letter" ? [item.letter.key] : item.kind === "background" ? [item.line.at] : []))]));
     if ([...open].some((key) => !held.has(key))) setOpen(new Set([...open].filter((key) => held.has(key))));
   }, [turns, open, settled]);
   const goTo = ({ id }: AskLine | RunningItem<C>) => {

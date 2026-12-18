@@ -50,7 +50,7 @@ import { useLongPress } from "../../lib/useLongPress";
 import { useOnScreen } from "../../lib/useOnScreen";
 import type { ConversationRow, Letter, RowGap, RunCounts } from "../conversation/rows";
 import { BackgroundEndLine, LiveToolLine } from "../conversation/tool-lines";
-import { RunList, RunTrail, TrailLine } from "../conversation/run-list";
+import { RunTrail, TrailLine } from "../conversation/run-list";
 import { deskItemRow, deskRows, replyMentions, type DeskRow, type DeskRowItems, type DeskSegment, type DeskTurnSource } from "./desk-turns";
 import { drawnKey, useHandedTurns } from "./handed-turns";
 import { DeskBotAskCard, questionFolded, type QuestionFold } from "./bot-ask-card";
@@ -1056,8 +1056,9 @@ function TurnRow({ row, segment, context, link }: { row: ConversationRow; segmen
     case "run": {
       const first = row.key === segment.firstRun;
       // How long it thought and the lines a cap left out stand on the turn's one line once it rests, and on its first run
-      // only where that run is the turn's one line (`bare`).
-      const trail = <RunTrail run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} size={size} thoughtMs={first && row.bare ? source.thoughtMs : null} cut={first ? source.cut : 0} onCopy={(text) => void actions.onCopy(text, "command")} />;
+      // only where that run is the turn's one line (`bare`), or while the reply is still written (no one line yet).
+      const own = first && (row.bare || source.live);
+      const trail = <RunTrail run={row.run} open={row.open} onToggle={() => context.onToggle(row.run.key)} size={size} thoughtMs={first && row.bare ? source.thoughtMs : null} cut={own ? source.cut : 0} onCopy={(text) => void actions.onCopy(text, "command")} />;
       return <RailRun row={row} link={link} size={size}>{trail}</RailRun>;
     }
     case "part": {
@@ -1482,9 +1483,7 @@ export function DeskChat({ items, jobs, agents, queued = [], held = false, live 
           : row.kind === "compaction" ? <div className="px-lg py-sm"><CompactionLine /></div>
           : row.kind === "turn_end" && row.source.end ? (
             <div className="px-lg py-sm">
-              <TurnEndLine reason={row.source.end.reason} workedMs={row.source.end.worked_ms} open={row.steps.length > 0 && open.has(row.key)} onToggle={row.steps.length ? () => onToggle(row.key) : undefined}>
-                <RunList lines={row.steps} size={railSize} onCopy={(text) => void context.actions.onCopy(text, "command")} />
-              </TurnEndLine>
+              <TurnEndLine reason={row.source.end.reason} workedMs={row.source.end.worked_ms} />
             </div>
           )
           : row.kind === "cut" ? <RunTrail run={{ key: row.key, lines: [], counts: NO_COUNTS, mark: "other" }} open={false} size={railSize} thoughtMs={row.source.thoughtMs} cut={row.source.cut} />
