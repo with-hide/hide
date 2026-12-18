@@ -3,7 +3,7 @@
 // and time over the message, and a writer's messages minutes apart grouped under one head. What fills a message (words,
 // gray lines, cards, letter bands) is the conversation's own parts; the caller picks the face and the name.
 
-import { useState, type ReactNode } from "react";
+import { createContext, useState, type ReactNode } from "react";
 import { groupsWith } from "../../deskThreads";
 import { cn } from "../../lib/utils";
 import { ThreadClock } from "../desk/thread-clock";
@@ -103,7 +103,25 @@ const PHONE_MESSAGE = "flex min-w-0 flex-col px-lg [--md-list-step:calc(var(--sp
 const PHONE_FACE = "flex shrink-0 [--size-control:var(--size-control-lg)]";
 
 /**
- * A message: `face` in the face column, then `name` and `at` over `children`. `grouped`, it joins the message before it:
+ * The side of the message the lines of the threads started from it hang on (`ThreadLines`): the left of the words, and the
+ * right under the operator's bubble (Doop 18, `BranchLine side=right`), which `ThreadMessage` `mine` provides.
+ */
+export const MessageSide = createContext<"left" | "right">("left");
+
+/**
+ * The operator's own message in a bot's conversation, its thread and on the phone (Doop 16, `MineBubble`): no face, name or
+ * time, its words a bubble at the right (`DeskUserMessage`), held to 72% of the conversation's width (`MINE_WIDTH`) so it
+ * never reaches the left edge where the bot's messages stand, and the lines of the threads started from it hanging under it
+ * at the right, as wide as they need.
+ */
+const MINE = "flex min-w-0 flex-col items-end px-lg";
+
+/** How wide the operator's words and files may grow in `MINE`; the lines under them take what they need. */
+export const MINE_WIDTH = "max-w-[72%]";
+
+/**
+ * A message: `face` in the face column, then `name` and `at` over `children`; `mine`, the operator's own, a bubble at the
+ * right with neither (`MINE`). `grouped`, it joins the message before it:
  * no face or head, `room` above it inside the message (the joined room, a turn's part gap, none along a run's rail), so
  * the message lights unbroken, and its time in the face column on hover only when `timed`. `lit`, the pointer is
  * somewhere in its message (`useMessageHover`), which `onHover` tells. `ends`, the next row does not join it, so the message keeps its room below:
@@ -111,7 +129,7 @@ const PHONE_FACE = "flex shrink-0 [--size-control:var(--size-control-lg)]";
  * 2026-12-04, "스레드에서도 간격이 살짝 더"). `tools` stand over its top right on hover; a hovered message lights, at half a
  * row's hover (`--message-hover`), since it lights many lines at once.
  */
-export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed = false, lit = false, onHover, tools = null, size, children, ...data }: {
+export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed = false, lit = false, onHover, tools = null, size, mine = false, children, ...data }: {
   face: ReactNode;
   /** The writer's name, or the chip that goes to it (another session's). */
   name: ReactNode;
@@ -128,6 +146,11 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
    * (`PHONE_MESSAGE`). `window`: the small ask window's, the bot's small face beside its words; a message given no `face` is the operator's, at the right.
    */
   size?: "phone" | "window";
+  /**
+   * The operator's own message, outside the small ask window, which draws its own at the right: a bubble with no face or time,
+   * and no name unless `name` says where it came from (`나 · Muse에서`), a caption over it.
+   */
+  mine?: boolean;
   children: ReactNode;
 } & Record<`data-${string}`, string | undefined>) {
   if (size === "window") {
@@ -139,6 +162,15 @@ export function ThreadMessage({ face, name, at, grouped, ends, room = "", timed 
       <div className="flex min-w-0 gap-sm" data-desk-message-grouped={grouped ? "true" : undefined} {...data}>
         <span className="flex w-(--size-icon-lg) shrink-0 items-start pt-xxs" data-message-face="column">{grouped ? null : face}</span>
         <div className="flex min-w-0 flex-1 flex-col gap-[calc(var(--spacing-xs)+var(--spacing-xxs))]">{children}</div>
+      </div>
+    );
+  }
+  if (mine) {
+    return (
+      <div className={cn("group/message relative", MINE, grouped ? room : "pt-sm", ends && "pb-sm")} onPointerEnter={onHover ? () => onHover(true) : undefined} onPointerLeave={onHover ? () => onHover(false) : undefined} data-desk-message-grouped={grouped ? "true" : undefined} data-desk-message-mine="true" {...data}>
+        {grouped || name === null ? null : <span className="max-w-full truncate pb-xxs text-caption text-muted-foreground" data-desk-message-head="true">{name}</span>}
+        <MessageSide.Provider value="right">{children}</MessageSide.Provider>
+        {tools}
       </div>
     );
   }

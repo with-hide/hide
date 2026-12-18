@@ -11,7 +11,7 @@ import { threadFolders, threadFoldersKey } from "./answerPaths";
 import { useAnswerTurn } from "./answerTurn";
 import { agentProductName } from "./agentAdapters";
 import { signInStart } from "./agentProfiles";
-import { AuthorFace, AuthorName, authorKey } from "./components/desk/post-author";
+import { AuthorFace, authorKey, authorMine, postName } from "./components/desk/post-author";
 import { QuoteBand, type DeskPostMenu } from "./components/desk/post-menu";
 import { useComposerMenus } from "./components/desk/composer-menus";
 import { contextShown } from "./components/desk/context-meter";
@@ -523,8 +523,8 @@ export function DeskTalk({ target, side, talk, bot, face, look, words, sends, he
               <ol className="mx-auto flex w-full max-w-(--size-editor-measure) min-w-0 flex-col" data-desk-thread-queue={queued.length}>
                 {queued.map((one, index) => (
                   <li key={one.id}>
-                    <ThreadMessage face={<AuthorFace author={one.author} bot={face} />} name={<AuthorName author={one.author} />} at={null} grouped={index > 0 && authorKey(queued[index - 1]!.author) === authorKey(one.author)} ends={index === queued.length - 1} room={JOINED_ROOM} lit={queueHover.lit(0)} onHover={(on) => queueHover.hover(0, on)} data-desk-message={authorKey(one.author)}>
-                      <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} queued={{ onCancel: () => actions.deskQueue(thread!, "remove", one.id) }} onMention={chatActions.onMention} />
+                    <ThreadMessage face={<AuthorFace author={one.author} bot={face} />} name={postName(one.author, authorMine(one.author))} at={null} grouped={index > 0 && authorKey(queued[index - 1]!.author) === authorKey(one.author)} ends={index === queued.length - 1} room={JOINED_ROOM} lit={queueHover.lit(0)} onHover={(on) => queueHover.hover(0, on)} mine={authorMine(one.author)} data-desk-message={authorKey(one.author)}>
+                      <DeskUserMessage text={one.text} mentions={one.mentions} attachments={one.attachments ?? []} mine={authorMine(one.author)} queued={{ onCancel: () => actions.deskQueue(thread!, "remove", one.id) }} onMention={chatActions.onMention} />
                     </ThreadMessage>
                   </li>
                 ))}

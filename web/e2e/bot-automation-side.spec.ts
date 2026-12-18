@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { automationCall, deskCall, look } from "./bot-calls";
 import { startRooms, threadOf } from "./hide-bot-stack";
+import { onDisk } from "./wait";
 import { enterWorkspace, screenshot } from "./wire";
 
 test.describe.configure({ timeout: 240_000 }); // wait-ok: an engine and a daemon with Hide Bot on, restarted once with the thread
@@ -29,6 +30,12 @@ function seedThread(stateDir: string, id: string) {
   fs.writeFileSync(path.join(threads, `${THREAD}.json`), JSON.stringify(body));
 }
 
+/** The ids the core's store `file` lists under `key`, as its last save left them; none before its first. */
+function savedIds(file: string, key: string): string[] {
+  const text = onDisk(file);
+  return text === null ? [] : ((JSON.parse(text) as Record<string, { id: string }[] | undefined>)[key] ?? []).map((entry) => entry.id);
+}
+
 test("an automation pressed in a bot's 개요 or in its reply opens at the bot's right, its 편집 a dialog over the bot, and from the sidebar on the automation screen @platform", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const stack = await startRooms(page, "bot-automation-side", false);
@@ -37,6 +44,10 @@ test("an automation pressed in a bot's 개요 or in its reply opens at the bot's
     expect(await deskCall(stack, { bot_create: { name: BOT, agent: "claude" } })).toEqual({ bot: "b1" });
     const made = await automationCall(stack, { call: "add", name: NAME, task: "열린 PR을 오래 걸린 순으로 정리해 주세요.", schedule: { kind: "daily", time: "09:00" }, bot: { id: "b1" }, worktree: false, run_now: false });
     const id = String(made.id);
+    // The core answers both calls before its save thread writes them, and on Windows `hide stop` ends the daemon at
+    // once (docs/install/systems.md), so the restart waits until the bot and its automation are on disk.
+    await expect.poll(() => savedIds(path.join(daemon.stateDir, "desk", "bots.json"), "bots"), { message: "the bot is on disk" }).toContain("b1");
+    await expect.poll(() => savedIds(path.join(daemon.stateDir, "automations.json"), "automations"), { message: "the automation is on disk" }).toContain(id);
     daemon = await daemon.restart((stateDir) => seedThread(stateDir, id));
     await page.goto("about:blank");
     await page.goto(`${daemon.origin}/#token=${daemon.token}`);

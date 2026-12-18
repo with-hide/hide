@@ -31,6 +31,7 @@ export const HIDE_BOT_TALK_SCENES = [
   { state: "blocked", label: "A thread whose agent signed out: its box says why and offers Settings, the conversation's box takes the cursor; a stopped line offers 다시 시도, a waiting one 취소" },
   { state: "lines", label: "Every state a thread's line has: thinking, its work running, asking, a question read, a reply to read, resting, waiting, stopped, not sent" },
   { state: "many", label: "Seven threads from one message: the finished ones fold into 지난 스레드 n개 더 보기, and unfold with 접기" },
+  { state: "mine", label: "My messages as bubbles at the right: a thread hanging from my bubble's right, the bot answering twice under one head, a long message of mine folded to six lines with 더 보기, and a long answer of the bot's whole" },
   { state: "records", label: "A tool call and a letter as one folded line inside the bot's own reply, on both sides" },
   { state: "first", label: "A bot never talked to: its face, one line and four first tasks; 개요 keeps what it can start, 외부 대화, the automations and the start folder" },
   { state: "returned", label: "개요 with one thread at work, named by its mission's step, and 바깥에서 온 대화 with how many each place holds" },
@@ -60,7 +61,7 @@ const DESK: DeskSection = {
 };
 
 /** The moment a scene is drawn at, on the afternoon's own clock. */
-const DRAWN_AT: Record<SceneState, string> = { talk: "10:08", opened: "10:01", thread: "10:08", both: "10:10", waits: "10:12", idle: "10:14", start: "10:15", sent: "10:19", blocked: "09:18", lines: "10:20", many: "10:20", records: "10:35", first: "10:00", returned: "10:42", "threads-tab": "14:04", outside: "10:42", "outside-codes": "10:42" };
+const DRAWN_AT: Record<SceneState, string> = { talk: "10:08", opened: "10:01", thread: "10:08", both: "10:10", waits: "10:12", idle: "10:14", start: "10:15", sent: "10:19", blocked: "09:18", lines: "10:20", many: "10:20", mine: "15:52", records: "10:35", first: "10:00", returned: "10:42", "threads-tab": "14:04", outside: "10:42", "outside-codes": "10:42" };
 
 /** `HH:MM` of the afternoon the scene draws, as a time before `now`; `days` before it for another day. */
 type Clock = (time: string, days?: number) => number;
@@ -207,6 +208,8 @@ function drawn(state: SceneState, now: number): Drawn {
         } },
         room: openThread(ROOM, 132), boxes: {},
       };
+    case "mine":
+      return mineTalk(at);
     case "records":
       return records(at, now);
     case "returned":
@@ -221,6 +224,44 @@ function drawn(state: SceneState, now: number): Drawn {
     case "threads-tab":
       return { talk: told, rows: everyThread(at), asks: [{ ...askOf(at("14:02")), id: "desk:131:4", thread: 131, title: "예고편 만들기", ask: { kind: "bot", line: "배경 음악을 A와 B 중에 골라 주세요" } }], live: {}, missions: [], sides: {}, room: selectTab(ROOM, "threads"), boxes: {} };
   }
+}
+
+/** Doop 16 and 18: my words at the right, a thread hanging from one of them, two answers in a row, my long plan folded and the bot's long answer whole. */
+function mineTalk(at: Clock): Drawn {
+  const plan = [
+    "다음 영상 구성 정리해 줘. 아래가 지금까지 정한 거야.",
+    "1. 처음 10초는 알림 온 폰 화면으로 시작한다. 보고서 화면은 그다음.",
+    "2. 본론은 6분 안쪽. 자동화 하나 만드는 걸 처음부터 끝까지 보여 준다.",
+    "3. 자동화는 매일 14:00 새 댓글 확인. 결과가 스레드로 쌓이는 장면 꼭 넣기.",
+    "4. 중간에 Hermes에서 조회수 물어보는 장면 30초.",
+    "5. 마지막은 구독 부탁 대신 다음 영상 예고로 끝낸다.",
+    "6. 자막은 짧게, 한 줄에 14자 넘지 않게.",
+    "7. 배경 음악은 지난 영상 것 그대로.",
+  ].join("\n");
+  const outline = [
+    "구성안을 다시 썼어요.",
+    "",
+    "1. 0:00 알림 온 폰 화면, “자는 동안 봇이 한 일”",
+    "2. 0:10 보고서 화면으로 넘어가기",
+    "3. 0:40 자동화 만들기: 매일 14:00 새 댓글 확인",
+    "4. 3:30 스레드로 쌓이는 결과 보여 주기",
+    "5. 4:30 Hermes에서 조회수 물어보기",
+    "6. 5:40 다음 영상 예고",
+    "",
+    "자막은 한 줄 14자 안쪽으로 맞춰 둘게요.",
+  ].join("\n");
+  const talk: DeskItem[] = [
+    me(1, at("15:38"), "다음 영상은 봇 자동화로 가자. 지난 영상 반응 보고 구성 좀 잡아 줘."),
+    bot(2, at("15:39"), "좋아요. 지난 영상 댓글부터 볼게요."),
+    me(3, at("15:40"), "썸네일도 같이 바꾸고 싶어. 후보 몇 개 만들어 줄래?"),
+    me(4, at("15:42"), "오 좋다. 예고편도 하나 만들어 줘."),
+    bot(5, at("15:42"), "30초짜리로 만들게요."),
+    bot(6, at("15:43"), "15초짜리 세로 버전도 하나 더 만들어 둘게요."),
+    me(7, at("15:48"), plan),
+    bot(8, at("15:50"), outline),
+  ];
+  const thumbnails = row(127, "썸네일 문구 후보", at("15:40"), { item: 3, by: "operator" }, { unread: true, mark: "done", replies: 3, summary: "세 가지로 좁혔어요. 두 번째를 추천해요" });
+  return { talk, rows: [thumbnails], asks: [], live: {}, missions: [], sides: {}, room: ROOM, boxes: {} };
 }
 
 /** Forty-four threads over three weeks, four of them in no project: today's, yesterday's and back. */

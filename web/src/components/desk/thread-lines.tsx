@@ -19,8 +19,9 @@ import type { DeskJob, DeskLiveTurn, DeskThreadRow, SessionPull } from "../../sn
 import { sameData, useSteady } from "../../steady";
 import { useUiStore } from "../../ui";
 import type { LineFailure } from "../../useThreadPresses";
-import { RAIL_ELBOW } from "../agent-tree";
+import { RAIL_ELBOW, RAIL_ELBOW_RIGHT } from "../agent-tree";
 import { FoundWash } from "../conversation/found-wash";
+import { MessageSide } from "../conversation/thread-message";
 import type { RailSize } from "../conversation/rail";
 import { EntryContextMenu } from "../entry-menu";
 import { AgentPrMark } from "../pr-mark";
@@ -94,11 +95,17 @@ const OUT_OF_WORDS = "[mask-image:linear-gradient(to_bottom,transparent,currentC
 function LineFrame({ first, last, selected, label, onOpen, arrived = false, children, ...data }: { first: boolean; last: boolean; selected: boolean; label: string; onOpen: () => void; arrived?: boolean; children: ReactNode } & Record<`data-${string}`, string | number | undefined>) {
   const [lit, setLit] = useState(arrived);
   const phone = useContext(ThreadLineReads).size === "phone";
+  // Under the operator's bubble the branch comes down a step in from its right edge, clear of its round corner, and turns
+  // left to the line's end (Doop 18, `BranchLine side=right`); the line itself still reads from the left.
+  const right = useContext(MessageSide) === "right";
+  const turn = first ? "h-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]" : "h-[calc(var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]";
   return (
-    <div className={cn("group/line flex min-w-0", arrived && "motion-safe:animate-line-arrive")} {...data}>
+    <div className={cn("group/line flex min-w-0", right && "flex-row-reverse", arrived && "motion-safe:animate-line-arrive")} data-desk-line-side={right ? "right" : undefined} {...data}>
       <span aria-hidden="true" className={cn("pointer-events-none relative z-1 w-lg shrink-0 opacity-(--opacity-secondary)", first && "-mt-[calc(var(--spacing-sm)+var(--spacing-xxs))]")}>
-        {last ? null : <span className={cn("absolute inset-y-0 left-0 w-(--size-hairline) bg-lineage-rail", first && OUT_OF_WORDS)} />}
-        <span className={cn("absolute top-0 left-0 w-[calc(var(--spacing-lg)+var(--spacing-xs)+var(--spacing-xxs))]", first ? "h-[calc(var(--spacing-sm)+var(--spacing-xxs)+var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]" : "h-[calc(var(--spacing-xs)+var(--size-hairline)+var(--size-icon-lg)/2)]", RAIL_ELBOW, first && OUT_OF_WORDS)} />
+        {last ? null : <span className={cn("absolute inset-y-0 w-(--size-hairline) bg-lineage-rail", right ? "right-md" : "left-0", first && OUT_OF_WORDS)} />}
+        {right
+          ? <span className={cn("absolute top-0 right-md w-sm", turn, RAIL_ELBOW_RIGHT, first && OUT_OF_WORDS)} />
+          : <span className={cn("absolute top-0 left-0 w-[calc(var(--spacing-lg)+var(--spacing-xs)+var(--spacing-xxs))]", turn, RAIL_ELBOW, first && OUT_OF_WORDS)} />}
       </span>
       <div className={cn("relative isolate min-w-0 flex-1 rounded-sm py-[calc(var(--spacing-xs)+var(--size-hairline))] pr-sm pl-xs", phone && "min-h-(--size-touch-target)", selected ? "bg-accent ring-1 ring-border ring-inset" : "hover:bg-accent")} data-desk-line-selected={selected ? "true" : undefined}>
         {lit ? <span className="motion-reduce:hidden"><FoundWash press={1} onEnd={() => setLit(false)} /></span> : null}
@@ -214,14 +221,15 @@ export function ThreadLines({ rows, draft, open, openDraft, arrived, jobs, failu
   const [unfolded, setUnfolded] = useState(false);
   const { shown, folded } = shownLines(rows, open, unfolded);
   const more = folded > 0 || unfolded;
+  const right = useContext(MessageSide) === "right";
   return (
-    <div className="mt-sm flex min-w-0 flex-col" data-desk-lines={rows.length}>
+    <div className={cn("mt-sm flex min-w-0 flex-col", right && "max-w-full self-end")} data-desk-lines={rows.length}>
       {shown.map((row, index) => (
         <ThreadLine key={row.number} row={row} first={index === 0} last={index === shown.length - 1 && !draft} selected={open === row.number} arrived={arrived} jobs={jobs} failure={failure?.thread === row.number ? failure.text : null} actions={actions} />
       ))}
       {draft ? <DraftLine start={draft} first={shown.length === 0} last selected={openDraft} onOpen={() => onDraft(draft)} onClear={() => onClearDraft(draft)} /> : null}
       {more ? (
-        <Button variant="text" size="inline" className="mt-xxs self-start pl-lg text-caption text-subtle-foreground" aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)} data-desk-lines-more={folded}>
+        <Button variant="text" size="inline" className={cn("mt-xxs text-caption text-subtle-foreground", right ? "self-end pr-lg" : "self-start pl-lg")} aria-expanded={unfolded} onClick={() => setUnfolded(!unfolded)} data-desk-lines-more={folded}>
           {unfolded ? t("desk.list.postLess") : t("desk.line.more", { count: folded })}
         </Button>
       ) : null}

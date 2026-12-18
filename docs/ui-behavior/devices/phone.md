@@ -71,7 +71,7 @@ Each connected computer that may open this one is told once too: its window show
 ### Settings > Bots
 
 The phone shows the same [post authors](../external-connections.md#who-wrote-a-post) in a bot room, its threads and waiting messages.
-A local program's post reads `나 · Muse에서` with the source dimmed, a connection has the `외부 연결` chip, and a plain post reads `나`.
+A local program's post is the operator's bubble under `나 · Muse에서` with the source dimmed, a connection has the `외부 연결` chip, and a plain post is a bubble with no name.
 Manage connections on the computer in that bot's overview.
 
 ### Phone demo mode
