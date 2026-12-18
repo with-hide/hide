@@ -387,7 +387,12 @@ fn thread_rows(section: &DeskThreadsSection) -> impl Iterator<Item = &DeskThread
         .iter()
         .chain(&section.live_rows)
         .chain(&section.sources)
-        .chain(section.bots.iter().filter_map(|bot| bot.conversation.as_ref()))
+        .chain(
+            section
+                .bots
+                .iter()
+                .filter_map(|bot| bot.conversation.as_ref()),
+        )
 }
 
 /// The bot whose room thread `number` is in, as its row or its line names it.
