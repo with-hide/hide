@@ -132,7 +132,8 @@ test("a bot's overview connects the bot, the program joins with the sentence's c
     await row.locator("[data-desk-outside-more]").click();
     await expect(page.getByRole("menuitem")).toHaveText(["Disconnect"]);
     await page.keyboard.press("Escape");
-    await row.click({ button: "right" });
+    // The whole row takes a right-click, its press filling it.
+    await row.locator("[data-desk-outside-open]").click({ button: "right" });
     await expect(page.getByRole("menuitem")).toHaveText(["Disconnect"]);
     await page.getByRole("menuitem").click();
     await expect(row).toHaveCount(0);
