@@ -1514,7 +1514,11 @@ pub fn bot_prompt(
             let outcome = earlier.outcome?;
             let at = local_minute(earlier.ended_at_unix_ms?, zone);
             let note = earlier.note.as_deref().unwrap_or_default();
-            Some(format!("- {at} · {} {note}", outcome_word(outcome)).trim_end().to_owned())
+            Some(
+                format!("- {at} · {} {note}", outcome_word(outcome))
+                    .trim_end()
+                    .to_owned(),
+            )
         })
         .take(HANDOVER_REPORTS)
         .collect();
@@ -3481,7 +3485,8 @@ mod tests {
         assert!(written["outcomes"].get("unchecked").is_none());
         let read: Automation = serde_json::from_value(written).unwrap();
         assert_eq!(read, set);
-        let done: Until = serde_json::from_value(serde_json::json!({"done": "#4139가 머지되면"})).unwrap();
+        let done: Until =
+            serde_json::from_value(serde_json::json!({"done": "#4139가 머지되면"})).unwrap();
         assert_eq!(done, Until::Done("#4139가 머지되면".into()));
     }
 
@@ -3504,26 +3509,45 @@ mod tests {
         let found = run(&mut automation, None, now);
         assert_eq!(automation.bot_run.outcomes.found_at_unix_ms, Some(now));
         assert_eq!(
-            automation.bot_run.outcomes.last.as_ref().map(|report| report.outcome),
+            automation
+                .bot_run
+                .outcomes
+                .last
+                .as_ref()
+                .map(|report| report.outcome),
             Some(Outcome::Found)
         );
         let quiet = run(&mut automation, Some(Outcome::Nothing), now + 24 * HOUR);
         run(&mut automation, Some(Outcome::Nothing), now + 48 * HOUR);
         assert_eq!(automation.bot_run.outcomes.quiet, 2);
-        assert!(automation.run_mut(quiet).is_none(), "a quiet run keeps no record");
+        assert!(
+            automation.run_mut(quiet).is_none(),
+            "a quiet run keeps no record"
+        );
         assert!(automation.run_mut(found).is_some());
         for day in 3..5 {
-            run(&mut automation, Some(Outcome::Unchecked), now + day * 24 * HOUR);
+            run(
+                &mut automation,
+                Some(Outcome::Unchecked),
+                now + day * 24 * HOUR,
+            );
             assert!(automation.on());
         }
-        run(&mut automation, Some(Outcome::Unchecked), now + 5 * 24 * HOUR);
+        run(
+            &mut automation,
+            Some(Outcome::Unchecked),
+            now + 5 * 24 * HOUR,
+        );
         assert_eq!(automation.bot_run.outcomes.unchecked, UNCHECKED_STOP);
         assert_eq!(
             automation.paused.map(|pause| pause.reason),
             Some(PauseReason::Unchecked)
         );
         assert!(PauseReason::Unchecked.asks());
-        assert!(!PauseReason::ThreadDeleted.asks(), "the operator's own delete rings nothing");
+        assert!(
+            !PauseReason::ThreadDeleted.asks(),
+            "the operator's own delete rings nothing"
+        );
         let mut until = bot_automation(now);
         until.bot_run.until = Some(Until::Done("#4139가 머지되면".into()));
         run(&mut until, Some(Outcome::Done), now);
@@ -3546,19 +3570,17 @@ mod tests {
             .unwrap();
         assert_eq!(automation.next_due_unix_ms, None, "nothing after 12-31");
         assert!(automation.last_run());
-        assert!(Notify::Found.speaks(Outcome::Nothing, true), "the last run is said");
+        assert!(
+            Notify::Found.speaks(Outcome::Nothing, true),
+            "the last run is said"
+        );
         let number = automation.new_run(Trigger::Scheduled, Some(due.due_unix_ms), due.due_unix_ms);
         automation.run_mut(number).unwrap().state = RunState::Succeeded;
         automation.run_mut(number).unwrap().outcome = Some(Outcome::Nothing);
         automation.conclude(number, at("2026-12-31T09:05"));
         assert!(automation.done());
         assert!(
-            checked_until(
-                &Until::Date(Day::parse("2026-12-29").unwrap()),
-                now,
-                &zone
-            )
-            .is_err(),
+            checked_until(&Until::Date(Day::parse("2026-12-29").unwrap()), now, &zone).is_err(),
             "a day past"
         );
     }
@@ -3604,7 +3626,8 @@ mod tests {
             call: false,
         };
         let asked = ask.clone();
-        let thread_ask = move |thread: u64| (thread == 170).then(|| ("b1".to_owned(), Some(asked.clone())));
+        let thread_ask =
+            move |thread: u64| (thread == 170).then(|| ("b1".to_owned(), Some(asked.clone())));
         let section = AutomationsSnapshot::of(
             &book,
             &seoul(),

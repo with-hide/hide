@@ -4158,7 +4158,10 @@ pub const VERBS: &[(&str, &str)] = &[
         "drag",
         "drag from one element or point of a page to another",
     ),
-    ("draft", "put a draft on a bot's reply for the operator to finish"),
+    (
+        "draft",
+        "put a draft on a bot's reply for the operator to finish",
+    ),
     ("drop", "drop a plan"),
     ("edit", "change fields of a thing"),
     ("end", "end an agent"),

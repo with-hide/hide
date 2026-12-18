@@ -42,7 +42,9 @@ impl Runtime {
         let Some(line) = self.desk.threads.line(thread) else {
             return (None, None);
         };
-        if self.desk.bots.owner(line.bot.as_deref()) != bot || (line.lasting() && !line.is_conversation()) {
+        if self.desk.bots.owner(line.bot.as_deref()) != bot
+            || (line.lasting() && !line.is_conversation())
+        {
             return (None, None);
         }
         let follows = !line.is_conversation();
@@ -84,14 +86,17 @@ impl Runtime {
         index: u32,
     ) -> Option<crate::automations::DraftCard> {
         let body = self.desk.threads.body(thread)?;
-        body.conversation.items.iter().find_map(|placed| match placed {
-            DeskItem::Reply {
-                id,
-                automation_drafts,
-                ..
-            } if *id == item => automation_drafts.get(usize::try_from(index).ok()?).cloned(),
-            _ => None,
-        })
+        body.conversation
+            .items
+            .iter()
+            .find_map(|placed| match placed {
+                DeskItem::Reply {
+                    id,
+                    automation_drafts,
+                    ..
+                } if *id == item => automation_drafts.get(usize::try_from(index).ok()?).cloned(),
+                _ => None,
+            })
     }
 
     /// Bot `bot`'s conversation's number, where an automation's thread
@@ -112,7 +117,11 @@ impl Runtime {
         let item = self
             .desk_work_anchor(thread)
             .map_err(|_| "automation_draft_no_turn")?;
-        let seat = self.desk.seats.of(thread).ok_or("automation_draft_no_turn")?;
+        let seat = self
+            .desk
+            .seats
+            .of(thread)
+            .ok_or("automation_draft_no_turn")?;
         let turn = self
             .desk
             .seats
@@ -176,8 +185,7 @@ impl Runtime {
         ) {
             return Err("desk_agent_missing");
         }
-        let stopped =
-            self.desk_message_agent(agent, selection.profile.as_deref(), true, true)?;
+        let stopped = self.desk_message_agent(agent, selection.profile.as_deref(), true, true)?;
         let profile_name = selection
             .profile
             .as_deref()
@@ -253,7 +261,11 @@ impl Runtime {
         // reply), no longer waiting.
         let placed = self.desk.threads.body(thread).is_some_and(|body| {
             !body.queued.iter().any(|message| message.id == item)
-                && body.conversation.items.iter().any(|placed| placed.id() == item)
+                && body
+                    .conversation
+                    .items
+                    .iter()
+                    .any(|placed| placed.id() == item)
         });
         let answered = placed || line.last_reply.is_some_and(|reply| reply > item);
         Some(match self.desk_thread_state_of(thread) {
@@ -304,17 +316,20 @@ impl Runtime {
         mark: crate::automations::RunMark,
     ) {
         let marked = self.desk.threads.body_mut(thread).and_then(|body| {
-            body.conversation.items.iter_mut().find_map(|placed| match placed {
-                DeskItem::User {
-                    id,
-                    author: crate::model::DeskThreadOpener::Automation { run, .. },
-                    ..
-                } if *id == item => {
-                    *run = Some(mark.clone());
-                    Some(())
-                }
-                _ => None,
-            })
+            body.conversation
+                .items
+                .iter_mut()
+                .find_map(|placed| match placed {
+                    DeskItem::User {
+                        id,
+                        author: crate::model::DeskThreadOpener::Automation { run, .. },
+                        ..
+                    } if *id == item => {
+                        *run = Some(mark.clone());
+                        Some(())
+                    }
+                    _ => None,
+                })
         });
         match marked {
             Some(()) => self.desk.threads.changed(thread),
@@ -372,7 +387,11 @@ impl Runtime {
     /// conversation as every thread question does: the run's last words,
     /// else the automation's name, with `했어` and `30분 뒤에 다시`, whose
     /// answers are Hide's (`desk_answer_call`).
-    pub(in crate::runtime) fn desk_automation_call(&mut self, thread: u64, (id, name): (String, String)) {
+    pub(in crate::runtime) fn desk_automation_call(
+        &mut self,
+        thread: u64,
+        (id, name): (String, String),
+    ) {
         let question = self
             .desk
             .threads
@@ -389,7 +408,9 @@ impl Runtime {
             .unwrap_or(name);
         let (done, again) = call_words(self.interface_language());
         let choices = [done.to_owned(), again.to_owned()];
-        if let Err(code) = self.desk_place_ask(thread, &question, &choices, None, None, Some(id.clone())) {
+        if let Err(code) =
+            self.desk_place_ask(thread, &question, &choices, None, None, Some(id.clone()))
+        {
             crate::diagnostic!(serde_json::json!({
                 "component": "automations", "kind": "automation.call_refused",
                 "automation": id, "thread": thread, "code": code,

@@ -191,7 +191,11 @@ fn each_time_wakes_the_automation_s_one_thread_with_a_new_conversation() {
         Some(crate::automations::Outcome::Nothing),
         due + 2_000,
     );
-    assert!(quiet.text.starts_with(TASK), "the task first: {}", quiet.text);
+    assert!(
+        quiet.text.starts_with(TASK),
+        "the task first: {}",
+        quiet.text
+    );
     assert!(
         quiet.text.contains("[Automation \"Issues\" · run 1]")
             && quiet.text.contains("hide automation report"),
@@ -226,7 +230,10 @@ fn each_time_wakes_the_automation_s_one_thread_with_a_new_conversation() {
     );
     let found = answer(&mut runtime, &received, None, due + 4_000);
     assert!(
-        found.text.contains("run 2") && found.text.contains("Quiet runs since one last found something: 1"),
+        found.text.contains("run 2")
+            && found
+                .text
+                .contains("Quiet runs since one last found something: 1"),
         "{}",
         found.text
     );
@@ -240,7 +247,13 @@ fn each_time_wakes_the_automation_s_one_thread_with_a_new_conversation() {
     runtime.tick_desk_results(u64::MAX);
     let told = runtime.desk.threads.body(ROOM).is_some_and(|body| {
         body.conversation.items.iter().any(|item| {
-            matches!(item, crate::model::DeskItem::Letter { thread: Some(1), .. })
+            matches!(
+                item,
+                crate::model::DeskItem::Letter {
+                    thread: Some(1),
+                    ..
+                }
+            )
         })
     });
     assert!(told, "a found run returns to the main bot with its thread");
@@ -396,15 +409,20 @@ fn a_report_is_taken_only_from_a_thread_its_run_woke() {
     assert_eq!(taken["outcome"], "done");
     // The run's message in its thread carries how it ended, which the thread
     // folds a quiet run by.
-    let thread = show(&mut runtime, &id)["thread"]["number"].as_u64().unwrap();
+    let thread = show(&mut runtime, &id)["thread"]["number"]
+        .as_u64()
+        .unwrap();
     let mark = runtime.desk.threads.body(thread).and_then(|body| {
-        body.conversation.items.iter().find_map(|placed| match placed {
-            crate::model::DeskItem::User {
-                author: crate::model::DeskThreadOpener::Automation { run, .. },
-                ..
-            } => run.clone(),
-            _ => None,
-        })
+        body.conversation
+            .items
+            .iter()
+            .find_map(|placed| match placed {
+                crate::model::DeskItem::User {
+                    author: crate::model::DeskThreadOpener::Automation { run, .. },
+                    ..
+                } => run.clone(),
+                _ => None,
+            })
     });
     assert_eq!(
         mark,
@@ -462,7 +480,11 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
     .unwrap();
     let send = sent(&received);
     assert_eq!(send.thread, ROOM);
-    let seat = runtime.desk.seats.of(ROOM).expect("the conversation's seat");
+    let seat = runtime
+        .desk
+        .seats
+        .of(ROOM)
+        .expect("the conversation's seat");
     let grant = opened_in(&mut runtime, seat, send.adapter);
     let own = add(
         &mut runtime,
@@ -472,7 +494,9 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
     assert!(show(&mut runtime, &own).get("thread").is_none());
     automations(&mut runtime, json!({"call": "run", "id": own})).unwrap();
     settle(&mut runtime, super::super::unix_milliseconds());
-    let thread = show(&mut runtime, &own)["thread"]["number"].as_u64().unwrap();
+    let thread = show(&mut runtime, &own)["thread"]["number"]
+        .as_u64()
+        .unwrap();
     let origin = runtime.desk.threads.line(thread).unwrap().origin.unwrap();
     assert_eq!(origin.conversation, ROOM);
     assert_eq!(
@@ -492,7 +516,10 @@ fn an_automation_follows_its_work_thread_or_starts_from_the_reply_that_made_it()
                 .map(crate::model::DeskItem::id)
         })
         .expect("the reply under way");
-    assert_eq!(origin.item, anchor, "the thread starts from the card's reply");
+    assert_eq!(
+        origin.item, anchor,
+        "the thread starts from the card's reply"
+    );
 }
 
 /// Round-3, scenarios 정한 것 28 and 41: a thread a live automation wakes
@@ -599,7 +626,11 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
     )
     .unwrap();
     let send = sent(&received);
-    let seat = runtime.desk.seats.of(ROOM).expect("the conversation's seat");
+    let seat = runtime
+        .desk
+        .seats
+        .of(ROOM)
+        .expect("the conversation's seat");
     let grant = opened_in(&mut runtime, seat, send.adapter);
     let caller = crate::workspace_control::desk_caller_id(grant);
     let put = runtime
@@ -611,7 +642,10 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
         .expect("the draft is put on the reply");
     let card = &put["draft"];
     assert_eq!((&card["thread"], &card["index"]), (&json!(ROOM), &json!(0)));
-    assert!(runtime.automation_book().is_empty(), "a draft makes nothing");
+    assert!(
+        runtime.automation_book().is_empty(),
+        "a draft makes nothing"
+    );
     runtime.desk_report(super::Report::Seat(
         seat,
         SeatReport::TurnEnded {
@@ -625,14 +659,17 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
         .threads
         .body(ROOM)
         .and_then(|body| {
-            body.conversation.items.iter().find_map(|placed| match placed {
-                crate::model::DeskItem::Reply {
-                    id,
-                    automation_drafts,
-                    ..
-                } if *id == item => automation_drafts.first().cloned(),
-                _ => None,
-            })
+            body.conversation
+                .items
+                .iter()
+                .find_map(|placed| match placed {
+                    crate::model::DeskItem::Reply {
+                        id,
+                        automation_drafts,
+                        ..
+                    } if *id == item => automation_drafts.first().cloned(),
+                    _ => None,
+                })
         })
         .expect("the reply carries the draft");
     assert_eq!(drafted.schedule, None, "언제 is the blank");
@@ -672,7 +709,11 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
         ),
         "{made}"
     );
-    assert_eq!(register(&mut runtime), id, "the same card answers the same one");
+    assert_eq!(
+        register(&mut runtime),
+        id,
+        "the same card answers the same one"
+    );
     assert_eq!(runtime.automation_book().len(), 1);
     let shown = show(&mut runtime, &id);
     assert_eq!(
@@ -682,7 +723,9 @@ fn a_draft_on_a_reply_is_registered_once_and_its_thread_starts_there() {
     );
     automations(&mut runtime, json!({"call": "run", "id": id})).unwrap();
     settle(&mut runtime, super::super::unix_milliseconds());
-    let thread = show(&mut runtime, &id)["thread"]["number"].as_u64().unwrap();
+    let thread = show(&mut runtime, &id)["thread"]["number"]
+        .as_u64()
+        .unwrap();
     let origin = runtime.desk.threads.line(thread).unwrap().origin.unwrap();
     assert_eq!((origin.conversation, origin.item), (ROOM, item));
 }
@@ -722,12 +765,15 @@ fn a_call_stands_in_its_thread_and_again_later_wakes_no_agent() {
     )
     .unwrap();
     assert!(
-        received
-            .try_iter()
-            .all(|order| !matches!(order, super::worker::Order::Seat(_, super::seat::SeatOrder::Send(_)))),
+        received.try_iter().all(|order| !matches!(
+            order,
+            super::worker::Order::Seat(_, super::seat::SeatOrder::Send(_))
+        )),
         "no agent wakes"
     );
-    let again = show(&mut runtime, &id)["again_at_unix_ms"].as_u64().unwrap();
+    let again = show(&mut runtime, &id)["again_at_unix_ms"]
+        .as_u64()
+        .unwrap();
     assert!(again >= now + 29 * MINUTE_MS, "{again}");
     assert!(show(&mut runtime, &id)["thread"].get("ask").is_none());
 }
@@ -767,7 +813,10 @@ fn a_bot_automation_from_before_keeps_its_runs_threads_and_makes_its_one() {
     settle(&mut runtime, due);
     let records = records(&mut runtime, &id);
     assert_eq!(
-        (&records[0]["thread"]["number"], &records[1]["thread"]["number"]),
+        (
+            &records[0]["thread"]["number"],
+            &records[1]["thread"]["number"]
+        ),
         (&json!(2), &json!(1))
     );
     assert_eq!(show(&mut runtime, &id)["thread"]["number"], 2);
@@ -807,7 +856,10 @@ fn a_time_missed_across_a_restart_after_its_post_posts_once() {
         (&run["trigger"], &run["thread"]["number"]),
         (&json!("missed"), &json!(1))
     );
-    assert!(runtime.desk.threads.line(2).is_none(), "one thread for the one time");
+    assert!(
+        runtime.desk.threads.line(2).is_none(),
+        "one thread for the one time"
+    );
 }
 
 /// letter-56062 1: a stop that saved the book before its thread's files

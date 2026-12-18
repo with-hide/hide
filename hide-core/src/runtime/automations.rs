@@ -965,10 +965,9 @@ impl Runtime {
                 .origin
                 .filter(|origin| Some(origin.thread) == room)
                 .map(|origin| origin.item),
-            reporting: state.notify.speaks(
-                crate::automations::Outcome::Found,
-                automation.last_run(),
-            ),
+            reporting: state
+                .notify
+                .speaks(crate::automations::Outcome::Found, automation.last_run()),
             to_agent: crate::automations::bot_prompt(
                 automation,
                 key.1,
@@ -1080,9 +1079,14 @@ impl Runtime {
                 // A refused sign-in stops it only while it still writes to
                 // the bot whose thread refused (B15).
                 if stopped == Some(crate::desk::thread_store::ThreadStopped::SignIn)
-                    && self.automations.book.find(&key.0).is_some_and(|automation| {
-                        automation.on() && automation.bot().is_some_and(|bot| bot.id == post.bot)
-                    })
+                    && self
+                        .automations
+                        .book
+                        .find(&key.0)
+                        .is_some_and(|automation| {
+                            automation.on()
+                                && automation.bot().is_some_and(|bot| bot.id == post.bot)
+                        })
                 {
                     self.pause_for_person(key, PauseReason::LoginExpired, now);
                 } else {
@@ -1125,7 +1129,10 @@ impl Runtime {
         if automation.on() {
             automation.stop_for_person(PauseReason::ThreadDeleted, now);
         }
-        if automation.active_run().is_some_and(|run| run.number == key.1) {
+        if automation
+            .active_run()
+            .is_some_and(|run| run.number == key.1)
+        {
             self.finish_run(
                 key,
                 RunState::Stopped,
@@ -3440,7 +3447,10 @@ impl Runtime {
             .map(|until| crate::automations::checked_until(until, now, zone))
             .transpose()?;
         let method = method.map(crate::automations::checked_method).transpose()?;
-        let (thread, origin) = match (card, caller.and_then(|caller| self.desk_caller_thread(caller))) {
+        let (thread, origin) = match (
+            card,
+            caller.and_then(|caller| self.desk_caller_thread(caller)),
+        ) {
             (Some(card), _) => self.desk_automation_card(card, bot)?,
             (None, Some(thread)) => self.desk_automation_target(thread, bot),
             (None, None) => (None, None),
@@ -3550,7 +3560,10 @@ impl Runtime {
             .find_map(|automation| {
                 let run = automation.active_run()?;
                 (automation.bot_run.thread == Some(thread)
-                    && run.thread.as_ref().is_some_and(|post| post.number == thread))
+                    && run
+                        .thread
+                        .as_ref()
+                        .is_some_and(|post| post.number == thread))
                 .then(|| (automation.id.clone(), run.number))
             })
             .ok_or("automation_report_no_run")?;
@@ -3642,16 +3655,16 @@ impl Runtime {
             None => current.bot().is_some(),
         };
         if !runs_bot
-            && (changes.notify.is_some_and(|notify| notify != crate::automations::Notify::Found)
+            && (changes
+                .notify
+                .is_some_and(|notify| notify != crate::automations::Notify::Found)
                 || matches!(changes.until, Some(Some(_)))
                 || matches!(changes.method, Some(Some(_))))
         {
             return Err("automation_runs_agent");
         }
         let until = match &changes.until {
-            Some(Some(until)) => Some(Some(crate::automations::checked_until(
-                until, now, &zone,
-            )?)),
+            Some(Some(until)) => Some(Some(crate::automations::checked_until(until, now, &zone)?)),
             Some(None) => Some(None),
             None => None,
         };

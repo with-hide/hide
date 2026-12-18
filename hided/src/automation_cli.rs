@@ -391,11 +391,14 @@ pub fn parse(args: &[String]) -> Result<AutomationCli, String> {
                     })
                 }
                 None if draft => {
-                    return Err("hide automation draft needs --bot, the bot whose reply holds it".to_owned());
+                    return Err(
+                        "hide automation draft needs --bot, the bot whose reply holds it"
+                            .to_owned(),
+                    );
                 }
                 None if !keeps.is_empty() => {
                     return Err(
-                        "--notify, --until, --until-done and --method go with --bot".to_owned(),
+                        "--notify, --until, --until-done and --method go with --bot".to_owned()
                     );
                 }
                 None => {
@@ -802,7 +805,7 @@ pub fn next_action(code: &str) -> &'static str {
         }
         "automation_card_unknown" => {
             "That card is not on a thread of this bot any more; make the automation again from the bot's conversation"
-        },
+        }
         "automation_report_no_run" => {
             "Only an automation's run reports, from the bot thread it woke while that run goes; nothing here is an automation's run"
         }
@@ -1248,9 +1251,9 @@ pub fn answer(
             }}))
         }
         // A draft is on the bot's reply, not in the book.
-        Call::Add(draft) if draft.draft => {
-            core.automation_by(Call::Add(draft), caller).map_err(refusal)
-        }
+        Call::Add(draft) if draft.draft => core
+            .automation_by(Call::Add(draft), caller)
+            .map_err(refusal),
         change => {
             let changed = core.automation_by(change, caller).map_err(refusal)?;
             let Some(id) = changed["id"].as_str() else {
@@ -1764,8 +1767,7 @@ mod tests {
         for reason in reasons {
             match reason {
                 Operator | LoginExpired | FolderMissing | AgentMissing | FolderDetached
-                | MachineChanged | FolderInRepository | BotDeleted | ThreadDeleted
-                | Unchecked => {}
+                | MachineChanged | FolderInRepository | BotDeleted | ThreadDeleted | Unchecked => {}
             }
         }
         let codes = reasons.iter().map(|reason| reason.code()).chain(
