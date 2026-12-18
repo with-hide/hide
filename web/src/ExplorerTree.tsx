@@ -1024,7 +1024,7 @@ function ExplorerRowView({
   needsRefresh: boolean;
   /** The file stands as a tab in the viewer beside the tree. */
   opened: boolean;
-  /** A word at its right (a bot room's `#n`). */
+  /** A word at its right (a bot room's `#n`), which stands in place of `열림` so a narrow column keeps the name. */
   mark: string | null;
   onOpen: (row: ExplorerRow, preview: boolean) => void;
   onRefresh: () => void;
@@ -1084,7 +1084,7 @@ function ExplorerRowView({
       </span>
       <FileMark icon={row.icon} className="size-(--size-tree-mark)" />
       <span className={`min-w-0 flex-1 truncate ${!row.isDirectory && row.decoration ? gitBadgeColor(row.decoration.status) : ""}`}>{row.name}</span>
-      {opened ? (
+      {opened && !mark ? (
         <Hint label={t("explorer.openedHint")}>
           <span className="shrink-0 text-micro text-muted-foreground">{t("explorer.opened")}</span>
         </Hint>
