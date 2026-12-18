@@ -139,7 +139,7 @@ export type AskPick = { agent: DeskAgentId | null; model: string | null; effort:
  * `DeskThreadRow.unread`); a reply only read as a question, a session's or a mission's ask brings nothing back, since the
  * conversation itself waits on none of them.
  */
-export function hotkeyActivity(row: Pick<DeskThreadRow, "number" | "state" | "blocked" | "unread"> | null, live: boolean, asks: readonly Pick<DeskThreadAsk, "id" | "thread" | "ask" | "since_unix_ms">[]): Omit<AskActivity, "doing"> {
+export function hotkeyActivity(row: Pick<DeskThreadRow, "number" | "state" | "blocked" | "unread"> | null, live: boolean, asks: readonly Pick<DeskThreadAsk, "id" | "thread" | "ask" | "since_unix_ms">[]): Omit<AskActivity, "doing" | "thread"> {
   if (row === null) return { working: false, asking: null, unread: false };
   const working = live || row.state === "thinking" || row.state === "working" || (row.state === "waiting" && row.blocked === null);
   const own = asks.filter((one) => one.thread === row.number && (one.ask.kind === "approval" || one.ask.kind === "bot"));

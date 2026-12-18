@@ -304,7 +304,11 @@ export type CardBox = { x: number; y: number; width: number; height: number; hel
  * it waits on the operator for (`DeskThreadAsk.id`, a card of its own: a step hard to undo, the screen, its agent's
  * question) or null, and whether an answer waits unread: the desk Hide shows them by its pose and the bubble over it.
  */
-export type AskActivity = { working: boolean; doing: string | null; asking: string | null; unread: boolean };
+/**
+ * What the hotkey conversation does now (`hotkeyActivity`), and `thread`, the desk thread the small window shows, which
+ * the screen mini steps aside for: a question of that thread stands in the small window alone (`miniWindow.ts`).
+ */
+export type AskActivity = { working: boolean; doing: string | null; asking: string | null; unread: boolean; thread: number | null };
 
 /** The most of `doing` the host takes, a bubble's one line. */
 export const ASK_DOING_MAX = 120;
@@ -313,7 +317,8 @@ export const ASK_DOING_MAX = 120;
 export function readAskActivity(value: unknown): AskActivity | null {
   if (!isRecord(value) || typeof value.working !== "boolean" || typeof value.unread !== "boolean" || !(value.asking === null || typeof value.asking === "string")) return null;
   if (!(value.doing === null || (typeof value.doing === "string" && value.doing.length <= ASK_DOING_MAX))) return null;
-  return { working: value.working, doing: value.doing, asking: value.asking, unread: value.unread };
+  if (!(value.thread === null || (typeof value.thread === "number" && Number.isInteger(value.thread) && value.thread > 0))) return null;
+  return { working: value.working, doing: value.doing, asking: value.asking, unread: value.unread, thread: value.thread };
 }
 
 /** What the small window's preload exposes; nothing else of the host reaches that page. */

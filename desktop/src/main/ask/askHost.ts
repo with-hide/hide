@@ -73,6 +73,8 @@ export type AskHostDeps = {
   notify: (id: string, title: string, body: string) => void;
   /** The small window was hidden or closed: whether the app's last window closed is asked again (`index.ts`). */
   windowsChanged: () => void;
+  /** The thread the small window shows changed (`shownThread`): the screen mini sees again whether it steps aside for it. */
+  smallMoved: () => void;
   /** `dist/`, where the preloads are; the overlay page is in its `static/`. */
   distDir: string;
   /** The chord as this system writes it now, which the operator may change while the app runs. */
@@ -254,6 +256,10 @@ export class AskHost {
   /** An overlay drawn empty after its pick, waiting to be put away. */
   private readonly cleared = new Map<Overlay, () => void>();
   private last: AskUpdate | null = null;
+  /** The desk thread the small window's page shows, as it last said (`AskActivity.thread`). */
+  private thread: number | null = null;
+  /** `shownThread` as `smallMoved` last told it. */
+  private toldThread: number | null = null;
   private watchingDisplays = false;
   /** Ends a press that never became ready (`READY_DEADLINE_MS`). */
   private late: NodeJS.Timeout | undefined;
@@ -722,6 +728,7 @@ export class AskHost {
     this.desk.destroy();
     this.dropAsk();
     this.deps.windowsChanged();
+    this.moved();
   }
 
   private destroyOverlays(): void {
@@ -1063,6 +1070,7 @@ export class AskHost {
     const update = { ...given, tail: this.tail(), height: this.chosen?.height ?? null };
     this.last = update;
     if (this.ask && !this.ask.isDestroyed()) this.ask.webContents.send(ASK_UPDATE_CHANNEL, update);
+    this.moved();
   }
 
   /**
@@ -1160,6 +1168,26 @@ export class AskHost {
   /** The page says what its conversation does now, which the desk Hide shows by its pose and the bubble over it. */
   private followActivity(next: AskActivity): void {
     this.desk.follow(next);
+    this.thread = next.thread;
+    this.moved();
+  }
+
+  /**
+   * The desk thread whose conversation the small window shows now: out on the screen with its card unfolded; null while it
+   * is folded into the desk Hide, hidden, minimized, picking with its card folded, or shows none. A question of that
+   * thread stands in it alone, so the screen mini steps aside meanwhile (`MiniWindow`; operator, 2026-12-18: one
+   * question, one window).
+   */
+  shownThread(): number | null {
+    return this.askOut() && this.last !== null && !this.last.folded ? this.thread : null;
+  }
+
+  /** Tells `smallMoved` when `shownThread` changed, at every change of the small window or what its page shows. */
+  private moved(): void {
+    const now = this.shownThread();
+    if (now === this.toldThread) return;
+    this.toldThread = now;
+    this.deps.smallMoved();
   }
 
   /**
@@ -1249,6 +1277,7 @@ export class AskHost {
     ask.moveTop();
     this.pointer?.follow();
     this.deps.windowsChanged();
+    this.moved();
   }
 
   /** The small window beside the desk Hide (or the tray) at the height its page asked for; null with neither on the screen. */
@@ -1387,6 +1416,7 @@ export class AskHost {
     }
     this.pointer?.rest();
     this.deps.windowsChanged();
+    this.moved();
   }
 
   /** Something the pick needs did not show: it ends, says so, and the next press makes the overlay again. */
@@ -1603,6 +1633,7 @@ export class AskHost {
       this.dropHeld();
       this.endPicking("closed");
       this.deps.windowsChanged();
+      this.moved();
     });
     // A page that did not load, or went, is not kept: the pick ends and the next press makes the window again.
     const lost = (why: "load_failed" | "page_gone") => {
@@ -1610,6 +1641,7 @@ export class AskHost {
       if (this.session) this.endPicking(why);
       this.dropAsk();
       this.deps.windowsChanged();
+      this.moved();
     };
     window.loadURL(url).catch((error: unknown) => {
       this.deps.log.event("ask.load_failed", loadFailureFields(error));
@@ -1659,7 +1691,9 @@ export class AskHost {
     // What it showed, a picture and a window's text, goes with it.
     this.last = null;
     this.askHeight = ASK_WINDOW.initialHeight;
+    this.thread = null;
     if (ask && !ask.isDestroyed()) ask.destroy();
+    this.moved();
   }
 
   /** A message from the small window's own top frame, on the daemon origin it loaded. */
